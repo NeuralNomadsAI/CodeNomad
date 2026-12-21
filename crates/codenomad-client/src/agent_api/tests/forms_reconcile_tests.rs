@@ -152,6 +152,7 @@ fn global_forms_discovered_and_routed_with_native_location_headers() {
         json!({"auth": true}),
         discovered[1].fields.clone(),
         discovered[1].owner.clone(),
+        discovered[1].kind,
     )));
     assert_eq!(reply_outcome, FormReplyOutcome::Ok);
     rt.block_on(backend.agent_action(&Action::Cancel(
@@ -217,6 +218,7 @@ fn global_forms_discovered_and_routed_with_native_location_headers() {
         json!({"auth": true}),
         discovered_fallback[1].fields.clone(),
         discovered_fallback[1].owner.clone(),
+        discovered_fallback[1].kind,
     )));
     assert_eq!(plain_outcome, FormReplyOutcome::Ok);
     let plain_calls = recorded.lock().unwrap().clone();
@@ -256,6 +258,7 @@ fn global_forms_discovered_and_routed_with_native_location_headers() {
         json!({"ok": true}),
         discovered_fallback[0].fields.clone(),
         FormOwner::Session,
+        discovered_fallback[0].kind,
     )));
     assert_eq!(sess_outcome, FormReplyOutcome::Ok);
     let sess_calls = recorded.lock().unwrap().clone();
@@ -330,6 +333,7 @@ fn reconcile_other_session_form_owner_retires_settled_form_and_preserves_sibling
             title: "Child".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: FormOwner::OtherSession("ses_child".into()),
         },
@@ -338,6 +342,7 @@ fn reconcile_other_session_form_owner_retires_settled_form_and_preserves_sibling
             title: "Sibling".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: FormOwner::OtherSession("ses_sibling".into()),
         },
@@ -452,6 +457,7 @@ fn reconcile_unscoped_global_none_form_retires_on_authoritative_empty_and_fallba
         title: "Unscoped".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Global(None),
     }];

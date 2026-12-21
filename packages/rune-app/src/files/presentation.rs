@@ -5,6 +5,29 @@ use super::{
 use rune_theme_codenomad::primitives::ScrollBookmark;
 use std::collections::BTreeSet;
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum TransferSelection {
+    EditorFocus,
+    Source {
+        fold_generation: u64,
+        range: std::ops::Range<usize>,
+    },
+    Rendered {
+        relative_path: String,
+        range: std::ops::Range<usize>,
+    },
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WindowTransfer {
+    pub(super) scope: u64,
+    pub(super) revision: u64,
+    pub(super) source: bool,
+    pub(super) selection: TransferSelection,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Binary,
@@ -23,6 +46,8 @@ pub struct Presentation {
     pub kind: Option<Kind>,
     pub search: super::search::FileSearch,
     pub copied_until: Option<f64>,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(super) transfer: Option<WindowTransfer>,
     cache: rune::ImageCache,
     receipt: u64,
     pub(crate) ready: bool,
@@ -40,6 +65,8 @@ impl Presentation {
             kind: None,
             search: Default::default(),
             copied_until: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            transfer: None,
             cache: rune::ImageCache::new(wake),
             receipt: 0,
             ready: false,
@@ -58,6 +85,10 @@ impl Presentation {
         self.kind = None;
         self.search.reset();
         self.copied_until = None;
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            self.transfer = None;
+        }
         self.receipt = 0;
         self.ready = false;
     }

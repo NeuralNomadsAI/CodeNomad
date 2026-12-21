@@ -202,6 +202,7 @@ test("unified desktopPlugin gates memory and automation dynamically under one pr
   assert(spy.rpcs.has("codenomad.pending-requests"))
   assert(spy.rpcs.has("codenomad.plugin-versions"))
   assert(spy.tools.has("session_search"))
+  assert(spy.tools.has("direct"))
   assert(!spy.tools.has("memory"))
   assert(!spy.tools.has("inspect"))
   assert.equal(spy.hooks.get("prompt")?.size, 1)
@@ -219,7 +220,7 @@ test("unified desktopPlugin gates memory and automation dynamically under one pr
     "memory, automation tools and browser context hook activate together")
   assert(spy.tools.has("act"))
   assert(spy.tools.has("screenshot"))
-  for (const name of ["session_search", "memory", "inspect", "act", "screenshot"]) {
+  for (const name of ["session_search", "direct", "memory", "inspect", "act", "screenshot"]) {
     assert.deepEqual(spy.tools.get(name)?.options, { namespace: "codenomad", codemode: true }, `${name} is registered in Code Mode`)
   }
   assert.match(spy.namespaces.get("codenomad") ?? "", /CodeNomad/)

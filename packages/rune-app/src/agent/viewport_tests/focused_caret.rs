@@ -14,7 +14,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     seed_passages(&mut s, 16);
     let form = Form {
         tool: None,
-        infer_websearch: false, owner: Default::default(),
+        kind: None, infer_websearch: false, owner: Default::default(),
         id: "q-focus".into(),
         title: "Scrollable question with multiple fields".into(),
         fields: (0..6)
@@ -94,7 +94,10 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
             resources: (0..4).map(|i| format!("/synthetic/live-{i}.rs")).collect(),
             message: "Live permission arriving while keyboard is open".into(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
+            detail: None,
+            review_v2: false,
         });
         ui.reasons.insert("perm-live".into(), TextEdit::new(""));
         s.revision += 1;
@@ -186,7 +189,10 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
         resources: vec!["/synthetic/ultra.rs".into()],
         message: "Approve synthetic ultra-short caret test".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons
         .insert("perm-ultra-caret".into(), TextEdit::new(""));

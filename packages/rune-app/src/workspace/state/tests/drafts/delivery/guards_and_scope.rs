@@ -9,6 +9,7 @@ fn delivery_hidden_interruptions_keep_the_active_close_guard_and_button() {
             "form" => {
                 a.forms.push(crate::agent_api::Form {
                     tool: None,
+                    kind: None,
                     infer_websearch: false,
                     owner: Default::default(),
                     id: "request".into(),
@@ -30,7 +31,10 @@ fn delivery_hidden_interruptions_keep_the_active_close_guard_and_button() {
                     resources: vec!["/fixture".into()],
                     message: String::new(),
                     supported: true,
+                    save: vec!["*".into()],
                     can_save: true,
+                    detail: None,
+                    review_v2: false,
                 });
                 a.selected = "request".into();
                 a.reasons

@@ -194,6 +194,11 @@ pub(crate) fn vertical_divider() -> El {
     vertical_divider_with("border-divider")
 }
 
+/// Multiple bindings are space-separated for assistive technology. A literal `/` key stays intact.
+pub(crate) fn shortcut_keys(hint: &str) -> String {
+    hint.replace(" / ", " ")
+}
+
 fn keybind_spec(hint: &str) -> rune_kit::Keybind {
     rune_kit::Keybind::new(&[hint])
         .keep_case()

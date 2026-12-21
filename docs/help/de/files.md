@@ -6,7 +6,7 @@ Der rechte Panel-Tab **Dateien** vereint das Durchsuchen von Checkouts, lokale �
 
 1. Öffnen Sie **Dateien** und wählen Sie **Arbeitsbereich**.
 2. Wählen Sie **Worktree ansehen**, wenn Sie einen anderen Checkout wünschen; klappen Sie Ordner nach Bedarf auf.
-3. Klicken Sie eine Dateizeile zur Auswahl an. Verwenden Sie deren Augenaktion, um die zentrale Vorschau zu öffnen oder zu schließen.
+3. Klicken Sie eine Dateizeile zur Auswahl an. Verwenden Sie deren Augenaktion, um die zentrale Vorschau auch ohne aktive Sitzung zu öffnen oder zu schließen. Das Schließen der Vorschau führt zur Projektansicht zurück; das Starten oder Auswählen einer Unterhaltung schließt sie.
 4. Verwenden Sie **Aktualisieren**, wenn der sichtbare Schnappschuss erneut geprüft werden soll.
 
 | Modus | Liest | Wirkung auf die Unterhaltung |
@@ -25,6 +25,17 @@ Workspace-Dateien mit `.mmd` öffnen sich als Diagramm. Mit **Quelltext anzeigen
 
 Workspace-Dateien mit `.html` oder `.htm` öffnen sich als gerenderte Vorschau. Mit **Quellcode anzeigen** bearbeiten Sie den Text, mit **HTML-Vorschau** sehen Sie den aktuellen Entwurf. Die Vorschau bleibt offline: Sie lädt keine externen oder benachbarten Dateien, und ihre Links verlassen die Seite nicht.
 
+## Text in Dateien suchen {#search-file-contents}
+
+1. Öffnen Sie **Dateien** und wählen Sie **Arbeitsbereich** für den Ordner oder das Worktree, das Sie durchsuchen möchten. Das funktioniert auch ohne aktive Sitzung.
+2. Geben Sie eine einzelne Zeile literalen Unicode-Texts in **In Dateien suchen…** ein (Leerzeichen bleiben erhalten, bis zu 512 Bytes) und schalten Sie bei Bedarf **Groß-/Kleinschreibung beachten** ein.
+3. Drücken Sie **Enter** oder wählen Sie **Suchen**, um die Suche zu starten. Wählen Sie während der Suche **Abbrechen**, um sie zu stoppen.
+4. Wählen Sie eine Ergebniszeile aus, um die Datei im Quelltext-Reader an der passenden 1-basierten Zeile zu öffnen.
+
+Die Ergebnisse zählen übereinstimmende Zeilen (bis zu 100 Zeilen pro Suche), nicht einzelne Vorkommen innerhalb einer Zeile. Jede Zeile hebt Treffer in einem Auszugsbudget von 400 Bytes hervor (das für einen längeren ersten Treffer erweitert werden kann); ein Auszug kann dennoch gekürzt sein, selbst wenn die Suche selbst nicht gekürzt wurde. Stoppt das Suchbudget oder das 100-Zeilen-Limit die Suche vorzeitig, zeigt CodeNomad einen Hinweis auf gekürzte Ergebnisse.
+
+Beim Öffnen eines Ergebnisses bleiben Ihr Nachrichtenentwurf, ungespeicherte Dateientwürfe, der Dateibaum in **Arbeitsbereich** und die Suchergebnisse erhalten, wenn Sie den Reader schließen. Verwenden Sie **Zurück zu Dateien**, um zum Dateibaum zurückzukehren und die Ergebnisse über **Ergebnisse anzeigen** griffbereit zu halten, oder **Suche leeren**, um Suchanfrage und Ergebnisse zu löschen. Unterstützt der verbundene Server keine Textsuche oder ist er ausgelastet, meldet CodeNomad die Nichtverfügbarkeit ohne lokalen Fallback. Die Suche innerhalb einer geöffneten Datei (**Strg/Cmd+F**) bleibt getrennt.
+
 ## Quelltext bearbeiten und sicher speichern {#edit-save}
 
 1. Öffnen Sie eine Textdatei im Arbeitsbereich mit ihrer Augenaktion.
@@ -39,6 +50,8 @@ Speichern schreibt die tatsächliche Datei im durchsuchten Checkout einschließl
 Wenn **Vorherigen Zustand wiederherstellen** aktiviert ist, öffnen Sie nach einem Neustart dieselbe Datei im selben Projekt und Worktree, um Ihren Entwurf wiederherzustellen. Hat sich die Datei auf dem Datenträger geändert, behält CodeNomad den Entwurf und weist auf den Konflikt hin. Das Original ändert sich nur beim ausdrücklichen Speichern. Jedes Desktop-Fenster behält bis zu 32 Dateientwürfe mit insgesamt höchstens 256 KiB. Das Schließen eines Fensters wird auch mit ungespeicherten Dateientwürfen fortgesetzt; Änderungen, die nicht gesichert werden konnten, öffnen sich in einem separaten Wiederherstellungsfenster mit **Kopieren**. **Aktualisieren** fragt nach, bevor ein Entwurf verworfen wird.
 
 Das Schließen der Leseansicht über die abschließende Schließen-Schaltfläche führt zur Unterhaltung zurück; das Eingabefeld bleibt darunter verfügbar. Wird die Seitenleiste mit **Rechte Seitenleiste** ausgeblendet oder ist das Fenster zu schmal für sie, bleibt die Leseansicht mit der frei gewordenen Breite geöffnet; erneutes Einblenden lässt sie unverändert. Ein Sitzungs-/Worktree-Wechsel leert die ausgewählte Leseansicht und garantiert kein Speichern ihres Entwurfs. Eine Browser-Vorschau ersetzt die Leseansicht; eine Datei zu öffnen setzt diese Ansicht auf Chat-Modus zurück.
+
+Wählen Sie unter Windows, macOS und Linux in der Symbolleiste der Leseansicht **Schwebendes Fenster**, um die Dateileseansicht auszulagern, während die Unterhaltung im Hauptfenster verfügbar bleibt. Wählen Sie **In Unterhaltung andocken** oder schließen Sie das schwebende Dokumentfenster, um die Leseansicht ohne Schreiben der Datei wieder anzudocken und denselben Entwurf zu behalten; das Schließen eines schwebenden Web-Vorschau-Fensters schließt diese Vorschau. Ein Wechsel zu einem anderen Projekt-Tab blendet das schwebende Fenster aus; die Rückkehr zu seinem zugehörigen Tab zeigt es wieder an, solange die Leseansicht geöffnet bleibt.
 
 Das Ersetzen und Schließen der Leseansicht betrifft nur den aktuellen Projekt-Tab. Mehrere Tabs desselben Projekts können unterschiedliche Dateien lesen oder eine Datei neben Chat-, Web- oder Missionsinhalten bereithalten. Die Auswahl zwischen Quelltext und Darstellung, die Editorauswahl und die Scrollposition bleiben bei Tab-Wechseln erhalten, solange Ziel und Modell im Speicher bleiben. Der Dateien-Modus wird pro Tab wiederhergestellt; Diff- und Zeilenumbruch-Einstellungen bleiben gemeinsam.
 

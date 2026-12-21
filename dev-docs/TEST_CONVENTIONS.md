@@ -5,3 +5,45 @@ For asynchronous changes, start with the [transition map](TRANSITIONS.md). When 
 Before adding a new qualification driver, browser probe or standalone test harness, read the documents that record the project's test methods — [`scripts/rune/QUALIFICATION.md`](../scripts/rune/QUALIFICATION.md), [`scripts/rune/web-README.md`](../scripts/rune/web-README.md) and [Contributing](../CONTRIBUTING.md) — and reuse an established method when it fits. Introduce new test infrastructure only when the existing methods do not cover the case.
 
 Document new drivers, probes and standalone test harnesses in those method documents in the same change so contributors and agents can discover and reuse them.
+
+## Checking the synthetic OpenCode request log
+
+The [Android server fixture test](../packages/rune-app/fixtures/android-native-serve.test.mjs)
+checks each HTTP response, then waits up to two seconds for all seven
+status and path pairs. The [synthetic endpoint](../packages/rune-app/fixtures/synthetic-opencode.mjs)
+appends each line asynchronously. The final `200 GET /api/location` can
+appear before the earlier `400 POST /api/session/ses_short/prompt`.
+Compare complete lines: a rejected session creation and a rejected prompt
+share the prefix `400 POST /api/session`.
+
+## Diagnosing a Chromium preview failure
+
+The [native workflow](../.github/workflows/rune-native.yml) groups two suites
+under **Run Chromium preview and automation tests**. Use the failing file and
+the first failed assertion to choose a reproduction. With the repository's Bun
+and Playwright Chromium installed, run the matching command from the root:
+
+```sh
+bun test --timeout 60000 ./packages/server-rs/src/previews/runtime.test.mjs
+bun test --timeout 60000 ./packages/opencode-plugins/src/automation/page/native-programs.test.ts
+```
+
+- The [preview runtime suite](../packages/server-rs/src/previews/runtime.test.mjs)
+  injects `runtime.html` into controlled pages. In the Back cases, distinguish
+  a failure to observe `traverse`, a missing `load`, a wrong `reload` flag and
+  a mismatch between the two visit signals. The case sets a 15-second test
+  timeout and a 3-second Playwright page default. On a timeout waiting for the
+  next `load`, compare the guest's click or submit, requests and navigation
+  commit with the wrapper's visit signals. For example, `#save-link` should
+  issue `POST .../save` before navigating to `.../next`. A commit with both
+  signals shifts the investigation to delivery of the incoming document's
+  `load` and the wrapper's wait. The wrapper snapshot is taken after failure
+  and can include a late result.
+- The [page program suite](../packages/opencode-plugins/src/automation/page/native-programs.test.ts)
+  runs the shipped automation programs on an offline Chromium page. The
+  `cdp` and `webkit` labels identify the program under test. `domTest` skips
+  a case when the Chromium executable is absent. Check the executed count
+  before reporting coverage.
+
+For native popup ownership, focus or renderer transfer, follow the
+[desktop host checks](BROWSER_AUTOMATION.md#focused-validation) separately.

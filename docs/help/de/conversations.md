@@ -33,6 +33,12 @@ Wählen Sie in der Sitzungssuche **Nur Favoriten**. **… ausgeblendete Treffer 
 
 Fenster am selben CodeNomad-Backend teilen die Favoriten für denselben geöffneten Ordner. Die Sitzungsbereinigung behält Favoriten und ihre übergeordneten Sitzungen; explizites Löschen bleibt möglich.
 
+## Unterhaltung exportieren {#export-conversation}
+
+Öffne die Unterhaltung und wähle in der **Befehlspalette** den Befehl **Unterhaltung exportieren (JSON)**. **Vertrauliche Daten teilweise ausblenden** ist standardmäßig aktiviert. IDs, Teilpfade und Berechtigungen können sichtbar bleiben. Prüfe die Datei vor der Weitergabe. Wenn du die Option deaktivierst, kann die Datei private Nachrichten, Befehle und geheime Zugangsdaten enthalten.
+
+Wähle **Exportieren** und dann einen Speicherort oder im Web **JSON herunterladen**. Die Datei enthält auch Nachrichten, die außerhalb des sichtbaren Verlaufs liegen. OpenCode lässt laufende Antworten, Shell-Befehle und Komprimierungen aus. Exporte über 32 MiB werden abgelehnt.
+
 ## Archivieren und wiederherstellen {#archive}
 
 Wählen Sie **Sitzung archivieren** in den Zeilenaktionen, um den Verlauf zu behalten und den inaktiven Zweig aus der normalen Ansicht auszublenden. Die ausgewählte Unterhaltung sowie laufende Arbeit und offene Fragen bleiben erreichbar. Archivieren beendet keine Arbeit, löscht keine Nachrichten und ändert nicht die eigenen Archivkennzeichen der Untersitzungen.
@@ -55,8 +61,8 @@ Markieren Sie Text in einer Nachricht und klicken Sie mit der rechten Maustaste 
 
 Bei aktivierter Startwiederherstellung stellt die Desktop-App Dateien und eingefügte Bilder in gespeicherten Entwürfen innerhalb der Anhangsgrenzen wieder her.
 
-Das Überfahren eines Bildanhangs zeigt eine Vorschau; mit **Bild vergrößern** öffnen Sie eine größere Ansicht.
-Mit **+** und **−** zoomen Sie. Wählen Sie die Prozentangabe, um das Bild ans Fenster anzupassen. **Esc** setzt zuerst den Zoom zurück und schließt dann die Vorschau.
+Das Überfahren eines Bildanhangs zeigt eine Vorschau; mit **Bild vergrößern** öffnen Sie einen Bildanhang oder ein Tool-Bild in einer größeren Ansicht.
+Mit **+** und **−** zoomen Sie, und über die Prozentangabe passen Sie das Bild ans Fenster an. Bei angepasster Größe wechseln Sie mit **←** und **→** zwischen Bildern derselben Antwort oder Anhangsgruppe. **Esc** setzt zuerst den Zoom zurück und schließt dann die Vorschau.
 
 1. Schreiben Sie in der ausgewählten Unterhaltung. Ein Unterhaltungswechsel behält deren Entwurf, statt ihn zu senden.
 2. Wählen Sie für Dateien dieses Geräts **Datei anhängen…** im Menü **Weitere Aktionen** des Eingabefelds oder legen Sie sie ab bzw. fügen Sie sie ein; oder geben Sie `@` ein, um Projektdateien, Agenten oder Skills auszuwählen.
@@ -64,12 +70,12 @@ Mit **+** und **−** zoomen Sie. Wählen Sie die Prozentangabe, um das Bild ans
 
 | Eingabe | Quelle und Wirkung |
 | --- | --- |
-| Geräteanhang | Auswahl, Ablegen oder Zwischenablage liest Bytes vom Gerät mit der Oberfläche; dies ist kein Serverpfad |
-| Projekt-`@`-Referenz | Wird im Projekt/der Location der Unterhaltung auf dem Backend aufgelöst, einschließlich ihres Worktrees |
+| Geräteanhang | Auswahl, Ablegen oder Zwischenablage liest Bytes vom Gerät mit der Oberfläche; dies ist kein Serverpfad. Geben Sie `@` ein, um bereits im aktuellen Entwurf angehängte Bild-, Audio- oder Videodateien unter **Anhänge** zu erwähnen und eine Markierung wie `[Image #1]` einzufügen, ohne den Anhang zu duplizieren |
+| Projekt-`@`-Referenz | Wird im Projekt/der Location der Unterhaltung auf dem Backend aufgelöst, einschließlich ihres Worktrees. Das Anhängen von `#7` oder `#10-25` und die Auswahl des Ergebnisses hängen eine UTF-8-Textaufnahme dieser Zeilen an (bis zu 5 MiB Lesegröße, zählt zum Anhangsbudget); **Tab** vervollständigt ohne Lesen und **Shift+Enter** behält nur den Pfad |
 | Agentenerwähnung | Hängt die ausgewählte Agentenreferenz an, statt vergangene Nachrichten zu ändern |
 | Skill | Durchsucht die Skills der Location nach Name/Beschreibung und hängt eine entfernbare Skill-Auswahl an |
 
-Gerätedateien müssen lesbar sein und ins Anhangsbudget passen: höchstens je 5 MiB, 10 Dateien und insgesamt 20 MiB. Eine abgelehnte Datei wird nicht angehängt; prüfen Sie den Hinweis, statt den Erfolg der gesamten Auswahl anzunehmen.
+Gerätedateien müssen lesbar sein und ins Anhangsbudget passen: höchstens je 20 MiB, 10 Dateien und insgesamt 20 MiB. Eine abgelehnte Datei wird nicht angehängt; prüfen Sie den Hinweis, statt den Erfolg der gesamten Auswahl anzunehmen.
 
 Die Auswahl eines Skills entfernt das `@query`-Token und fügt einen Chip hinzu. Senden leert diese Auswahl im Eingabefeld, nicht die von OpenCode bereits mit der gesendeten Nachricht gespeicherten Anweisungen. Historische Nachrichten behalten Skill-Bezeichnungen.
 
@@ -87,7 +93,7 @@ Entwürfe sind clientseitiger Arbeitszustand, keine gemeinsamen nativen Nachrich
 
 ## Befehle und Shell-Modus {#commands-shell}
 
-1. Geben Sie `/` ein, wählen Sie einen gefundenen benutzerdefinierten Befehl und geben Sie dessen Argumente an.
+1. Geben Sie `/` ein, wählen Sie einen benutzerdefinierten Befehl und geben Sie dessen Argumente an. Um einen Entwurf als Argumente zu verwenden, geben Sie am Anfang des Entwurfs `/` ein und wählen Sie den Befehl. Der Text hinter dem Cursor bleibt erhalten.
 2. Für einen direkten Shell-Befehl geben Sie `!` am Anfang eines leeren Eingabefelds ein — oder beim Lesen der Unterhaltung bei leerem Eingabefeld —, um es zu fokussieren und den **Shell-Modus** zu aktivieren.
 3. Senden Sie den Befehl. Der Befehl und seine Ausgabe erscheinen wie ein Shell-Aufruf des Agents im Gespräch. Verlassen Sie den Shell-Modus ohne Ausführung mit Escape oder mit Backspace im leeren Feld.
 
@@ -136,11 +142,19 @@ Ein Ziel gehört zu seiner Unterhaltung: Untersitzungen und Abzweigungen beginne
 
 Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann nicht rückgängig gemacht werden und macht bereits erledigte Arbeit nicht rückgängig. Ohne Automationen oder mit einem OpenCode-Dienst ohne Automations-API erscheint der Block nicht.
 
+## Hintergrundaufgaben der Sitzung verfolgen {#background-jobs}
+
+1. Öffnen Sie **Status** im rechten Panel während einer aktiven Unterhaltung und klappen Sie **Hintergrundaufgaben** aus, getrennt von den Worktree-gebundenen **Hintergrund-Shells**.
+2. Jede Zeile zeigt eine Hintergrundaufgabe ohne Shell (**Subagent**, **Bild**, **Video** oder **Code Mode**) mit ihrem Zustand (**Läuft**, **Abgeschlossen**, **Fehlgeschlagen** oder **Abgebrochen**), Titel, echtem Fortschrittsbalken sofern gemeldet, Phase oder Statusmeldung sowie geschätzter Restzeit während der Ausführung. Zeigen Sie auf eine Zeile, fokussieren Sie sie, drücken Sie `Eingabe` oder `Leertaste` oder tippen Sie darauf, um die vollständigen begrenzten Details zu lesen.
+3. Bei mehr als 32 Aufgaben blättern Sie über **Vorherige Seite** und **Nächste Seite** durch alle Einträge. Klappen Sie **Hintergrundaufgaben** ein, blenden Sie den Abschnitt aus oder ordnen Sie ihn über **Rechtes Panel anpassen** neu an.
+
+Dieser Abschnitt ist schreibgeschützt und bietet keine Stopp- oder Abbruchfunktionen. Er startet eingeklappt, lädt erst nach dem Ausklappen für die aktive Unterhaltung, klappt beim Wechsel der Unterhaltung wieder ein, aktualisiert sich im ausgeklappten Zustand bei Aufgaben-Ereignissen, zeigt **Keine Hintergrundaufgaben.** bei leerer Liste und **Erneut versuchen**, falls ein vorübergehender Lesefehler auftritt. Stellt ein OpenCode-Dienst diese Route nicht bereit, bleibt der Abschnitt ausgeblendet.
+
 ## Abzweigen, rückgängig machen und Fehler beheben {#fork-errors}
 
 Rückgängig setzt den ursprünglichen Text anstelle des Entwurfs ins Eingabefeld und stoppt zuvor eine laufende Antwort. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.
 
-1. Wählen Sie an einer Nachricht **Nach dieser Nachricht abzweigen (Fork)**, um nach diesem Punkt eine Unterhaltung anzulegen, ohne das Original zu ersetzen.
+1. Wählen Sie **Nach dieser Nachricht abzweigen (Fork)**, um ab dieser Stelle eine eigene Unterhaltung zu beginnen. Die Kopie erscheint auf der obersten Ebene der Sitzungsliste. Das Original bleibt erhalten.
 2. Prüfen Sie zum Rückgängigmachen **Änderungen bis hierhin rückgängig machen (löscht Nachrichten)** sorgfältig. Die Palette bietet **Letzte Nachricht rückgängig machen** beim neuesten Gesprächsbeitrag an, wenn eine Benutzernachricht rückgängig gemacht werden kann, und **Letzte Nachricht wiederherstellen**, wenn eine Rücknahme vorgemerkt ist.
 3. Prüfen Sie bei fehlgeschlagener Ausführung vor erneutem Senden **Sitzungsfehler**, den Antwortfehler und gegebenenfalls Details unter **Senden fehlgeschlagen**.
 

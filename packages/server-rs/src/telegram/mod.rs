@@ -1,0 +1,18 @@
+//! Native Telegram bridge on top of Direct threads (`Fil direct`, `dev-docs/TELEGRAM_BRIDGE.md`).
+//! Centralizes one Bot API adapter per server, one-time pairing codes, per-chat revocable
+//! principals, and bidirectional thread <-> chat/topic mirroring.
+pub mod api;
+pub mod model;
+mod routes;
+mod routing;
+pub mod store;
+mod worker;
+
+#[cfg(test)]
+mod bridge_tests;
+#[cfg(test)]
+mod tests;
+
+pub use routes::routes;
+pub use store::TelegramState;
+pub use worker::run;

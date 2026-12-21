@@ -133,13 +133,11 @@ pub(super) fn bounded_option_description(
             &reveal_accessible,
             locked,
             crate::screen::action_tx(scope, move |s: &mut State, _tx| {
-                if let Some(d) = s
-                    .agent
-                    .as_mut()
-                    .filter(|a| !a.forms_mutating())
-                    .and_then(|a| a.drafts.get_mut(&rid))
-                {
-                    d.reveal_option_description(&rval);
+                if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
+                    a.note_question_interaction(&rid.0);
+                    if let Some(d) = a.drafts.get_mut(&rid) {
+                        d.reveal_option_description(&rval);
+                    }
                 }
             }),
         )
@@ -159,6 +157,12 @@ pub(super) fn field_description(field: &serde_json::Value) -> Option<&str> {
         .as_str()
         .map(str::trim)
         .filter(|desc| !desc.is_empty())
+}
+
+pub(super) fn raw_field_description(field: &serde_json::Value) -> Option<&str> {
+    field["description"]
+        .as_str()
+        .filter(|desc| !desc.trim().is_empty())
 }
 
 fn is_websearch_provider_form(form: &Form) -> bool {

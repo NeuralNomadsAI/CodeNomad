@@ -33,6 +33,15 @@ struct VerifiedMutationTask {
     connect_error: String,
 }
 
+fn mutation_error_outcome(is_form: bool, err: sidecars::MutationError) -> MutationOutcome {
+    let message = err.to_string();
+    if err.is_definitive_refusal() {
+        MutationOutcome::Refused { is_form, message }
+    } else {
+        MutationOutcome::Uncertain { is_form, message }
+    }
+}
+
 fn spawn_verified_mutation(task: VerifiedMutationTask) {
     let VerifiedMutationTask {
         backend,
@@ -81,8 +90,6 @@ fn spawn_verified_mutation(task: VerifiedMutationTask) {
             MutationOutcome::Refused {
                 is_form,
                 message: connect_error,
-                #[cfg(target_arch = "wasm32")]
-                unauthorized: false,
             }
         } else {
             match op {
@@ -93,53 +100,13 @@ fn spawn_verified_mutation(task: VerifiedMutationTask) {
                     };
                     match result {
                         Ok(sidecar) => MutationOutcome::Saved(sidecar),
-                        Err(err) => {
-                            #[cfg(target_arch = "wasm32")]
-                            let unauthorized =
-                                matches!(err, sidecars::MutationError::Refused { status: 401, .. });
-                            if err.is_definitive_refusal() {
-                                MutationOutcome::Refused {
-                                    is_form,
-                                    message: err.to_string(),
-                                    #[cfg(target_arch = "wasm32")]
-                                    unauthorized,
-                                }
-                            } else {
-                                MutationOutcome::Uncertain {
-                                    is_form,
-                                    message: err.to_string(),
-                                    #[cfg(target_arch = "wasm32")]
-                                    unauthorized,
-                                }
-                            }
-                        }
+                        Err(err) => mutation_error_outcome(is_form, err),
                     }
                 }
-                ExpectedSideCarOp::Deleted { id, .. } => {
-                    match sidecars::delete(&backend, &id).await {
-                        Ok(()) => MutationOutcome::Deleted(id),
-                        Err(err) => {
-                            #[cfg(target_arch = "wasm32")]
-                            let unauthorized =
-                                matches!(err, sidecars::MutationError::Refused { status: 401, .. });
-                            if err.is_definitive_refusal() {
-                                MutationOutcome::Refused {
-                                    is_form,
-                                    message: err.to_string(),
-                                    #[cfg(target_arch = "wasm32")]
-                                    unauthorized,
-                                }
-                            } else {
-                                MutationOutcome::Uncertain {
-                                    is_form,
-                                    message: err.to_string(),
-                                    #[cfg(target_arch = "wasm32")]
-                                    unauthorized,
-                                }
-                            }
-                        }
-                    }
-                }
+                ExpectedSideCarOp::Deleted { id } => match sidecars::delete(&backend, &id).await {
+                    Ok(()) => MutationOutcome::Deleted(id),
+                    Err(err) => mutation_error_outcome(is_form, err),
+                },
             }
         };
         let _ = out.send(outcome).await;
@@ -356,10 +323,7 @@ impl SideCarsSection {
             self.submitting = false;
             self.busy_id = None;
             // A refusal (including cancellation before dispatch) never needs readback.
-            if let Ok(MutationOutcome::Refused {
-                is_form, message, ..
-            }) = received
-            {
+            if let Ok(MutationOutcome::Refused { is_form, message }) = received {
                 self.record_mutation_error(is_form, message, active);
                 return true;
             }
@@ -396,9 +360,7 @@ impl SideCarsSection {
                 prefs.publish_sidecar_change(backend, event);
             } else {
                 let (is_form, message) = match received {
-                    Ok(MutationOutcome::Uncertain {
-                        is_form, message, ..
-                    }) => (is_form, message),
+                    Ok(MutationOutcome::Uncertain { is_form, message }) => (is_form, message),
                     _ => (flight.is_form, t("rune.connect_error").to_owned()),
                 };
                 self.record_mutation_error(is_form, message, active);

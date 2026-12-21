@@ -84,6 +84,28 @@ impl Http {
         backend.session = "session".into();
         Self { listener, backend }
     }
+    pub fn attested(server_id: &str, capabilities: &[&str]) -> Self {
+        let id = server_id.to_owned();
+        let caps: Vec<String> = capabilities.iter().map(|&cap| cap.to_owned()).collect();
+        crate::platform::block_on(async move {
+            let http = Self::new().await;
+            let backend = http.backend.clone();
+            let attest = tokio::spawn(async move { backend.attest_server().await.unwrap() });
+            http.accept()
+                .await
+                .reply(
+                    200,
+                    serde_json::json!({
+                        "apiContract": 1,
+                        "serverId": id,
+                        "capabilities": caps,
+                    }),
+                )
+                .await;
+            assert_eq!(wait(attest).await.unwrap(), id);
+            http
+        })
+    }
     pub fn ui(&self, store: Store, instance: &str) -> Ui {
         let mut ui = Ui::new(
             self.backend.clone(),
@@ -112,14 +134,28 @@ impl Http {
     }
     pub async fn accept(&self) -> Request {
         loop {
-            if let Some(request) = self.accept_request().await {
+            if let Some(request) = Self::read_request(self.accept_socket().await).await {
                 return request;
             }
         }
     }
 
-    async fn accept_request(&self) -> Option<Request> {
-        let (mut socket, _) = wait(self.listener.accept()).await.unwrap();
+    // Concurrent fixtures must accept the next connection even if a pooled
+    // socket is idle. Read its request inside the per-connection task.
+    pub async fn accept_socket(&self) -> TcpStream {
+        wait(self.listener.accept()).await.unwrap().0
+    }
+
+    pub async fn read_until_closed(
+        socket: TcpStream,
+        hold: &codenomad_client::Sender<()>,
+    ) -> Option<Request> {
+        codenomad_client::runtime::until_closed(hold, Self::read_request(socket))
+            .await
+            .flatten()
+    }
+
+    async fn read_request(mut socket: TcpStream) -> Option<Request> {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
             bytes.push(wait(socket.read_u8()).await.ok()?);

@@ -37,6 +37,8 @@ pub(super) const NEW_FOLDER_PANEL: &str = "directory-browser-new-folder-panel";
 pub(super) const NEW_FOLDER_INPUT: &str = "directory-browser-new-folder-input";
 #[cfg(test)]
 pub(super) const NEW_FOLDER_FOCUS: &str = "directory-browser-new-folder-input/value/input";
+pub(super) const NEW_FOLDER_ERROR: &str = "directory-browser-new-folder-error";
+pub(super) const NEW_FOLDER_ACTIONS: &str = "directory-browser-new-folder-actions";
 pub(super) const NEW_FOLDER_CONFIRM: &str = "directory-browser-new-folder-confirm";
 pub(super) const NEW_FOLDER_CANCEL: &str = "directory-browser-new-folder-cancel";
 pub(super) const CANCEL_BUTTON: &str = "directory-browser-cancel";

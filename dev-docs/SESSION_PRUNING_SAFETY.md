@@ -88,6 +88,47 @@ and `packages/opencode-plugins/src/opencode/session-pruning/transaction.ts`.
 Use the shared daemon for native writes; keep direct writers and concurrent
 daemon instances away from its database.
 
+## Message prune flow
+
+Choose **Remove tools and reasoning from this response** on a completed
+assistant reply. The [menu](../packages/rune-app/src/chat/message_actions/menu.rs)
+checks for technical parts. The [action](../packages/rune-app/src/chat/message_actions/state.rs)
+requires an idle session and settled history. The [native execution claim](#native-ownership)
+protects the write if another turn starts after confirmation.
+
+1. **Preview and confirmation**: Single-message Prune calls
+   `POST /api/workspaces/:id/session-pruning/preview` and requires
+   `liveMutation: true` and a valid `revision`. In the
+   [single-message fixture](../packages/rune-app/src/chat/message_actions/tests/fork_and_streaming.rs),
+   the preview for `answer` lists a tool at index 5 and reasoning at index 2.
+   The [client](../crates/codenomad-client/src/message_actions/prune.rs) sorts
+   these into `indexes: [2, 5]`. The dialog shows the counts. Multi-message
+   turns confirm local counts first, then resolve each message through
+   `prune_selected_parts` ([SESSION_PRUNING_RPC.md](SESSION_PRUNING_RPC.md)). Scope
+   changes drop pending confirmations and stale outcomes.
+2. **Indexes and revision**: Confirming sends `POST .../session-pruning/prune` only
+   when connection, workspace, session and directory match the preview. Selected-part
+   and turn deletes capture the preview `revision` before reading the native message
+   and require exact index-kind parity. The submitted `revision` and sorted `indexes`
+   bind directly to `planPrune` under the
+   [transactional check](#identity-transaction-and-replay)
+   ([planner.ts](../packages/opencode-plugins/src/opencode/session-pruning/planner.ts));
+   the client requires a `pruned` reply matching `messageID`, `removedCount` and a
+   valid `revision`.
+3. **Rejection**: Ambiguous local parts fail before HTTP
+   ([pruning.rs](../packages/rune-app/src/chat/message_actions/pruning.rs)). Drift
+   between preview and message read aborts before `prune`; stale revisions, invalid
+   indexes or active claims block the write. For a failed request in the
+   current view, follow the error dialog in
+   [dispatch.rs](../packages/rune-app/src/chat/message_actions/dispatch.rs).
+4. **Reread**: Settled `Prune` and `PruneParts` attempts refresh revert-boundary
+   metadata and resume the active reader on `Bookmark::Latest`
+   ([lifecycle.rs](../packages/rune-app/src/chat/reader/lifecycle.rs)), reconciling
+   the transcript with committed storage.
+
+Compare the [pruning tests](../packages/rune-app/src/chat/message_actions/tests/pruning.rs)
+with the [dialog tests](../packages/rune-app/src/chat/message_actions/tests/dialogs_and_speech.rs).
+
 ## Meaning of deletion
 
 - **UI**: A prune event invalidates the affected display and clears the

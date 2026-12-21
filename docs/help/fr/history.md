@@ -48,6 +48,20 @@ La recherche déplie le résultat sélectionné. S’il est masqué, affichez so
 
 Dans **Groupes d’outils**, désactivez l’œil pour afficher chaque appel séparément, ou utilisez le chevron pour ouvrir les groupes par défaut. Chaque type d’outil garde son propre réglage de visibilité. **Tout** ouvre les groupes par défaut ; les autres préréglages les laissent réduits.
 
+## Inspecter l’utilisation du contexte {#context-usage}
+
+1. Sélectionnez une conversation active, puis sélectionnez la jauge de contexte dans l’en-tête de la conversation pour ouvrir **Utilisation du contexte**.
+2. Utilisez **Actualiser** pour lire un nouvel instantané à la demande, ou **Annuler** pour interrompre une lecture en cours. Appuyez sur **Échap** ou sélectionnez **Fermer l'utilisation du contexte** pour fermer la fenêtre et rendre le focus à la jauge.
+
+CodeNomad ne lit l’utilisation du contexte que lorsque vous ouvrez ou actualisez **Utilisation du contexte** ; aucune lecture en arrière-plan n’a lieu lorsque la fenêtre est fermée.
+
+- **Fenêtre** affiche le **Dernier prompt mesuré** issu du dernier tour du modèle, les jetons de sortie et de raisonnement, ainsi que le seuil de compaction ou la réserve éventuels. Lorsque le modèle n’indique pas de limite, **Limite de contexte** affiche **Inconnue**.
+- **Répartition estimée** regroupe les parts approximatives de jetons par catégorie et affiche le total estimé. Les jetons mesurés du dernier prompt et la répartition estimée suivent deux calculs distincts et peuvent différer.
+- **Cache et compaction** résume les lectures et écritures du cache, l’entrée hors cache, les défauts de cache et l’état de compaction.
+- **Étapes récentes** trace l’évolution bornée de la taille du prompt et les variations signées par étape, y compris les baisses négatives après compaction ou réduction.
+
+Aucun texte de prompt, chemin de fichier ou contenu d’outil n’est chargé par cette vue. Lorsque le moteur OpenCode ou le serveur connecté ne prend pas en charge l’utilisation du contexte, **Utilisation du contexte** distingue cette capacité absente d’une session vide.
+
 ## Compacter une session {#compact-session}
 
 1. Sélectionnez la conversation voulue.

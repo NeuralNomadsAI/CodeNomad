@@ -44,6 +44,8 @@ pub struct Panels {
     pub(crate) tab_strip_menu_open: bool,
     pub(crate) pending_header_palette: bool,
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
+    pub(crate) direct: Box<super::direct::Host>,
+    pub(crate) context_inspector: Box<super::context_inspector::Host>,
     pub(crate) new_instance_launcher: Box<super::new_instance_launcher::LauncherMenu>,
     pub(crate) worktree_dialogs: Box<super::worktree_dialogs::Host>,
     pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
@@ -79,6 +81,8 @@ impl Default for Panels {
             tab_strip_menu_open: false,
             pending_header_palette: false,
             directory_browser: Box::default(),
+            direct: Box::default(),
+            context_inspector: Box::default(),
             new_instance_launcher: Box::default(),
             worktree_dialogs: Box::default(),
             tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState::default(),
@@ -426,6 +430,7 @@ impl Panels {
         self.directory_browser.dismiss();
         self.new_instance_launcher.dismiss();
         self.worktree_dialogs.dismiss();
+        self.context_inspector.dismiss();
     }
 
     pub fn dismiss_outside(s: &mut State, tx: &mut Tx) {

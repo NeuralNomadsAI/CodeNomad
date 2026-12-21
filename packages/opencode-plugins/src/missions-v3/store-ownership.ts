@@ -1,12 +1,13 @@
+import { randomUUID } from "node:crypto"
 import { hubSlot } from "./runtime-hub"
 import {
   MISSION_MAX_REPORTS, MISSION_MAX_RUNS, activeRun, decodeMissionDoc, isLiveMissionStatus,
-  isTerminalMissionStatus, missionDocKey, passID, pruneDeferredTicks, stripUndefined,
+  isTerminalMissionStatus, missionDocKey, missionEpochKey, passID, pruneDeferredTicks, stripUndefined,
   validateMissionDocInvariants, type MissionDocV3, type MissionNodeV3,
 } from "./schema"
 import {
   MissionStoreError, checkChildDependency, openAssignment, recomputeNodeReadiness,
-  requireRevision, withReportTiming,
+  requireRevision, withReportTiming, type MissionStorageAdapter,
 } from "./store-graph"
 
 // Independently loaded plugin copies write the same project KV documents.
@@ -24,6 +25,12 @@ export type TaskAssignment = { readonly key: string; readonly sessionID?: string
 export type ReportWorker = { id: string; sessionID: string; order: number; byCoordinator: boolean }
 export type WorkerChange = { worker?: ReportWorker; assignment?: TaskAssignment; replay?: boolean }
 export type SessionOwner = { mission: MissionDocV3; node?: MissionNodeV3; order?: number }
+export interface MissionReadSnapshot {
+  readonly epoch: string
+  readonly docs: readonly MissionDocV3[]
+  readonly byId: ReadonlyMap<string, MissionDocV3>
+  readonly ownerOf: (sessionID: string) => SessionOwner | null | undefined
+}
 export type BuildParentNode = (
   child: MissionDocV3, existing: MissionNodeV3 | undefined, parent: MissionDocV3, updatedAt: number,
 ) => MissionNodeV3
@@ -32,6 +39,17 @@ export const projectLocks = hubSlot("store.projectLocks", () => new Map<string, 
 export const wakePaths = hubSlot("store.wakePaths", () => new Set<Set<string>>())
 export const openingPaths = hubSlot("store.openingPaths", () => new Map<AbortController, string[]>())
 export const openingDispatches = hubSlot("store.openingDispatches", () => new Map<string, OpeningDispatch>())
+export const readSnapshots = new Map<string, MissionReadSnapshot>()
+
+export async function bumpReadEpoch(storage: MissionStorageAdapter, projectToken: string): Promise<void> {
+  readSnapshots.delete(projectToken)
+  const epochKey = missionEpochKey(projectToken)
+  try {
+    await storage.set(epochKey, randomUUID())
+  } catch {
+    await storage.remove(epochKey).catch(() => undefined)
+  }
+}
 
 export const { reservedSessions, removingMissions } = hubSlot("store.reservations", () => ({
   reservedSessions: new Map<string, SessionReservation | null>(),
@@ -328,6 +346,15 @@ async function workerBindings(
     workerOrder: orders.size ? Object.fromEntries(orders) : undefined,
     workerExecution: execution.size ? Object.fromEntries(execution) : undefined,
   }
+}
+
+export function snapshotOwner(
+  snapshot: MissionReadSnapshot,
+  sessionID: string,
+): SessionOwner | undefined {
+  const assignment = snapshot.ownerOf(sessionID)
+  if (assignment === null) throw new MissionStoreError("conflict", "Ambiguous Mission assignment")
+  return assignment
 }
 
 export function findOwnerInDocs(

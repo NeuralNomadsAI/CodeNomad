@@ -31,6 +31,7 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     }));
     ui.forms.push(Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-r2m1".into(),
@@ -92,7 +93,10 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         resources: vec!["/synthetic/27a.rs".into()],
         message: "First pending permission for model-search width resize check.".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.permissions.push(Permission {
         session_id: String::new(),
@@ -103,7 +107,10 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         resources: vec!["/synthetic/27b.rs".into()],
         message: "Second pending permission for model-search width resize check.".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-27a".into(), TextEdit::new(""));
     ui.reasons.insert("perm-27b".into(), TextEdit::new(""));
@@ -191,7 +198,10 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         resources: vec!["/synthetic/perm-29.rs".into()],
         message: "Approve edit for Tab-focus interruption reveal check.".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-29".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (390.0, 400.0), Env::new(false, 1.0));
@@ -281,7 +291,10 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
             .collect(),
         message: "Saturated permission dock.".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-31".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (320.0, 420.0), Env::new(false, 1.0));
@@ -389,6 +402,7 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     ui.selected = "form-33".into();
     let form_33 = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-33".into(),
@@ -466,7 +480,10 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
         resources: vec!["/synthetic/footer-focus.rs".into()],
         message: "Keep footer action visible when viewport shrinks.".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-34".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (390.0, 600.0), Env::new(false, 1.0));

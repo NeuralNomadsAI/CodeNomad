@@ -1,14 +1,18 @@
 pub(crate) mod blank_cleanup;
 pub(crate) mod command_palette;
+pub(crate) mod context_inspector;
+pub(crate) mod direct;
 pub(crate) mod directory_browser;
 pub(crate) mod new_instance_launcher;
 pub(crate) mod notifications;
 mod panels;
 pub(crate) use panels::HEADER_MENU_TRIGGER;
 pub(crate) mod render;
+mod retry;
 mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
+pub(crate) mod session_target;
 pub(crate) mod shortcuts;
 pub(crate) use shortcuts::occludes_preview;
 mod sidebar;
@@ -19,6 +23,7 @@ mod sidebar_filters_tests;
 pub(crate) mod status_automations;
 pub(crate) mod status_background_shells;
 pub(crate) mod status_goal;
+pub(crate) mod status_jobs;
 pub(crate) mod status_permissions;
 pub(crate) mod status_services;
 pub(crate) mod status_usage;
@@ -224,10 +229,21 @@ pub fn view(
                 .on_background_press(Panels::dismiss_outside)
                 .child(crate::settings::direct_entry(s, touch, skip_tab))
                 .child(notifications::direct_history_entry(s, touch, skip_tab))
+                .child(direct::direct_entry(s, touch, skip_tab))
                 .children(direct_remote_control_entry(s, touch, skip_tab)),
         )
         .child(body(s, cx, conversation).remaining())
     }
+}
+
+fn file_reader(s: &State) -> El {
+    crate::files::view::in_shell(
+        s,
+        crate::files::view::AttachHooks {
+            draft_admissible: crate::workspace::attachment_draft_admissible,
+            draft_changed: crate::workspace::draft_changed,
+        },
+    )
 }
 
 fn body(
@@ -252,6 +268,7 @@ fn body(
         Screen::Launcher(_) if crate::git::has_preview(s) => {
             crate::git::reader(s, crate::workspace::draft_changed)
         }
+        Screen::Launcher(_) if crate::files::has_preview(s) => file_reader(s),
         Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
@@ -314,13 +331,7 @@ impl Panels {
         } else if crate::git::has_preview(s) {
             crate::git::reader(s, crate::workspace::draft_changed)
         } else if crate::files::has_preview(s) {
-            crate::files::view::in_shell(
-                s,
-                crate::files::view::AttachHooks {
-                    draft_admissible: crate::workspace::attachment_draft_admissible,
-                    draft_changed: crate::workspace::draft_changed,
-                },
-            )
+            file_reader(s)
         } else if workspace::mission_has_reader(s) {
             workspace::mission_reader(s).remaining()
         } else {
@@ -347,6 +358,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= directory_browser::poll(s, tx);
     changed |= new_instance_launcher::poll(s, tx);
     changed |= worktree_dialogs::poll(s, tx);
+    changed |= context_inspector::poll(s, tx);
     changed |= command_palette::poll(s, tx);
     changed
 }
@@ -502,6 +514,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || new_instance_launcher::handle_key(s, event, tx)
         || session_actions::handle_key(s, event, tx)
         || worktree_dialogs::handle_key(s, event, tx)
+        || context_inspector::handle_key(s, event, tx)
         || tab_rename::handle_key(s, event, tx)
         || command_palette::handle_key(s, event, tx)
     {
@@ -551,12 +564,14 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             crate::git::restore_reading_if_closed(s, true, tx);
             return true;
         }
-        if crate::files::has_preview(s) && !s.screen.is_launcher() {
+        if !launcher_replaces_project(s)
+            && crate::launcher::pending_selection(s).is_none()
+            && crate::files::has_preview(s)
+        {
             if let Some(files) = &mut s.files {
                 files.close_reader();
             }
-            crate::chat::reading::restore_position(s, tx);
-            tx.focus("composer", tx.focus_visible() || tx.by_keys());
+            crate::files::view::return_to_chat(s, tx);
             return true;
         }
         if workspace::mission_has_reader(s) {

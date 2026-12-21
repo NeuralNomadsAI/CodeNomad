@@ -19,6 +19,7 @@ import {
   type JsonObj, type LegacyAutomation,
 } from "./migrate-replay"
 import { MissionStoreV3, hasBlockedByCycle, recomputeNodeReadiness, withReportTiming, type MissionStorageAdapter } from "./store"
+import { bumpReadEpoch, readSnapshots, withProjectLock } from "./store-ownership"
 
 const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
 const LEGACY_JOURNAL_PREFIX = "codenomad-missions/v2"
@@ -377,16 +378,26 @@ export async function recoverGlobalProjectMissions(
     report = await convertLegacy(storage, GLOBAL_PROJECT, projectID, projectCanonical, now, listAutomations)
   } else {
     const prefix = missionProjectPrefix(globalToken), missionIDs: string[] = []
-    for (const entry of await scanAll(storage, prefix)) {
-      const suffix = entry.key.slice(prefix.length)
-      if (!suffix || suffix.startsWith("_") || suffix.includes("/")) continue
-      const decoded = decodeMissionDocOption(entry.value)
-      if (decoded._tag === "None") continue
-      const key = missionDocKey(token, decoded.value.id)
-      if ((await storage.get(key)) !== undefined) continue
-      await storage.set(key, { ...decoded.value, projectID } as unknown as Schema.Json)
-      missionIDs.push(decoded.value.id)
-    }
+    const entries = await scanAll(storage, prefix)
+    await withProjectLock(`missions-v3:${token}`, async () => {
+      let wrote = false
+      try {
+        for (const entry of entries) {
+          const suffix = entry.key.slice(prefix.length)
+          if (!suffix || suffix.startsWith("_") || suffix.includes("/")) continue
+          const decoded = decodeMissionDocOption(entry.value)
+          if (decoded._tag === "None") continue
+          const key = missionDocKey(token, decoded.value.id)
+          if ((await storage.get(key)) !== undefined) continue
+          wrote = true
+          readSnapshots.delete(token)
+          await storage.set(key, { ...decoded.value, projectID } as unknown as Schema.Json)
+          missionIDs.push(decoded.value.id)
+        }
+      } finally {
+        if (wrote) await bumpReadEpoch(storage, token)
+      }
+    })
     report = { skipped: false, migrated: missionIDs.length, skippedTombstones: 0, deduplicated: 0, missionIDs: missionIDs.sort() }
     // `global` documents may come from an earlier converter; the copies are repaired from the folder's v2 records.
     await repairMigratedMissions(storage, projectID, projectCanonical, now, listAutomations)
@@ -517,17 +528,47 @@ async function convertLegacy(
   const byId = linkLegacyParents(survivors)
 
   const writtenIDs: string[] = []
-  for (const doc of byId.values()) {
-    const fixed: MissionDocV3 = stripUndefined({
-      ...doc,
-      rootID: resolveLegacyRoot(byId, doc.id),
-      nodes: doc.nodes.slice(0, MISSION_MAX_NODES),
-      schedules: doc.schedules.slice(0, MISSION_MAX_SCHEDULES),
+  if (repairBefore === undefined) {
+    await withProjectLock(`missions-v3:${token}`, async () => {
+      let wrote = false
+      try {
+        for (const doc of byId.values()) {
+          const fixed: MissionDocV3 = stripUndefined({
+            ...doc,
+            rootID: resolveLegacyRoot(byId, doc.id),
+            nodes: doc.nodes.slice(0, MISSION_MAX_NODES),
+            schedules: doc.schedules.slice(0, MISSION_MAX_SCHEDULES),
+          })
+          const key = missionDocKey(token, fixed.id)
+          if ((await storage.get(key)) !== undefined) continue
+          const stopped = fixed.status === "stopped" || stoppedPasses.has(fixed.id)
+          const validated = decodeMissionDocOption(stopped ? stopPass(fixed, replayed.get(fixed.id)?.lastDispatch) : fixed)
+          if (validated._tag !== "Some") continue
+          try {
+            validateMissionDocInvariants(validated.value)
+          } catch {
+            continue
+          }
+          wrote = true
+          readSnapshots.delete(token)
+          await storage.set(key, validated.value as unknown as Schema.Json)
+          writtenIDs.push(validated.value.id)
+        }
+      } finally {
+        if (wrote) await bumpReadEpoch(storage, token)
+      }
     })
-    const key = missionDocKey(token, fixed.id)
-    const stored = await storage.get(key)
-    const stopped = fixed.status === "stopped" || stoppedPasses.has(fixed.id)
-    if (repairBefore !== undefined) {
+  } else {
+    for (const doc of byId.values()) {
+      const fixed: MissionDocV3 = stripUndefined({
+        ...doc,
+        rootID: resolveLegacyRoot(byId, doc.id),
+        nodes: doc.nodes.slice(0, MISSION_MAX_NODES),
+        schedules: doc.schedules.slice(0, MISSION_MAX_SCHEDULES),
+      })
+      const key = missionDocKey(token, fixed.id)
+      const stored = await storage.get(key)
+      const stopped = fixed.status === "stopped" || stoppedPasses.has(fixed.id)
       const existing = stored === undefined ? undefined : decodeMissionDocOption(stored)
       if (existing?._tag !== "Some") continue
       const current = existing.value
@@ -554,18 +595,6 @@ async function convertLegacy(
       await new MissionStoreV3(source, projectID, projectCanonical, now)
         .update(fixed.id, current.revision, latest => ({ ...(repair ?? latest), ...launch }))
       writtenIDs.push(fixed.id)
-      continue
-    }
-    if (stored !== undefined) continue
-    const validated = decodeMissionDocOption(stopped ? stopPass(fixed, replayed.get(fixed.id)?.lastDispatch) : fixed)
-    if (validated._tag === "Some") {
-      try {
-        validateMissionDocInvariants(validated.value)
-      } catch {
-        continue
-      }
-      await storage.set(key, validated.value as unknown as Schema.Json)
-      writtenIDs.push(validated.value.id)
     }
   }
 

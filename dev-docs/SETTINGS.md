@@ -13,7 +13,7 @@ The tab bar gear toggles Preferences. A second press requests the same guarded c
 
 Rune opens Preferences in a secondary native desktop window (`packages/rune-app/src/settings/window.rs`) and inline on web and mobile (`settings/web.rs`). `settings/responsive.rs` defines the section order. `settings/host_support.rs` and project-scoped sections use the attached backend's metadata ([route families](architecture.md#server-metadata-contract)). Preferences falls back to General when the selected section becomes unavailable. Config Files stays selected while its draft is dirty.
 
-`settings/preferences/` keeps Config, State and Server owner snapshots and their pending choices separate. A reattested matching server retains its queued choices; different or unverified authority clears the documents. Retry reads the owner before sending only unconfirmed choices. Failed custom palette writes require a new explicit gesture. Closing desktop Preferences drains each owner's pending writes within its own deadline and reports unconfirmed writes; dirty palette, Config Files or Memory drafts retain discard confirmation. Native window close defers through Preferences while these guards apply (`settings/view/lifecycle.rs`). See [cache refresh rules](CACHE_REFRESH_CONVENTIONS.md#common-rules).
+`settings/preferences/` keeps Config, State and Server owner snapshots and their pending choices separate. A reattested matching server retains its queued choices; different or unverified authority clears the documents. [Retry](#which-language-choice-survives-a-reconnect) reads the owner before sending only unconfirmed choices. Failed custom palette writes require a new explicit gesture. Closing desktop Preferences reports unconfirmed writes; dirty palette, Config Files or Memory drafts retain discard confirmation. Native window close defers through Preferences while these guards apply (`settings/view/lifecycle.rs`). See [cache refresh rules](CACHE_REFRESH_CONVENTIONS.md#common-rules).
 
 Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory and SideCar writes, defers it during a palette save, and asks before discarding dirty Config Files, palette or Memory drafts. Other shared preference writes can settle after the web view closes; native mobile waits for the bounded close drain.
 
@@ -29,12 +29,12 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 | Voice | `speech/{view,device,conversation,shared}.rs`: Dictation, Playback and Conversation; lazy `/api/speech/capabilities`, server-owned speech credentials, and Classic as the conversation default. Preserve sibling settings when saving credentials; explicit `null` clears a saved key. `speech/device.rs` protects `device-speech/choice.json` with `choices.lock` (15-second stale threshold), shows remaining Hex bytes before activation and cancels owned preparation on departure. The server exposes only credential presence, model and voice for Gemini Live and OpenAI Realtime (`packages/server-rs/src/speech/config.rs`). See [desktop speech](DESKTOP_SPEECH.md). |
 | Remote Access | `remote.rs`, `remote/`: host tunnel lifecycle, web preview permission, paired devices, one-time pairing links and QR codes. `remote/direct.rs` manages saved listening mode, advertised addresses and password; it rechecks the auth state after password settlement. On restart, the server applies the saved mode only for a native-parent launch with HTTPS, `--host-from-config` and no address override (`packages/server-rs/src/host/cli.rs`). Standalone deployments choose their listen address at launch with `--host` or `CLI_HOST`, subject to `CODENOMAD_LOCKED_HOST`. See [Remote Control](REMOTE_CONTROL.md). |
 | Servers | `servers.rs`, `host_support.rs`: saved server profiles, offline SSH alias saves and TLS consent on certificate-trust failures. Rune echoes `X-CodeNomad-Server-Profiles-Revision` on saved-profile PATCHes only if the authoritative UI-state read supplied it. Under the write lock, the server returns 409 for a supplied revision that mismatches `ui.remoteServers`. The `saved-profile-open` flow hands the selected destination to the originating project window. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership). |
-| OpenCode | `opencode.rs`, `opencode/`: its server selector is independent of the current project. Status, installation, service actions and Launch at startup use the chosen local host or an admitted saved server. Executable selection, log level and log viewing are local-only. `switch-to-info` opens this section. Launch at startup uses `GET`/`POST /api/opencode/login-start` in `packages/server-rs/src/opencode/login_start.rs`, with `login_start_windows.rs` for Windows tasks and `login_start_posix.rs` for macOS and Linux. The Windows task can launch an already-configured WSL executable in its distribution. See [Start OpenCode at login](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login). |
-| Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
+| OpenCode | `opencode.rs`, `opencode/`: its server selector is independent of the current project. Status, installation, service actions and Launch at startup use the chosen local host or an admitted saved server. [Executable selection](OPENCODE_RUNTIME_SETUP.md#selecting-and-removing-a-local-executable) and log level apply to the local target. Desktop Preferences can also [view a paired server's log](REMOTE_CONTROL.md#opencode-log-access). `switch-to-info` opens this section. Launch at startup uses `GET`/`POST /api/opencode/login-start` in `packages/server-rs/src/opencode/login_start.rs`, with `login_start_windows.rs` for Windows tasks and `login_start_posix.rs` for macOS and Linux. The Windows task can launch an already-configured WSL executable in its distribution. See [Start OpenCode at login](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login). |
+| Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Follow [a favorite in the composer](#which-model-does-enter-select-after-a-star-click). Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
 | Missions | `missions/`: profile defaults, deletion preference, saved configurations and subagent depth. Catalog and depth reads use the captured conversation Location when bound; conditional saves reread on conflict. See [Missions](MISSIONS.md). |
-| Stats | `stats.rs`, `stats/{dates,view}.rs`: service-wide usage and cached period on the captured project's backend; cancels reads on attachment loss or hidden web document and revalidates on return. |
-| SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. Unconfirmed writes block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
-| Config Files | `config_files.rs`, `config_files/syntax.rs`: only server catalogue IDs, with a dirty-draft guard and JSON/JSONC diagnostics. The server validates the running daemon for its global directory and retries discovery once after a connection or authentication failure. It checks a supplied byte version before an in-place save or exclusive create; legacy saves are unconditional. A failure during writing leaves the draft dirty and reports possible partial writes. Readback confirms the resolved path and submitted bytes by hash. On older servers without those fields, a new client leaves a lost receipt unconfirmed. |
+| Stats | `stats.rs`, `stats/{controls,dates,state,view}.rs`: [period navigation](#returning-to-the-same-stats-period) and [project and tool filters](#reading-project-stats-without-changing-the-saved-period) use the captured project's backend. Reads cancel on attachment loss or a hidden web document and revalidate on return. Model and tool tables use 25-row pages with **First**, **Previous**, **Next** and **Last** controls and clamp the page when the list shrinks. |
+| SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. [Unconfirmed writes](#when-a-sidecar-disappears-after-delete) block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
+| Config Files | `config_files.rs`, `config_files/syntax.rs`: server catalogue IDs, a dirty-draft guard and JSON/JSONC diagnostics. Trace [the server's destination and version checks](architecture.md#saving-an-opencode-configuration-file) and [draft recovery](#recovering-a-config-files-draft). |
 | Advanced | `advanced.rs`, `advanced/`: blank-session cleanup, unseen subagent markers, Files whitespace, provider balance, follow behavior, desktop second-launch focus, and host execution environment. |
 | Info | `info.rs`, `info/diagnostics.rs`: versions, support, update feed (`stable`, `preview`, `alpha`), and copy/save diagnostics. The bug report prefills CodeNomad and OpenCode versions, client OS, runtime/platform and window context, UI source, server OS and architecture, and browser information when available. It checks the published form and uses a Markdown fallback for a confirmed incompatible schema (`crates/codenomad-client/src/settings/info.rs`). |
 
@@ -42,10 +42,452 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 
 Notifications reach `packages/rune-app/src/shell/notifications/`; only History-routed notices contribute to its unread count and `platform/notification_badge.rs` projection. The focused conversation's History notices are marked read when viewed and on delivery (`workspace::viewed_session`). System callbacks are one-shot, revoke on drop and revalidate the destination.
 
-**App icon → Show conversation status** (`ui.settings.iconShowsSessionStatus`) switches the icon from unread notices to conversations awaiting input and finished, unseen top-level conversations. `shell::notifications::publish_icon_status` runs after Settings polling, reading `workspace::icon_session_status` to count each conversation once per window. Windows shows Paused while a conversation waits and Busy while one works. Linux sums the per-window counts; mobile hides the option.
+**App icon → Show conversation status** (`ui.settings.iconShowsSessionStatus`)
+switches the icon from unread notices to [conversation counts](#counting-conversations-on-the-app-icon).
+Linux sums the per-window counts; mobile hides the option.
 
 Background Shells and OpenCode logs share the viewport-clamped, non-modal draggable `crates/rune-theme-codenomad/src/output_window.rs`. OpenCode logs are bounded to 128 KiB, read on open or refresh, and cancelled on close or authority change (`settings/opencode/logs.rs`).
 
 Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the localized sponsor page. Keep listener addresses, paths, credentials and conversation data out of bug-report prefills.
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
+
+## Which model does Enter select after a star click?
+
+In the [keyboard fixture](../packages/rune-app/src/composer/chrome_tests/model_picker_and_thinking.rs),
+`claude-opus` is current. Press **Up** to highlight `claude-sonnet` under
+**Recent**. Star `claude-opus`, return focus to the search field and press
+**Enter**. The first row now belongs to **Favorites**. The request still
+selects `claude-sonnet`, even though its position changed.
+
+Trace three decisions in the [picker](../packages/rune-app/src/composer/model_picker.rs):
+
+1. `overlay` reads favorites and hidden models from settings. With an empty
+   search and the favorites filter inactive, `visible_groups` puts each
+   eligible pair in its first matching group: **Favorites**, **Recent**
+   (newest first), then its provider. In the grouping fixture, `gpt-5`
+   occurs in both saved lists and appears once. Hidden and absent entries
+   cannot populate a group. The unavailable current model `retired-1`
+   keeps a disabled provider row.
+2. Search and an active favorites filter use provider headings. The filter
+   requires at least one visible, available favorite. It keeps the visible
+   current model even when unstarred. The search still applies to that row.
+3. `highlighted_model` finds the saved provider and model IDs in the new
+   keyboard order. If the pair disappears, it clamps the saved index.
+   `choose_base` checks availability, visibility and the selection lock
+   before dispatch. Follow [selection confirmation](SESSION_RECOVERY.md#why-does-send-wait-after-a-model-selection)
+   to see when the choice reaches **Recent**.
+
+## Returning to the same Stats period
+
+Open **Stats** with **Entire service**, **Tools → None** and a seven-day
+period. Once the figures appear, choose **Previous period** and then
+**Next period**. Even if a minute passes between clicks, the end time
+matches the original snapshot. Choose **Latest** to bring it up to date.
+
+1. **Previous period** captures the displayed snapshot's `range.to` as
+   `window_anchor_to`. Without a snapshot or an existing anchor,
+   [`effective_anchor`](../packages/rune-app/src/settings/stats/controls.rs)
+   uses the current time. For an end time `T`, the
+   [window calculation](../packages/rune-app/src/settings/stats/state.rs)
+   moves from `[T − 7 days, T)` to `[T − 14 days, T − 7 days)`.
+   The shared boundary belongs to the newer period. Each day spans
+   86,400,000 milliseconds.
+2. **Next period** returns `window_offset` to zero and keeps the anchor.
+   The [dashboard](../packages/rune-app/src/settings/stats.rs) still calls
+   `fresh_filtered`, so the saved service period stays untouched. In the
+   [navigation fixture](../packages/rune-app/src/settings/stats/tests.rs),
+   even a clock 500 seconds past `T` yields the original range. The same
+   round trip covers 7, 30, 90 and 365 days.
+3. **Latest** clears the anchor. With the original settings this restores
+   the default `owner`/`cached`/`fresh` path. If **Current project** is
+   selected or **Tools** is set to **Summary** or **Detail**, the next
+   read uses a rolling range and keeps the filters. Choosing a period
+   length also resets the anchor.
+
+For keyboard navigation, follow the [focus handlers](../packages/rune-app/src/settings/stats/view.rs).
+In the [keyboard fixture](../packages/rune-app/src/settings/stats/view_tests.rs),
+pressing **Enter** on **Next period** at offset one disables that button
+and moves focus to **Latest**. Pressing **Enter** again returns focus to
+**Previous period**.
+
+## Reading project Stats without changing the saved period
+
+The [server fixture](../packages/server-rs/src/usage/tests.rs) requests
+seven days of tool detail for a folder outside Git. It gets three calls:
+two successful reads and one failed edit. The project's totals come back
+with `projectId: "dir_non_vcs_hash_123"` and the fixture's `ui.serviceUsage`
+stays empty.
+
+1. **Choose the read.** For `GET /api/workspaces/{id}/service-usage`,
+   [`fresh_filtered`](../crates/codenomad-client/src/settings/stats.rs)
+   sends a half-open interval `[from, to)` in epoch milliseconds, a time
+   zone, `scope` and `tools`. The [query parser](../packages/server-rs/src/usage/query.rs)
+   treats either explicit filter as a filtered read, even `scope=service`
+   or `tools=none`. Combining a filter with `restorePeriod=true` returns
+   `400`. Compare the [Stats panel](../packages/rune-app/src/settings/stats.rs)
+   calls to `cached` and `fresh` during [period restoration](CACHE_REFRESH_CONVENTIONS.md#stats-restoration-and-native-cost).
+2. **Check the project.** With `scope=project&tools=detail`,
+   [`resolve_root_project`](../packages/server-rs/src/usage/project.rs)
+   verifies the workspace root and reads its OpenCode Location. The
+   [handler](../packages/server-rs/src/usage/mod.rs) sends the resulting
+   `project.id` as `project` to `/api/experimental/session/stats`.
+   Count requests in the fixture: one Location lookup and one Stats read.
+   A caller-supplied `projectID` fails before either call. A Location
+   returning the literal ID `global` stops after the lookup with
+   `403 global_scope_not_allowed`. Never substitute service totals.
+3. **Interpret the result.** The [validator](../packages/server-rs/src/usage/validate.rs)
+   checks the exact range and requested tool mode. The server rechecks
+   workspace and directory ownership before publishing. `Tools::None`
+   has no totals. In the [client fixture](../crates/codenomad-client/src/settings/stats_tests.rs),
+   `Summary` reports zero calls. Only `Detail` supplies per-tool rows.
+   The failed edit counts even though its median duration is absent.
+   The server fixture returns `413 too_large` for 2,001 tool rows.
+
+Check the request scope, tool mode, exact range and owner proof before
+publishing a reply. In `filtered_replies_are_fenced_to_active_scope_tools_range_and_owner`,
+a late owner response identifying `root-b` clears the figures already
+accepted for `root-a`. Responses with `401`, `403` or `413` also clear the
+display. The route sets `Cache-Control: no-store` and limits the interval
+to 366 days and the native Stats response to 8 MiB, 2,000 models and
+2,000 tool rows.
+
+## Why is Subagent depth disabled in the global configuration directory?
+
+In **Missions → Subagent depth**, a displayed limit can come from OpenCode
+even when the project has no separate file to edit. Compare `effectiveDepth`
+and `project` in the [response](../crates/codenomad-client/src/settings/missions/depth.rs)
+to `GET /api/workspaces/{id}/subagent-depth`. The
+[picker](../packages/rune-app/src/settings/missions/depth.rs) requires both
+a native `capability` and a project target.
+
+Follow `global_location_exposes_nested_opencode_when_present` in the
+[server tests](../packages/server-rs/src/subagent_depth/tests.rs). The
+project directory and OpenCode's global directory are the same:
+
+1. With only `opencode.json` at the root, the file belongs to Global.
+   [`resolve_targets`](../packages/server-rs/src/subagent_depth/mod.rs)
+   returns one target and the depth read reports `project: null`.
+2. With `.opencode/opencode.jsonc` also present, the nested file supplies
+   the project target. Check `project.path` for that file and
+   `project.expectation` for the revision used by the
+   [conditional save](../packages/rune-app/src/settings/missions/depth/writes.rs).
+
+For a `409`, check when it occurred. The depth route uses strict resolution
+on reads and writes: `opencode.json` and `opencode.jsonc` side by side in
+one layer cause a conflict. A write can also conflict if the project
+document changed since the read. In that case `edit` rejects the stale
+expectation before replacing the file.
+
+## Did Remote Access save the change?
+
+In the [listening mode test](../packages/rune-app/src/settings/remote/tests/direct_access.rs),
+the server listens locally. Save `all` and reopen Preferences while
+the saved configuration read returns `503`. The restart notice still
+reflects the confirmed change. Retry restores editing once the
+configuration is readable again.
+
+For a port or listening mode change, follow
+[`set_direct_setting`](../crates/codenomad-client/src/settings/remote/direct_setting.rs).
+If the PATCH loses its response or returns a server error, the client
+reads `/api/storage/config/server?authoritative=1`. A matching value
+confirms the save. An explicit server error message can remain as a warning.
+The [running addresses](../packages/rune-app/src/settings/remote/direct.rs)
+still come from the live server until restart.
+
+If the server confirmed a change but the UI reports failure, check the
+[direct access](../packages/rune-app/src/settings/remote/direct/sync.rs)
+and [tunnel](../packages/rune-app/src/settings/remote/poll.rs) reply handlers.
+An [empty poll](PROMPT_DELIVERY.md#a-reply-arrives-between-polls) leaves the
+receiver in place. The worker can send its last reply and exit before the
+next poll. Only a receive returning `Closed` indicates a drained channel.
+
+## When a notification waits for settings
+
+In the [delivery fixture](../packages/rune-app/src/shell/notifications/tests.rs),
+the window is unfocused and `Config` is refreshing. The same `NeedsInput`
+notice (`1:question`) arrives twice. [`system_notification`](../packages/rune-app/src/settings/delivery.rs)
+returns `WaitingForSettings`. [`deliver`](../packages/rune-app/src/shell/notifications.rs)
+keeps one entry in `deferred` for the same target, category and ID.
+The fixture restores the confirmed settings and retries that entry:
+one System notification appears.
+
+If the count stays at zero, check two things:
+
+- **Is the question still open?** After [the initial check](architecture.md#checking-a-question-or-completion-before-notifying),
+  [`collect`](../packages/rune-app/src/shell/notifications/attention.rs)
+  removes deferred requests that disappear from the updated list.
+  On retry, [`observes_notification`](../packages/rune-app/src/workspace/state/notification.rs)
+  checks ownership and an online observer for the conversation. A
+  completion also requires that work has stopped.
+- **Which destinations are enabled?** Delivery uses the
+  [confirmed configuration](../packages/rune-app/src/settings/preferences/document/mod.rs).
+  [`claim_routes`](../packages/rune-app/src/shell/notifications/messages.rs)
+  tracks Screen and History together, separately from System. On desktop,
+  focus in the main window or Preferences suppresses System unless
+  `osNotificationsAllowWhenVisible` is true. An [in-app alert](../packages/rune-app/src/shell/notifications/in_app/tests.rs)
+  can still appear without consuming the System notification.
+
+For a missing or unexpected default, trace
+[the first route change](CACHE_REFRESH_CONVENTIONS.md#saving-the-first-notification-route).
+
+## Why does a Web notification have `aria-live="off"`?
+
+Follow `checkNotifications` in the
+[Chromium fixture](../packages/rune-app/fixtures/providers-web/checks-settings-sections.mjs).
+The `tui.toast.show` event creates a **Fixture toast** card. Inspect two
+nodes in the accessibility tree:
+
+| Node | Informational message | Error |
+|---|---|---|
+| [Visible card](../crates/rune-theme-codenomad/src/shell/notices.rs) | `role="status"`, `aria-live="off"` | `role="alert"`, `aria-live="off"` |
+| Announcement with `aria-atomic="true"` | `aria-live="polite"` | `aria-live="assertive"` |
+
+The card exposes the title as its name and the message as its description.
+On Web, [`Inbox::announce_pending`](../packages/rune-app/src/shell/notifications/in_app.rs)
+sends the title and body through `Tx::announce` once per toast record.
+A blank title yields just the body. The [urgency mapping](../crates/rune-theme-codenomad/src/shell/notices/history.rs)
+also assigns `polite` to warnings and successes.
+
+Compare the [inbox test](../packages/rune-app/src/shell/notifications/in_app/tests.rs)
+with the Chromium fixture:
+
+- With history open, `First` and `Second` wait. On resume both are
+  announced once. The history-only entry brings the unread count to three.
+- Two separate `Same error` records produce two assertive announcements.
+  Checking the same records again produces zero.
+- In the 390 px Chromium fixture, the two-second **Fixture toast** expires
+  while **More actions** still reports `1 unread`. The next error brings
+  the count to `2 unread`.
+
+For a failed save, trace `settings.preferenceSaveFailed` from the
+[settings poll](../packages/rune-app/src/settings/poll.rs) through
+[`variant_for`](../packages/rune-app/src/shell/notifications/messages.rs).
+In the [Chat preset fixture](../packages/rune-app/fixtures/providers-web/checks-providers.mjs),
+selecting **Everything** returns `503` on the configuration PATCH.
+Check the assertive region for **Could not save the preference.** and
+the dialog for **Retry**. Activating Retry sends a PATCH that returns `200`.
+
+## Counting conversations on the app icon
+
+In the [workspace fixture](../packages/rune-app/src/shell/workspace_hooks.rs),
+`ses-wait` needs permission and `ses-work` is working. With **Show conversation
+status** enabled, the count is one. Windows shows Paused because waiting
+takes priority over Busy. With just the working conversation, the count
+is zero and the progress indicator can still show Busy.
+
+After Settings polling, [`publish_icon_status`](../packages/rune-app/src/shell/notifications.rs)
+uses the window's open tabs. [`icon_status_by_scope`](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+groups observations by session ID and [attested server](../packages/rune-app/src/workspace/state/idle_markers/authority.rs).
+Tabs without an attested server count separately.
+
+- A pending permission or Form in any contributing tab counts the conversation
+  once as waiting.
+- A finished conversation counts only if every contributing tab reports it
+  as an unseen top-level completion. A child can keep a
+  [sidebar badge](UI_SHELL.md#marking-a-session-tree-as-read) without adding
+  to this count.
+
+In the [two-server fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs),
+viewing `ses_same` on `srv-a` leaves one unseen completion on `srv-b`.
+Compare the [notification tests](../packages/rune-app/src/shell/notifications/tests.rs)
+for the sum: two waiting and one finished produce a count of three.
+
+## Which settings changed on the event stream?
+
+The [event fixture](../packages/rune-app/src/settings/preferences/tests/events.rs)
+starts with English and system appearance. Opening the
+[stream](../crates/codenomad-client/src/settings/watch.rs) marks both Config
+and State for refresh. `take()` consumes those two flags. The fixture
+drains the other opening notifications before attaching the main window
+waker: a Telegram status refresh can also wake that window.
+
+With Server settings inactive, follow the two subsequent events through
+[`Preferences::poll`](../packages/rune-app/src/settings/preferences/sync.rs).
+`storage.configChanged` triggers one authoritative read of `config/ui`
+and the locale becomes `he`. `storage.stateChanged` reads `state/ui`
+and the appearance becomes `dark`. Check the request path and the value
+after each response.
+
+## Which language choice survives a reconnect?
+
+Select French, then German while the French save is in flight. In the
+[reconnection fixture](../packages/rune-app/src/settings/preferences/tests/binding.rs),
+the client reconnects to the same address and both connections identify
+`fixture-profile`. The [language selector](../packages/rune-app/src/settings/general/view.rs)
+still shows German.
+
+1. [`bind`](../packages/rune-app/src/settings/preferences/mod.rs) checks the
+   address, matching server identities and the new client's attestation.
+   At the same address with `profile-b` in place of `profile-a`, the
+   [document resets](../packages/rune-app/src/settings/preferences/document/mod.rs)
+   and the unsent choice stays off the new server.
+2. With the same verified server, the French write holds up
+   [Config polling](../packages/rune-app/src/settings/preferences/document/runtime.rs).
+   State can refresh independently. Once the write finishes, a fresh
+   `GET /api/storage/config/ui` returns `fr`. The next patch sends `de`.
+
+**If the save result is unknown**, compare
+[`locale_display()` and `locale()`](../packages/rune-app/src/settings/preferences/appearance.rs).
+In the [Retry fixture](../packages/rune-app/src/settings/preferences/tests/reconciliation.rs),
+the patch for `he` and its confirmation read both return 503. A passive
+refresh finds `en`. The selector keeps `he`, the saved value remains
+`en` and the error stays visible. **Retry** reads again.
+[`settle`](../packages/rune-app/src/settings/preferences/document/runtime/settle.rs)
+clears the failed choice if it finds `he`, or queues another patch if it
+finds `en`.
+
+**On desktop close**, [`flush`](../packages/rune-app/src/settings/preferences/drain.rs)
+shares the overall deadline and stall timeout across owners. In the
+[close fixture](../packages/rune-app/src/settings/preferences/tests/flush.rs),
+the language save and its confirmation read fail, yet State still saves
+dark mode. Check each owner's snapshot: `flush()` returns `false` even
+though the appearance change succeeded.
+
+## Which update feed did Info actually check?
+
+Start with the [server preference tests](../packages/rune-app/src/settings/preferences/tests/info.rs).
+Two requests can fail with very different consequences:
+
+- **Lost write response.** Choose Preview, then try Stable while Preview is
+  pending. [Preferences](../packages/rune-app/src/settings/preferences/server.rs)
+  accepts the first choice. The `PATCH /api/storage/config/server` response
+  drops. A `GET` with `authoritative=1` returns `preview` and settles the write.
+- **Failed read before writing.** Choose Preview during a server settings
+  read that returns 503. The choice fails. Once it settles,
+  [Info](../packages/rune-app/src/settings/info.rs) rereads `/api/meta` and
+  finds `stable` with `serverVersion: "after-failure"`.
+
+The [offer tests](../packages/rune-app/src/settings/info/update_tests.rs)
+follow the next decision. After changing feeds, `feed_unconfirmed` hides
+the previous Alpha offer until metadata names a recognized feed. Missing
+metadata, `{}` and `nightly` all leave confirmation pending. Once Stable is
+confirmed, a late Alpha check cannot supply the Stable result.
+
+The [installer](../packages/rune-app/src/platform/updater/install.rs)
+checks the feed again before downloading. If it reports `OfferChanged`
+after an empty poll, [Info](../packages/rune-app/src/settings/info/updater.rs)
+discards the offer and requests new metadata and a new check. See also
+[the launcher's feed check](TAURI_UPDATER.md#the-feed-changes-before-a-download).
+
+### Did the standalone server restart?
+
+[Server controls](../packages/rune-app/src/settings/info/server_admin.rs)
+use the selected server. Its [metadata](../packages/server-rs/src/meta.rs)
+reports `serverSelfUpdate.supported` and `server-restart` separately.
+In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), a
+paired server can check for updates while a paired browser gets a 404.
+
+Follow the [requests](../crates/codenomad-client/src/settings/server_admin.rs)
+to the [standalone server](../packages/server-rs/src/host/upgrade/api.rs):
+
+1. `GET /api/server/update` checks availability. In the
+   [loopback test](../packages/server-rs/src/host/upgrade/tests.rs),
+   the check finds `1.3.0` and leaves the `1.2.1` installation intact.
+2. `POST /api/server/update` runs the upgrade in a separate task that holds
+   the update lock through a client disconnect. A successful upgrade replaces
+   the binary, web files and plugins, then schedules a restart.
+   `POST /api/server/restart` requests a restart on its own. Both return
+   `409 update_in_progress` if the update lock is busy.
+3. `restarting: true` acknowledges the request. The server schedules shutdown
+   after 250 ms and [exits with code 75](../packages/server-rs/src/main.rs)
+   for its supervisor. Info waits three seconds after acknowledgement before
+   requesting fresh metadata. Check the returned server version to confirm
+   the upgrade, especially if the original response was lost.
+
+## Recovering a Config Files draft
+
+Why can a draft become dirty on reconnect when the text stays the same?
+The [editor](../packages/rune-app/src/settings/config_files.rs) compares
+the draft with `original`. It tracks unconfirmed saves separately by file ID.
+Follow the `locale` values in the [editor fixture](../packages/rune-app/src/settings/config_files/tests.rs).
+It uses a mock YAML file to exercise the editor.
+
+| Step | `original` | Draft | Dirty | Save unconfirmed |
+|---|---|---|---|---|
+| Load the initial text | `after-drop` | `after-drop` | No | No |
+| Both PUT and the follow-up GET return 500 | `after-drop` | `saved-before-reconnect` | Yes | Yes |
+| Restore the earlier text in the editor | `after-drop` | `after-drop` | No | Yes |
+| Reconnect and confirm the submitted bytes | `saved-before-reconnect` | `after-drop` | Yes | No |
+
+[`save`](../packages/rune-app/src/settings/config_files/io.rs) keeps the
+resolved path and the payload after restoring any CRLF line endings.
+On the same verified server, [`Read::Verify`](../packages/rune-app/src/settings/config_files/poll.rs)
+can advance `original` and the file version while preserving the current
+draft. Confirmation requires the same path and an existing file whose
+[`contentHash`](../crates/codenomad-client/src/settings/config_files.rs)
+matches the submitted bytes. A readback missing the path or hash
+leaves the save unconfirmed.
+
+Before investigating a failed save, distinguish the HTTP response from the
+worker's reply. Config Files and [Memory](AGENT_MEMORY.md#did-the-memory-change-survive-a-lost-reply)
+keep the receiver [after an empty poll](PROMPT_DELIVERY.md#a-reply-arrives-between-polls).
+Only `TryRecvError::Closed` means the worker ended with no result left.
+A queued `Saved` result advances the baseline even when the editor is hidden.
+
+Compare three failures in the same fixture:
+
+- `dirty online`: a 409 leaves the external edit intact and blocks Save.
+  Reloading a dirty draft requires confirmation.
+- `elsewhere`: the readback has the right bytes at `/other/config.yaml`
+  instead of `/tmp/config.yaml`. The editor flags a conflict and keeps the
+  write unconfirmed until a later read matches both.
+- `partial-failure`: the server reports `config_file_partial_write`.
+  The editor keeps the full draft and warns about a possible partial write.
+  The mock server retained only the `locale:` prefix and a space.
+
+## When a SideCar disappears after Delete
+
+The tool disappears from Settings, yet its tab stays open and further edits
+are blocked. Start with the response to `DELETE /api/sidecars/{id}`. The
+[REST client](../crates/codenomad-client/src/sidecars.rs) treats a `502` as
+uncertain: the server may have applied the deletion. A definitive refusal,
+such as a `403`, ends the attempt without a confirmation read.
+
+### Follow the next three reads
+
+In the [partial catalogue fixture](../packages/rune-app/src/settings/sidecars/tests/audit.rs),
+`audit_prefs_sidecar_partial_read_cannot_confirm_delete_or_prune_tabs` deletes
+`bad`, receives a `502`, then observes these responses on the same server:
+
+| Response to `GET /api/sidecars` | What Settings can display | What the read settles |
+|---|---|---|
+| `docs` and `bad` with port `65536` | Only `docs`. `parse_sidecar` rejects the out-of-range port. | `catalog.complete` is false. The cache parks the read, `listed()` returns `None` and the deletion stays unconfirmed. |
+| `docs` and `bad` with port `4000` | Both tools. | The complete list still contains `bad`. A delayed deletion could still commit, so `mutation_blocked()` stays true and the read emits no removal. |
+| Only `docs`, with every row valid | Only `docs`, just as in the first read. | The complete list confirms absence. Settings releases the hold and queues `SidecarRemoved` for `bad` with the owning backend. |
+
+Two checks explain why identical visible lists can yield different actions:
+
+- **Completeness.** [`catalog`](../crates/codenomad-client/src/sidecars.rs)
+  keeps valid rows from a mixed response. A nonempty array with every row
+  invalid fails the read. An empty array is a complete inventory.
+- **Ordering.** [`reconcile_uncertain`](../packages/rune-app/src/settings/sidecars/mutations.rs)
+  waits for a fresh read on the matching server. It compares the successful
+  load sequence with the requested sequence, then calls
+  [`confirmed_event`](../packages/rune-app/src/settings/sidecars/mod.rs).
+  After a failed read or a conflicting result, confirmation requires a later
+  successful read. A connection or stream generation change restarts that check.
+
+For the reverse race, follow `audit_prefs_sidecar_recreated_during_refresh_stays_listed`
+in the same fixture. A removal and then an update arrive for `docs` during a
+refresh. The [cache](../packages/rune-app/src/settings/sidecars/cache.rs) keeps
+the last event per ID. When applying an update to the returned catalogue, it
+keeps the listed row if its `updatedAt` is equal or newer. In this example
+the recreated tool survives.
+
+### Trace the preview and the tab separately
+
+[Settings polling](../packages/rune-app/src/settings/poll.rs) hands confirmed
+changes to the [shell](../packages/rune-app/src/shell/mod.rs). For the host,
+[`on_sidecar_removed`](../packages/rune-app/src/preview/sidecar.rs) releases
+the active preview only when both the client ID and SideCar ID match.
+
+[`close_unlisted_sidecar_tabs`](../packages/rune-app/src/workspace/state/tabs/sidecar.rs)
+waits until the window is free. For host tabs it uses
+[`listed_sidecar_ids`](../packages/rune-app/src/settings/sidecar_host.rs),
+which requires a successful current host list with no read pending. The
+[restored-tab fixture](../packages/rune-app/src/workspace/state/tests/tabs/sidecar.rs)
+keeps a tab before the first successful read and closes it after a complete
+empty list. For saved-server tabs, `update_remote_sidecar` records removal
+against the matching remote server and tool ID. A later matching update can
+clear that flag before tab closure.

@@ -13,10 +13,9 @@ mod media_path;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use git_discovery::shares_common_directory_strict;
 pub use git_discovery::{common_directory, resolve_directory, within};
-use git_discovery::{
-    head_cannot_name_repository, repository_root, shares_common_directory, shares_common_directory_strict,
-};
+use git_discovery::{head_cannot_name_repository, repository_root, shares_common_directory};
 pub(in crate::worktrees) use git_discovery::{strict_common_directory, strict_non_git_canonical, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;
@@ -553,8 +552,9 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
     resolve_checked(app, w, directory, false).await.ok().flatten()
 }
 
-/// Memory needs the authorized directory, so an exact opened root needs no checkout lookup.
-pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Option<String> {
+/// Memory and Direct channels need the authorized directory, owning workspace, and checkout root,
+/// so an exact opened root needs no worktree inventory lookup.
+pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Option<(Workspace, Owned)> {
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
     if workspaces.is_empty() {
         return None;
@@ -564,19 +564,30 @@ pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Opt
         && let Ok(path) =
             crate::bench::checked_fixture_path(Path::new(directory)).and_then(crate::fs_util::paths::canonicalize)
         && (app.scope.as_os_str().is_empty() || crate::fs_util::paths::under(&app.scope, &path))
-        && workspaces.iter().any(|w| w.path == path && app.workspace(&w.id.to_string()).is_ok())
+        && let Some(ws) = workspaces.iter().find(|w| w.path == path && app.workspace_current(w))
     {
-        return Some(path.to_string_lossy().into_owned());
+        let checkout = crate::worktrees::fence::checkout_root(&app.scope, &path);
+        return Some((ws.clone(), Owned { directory: path.to_string_lossy().into_owned(), checkout }));
     }
 
     for w in workspaces {
         if let Some(owned) = resolve(app, &w, directory).await
-            && app.workspace(&w.id.to_string()).is_ok()
+            && app.workspace_current(&w)
         {
-            return Some(owned.directory);
+            return Some((w, owned));
         }
     }
     None
+}
+
+/// Memory and Direct channels need the authorized directory (and owning workspace ID),
+/// so an exact opened root needs no checkout lookup.
+pub(crate) async fn resolve_session_owner(app: &App, directory: &str) -> Option<(uuid::Uuid, String)> {
+    resolve_session_ownership(app, directory).await.map(|(ws, owned)| (ws.id, owned.directory))
+}
+
+pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Option<String> {
+    resolve_session_owner(app, directory).await.map(|(_, dir)| dir)
 }
 
 /// Registered-only ownership (`purpose: "event"` in the TS reference): uses the registered

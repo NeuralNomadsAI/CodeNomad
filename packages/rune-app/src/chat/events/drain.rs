@@ -168,6 +168,7 @@ pub(super) fn drain_chat(
     limit: usize,
     visible: bool,
     affects_preferences: bool,
+    other_same_backend_healthy: bool,
     defer_reader_sync: bool,
     clock: Option<f64>,
 ) -> (bool, bool, bool) {
@@ -234,7 +235,12 @@ pub(super) fn drain_chat(
         }
         let stale_activity = matches!(&event, Event::ReaderSync { version, .. } | Event::GuardedReaderSync { version, .. }
             if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
-        settings::connection_event(s, &event, affects_preferences);
+        settings::connection_event_with_peer(
+            s,
+            &event,
+            affects_preferences,
+            other_same_backend_healthy,
+        );
         let step = dispatch::dispatch_event(
             s,
             event,
@@ -270,18 +276,25 @@ pub(super) fn drain_chat(
     }
     changed |= poll_previews(s, visible);
     if chat::tools::children::Children::poll_and_promote(s)
-        | s.transcript_display.pictures.poll_in_view(
-            &s.reads,
-            &s.wake,
-            &s.transcript_display.tool_clock,
-            s.tool_diff_preferences.history_bounds.get(),
-        )
         | super::super::receipts::Receipts::poll(s, visible)
     {
         s.revision += 1;
         changed = true;
     }
     changed |= chat::reader::settle_discarded_inbox(s);
+    let media_changed = if visible {
+        chat::media::poll_in_view(s)
+    } else {
+        s.transcript_display.pictures.dismiss_overlays()
+    };
+    if media_changed {
+        let before = s.revision;
+        s.revision += 1;
+        s.transcript_display
+            .pictures
+            .advance_verified_revision(before, s.revision);
+        changed = true;
+    }
     (
         changed | chat::usage::family::Totals::poll(s),
         session_deleted,

@@ -6,7 +6,7 @@ La pestaña **Archivos** del panel derecho combina exploración de copias de tra
 
 1. Abre **Archivos** y elige **Espacio de trabajo**.
 2. Selecciona **Worktree para consultar** cuando quieras otra copia de trabajo; expande las carpetas según necesites.
-3. Haz clic en la fila de un archivo para seleccionarlo. Usa su acción del ojo para abrir o cerrar la vista previa central.
+3. Haz clic en la fila de un archivo para seleccionarlo. Usa su acción del ojo para abrir o cerrar la vista previa central, incluso sin una sesión activa. Cerrar la vista previa devuelve a la vista del proyecto; iniciar o seleccionar una conversación la cierra.
 4. Usa **Actualizar** si necesitas volver a comprobar la instantánea visible.
 
 | Modo | Qué lee | Efecto sobre la conversación |
@@ -25,6 +25,17 @@ Los archivos `.mmd` del Workspace se abren como diagramas. Usa **Mostrar código
 
 Los archivos `.html` y `.htm` del Workspace se abren como vista previa renderizada. Usa **Mostrar fuente** para editar y **Vista previa HTML** para ver el borrador actual. La vista previa permanece sin conexión: no carga archivos externos ni hermanos, y sus enlaces no abandonan la página.
 
+## Buscar texto en archivos {#search-file-contents}
+
+1. Abre **Archivos** y elige **Espacio de trabajo** en la carpeta o worktree donde quieras buscar. Funciona incluso sin una sesión activa.
+2. Introduce una sola línea de texto literal Unicode en **Buscar en archivos…** (se conservan los espacios, hasta 512 bytes) y activa **Coincidir mayúsculas y minúsculas** cuando lo necesites.
+3. Pulsa **Intro** o elige **Buscar** para lanzar la búsqueda. Elige **Cancelar** durante la búsqueda para detenerla.
+4. Selecciona una fila de resultado para abrir el archivo en el lector de código fuente en la línea correspondiente (numerada desde 1).
+
+Los resultados cuentan las líneas coincidentes (hasta 100 líneas por búsqueda), no las apariciones individuales dentro de una misma línea. Cada fila resalta las coincidencias dentro de un presupuesto de extracto de 400 bytes (que puede ampliarse para incluir una primera coincidencia más larga); un extracto puede seguir acortándose incluso cuando la búsqueda en sí no está truncada. Si el presupuesto de análisis o el límite de 100 líneas detienen la búsqueda antes de terminar, CodeNomad muestra un aviso de truncamiento.
+
+Abrir un resultado conserva tu borrador del compositor, los borradores de archivos sin guardar, el árbol de **Espacio de trabajo** y los resultados de búsqueda al cerrar el lector. Usa **Volver a archivos** para regresar al árbol manteniendo tus resultados accesibles mediante **Mostrar resultados**, o **Limpiar búsqueda** para borrar la consulta y los resultados. Si el servidor conectado no admite búsqueda de texto o está ocupado, CodeNomad informa que no está disponible sin recurrir a un escaneo local. La búsqueda dentro del archivo abierto (**Ctrl/Cmd+F**) sigue siendo independiente.
+
 ## Editar código fuente y guardar con seguridad {#edit-save}
 
 1. Abre un archivo de texto de Espacio de trabajo con su acción del ojo.
@@ -39,6 +50,8 @@ Guardar escribe el archivo real en la copia de trabajo explorada, incluido un wo
 Con **Restaurar el estado anterior** activado, vuelve a abrir el mismo archivo en el mismo proyecto y copia de trabajo tras reiniciar la aplicación de escritorio para recuperar el borrador. Si el archivo cambió en el disco, CodeNomad conserva el borrador y señala el conflicto. El original solo cambia cuando guardas expresamente. Cada ventana de escritorio admite hasta 32 borradores de archivos con un límite total de 256 KiB. El cierre de la ventana continúa aunque haya un borrador de archivo sin guardar; los cambios que no se pudieron conservar se abren en una ventana de recuperación independiente con **Copiar**. **Actualizar** pide confirmación antes de descartar un borrador.
 
 Cerrar el lector con su botón de cierre final devuelve a la conversación; el editor de mensajes permanece disponible debajo del lector. Ocultar el panel con **Panel derecho**, o una ventana demasiado estrecha para él, deja el lector abierto con el ancho liberado; volver a mostrar el panel lo conserva tal cual. Cambiar de sesión/worktree borra el lector seleccionado, lo que no implica que se guarde su borrador. Abrir una vista previa de navegador reemplaza el lector; abrir un archivo devuelve esa vista al modo de chat.
+
+En Windows, macOS y Linux, elige **Ventana flotante** en la barra de herramientas del lector para separar el lector de archivos mientras la conversación sigue disponible en la ventana principal. Elige **Acoplar en la conversación**, o cierra la ventana flotante del documento, para volver a acoplarlo sin escribir el archivo y conservar el mismo borrador; cerrar la ventana flotante de una vista previa web cierra esa vista previa. Cambiar a otra pestaña de proyecto oculta la ventana flotante, y volver a su pestaña propietaria la muestra de nuevo mientras el lector siga abierto.
 
 Reemplazar o cerrar el lector afecta solo a la pestaña de proyecto actual. Las pestañas duplicadas pueden leer archivos distintos o mantener un archivo junto al chat, la web o el contenido de una Misión. La elección entre fuente y vista renderizada, la selección del editor y el desplazamiento se conservan al cambiar de pestaña mientras su destino y modelo sigan en memoria. El modo de Archivos se restaura por pestaña; las preferencias de diff y ajuste de línea siguen compartidas.
 

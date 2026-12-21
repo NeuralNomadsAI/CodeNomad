@@ -3,7 +3,7 @@ use codenomad_client::timeline::SAVED_BYTES as OUTLINE_BYTES;
 
 pub(crate) const MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_WRAP_KEY: &str = "opencode-session-right-panel-files-word-wrap-v1";
-pub(crate) const MAX_DRAFT_BLOB_FILE: usize = 5 * 1024 * 1024;
+pub(crate) const MAX_DRAFT_BLOB_FILE: usize = 20 * 1024 * 1024;
 
 pub(crate) fn valid_draft_blob_digest(digest: &str) -> bool {
     digest.len() == 64

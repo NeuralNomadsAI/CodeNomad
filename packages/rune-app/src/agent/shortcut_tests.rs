@@ -22,9 +22,12 @@ fn permission(id: &str, supported: bool) -> Permission {
         resources: vec!["cargo test".into()],
         message: "Run tests".into(),
         supported,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     }
 }
 
@@ -55,6 +58,7 @@ fn form(id: &str) -> Form {
             "required": true
         })],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::default(),
     }
@@ -115,5 +119,8 @@ fn permission_queue() -> (Ui, Receiver<PendingJob>, Sender<Result>) {
 
 mod diff_review;
 mod form_shortcuts;
+mod permission_guards;
 mod permission_shortcuts;
+mod question_guards;
+mod question_shortcuts;
 mod queue_and_recovery;

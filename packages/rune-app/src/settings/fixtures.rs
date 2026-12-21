@@ -17,13 +17,13 @@ pub(crate) fn fixture_state(s: &mut State, value: serde_json::Value) {
 #[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
     s.settings.window.as_ref()?;
-    Some(match s.settings.shared.borrow().open_section {
-        Some(responsive::Section::Info) => "info",
-        Some(responsive::Section::Remote) => "remote",
-        Some(responsive::Section::Notifications) => "notifications",
-        Some(responsive::Section::Voice) => "voice",
-        _ => "other",
-    })
+    Some(
+        s.settings
+            .shared
+            .borrow()
+            .open_section
+            .map_or("other", responsive::Section::pane_key),
+    )
 }
 
 #[cfg(any(test, feature = "test-support"))]

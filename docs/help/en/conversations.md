@@ -33,6 +33,12 @@ In session search, choose **Favorites only**. **Show … hidden matches** enable
 
 Windows on the same CodeNomad backend share favorites for the same opened folder. Session cleanup keeps favorites and their ancestors; you can still delete them explicitly.
 
+## Export a conversation {#export-conversation}
+
+Open the conversation, then choose **Export conversation (JSON)** in the **Command Palette**. **Partially redact sensitive data** starts checked. IDs, subpaths and permissions may remain visible. Review the file before sharing it. If you clear this option, the file can include private messages, commands and secrets.
+
+Choose **Export**, then select a destination or, on the web, choose **Download JSON**. The file contains the messages OpenCode has finished recording, including those outside the visible history. In-progress replies, shell commands and compactions are omitted. Exports over 32 MiB are refused.
+
 ## Archive and restore {#archive}
 
 Choose **Archive session** in a session row's actions to keep its history while removing its idle branch from normal browsing. The selected conversation and conversations with running work or pending questions remain reachable. Archiving does not stop work, delete messages or change subsessions' own archive flags.
@@ -55,8 +61,8 @@ Select message text and right-click the selection. On a phone, the actions appea
 
 With startup restoration enabled, the desktop app restores files and pasted images in saved drafts, within the attachment limits.
 
-Hover over an image attachment to preview it, or use **Enlarge image** to open it at a larger size.
-Use **+** and **−** to zoom. Select the percentage to fit the image to the window. **Esc** resets the zoom first, then closes the preview.
+Hover over an image attachment to preview it, or use **Enlarge image** on an image attachment or tool image to open it at a larger size.
+Use **+** and **−** to zoom, and select the percentage to fit the image to the window. At fit scale, use **←** and **→** to move between images in the same response or attachment group. **Esc** resets the zoom first, then closes the preview.
 
 1. Compose in the selected conversation. Switching conversations retains its draft rather than sending it.
 2. Choose **Attach file…** in the composer's **More actions** menu, or drop or paste, for files from this device; or type `@` to select project files, agents or skills.
@@ -64,12 +70,12 @@ Use **+** and **−** to zoom. Select the percentage to fit the image to the win
 
 | Input | Source and effect |
 | --- | --- |
-| Device attachment | Picker, drop or clipboard reads bytes from the device running the UI; this is not a server path |
-| Project `@` reference | Resolves in the conversation's project/Location on the backend, including its worktree |
+| Device attachment | Picker, drop or clipboard reads bytes from the device running the UI; this is not a server path. Type `@` to reference image, audio or video attachments already in the current draft under **Attachments**, inserting a marker such as `[Image #1]` without duplicating the attachment |
+| Project `@` reference | Resolves in the conversation's project/Location on the backend, including its worktree. Appending `#7` or `#10-25` and selecting the result attaches a UTF-8 text snapshot of those lines (up to 5 MiB read, counted in the attachment budget); **Tab** completes without reading and **Shift+Enter** keeps the path only |
 | Agent mention | Attaches the selected agent reference rather than changing past messages |
 | Skill | Searches the Location's skills by name/description and attaches a removable skill selection |
 
-Device files must be readable and fit the attachment budget: at most 5 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
+Device files must be readable and fit the attachment budget: at most 20 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
 
 Choosing a skill removes the `@query` token and adds a chip. Sending clears that composer selection, not the instructions already stored by OpenCode with the sent message. Historical messages retain skill labels.
 
@@ -87,7 +93,7 @@ Drafts are client-side working state, not shared native messages. Startup restor
 
 ## Commands and Shell mode {#commands-shell}
 
-1. Type `/` and select a discovered custom command, then supply its arguments.
+1. Type `/` and select a custom command, then supply its arguments. To use an existing draft as the arguments, type `/` at the start and choose the command. The text after the cursor stays in place.
 2. For a direct shell command, type `!` at the start of an empty composer — or while reading the conversation with an empty composer — to focus it and enter **Shell mode**.
 3. Send the command. The command and its output appear in the conversation like an agent shell call. To leave Shell mode without running it, use Escape, or Backspace in an empty field.
 
@@ -136,11 +142,19 @@ A goal belongs to its conversation: subsessions and forks start without one. Ope
 
 Only automations belonging to the active conversation are shown. Deleting an automation cannot be undone and does not revert work already performed. Without automations, or with an OpenCode service that does not expose the automation API, the block does not appear.
 
+## Follow session background jobs {#background-jobs}
+
+1. Open **Status** in the right panel while a conversation is active and expand **Background Jobs**, separate from worktree **Background Shells**.
+2. Each row shows a non-shell background task (**Subagent**, **Image**, **Video** or **Code Mode**) with its state (**Running**, **Completed**, **Failed** or **Cancelled**), title, real progress bar when reported, phase or status message and remaining estimate while running. Hover, focus, press `Enter` or `Space`, or tap a row to read its full bounded details.
+3. When more than 32 jobs are listed, use **Previous page** and **Next page** to browse every entry. Collapse **Background Jobs**, hide it or reorder it from **Customize right panel**.
+
+This section is read-only and offers no stop or cancel controls. It starts collapsed, loads only after you expand it for the active conversation, collapses again when you switch conversations, refreshes on job update events while expanded, shows **No background jobs.** when none are present and shows **Retry** if a temporary read fails. If an OpenCode service does not expose the jobs route, the section stays hidden.
+
 ## Fork, undo and recover a failed run {#fork-errors}
 
 Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
 
-1. On a message, choose **Fork after this message** to create a conversation after that point without replacing the original.
+1. Choose **Fork after this message** to start a separate conversation from that point. The copy appears at the top level of the session list. The original stays intact.
 2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** at the latest turn when there is an undoable user message, and **Redo Last Message** when there is a staged undo.
 3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
 

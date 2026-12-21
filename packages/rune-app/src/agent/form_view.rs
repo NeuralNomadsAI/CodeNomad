@@ -19,6 +19,7 @@ use std::rc::Rc;
 struct FieldContext<'a> {
     scope: &'a Rc<()>,
     locked: bool,
+    is_question: bool,
     field: &'a serde_json::Value,
     key: &'a str,
     identity: &'a (String, String),
@@ -40,9 +41,12 @@ pub fn form_panel(s: &State, form: &Form) -> (El, El) {
         return (rune::el(), rune::el());
     };
     let eval = agent_forms::evaluate_form(form, &a.drafts);
+    let supported =
+        eval.supported && !eval.has_unanswerable_active && !eval.has_invalid_hidden_active;
+    let expected = a.observe_rendered_form(form, supported);
     (
         fields_with_eval(s, form, &eval),
-        actions_with_eval(s, form, eval.can_answer),
+        actions_with_eval(s, expected, eval.can_answer),
     )
 }
 
@@ -61,6 +65,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
     };
     let scope = s.input_scope.clone();
     let locked = a.forms_mutating();
+    let is_question = super::question_keys::is_question_form(form);
     let visible: Vec<(
         &serde_json::Value,
         &Result<Option<serde_json::Value>, agent_forms::ValidationError>,
@@ -131,7 +136,20 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         if show_heading {
             body = body.child(form_controls::field_heading(&field_name, required));
         }
-        if let Some(desc) = field_desc {
+        if is_question {
+            if let Some(raw_desc) = text::raw_field_description(field) {
+                let prompt_key = format!(
+                    "question-prompt:{}:{}:{}:{key}",
+                    form.id.len(),
+                    form.id,
+                    key.len()
+                );
+                body = body.child(form_controls::question_prompt_markdown(
+                    &prompt_key,
+                    raw_desc,
+                ));
+            }
+        } else if let Some(desc) = field_desc {
             body = body.child(form_controls::question_prompt(desc));
         }
         let group_key = agent_forms::field_group_key(key);
@@ -148,6 +166,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         let ctx = FieldContext {
             scope: &scope,
             locked,
+            is_question,
             field,
             key,
             identity: &identity,
@@ -192,16 +211,20 @@ pub fn actions(s: &State, form: &Form) -> El {
         return rune::el();
     };
     let can_answer = agent_forms::answer(form, &a.drafts).is_ok();
-    actions_with_eval(s, form, can_answer)
+    let expected = a.observe_rendered_form(form, false);
+    actions_with_eval(s, expected, can_answer)
 }
 
-fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
+fn actions_with_eval(
+    s: &State,
+    expected: Rc<super::question_keys::FormIdentity>,
+    can_answer: bool,
+) -> El {
     let Some(a) = s.agent.as_ref() else {
         return rune::el();
     };
     let scope = s.input_scope.clone();
-    let id = form.id.clone();
-    let cancel = id.clone();
+    let cancel_expected = Rc::clone(&expected);
     let submit_label = if a.forms_mutating() {
         t("formRequest.submitting")
     } else {
@@ -212,8 +235,10 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
             t("formRequest.cancel"),
             a.forms_locked(),
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                if let Some(a) = s.agent.as_mut() {
-                    a.cancel_form(cancel.clone());
+                if let Some(a) = s.agent.as_mut()
+                    && a.matches_rendered_form_identity(&cancel_expected)
+                {
+                    a.cancel_form(cancel_expected.id.clone());
                     tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),
@@ -224,8 +249,10 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
             submit_label,
             a.forms_locked() || !can_answer,
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                if let Some(a) = s.agent.as_mut() {
-                    a.answer_form(&id);
+                if let Some(a) = s.agent.as_mut()
+                    && a.matches_rendered_form_identity(&expected)
+                {
+                    a.answer_form(&expected.id);
                     tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),

@@ -61,6 +61,13 @@ fn pending_requests_collects_external_permissions_and_routes_target_session_repl
             {
                 ("200 OK", r#"{"ok":true}"#.to_string())
             } else if first_line.starts_with("GET ")
+                && first_line.contains("/session/ses_other/permission/perm_other")
+            {
+                (
+                    "200 OK",
+                    r#"{"data":{"id":"perm_other","sessionID":"ses_other","action":"bash","resources":["cargo test"]}}"#.to_string(),
+                )
+            } else if first_line.starts_with("GET ")
                 && first_line.contains("/session/ses_other/permission")
             {
                 (
@@ -108,7 +115,7 @@ fn pending_requests_collects_external_permissions_and_routes_target_session_repl
         "perm_other".into(),
         "once".into(),
         String::new(),
-        None,
+        Some(snap.external_permissions[0].review()),
         Some("ses_other".into()),
     )))
     .unwrap();
@@ -117,6 +124,7 @@ fn pending_requests_collects_external_permissions_and_routes_target_session_repl
         json!({"ok": true}),
         snap.forms[0].fields.clone(),
         FormOwner::OtherSession("ses_other".into()),
+        snap.forms[0].kind,
     )));
     assert_eq!(form_outcome, FormReplyOutcome::Ok);
 

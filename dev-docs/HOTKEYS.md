@@ -1,6 +1,55 @@
 # Custom keyboard shortcuts
 
+## Can one Escape stop the next turn?
+
+With the default bindings, try the three cases in the
+[shortcut test](../packages/rune-app/src/shell/shortcuts_tests/active_catalog.rs):
+
+1. **Idle, prompt focused.** Escape runs `prompt-blur`. The prompt loses focus.
+2. **Running.** The first press of `session-abort` records `escape_abort_at`.
+   Holding Escape generates repeats, which cannot confirm the stop. A second
+   press within one second calls
+   [`interrupt`](../packages/rune-app/src/composer/actions/send.rs).
+   A later press starts a new confirmation window.
+3. **The turn ends after one press.** As soon as the
+   [draft poll](../packages/rune-app/src/composer/actions/recover_draft.rs)
+   observes an idle session, it clears the timestamp, even with no draft
+   check pending. The next turn then needs two presses of its own.
+
+If Escape does something else, check which handler took the key. The
+[composer](../packages/rune-app/src/composer/view/input.rs) handles Shell
+mode and live voice before checking for an abort. Both the composer and
+[shell dispatcher](../packages/rune-app/src/shell/shortcuts.rs) use
+[`is_session_busy`](../packages/rune-app/src/composer/shortcuts.rs).
+In a conversation with placement resolved, either a running phase or a
+running agent is enough to keep the stop shortcut active.
+
+## Did Mod+B reach the running session?
+
+With the default **Move blocking tools to background** shortcut, the
+[keyboard fixture](../packages/rune-app/src/shell/shortcuts_tests/active_catalog.rs)
+records no request while idle. Once `session-1` is running, the same keys
+send `POST /workspaces/ws-m4/instance/api/session/session-1/background`.
+
+If the request is missing, check the [composer](../packages/rune-app/src/composer/view/input.rs)
+for an active composition or a repeated key event. Both the composer and
+the [shell dispatcher](../packages/rune-app/src/shell/shortcuts.rs) check
+whether the session is busy. The [request handler](../packages/rune-app/src/chat/tools/children/navigation.rs)
+needs a bound backend and resolved placement. It ignores another request
+while `background_pending` holds the first reply receiver.
+
+If the request arrived, follow the [client](../crates/codenomad-client/src/backend.rs)
+and [proxy tests](../packages/server-rs/src/opencode_proxy/background_tests.rs).
+The empty POST reaches OpenCode as `/api/session/{session}/background`
+with no body or `Content-Type`. The proxy preserves a `204` response.
+It rejects a session owned elsewhere with `403` and passes through an
+upstream `409 SessionBusyError`. Both failures produce **Unable to move
+blocking tools to the background** in `poll_actions`; the HTTP status
+distinguishes them.
+
 ## Agent conventions
+
+- Rune-rendered menus and Command Palette options expose effective bindings through `MenuItem::shortcut` or `El::shortcut_hint`, independently of the visible hint budget. `primitives::shortcut_keys` converts the display separator ` / ` to a space for assistive technology. Keep action names and descriptions independent of the binding.
 
 - Settings → Keyboard shortcuts (`packages/rune-app/src/settings/shortcuts.rs` and `settings/shortcuts/`) reads definitions from `crates/rune-theme-codenomad/assets/hotkeys.json`. `catalog.rs` owns platform availability; `browse-folder` depends on the platform folder picker and `open-workspace-*` actions depend on the platform workspace launcher. Unbound actions, including System preference commands from `packages/rune-app/src/shell/command_palette/behavior.rs`, show “No shortcut”; unsupported actions are inactive.
 - Bindings live in the UI config owner's `settings.hotkeyOverrides`: a missing ID uses its platform default, `[]` disables it, merge-patch `null` resets one ID, and **Reset all** deletes the overrides map. The saved `settings.promptSubmitOnEnter` selects between Enter and modified-Enter defaults until an explicit composer override replaces them. `settings/shortcuts.rs` shares key identity, decoding and matching with `packages/rune-app/src/shell/shortcuts.rs` and Files (`file-save`); the UI config owner confirms each edited binding before dispatch uses it.

@@ -26,6 +26,10 @@ export {
   sendMemoryInput,
   requestMemoryContext,
   requestQuotaRetry,
+  sendDirectPublish,
+  sendDirectRead,
+  type DirectPublishCommand,
+  type DirectReadCommand,
   type QuotaRetryRequest,
   type QuotaRetryResponse,
 } from "./automation/bridge-services"

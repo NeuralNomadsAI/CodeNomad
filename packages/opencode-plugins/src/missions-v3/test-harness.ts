@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import type { Plugin, Tool } from "@opencode/plugin/effect"
 import type { Goal } from "@opencode/schema/goal"
 import { type DateTime, Deferred, Effect, Exit, Queue, Schema, Scope, Stream } from "effect"
@@ -77,11 +78,55 @@ export interface MockHarnessOptions {
   readonly reconcileRetryDelayMs?: number
 }
 
+function epochKeyForDoc(key: string): string | undefined {
+  if (!key.startsWith("missions-v3/")) return undefined
+  const rest = key.slice("missions-v3/".length)
+  const slash = rest.indexOf("/")
+  if (slash <= 0) return undefined
+  const suffix = rest.slice(slash + 1)
+  if (!suffix || suffix.startsWith("_") || suffix.includes("/")) return undefined
+  return `missions-v3/${rest.slice(0, slash)}/_epoch`
+}
+
+const TRACKED_STORAGE = Symbol("codenomad.missions.tracked-storage")
+
+function trackStorageMap(map: Map<string, Schema.Json>): Map<string, Schema.Json> {
+  if (TRACKED_STORAGE in map) return map
+  Object.defineProperties(map, {
+    [TRACKED_STORAGE]: { value: true, enumerable: false },
+    set: {
+      value(this: Map<string, Schema.Json>, key: string, value: Schema.Json) {
+        const epochKey = epochKeyForDoc(key)
+        if (epochKey && Map.prototype.has.call(this, epochKey)) {
+          Map.prototype.set.call(this, epochKey, randomUUID())
+        }
+        return Map.prototype.set.call(this, key, value)
+      },
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    },
+    delete: {
+      value(this: Map<string, Schema.Json>, key: string) {
+        const epochKey = epochKeyForDoc(key)
+        if (epochKey && Map.prototype.has.call(this, epochKey)) {
+          Map.prototype.set.call(this, epochKey, randomUUID())
+        }
+        return Map.prototype.delete.call(this, key)
+      },
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    },
+  })
+  return map
+}
+
 export async function createMockPluginHarness(options: MockHarnessOptions = {}): Promise<MockHarness> {
   let clock = 1_760_000_000_000
   const getNow = options.now ?? (() => ++clock)
   let seq = 0
-  const storageData = options.storageData ?? new Map<string, Schema.Json>()
+  const storageData = trackStorageMap(options.storageData ?? new Map<string, Schema.Json>())
   const prompts: MockHarness["prompts"] = []
   const commands: MockHarness["commands"] = []
   const interruptedSessions: string[] = []
@@ -117,11 +162,11 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
       set: (key: string, value: Schema.Json) =>
         Effect.sync(() => {
           if (options.failStorageSet?.(key)) throw new Error("storage write failed")
-          storageData.set(key, JSON.parse(JSON.stringify(value)) as Schema.Json)
+          Map.prototype.set.call(storageData, key, JSON.parse(JSON.stringify(value)) as Schema.Json)
         }),
       remove: (key: string) =>
         Effect.sync(() => {
-          storageData.delete(key)
+          Map.prototype.delete.call(storageData, key)
         }),
       scan: ({ prefix, after, limit = 100 }: { prefix: string; after?: string; limit?: number }) =>
         Effect.suspend(() => {

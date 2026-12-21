@@ -84,6 +84,7 @@ pub fn action_tx(
 impl State {
     pub fn renew_scope(&mut self) {
         self.transcript_display.messages.cancel_revert_read();
+        self.transcript_display.pictures.dismiss_overlays();
         self.input_scope = Rc::new(());
         self.panel_scripts.forget_pending();
         self.titlebar_menu.dismiss();
@@ -92,10 +93,10 @@ impl State {
         self.composer.agent_search = TextEdit::new("");
         self.composer.thinking_picker = None;
         self.composer.model_picker_active = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        self.composer.device.cancel_clipboard();
+        self.composer.device.cancel_pending_input();
         if let Some(a) = self.agent.as_mut() {
             a.close_picker();
+            a.clear_rendered_request();
         }
         if let Some(l) = self.screen.launcher_mut() {
             l.recent_menu = Default::default();
@@ -128,6 +129,7 @@ impl State {
         ) && crate::workspace::active_session(self).is_none()
             && self.commands.is_none()
             && !crate::git::has_preview(self)
+            && self.files.as_ref().is_none_or(|ui| !ui.has_preview())
             && !crate::workspace::mission_has_reader(self)
     }
     pub(crate) fn composer_active(&self) -> bool {

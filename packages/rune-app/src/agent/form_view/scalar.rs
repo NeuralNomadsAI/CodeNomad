@@ -115,13 +115,8 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
                     true,
                     (index + 1, total),
                     crate::screen::action(ctx.scope, move |s: &mut State| {
-                        if let Some(d) = s
-                            .agent
-                            .as_mut()
-                            .filter(|a| !a.forms_mutating())
-                            .and_then(|a| a.drafts.get_mut(&id))
-                        {
-                            d.choose_option(&value)
+                        if let Some(a) = s.agent.as_mut() {
+                            a.choose_form_option(&id.0, &id.1, &value);
                         }
                     }),
                 )
@@ -140,9 +135,19 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
     }
     if allow_custom {
         let id = ctx.identity.clone();
-        let custom_hint = t("formRequest.customValuesPlaceholder");
+        let (custom_hint, other_label) = if ctx.is_question {
+            (
+                t("toolCall.question.custom.placeholder"),
+                t("toolCall.question.custom.label"),
+            )
+        } else {
+            (
+                t("formRequest.customValuesPlaceholder"),
+                t("rune.other_values"),
+            )
+        };
         let custom_label = if !valid.is_empty() {
-            format!("{} · {}", ctx.field_name, t("rune.other_values"))
+            format!("{} · {other_label}", ctx.field_name)
         } else {
             ctx.field_name.to_string()
         };
@@ -151,7 +156,22 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             shared_req_note,
             custom_invalid.then_some(ctx.error_text).flatten(),
         ]);
-        children.push(form_controls::form_text_input(
+        let custom_editor: fn(
+            &str,
+            &rune::TextEdit,
+            &str,
+            &str,
+            Option<&str>,
+            bool,
+            bool,
+            bool,
+            _,
+        ) -> El = if ctx.is_question {
+            form_controls::question_custom_textarea
+        } else {
+            form_controls::form_text_input
+        };
+        children.push(custom_editor(
             &agent_forms::custom_editor_key(ctx.key),
             &d.custom,
             &custom_label,
@@ -183,17 +203,15 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             &clear_accessible,
             ctx.locked,
             crate::screen::action_tx(ctx.scope, move |s: &mut State, tx| {
-                if let Some(d) = s
-                    .agent
-                    .as_mut()
-                    .filter(|a| !a.forms_mutating())
-                    .and_then(|a| a.drafts.get_mut(&id))
-                {
-                    d.clear_choice();
-                    if clear_empty {
-                        d.clear_server_rejected();
+                if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
+                    a.note_question_interaction(&id.0);
+                    if let Some(d) = a.drafts.get_mut(&id) {
+                        d.clear_choice();
+                        if clear_empty {
+                            d.clear_server_rejected();
+                        }
+                        tx.focus(focus_key.clone(), tx.focus_visible());
                     }
-                    tx.focus(focus_key.clone(), tx.focus_visible());
                 }
             }),
         ));

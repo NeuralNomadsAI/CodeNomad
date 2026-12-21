@@ -10,15 +10,112 @@ On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api
 
 Saving a programmed Mission routes calendar creation and edits through the workspace-fenced `codenomad.missions` RPC (`packages/server-rs/src/missions/v2_compat/calendars.rs`, `packages/server-rs/src/missions/v3_rpc.rs`) to the bundled Missions plugin (`packages/opencode-plugins/src/missions-v3/schedule-sync.ts`), which lists and registers session-bound native Automations on the Mission's coordinator session via `ctx.experimental.automation`. See [Missions recurring](MISSIONS_RECURRING.md) and [native contracts](MISSIONS_NATIVE_CONTRACTS.md).
 
+## Opening a workspace
+
+Opening a folder in Rune ([`open_path`](../packages/rune-app/src/launcher/projects.rs)) sends `POST /api/workspaces` to [`workspaces::create`](../packages/server-rs/src/workspaces.rs), which calls [`Native::acquire`](../packages/server-rs/src/opencode/acquire.rs) with a 30-second [`daemon::TIMEOUT`](../packages/server-rs/src/opencode/daemon.rs) before checking `/api/location`.
+
+### Acquire, verify and reuse
+
+1. **Fresh reuse.** When `endpoint` was confirmed within [`RECHECK`](../packages/server-rs/src/opencode/mod.rs) (30 s), `Native::acquire` returns the shared `Arc<Endpoint>` directly, skipping CLI and HTTP probes.
+2. **Stale recheck.** Past 30 s, `Native::acquire` returns the live endpoint immediately and starts or joins one detached `AcquireFlight` in the background. A failed or empty recheck keeps that endpoint active. A different daemon retires the old handle and qualifies the replacement.
+3. **Cold start or invalidation.** With no validated endpoint, callers await one shared [`run_acquire`](../packages/server-rs/src/opencode/acquire.rs) flight within their deadline; cancelling one waiter leaves siblings intact. `run_acquire` calls [`Lifecycle::discover`](../packages/server-rs/src/opencode/daemon.rs). On `Ok(None)`, it validates the startup environment, re-runs `discover` once, and invokes `Lifecycle::start_with_env`, checking `generation` before spawn and attachment.
+4. **Admission and transport reuse.** Every discovered or started daemon passes [`admission::inspect`](../packages/server-rs/src/opencode/admission.rs) before attachment and HTTP pool selection (`30 s` idle for `>= 2.6.4`, `2 s` otherwise in [`connection.rs`](../packages/server-rs/src/opencode/connection.rs)). Under [`handle_transport_error`](../packages/server-rs/src/opencode/connection.rs), a fresh connect error invalidates immediately. A reused-socket reset keeps the endpoint active and runs one pool-free [`verify_endpoint_live`](../packages/server-rs/src/opencode/daemon.rs) probe, retiring it on `(version, pid)` mismatch, failure or non-2xx reply.
+
+### Unavailable versus incompatible
+
+[`admission::Refusal`](../packages/server-rs/src/opencode/admission.rs) separates both outcomes:
+
+- **Incompatible (`Refusal::Unsupported`):** A below-minimum release or failing `/openapi.json` schema returns HTTP `426` (`opencode_update_required`, `reason`) from [`workspaces::create`](../packages/server-rs/src/workspaces.rs) and the [workspace proxy](../packages/server-rs/src/opencode_proxy/request.rs). [`update::status`](../packages/server-rs/src/opencode/update.rs) reports `serviceState: "incompatible"` (or `"restart_required"` with a newer binary).
+- **Unavailable (`Refusal::Failed`):** An acquisition failure such as a missing
+  CLI, failed start or unreachable daemon returns HTTP `400` on workspace
+  creation and HTTP `502` on the proxy.
+
+The [status route](../packages/server-rs/src/opencode/update.rs) only discovers
+an existing service. It probes the CLI first. A missing executable yields
+`state: "missing"` and an invalid one yields `state: "error"`; both skip
+service discovery. With a valid CLI, finding no running service gives
+`serviceState: "stopped"`. A discovery error or `Refusal::Failed` during
+inspection gives `serviceState: "error"` and `serviceError: "service_check_failed"`.
+
+Compare a [background recheck and a socket reset](../packages/server-rs/src/opencode/daemon_tests.rs)
+with a [binary change during discovery](../packages/server-rs/src/opencode/service_regression_tests.rs).
+In the last case, the new selection must get its own result even if the
+previous discovery fails late.
+
 ## Setup and recovery
 
 ### Setup surfaces
 
-Rune Settings → OpenCode (`packages/rune-app/src/settings/opencode.rs` and `packages/rune-app/src/settings/opencode/`) shows the on-demand installation and daemon diagnostic, version details and explicit service actions. It uses `GET /api/opencode/update` (`packages/server-rs/src/opencode/update.rs`), with `recheck=1` for an explicit recheck. The local executable card validates a custom path through `POST /api/storage/binaries/validate` and keeps the selected binary in `server.opencodeBinary`. Saved paths live at `ui.opencodeBinaries` in `state.yaml` and are written through `PATCH /api/storage/state/ui`. Rune's saved-server OpenCode recovery and its target checks live in `packages/rune-app/src/settings/opencode/remote.rs`.
+Rune Settings → OpenCode (`packages/rune-app/src/settings/opencode.rs` and `packages/rune-app/src/settings/opencode/`) shows the on-demand installation and daemon diagnostic, version details and explicit service actions. It uses `GET /api/opencode/update` (`packages/server-rs/src/opencode/update.rs`), with `recheck=1` for an explicit recheck. Rune's saved-server OpenCode recovery and its target checks live in `packages/rune-app/src/settings/opencode/remote.rs`.
 
 Automatic discovery normally uses the first PATH command (`opencode2` before `opencode` within each directory). The managed binary in the user prefix takes precedence over a recognized OpenCode 1.x npm launcher or a foreign PATH command whose probe returns a definite failure or a comparable below-minimum version. A timeout is an unknown result and leaves the foreign command first. Discovery identifies the managed fallback by its npm manifest, launcher target and binary presence without running it. A recognized incomplete Windows npm shim in the user prefix selects the expected user binary path for repair. With no PATH command, discovery uses an existing user-prefix binary or the `opencode2` default (`packages/server-rs/src/opencode/install/plan.rs`). A saved custom command keeps precedence. The private CodeNomad OpenCode tree under `~/.local/share/codenomad/opencode` is excluded from automatic discovery, executable validation, saved custom selections and normal launches.
 
 On Windows, the launcher checks a selected `.cmd` or `.bat` for a forwarding pattern and launches the referenced `.exe` directly if it exists (`packages/server-rs/src/opencode/launch.rs`). The installation planner separately verifies npm package ownership by checking the manifest's package and command declaration and matching the resolved target to the prefix's binary.
+
+### When a version probe expires
+
+The [installation planner](../packages/server-rs/src/opencode/install/plan.rs)
+gives a foreign command five seconds to report its version. A timeout leaves
+the command first on PATH. With the same executable identity, an ordinary
+lookup can reuse that unknown result for 60 seconds. A forced probe skips
+the cache.
+
+The [version probe](../packages/server-rs/src/opencode/install/mod.rs) runs
+the command in a [process group](../packages/server-rs/src/shared/process_group.rs)
+so expiration also stops descendants of a launcher. On Windows the server
+assigns the suspended launcher to a Job Object before resuming it.
+
+In [`an_expired_probe_ends_its_whole_process_family`](../packages/server-rs/src/opencode/install/tests.rs),
+check the two observations separately. First the fixture waits for both
+members to run. On Windows each child holds its own marker file exclusively.
+Only a sharing violation counts as a live member. The fixture then triggers
+expiration and checks that both markers become readable. A missing member
+at startup calls for checking launch and readiness first.
+
+### Selecting and removing a local executable
+
+A custom path can appear in the saved list while `server.opencodeBinary`
+still reads `opencode2`. Start with the [executable picker](../packages/rune-app/src/settings/opencode/executable.rs).
+For a new path, [`POST /api/storage/binaries/validate`](../packages/server-rs/src/opencode/update.rs)
+checks `--version` and `service --help`. The picker accepts the result only
+for the current selection and connection. Picking a saved path cancels a
+pending custom submission.
+
+[`select_opencode_binary`](../packages/rune-app/src/settings/preferences/server.rs)
+can queue two writes. Check each response separately:
+
+- `PATCH /api/storage/config/server` changes `server.opencodeBinary`.
+- `PATCH /api/storage/state/ui` updates `ui.opencodeBinaries` in `state.yaml`.
+  The client reads the list again before [moving the path to the front](../packages/rune-app/src/settings/preferences/document/choice.rs).
+  In the [selection fixture](../packages/rune-app/src/settings/preferences/tests/opencode.rs),
+  another window's `Team build` entry survives below `/custom/opencode2`.
+
+In the same file, follow `Alpha`. The server patch returns 503 and a
+fresh read still shows `opencode2`. State successfully saves `/a/opencode2`.
+Removing that entry clears the failed selection. When the list read also
+returns 503, **Retry** reads State again and sends just the removal.
+Removing an active custom path also queues a server reset to `opencode2`.
+
+#### What happens to open projects?
+
+In the [server fixture](../packages/server-rs/src/opencode/service_tests.rs),
+the first CLI finds PID 11. After the server saves a different CLI,
+the next acquisition finds PID 22. Both daemons stay running.
+
+The [settings route](../packages/server-rs/src/settings/routes.rs) starts
+adoption in a separate task after committing the change. Even if the
+caller disconnects, [`adopt_configured_binary`](../packages/server-rs/src/opencode/connection.rs)
+serializes updates and reads the latest selection under the lock.
+A changed executable invalidates the previous connection and pending
+discovery. Check `binaryId` and `binaryLabel` on the existing workspace in
+[`GET /api/workspaces`](../packages/server-rs/src/opencode/service_regression_tests.rs).
+A pinned backend keeps its configured executable.
+
+On the client, [changing to `/alt/opencode2`](../packages/rune-app/src/settings/opencode/tests.rs)
+while a service request is pending clears the queued restart and stale
+feedback. [Settings polling](../packages/rune-app/src/settings/opencode/poll.rs)
+requests fresh status. The previous request's 502 stays out of the new
+selection's status.
 
 ### Installation and updates
 
@@ -46,11 +143,64 @@ Reload is a separate, capability-checked native `POST /api/location/reload`. It 
 
 The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A selected WSL executable can be launched at login by the separate [Windows login-start adapter](#start-opencode-at-login).
 
+#### Two reloads and a restart
+
+The [concurrent action fixture](../packages/server-rs/src/opencode/service_tests.rs)
+holds the first reload open. A second reload for the same executable joins
+it. A restart during that interval returns 502 `service_activation_failed`.
+Both reload callers receive `ready` from a single native reload.
+
+To diagnose a 502, check [`activate`](../packages/server-rs/src/opencode/service_action.rs)
+before assuming the daemon received a request. After checking reload support,
+the server discovers the service again. In the [replacement fixture](../packages/server-rs/src/opencode/service_regression_tests.rs)
+the PID changes at the same URL. The reload count stays at zero. If the
+service disappears, reload leaves it stopped. Restart validates the
+startup environment before issuing the stop command.
+
+### Finding the Config Files directory
+
+In the [service fixtures](../packages/server-rs/src/opencode/service_tests.rs),
+the same `GET /api/config-files/opencode-global-config/content` reads
+`config/opencode.json` from PID 111's directory, then `next-config/opencode.json`
+after PID 112 takes over. The CLI's start log stays empty.
+
+1. [`attach_running`](../packages/server-rs/src/opencode/acquire.rs) reuses the
+   current validated endpoint or discovers and checks a running daemon.
+2. [`global_config_directory`](../packages/server-rs/src/opencode_wire/mod.rs)
+   reads the first directory entry from the daemon's `GET /api/config`.
+   A connection failure or HTTP 401/403 makes
+   [`config_directory`](../packages/server-rs/src/settings/config_files.rs)
+   invalidate that endpoint and try once more.
+3. If the endpoint is retired and discovery reports a stopped service,
+   listing, reading and saving return 503. The existing file stays intact.
+   If the directory changes during a save, follow
+   [the final destination check](architecture.md#saving-an-opencode-configuration-file).
+
 ### Global log snapshots
 
 **OpenCode Log Level** sets `OPENCODE_LOG_LEVEL` in CodeNomad's daemon-start environment, taking precedence over the same key in profile overrides. OpenCode then overlays its [saved service environment](SESSION_ENVIRONMENT.md#scope) when spawning the daemon (`packages/server-rs/src/opencode/launch.rs`).
 
-`GET /api/opencode/logs` (`packages/server-rs/src/opencode/logs.rs`) resolves the selected host CLI, runs `debug paths log`, and reads the fixed regular `opencode.log` file from the reported absolute directory. Only the local host may request it; callers can only request a snapshot of the selected executable's log. The response is `no-store`, contains at most the last 128 KiB of input (skipping the first partial line when possible) and flags truncation. After reading, the server compares the selected executable path strings and returns HTTP 409 `logs_source_changed` if the path changed. Rune opens the snapshot on demand in the log output window; Refresh obtains a new snapshot. The file may contain private data.
+Opening the [log window](../packages/rune-app/src/settings/opencode/logs.rs)
+or pressing **Refresh** requests `GET /api/opencode/logs`. The file may
+contain private data. The local host can read its own log or
+[request a paired server's log](REMOTE_CONTROL.md#opencode-log-access).
+The response uses `Cache-Control: no-store`.
+
+The [server](../packages/server-rs/src/opencode/logs.rs) runs `debug paths log`
+with the selected host CLI and reads the regular file `opencode.log` in the
+reported absolute directory. In `route_enforces_query_no_store_and_binary_change`,
+the selection changes to `/other/opencode2` during discovery. After reading
+the file, the server compares executable paths and returns 409
+`logs_source_changed`. On the client, [Settings polling](../packages/rune-app/src/settings/opencode/poll.rs)
+passes the selection to `poll_target`, which closes the log window and
+drops the pending read when the binary or backend client ID changes.
+
+For a truncated snapshot, compare the two tail tests in the server module.
+The server reads up to the last 128 KiB. When the cut leaves several lines,
+it skips through the first newline. If a single line fills the tail, even
+with a final newline, it skips only leading UTF-8 continuation bytes.
+The window also limits displayed text to 128 KiB and flags truncation at
+either stage.
 
 ## Start OpenCode at login
 
@@ -61,6 +211,31 @@ Settings → OpenCode → **Launch at startup** owns one OS artifact per account
 - **Linux** (`login_start_posix.rs`): `~/.config/systemd/user/codenomad-opencode-login.service` is enabled for `default.target` with `Restart=on-abnormal` and `RestartPreventExitStatus=SIGKILL`. The user manager must be available; WSL is excluded. Enable and disable leave the current process untouched.
 
 The POSIX artifact carries only the backend's `PATH` as an environment override. Profile environment overrides stay out of the login-start artifacts on both Windows and POSIX. Keep the executable's selected stable path and preserve foreign artifacts.
+
+### Checking Launch at startup after a disconnect
+
+The switch starts at `off`. Turn it on and reconnect while the POST is
+pending. In the [reconnect fixture](../packages/rune-app/src/settings/opencode/login_start/tests.rs),
+the late response says `on`, but the client still shows `off`.
+[`poll_target`](../packages/rune-app/src/settings/opencode/login_start.rs)
+waits for the write to finish, then sends a fresh GET. Its `on` response
+confirms the change. The client sends the POST only once.
+
+Check which request failed before retrying:
+
+- **POST returned 200.** The [client](../crates/codenomad-client/src/settings/opencode_actions.rs)
+  checks that the returned state matches the requested value. After an
+  uncertain write and a failed readback, the switch stays disabled until
+  a successful read.
+- **POST returned 422.** In the same fixture, the connection drops during
+  the read after `login-start-unsupported-binary`. The card keeps the
+  refusal and clears its busy state. Reconnecting reads `off` and clears
+  the error.
+- **A saved server returned 401.** In the [Buildbox fixture](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_auth.rs),
+  `login-start-human-required` leaves the server connected and the error
+  on the card. With `auth`, the server becomes unauthorized. **Try again**
+  obtains a new [relay proof](REMOTE_CONTROL.md#saved-profile-relay)
+  before refreshing status.
 
 ## Validation and release gates
 

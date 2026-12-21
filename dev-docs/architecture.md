@@ -35,6 +35,36 @@ OpenCode owns its service database and startup environment. When starting a miss
 
 `packages/server-rs/src/previews/` serves capability-scoped HTTP and WebSocket previews and strips request cookies and response `Set-Cookie`. Direct path-proxied content (`proxy.rs`) uses an opaque sandbox CSP and `Referrer-Policy: same-origin`. For saved-server content (`remote.rs`), the application host path uses an opaque sandbox with `Referrer-Policy: no-referrer`; the separate per-token `preview.localhost` host uses `allow-same-origin` and `Referrer-Policy: same-origin` to retain its own origin. The bounded document rewrite and `previews/runtime.html` bridge route root-relative resources, browser requests and navigation through the capability; storage receives a per-page memory fallback when the opaque origin rejects it. A Referer asset fallback is constrained by preview and listener authority. See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-transport).
 
+### From a desktop launch to a connected window
+
+On a normal local launch, the desktop process that starts `codenomad-rs`
+owns its lifetime. Other windows in the same profile and configuration can
+share that backend. OpenCode runs as a separate service.
+
+1. [Application startup](../packages/rune-app/src/main.rs) resolves the
+   [profile](DESKTOP_DATA_PROFILES.md) and checks the
+   [launch coordinator](../packages/rune-app/src/platform/launch.rs). If the
+   owner accepts a focus request, the new process exits. An `ATTACH` reply
+   supplies a loopback target for the new window.
+2. For [`BootPlan::Desktop`](../packages/rune-app/src/platform/boot/plan.rs),
+   the [owner worker](../packages/rune-app/src/platform/boot/owner.rs) uses
+   the exclusive [host lease](../packages/rune-app/src/platform/host/lease.rs)
+   to decide who can start the backend. The owner
+   [launches the child](../packages/rune-app/src/platform/host/lifecycle.rs),
+   reads its [bootstrap token and local URL](../packages/rune-app/src/platform/host/protocol.rs)
+   and exchanges the token for a session cookie. A failed connection releases
+   ownership and stops the child.
+3. A [second window](../packages/rune-app/src/platform/boot/attach.rs) takes
+   a shared hold on `<leaf>.attach.lock` and checks the advertised target
+   again. Compare the [boot fixtures](../packages/rune-app/src/platform/boot/tests.rs):
+   a disappearing owner releases the attempted attachment, while an attached
+   window keeps the backend alive after the owner's window closes.
+4. Both paths deliver `(Backend, LocalHost)` to
+   [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
+   The launcher retains the host guard, sets up the connection and requests
+   metadata and projects. If the launcher connects but opening a folder
+   fails, follow [OpenCode acquisition](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace).
+
 ## API Boundaries
 
 - **CodeNomad `/api/*`** owns project/worktree lifecycle, filesystem and Git operations, configuration/state, permission mode, pending-request recovery, previews, SideCars, speech and Remote Control. Route families are registered in `packages/server-rs/src/main.rs`; each domain validates its own requests.
@@ -43,11 +73,164 @@ OpenCode owns its service database and startup environment. When starting a miss
 - **Remote ingress** pairs devices on an admissible direct HTTPS origin or through OpenTunnel (`packages/server-rs/src/auth/remote.rs`, `remote_control/`). The gate uses `route_path` to validate and interpret the target before applying its origin, device and method/path policy. Keep the route decision on the validated path. A revoked device loses its bound sockets; the reviewed server-device catalogue and host-only paths remain separate. Headless `serve --remote-control` starts or resumes the tunnel under the owner lease. The `pair` CLI uses the private loopback route in `packages/server-rs/src/remote_control/cli_pair.rs`.
 - **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_UX.md#conversation-permissions).
 
+### Discarding a temporary project
+
+The [native fixture](../scripts/test-temporary-workspaces-native.mjs) creates
+`scratch.txt`, a parent conversation and a child in a temporary folder. A
+conversation in a second project survives **Discard**. Move the child there,
+however, and deleting the parent could also delete that child. The server
+refuses the whole operation before the first session deletion.
+
+Follow `POST /api/workspaces/{id}/discard` from the
+[close dialog](PROJECTS.md#temporary-projects) to
+[`discard_owned`](../packages/server-rs/src/temporary_workspaces/handlers.rs):
+
+1. [Inventory](../packages/server-rs/src/temporary_workspaces/sessions.rs)
+   scans session pages for the folder and its subfolders, then follows
+   `parentID` queries to find descendants outside the tree. Check activity,
+   session ownership and family boundaries before proceeding.
+2. The server rechecks overlapping tabs and reserves the deletion root
+   against new opens. For explicit discard it checks the folder identity
+   and nested mounts before deleting sessions deepest first. Each native
+   `DELETE` needs a success status or a 404 with `SessionNotFoundError`
+   and the matching `sessionID`.
+3. The server removes the folder, closes the workspace record, then updates
+   the temporary registry. `onlyIfEmpty` uses an empty-directory removal
+   and skips session deletion.
+
+If the caller disconnects, the spawned task can finish. Compare the
+[failure cases](../packages/server-rs/src/temporary_workspaces/tests/discard.rs)
+before interpreting [the tab's recovery](SESSION_RECOVERY.md#when-a-temporary-project-closes):
+
+| Last failure | What remains |
+|---|---|
+| Unconfirmed session deletion | Folder and workspace remain. Earlier deletions stand. |
+| Folder removal after session deletion | The workspace and registry entry remain available for retry. |
+| Registry cleanup | The folder and workspace are already gone. Even HTTP 500 can carry `temporary_not_found`. |
+
+### Conditional file write path
+
+[`PUT /api/workspaces/{id}/files/content`](../packages/server-rs/src/files/mod.rs)
+caps JSON bodies at 32 MiB and `contents` at 5 MiB
+([`put.rs`](../packages/server-rs/src/files/put.rs)).
+Trace [the editor's preflight](FILES_PANEL.md#saving-a-source-file) before
+this request and [draft recovery](RUNE.md#settling-a-file-save-after-put)
+after the response.
+
+1. **Scope and selector.**
+   [`select`](../packages/server-rs/src/files/resolve.rs) verifies the workspace
+   and checkout. `workspace_path` and
+   [`fs_util`](../packages/server-rs/src/fs_util/mod.rs) confine the path lexically,
+   rejecting `..` escapes, `.git`, null bytes and Windows reserved names.
+   Supply the observed version through `If-Match` or `expectedVersion`.
+   Both selectors together, repeated `If-Match` headers, a blank header
+   or an empty body selector return 400
+   ([`write.rs`](../packages/server-rs/src/files/tests/write.rs)).
+2. **Links, fence and queues.**
+   [`links.rs`](../packages/server-rs/src/fs_util/links.rs) resolves links
+   (40-hop limit), refusing directory links (409) and targets inside the
+   workspace's `.git` or reserved names.
+   [`fence.rs`](../packages/server-rs/src/worktrees/fence.rs) fences logical and
+   resolved paths against worktree deletion (409), then serializes in-process writes
+   by resolved path and existing file handle.
+3. **Verify and publish.**
+   In `spawn_blocking`, [`save.rs`](../packages/server-rs/src/files/save.rs) opens
+   parent `Dir` and target read-write without following links. Missing, non-file,
+   oversized (>5 MiB) or mismatched targets return 409. The expected version
+   is compared with the quoted SHA-256 of the current bytes. Single-link files stage and
+   `sync_all` in a private sibling directory. The server rechecks workspace, links,
+   handles, link count and SHA-256, then publishes via `rename` on Unix or
+   `ReplaceFileW` with pinned ancestors
+   ([`windows.rs`](../packages/server-rs/src/files/save/windows.rs)). Hard links
+   and supported replacement errors use backed-up in-place writes. Success
+   invalidates caches, emits `workspace.filesChanged` and returns 204 with `ETag`.
+
+**Guarantees and limits.** In-process saves serialize across link aliases and
+reject drift through final verification
+([`save/tests.rs`](../packages/server-rs/src/files/save/tests.rs)). Queues and
+fences are process-local. Checkout links may resolve outside the root. OS renames
+and in-place writes omit atomic inode or hash checks; an outside edit after final
+verification can race publication.
+
+### Saving an OpenCode configuration file
+
+[`PUT /api/config-files/{id}/content`](../packages/server-rs/src/settings/config_files.rs)
+maps `opencode-global-config` to `opencode.json` and
+`opencode-global-config-jsonc` to `opencode.jsonc` in the
+[daemon's global directory](OPENCODE_RUNTIME_SETUP.md#finding-the-config-files-directory).
+
+1. **Destination.** In the [directory change fixture](../packages/server-rs/src/opencode_settings/tests/config_and_panel.rs),
+   the daemon switches to `new-global` during Save. `save_current` checks
+   the directory again under `CONFIG_FILE_WRITES`. The request returns
+   409, leaving the original intact and the new file absent.
+2. **Version.** `read_current` reads up to 4 MiB. The version covers the
+   resolved path, existence and raw bytes. If another editor creates an
+   empty file where none existed, the supplied `expectedVersion` now
+   differs and Save returns 409. Omitting it skips this comparison.
+3. **Write.** `write_current` reopens an existing regular file in place
+   or creates a missing file exclusively. The lock serializes Config Files
+   saves in one server process. External edits can race the reopen.
+
+Success returns 204 with the new version in `ETag`. In the partial write
+test, only the first byte of `{}` reaches the writer. The server returns
+500 with `config_file_partial_write`. Follow [draft recovery](SETTINGS.md#recovering-a-config-files-draft)
+to see what the editor keeps.
+
+### Git commit replacement path
+
+Suppose the user selects **Replace** while `main` points to commit `A`.
+CodeNomad builds replacement `C`, but another process advances `main` to `B`
+before publication. Which commit survives?
+
+1. The [client](../crates/codenomad-client/src/git_ops.rs) sends `A` in
+   `POST /api/workspaces/{id}/worktrees/{slug}/git-commit-amend/{head}`
+   and `refs/heads/main` in the JSON `reference` field alongside `message`.
+   [`commit_inner`](../packages/server-rs/src/git/mod.rs) verifies the checkout,
+   takes a [deletion permit](../packages/server-rs/src/worktrees/fence.rs)
+   and rechecks the workspace and Git root.
+2. [`scoped_commit::commit`](../packages/server-rs/src/git/scoped_commit.rs)
+   checks the branch and old commit, then holds the checkout's
+   [index lock](../packages/server-rs/src/git/index_lock.rs) while constructing
+   `C` and attempting publication. Replace preserves the original author and
+   parents, skips commit hooks and honors `commit.gpgSign`. It can reuse
+   the same tree for a message-only replacement.
+3. `publish` checks `symbolic-ref HEAD` again and asks Git to update the
+   named branch with `git update-ref --no-deref -m "commit (amend)" refs/heads/main C A`.
+   Git requires `main` to still point to `A`. With `B` there, the update
+   fails and the server reports `409 git_head_changed` after verifying the drift.
+
+The branch keeps `B` and the index stays intact. The object for `C` can
+remain unreachable. The symbolic HEAD check and the branch update are
+separate operations: if `HEAD` switches between them while `main` stays at
+`A`, the update can still advance `main`. Compare the
+[moved-ref and index-lock fixtures](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs).
+
 ## Client And Events
 
 `packages/server-rs/src/events/bridge/` connects to the shared OpenCode stream, orders work per session or location, verifies placement and emits `instance.event`. `events/upstream.rs` bounds and decodes native SSE frames. `events/mod.rs` multiplexes native and CodeNomad events at `/api/events` and receives `/api/client-connections/pong`. Reconnect revalidates sessions, pending requests through the loaded-only broker, and file/config state. Use native `session.execution.*` for execution state and `shell.*`, `filesystem.changed` and `config.updated` for their invalidations. CodeNomad also emits `workspace.filesChanged` for workspace file watches and `storage.configChanged` and `storage.stateChanged` for settings writes. See [consumed contracts](OPENCODE_COMPATIBILITY.md).
 
 ### Deferred transcript media
+
+Start with the source of the bytes. A filename can appear on a transcript
+row before CodeNomad has downloaded anything.
+
+**User attachment.** The [client fixture](../crates/codenomad-client/src/prompt_tests.rs)
+reads a history page with three references. Selecting `part-1.bin` fetches
+only ordinal `1` through [`session-attachment`](../crates/codenomad-client/src/attachments.rs).
+The [server](../packages/server-rs/src/sessions/history/mod.rs) calls
+[`sessionAttachment`](../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts)
+with the session, message, file index and digest. It verifies the returned
+bytes and asks the plugin to confirm the same reference is current before
+serving `application/octet-stream`. The client bounds the download at 8 MiB.
+
+**Tool image.** Follow the message order in the
+[undo fixture](../packages/server-rs/src/sessions/media/revert_tests.rs):
+`msg_z`, `msg_b`, `msg_a`. Staging Undo at `msg_b` keeps the image on
+`msg_z` available and makes the one on `msg_a` return 404. Removing the
+boundary restores access. [`require_visible`](../packages/server-rs/src/sessions/media.rs)
+uses `outlinePreview` to check sequence order when a boundary exists and
+the requested ID differs from it. A change of placement during that
+lookup returns 409.
 
 History windows and message-list reads opt in with `x-codenomad-media: deferred` (`crates/codenomad-client/src/backend/window.rs`). `packages/server-rs/src/opencode_proxy/defer_media.rs` and `sessions/media.rs` project eligible tool-image data URIs over 32 Ki UTF-16 units into `/api/workspaces/<id>/session-media/<session>/<message>/<part>/<index>/<sha256>` references only when their encoded identities and positions fit the canonical reference. Other reads and live events retain the original tool image source. The media route pins the workspace occurrence and daemon connection across physical placement and undo-boundary checks. It caps the message envelope at 16 MiB and the encoded URI at 8 Mi UTF-16 units, serves signature-verified passive raster with immutable, sandboxed headers, and bounds preparation and writing separately at 30 and 60 seconds.
 
@@ -56,6 +239,67 @@ History windows and message-list reads opt in with `x-codenomad-media: deferred`
 `packages/server-rs/src/previews/backend/` owns the authenticated profile, exact server identity, saved origin and TLS policy, and checks request principals and transfer authority through dispatch and publication. Credentials stay in the private `remote-server-credentials.json` beside the config. Forget and destination changes revoke current generations and their credentials. Requests and streams retain the admitted principal; another principal's cancellation leaves the saved connection available. `/api/meta` reports separate profile use, management and secret-entry flags; keep paired browser exceptions within the reviewed relay admission routes.
 
 A saved `ssh: { host }` uses `packages/server-rs/src/previews/ssh.rs` for an on-demand private loopback forward with the saved origin retained for HTTP and TLS identity. OpenSSH resolves the host and provides host-key and key/agent authentication. Destination changes, Forget and shutdown dispose of their owned forwards. The host reads `ui.settings.multiBackend` authoritatively for remote admission; missing defaults to enabled and invalid values are refused. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership).
+
+### Checking a question or completion before notifying
+
+A question arrives while another conversation is selected. Start with
+[`uses_workspace_attention`](../packages/rune-app/src/chat/events/workspace.rs)
+to find which observer can send the alert.
+
+**With a catalogue watch**, the [stream](../crates/codenomad-client/src/stream/catalogue/tests.rs)
+keeps `form-1` for `ses_other`. The [background queue](../packages/rune-app/src/shell/notifications/background.rs)
+can check two events at once without switching tabs. For a question,
+`Cue::verify` reads the [root session](../crates/codenomad-client/src/agent_api/types.rs)
+and looks for that ID in its pending forms. A reply removes the matching
+check, even during a read. Before delivery the queue checks that the
+target and connection still match.
+
+**Without a catalogue watch**, follow the selected conversation's
+[agent fixture](../packages/rune-app/src/agent/tests/notifications.rs).
+Two snapshots containing `question` produce one notice after a single
+request event. The `finished` event triggers a refresh. Even with
+`running = false`, the notice count stays at one until
+[`Job::VerifyIdle`](../packages/rune-app/src/agent/worker.rs) succeeds.
+The [agent](../packages/rune-app/src/agent/poll.rs) must still be online
+and idle, with the [same execution ID](../packages/rune-app/src/shell/notifications/attention.rs).
+
+Both paths use [`session_inactive_at_within`](../crates/codenomad-client/src/agent_api/control.rs)
+for completion. The relay can omit a session whose location it cannot
+verify. If `session/active?directory=…` omits the ID, the client reads
+the session again and requires the same root directory and `time.busy <= time.idle`.
+
+The background check shares [15 seconds](../crates/codenomad-client/src/agent_api/mod.rs)
+across its reads. In the [timeout fixture](../crates/codenomad-client/src/agent_api/tests/control_tests.rs),
+the session takes 500 ms and the form takes 700 ms. A 900 ms budget
+expires during the form read; 2,000 ms returns the title `Notify`.
+If verification succeeds but the alert is missing, check
+[notification routing](SETTINGS.md#when-a-notification-waits-for-settings).
+
+### Following a notification back to its conversation
+
+The [two-server fixture](../packages/rune-app/src/shell/notifications/tests.rs)
+opens a local tab and a saved server tab with the same session ID. Reading
+the remote conversation leaves the local notice unread. Compare three
+decisions when investigating a notification:
+
+1. **Delivery.** For a saved server, [`delivery`](../packages/rune-app/src/shell/notifications.rs)
+   uses the host's notification settings and keeps the remote target for
+   activation. [`notification_relay_name`](../packages/rune-app/src/workspace/state/notification.rs)
+   checks the current destination. Renaming `Studio` to `Render farm`
+   changes the label. Changing its URL suppresses the stale notice.
+2. **Read state.** With the conversation in view,
+   [`read_session`](../packages/rune-app/src/shell/notifications/in_app.rs)
+   compares the [session and server identities](../packages/rune-app/src/settings/delivery.rs).
+   When both server IDs are absent it compares backend URLs. A web preview
+   covering the conversation or a pending selection defers acknowledgement.
+   Closing the remote tab removes its relayed history and leaves the local
+   notice in place.
+3. **Desktop click.** The [activation fixture](../packages/rune-app/src/workspace/state/tests/tabs/notifications_and_panels.rs)
+   clicks a notice for `session-first` while `session-second` is selected
+   and the launcher is busy. `check_notification` verifies the workspace and session.
+   If switching has to wait, the client checks again before returning to
+   the first tab. Replaying the same click has no effect. Closing the
+   active tab supersedes the pending navigation ticket.
 
 ### Server metadata contract
 

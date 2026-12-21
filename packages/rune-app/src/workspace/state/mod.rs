@@ -40,6 +40,12 @@ mod panel_state;
 mod persistence_state;
 mod polling;
 pub(super) use polling::settle_prompt_receipts_for_finish;
+mod session_targets;
+#[cfg(test)]
+use session_targets::can_open_session_target;
+pub(crate) use session_targets::{
+    SessionTarget, open_session_target, visit_loaded_session_targets,
+};
 mod snapshot;
 mod snapshot_fallback;
 mod snapshot_packing;
@@ -85,7 +91,7 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{
     active_workspace, cancel_saved_server_restore, clear_failed_background_restore,
-    contains_project, renew_connection, resume_saved_server,
+    contains_project, renew_connection, resume_saved_server, unbind_pictures_for_connection,
 };
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};

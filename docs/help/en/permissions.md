@@ -20,8 +20,12 @@ Native questions, Forms and permission requests are answered in the interruption
 ## Answer questions and Forms {#answer-questions-forms}
 
 1. Expand the intended request and complete its fields or select the offered choices.
-2. When a choice field allows custom answers, an additional text field is shown: type your own answer there instead of an offered choice (or add custom values for a multiple-choice field). Answer every required question.
+2. When a choice field allows custom answers, an extra field appears for your own answer. On a single-choice native question, it expands across multiple lines and keeps line breaks and commas as typed. On a multiple-choice field, separate custom values with commas. Answer every required question.
 3. Choose **Submit**; use **Cancel** for a question or Form only when you intend that native cancellation.
+
+Outside text fields in an expanded native question, `1`–`9` picks an option: it submits a sole single-choice question immediately, toggles multiple-choice options, or focuses the custom field on the next number. `Shift+Enter` selects or toggles without submitting, and `Enter` advances or submits once every question is answered. Inside a single-choice question's custom field, `Enter` and `Shift+Enter` insert a new line, and `Ctrl+Enter` / `Cmd+Enter` submits from any field. Keyboard submission is ignored for 800 ms after a question arrives, is replaced, or is reopened, unless you interact in the dock earlier. Pointer controls, permissions and other Forms stay unchanged.
+
+Native question prompts render simple read-only Markdown (emphasis, lists, quotes, inline code, and plain code blocks) up to 10,000 characters, keeping text selectable for plain-text copy without interactive links, checkboxes, or external media. Prompts with links, images, tables, raw HTML, diagrams, or longer text display as full plain text; other Forms stay plain text.
 
 Partial answers and rejection drafts survive queue refreshes and conversation navigation within the running client. They are not a submitted decision or a guarantee of recovery after client data is cleared.
 
@@ -44,6 +48,15 @@ Completed native question tools show the question, selected answer, option descr
 Permission approval can release tool execution immediately. Diff/read bounds and source identity checks may prevent approval when the requested content cannot be validated. Refresh and review the actual request before approving.
 
 If another client settles a request, it may disappear here. After a timeout or failed reply, wait for the dock to refresh the pending request before deciding whether to answer again.
+
+### Inspect protected automation and publication details {#protected-permission-details}
+
+Protected requests for unattended scheduled automations and artifact publications show only their summary (operation, resources, and any **Always Allow scope**) until you ask to inspect them. Expand the dock and choose **Load details** (or **Retry** after a load failure) to fetch the full review details on demand. Collapsing the dock, switching requests, refreshing, going offline, or denying clears the loaded details.
+
+- **Unattended automations** show the **Unattended scheduled run** indicator, **Automation** name, **Trigger** schedule (`at`, `every`, or `cron`, with its timezone when set), and either the exact **Shell command** or the exact **Code** together with all declared **Tools**. Long commands or code split into pages (**Previous page** / **Next page**) with their own **Copy command** / **Copy code** action, separate from any **Requested diff**.
+- **Artifact publications** show **Visibility** (**Local**, **Private**, or **Public**), **Title**, **Provider**, and **Destination**.
+
+This view is read-only. **Allow Once** and **Always Allow** stay disabled on protected automation and publication requests even after full details load (and whenever details are unavailable). **Deny**, with optional feedback, remains available.
 
 ## Read permission receipts {#permission-receipts}
 
@@ -71,6 +84,14 @@ In a subagent, **Permissions** shows and changes the root conversation’s mode.
 A fork gets a copy of its source’s rules and has its own mode. If CodeNomad can’t verify which rules to remove, the fork keeps them and you can still send messages.
 
 If the mode is unconfirmed, choose **Reload permissions**. To set the starting mode, see [Autonomous permissions for new conversations](settings.md#new-conversation-permissions).
+
+## View saved Always Allow rules {#saved-rules}
+
+Open **Status → Permissions** and expand **Always Allow rules** to inspect the project’s saved **Always Allow** approvals in read-only mode. This view works for any open project, even when no conversation is selected.
+
+- The list loads only when you expand **Always Allow rules**. Folding it cancels an in-flight read. Use **Reload saved rules** (or **Retry** after an error) to refresh.
+- When a conversation is placed in a linked worktree, CodeNomad reads saved rules for that exact worktree rather than falling back to the main checkout.
+- **No saved rules for this project.** appears only after a confirmed empty response. Refused access, authentication failures, missing server support, closed projects, oversized lists and read errors show distinct states and clear any previously shown rules.
 
 ## Recover missing or stale requests {#request-recovery}
 

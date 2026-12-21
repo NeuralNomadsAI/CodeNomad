@@ -20,8 +20,12 @@ Les questions, Forms et demandes d’autorisation natives se traitent dans le do
 ## Répondre aux questions et Forms {#answer-questions-forms}
 
 1. Développez la demande voulue et remplissez ses champs ou sélectionnez les choix proposés.
-2. Lorsqu’un champ de choix autorise les réponses personnalisées, un champ de texte supplémentaire s’affiche : saisissez-y votre propre réponse à la place d’un choix proposé (ou ajoutez des valeurs personnalisées pour un champ à choix multiples). Répondez à chaque question obligatoire.
+2. Lorsqu’un champ de choix autorise les réponses personnalisées, un champ supplémentaire permet de saisir votre propre réponse. Dans une question native à choix unique, il s’agrandit sur plusieurs lignes et conserve les retours à la ligne et les virgules tels que saisis. Dans un champ à choix multiples, séparez vos valeurs personnalisées par des virgules. Répondez à chaque question obligatoire.
 3. Choisissez **Envoyer** ; n’utilisez **Annuler** pour une question ou un Form que si vous souhaitez cette annulation native.
+
+Hors des champs de texte d’une question native développée, `1`–`9` choisit une option : sur une question unique à choix unique il envoie immédiatement, sur un choix multiple il bascule l’option, et le numéro suivant place le focus sur le champ libre. `Maj+Entrée` sélectionne ou bascule sans envoyer, et `Entrée` avance ou envoie dès que chaque question a une réponse. Dans le champ libre d’une question à choix unique, `Entrée` et `Maj+Entrée` insèrent une ligne, et `Ctrl+Entrée` / `Cmd+Entrée` envoie depuis tout champ. La soumission au clavier est ignorée pendant 800 ms après l’arrivée, le remplacement ou la réouverture d’une question, sauf interaction volontaire plus tôt dans le dock. Les commandes au pointeur, les permissions et les autres Forms restent inchangés.
+
+L’énoncé d’une question native affiche un Markdown simple en lecture seule (mise en forme, listes, citations, code en ligne et blocs de code simples) jusqu’à 10 000 caractères, sélectionnable en copie texte brut sans lien cliquable, case interactive ni média externe. Les énoncés contenant des liens, images, tableaux, HTML brut, diagrammes ou un texte plus long restent affichés intégralement en texte brut ; les autres Forms restent en texte brut.
 
 Les réponses partielles et brouillons de refus survivent aux actualisations de file et à la navigation entre conversations dans le client actif. Ce ne sont ni une décision soumise ni une garantie de récupération après effacement des données du client.
 
@@ -44,6 +48,15 @@ Les outils de question natifs terminés montrent dans l’historique la question
 L’approbation peut déclencher immédiatement l’exécution de l’outil. Les limites de lecture ou de diff et les contrôles d’identité de la source peuvent empêcher l’approbation quand le contenu demandé ne peut pas être validé. Actualisez et examinez la demande réelle avant de l’approuver.
 
 Si un autre client traite une demande, elle peut disparaître ici. Après un délai dépassé ou un échec d’envoi, attendez que le dock actualise la demande en attente avant de décider s’il faut répondre de nouveau.
+
+### Consulter les détails des automatisations et publications protégées {#protected-permission-details}
+
+Les demandes protégées concernant des automatisations planifiées sans surveillance ou des publications d’artefacts n’affichent que leur résumé (opération, ressources et éventuelle **Portée Toujours autoriser**) tant que vous ne demandez pas leur consultation. Déployez le dock et choisissez **Charger les détails** (ou **Réessayer** après un échec de chargement) pour récupérer les détails complets à la demande. Replier le dock, changer de demande, actualiser, passer hors ligne ou refuser efface les détails chargés.
+
+- **Automatisations sans surveillance** : affichent l’indicateur **Exécution planifiée sans surveillance**, le nom d’**Automatisation**, le **Déclencheur** (`at`, `every` ou `cron`, avec son fuseau horaire s’il est défini) et soit la **Commande shell** exacte, soit le **Code** exact accompagné de tous les **Outils** déclarés. Les commandes ou codes longs sont paginés (**Page précédente** / **Page suivante**) avec leur propre action **Copier la commande** / **Copier le code**, séparée de tout **Diff demandé**.
+- **Publications d’artefacts** : affichent la **Visibilité** (**Local**, **Privé** ou **Public**), le **Titre**, le **Fournisseur** et la **Destination**.
+
+Cette consultation est en lecture seule. **Autoriser une fois** et **Toujours autoriser** restent désactivés sur les demandes protégées d’automatisation et de publication même lorsque tous les détails sont chargés (et chaque fois que les détails sont indisponibles). **Refuser**, avec commentaire facultatif, reste disponible.
 
 ## Lire les reçus d’autorisation {#permission-receipts}
 
@@ -71,6 +84,14 @@ Dans un sous-agent, **Permissions** affiche et modifie le mode de la conversatio
 Une conversation bifurquée copie les règles de sa source et a son propre mode. Si CodeNomad ne peut pas vérifier quelles règles retirer, la conversation bifurquée les conserve et vous pouvez toujours envoyer des messages.
 
 Si le mode n’est pas confirmé, choisissez **Recharger les permissions**. Pour régler le mode initial, voir [Permissions autonomes des nouvelles conversations](settings.md#new-conversation-permissions).
+
+## Consulter les règles Toujours autoriser enregistrées {#saved-rules}
+
+Ouvrez **Statut → Permissions** et dépliez **Règles Toujours autoriser** pour consulter en lecture seule les accords **Toujours autoriser** enregistrés pour le projet. Cette vue fonctionne pour tout projet ouvert, même sans conversation sélectionnée.
+
+- La liste ne se charge que lorsque vous dépliez **Règles Toujours autoriser**. La replier annule une lecture en cours. Utilisez **Recharger les règles enregistrées** (ou **Réessayer** après une erreur) pour actualiser.
+- Lorsqu’une conversation est placée dans un worktree lié, CodeNomad lit les règles enregistrées de ce worktree exact au lieu de se rabattre sur le répertoire principal.
+- **Aucune règle enregistrée pour ce projet.** s’affiche uniquement après une réponse vide confirmée. Un accès refusé, une erreur d’authentification, une absence de prise en charge du serveur, un projet fermé, une liste trop volumineuse ou une erreur de lecture affichent des états distincts et effacent toute règle affichée précédemment.
 
 ## Récupérer les demandes manquantes ou périmées {#request-recovery}
 

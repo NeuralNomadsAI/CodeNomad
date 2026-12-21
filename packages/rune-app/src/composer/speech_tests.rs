@@ -673,6 +673,7 @@ fn deferred_finish_transitions_immediately_to_transcribing_supports_cancel_and_p
     event_tx
         .try_send(CaptureEvent::Finished(Ok(sample_audio())))
         .expect("send capture finished");
+    drop(event_tx);
     wait_until(&mut rt, |s| {
         recovered_transcript(s) == Some("preserved during finalization")
     });

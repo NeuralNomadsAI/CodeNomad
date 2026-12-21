@@ -172,7 +172,7 @@ impl Draft {
         delivery: Delivery,
         mut inline_uri: impl FnMut(&str, &[u8]) -> String,
     ) -> Option<(Prompt, Vec<Part>)> {
-        let (text, pasted) = self.project(&edit.text, literal::ranges(edit))?;
+        let (text, mut blocked) = self.project(&edit.text, literal::ranges(edit))?;
         let mut parts = Vec::new();
         let mut prompt = Prompt {
             id: Some(id.into()),
@@ -186,7 +186,7 @@ impl Draft {
                 Attachment::Agent(name) => {
                     prompt.agents.push(prompt::Agent {
                         name: name.clone(),
-                        mention: mention(&prompt.text, &format!("@{name}"), &pasted),
+                        mention: mention(&prompt.text, &format!("@{name}"), &blocked),
                     });
                 }
                 Attachment::Skill { id: skill_id, name } => {
@@ -204,10 +204,30 @@ impl Draft {
             }
         }
         for item in &self.attachments {
-            let (name, uri, mime) = match item {
+            let (name, uri, mime, file_mention) = match item {
                 Attachment::Device {
-                    name, mime, bytes, ..
-                } => (name, inline_uri(mime, bytes), mime.as_str()),
+                    name,
+                    mime,
+                    bytes,
+                    token,
+                } => {
+                    let file_mention = crate::composer::draft_media::as_media(item)
+                        .and_then(|(_, _, kind, _, _)| {
+                            crate::composer::draft_media::canonical_unique_token(
+                                &self.attachments,
+                                token.as_deref(),
+                                kind,
+                            )
+                        })
+                        .and_then(|token| {
+                            crate::composer::tokens::mention_span(&prompt.text, token, &blocked)
+                        })
+                        .map(|(span, found)| {
+                            blocked.push(span);
+                            found
+                        });
+                    (name, inline_uri(mime, bytes), mime.as_str(), file_mention)
+                }
                 Attachment::Project {
                     name,
                     uri,
@@ -221,6 +241,7 @@ impl Draft {
                     } else {
                         "text/plain"
                     },
+                    None,
                 ),
                 _ => continue,
             };
@@ -234,6 +255,7 @@ impl Draft {
             prompt.files.push(prompt::File {
                 uri,
                 name: Some(name.clone()),
+                mention: file_mention,
                 ..prompt::File::default()
             });
         }

@@ -93,7 +93,10 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
             resources: vec!["/synthetic/22b.rs".into()],
             message: "Boundary wheel chaining test".into(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
+            detail: None,
+            review_v2: false,
         });
         ui.reasons.insert("perm-22b".into(), TextEdit::new(""));
         let mut rt = Runtime::new(s, view, (390.0, 260.0), Env::new(false, 1.0));
@@ -168,7 +171,10 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         resources: vec!["/synthetic/r2b3.rs".into()],
         message: "Approve synthetic permission 1".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-r2b3-1".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (720.0, 260.0), Env::new(false, 1.0));
@@ -202,7 +208,10 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
             resources: vec!["/synthetic/r2b3-2.rs".into()],
             message: "Second permission arrives".into(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
+            detail: None,
+            review_v2: false,
         });
         ui.reasons.insert("perm-r2b3-2".into(), TextEdit::new(""));
     });
@@ -241,7 +250,10 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         resources: vec![],
         message: "Edit".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-24".into(), TextEdit::new(""));
     // Mount the control-error row above the permission so it wraps at 160px and unwraps at 600px
@@ -314,7 +326,10 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         resources: vec!["/synthetic/r1m3.rs".into()],
         message: "Attachment error disappearance test".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-r1m3".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (390.0, 220.0), Env::new(false, 1.0));

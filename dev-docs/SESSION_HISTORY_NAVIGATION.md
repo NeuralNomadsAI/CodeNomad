@@ -125,6 +125,84 @@ When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
 
+### Which messages survive a jump while the agent is replying?
+
+In the [timeline fixture](../packages/rune-app/src/timeline/tests/anchors_and_paging.rs),
+the reader queues `stale_pre_anchor` while a jump to `anchored` is pending.
+Another message, `post_anchor_live`, arrives as the UI accepts the jump.
+Look at the transcript twice: immediately after installation it contains
+only `anchored`; after the next chat poll it also contains `post_anchor_live`.
+
+The order in [`admit_window`](../packages/rune-app/src/timeline/navigation/jump.rs)
+explains the difference. For a current jump with a visible destination:
+
+1. The [reader](../packages/rune-app/src/chat/reader/sync.rs) drains events
+   from the previous window, retaining inbox and user message IDs needed
+   to settle pending sends.
+2. `accept()` checks the history revision and signals the waiting
+   [client](../crates/codenomad-client/src/timeline/jump.rs). The client can
+   resume sending events before the UI installs the page.
+3. [`install_anchor`](../packages/rune-app/src/chat/reader/pages.rs)
+   installs the window and leaves those new events queued for the chat poll.
+
+The same decision controls [recent errors](DESKTOP_SPEECH.md#why-a-failed-command-can-be-missing-from-recent-errors).
+In the [client fixture](../crates/codenomad-client/src/timeline/tests.rs),
+accepting a window marked `latest` replaces `known execution error` with
+`from the offered window`. Invalidate the history revision or supersede
+the jump before acceptance and the original error survives.
+
+### Cold session selection and fast tail
+
+Choose a known session with no warm snapshot. The
+[pending view](../packages/rune-app/src/chat/view.rs) can paint a loading
+skeleton and an inert composer on the first frame. When
+[`can_prefetch_cold_selection`](../packages/rune-app/src/launcher/sessions/select.rs)
+admits prefetch, two reads can overlap the placement check:
+
+- The fast tail requests the last 12 messages (`limit=12&order=desc`).
+- The [latest window](../crates/codenomad-client/src/backend/window.rs)
+  supplies the larger history page. A [warm selection](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation)
+  can still prefetch this window while skipping the fast tail.
+
+After [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs),
+[`take_fast_tail`](../packages/rune-app/src/chat/reader/preview.rs) (also polled
+in [`drain.rs`](../packages/rune-app/src/chat/events/drain.rs)) trims at any
+staged revert boundary, declining if outside the tail or if older history remains
+with no visible row, and paints up to 12 rows pinned to bottom or upgrades an
+unhydrated disk stub. The [history boundary](../crates/codenomad-client/src/backend/fence.rs)
+lets the preview survive live SSE deltas while the reader stays provisional
+(`blocks_send`).
+
+The full window goes through placement and history stamp checks in
+[`InitialWindow`](../crates/codenomad-client/src/recovery/reader/fence.rs).
+The reader can fetch the page again via `cold_latest`
+([`sync.rs`](../crates/codenomad-client/src/recovery/reader/sync.rs)) when
+`WindowFence` lapses. Preview upgrades and
+[`handle_sync`](../packages/rune-app/src/chat/events/sync.rs) reuse unchanged
+tail `Arc<Message>` rows; admission settles provisional state. If the user
+scrolls up while the fast tail is visible,
+[`preserve_anchor_on_displacement`](../packages/rune-app/src/chat/reader/reconcile.rs)
+captures the live mid-tail bookmark and calls `anchor_in_place` when older rows
+prepend, covered in
+[`cold_progressive.rs`](../packages/rune-app/src/launcher/session_switch_ux_tests/cold_progressive.rs).
+
+Cold prefetch runs only before a reader installs. A session move drops
+prefetches, retrying once via `retry_cold_selection` on `!placement_current()`
+([`reply.rs`](../packages/rune-app/src/launcher/reply.rs)) or emitting
+`SessionMoved` and revoking previews on `ColdPlacementChanged`
+([`transport/mod.rs`](../crates/codenomad-client/src/recovery/transport/mod.rs),
+[`workspace.rs`](../packages/rune-app/src/chat/events/workspace.rs)).
+
+For an already open conversation, distinguish two [reader actions](../packages/rune-app/src/chat/reader/lifecycle.rs):
+
+- After suspension, `resume_watching` restores the bookmark and records
+  the manual scroll sequence. `user_scrolled_while_resuming` detects a
+  [new gesture before the page arrives](../packages/rune-app/src/chat/reader/resume_tests/manual_scroll_resume.rs).
+- When **Latest** needs a fresh read, `jump_latest` targets `JumpLatest`
+  and records the scroll sequence. That path can show a
+  [temporary latest page](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs)
+  through `preview_latest`.
+
 ### Busy-session revert recovery
 
 Fork and revert require settled history; a provisional reader keeps both
@@ -134,6 +212,44 @@ If staging a revert returns HTTP 409 with `SessionBusyError`, Rune sends
 native `/wait` endpoint, then retries staging once. Other staging conflicts
 return immediately without interruption or retry
 (`crates/codenomad-client/src/message_actions.rs`).
+
+### Forking from an existing message
+
+Choose **Fork after this message** on a saved prompt. The fork should
+include that prompt even if the next native message is hidden in the UI.
+[Dispatch](../packages/rune-app/src/chat/message_actions/dispatch.rs)
+cancels a pending search destination and reserves a navigation ticket.
+
+[The fork client](../crates/codenomad-client/src/message_actions/session_ops.rs)
+picks the boundary by scanning `GET .../message?limit=200&order=desc` backward,
+tracking the immediate native successor and rejecting incomplete assistant targets. In
+[the fork fixtures](../packages/rune-app/src/chat/message_actions/tests/fork_and_streaming.rs),
+forking after `prompt` when a `system` row `hidden` follows it
+(`fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes`) sends
+`POST .../fork` with `{"before":"hidden"}` and requires `data.fork.boundary`
+`{"type":"before","messageID":"hidden"}`. When `prompt` is the tail row, it
+sends `{}` and requires `{"type":"through","messageID":"prompt"}`. On a match,
+[session selection](../packages/rune-app/src/launcher/sessions/select.rs) opens
+the new session while the ticket stays current and no selection or search jump
+is pending; otherwise the fork stays in the session list.
+
+**Check the sidebar before and after reopening the project.** A fork
+appears at the root on both reads. In `session.forked`, `data.parentID`
+names the source copied through the chosen boundary. The
+[catalogue observer](../crates/codenomad-client/src/stream/catalogue/observe.rs)
+requests a refresh. Only `session.created` with a valid parent can emit
+[`ChildCreated`](../crates/codenomad-client/src/stream/catalogue/activity.rs).
+Compare the [live events](../crates/codenomad-client/src/stream/catalogue/tests.rs)
+with the [directory pages](../crates/codenomad-client/src/catalog_tests/session_pages_and_active.rs):
+`ses_fork` lists `ses_root` in `fork.sessionID`, while `ses_child_new`
+and `ses_child_old` carry `parentID` and appear under `ses_root`.
+
+In the reverse race (`an_append_racing_the_tail_fork_deletes_only_the_created_copy`),
+a row `appended` lands after the tail scan, so `{}` creates `copy` with boundary
+`{"type":"through","messageID":"appended"}`. Once `data.id` is a valid distinct
+session and `data.fork.sessionID` matches the source, the boundary mismatch
+triggers `DELETE .../session/copy`. Successful cleanup returns the error
+`fork boundary changed`. If cleanup fails, the copy can remain on the server.
 
 ### Restoration of structural indexes
 
@@ -180,6 +296,33 @@ automatic reveals until a transcript gesture. A conversation narrower than
 visibility on wider conversations; the optional scroll corner
 hosts First/Latest while the rail is shown.
 
+#### Landing on a collapsed group
+
+The [local jump fixture](../packages/rune-app/src/timeline/tests/anchors_and_paging.rs)
+addresses `step:Tool:1:false`, the second tool in a message containing
+`read` and `grep`. With the group collapsed, the header lands at the top
+of the transcript. The `grep` card stays hidden and the command channel
+stays empty.
+
+1. [Rail projection](../packages/rune-app/src/timeline/projection.rs) keeps
+   the group's first tool marker and maps later IDs to it in `folded_tools`.
+   [`rail_target`](../packages/rune-app/src/timeline/navigation/jump.rs)
+   follows that mapping before looking up the marker.
+2. For a resident message, `locate` checks part visibility and accounts for
+   any extra reveal steps. [`collapsed_group_target_at`](../packages/rune-app/src/chat/anchors.rs)
+   asks the [group projection](../packages/rune-app/src/chat/tool_groups.rs)
+   for the header's message and key. A tool in an expanded group keeps
+   its own target, even when its individual card is collapsed.
+3. If one tool still needs permission, check the
+   [five-call fixture](../packages/rune-app/src/chat/tool_groups/tests.rs).
+   The pending call between `a, b` and `c, d` stays separate. The two
+   collapsed groups start at `a` and `c`.
+
+For reflow, check [passage restoration](../packages/rune-app/src/chat/reading/navigation.rs).
+When a saved passage resolves to a collapsed header, offsets
+below `−24` reset to zero. The [reasoning fixture](../packages/rune-app/src/chat/reading/tests/user_navigation.rs)
+starts 300 units into `m2` and restores the shared header at `m1`.
+
 ### Transcript scroll ownership
 
 `packages/rune-app/src/chat/reading/` and `packages/rune-app/src/timeline/view.rs`
@@ -189,13 +332,97 @@ During reflow, either the scroll viewport or the drawn bounds can report
 the new size before layout commits. A temporary bottom clamp during this
 interval keeps the reading anchor. Live
 follow can hold at the start of a long reply; Latest returns to following.
-Window admission and automatic rail reveals yield to queued Rune UI input
-(`Tx::input_waiting()` in `packages/rune-app/src/timeline/navigation.rs`).
+[Window admission](../packages/rune-app/src/timeline/navigation.rs)
+(`input_precedes_admission`) and [automatic rail reveals](../packages/rune-app/src/timeline/navigation/poll.rs)
+(`poll_reveal`) yield to queued Rune UI input.
 
-The hover/focus excerpt owner (`packages/rune-app/src/timeline/preview.rs`)
-uses a resident block or a nearby batch of 12, prioritizing the current
-target. Up to 512 cached entries revalidate after 30 seconds on demand.
-Obsolete demand cancels; excerpt reads leave transcript windows untouched.
+A poll that needs an instant commit defers the start of the glide.
+In the [touch fixture](../packages/rune-app/src/timeline/tests/rail_touch.rs),
+measure the 50 ms wake from the frame that starts the glide toward `tp-0`.
+A tap between markers stops the rail in place. The next check lets it
+resume toward the active marker. The fixture uses a local notification
+and disables the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
+to keep network timing out of the measurement.
+
+#### A queued prompt disappears during a scroll
+
+In the [wheel replay tests](../packages/rune-app/src/chat/reader/resume_tests/replay_inbox_and_queue.rs),
+the reader is restoring a position on queued prompt A, followed by B.
+Scroll down 40 px and remove A before the next frame. The top of B should
+land 40 px above the top of the transcript, within 3 px in the fixture.
+
+Compare the two ways A disappears. A remote
+[inbox removal](../packages/rune-app/src/chat/events/content.rs) can arrive
+first, or the [local cancellation](../packages/rune-app/src/chat/queue/sync.rs)
+can finish before any inbox event. Both paths compare the old and new
+queues before replacing the rows.
+
+[`queue_replay_replacement`](../packages/rune-app/src/chat/reading/frame_restore.rs)
+looks forward from A in the old queue for the first item still present
+in the new one. It gives B an initial offset of zero. If no later item
+survives, it chooses `Latest`. The [replay code](../packages/rune-app/src/chat/reading/replay.rs)
+measures the changed layout and applies the accepted wheel movement from
+the replacement position. This is how B ends up at −40 px.
+
+If the user chose Edit, follow the [withdrawn text](PROMPT_DELIVERY.md#where-did-the-queued-prompt-go-after-edit)
+separately from the reading position.
+
+#### A search result moves after a filter change
+
+Center a match in a long message, change the Message content filter, then
+cancel the jump before the new history window arrives. To explain where the
+reader lands, distinguish the requested message from its position on screen.
+
+1. [`refresh_for_filter_change`](../packages/rune-app/src/chat/reader/lifecycle.rs)
+   clears prefetched history. When the timeline can resume centering the same
+   hit, the reader requests its message with offset `0`. `resume_watching`
+   records the manual scroll sequence alongside this provisional position.
+2. [`cancel_jump`](../packages/rune-app/src/timeline/navigation.rs) calls
+   `keep_search_position` before releasing the pending anchor. The timeline
+   checks the hit ID and whether the transcript moved. The reader also checks
+   that the manual scroll sequence still matches. If it does, a
+   [live row measurement](../packages/rune-app/src/chat/reading/mod.rs)
+   can replace the provisional offset.
+3. Compare both orders in
+   [`cancel_jump_preserves_centered_search_position_until_manual_scroll`](../packages/rune-app/src/chat/reading/passage_tests.rs).
+   With a row starting at `−140` and the transcript starting at `100`, the
+   saved offset is `−140 − 100 = −240`. Repeat with a manual scroll before
+   cancellation. The bookmark stays at `0` in the fixture because cancellation
+   skips the old measurement. Inspect [the scroll handler](../packages/rune-app/src/chat/reading/wheel.rs)
+   for the user's new position; a pending scroll can advance the sequence
+   before the viewport reports its offset.
+
+If a switch from conversation A to B and back is involved, start at
+[`bind`](../packages/rune-app/src/chat/actions/lifecycle.rs). Within a workspace
+it retains per-session display state while clearing the row guards. The
+`session_switch_a_b_a` case in the same fixture checks that leaving A closes
+its pending lookup and returning keeps the stale jump and resize anchor cleared.
+
+### Excerpt previews
+
+Focus a timeline marker with the keyboard. Escape dismisses its excerpt
+and leaves focus on the marker. In the [rail tests](../packages/rune-app/src/timeline/preview/tests.rs),
+hovering opens the preview again, resizing dismisses it and a held touch
+keeps it closed. Reading an excerpt leaves the transcript window in place.
+
+If the excerpt is missing, follow these decisions:
+
+1. [`preview_text`](../packages/rune-app/src/timeline/preview.rs) prefers a
+   resident block matching the marker's message, kind, ordinal and continuation
+   flag. For a tool, it can append output from that block.
+2. `candidates` gives the visible target priority, then works outward from
+   the center of the visible rail. It skips reasoning markers, repeated
+   message IDs, resident messages and fresh cache entries. In the fixture,
+   `marker-39` puts `message-39` first in a batch of 12.
+3. The [client](../crates/codenomad-client/src/timeline/previews.rs) rejects
+   duplicate or unexpected response IDs. The [plugin](../packages/opencode-plugins/src/opencode/session-pruning/outline-preview.ts)
+   reads the batch in one transaction. In the [concurrent write fixture](../packages/opencode-plugins/src/opencode/session-pruning/navigation-projections.test.ts),
+   both excerpts still say `old` after a writer replaces both rows between reads.
+4. The cache treats both excerpts and missing entries from a successful
+   response as fresh for 30 seconds. An absence recorded at 10 seconds
+   is fresh at 20 and eligible again on demand at 41.
+   Tabs share a 512-entry budget within one window. A changed request list
+   cancels the previous read; a failed read keeps earlier excerpts.
 
 ## Validation
 

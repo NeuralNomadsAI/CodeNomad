@@ -10,6 +10,18 @@ use crate::{
 };
 use std::{sync::Arc, time::Duration};
 
+pub(super) fn agent_control_lane(kind: &str) -> Option<crate::transport::AgentLane> {
+    if kind.starts_with("permission.") {
+        Some(crate::transport::AgentLane::Permissions)
+    } else if kind.starts_with("form.") {
+        Some(crate::transport::AgentLane::Forms)
+    } else if kind.contains("model") || kind == "session.agent.selected" {
+        Some(crate::transport::AgentLane::Session)
+    } else {
+        None
+    }
+}
+
 impl TransportLoop<'_> {
     pub(super) async fn handle_native_event(
         &mut self,
@@ -97,29 +109,11 @@ impl TransportLoop<'_> {
                         | crate::transport::WorkspaceEvent::SessionRequestResolved { .. }
                 )
             );
-        if !attention_handled {
-            if kind.starts_with("permission.") {
-                publish(
-                    &self.out,
-                    &self.wake,
-                    Event::AgentControl(crate::transport::AgentLane::Permissions),
-                )
-                .await;
-            } else if kind.starts_with("form.") {
-                publish(
-                    &self.out,
-                    &self.wake,
-                    Event::AgentControl(crate::transport::AgentLane::Forms),
-                )
-                .await;
-            } else if kind.contains("model") {
-                publish(
-                    &self.out,
-                    &self.wake,
-                    Event::AgentControl(crate::transport::AgentLane::Session),
-                )
-                .await;
-            }
+        if !attention_handled && let Some(lane) = agent_control_lane(kind) {
+            publish(&self.out, &self.wake, Event::AgentControl(lane)).await;
+        }
+        if matches!(kind, "session.model.selected" | "session.agent.selected") {
+            return Step::Continue;
         }
         if kind == "session.usage.updated" {
             if let Some(usage) = content::Usage::decode(&native["data"]) {
@@ -323,21 +317,22 @@ impl TransportLoop<'_> {
         }
         match kind {
             "session.retry.scheduled" => {
-                if let Some(msg) = Backend::extract_error_message(&native["data"]["error"]) {
-                    self.backend.set_session_retry(Some(msg));
+                if let Some(err) = Backend::extract_error(&native["data"]["error"]) {
+                    self.backend.set_session_retry_detail(Some(err));
                 }
             }
             "session.execution.failed" => {
                 self.backend.set_session_retry(None);
-                if let Some(msg) = Backend::extract_error_message(&native["data"]["error"]) {
+                if let Some(err) = Backend::extract_error(&native["data"]["error"]) {
                     if let Some(msg_id) = native["data"]["assistantMessageID"]
                         .as_str()
                         .or_else(|| native["id"].as_str())
                         .filter(|id| history::valid_id(id))
                     {
-                        self.backend.record_message_error(msg_id, msg.clone());
+                        self.backend
+                            .record_message_error_detail(msg_id, err.clone());
                     }
-                    self.backend.set_pending_execution_error(Some(msg));
+                    self.backend.set_pending_execution_error_detail(Some(err));
                 }
             }
             "session.execution.started"

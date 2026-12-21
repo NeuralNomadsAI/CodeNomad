@@ -38,11 +38,13 @@ Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; altern
 
 Otomatik seçim gönderimden önce ve kota tükenmesi yeniden denemeleri sırasında yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Hiçbir uygun hesapta kota kalmadığında CodeNomad, dolan pencerenin sıfırlama zamanını sağlayıcının kullanım bilgisinden (hem yerleşik hem de eklenti sağlayıcılar için) veya hata yanıtından okur: sıfırlama 26 saat içindeyse OpenCode'un yerel yeniden denemesini o zamana planlar (siz durdurana kadar mevcut tur korunur); aksi halde döngüsel yeniden denemeleri durdurur. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
 
+Kota tükendiğinde oturum başlığında **Kota tükendi** ve geri sayım görünür. İleti alanının üstünde bir sonraki otomatik denemenin yerel saati ve biliniyorsa sağlayıcının adı gösterilir. Bekleme bitince bildirim kaybolur ve konuşma geçmişine kaydedilmez.
+
 ## Model görünürlüğü, favoriler ve Düşünme {#models}
 
 1. Model sağlayıcının yanında **Modelleri yönet** öğesini seçin.
 2. Ada veya kimliğe göre arayın ve her modelin görünürlüğünü kendi onay kutusuyla değiştirin. **Tümünü göster** ve **Tümünü gizle** sağlayıcının seçim listesinin tamamını etkiler.
-3. Bir konuşmanın **Model** seçicisinde model adı, sağlayıcı adı veya `provider_id/model_id` ile arama yapın ve **Favorilere ekle** veya **Favorilerden kaldır** öğesini kullanın; **Tüm modelleri göster** yalnızca favorilere yönelik filtrelemeyi bırakır. Bir arama sorgusu giriliyken yalnızca favoriler anahtarı devre dışıdır (değiştirmek için aramayı temizleyin) ve geçerli model görünmeye devam eder.
+3. Bir konuşmanın **Model** seçicisinde model adı, sağlayıcı adı veya `provider_id/model_id` ile arama yapın ve **Favorilere ekle** veya **Favorilerden kaldır** öğesini kullanın; **Tüm modelleri göster** yalnızca favorilere yönelik filtrelemeyi bırakır. Arama alanı boşken ve yalnızca favoriler filtresi kapalıyken uygun modeller tek bir satırda önce **Favoriler**, ardından **Son kullanılanlar** (en son seçilen üstte), sonra da sağlayıcı grupları altında listelenir; gizli veya mevcut olmayan modeller gösterilmez ve kullanılamayan geçerli model kendi sağlayıcı grubunda kalır. Bir arama sorgusu giriliyken yalnızca favoriler anahtarı devre dışıdır (değiştirmek için aramayı temizleyin) ve geçerli model görünmeye devam eder.
 4. Seçilen modelin sunduğu varyantlar için ileti düzenleyicisinde **Düşünme** öğesini kullanın.
 
 Görünürlük ve sık kullanılanlar, CodeNomad'in seçicilerini düzenler; modelleri kaldırmaz, kimlik bilgilerini kaldırmaz veya diğer OpenCode istemcilerinin bunları kullanmasını engellemez. Düşünme, zaten konuşma dökümünde bulunan akıl yürütmenin görünürlüğünü değil, sonraki gönderimler için bir model çeşidi seçer. Gizli modelleri **Modelleri yönet → Tümünü göster** ile geri yükleyin.

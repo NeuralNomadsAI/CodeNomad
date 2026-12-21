@@ -14,13 +14,21 @@ use crate::{
     platform::{self, reads::Reads},
 };
 use codenomad_client::{
-    Sender, Wake, backend::Backend, history::Result, missions::Activity, runtime::timeout,
+    Sender, Wake,
+    backend::Backend,
+    history::Result,
+    missions::{Activity, Coverage},
+    runtime::timeout,
 };
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
     time::Duration,
 };
+
+fn activity_live_supported(page: &Activity) -> bool {
+    page.coverage != Coverage::Unknown || page.requests != Coverage::Unknown
+}
 
 impl Panel {
     pub(super) fn poll_row_activities(&mut self) -> bool {
@@ -68,6 +76,11 @@ impl Panel {
                     entry.display = flag.display;
                     entry.flag_questions.clone_from(&flag.flag_questions);
                     entry.family_sessions.clone_from(&flag.family_sessions);
+                    entry.live_flag_supported = flag.live_flag_supported;
+                    entry.flag_observed = true;
+                    entry
+                        .known_sessions
+                        .extend(flag.known_sessions.iter().cloned());
                     if current {
                         *freshness = epoch;
                     }
@@ -95,6 +108,9 @@ impl Panel {
                         };
                     }
                     entry.marks.clone_from(&stage.marks);
+                    entry
+                        .known_sessions
+                        .extend(stage.known_sessions.iter().cloned());
                     changed = true;
                 }
                 continue;
@@ -127,18 +143,35 @@ impl Panel {
                             activity.marks = old.marks.take();
                         }
                         activity.detail_marks = old.detail_marks.take();
+                        activity
+                            .known_sessions
+                            .extend(old.known_sessions.iter().cloned());
+                        if activity.live_flag_supported.is_none() {
+                            activity.live_flag_supported = old.live_flag_supported;
+                        }
                     }
                     if !activity.flag_observed {
                         activity.display = old.display;
                         if *old_revision == revision {
                             activity.flag_questions = std::mem::take(&mut old.flag_questions);
+                            activity.flag_observed = old.flag_observed;
                         }
                     }
                 }
-                let superseded = self
-                    .row_activity_dirty
-                    .get(&id)
-                    .is_some_and(|change| change.affects(&activity));
+                let can_change = self
+                    .summaries
+                    .iter()
+                    .find(|row| row.id == id && row.revision == revision)
+                    .is_some_and(|row| self.wants_child_observation(row))
+                    && activity
+                        .marks
+                        .as_deref()
+                        .is_none_or(|marks| marks.needs_actors());
+                let superseded = (can_change || activity.live_flag_supported != Some(false))
+                    && self
+                        .row_activity_dirty
+                        .get(&id)
+                        .is_some_and(|change| change.affects(&activity));
                 if !superseded {
                     self.row_activity_dirty.remove(&id);
                     if answered_marks {
@@ -390,6 +423,28 @@ impl RowProbeJob {
             .ok_or("cancelled Mission row observation")?
     }
 
+    fn record_activity_sessions(&self, page: &Activity, observation: &mut RowObservation) {
+        observation.live_flag_supported = Some(activity_live_supported(page));
+        observation.record_session(&self.coordinator);
+        for actor in &page.actors {
+            observation.record_session(&actor.session_id);
+        }
+        for child in &page.native_children {
+            observation.record_session(&child.session_id);
+        }
+    }
+
+    fn record_marks_sessions(&self, observation: &mut RowObservation) {
+        observation.record_session(&self.coordinator);
+        if let Some(marks) = &observation.marks {
+            for task in &marks.tasks {
+                if let Some(sid) = task.actor_session_id.as_deref() {
+                    RowObservation::record_known_session(&mut observation.known_sessions, sid);
+                }
+            }
+        }
+    }
+
     async fn read_flag_stage(&self, observation: &mut RowObservation) -> Result<Option<Activity>> {
         if !self.wants_flag {
             return Ok(None);
@@ -398,6 +453,7 @@ impl RowProbeJob {
             Some(Ok(page)) if page.revision >= self.revision => {
                 observation.display = RowActivity::from_activity(&page, &self.coordinator);
                 observation.flag_observed = true;
+                self.record_activity_sessions(&page, observation);
                 if page.revision == self.revision {
                     observation.flag_questions.extend(
                         page.questions
@@ -416,8 +472,11 @@ impl RowProbeJob {
                             .family_sessions
                             .clone()
                             .filter(|_| page.revision == self.revision),
+                        known_sessions: observation.known_sessions.clone(),
+                        live_flag_supported: observation.live_flag_supported,
                         flag_only: true,
                         flag_attempted: true,
+                        flag_observed: true,
                         ..RowObservation::default()
                     };
                     self.send_stage(Ok(flag)).await;
@@ -496,6 +555,15 @@ impl RowProbeJob {
             )
             .await;
         }
+        for id in actors.keys() {
+            observation.record_session(id);
+        }
+        for child in &children {
+            observation.record_session(&child.session_id);
+        }
+        for id in observation.native.links.values() {
+            RowObservation::record_known_session(&mut observation.known_sessions, id);
+        }
         observation.actors = Some(actors);
     }
 
@@ -505,6 +573,7 @@ impl RowProbeJob {
             flag_attempted: self.wants_flag,
             ..RowObservation::default()
         };
+        self.record_marks_sessions(&mut observation);
         let first = self.read_flag_stage(&mut observation).await?;
         let _permit = if self.wants_marks {
             Some(self.chevron_slot.acquire().await)
@@ -525,8 +594,10 @@ impl RowProbeJob {
             .ok()
             .map(Arc::new);
             if observation.marks.is_some() {
+                self.record_marks_sessions(&mut observation);
                 let stage = RowObservation {
                     marks: observation.marks.clone(),
+                    known_sessions: observation.known_sessions.clone(),
                     marks_only: true,
                     ..RowObservation::default()
                 };
@@ -561,6 +632,7 @@ impl RowProbeJob {
                 if activity.revision < self.revision {
                     return Ok(observation);
                 }
+                self.record_activity_sessions(&activity, &mut observation);
                 if self.wants_flag {
                     observation.display = RowActivity::from_activity(&activity, &self.coordinator);
                     observation.flag_observed = true;

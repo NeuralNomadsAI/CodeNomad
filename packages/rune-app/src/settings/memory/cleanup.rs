@@ -1,6 +1,6 @@
 use crate::{State, platform, settings::ServerOwner, strings};
 use codenomad_client::{
-    Receiver,
+    Receiver, TryRecvError,
     backend::Backend,
     bounded,
     prompt::{Prompt, PromptError, message_id},
@@ -146,8 +146,8 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             });
         let reply = match run.receiver.try_recv() {
             Ok(reply) => reply,
-            Err(_) if run.receiver.is_closed() => Reply::Failed,
-            Err(_) => {
+            Err(TryRecvError::Closed) => Reply::Failed,
+            Err(TryRecvError::Empty) => {
                 if let Some(guard) = &run.prompt_guard
                     && !current
                 {

@@ -1,6 +1,6 @@
 //! Ephemeral `/btw` side-question window controller (`PromptAsideWindow.tsx` + `usePromptAside.ts`).
 use crate::{Phase, State, chat::links, platform, screen, strings::t};
-use codenomad_client::{Receiver, Sender, bounded};
+use codenomad_client::{Receiver, Sender, TryRecvError, bounded};
 use rune::{El, Key, KeyEvent, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
     composer::aside as theme_aside, floating_window::FloatingWindow, layout, markdown, transcript,
@@ -305,7 +305,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     if let Some(pending) = &s.composer.aside.pending {
-        if let Ok(result) = pending.replies.try_recv() {
+        let reply = pending.replies.try_recv();
+        if let Ok(result) = reply {
             let valid = pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
                 && current.as_ref() == Some(&pending.session);
             let cancel_focused = tx.focus_within("composer-btw-cancel");
@@ -342,7 +343,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 tx.focus_when_shown(target, tx.focus_visible());
             }
             changed = true;
-        } else if pending.replies.is_closed() {
+        } else if let Err(TryRecvError::Closed) = reply {
             let valid = pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
                 && current.as_ref() == Some(&pending.session);
             let cancel_focused = tx.focus_within("composer-btw-cancel");
@@ -362,7 +363,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     #[cfg(target_arch = "wasm32")]
     if let Some(copying) = &s.composer.aside.copying {
-        if let Ok(ok) = copying.replies.try_recv() {
+        let reply = copying.replies.try_recv();
+        if let Ok(ok) = reply {
             let same = copying.answer == s.composer.aside.answer;
             s.composer.aside.copying = None;
             if same {
@@ -370,7 +372,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.composer.aside.copy_failed = !ok;
             }
             changed = true;
-        } else if copying.replies.is_closed() {
+        } else if let Err(TryRecvError::Closed) = reply {
             s.composer.aside.copying = None;
             changed = true;
         }

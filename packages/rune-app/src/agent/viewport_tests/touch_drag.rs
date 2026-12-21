@@ -25,7 +25,10 @@ fn ultra_short_touch_drag_cases_1_to_5() {
         resources: (0..12).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
         message: "Approve synthetic edit".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-1".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (720.0, 320.0), Env::new(false, 1.0));
@@ -316,7 +319,10 @@ fn ultra_short_touch_drag_cases_6_to_9() {
         resources: (0..12).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
         message: "Approve synthetic edit".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-short".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (720.0, 320.0), Env::new(true, 1.0));

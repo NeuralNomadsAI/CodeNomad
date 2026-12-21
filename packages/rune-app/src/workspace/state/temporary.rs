@@ -44,6 +44,13 @@ impl StashedTemporary {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn revoke_pairing(&mut self) {
+        if let Some(cache) = &mut self.entry.cache {
+            cache.revoke_pairing();
+        }
+    }
+
     pub(crate) fn is_temporary(&self) -> bool {
         matches!(&self.entry.saved, Tab::Workspace(w) if w.temporary)
     }

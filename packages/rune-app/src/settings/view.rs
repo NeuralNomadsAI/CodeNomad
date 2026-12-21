@@ -61,6 +61,8 @@ pub(crate) struct Window {
     seen_ui_zoom: Option<f32>,
     seen_fonts: Option<(String, String)>,
     section: Section,
+    deferred_open: Option<super::host_support::DeferredOpen>,
+    memory_deferred: bool,
     pending_section: Option<Section>,
     recording_shortcut: bool,
     shortcut_capture: super::shortcuts::editor::Capture,

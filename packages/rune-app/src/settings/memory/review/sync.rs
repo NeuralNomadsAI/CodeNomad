@@ -7,6 +7,7 @@ use crate::{
     settings::{ServerOwner, providers::Target},
 };
 use codenomad_client::{
+    TryRecvError,
     backend::Backend,
     bounded,
     settings::memory::{self, Scope},
@@ -23,8 +24,8 @@ impl Review {
         };
         let outcome = match reply.try_recv() {
             Ok(outcome) => outcome,
-            Err(_) if reply.is_closed() => EntryWriteOutcome::Uncertain(UNAVAILABLE),
-            Err(_) => return false,
+            Err(TryRecvError::Closed) => EntryWriteOutcome::Uncertain(UNAVAILABLE),
+            Err(TryRecvError::Empty) => return false,
         };
         self.write = None;
         if let Some((edit, submitted)) = self.writing.take() {
@@ -173,8 +174,8 @@ impl Review {
             } else {
                 let result = match flight.try_recv() {
                     Ok(result) => result,
-                    Err(_) if flight.is_closed() => Err(UNAVAILABLE),
-                    Err(_) => return changed,
+                    Err(TryRecvError::Closed) => Err(UNAVAILABLE),
+                    Err(TryRecvError::Empty) => return changed,
                 };
                 self.flight = None;
                 if ServerOwner::backend_verified(backend) && key.owner.same_backend_server(backend)

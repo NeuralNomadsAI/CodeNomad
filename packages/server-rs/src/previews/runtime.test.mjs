@@ -65,6 +65,7 @@ test.each([
             <script>
               async function handle(event) {
                 const trigger = event.submitter ?? event.target.closest("a")
+                console.debug("guest: " + event.type + " " + (trigger?.id ?? event.target.id))
                 if (!trigger || trigger.target === "_self") return
                 if (trigger.id === "retarget") {
                   trigger.formTarget = "_self"
@@ -104,6 +105,16 @@ test.each([
       history.back()
     })
     await wrapper.waitForFunction(() => window.ready)
+    const trace = []
+    page.on("console", message => {
+      if (message.text().startsWith("guest:")) trace.push(message.text())
+    })
+    page.on("pageerror", error => trace.push(error.message))
+    page.on("request", request => trace.push(`${request.method()} ${request.url()}`))
+    page.on("requestfailed", request => trace.push(`${request.url()} failed: ${request.failure()?.errorText}`))
+    page.on("framenavigated", frame => {
+      if (frame === guest) trace.push(`guest committed ${frame.url()}`)
+    })
     if (trigger.startsWith("#")) {
       await guest.locator(trigger).click()
     } else {
@@ -118,7 +129,13 @@ test.each([
       await navigated
     }
     if (expected === "reload") await guest.evaluate(() => location.reload())
-    await wrapper.waitForFunction(() => window.result)
+    try {
+      await wrapper.waitForFunction(() => window.result)
+    } catch (error) {
+      const observed = await wrapper.evaluate(() => ({ intents, result: window.result })).catch(() => null)
+      console.error("Guest load wait failed after Back", JSON.stringify({ trigger, trace, observed }))
+      throw error
+    }
     const result = await wrapper.evaluate(() => window.result)
     expect(result.reload).toBe(expected === "reload")
     if (expected === "reload") {

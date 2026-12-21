@@ -1,6 +1,7 @@
 mod controls_and_a11y;
 mod family_reconciliation;
 mod lifecycle_and_demand;
+mod saved_rules;
 
 use crate::files::test_http::{Http, Request};
 

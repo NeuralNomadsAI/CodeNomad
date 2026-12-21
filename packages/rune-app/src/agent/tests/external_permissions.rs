@@ -36,9 +36,12 @@ fn external_permission_reconcile_merges_target_session_and_locks_when_owner_read
         resources: vec!["git status".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     };
     let perm_own = mk_perm("perm_own", "ses_active");
     let perm_b1 = mk_perm("perm_b1", "ses_b");
@@ -159,9 +162,12 @@ fn external_permission_reconcile_handles_own_session_events_and_reject_while_unk
         resources: vec!["git status".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     };
     let perm_own_old = mk_perm("perm_own_old", "ses_active");
     let perm_own_new = mk_perm("perm_own_new", "ses_active");
@@ -353,9 +359,12 @@ fn external_permission_worker_calls_permissions_snapshot_for_and_retires_404_ses
             resources: vec!["echo hi".into()],
             message: String::new(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
             tool: None,
             diff: None,
+            detail: None,
+            review_v2: false,
         };
         ui.apply_forms(
             Some(FormsSnapshot {

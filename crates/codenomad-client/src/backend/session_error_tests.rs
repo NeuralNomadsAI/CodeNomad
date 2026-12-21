@@ -106,6 +106,37 @@ fn recent_session_errors_prioritizes_retry_deduplicates_and_caps_at_three() {
 }
 
 #[test]
+fn structured_session_errors_preserve_error_type() {
+    let go = Backend::extract_message_error_detail(&json!({
+        "type": "assistant",
+        "error": { "type": "provider.go-access", "message": "OpenCode Go plan required" }
+    }))
+    .expect("structured provider.go-access error");
+    assert_eq!(go.error_type.as_deref(), Some("provider.go-access"));
+    assert_eq!(go.message, "OpenCode Go plan required");
+
+    let empty = Backend::extract_error(&json!({
+        "type": "empty-response",
+        "message": ""
+    }))
+    .expect("type-only empty-response error");
+    assert_eq!(empty.error_type.as_deref(), Some("empty-response"));
+    assert_eq!(empty.message, "empty-response");
+
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "ws_typed".into();
+    backend.session = "ses_typed".into();
+    backend.clear_session_errors();
+    backend.set_session_retry_detail(Some(go.clone()));
+    backend.record_message_error_detail("m1", empty.clone());
+    assert_eq!(
+        backend.recent_session_error_details(&["m1"]),
+        vec![go, empty]
+    );
+    backend.clear_session_errors();
+}
+
+#[test]
 fn history_stamp_is_invariant_to_revert_object_key_order() {
     let insertion_order: Value = serde_json::from_str(
         r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"},"revert":{"messageID":"msg_1","snapshot":"snap_1","files":[{"z":1,"a":2}]}}"#,

@@ -86,8 +86,8 @@ fn final_diff_page_enables_approval_only_for_the_reviewed_request() {
     click(&mut rt, "allow_always");
     assert!(matches!(
         replies.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(diff), _), _))
-            if id == "one" && decision == "always" && Some(&diff) == with_diff("one", &patch).diff.as_ref()
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(review), _), _))
+            if id == "one" && decision == "always" && review.diff == with_diff("one", &patch).diff
     ));
 }
 
@@ -163,24 +163,40 @@ fn deferred_permission_source_follows_selection_without_locking_denial() {
         assert!(!ui.can_reply_permission(&ui.permissions[0], "once"));
         ui.select_request("two".into());
     });
-    let generation = match replies.try_recv() {
-        Ok(PendingJob::PermissionDetail(_, id, generation)) if id == "one" => generation,
+    let (generation, request_id) = match replies.try_recv() {
+        Ok(PendingJob::PermissionDetail {
+            id,
+            generation,
+            request_id,
+            ..
+        }) if id == "one" => (generation, request_id),
         _ => panic!("expected detail request for the first selected permission"),
     };
     rt.update(|s, _| {
         let ui = s.agent.as_mut().unwrap();
-        ui.apply_permission_detail("one".into(), generation, Some(with_diff("one", &patch)));
+        ui.apply_permission_detail(
+            "one".into(),
+            generation,
+            request_id,
+            Some(with_diff("one", &patch)),
+        );
         ui.request_permission_detail();
         assert_eq!(ui.permissions[1].diff, Some(PermissionDiff::Deferred));
     });
-    let generation = match replies.try_recv() {
-        Ok(PendingJob::PermissionDetail(_, id, generation)) if id == "two" => generation,
+    let (generation, request_id) = match replies.try_recv() {
+        Ok(PendingJob::PermissionDetail {
+            id,
+            generation,
+            request_id,
+            ..
+        }) if id == "two" => (generation, request_id),
         _ => panic!("expected detail request for the second selected permission"),
     };
     rt.update(|s, _| {
         s.agent.as_mut().unwrap().apply_permission_detail(
             "two".into(),
             generation,
+            request_id,
             Some(with_diff("two", &patch)),
         );
     });
@@ -260,6 +276,39 @@ fn approval_does_not_require_review_without_a_patch_or_at_the_utf16_limit() {
             replies.try_recv(),
             Ok(PendingJob::Act(Action::Permission(id, decision, _, _, _), _))
                 if id == "one" && decision == "once"
+        ));
+    }
+}
+
+#[test]
+fn guarded_review_detail_blocks_dock_approval_until_ui_exposure_while_keeping_reject() {
+    use crate::agent_api::{ArtifactPublishReview, ArtifactVisibility, PermissionReviewDetail};
+    for detail in [
+        PermissionReviewDetail::Deferred,
+        PermissionReviewDetail::Unavailable,
+        PermissionReviewDetail::ArtifactPublish(Box::new(ArtifactPublishReview {
+            title: "Doc".into(),
+            provider: "gist".into(),
+            destination: "gist".into(),
+            visibility: ArtifactVisibility::Local,
+        })),
+    ] {
+        let mut perm = permission("guarded", true);
+        perm.detail = Some(detail);
+        perm.review_v2 = true;
+        let (mut rt, replies, _) =
+            runtime_with_channels(|ui| ui.apply_permissions(Some(vec![perm])), view_en);
+        rt.update(|s, _| {
+            let ui = s.agent.as_mut().unwrap();
+            assert!(!ui.can_reply_permission(&ui.permissions[0], "once"));
+            assert!(!ui.can_reply_permission(&ui.permissions[0], "always"));
+            assert!(ui.can_reply_permission(&ui.permissions[0], "reject"));
+        });
+        click(&mut rt, "reject");
+        assert!(matches!(
+            replies.try_recv(),
+            Ok(PendingJob::Act(Action::Permission(id, decision, _, None, _), _))
+                if id == "guarded" && decision == "reject"
         ));
     }
 }

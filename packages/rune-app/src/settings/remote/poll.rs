@@ -1,6 +1,7 @@
 //! State polling and reply reconciliation for Settings -> Remote Access.
 use super::{Action, ErrorText, Mutation, MutationOutcome, Remote, Reply};
 use crate::settings::{Preferences, opencode::remote::ServersSupport};
+use codenomad_client::TryRecvError;
 use rune::Waker;
 
 impl Remote {
@@ -41,6 +42,7 @@ impl Remote {
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 if is_local {
                     self.direct.poll(prefs, Some(backend), wake);
+                    self.telegram.poll(prefs, Some(backend), wake);
                 }
             }
             return true;
@@ -72,10 +74,12 @@ impl Remote {
             self.owner_auth_gen = auth_gen;
             if is_local {
                 self.direct.on_unverified();
+                self.telegram.on_unverified();
             }
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
             if is_local {
                 self.direct.refresh(prefs, backend, wake);
+                self.telegram.refresh(prefs, backend, wake);
             }
             changed = true;
         }
@@ -93,6 +97,7 @@ impl Remote {
         }
         if is_local {
             changed |= self.direct.poll(prefs, backend, wake);
+            changed |= self.telegram.poll(prefs, backend, wake);
         }
         changed |= self.copy.poll();
         let expired = self
@@ -134,7 +139,7 @@ impl Remote {
         };
         let result = match flight.try_recv() {
             Ok(result) => result,
-            Err(_) if flight.is_closed() => {
+            Err(TryRecvError::Closed) => {
                 self.flight = None;
                 self.start_pairing = None;
                 if is_start {
@@ -148,7 +153,7 @@ impl Remote {
                 self.sync_status_poll(wake);
                 return true;
             }
-            Err(_) => return changed,
+            Err(TryRecvError::Empty) => return changed,
         };
         let flight_stamp = flight_stamp.clone();
         if is_start {

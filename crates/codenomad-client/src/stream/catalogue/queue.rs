@@ -56,6 +56,13 @@ fn workspace_event_bytes(event: &WorkspaceEvent) -> usize {
         | WorkspaceEvent::WorktreesChanged { workspace_id }
         | WorkspaceEvent::ShellExited { workspace_id }
         | WorkspaceEvent::Stopped { workspace_id, .. } => workspace_id.len() + 64,
+        WorkspaceEvent::SessionJobsChanged {
+            workspace_id,
+            session_id,
+        } => workspace_id
+            .len()
+            .saturating_add(session_id.len())
+            .saturating_add(64),
         WorkspaceEvent::IntegrationsChanged {
             workspace_id,
             directory,

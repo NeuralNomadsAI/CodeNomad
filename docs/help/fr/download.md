@@ -42,7 +42,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## Gestionnaires de paquets et serveur autonome {#package-managers}
 
-Sur Windows, installez les versions stables signées via WinGet avec `winget install NeuralNomadsAI.CodeNomad`, ou utilisez le [programme d’installation](#desktop) ci-dessus.
+Sur Windows, installez les versions stables via WinGet avec `winget install NeuralNomadsAI.CodeNomad`, ou utilisez le [programme d’installation](#desktop) ci-dessus.
 
 Pour exécuter CodeNomad comme serveur autonome et l’utiliser dans un navigateur, démarrez `codenomad-rs` sur l’hôte avec son dossier d’interface WebAssembly `public/` :
 

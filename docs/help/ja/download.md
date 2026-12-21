@@ -42,7 +42,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## パッケージマネージャーとスタンドアロンサーバー {#package-managers}
 
-Windows では WinGet から `winget install NeuralNomadsAI.CodeNomad` で署名済み安定版をインストールするか、上の[インストーラー](#desktop)を使います。
+Windows では WinGet から `winget install NeuralNomadsAI.CodeNomad` で安定版をインストールするか、上の[インストーラー](#desktop)を使います。
 
 CodeNomad をスタンドアロンサーバーとして実行してブラウザーで使うには、ホスト上で `public/` WebAssembly UI バンドルとともに `codenomad-rs` を起動します。
 

@@ -20,8 +20,12 @@ Native Fragen, Forms und Berechtigungsanfragen werden im Unterbrechungsdock dire
 ## Fragen und Forms beantworten {#answer-questions-forms}
 
 1. Klappen Sie die gewünschte Anfrage auf und füllen Sie die Felder aus oder wählen Sie angebotene Antworten.
-2. Wenn ein Auswahlfeld eigene Antworten erlaubt, erscheint ein zusätzliches Textfeld: Geben Sie dort Ihre eigene Antwort statt einer angebotenen Auswahl ein (oder ergänzen Sie eigene Werte bei einem Mehrfachauswahlfeld). Beantworten Sie jede Pflichtfrage.
+2. Wenn ein Auswahlfeld eigene Antworten erlaubt, erscheint ein zusätzliches Feld für Ihre eigene Antwort. Bei einer nativen Frage mit Einfachauswahl wächst es über mehrere Zeilen und behält Zeilenumbrüche sowie Kommas wie eingegeben bei. Bei einem Mehrfachauswahlfeld trennen Sie eigene Werte durch Kommas. Beantworten Sie jede Pflichtfrage.
 3. Wählen Sie **Absenden**; verwenden Sie **Abbrechen** bei einer Frage oder einem Form nur, wenn Sie diesen nativen Abbruch beabsichtigen.
+
+Außerhalb von Textfeldern einer aufgeklappten nativen Frage wählt `1`–`9` eine Option: Bei einer einzelnen Frage mit Einfachauswahl sendet die Ziffer sofort, bei Mehrfachauswahl schaltet sie eine Option um, und die nächste Ziffer fokussiert das eigene Antwortfeld. `Umschalt+Eingabe` wählt oder schaltet ohne Absenden um, und `Eingabe` geht weiter oder sendet, sobald jede Frage beantwortet ist. Im eigenen Antwortfeld einer Frage mit Einfachauswahl fügen `Eingabe` und `Umschalt+Eingabe` eine neue Zeile ein, und `Strg+Eingabe` / `Cmd+Eingabe` sendet aus jedem Feld. Nach dem Eintreffen, Ersetzen oder erneuten Öffnen einer Frage wird das Absenden per Tastatur 800 ms lang ignoriert, sofern Sie nicht vorher bewusst im Dock interagieren. Zeigersteuerung, Berechtigungen und andere Forms bleiben unverändert.
+
+Native Fragetexte stellen einfaches, schreibgeschütztes Markdown (Hervorhebungen, Listen, Zitate, Inline-Code und einfache Codeblöcke) bis 10.000 Zeichen dar; der Text bleibt zum Kopieren als Klartext auswählbar, ohne interaktive Links, Kontrollkästchen oder externe Medien. Texte mit Links, Bildern, Tabellen, rohem HTML, Diagrammen oder größerem Umfang erscheinen vollständig als Klartext; andere Forms bleiben Klartext.
 
 Teilantworten und Ablehnungsentwürfe überstehen Warteschlangenaktualisierungen und Unterhaltungsnavigation im laufenden Client. Sie sind keine übermittelte Entscheidung und garantieren keine Wiederherstellung nach dem Löschen von Client-Daten.
 
@@ -44,6 +48,15 @@ Abgeschlossene native Fragewerkzeuge zeigen Frage, ausgewählte Antwort, Options
 Eine Genehmigung kann die Werkzeugausführung sofort freigeben. Diff-/Lesegrenzen und die Prüfung der Quellenidentität können eine Genehmigung verhindern, wenn der angeforderte Inhalt nicht überprüft werden kann. Aktualisieren und prüfen Sie die tatsächliche Anfrage vor der Genehmigung.
 
 Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Warten Sie nach einer Zeitüberschreitung oder fehlgeschlagenen Antwort, bis das Dock die offene Anfrage aktualisiert hat, bevor Sie entscheiden, ob Sie noch einmal antworten.
+
+### Geschützte Automatisierungs- und Veröffentlichungsdetails prüfen {#protected-permission-details}
+
+Geschützte Anfragen für geplante unbeaufsichtigte Automatisierungen und Artefakt-Veröffentlichungen zeigen zunächst nur ihre Zusammenfassung (Vorgang, Ressourcen und gegebenenfalls **Bereich für „Immer erlauben“**). Klappen Sie das Dock auf und wählen Sie **Details laden** (oder nach einem Ladefehler **Erneut versuchen**), um die vollständigen Prüfdetails bei Bedarf abzurufen. Beim Einklappen des Docks, Wechseln der Anfrage, Aktualisieren, Trennen der Verbindung oder Ablehnen werden die geladenen Details wieder entfernt.
+
+- **Unbeaufsichtigte Automatisierungen** zeigen den Hinweis **Geplante unbeaufsichtigte Ausführung**, den Namen unter **Automatisierung**, den **Auslöser** (`at`, `every` oder `cron` samt Zeitzone, sofern gesetzt) sowie entweder den genauen **Shell-Befehl** oder den genauen **Code** zusammen mit allen angegebenen **Werkzeugen**. Lange Befehle oder langer Code werden in Seiten aufgeteilt (**Vorherige Seite** / **Nächste Seite**) mit eigener Aktion **Befehl kopieren** / **Code kopieren**, getrennt von jedem **Angefordertes Diff**.
+- **Artefakt-Veröffentlichungen** zeigen **Sichtbarkeit** (**Lokal**, **Privat** oder **Öffentlich**), **Titel**, **Anbieter** und **Ziel**.
+
+Diese Ansicht ist schreibgeschützt. **Einmalig erlauben** und **Immer erlauben** bleiben bei geschützten Automatisierungs- und Veröffentlichungsanfragen auch nach dem Laden aller Details (und immer, wenn Details nicht verfügbar sind) deaktiviert. **Ablehnen** mit optionalem Feedback bleibt verfügbar.
 
 ## Berechtigungsbelege lesen {#permission-receipts}
 
@@ -71,6 +84,14 @@ Bei einem Subagenten zeigt und ändert **Berechtigungen** den Modus der Hauptunt
 Eine verzweigte Unterhaltung übernimmt die Regeln ihrer Quelle und hat einen eigenen Modus. Kann CodeNomad nicht prüfen, welche Regeln zu entfernen sind, bleiben diese erhalten und Sie können weiterhin Nachrichten senden.
 
 Ist der Modus nicht bestätigt, wählen Sie **Berechtigungen neu laden**. Zum Festlegen des Startmodus siehe [Autonome Berechtigungen für neue Unterhaltungen](settings.md#new-conversation-permissions).
+
+## Gespeicherte Regeln für „Immer erlauben“ anzeigen {#saved-rules}
+
+Öffnen Sie **Status → Berechtigungen** und klappen Sie **Regeln für „Immer erlauben“** auf, um die gespeicherten **Immer erlauben**-Genehmigungen des Projekts schreibgeschützt anzuzeigen. Diese Ansicht funktioniert für jedes geöffnete Projekt, auch ohne ausgewählte Unterhaltung.
+
+- Die Liste wird erst geladen, wenn Sie **Regeln für „Immer erlauben“** aufklappen. Durch das Einklappen wird ein laufender Lesevorgang abgebrochen. Verwenden Sie **Gespeicherte Regeln neu laden** (oder **Erneut versuchen** nach einem Fehler) zum Aktualisieren.
+- Ist eine Unterhaltung einem verknüpften Worktree zugeordnet, liest CodeNomad die gespeicherten Regeln genau dieses Worktrees statt auf den Haupt-Checkout zurückzufallen.
+- **Keine gespeicherten Regeln für dieses Projekt.** erscheint nur nach einer bestätigten leeren Antwort. Verweigerter Zugriff, Authentifizierungsfehler, fehlende Serverunterstützung, geschlossene Projekte, zu große Listen und Lesefehler zeigen jeweils eigene Zustände an und leeren zuvor angezeigte Regeln.
 
 ## Fehlende oder veraltete Anfragen wiederherstellen {#request-recovery}
 

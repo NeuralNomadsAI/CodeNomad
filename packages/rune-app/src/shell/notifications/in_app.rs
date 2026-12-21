@@ -4,12 +4,10 @@ mod view;
 use super::Target;
 use crate::{State, settings::notification_routing::Route};
 use rune::{Tx, WakeKey};
-#[cfg(target_arch = "wasm32")]
-use rune_theme_codenomad::layout;
 use rune_theme_codenomad::shell::notices as theme;
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 pub(super) use view::invoke_update;
-pub(crate) use view::{direct_entry, entry, layers, open_history, sync_touch, unread_badge};
+pub(crate) use view::{direct_entry, entry, layers, open_history, sync_touch};
 
 const HISTORY: usize = 50;
 const BUBBLES: usize = theme::VISIBLE_TOASTS;
@@ -269,20 +267,21 @@ impl Inbox {
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
-    fn announcement(&self) -> Option<String> {
+    fn announce_pending(&self, tx: &mut Tx) {
         if self.opened {
-            return None;
+            return;
         }
-        let mut pending = self
-            .toasts
-            .entries()
-            .iter()
-            .filter(|entry| !entry.options.announced.replace(true))
-            .map(|entry| format!("{}\n{}", entry.options.title, entry.options.body))
-            .peekable();
-        pending.peek()?;
-        // A transaction keeps one announcement. Preserve every new bubble in that update.
-        Some(pending.collect::<Vec<_>>().join("\n"))
+        for entry in self.toasts.entries() {
+            if !entry.options.announced.replace(true) {
+                let record = &entry.options;
+                let text = if record.title.trim().is_empty() {
+                    record.body.clone()
+                } else {
+                    format!("{}\n{}", record.title, record.body)
+                };
+                tx.announce(text, record.variant.live_region());
+            }
+        }
     }
 
     #[cfg(test)]
@@ -543,9 +542,7 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     inbox.sync_wake(tx);
     #[cfg(target_arch = "wasm32")]
-    if let Some(announcement) = inbox.announcement() {
-        layout::announce_polite(tx, announcement);
-    }
+    inbox.announce_pending(tx);
     let changed = seeded || prior != (inbox.history.len(), inbox.toasts.entries().len());
     s.notifications.in_app = inbox;
     if changed {

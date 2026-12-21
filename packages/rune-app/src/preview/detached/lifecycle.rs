@@ -5,7 +5,7 @@ use super::super::{
 };
 use super::{Detached, Transfer, window_shown};
 use crate::{State, strings::t};
-use rune::{Tx, WindowHandle};
+use rune::Tx;
 use rune_theme_codenomad::web_preview as theme;
 
 const WINDOW_KEY: &str = "session-web-preview";
@@ -61,22 +61,6 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
                 crate::strings::with_locale(locale, || t("sessionPreview.title").to_owned());
             let wake = s.wake.clone();
             let main = s.preview.window.as_ref();
-            #[cfg(target_os = "windows")]
-            let on_created: Option<Box<dyn FnOnce(WindowHandle) + Send + 'static>> = main
-                .and_then(|main| rune_theme_codenomad::web_preview::win32_hwnd(main).ok())
-                .map(|owner| {
-                    Box::new(move |window: WindowHandle| {
-                        if let Ok(child) = rune_theme_codenomad::web_preview::win32_hwnd(&window) {
-                            use codenomad_desktop_webview::ParentWindow::Win32;
-                            let _ = codenomad_desktop_webview::set_window_owner(
-                                Win32(child),
-                                Win32(owner),
-                            );
-                        }
-                    }) as Box<dyn FnOnce(WindowHandle) + Send + 'static>
-                });
-            #[cfg(not(target_os = "windows"))]
-            let on_created: Option<Box<dyn FnOnce(WindowHandle) + Send + 'static>> = None;
             let spec = theme::floating_window_spec(
                 WINDOW_KEY,
                 title,
@@ -92,7 +76,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
                     super::super::sync(s);
                 },
                 closed,
-                on_created,
+                crate::preview::native::window_owner(main),
             );
             let window = tx.open_shared_window(spec);
             s.preview.detached_bounds = None;

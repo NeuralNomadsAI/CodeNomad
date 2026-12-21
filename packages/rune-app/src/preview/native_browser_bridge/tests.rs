@@ -845,3 +845,68 @@ fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
         assert_eq!(closes[i].get(), 0);
     }
 }
+
+#[test]
+fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
+    let (mut s, backend) = history_fixture();
+    let mut child = PlatformHost::default();
+    child.document_mut().registration = "child-reg-1".into();
+    child.document_mut().ready = true;
+    child.document_mut().visible = true;
+    child.document_mut().url = "https://child.test/".into();
+    let child_target = child.document().witness();
+    s.preview.platform.popups.push(child);
+
+    let routed = route(
+        &s,
+        &json!({ "sessionID": backend.session, "target": child_target }),
+        Some(&backend),
+    );
+    assert!(matches!(
+        routed,
+        Ok((_, View::Popup { floating: false, ref registration }, _)) if registration == "child-reg-1"
+    ));
+
+    // Malformed target must never fall back to the owner preview.
+    let malformed = route(
+        &s,
+        &json!({ "sessionID": backend.session, "target": "malformed-without-colon" }),
+        Some(&backend),
+    );
+    assert_eq!(malformed.err(), Some("Browser preview target changed"));
+
+    // Closing the child rejects its target without parent fallback.
+    assert!(s.preview.platform.close_popup("child-reg-1"));
+    let missing = route(
+        &s,
+        &json!({ "sessionID": backend.session, "target": child_target }),
+        Some(&backend),
+    );
+    assert_eq!(missing.err(), Some("Browser preview target changed"));
+
+    // Transitioning to a proxied site clears any existing child windows.
+    let mut second = PlatformHost::default();
+    second.document_mut().registration = "child-reg-2".into();
+    let second_target = second.document().witness();
+    s.preview.platform.popups.push(second);
+    s.preview.platform.set_site(super::super::bridge::Site::new(
+        "http://cap.preview.localhost:4999/previews/tok",
+        "http://localhost:3000/",
+        "tok",
+    ));
+    assert!(s.preview.platform.popups.is_empty());
+    let proxied_child = route(
+        &s,
+        &json!({ "sessionID": backend.session, "target": second_target }),
+        Some(&backend),
+    );
+    assert_eq!(proxied_child.err(), Some("Browser preview target changed"));
+
+    // Closing the owner clears child windows.
+    s.preview.platform.set_site(None);
+    let mut third = PlatformHost::default();
+    third.document_mut().registration = "child-reg-3".into();
+    s.preview.platform.popups.push(third);
+    s.preview.platform.close();
+    assert!(s.preview.platform.popups.is_empty());
+}

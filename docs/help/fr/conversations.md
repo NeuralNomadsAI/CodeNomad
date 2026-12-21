@@ -33,6 +33,12 @@ Dans la recherche de sessions, choisissez **Favoris uniquement**. **Afficher …
 
 Les fenêtres reliées au même serveur CodeNomad et ouvertes sur le même dossier partagent les favoris. Le nettoyage préserve les favoris et leurs ancêtres ; la suppression explicite reste possible.
 
+## Exporter une conversation {#export-conversation}
+
+Ouvrez la conversation, puis choisissez **Exporter la conversation (JSON)** dans la **Palette de commandes**. L’option **Masquer une partie des données sensibles** est cochée par défaut. Les identifiants, sous-chemins et permissions peuvent rester visibles. Vérifiez le fichier avant de le partager. Si vous décochez cette option, il peut contenir des messages privés, des commandes et des secrets.
+
+Choisissez **Exporter**, puis sélectionnez la destination ou, sur le Web, **Télécharger le JSON**. Le fichier contient les messages enregistrés par OpenCode, y compris ceux hors de l’historique visible. Les réponses, commandes shell et compactages en cours sont exclus. Les exports de plus de 32 Mio sont refusés.
+
 ## Archiver et restaurer {#archive}
 
 Choisissez **Archiver la session** dans les actions d’une ligne pour conserver son historique tout en retirant sa branche inactive de la navigation normale. La conversation sélectionnée et les conversations en cours de travail ou attendant une réponse restent accessibles. L’archivage n’arrête pas le travail, ne supprime aucun message et ne change pas l’état d’archivage propre aux sous-sessions.
@@ -55,8 +61,8 @@ Sélectionnez du texte dans un message, puis faites un clic droit sur la sélect
 
 Si la restauration au démarrage est activée, l’application de bureau restaure les fichiers et les images collées des brouillons enregistrés, dans les limites de pièces jointes.
 
-Survolez une image jointe pour l’aperçu ou choisissez **Agrandir l’image**.
-Utilisez **+** et **−** pour zoomer. Sélectionnez le pourcentage pour ajuster l’image à la fenêtre. **Échap** réinitialise d’abord le zoom, puis ferme l’aperçu.
+Survolez une image jointe pour l’aperçu, ou choisissez **Agrandir l’image** sur une image jointe ou une image d’outil.
+Utilisez **+** et **−** pour zoomer, et sélectionnez le pourcentage pour ajuster l’image à la fenêtre. À l’échelle ajustée, utilisez **←** et **→** pour passer entre les images d’une même réponse ou d’un même groupe de pièces jointes. **Échap** réinitialise d’abord le zoom, puis ferme l’aperçu.
 
 1. Rédigez dans la conversation sélectionnée. Changer de conversation conserve son brouillon au lieu de l’envoyer.
 2. Choisissez **Joindre un fichier…** dans le menu **Plus d'actions** de la zone de saisie, ou déposez ou collez, pour des fichiers de cet appareil ; ou tapez `@` pour sélectionner des fichiers du projet, agents ou compétences.
@@ -64,12 +70,12 @@ Utilisez **+** et **−** pour zoomer. Sélectionnez le pourcentage pour ajuster
 
 | Entrée | Source et effet |
 | --- | --- |
-| Pièce jointe de l’appareil | Le sélecteur, le dépôt ou le presse-papiers lit des octets depuis l’appareil exécutant l’interface ; ce n’est pas un chemin serveur |
-| Référence de projet `@` | Résolue dans le projet/la Location de la conversation sur le backend, y compris son worktree |
+| Pièce jointe de l’appareil | Le sélecteur, le dépôt ou le presse-papiers lit des octets depuis l’appareil exécutant l’interface ; ce n’est pas un chemin serveur. Tapez `@` pour mentionner les pièces jointes image, audio ou vidéo déjà dans ce brouillon sous **Pièces jointes**, en insérant un marqueur tel que `[Image #1]` sans dupliquer la pièce jointe |
+| Référence de projet `@` | Résolue dans le projet/la Location de la conversation sur le backend, y compris son worktree. Ajouter `#7` ou `#10-25` puis sélectionner le résultat joint un instantané texte UTF-8 de ces lignes (lecture limitée à 5 Mio, comptée dans le budget de pièces jointes) ; **Tab** complète sans lire et **Maj+Entrée** conserve uniquement le chemin |
 | Mention d’agent | Joint la référence de l’agent sélectionné plutôt que de modifier les messages passés |
 | Compétence | Recherche les compétences de la Location par nom/description et joint une sélection de compétence retirable |
 
-Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 5 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
+Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 20 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
 
 Choisir une compétence retire le jeton `@query` et ajoute une étiquette. L’envoi efface cette sélection de la zone de saisie, pas les instructions déjà enregistrées par OpenCode avec le message envoyé. Les messages historiques conservent les étiquettes de compétences.
 
@@ -87,7 +93,7 @@ Les brouillons sont un état de travail côté client, pas des messages natifs p
 
 ## Commandes et mode shell {#commands-shell}
 
-1. Tapez `/` et sélectionnez une commande personnalisée découverte, puis fournissez ses arguments.
+1. Tapez `/` et choisissez une commande personnalisée, puis saisissez ses arguments. Pour utiliser un brouillon comme arguments, tapez `/` au début du brouillon et choisissez la commande. Le texte après le curseur est conservé.
 2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide — ou pendant la lecture de la conversation avec une zone de saisie vide — pour lui donner le focus et entrer en **Mode shell**.
 3. Envoyez la commande. La commande et sa sortie apparaissent dans la conversation comme un appel shell de l’agent. Pour quitter le mode shell sans l’exécuter, utilisez Échap, ou Retour arrière dans un champ vide.
 
@@ -136,11 +142,19 @@ Un objectif appartient à sa conversation : les sous-sessions et les bifurcation
 
 Seules les automations appartenant à la conversation active s’affichent. La suppression est définitive et n’annule pas le travail déjà effectué. Sans automation, ou avec un service OpenCode qui n’expose pas l’API d’automation, le bloc n’apparaît pas.
 
+## Suivre les tâches en arrière-plan de la session {#background-jobs}
+
+1. Ouvrez **Statut** dans le panneau droit lorsqu’une conversation est active et dépliez **Tâches en arrière-plan**, distinct de **Shells en arrière-plan** lié au worktree.
+2. Chaque ligne affiche une tâche d’arrière-plan hors shell (**Sous-agent**, **Image**, **Vidéo** ou **Mode Code**) avec son état (**En cours**, **Terminée**, **Échec** ou **Annulée**), son titre, une barre de progression réelle lorsqu’elle est transmise, la phase ou le message d’état et le temps restant estimé pendant l’exécution. Survolez une ligne, donnez-lui le focus, appuyez sur `Entrée` ou `Espace`, ou touchez-la pour lire ses détails complets bornés.
+3. Au-delà de 32 tâches, utilisez **Page précédente** et **Page suivante** pour parcourir toute la liste. Repliez **Tâches en arrière-plan**, masquez la section ou changez son ordre depuis **Personnaliser le panneau droit**.
+
+Cette section est en lecture seule et ne propose aucun contrôle d’arrêt ou d’annulation. Elle démarre repliée, charge uniquement lorsque vous la dépliez pour la conversation active, se replie lors d’un changement de conversation, s’actualise sur les événements de mise à jour des tâches tant qu’elle est dépliée, affiche **Aucune tâche en arrière-plan.** lorsqu’elle est vide et propose **Réessayer** en cas d’erreur temporaire de lecture. Si un service OpenCode n’expose pas cette route, la section reste masquée.
+
 ## Bifurquer, annuler et récupérer une exécution échouée {#fork-errors}
 
 L’annulation remet le texte d’origine dans le composeur, à la place du brouillon, et arrête d’abord une réponse en cours. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
 
-1. Sur un message, choisissez **Bifurquer après ce message** pour créer une conversation après ce point sans remplacer l’originale.
+1. Choisissez **Bifurquer après ce message** pour démarrer une conversation distincte à partir de ce point. La copie apparaît à la racine de la liste des sessions. L’originale reste intacte.
 2. Pour annuler, examinez attentivement **Annuler les changements jusqu'ici (supprime les messages)**. La palette propose **Annuler le dernier message** quand le dernier tour est chargé et qu’un message utilisateur peut être annulé, et **Rétablir le dernier message** quand une annulation est en cours.
 3. Si l’exécution échoue, consultez **Erreur de session**, l’erreur de réponse et les détails **Échec de l'envoi** avant d’envoyer à nouveau.
 

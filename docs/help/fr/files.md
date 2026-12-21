@@ -6,7 +6,7 @@ L’onglet **Fichiers** du panneau droit réunit la navigation dans les copies d
 
 1. Ouvrez **Fichiers** et choisissez **Espace de travail**.
 2. Sélectionnez **Worktree à consulter** pour changer de copie ; développez les dossiers au besoin.
-3. Cliquez sur une ligne de fichier pour la sélectionner. Utilisez son œil pour ouvrir ou fermer l’aperçu central.
+3. Cliquez sur une ligne de fichier pour la sélectionner. Utilisez son œil pour ouvrir ou fermer l’aperçu central, même sans session active. Fermer l’aperçu revient à la vue du projet ; démarrer ou sélectionner une conversation le ferme.
 4. Utilisez **Actualiser** si l’instantané visible doit être revérifié.
 
 | Mode | Lectures | Effet sur la conversation |
@@ -25,6 +25,17 @@ Les fichiers `.mmd` du Workspace s’ouvrent en diagramme. **Afficher la source*
 
 Les fichiers `.html` et `.htm` du Workspace s’ouvrent en aperçu rendu. **Afficher la source** permet de modifier et **Aperçu HTML** affiche le brouillon en cours. L’aperçu reste hors ligne : il ne charge aucun fichier externe ou voisin, et ses liens ne quittent pas la page.
 
+## Rechercher du texte dans les fichiers {#search-file-contents}
+
+1. Ouvrez **Fichiers** et choisissez **Espace de travail** sur le dossier ou le worktree à analyser. Cette recherche fonctionne aussi sans session active.
+2. Saisissez une seule ligne de texte littéral Unicode dans **Rechercher dans les fichiers…** (les espaces sont conservés, jusqu'à 512 octets) et activez **Respecter la casse** si besoin.
+3. Appuyez sur **Entrée** ou choisissez **Rechercher** pour lancer la recherche. Choisissez **Annuler** pendant l'analyse pour l'interrompre.
+4. Sélectionnez un résultat pour ouvrir le fichier dans le lecteur source à la ligne correspondante (numérotée à partir de 1).
+
+Les résultats comptent les lignes correspondantes (jusqu'à 100 lignes par recherche) et non le nombre d'occurrences sur une même ligne. Chaque résultat surligne les correspondances dans un extrait au budget de 400 octets (pouvant être élargi pour contenir une première correspondance plus longue) ; un extrait peut tout de même être raccourci même lorsque la recherche n'est pas tronquée. Lorsque le budget d'analyse ou la limite de 100 lignes arrête la recherche plus tôt, CodeNomad affiche un avis de troncature.
+
+L'ouverture d'un résultat conserve votre brouillon de message, vos brouillons de fichiers non enregistrés, l'arborescence de **Espace de travail** et les résultats de recherche lorsque vous fermez le lecteur. Utilisez **Retour aux fichiers** pour revenir à l'arborescence tout en gardant vos résultats accessibles via **Afficher les résultats**, ou **Effacer la recherche** pour réinitialiser la requête et les résultats. Si le serveur connecté ne prend pas en charge la recherche de texte ou est saturé, CodeNomad indique que la recherche est indisponible sans repli vers une analyse locale. La recherche dans un fichier ouvert (**Ctrl/Cmd+F**) reste indépendante.
+
 ## Modifier le source et enregistrer sans risque {#edit-save}
 
 1. Ouvrez un fichier texte du Workspace avec son œil.
@@ -39,6 +50,8 @@ L’enregistrement écrit le fichier réel dans la copie parcourue, y compris un
 Si **Restaurer l’état précédent** est activé, rouvrez le même fichier dans le même projet et la même copie de travail après le redémarrage de l’application pour retrouver le brouillon. Si le fichier a changé sur le disque, CodeNomad garde le brouillon et signale le conflit. L’original n’est modifié que lorsque vous l’enregistrez. Chaque fenêtre de bureau conserve jusqu’à 32 brouillons de fichiers, dans la limite de 256 Kio au total. La fermeture d’une fenêtre se poursuit même avec un brouillon de fichier non enregistré ; les modifications qui n’ont pas pu être conservées s’ouvrent dans une fenêtre de récupération séparée avec **Copier**. **Actualiser** demande confirmation avant d’abandonner un brouillon.
 
 Fermer le lecteur avec son bouton de fermeture final revient à la conversation ; la zone de saisie reste disponible sous le lecteur. Masquer le volet avec **Volet droit**, ou une fenêtre trop étroite pour lui, laisse le lecteur ouvert avec la largeur libérée ; réafficher le volet le conserve tel quel. Changer de session/worktree efface le lecteur sélectionné, sans promettre d’enregistrer son brouillon. Ouvrir un aperçu navigateur remplace le lecteur ; ouvrir un fichier remet cette vue en mode chat.
+
+Sous Windows, macOS et Linux, choisissez **Fenêtre flottante** dans la barre du lecteur pour lire le document tout en discutant dans la fenêtre principale. Pour conserver le brouillon sans enregistrer le fichier, choisissez **Rattacher à la conversation** ou fermez la fenêtre du document. Fermer la fenêtre d’un aperçu web ferme cet aperçu. La fenêtre du document se masque quand vous changez d’onglet de projet et réapparaît à votre retour si le lecteur est toujours ouvert.
 
 Remplacer ou fermer le lecteur affecte uniquement l’onglet de projet courant. Des onglets ouverts sur le même projet peuvent lire des fichiers différents ou garder un fichier à côté du chat, du web ou d’un contenu de Mission. Le choix source/rendu, la sélection dans l’éditeur et le défilement sont conservés lors des changements d’onglet tant que la cible et le modèle restent en mémoire. Le mode Fichiers est restauré par onglet ; les préférences de diff et de retour à la ligne restent partagées.
 

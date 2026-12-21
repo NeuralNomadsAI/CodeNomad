@@ -1,0 +1,568 @@
+use super::*;
+use serde_json::json;
+
+fn empty_telegram_status() -> Value {
+    json!({
+        "configured": false,
+        "enabled": false,
+        "running": false,
+        "autoMirrorNewThreads": false,
+        "pairedChats": [],
+        "bindings": []
+    })
+}
+
+fn configured_telegram_status(
+    enabled: bool,
+    auto_mirror: bool,
+    default_chat_id: Option<i64>,
+    active_pairing: Option<Value>,
+    paired_chats: Value,
+) -> Value {
+    json!({
+        "configured": true,
+        "enabled": enabled,
+        "running": enabled,
+        "botId": 123456,
+        "botUsername": "synthetic_direct_bot",
+        "maskedToken": "123456:***",
+        "autoMirrorNewThreads": auto_mirror,
+        "defaultChatId": default_chat_id,
+        "activePairing": active_pairing,
+        "pairedChats": paired_chats,
+        "bindings": []
+    })
+}
+
+#[test]
+fn telegram_configure_token_wipes_field_and_shows_masked_bot() {
+    platform::block_on(async {
+        let tg_state = Arc::new(Mutex::new(empty_telegram_status()));
+        let state_ref = tg_state.clone();
+        let server = MockServer::start(move |method, path, body| {
+            let value = match (method, path) {
+                ("GET", "/api/meta") => json!({"listeningMode":"local","localRequest":true}),
+                ("GET", "/api/remote-control/status") => json!({"manageable":true}),
+                ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+                ("GET", "/api/telegram/status") => state_ref.lock().unwrap().clone(),
+                ("PUT", "/api/telegram/config") => {
+                    let req: Value = serde_json::from_str(body).unwrap();
+                    assert_eq!(req["botToken"], "123456:SYNTHETIC_TEST_TOKEN");
+                    let next = configured_telegram_status(true, false, None, None, json!([]));
+                    *state_ref.lock().unwrap() = next.clone();
+                    next
+                }
+                _ => return (404, "application/json", "{}".into()),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram initial status", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        // Open collapsed Telegram disclosure and token form.
+        click(&mut rt, "remote-telegram-disclosure");
+        click(&mut rt, "remote-telegram-token-toggle");
+        rt.update(|s, _| {
+            s.remote
+                .telegram
+                .set_token_for_test("123456:SYNTHETIC_TEST_TOKEN");
+        });
+        rt.frame(0.02);
+        click(&mut rt, "remote-telegram-token-save");
+        pump(&mut rt, "telegram token saved", |s| {
+            s.remote.telegram.status_loaded() && s.remote.telegram.is_configured_or_enabled()
+        })
+        .await;
+
+        // Token input must be wiped immediately after save.
+        assert_eq!(rt.state.remote.telegram.token_text(), "");
+        assert!(rt.find("remote-telegram-enabled-switch").is_some());
+        assert!(rt.find("remote-telegram-pair-create").is_some());
+    });
+}
+
+#[test]
+fn telegram_pairing_code_create_cancel_and_sse_refresh() {
+    platform::block_on(async {
+        let tg_state = Arc::new(Mutex::new(configured_telegram_status(
+            true,
+            false,
+            None,
+            None,
+            json!([]),
+        )));
+        let state_ref = tg_state.clone();
+        let server = MockServer::start(move |method, path, _body| {
+            let value = match (method, path) {
+                ("GET", "/api/meta") => json!({"listeningMode":"local","localRequest":true}),
+                ("GET", "/api/remote-control/status") => json!({"manageable":true}),
+                ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+                ("GET", "/api/telegram/status") => state_ref.lock().unwrap().clone(),
+                ("POST", "/api/telegram/pairing") => {
+                    let next = configured_telegram_status(
+                        true,
+                        false,
+                        None,
+                        Some(json!({"expiresAt": 4102444800000u64, "remainingAttempts": 10})),
+                        json!([]),
+                    );
+                    *state_ref.lock().unwrap() = next.clone();
+                    json!({
+                        "code": "CN-SYNTH-00001",
+                        "expiresAt": 4102444800000u64,
+                        "status": next
+                    })
+                }
+                ("DELETE", "/api/telegram/pairing") => {
+                    let next = configured_telegram_status(true, false, None, None, json!([]));
+                    *state_ref.lock().unwrap() = next;
+                    return (204, "application/json", String::new());
+                }
+                _ => return (404, "application/json", "{}".into()),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram configured", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        click(&mut rt, "remote-telegram-pair-create");
+        pump(&mut rt, "pairing created", |s| {
+            s.remote.telegram.status_loaded()
+                && s.remote.telegram.pairing_code_for_test() == Some("CN-SYNTH-00001")
+        })
+        .await;
+        assert!(rt.find("remote-telegram-pairing-code").is_some());
+
+        // A newer pairing challenge issued elsewhere supersedes the local plaintext code.
+        *tg_state.lock().unwrap() = configured_telegram_status(
+            true,
+            false,
+            None,
+            Some(json!({"expiresAt": 4102445400000u64, "remainingAttempts": 10})),
+            json!([]),
+        );
+        rt.update(|s, _| {
+            s.shared.borrow().invalidate_telegram();
+        });
+        pump(
+            &mut rt,
+            "superseded pairing clears stale plaintext code",
+            |s| {
+                s.remote.telegram.status_loaded()
+                    && s.remote.telegram.pairing_code_for_test().is_none()
+            },
+        )
+        .await;
+        assert!(rt.find("remote-telegram-pairing-code").is_none());
+        assert!(rt.find("remote-telegram-pairing-preview").is_some());
+
+        // Simulate SSE telegram.statusUpdated after user redeems /pair in Telegram.
+        *tg_state.lock().unwrap() = configured_telegram_status(
+            true,
+            false,
+            Some(99001),
+            None,
+            json!([{
+                "chatId": 99001,
+                "chatType": "private",
+                "title": "Synthetic User",
+                "username": "synth_user",
+                "pairedByUserId": 99001,
+                "pairedAt": 1700000000000u64
+            }]),
+        );
+        rt.update(|s, _| {
+            s.shared.borrow().invalidate_telegram();
+        });
+        pump(
+            &mut rt,
+            "sse refresh clears pairing code and shows chat",
+            |s| {
+                s.remote.telegram.status_loaded()
+                    && s.remote.telegram.pairing_code_for_test().is_none()
+            },
+        )
+        .await;
+        assert!(rt.find("remote-telegram-unpair-99001").is_some());
+
+        // Creating a second code then cancelling clears it cleanly.
+        click(&mut rt, "remote-telegram-pair-create");
+        pump(&mut rt, "second pairing created", |s| {
+            s.remote.telegram.pairing_code_for_test() == Some("CN-SYNTH-00001")
+        })
+        .await;
+        click(&mut rt, "remote-telegram-pair-cancel");
+        pump(&mut rt, "pairing cancelled", |s| {
+            s.remote.telegram.status_loaded() && s.remote.telegram.pairing_code_for_test().is_none()
+        })
+        .await;
+    });
+}
+
+#[test]
+fn telegram_toggles_unpair_and_remove_config() {
+    platform::block_on(async {
+        let tg_state = Arc::new(Mutex::new(configured_telegram_status(
+            true,
+            false,
+            Some(99001),
+            None,
+            json!([{
+                "chatId": 99001,
+                "chatType": "private",
+                "title": "Synthetic User",
+                "pairedByUserId": 99001,
+                "pairedAt": 1700000000000u64
+            }]),
+        )));
+        let state_ref = tg_state.clone();
+        let server = MockServer::start(move |method, path, body| {
+            let value = match (method, path) {
+                ("GET", "/api/meta") => json!({"listeningMode":"local","localRequest":true}),
+                ("GET", "/api/remote-control/status") => json!({"manageable":true}),
+                ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+                ("GET", "/api/telegram/status") => state_ref.lock().unwrap().clone(),
+                ("PUT", "/api/telegram/config") => {
+                    let req: Value = serde_json::from_str(body).unwrap();
+                    let mut st = state_ref.lock().unwrap();
+                    if let Some(enabled) = req["enabled"].as_bool() {
+                        st["enabled"] = json!(enabled);
+                        st["running"] = json!(enabled);
+                    }
+                    if let Some(auto) = req["autoMirrorNewThreads"].as_bool() {
+                        st["autoMirrorNewThreads"] = json!(auto);
+                    }
+                    st.clone()
+                }
+                ("DELETE", "/api/telegram/chats/99001") => {
+                    let next = configured_telegram_status(true, true, None, None, json!([]));
+                    *state_ref.lock().unwrap() = next.clone();
+                    next
+                }
+                ("DELETE", "/api/telegram/config") => {
+                    *state_ref.lock().unwrap() = empty_telegram_status();
+                    return (204, "application/json", String::new());
+                }
+                _ => return (404, "application/json", "{}".into()),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram initial", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        // Toggle auto-mirror on.
+        click(&mut rt, "remote-telegram-automirror-switch");
+        pump(&mut rt, "auto mirror toggled", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        // Unpair chat with inline confirmation.
+        click(&mut rt, "remote-telegram-unpair-99001");
+        click(&mut rt, "remote-telegram-unpair-apply-99001");
+        pump(&mut rt, "chat unpaired", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-unpair-99001").is_none());
+
+        // Remove bot config with inline confirmation.
+        click(&mut rt, "remote-telegram-delete-open");
+        click(&mut rt, "remote-telegram-delete-apply");
+        pump(&mut rt, "bot removed", |s| {
+            s.remote.telegram.status_loaded() && !s.remote.telegram.is_configured_or_enabled()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-enabled-switch").is_none());
+    });
+}
+
+#[test]
+fn telegram_forbidden_hides_card_on_remote_client() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, _body| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"all","localRequest":false}).to_string(),
+            ),
+            ("GET", "/api/remote-control/status") => (
+                200,
+                "application/json",
+                json!({"manageable":false}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => {
+                (200, "application/json", json!({"devices":[]}).to_string())
+            }
+            ("GET", "/api/telegram/status") => (
+                403,
+                "application/json",
+                json!({"error":"host only"}).to_string(),
+            ),
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram hidden on forbidden", |s| {
+            s.remote.telegram.is_hidden()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-disclosure").is_none());
+    });
+}
+
+#[test]
+fn telegram_mutation_error_survives_trailing_refresh_and_clears_on_explicit_refresh() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, _body| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/status") => (
+                200,
+                "application/json",
+                json!({"manageable":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => {
+                (200, "application/json", json!({"devices":[]}).to_string())
+            }
+            ("GET", "/api/telegram/status") => (
+                200,
+                "application/json",
+                configured_telegram_status(true, false, None, None, json!([])).to_string(),
+            ),
+            ("POST", "/api/telegram/pairing") => (
+                502,
+                "application/json",
+                json!({"error":"telegram api unreachable"}).to_string(),
+            ),
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram initial", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        // Mutation failure triggers a trailing GET /api/telegram/status refresh;
+        // the action error must survive that background reconciliation.
+        click(&mut rt, "remote-telegram-pair-create");
+        pump(&mut rt, "pairing error reconciled", |s| {
+            s.remote.telegram.status_loaded() && s.remote.telegram.visible_error().is_some()
+        })
+        .await;
+        assert_eq!(
+            rt.state.remote.telegram.visible_error(),
+            Some("remoteControl.telegram.error.verifyFailed")
+        );
+
+        // Explicit refresh clears the previous action error once status reloads.
+        click(&mut rt, "remote-telegram-refresh");
+        pump(&mut rt, "explicit refresh cleared error", |s| {
+            s.remote.telegram.status_loaded() && s.remote.telegram.visible_error().is_none()
+        })
+        .await;
+    });
+}
+
+#[test]
+fn telegram_not_found_hides_card_without_flashing() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, _body| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/status") => (
+                200,
+                "application/json",
+                json!({"manageable":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => {
+                (200, "application/json", json!({"devices":[]}).to_string())
+            }
+            ("GET", "/api/telegram/status") => (
+                404,
+                "application/json",
+                json!({"error":"Not found"}).to_string(),
+            ),
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        // Before the first status response arrives, the disclosure stays hidden.
+        rt.frame(0.02);
+        assert!(rt.find("remote-telegram-disclosure").is_none());
+
+        pump(&mut rt, "telegram hidden on 404", |s| {
+            s.remote.telegram.is_hidden()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-disclosure").is_none());
+    });
+}
+
+#[test]
+fn telegram_non_token_bad_request_reports_invalid_request_not_token() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, _body| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/status") => (
+                200,
+                "application/json",
+                json!({"manageable":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => {
+                (200, "application/json", json!({"devices":[]}).to_string())
+            }
+            ("GET", "/api/telegram/status") => (
+                200,
+                "application/json",
+                configured_telegram_status(true, false, None, None, json!([])).to_string(),
+            ),
+            ("PUT", "/api/telegram/config") => (
+                400,
+                "application/json",
+                json!({"error":"default chat is not paired"}).to_string(),
+            ),
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram initial", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        click(&mut rt, "remote-telegram-automirror-switch");
+        pump(&mut rt, "non-token 400 error", |s| {
+            s.remote.telegram.status_loaded() && s.remote.telegram.visible_error().is_some()
+        })
+        .await;
+        assert_eq!(
+            rt.state.remote.telegram.visible_error(),
+            Some("remoteControl.telegram.error.invalidRequest")
+        );
+    });
+}
+
+#[test]
+fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
+    platform::block_on(async {
+        let tg_state = Arc::new(Mutex::new(configured_telegram_status(
+            true,
+            false,
+            None,
+            None,
+            json!([]),
+        )));
+        let state_ref = tg_state.clone();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let release_rx = Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+        let release_ref = release_rx.clone();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let state_ref = state_ref.clone();
+                let release_ref = release_ref.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let mut first = req.lines().next().unwrap_or("").split_whitespace();
+                    let method = first.next().unwrap_or("");
+                    let path = first.next().unwrap_or("");
+                    let (status, body) = match (method, path) {
+                        ("GET", "/api/meta") => (
+                            200,
+                            json!({"listeningMode":"local","localRequest":true}).to_string(),
+                        ),
+                        ("GET", "/api/remote-control/status") => {
+                            (200, json!({"manageable":true}).to_string())
+                        }
+                        ("GET", "/api/remote-control/devices") => {
+                            (200, json!({"devices":[]}).to_string())
+                        }
+                        ("GET", "/api/telegram/status") => {
+                            (200, state_ref.lock().unwrap().clone().to_string())
+                        }
+                        ("PUT", "/api/telegram/config") => {
+                            if let Some(rx) = release_ref.lock().await.take() {
+                                let _ = rx.await;
+                            }
+                            let next =
+                                configured_telegram_status(true, true, None, None, json!([]));
+                            *state_ref.lock().unwrap() = next.clone();
+                            (200, next.to_string())
+                        }
+                        _ => (404, "{}".into()),
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let mut rt = new_runtime(&format!("http://127.0.0.1:{port}/"));
+        pump(&mut rt, "telegram initial", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        // Start a slow write, then close and reopen Settings before it returns.
+        click(&mut rt, "remote-telegram-automirror-switch");
+        assert!(rt.state.remote.telegram.has_write_in_flight());
+        rt.update(|s, _| s.remote.close());
+        rt.frame(0.02);
+        // Reopening while the detached write is still running must keep it busy.
+        rt.update(|s, _| {
+            let prefs = s.shared.borrow();
+            s.remote.poll(&prefs, &s.wake);
+        });
+        assert!(rt.state.remote.telegram.has_write_in_flight());
+        assert!(!rt.state.remote.telegram.status_loaded());
+
+        // Release the write and verify the trailing refresh settles with the post-write status.
+        let _ = release_tx.send(());
+        pump(&mut rt, "detached write settled and refreshed", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert!(!rt.state.remote.telegram.has_write_in_flight());
+    });
+}

@@ -12,7 +12,34 @@ The [native event-relay fixture](NATIVE_FIXTURES.md#opencode-runtime) checks per
 
 ## Background shell inventory
 
-`GET /api/workspaces/:id/background-shells?directory=…` checks directory ownership first, then gives connection acquisition ten seconds. It runs native `GET /api/experimental/job?kind=shell&status=running` and the selected Location's `shell.list` concurrently, with a separate ten-second timeout for each upstream request. The broker intersects shell IDs and verifies shell/session ownership. The authenticated requests are connection-fenced; missing or invalid inventory is a load failure. Output and removal use the native Shell proxy. See `packages/server-rs/src/opencode_proxy/shells.rs` and `packages/rune-app/src/shell/status_background_shells/`.
+`GET /api/workspaces/:id/background-shells?directory=…` in
+[`shells.rs`](../packages/server-rs/src/opencode_proxy/shells.rs) verifies
+directory ownership first, allows 10 s to acquire the authenticated connection,
+and runs `GET /api/experimental/job?kind=shell&status=running` alongside the
+Location's `GET /api/shell` (`shell.list`), each with a separate 10 s timeout.
+The broker matches jobs to shells by ID. A job can supply a missing or blank
+`metadata.sessionID`. Session placement takes precedence over `cwd`; a Location
+with `workspaceID` is rejected. Shells without a session can use `cwd`.
+
+Compare the [fixture data](../packages/server-rs/src/opencode_proxy/p95_contracts_tests.rs)
+with the [inventory results](../packages/server-rs/src/opencode_proxy/p95_contracts_tests/background_shells.rs):
+
+| Shell | Why it appears or disappears |
+|---|---|
+| `sh_owned` | The job supplies the owned session ID. |
+| `sh_session_tmp` | The session belongs to the workspace even though its shell runs outside it. |
+| `sh_linked` | The shell has no matching running job. |
+| `sh_foreign_session_in_root` | Its session belongs elsewhere despite a local `cwd`. |
+
+The server checks the principal, connection and workspace before returning
+the list with `Cache-Control: no-store`. A failed job lookup returns 502.
+
+For [output and removal](UI_SHELL.md#following-a-background-shell), the proxy
+inspects `GET /api/shell/:id` again. If it needs the [job's session ID](../packages/server-rs/src/opencode_proxy/regression_proxy.rs),
+it omits `status=running` so the final output can still be read after exit.
+Foreign shells return 403. A `ShellNotFoundError` on inspection maps to 404;
+an untagged 404 maps to 502. `DELETE` also checks the owning and requested
+checkouts and returns 409 during worktree removal.
 
 ### Side questions (`/btw`)
 
@@ -27,6 +54,23 @@ Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text 
 `packages/server-rs/src/sessions/automations.rs` serves the session list and pause/resume/run/delete controls, including **Clear done**. It filters the 4 MiB native list by session, project and saved-directory ownership, including a moved session's automation in an owned checkout. Upstream list responses with HTTP 404, 405 or 501 report `unsupported`; transport or decode failures report `unavailable`. Mutations check the exact automation and current session authority before dispatch in the automation's verified directory. Rune's Status section is in `packages/rune-app/src/shell/status_automations/`.
 
 The route refuses session IDs starting with `ses_cn_schedule_`. Its session-record check matches the presence of `codenomad.schedule-carrier`, model provider `codenomad-missions-local` or the title **Mission schedule carrier**.
+
+#### Where did the target model and timeout go?
+
+Compare three views of a prompt automation:
+
+1. In the [server test](../packages/server-rs/src/sessions/automations/tests.rs),
+   `aut_watch_1` runs every 15 minutes with a five-minute timeout. The
+   [projection](../packages/server-rs/src/sessions/automations/projection.rs)
+   maps `action.to` to `action.target`, preserving `reviewer` and
+   `google/gemini-helium#high`. The interval stays under `trigger.every`;
+   `timeout` stays at the top level. The extra `secret` field drops out.
+2. In the [client test](../crates/codenomad-client/src/automations.rs),
+   `aut_fail` carries a target model and a 90-second timeout. Its failed
+   outcome puts it ahead of `aut_soon` despite its later due time.
+3. In [Status](../packages/rune-app/src/shell/status_automations/model.rs),
+   `detail_rows` takes the action text from `prompt`. Inspect the parsed
+   `target_model` and `timeout` fields to check the destination and time limit.
 
 ### Contract notes
 
@@ -57,6 +101,78 @@ The broker requires exact, distinct coverage of the admitted directories. A nati
 ### Fixed pruning broker admission
 
 Pruning, history, navigation and media brokers (`packages/server-rs/src/sessions/`) prepare the exact caller-authorized native Location before using a fixed RPC. History placement's five-second readiness budget covers both catalogue activation and the proof challenge (`packages/server-rs/src/sessions/history/placement.rs`). Keep the captured connection, workspace and placement fences through readiness, revalidate ownership immediately before dispatch and fence publication after I/O. Extension media also checks the exact package grant (`packages/server-rs/src/extensions/scripts.rs`). After a recognized `rpc.unavailable` on the first panel image lookup, the broker can wait for pruning readiness at the verified Location and recheck placement and the package grant before retrying (`packages/server-rs/src/sessions/pruning_panel.rs`). Use the original request budget through preparation and dispatch.
+
+## History works in one checkout but fails in another
+
+Start with the exact native directory of the affected session. A `<lease>.ready`
+file records agreement on the loaded bundle digest. A history request also
+needs a registered plugin at its own Location. Two sessions in the same
+directory can share that proof; a linked worktree has a different directory.
+
+### Trace the first history window
+
+1. The [history broker](../packages/server-rs/src/sessions/history/mod.rs)
+   captures placement. On a readiness cache miss it releases the navigation
+   slot while waiting, so a slow checkout leaves capacity for ready sessions.
+   [`prepare_readiness_until`](../packages/server-rs/src/sessions/history/placement.rs)
+   checks the captured endpoint's lease, polls `/api/plugin` for the directory
+   and checks placement again. Catalogue activation and the proof share at
+   most five seconds within the request deadline.
+2. With bundled provisioning active, the [Rust owner](../packages/server-rs/src/bundled_plugins/readiness.rs)
+   creates `<lease>.prepare/<nonce>.json`. The [registered follower](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness.ts)
+   answers a matching request with `<nonce>.ack`. The nonce identifies the
+   request; `incarnation` identifies the registration answering it. The owner
+   checks the echoed fields and the `<incarnation>.scope` file beside the
+   lease before caching the scope file's identity.
+3. The broker reacquires a slot and rechecks placement before calling the
+   history RPC. On the next request, [`check_cached_ready`](../packages/server-rs/src/bundled_plugins/lifecycle/readiness_gate.rs)
+   requires the same endpoint, directory, live lease and scope file identity.
+   A missing scope forces fresh preparation. A replacement at the same path
+   also loses the cached proof when the file identity changes.
+
+### Distinguish a retry from a method fallback
+
+The [history readiness fixture](../packages/server-rs/src/sessions/history/readiness_tests.rs)
+counts calls for `window` against a simulated service. Compare the increments
+per request in `cached_readiness_skips_plugin_poll_and_mid_recheck_and_retries_fail_closed_on_rpc_error`:
+
+| Request | Catalogue polls | Challenges | Session reads | RPC calls |
+|---|---:|---:|---:|---:|
+| First window in the directory | 1 | 1 | 3 | 1 |
+| Another session in that directory | 0 | 0 | 2 | 1 |
+| Cached call reports `rpc.unavailable`, then succeeds | 1 | 1 | 3 | 2 |
+| Scope file removed before lookup | 1 | 1 | 3 | 1 |
+
+For a recognized `rpc.method_not_found` with a supported fallback, the broker
+tries the next method first. On the cached path, `rpc.unavailable` triggers
+one fresh preparation and retry of the same method within the original
+deadline. `rpc.method_not_found` takes that path only after exhausting the
+available fallbacks. A transport failure invalidates the cached
+proof and returns `unavailable`.
+
+If files disappear during cleanup, compare the [Rust cache tests](../packages/server-rs/src/bundled_plugins/readiness_tests.rs)
+with the [plugin ownership tests](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts).
+Recreating the presence directory with the same lease name yields a new
+registration and challenge. The old writer must leave another writer's
+replacement request, acknowledgement or scope intact.
+
+## Which conversation receives a job update?
+
+Start with `job_1` in the [event key test](../packages/server-rs/src/events/bridge/tests/mod.rs).
+For `experimental.job.updated`, [`event_session_id`](../packages/server-rs/src/events/bridge/routes.rs)
+uses `data.sessionID` when it is a string and otherwise reads `data.info.sessionID`.
+The nested value `ses_job` puts the update in the `session:ses_job` queue
+alongside the conversation's other events.
+
+[Delivery](../packages/server-rs/src/events/bridge/delivery.rs) validates that
+ID and resolves the Location before checking workspace ownership. With no
+Location in the event or cache, follow `GET /api/session/ses_job`. Without
+a usable session ID, the job needs a local directory in the event itself.
+
+The [routing tests](../packages/server-rs/src/events/bridge/tests/routing.rs)
+exercise the same lookup with session text events. `ses_retry` succeeds
+after one HTTP 500. Two failures for `ses_fail` trigger resynchronization.
+A 404 for `ses_gone` ends the lookup after one request, without a resync.
 
 ## Agent conventions
 

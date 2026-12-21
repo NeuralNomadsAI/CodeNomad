@@ -3,6 +3,7 @@ mod draft_attachments;
 mod drafts;
 mod missions;
 mod restoration;
+mod session_targets;
 mod tabs;
 
 use super::*;

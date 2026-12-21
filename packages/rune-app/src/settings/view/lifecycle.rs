@@ -20,12 +20,14 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 std::mem::take(&mut prefs.open_section)
             };
             if let Some(requested) = requested {
-                s.apply_requested_section(requested, None);
+                s.apply_requested_section(requested);
             }
             #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
             s.start_gallery_backend(&wake);
             let mut prefs = s.shared.borrow_mut();
-            prefs.show_memory(s.section == Section::General);
+            let show_memory = s.should_show_general_memory();
+            s.memory_deferred = s.section == Section::General && !show_memory;
+            prefs.show_memory(show_memory);
             if prefs.backend.is_some() {
                 prefs.refresh();
             }
@@ -50,8 +52,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     return true;
                 }
                 let requested = std::mem::take(&mut s.shared.borrow_mut().open_section);
-                let jump = requested
-                    .is_some_and(|requested| s.apply_requested_section(requested, Some(tx)));
+                let jump = requested.is_some_and(|requested| s.apply_requested_section(requested));
                 let mut prefs = s.shared.borrow_mut();
                 let notification_permission_changed = s.notification_permission.poll(
                     s.section == Section::Notifications && !s.closing,
@@ -138,9 +139,29 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     .memory
                     .poll_editor(prefs.backend.as_ref(), &mut s.memory_editor);
                 let mut config_changed = false;
-                let servers_support = s.servers_support(&prefs);
                 if let Some(wake) = prefs.window_wake.clone() {
                     config_changed = s.host_support.poll(&prefs, &wake, !s.closing);
+                }
+                let deferred_changed = if s.deferred_open.is_some() {
+                    drop(prefs);
+                    let settled = s.settle_deferred_open();
+                    prefs = s.shared.borrow_mut();
+                    settled
+                } else {
+                    false
+                };
+                let memory_restored = if s.memory_deferred && s.should_show_general_memory() {
+                    s.memory_deferred = false;
+                    let restored = prefs.restore_general_memory();
+                    if restored && let Some(wake) = &prefs.window_wake {
+                        wake();
+                    }
+                    restored
+                } else {
+                    false
+                };
+                let servers_support = s.servers_support(&prefs);
+                if let Some(wake) = prefs.window_wake.clone() {
                     let capable = s.host_support.config_files(&prefs);
                     config_changed |= s.config_files.poll_with_servers(
                         &prefs,
@@ -221,12 +242,6 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         s.section == Section::Voice && s.confirm_close.is_none() && !s.closing,
                     )
                 });
-                let data_profiles_changed = prefs.window_wake.clone().is_some_and(|wake| {
-                    s.data_profiles.poll(
-                        s.section == Section::General && s.confirm_close.is_none() && !s.closing,
-                        &wake,
-                    )
-                });
                 let leave_servers = s.section == Section::Servers
                     && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));
                 if leave_servers {
@@ -234,6 +249,11 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     s.section = Section::General;
                     prefs.show_memory(true);
                 }
+                let show_data_profiles = s.should_show_general_memory();
+                let data_profiles_changed = prefs
+                    .window_wake
+                    .clone()
+                    .is_some_and(|wake| s.data_profiles.poll(show_data_profiles, &wake));
                 let servers_changed = s.servers.poll(
                     &mut prefs,
                     s.section == Section::Servers && s.confirm_close.is_none() && !s.closing,
@@ -283,6 +303,8 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     | editor_changed
                     | environment
                     | config_changed
+                    | deferred_changed
+                    | memory_restored
                     | recording_ended
             })
         }),
@@ -295,8 +317,11 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             }
             if s.confirm_close.take().is_some() {
                 s.cancel_close_main();
+                s.sync_general_memory();
             } else if s.narrow.close_picker_focus(tx) {
-            } else if s.pending_section.take().is_some() || s.general.dismiss_overlay() {
+            } else if s.pending_section.take().is_some() {
+                s.sync_general_memory();
+            } else if s.general.dismiss_overlay() {
             } else if event.mods == rune::Mods::default()
                 && s.section == Section::OpenCode
                 && s.opencode.dismiss_overlays()

@@ -36,6 +36,7 @@ struct Inner {
     last_frame: Option<CGRect>,
     last_visible: Option<bool>,
     events: VecDeque<WebViewEvent>,
+    popups: Vec<PlatformWebView>,
     wake: Wake,
 }
 
@@ -63,6 +64,7 @@ pub(crate) struct PlatformWebView {
     webview: Option<Retained<WKWebView>>,
     // Strong reference kept alive because `WKWebView`'s delegate properties are weak.
     _delegate: Option<Retained<RuneWebViewDelegate>>,
+    popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
 }
 
 impl PlatformWebView {
@@ -172,12 +174,45 @@ impl PlatformWebView {
             .map(|mut g| g.events.drain(..).collect())
             .unwrap_or_default();
         if let Some(view) = &self.webview
+            && !unsafe { view.isLoading() }
             && let Some(url) = webview_url_string(view)
         {
             self.observed_location
                 .sync(&mut events, url, read_history_flags(view));
         }
         events
+    }
+
+    pub(crate) fn supports_popups(&self) -> bool {
+        self.inner
+            .try_borrow()
+            .is_ok_and(|g| !g.disposed && g.direct)
+    }
+
+    pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {
+        popup::open_agent_popup(self, url, focus)
+    }
+
+    pub(crate) fn take_popups(&self) -> Vec<Self> {
+        self.inner
+            .try_borrow_mut()
+            .map(|mut g| std::mem::take(&mut g.popups))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn popup_closed(&self) -> bool {
+        self.inner.try_borrow().map_or(true, |g| g.disposed)
+            || self
+                .popup_window
+                .as_ref()
+                .is_some_and(|w| w.contentView().is_none())
+    }
+
+    pub(crate) fn focus_popup(&self) {
+        if let Some(window) = &self.popup_window {
+            window.deminiaturize(None);
+            window.makeKeyAndOrderFront(None);
+        }
     }
 }
 

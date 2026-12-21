@@ -13,13 +13,13 @@ fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))
 }
 
-fn settle(rt: &mut Runtime<State>) {
+pub(super) fn settle(rt: &mut Runtime<State>) {
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);
     }
 }
 
-fn primary_mods(shift: bool) -> Mods {
+pub(super) fn primary_mods(shift: bool) -> Mods {
     Mods {
         ctrl: !cfg!(target_os = "macos"),
         cmd: true,
@@ -29,14 +29,14 @@ fn primary_mods(shift: bool) -> Mods {
     }
 }
 
-fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+pub(super) fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     let event = KeyEvent { key, mods };
     rt.key(event.clone());
     settle(rt);
     rt.key_up(event);
 }
 
-fn click(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn click(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing key: {key}"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -56,7 +56,7 @@ fn focused_path_contains(rt: &Runtime<State>, fragment: &str) -> bool {
         .any(|el| el.focused && el.path.contains(fragment))
 }
 
-fn workspace_state(tabs: usize) -> State {
+pub(super) fn workspace_state(tabs: usize) -> State {
     let mut s = init();
     fixture(&mut s);
     let mut ui = workspace::Ui::new();
@@ -101,7 +101,7 @@ fn workspace_state(tabs: usize) -> State {
     rt.state
 }
 
-fn runtime(s: State) -> Runtime<State> {
+pub(super) fn runtime(s: State) -> Runtime<State> {
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(false, 1.0));
     rt.on_key =
         Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
@@ -209,21 +209,33 @@ fn keyboard_navigation_wraps_and_executes_real_commands_with_guards() {
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt.state));
     let ids: Vec<&'static str> = strings::with_locale("en", || {
-        visible_commands(&rt.state)
+        visible_entries(&rt.state)
             .into_iter()
-            .map(|c| c.id)
+            .filter_map(|c| c.command_id())
             .collect()
     });
     assert!(ids.len() >= 5);
 
     send_key(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.last().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.last().copied()
+    );
     send_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.first().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.first().copied()
+    );
     send_key(&mut rt, Key::End, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.last().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.last().copied()
+    );
     send_key(&mut rt, Key::Home, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.first().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.first().copied()
+    );
 
     // Filter to "Next Tab" and press Enter -> switches active tab and closes palette.
     rt.paste("Next Tab");
@@ -425,11 +437,11 @@ fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_saf
     assert_eq!(rt.state.composer.draft.attachments.len(), 1);
     // Attachment-only draft keeps Clear Input disabled.
     strings::with_locale("en", || {
-        let items = visible_commands(&rt.state);
+        let items = visible_entries(&rt.state);
         assert!(
             items
                 .iter()
-                .find(|c| c.id == "clear-input")
+                .find(|c| c.command_id() == Some("clear-input"))
                 .unwrap()
                 .disabled
         );
@@ -451,11 +463,11 @@ fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_saf
         l.creation_uncertain = true;
     }
     strings::with_locale("en", || {
-        let items = visible_commands(&rt.state);
+        let items = visible_entries(&rt.state);
         assert!(
             items
                 .iter()
-                .find(|c| c.id == "new-session")
+                .find(|c| c.command_id() == Some("new-session"))
                 .unwrap()
                 .disabled
         );
@@ -473,10 +485,10 @@ fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_saf
     );
     send_key(&mut rt, Key::Down, Mods::default());
     assert!(is_open(&rt.state));
-    let before = rt.state.command_palette.selected_id;
+    let before = rt.state.command_palette.selected_command_id();
     send_key(&mut rt, Key::Down, Mods::default());
     assert!(is_open(&rt.state));
-    assert_ne!(rt.state.command_palette.selected_id, before);
+    assert_ne!(rt.state.command_palette.selected_command_id(), before);
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!is_open(&rt.state));
 
@@ -509,7 +521,7 @@ fn find_a11y_by_name<'a>(
         .find_map(|child| find_a11y_by_name(child, name))
 }
 
-fn search_active_descendant(rt: &Runtime<State>) -> Option<String> {
+pub(super) fn search_active_descendant(rt: &Runtime<State>) -> Option<String> {
     let tree = rt.accessibility_json();
     let placeholder = strings::with_locale("en", || strings::t("commandPalette.searchPlaceholder"));
     let input =
@@ -530,14 +542,14 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt.state));
-    let items = strings::with_locale("en", || visible_commands(&rt.state));
+    let items = strings::with_locale("en", || visible_entries(&rt.state));
     assert!(
         items.len() >= 8,
         "expected enough palette commands to overflow a compact viewport"
     );
-    let first_id = items[0].id;
-    let second_id = items[1].id;
-    let last_id = items.last().unwrap().id;
+    let first_id = items[0].command_id().unwrap();
+    let second_id = items[1].command_id().unwrap();
+    let last_id = items.last().unwrap().command_id().unwrap();
     let first_key = item_key(first_id);
     let second_key = item_key(second_id);
     let last_key = item_key(last_id);
@@ -573,7 +585,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // ArrowDown updates activeDescendant to the second row.
     send_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(second_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(second_id)
+    );
     assert_eq!(
         search_active_descendant(&rt).as_deref(),
         Some(second_key.as_str()),
@@ -582,7 +597,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // End reveals the last row inside the list viewport and updates activeDescendant.
     send_key(&mut rt, Key::End, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(last_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(last_id)
+    );
     let last_el_after_end = rt
         .elements()
         .into_iter()
@@ -605,7 +623,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // Home scrolls back to the top and updates activeDescendant to the first row.
     send_key(&mut rt, Key::Home, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(first_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(first_id)
+    );
     let first_el_after_home = rt
         .elements()
         .into_iter()
@@ -622,7 +643,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // ArrowUp wraps to the last row and scrolls it into view; ArrowDown wraps back to the first.
     send_key(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(last_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(last_id)
+    );
     let last_el_after_wrap = rt
         .elements()
         .into_iter()
@@ -633,7 +657,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
         "ArrowUp wrap must reveal the last row"
     );
     send_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(first_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(first_id)
+    );
     let first_el_after_wrap = rt
         .elements()
         .into_iter()
@@ -656,7 +683,7 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
     assert!(!is_open(&rt.state));
 
     // 2. Executing a command from the palette with no prior focus falls back to theme::TRIGGER
-    //    both via Enter (execute_selected) and via row click (execute_by_id).
+    //    both via Enter (execute_selected) and via row click (execute_by_entry).
     let mut rt_enter = runtime(workspace_state(2));
     assert_eq!(focused_key(&rt_enter), None);
     send_key(&mut rt_enter, Key::Command('p'), primary_mods(true));
@@ -696,13 +723,13 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
 
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt.state));
-    let items = strings::with_locale("en", || visible_commands(&rt.state));
+    let items = strings::with_locale("en", || visible_entries(&rt.state));
     assert!(items.len() >= 8);
     let enabled: Vec<_> = items.iter().filter(|item| !item.disabled).collect();
     assert!(enabled.len() >= 4);
-    let first_id = items[0].id;
-    let second_id = enabled[1].id;
-    let last_id = items.last().unwrap().id;
+    let first_id = items[0].command_id().unwrap();
+    let second_id = enabled[1].command_id().unwrap();
+    let last_id = items.last().unwrap().command_id().unwrap();
     let first_key = item_key(first_id);
     let second_key = item_key(second_id);
     let last_key = item_key(last_id);
@@ -713,7 +740,10 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
         .expect("second enabled command row visible");
     rt.pointer_move(px, py);
     settle(&mut rt);
-    assert_eq!(rt.state.command_palette.selected_id, Some(second_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(second_id)
+    );
     assert_eq!(
         search_active_descendant(&rt).as_deref(),
         Some(second_key.as_str())
@@ -726,7 +756,7 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
         rt.frame(1.0 / 60.0);
     }
     assert_eq!(
-        rt.state.command_palette.selected_id,
+        rt.state.command_palette.selected_command_id(),
         Some(last_id),
         "scroll-retargeted hover under a stationary pointer must not overwrite End selection"
     );
@@ -739,27 +769,32 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
     // A duplicate pointer event at the exact same coordinates must still not steal selection.
     rt.pointer_move(px, py);
     settle(&mut rt);
-    assert_eq!(rt.state.command_palette.selected_id, Some(last_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(last_id)
+    );
 
     // Genuine pointer movement onto a scrolled-in enabled row re-enables hover selection.
     let scrolled_enabled = enabled
         .iter()
         .rev()
         .find(|item| {
-            item.id != last_id
-                && item.id != second_id
+            let cid = item.command_id().unwrap();
+            cid != last_id
+                && cid != second_id
                 && rt.elements().into_iter().any(|el| {
-                    el.key.as_deref() == Some(item_key(item.id).as_str()) && el.visible[3] > 4.0
+                    el.key.as_deref() == Some(item_key(cid).as_str()) && el.visible[3] > 4.0
                 })
         })
         .expect("another enabled row visible after End");
-    let scrolled_key = item_key(scrolled_enabled.id);
+    let scrolled_id = scrolled_enabled.command_id().unwrap();
+    let scrolled_key = item_key(scrolled_id);
     let (mx, my) = rt.find(&scrolled_key).expect("scrolled enabled row center");
     rt.pointer_move(mx, my);
     settle(&mut rt);
     assert_eq!(
-        rt.state.command_palette.selected_id,
-        Some(scrolled_enabled.id),
+        rt.state.command_palette.selected_command_id(),
+        Some(scrolled_id),
         "moving the pointer after scrolling to End must select the row under the moved cursor"
     );
     assert_eq!(
@@ -773,7 +808,7 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
         rt.frame(1.0 / 60.0);
     }
     assert_eq!(
-        rt.state.command_palette.selected_id,
+        rt.state.command_palette.selected_command_id(),
         Some(first_id),
         "stationary pointer must not override Home selection after scrolling back to top"
     );
@@ -852,9 +887,14 @@ fn palette_row_a11y_and_help_track_custom_and_disabled_shortcuts() {
             .find(|el| el.key.as_deref() == Some(row_key.as_str()))
             .and_then(|el| el.help)
             .unwrap_or_default();
+        assert_eq!(node["shortcut"].as_str(), binding);
+        assert!(node["description"].is_null());
         match binding {
             Some(shortcut) => {
-                assert!(name.ends_with(&format!("({shortcut})")), "AT name: {name}");
+                assert!(
+                    name.starts_with(label) && !name.contains(shortcut),
+                    "AT name: {name}"
+                );
                 assert_eq!(help, format!("{label} ({shortcut})"));
             }
             None => {
@@ -874,6 +914,19 @@ fn palette_row_a11y_and_help_track_custom_and_disabled_shortcuts() {
     });
     settle(&mut rt);
     assert_row_shortcut(&rt, Some("F8"));
+
+    rt.update(|s, _| {
+        settings::fixture_shortcuts(
+            s,
+            json!({ "new-instance": [{ "key": "F8" }, { "key": "F9" }] }),
+        );
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        find_a11y_by_key(&tree, &row_key).unwrap()["shortcut"],
+        "F8 F9"
+    );
 
     rt.update(|s, _| settings::fixture_shortcuts(s, json!({ "new-instance": [] })));
     settle(&mut rt);

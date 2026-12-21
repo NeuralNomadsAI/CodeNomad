@@ -34,10 +34,10 @@ test('overlapping web bundles keep their own Mermaid module while sharing the bu
   }
 })
 
-test('web boot self-heal allowlist stays empty and scopes cleanup to legacy CodeNomad artifacts', async () => {
+test('web boot self-heal allowlist preserves push-sw.js and scopes cleanup to legacy CodeNomad artifacts', async () => {
   const bootstrap = await readFile(new URL('./web-bootstrap.mjs', import.meta.url), 'utf8')
   assert.equal(bootstrap.split('__RUNE_WEB_MESSAGES__').length, 2)
-  assert.match(bootstrap, /OWN_SERVICE_WORKERS\s*=\s*\[\]/) // no first-party worker is declared today
+  assert.match(bootstrap, /OWN_SERVICE_WORKERS\s*=\s*\['\.\/push-sw\.js'\]/)
   // scriptURL lives on the worker slots, never on the registration itself
   assert.match(bootstrap, /entry\?\.active,\s*entry\?\.waiting,\s*entry\?\.installing/)
   assert.match(bootstrap, /resolveUrl\(entry\?\.scope\)\s*===\s*appScope/)

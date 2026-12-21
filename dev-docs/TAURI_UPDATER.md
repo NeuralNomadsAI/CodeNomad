@@ -138,6 +138,77 @@ updater returns the release URL. Settings → Info uses it for **Download update
 when the URL is available and the page has no other download action
 (`packages/rune-app/src/platform/updater.rs`, `packages/rune-app/src/settings/info.rs`).
 
+## A desktop update is visible but installation is unavailable
+
+Start with the selected server. In the
+[launcher tests](../packages/rune-app/src/launcher/desktop_updates/tests.rs),
+`offline_saved_server_cannot_confirm_a_desktop_install` supplies the same
+available release to two launchers. Both have an empty connection and both
+retain the offer. Only the launcher without a saved server selected retains
+an installable offer. A disconnected saved server still counts as a selection.
+
+Follow the decision in this order:
+
+1. **Which source started the check?** [`update_backend`](../packages/rune-app/src/launcher/version.rs)
+   reads the launcher connection or, outside the launcher, the bound backend.
+   [`begin_check`](../packages/rune-app/src/launcher/desktop_updates/check.rs)
+   records the client ID. With no backend it can check the default feed;
+   `install_allowed` also checks the launcher's saved-server selection.
+2. **Can this source confirm the feed?** For a connected desktop backend,
+   [`install_source_allowed`](../packages/rune-app/src/platform/updater.rs)
+   requires direct loopback HTTP and excludes `0.0.0.0`. In `reported_feed`,
+   an absent `localRequest` is allowed on that connection. A supplied value
+   must be boolean `true`. If the feed read fails, discovery can use the
+   previous or default feed with confirmation cleared.
+3. **What changed while the request ran?** In
+   [`DesktopUpdates`](../packages/rune-app/src/launcher/desktop_updates.rs),
+   `set_source` drops the old check and offer when the client ID changes.
+   For the same source, [metadata](../packages/rune-app/src/launcher/meta.rs)
+   can change feed confirmation while leaving the release visible.
+   [`poll`](../packages/rune-app/src/launcher/desktop_updates/poll.rs) rechecks
+   install permission after consuming a result. In
+   `connected_remote_notification_keeps_download_action`, `localRequest: false`
+   arrives before a positive check completes. The notification offers
+   **Get update** instead of **Install and restart**.
+4. **Can the running application install this version?** `installable_offer`
+   requires a confirmed feed, the requested version and an installable payload.
+   `start_install` also checks the live source and in-place installation support.
+   If the source ID has changed by the time an eligible install starts, the
+   launcher requests another check.
+
+## Which server is the launcher checking?
+
+Select the saved server `Studio` in the
+[metadata fixtures](../packages/rune-app/src/launcher/meta.rs).
+The [active connection](../packages/rune-app/src/launcher/version.rs)
+points to Studio. With no project open, `update_meta` still reads the
+[home server's metadata](../packages/rune-app/src/launcher/saved_server/host.rs).
+Track the two `/api/meta` requests separately:
+
+- `flight` follows the active client, connection generation and
+  `multiBackend` setting. Missing initial metadata or a pending update
+  triggers retries after 2, 4, 8 and 16 seconds, then every ten minutes.
+- `home_flight` follows the home client and `multiBackend`. In the Studio
+  fixture, enabling `multiBackend` leaves the previous `servers_usable: false`
+  visible while a new read runs. If metadata is missing or still disallows
+  saved servers with `multiBackend` enabled, failed reads get only the four
+  short retries. Success resets the counter and updates the matching home client.
+
+### The feed changes before a download
+
+The [APK test](../packages/rune-app/src/launcher/desktop_updates/tests.rs)
+starts with a retained Alpha offer. The first poll finds the feed check
+pending. A negative reply followed by channel closure still reaches
+[`poll_apk_open`](../packages/rune-app/src/launcher/desktop_updates/apk.rs):
+the launcher withdraws confirmation and checks again, leaving the URL unopened.
+
+For in-place installation, the [installer test](../packages/rune-app/src/platform/updater/tests.rs)
+returns `stable` for an Alpha offer. The [installer](../packages/rune-app/src/platform/updater/install.rs)
+releases its reservation
+and lease before waking the UI. On `OfferChanged`, the
+[launcher](../packages/rune-app/src/launcher/desktop_updates/poll.rs)
+clears the retained offer and requests a fresh check.
+
 ## Agent conventions
 
 - `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.

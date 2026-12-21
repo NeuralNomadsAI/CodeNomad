@@ -74,7 +74,7 @@ impl Ui {
             None => PendingJob::Read(generation),
         };
         if let Err(err) = self.handle.permissions.try_send(job) {
-            // A queued diff shares this slot. Its completion wakes the trailing read.
+            // A queued detail read shares this slot; completion or cancellation wakes trailing.
             self.permissions_lane.trailing = err.is_full();
             return;
         }
@@ -86,47 +86,12 @@ impl Ui {
         self.permissions_lane.hint_during_job = false;
     }
 
-    pub(super) fn invalidate_permission_detail(&mut self, target_id: Option<&str>) {
-        let reset_id = match target_id {
-            Some(id) => {
-                if self.permission_detail_failed.as_deref() == Some(id) {
-                    self.permission_detail_failed = None;
-                }
-                if self
-                    .permission_detail_job
-                    .as_ref()
-                    .is_some_and(|(job_id, _)| job_id == id)
-                {
-                    self.permission_detail_job = None;
-                }
-                if self.permission_detail_loaded.as_deref() == Some(id) {
-                    self.permission_detail_loaded.take()
-                } else {
-                    None
-                }
-            }
-            None => {
-                self.permission_detail_job = None;
-                self.permission_detail_failed = None;
-                self.permission_detail_loaded.take()
-            }
-        };
-        if let Some(id) = reset_id
-            && let Some(row) = self.permissions.iter_mut().find(|p| p.id == id)
-            && matches!(
-                row.diff,
-                Some(PermissionDiff::Source { .. } | PermissionDiff::Unavailable)
-            )
-        {
-            row.diff = Some(PermissionDiff::Deferred);
-            self.permission_reviews.remove(&id);
-        }
-    }
     pub(crate) fn refresh_permissions(&mut self) {
         if self.scope_missing {
             return;
         }
         let generation = self.permissions_lane.bump();
+        self.purge_permission_detail(None, permission_diff::DetailPurge::Guarded);
         self.attention.invalidate_kind(0);
         if self.permissions_lane.reading || self.permissions_lane.busy {
             self.permissions_lane.trailing = true;
@@ -136,7 +101,11 @@ impl Ui {
     }
 
     pub(super) fn sync_permission_aux_state(&mut self) {
-        permission_diff::reconcile(&mut self.permission_reviews, &self.permissions);
+        permission_diff::reconcile(
+            &mut self.permission_reviews,
+            &self.permissions,
+            &self.handle.session_id,
+        );
         let complete = self.permissions_lane.known
             && !self.permissions_lane.truncated
             && self.external_permissions_complete;
@@ -224,6 +193,7 @@ impl Ui {
             self.permission_detail_failed = None;
             self.permissions = combined;
             self.sync_permission_aux_state();
+            self.reconcile_permission_detail_tracking();
         }
         self.reconcile_selected();
         self.reconcile_mission_question(false, current_requests && self.permissions_lane.known);
@@ -311,6 +281,7 @@ impl Ui {
                     p.id == id
                         && !self.is_own_permission(p)
                         && p.session_id == target_session
+                        && p.detail.is_none()
                         && p.diff != Some(PermissionDiff::Deferred)
                 })
                 .cloned()
@@ -331,8 +302,7 @@ impl Ui {
                 continue;
             }
             if let Some(ref loaded) = loaded_detail
-                && perm.id == loaded.id
-                && perm.diff == Some(PermissionDiff::Deferred)
+                && Self::can_graft_external_diff(loaded, &perm)
             {
                 perm.diff = loaded.diff.clone();
                 perm.supported &= loaded.supported;
@@ -349,81 +319,11 @@ impl Ui {
                 self.reasons.remove(&existing.id);
             }
         }
-        if let Some(loaded_id) = &self.permission_detail_loaded
-            && !combined.iter().any(|p| p.id == *loaded_id)
-        {
-            self.permission_detail_loaded = None;
-        }
         self.permission_detail_failed = None;
         self.permissions = combined;
         self.sync_permission_aux_state();
+        self.reconcile_permission_detail_tracking();
         self.reconcile_selected();
-    }
-
-    pub(super) fn request_permission_detail(&mut self) {
-        if self.permissions_locked()
-            || self.permissions_lane.trailing
-            || self.permission_detail_job.is_some()
-            || self.permission_detail_failed.as_deref() == Some(self.selected.as_str())
-        {
-            return;
-        }
-        let Some(row) = self.permissions.iter().find(|row| row.id == self.selected) else {
-            return;
-        };
-        if row.diff != Some(PermissionDiff::Deferred) {
-            return;
-        }
-        let generation = self.permissions_lane.generation;
-        let id = row.id.clone();
-        let target_session = (!self.is_own_permission(row)).then(|| row.session_id.clone());
-        if self
-            .handle
-            .permissions
-            .try_send(PendingJob::PermissionDetail(
-                target_session,
-                id.clone(),
-                generation,
-            ))
-            .is_ok()
-        {
-            self.permission_detail_job = Some((id, generation));
-        }
-    }
-
-    pub(super) fn apply_permission_detail(
-        &mut self,
-        id: String,
-        generation: u64,
-        detail: Option<Permission>,
-    ) {
-        if self.permission_detail_job.as_ref() != Some(&(id.clone(), generation)) {
-            return;
-        }
-        self.permission_detail_job = None;
-        if !self.permissions_lane.known
-            || self.selected != id
-            || self.permissions_lane.generation != generation
-        {
-            return;
-        }
-        if let Some(row) = self
-            .permissions
-            .iter_mut()
-            .find(|row| row.id == id && row.diff == Some(PermissionDiff::Deferred))
-        {
-            let Some(mut detail) = detail else {
-                self.permission_detail_failed = Some(id);
-                return;
-            };
-            detail.supported &= row.supported;
-            if detail.diff == Some(PermissionDiff::Deferred) {
-                detail.diff = Some(PermissionDiff::Unavailable);
-            }
-            *row = detail;
-            self.permission_detail_loaded = Some(id);
-            permission_diff::reconcile(&mut self.permission_reviews, &self.permissions);
-        }
     }
 }
 
@@ -444,9 +344,12 @@ mod tests {
             resources: vec![],
             message: String::new(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
             tool: None,
             diff: None,
+            detail: None,
+            review_v2: false,
         }
     }
 

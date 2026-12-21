@@ -270,6 +270,13 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
         "shell.exited" => Some(WorkspaceEvent::ShellExited {
             workspace_id: id.into(),
         }),
+        crate::session_jobs::UPDATED_EVENT => {
+            let sid = crate::session_jobs::invalidated_session_id(&value["event"])?;
+            Some(WorkspaceEvent::SessionJobsChanged {
+                workspace_id: id.into(),
+                session_id: sid.to_owned(),
+            })
+        }
         "mcp.status.changed"
         | "mcp.resources.changed"
         | "integration.updated"
@@ -306,6 +313,19 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
 fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
     if value["type"] == "remoteControl.deviceRequestsChanged" {
         return Some(WorkspaceEvent::DeviceRequestsChanged);
+    }
+    if value["type"] == "direct.threadUpdated"
+        && let Some(thread_id) = value["threadId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return Some(WorkspaceEvent::DirectThreadUpdated {
+            thread_id: thread_id.to_owned(),
+        });
+    }
+    if value["type"] == "telegram.statusUpdated" {
+        return Some(WorkspaceEvent::TelegramStatusUpdated);
     }
     if value["type"] == "storage.stateChanged"
         && matches!(

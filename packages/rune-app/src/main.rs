@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 mod agent;
-pub(crate) use agent::{form_view as agent_form_view, forms as agent_forms, view as agent_view};
+pub(crate) use agent::{forms as agent_forms, view as agent_view};
 mod breakpoints;
 mod clipboard_epoch;
 pub(crate) use codenomad_client::{agent_api, backend, catalog, content, history};
@@ -53,6 +53,8 @@ struct State {
     wake: codenomad_client::Wake,
     agent: Option<agent::Ui>,
     files: Option<files::Ui>,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    document_window: files::detached::Window,
     html_preview: Box<files::html_preview::Host>,
     git: Box<git::Binding>,
     documents: files::document::store::Store,
@@ -243,6 +245,8 @@ fn init() -> State {
         wake: std::sync::Arc::new(|| {}),
         agent: None,
         files: None,
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        document_window: Default::default(),
         git: Box::new(git::Binding::new(shell::git_hooks())),
         documents: Default::default(),
         reads: Default::default(),
@@ -582,9 +586,11 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= chat::authentication::poll(s);
     }
-    if !shell::panel_reads_deferred(s) {
-        changed |= files::poll(s, now, tx);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        changed |= files::detached::sync(s, tx);
     }
+    changed |= files::poll_shell(s, now, shell::panel_reads_deferred(s), tx);
     changed |= git::poll(s, now, tx);
     // After workspace, session_actions, auth and git have settled badges, archive/delete state
     // and projected rows so orphaned or hidden session menus close on the same tick.
@@ -592,6 +598,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= workspace::poll_file_drafts(s, now, tx);
     changed |= shell::notifications::poll(s, tx);
     changed |= shell::notifications::poll_app_notices(s, now, tx);
+    changed |= shell::direct::poll(s, tx);
     if let Some((sidecar, backend)) = settings::take_pending_sidecar_open(s) {
         let opened = if backend.client.relayed() {
             launcher::open_remote_sidecar(s, sidecar, backend, tx)
@@ -616,6 +623,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     #[cfg(all(not(target_arch = "wasm32"), mobile))]
     platform::launch::sync(s, false);
     workspace::poll_surface_capture(s, now, tx);
+    changed |= chat::reconcile_preview(s);
     // Last, so the native menu bar reflects every dialog and state this poll settled.
     changed |= platform::titlebar::poll(s);
     if changed {
@@ -766,6 +774,8 @@ fn run_app() {
             platform::launch::release(s);
             platform::wake_lock::release(&mut s.wake_lock);
             files::html_preview::close(s);
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            files::detached::shutdown(s);
             preview::close_all(s);
             settings::close(s);
             workspace::finish(s, tx);

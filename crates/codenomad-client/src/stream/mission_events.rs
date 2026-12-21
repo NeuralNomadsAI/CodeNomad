@@ -33,20 +33,21 @@ pub(super) fn decode(
         "instance.event" if event["type"].as_str().is_some_and(activity) => {
             let kind = event["type"].as_str().unwrap_or_default();
             let data = &event["data"];
-            // Topology and location-wide changes can bring new descendants into any observed
-            // family. Exact activity can reuse the last complete family to narrow demand.
-            let session_id = (!matches!(
-                kind,
-                "session.created" | "session.forked" | "session.moved" | "session.deleted"
-            ))
-            .then(|| {
-                data["sessionID"]
+            let valid_session = |value: &Value| {
+                value
                     .as_str()
-                    .or_else(|| data["form"]["sessionID"].as_str())
-            })
-            .flatten()
-            .filter(|id| *id != "global" && valid_id(id))
-            .map(str::to_owned);
+                    .filter(|id| *id != "global" && valid_id(id))
+                    .map(str::to_owned)
+            };
+            // Root session creation/forking cannot belong to any Mission subtree; child creation
+            // targets the parent session, deletion targets the deleted session, and moves remain wide.
+            let session_id = match kind {
+                "session.created" | "session.forked" => Some(valid_session(&data["parentID"])?),
+                "session.moved" => None,
+                "session.deleted" => valid_session(&data["sessionID"]),
+                _ => valid_session(&data["sessionID"])
+                    .or_else(|| valid_session(&data["form"]["sessionID"])),
+            };
             let settled_request = session_id.as_ref().and_then(|session_id| {
                 match super::notifications::session_attention(event, session_id)? {
                     WorkspaceEvent::SessionRequestResolved { form, id } => Some(RequestIdentity {
@@ -113,7 +114,61 @@ mod tests {
             decode(
                 "owned",
                 false,
+                &frame("session.created", json!({"sessionID":"ses_root"}))
+            ),
+            None
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
                 &frame("session.forked", json!({"sessionID":"ses_x"}))
+            ),
+            None
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame(
+                    "session.created",
+                    json!({"sessionID":"ses_child","parentID":"ses_parent"})
+                )
+            ),
+            activity(Some("ses_parent"))
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame(
+                    "session.forked",
+                    json!({"sessionID":"ses_child","parentID":"ses_parent"})
+                )
+            ),
+            activity(Some("ses_parent"))
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame("session.deleted", json!({"sessionID":"ses_gone"}))
+            ),
+            activity(Some("ses_gone"))
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame("session.deleted", json!({"sessionID":"global"}))
+            ),
+            activity(None)
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame("session.moved", json!({"sessionID":"ses_x"}))
             ),
             activity(None)
         );

@@ -61,6 +61,7 @@ impl PlatformWebView {
             last_frame: None,
             last_visible: Some(false),
             events: VecDeque::new(),
+            popups: Vec::new(),
             wake,
         }));
 
@@ -179,6 +180,7 @@ impl PlatformWebView {
             inner,
             webview: Some(webview),
             _delegate: Some(delegate),
+            popup_window: None,
         })
     }
 
@@ -301,6 +303,7 @@ impl PlatformWebView {
             last_frame: None,
             last_visible: Some(false),
             events: VecDeque::new(),
+            popups: Vec::new(),
             wake,
         }));
         let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
@@ -342,22 +345,41 @@ impl PlatformWebView {
             inner,
             webview: Some(webview),
             _delegate: Some(delegate),
+            popup_window: None,
         })
     }
 
     pub(crate) fn close(&mut self) {
-        if let Ok(mut guard) = self.inner.try_borrow_mut() {
-            guard.disposed = true;
-            guard.pending_initial_url = None;
-        }
-        if let Some(webview) = self.webview.take() {
-            // SAFETY: detach delegates before stopping and removing from superview so no
+        let popups = self
+            .inner
+            .try_borrow_mut()
+            .map(|mut guard| {
+                guard.disposed = true;
+                guard.pending_initial_url = None;
+                std::mem::take(&mut guard.popups)
+            })
+            .unwrap_or_default();
+        drop(popups);
+        if let Some(webview) = &self.webview {
+            // SAFETY: detach delegates before closing or removing from superview so no
             // callback fires into dropped state.
             unsafe {
                 webview.setNavigationDelegate(None);
                 webview.setUIDelegate(None);
                 webview.stopLoading();
                 webview.setHidden(true);
+            }
+        }
+        if let Some(window) = self.popup_window.take() {
+            window.setDelegate(None);
+            if window.contentView().is_some() {
+                window.setContentView(None);
+                window.close();
+            }
+        }
+        if let Some(webview) = self.webview.take() {
+            // SAFETY: delegates are detached above; removing an already-detached view is a no-op.
+            unsafe {
                 webview.removeFromSuperview();
             }
         }

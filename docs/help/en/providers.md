@@ -38,11 +38,13 @@ Only a full current account triggers switching; merely having a fuller alternati
 
 Automatic selection applies before dispatch and during quota retries for the eligible saved credentials above. When no eligible account has remaining quota, CodeNomad reads the reset time of the full window from the provider's Usage reading (for built-in and plugin providers alike) or the error response: if the reset is within 26 hours, it schedules OpenCode's native retry for that time (keeping the turn intact until you stop or resume); otherwise it stops looping retries. After a failure, check the session's state before resending a prompt, command or other action.
 
+When a quota runs out, the session header shows **Quota exhausted** and a countdown. A temporary notice above the composer shows the next automatic retry in local time and the provider when known. It disappears when the wait ends and stays out of the conversation history.
+
 ## Model visibility, favorites and Thinking {#models}
 
 1. Choose **Manage models** beside a model provider.
 2. Search by name or ID and toggle each model with its checkbox. **Show all** and **Hide all** change visibility for the provider's entire selector list.
-3. In a conversation's **Model** selector, search by model name, provider name or `provider_id/model_id`, and use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering. While a search query is entered, the favorites-only toggle is disabled (clear the search to switch it) and the current model remains shown.
+3. In a conversation's **Model** selector, search by model name, provider name or `provider_id/model_id`, and use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering. When the search field is empty and favorites-only filtering is off, eligible models appear once under **Favorites**, then **Recent** (most recently chosen first), then their provider groups; hidden or absent models are omitted and an unavailable current model stays in its provider group. While a search query is entered, the favorites-only toggle is disabled (clear the search to switch it) and the current model remains shown.
 4. Use **Thinking** in the composer for variants the selected model exposes.
 
 Visibility and favorites organize CodeNomad's selectors; they do not uninstall models, remove credentials or prevent other OpenCode clients from using them. Thinking selects a model variant for subsequent sends, not the visibility of reasoning already in the transcript. Restore hidden models with **Manage models → Show all**.

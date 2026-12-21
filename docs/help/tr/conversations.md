@@ -33,6 +33,12 @@ Oturum aramasında **Yalnızca favoriler** seçeneğini kullanın. Gizli eşleş
 
 Aynı CodeNomad sunucusunda aynı klasörü açan pencereler favorileri paylaşır. Oturum temizliği favorileri ve üst oturumlarını korur; açıkça silmek yine mümkündür.
 
+## Konuşmayı dışa aktarma {#export-conversation}
+
+Konuşmayı açın ve **Komut Paleti** içinde **Konuşmayı dışa aktar (JSON)** seçeneğini belirleyin. **Hassas verileri kısmen gizle** varsayılan olarak işaretlidir. Kimlikler, alt yollar ve izinler görünür kalabilir. Dosyayı paylaşmadan önce kontrol edin. İşareti kaldırırsanız dosya özel mesajlar, komutlar ve gizli bilgiler içerebilir.
+
+**Dışa aktar** seçeneğini ve ardından kayıt konumunu seçin. Web’de **JSON indir** seçeneğini kullanın. Dosya, görünür geçmişin dışındakiler de dahil olmak üzere OpenCode’un kaydetmeyi tamamladığı mesajları içerir. Devam eden yanıtlar, kabuk komutları ve sıkıştırmalar dışarıda bırakılır. 32 MiB üzerindeki dışa aktarma işlemleri reddedilir.
+
 ## Arşivleme ve geri yükleme {#archive}
 
 Geçmişi koruyup etkin olmayan dalı normal listeden gizlemek için satır eylemlerinden **Oturumu arşivle** seçeneğini kullanın. Seçili konuşma, çalışan işler ve yanıt bekleyen soruları olan konuşmalar erişilebilir kalır. Arşivleme işi durdurmaz, mesajları silmez ve alt oturumların kendi arşiv durumlarını değiştirmez.
@@ -55,8 +61,8 @@ Mesajdaki metni seçip seçime sağ tıklayın. Telefonda seçenekler otomatik o
 
 Başlangıçta geri yükleme açıksa masaüstü uygulaması, ek sınırları dahilinde kayıtlı taslaklardaki dosyaları ve yapıştırılan görselleri geri yükler.
 
-Ekli bir görseli önizlemek için üzerine gelin veya **Görseli büyüt** seçeneğini kullanın.
-Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullanın. Görseli pencereye sığdırmak için yüzdeye tıklayın. **Esc** önce yakınlaştırmayı sıfırlar, ardından önizlemeyi kapatır.
+Ekli bir görseli önizlemek için üzerine gelin veya ekli görselde ya da araç görselinde **Görseli büyüt** seçeneğini kullanın.
+Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullanın; görseli pencereye sığdırmak için yüzdeye tıklayın. Pencereye sığdırılmış ölçekte, aynı yanıttaki veya aynı ek grubundaki görseller arasında geçmek için **←** ve **→** tuşlarını kullanın. **Esc** önce yakınlaştırmayı sıfırlar, ardından önizlemeyi kapatır.
 
 1. Seçili konuşmada yazın. Konuşma değiştirmek taslağı göndermez, korur.
 2. Bu cihazdaki dosyalar için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Dosya ekle…** öğesini seçin ya da dosyaları bırakın veya yapıştırın; proje dosyalarını, aracıları veya becerileri seçmek için `@` yazın.
@@ -64,12 +70,12 @@ Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullan
 
 | Giriş | Kaynak ve etki |
 | --- | --- |
-| Cihaz eki | Seçici, bırakma veya pano, kullanıcı arayüzünü çalıştıran cihazdaki baytları okur; bu bir sunucu yolu değil |
-| Proje `@` referansı | Çalışma ağacı dahil konuşmanın arka uçtaki projesi/Location bağlamında çözümlenir |
+| Cihaz eki | Seçici, bırakma veya pano, kullanıcı arayüzünü çalıştıran cihazdaki baytları okur; bu bir sunucu yolu değil. Bu taslağa ekli görsel, ses veya video dosyalarına **Ekler** altında başvurmak için `@` yazın; ek çoğaltılmadan `[Image #1]` gibi bir işaretçi eklenir |
+| Proje `@` referansı | Çalışma ağacı dahil konuşmanın arka uçtaki projesi/Location bağlamında çözümlenir. `#7` veya `#10-25` ekleyip sonucu seçmek bu satırların UTF-8 metin anlık görüntüsünü ekler (en fazla 5 MiB okuma, ek bütçesine sayılır); **Tab** okumadan tamamlar ve **Shift+Enter** yalnızca yolu korur |
 | Ajan anma | Geçmiş mesajları değiştirmeden seçili ajan referansını ekler |
 | Beceri | Location bağlamının becerilerini ada/açıklamaya göre arar ve çıkarılabilir bir beceri seçimi ekler |
 
-Cihaz dosyalarının okunabilir olması ve ek bütçesine uygun olması gerekir: her biri en fazla 5 MiB, 10 dosya ve toplamda 20 MiB. Reddedilen bir dosya eklenmez; Tüm seçimin başarılı olduğunu varsaymak yerine bildirimi inceleyin.
+Cihaz dosyalarının okunabilir olması ve ek bütçesine uygun olması gerekir: her biri en fazla 20 MiB, 10 dosya ve toplamda 20 MiB. Reddedilen bir dosya eklenmez; Tüm seçimin başarılı olduğunu varsaymak yerine bildirimi inceleyin.
 
 Bir beceri seçildiğinde `@query` jetonu kaldırılır ve bir çip eklenir. Gönderme işlemi, OpenCode tarafından gönderilen mesajla birlikte depolanan talimatları değil, ileti düzenleyicisi seçimini temizler. Geçmiş mesajlar beceri etiketlerini korur.
 
@@ -87,7 +93,7 @@ Taslaklar paylaşılan OpenCode mesajları değil, istemci çalışma durumudur.
 
 ## Komutlar ve Shell modu {#commands-shell}
 
-1. `/` yazın ve bulunan özel bir komutu seçin, ardından bağımsız değişkenlerini sağlayın.
+1. `/` yazın, özel bir komut seçin ve bağımsız değişkenlerini girin. Mevcut taslağı bağımsız değişken olarak kullanmak için taslağın başına `/` yazıp komutu seçin. İmleçten sonraki metin korunur.
 2. Doğrudan kabuk komutu için boş ileti düzenleyicisinin başına `!` yazın — ya da ileti düzenleyicisi boşken konuşmayı okurken `!` yazın — böylece alan odaklanır ve **Shell modu** açılır.
 3. Komutu gönderin. Komut ve çıktısı, sohbet içinde bir aracı kabuk çağrısı gibi görünür. Shell modundan çalıştırmadan çıkmak için Escape veya boş alanda Backspace kullanın.
 
@@ -136,11 +142,19 @@ Bir hedef kendi görüşmesine aittir: alt oturumlar ve çatallar hedefsiz başl
 
 Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek geri alınamaz ve yapılmış işi geri çevirmez. Otomasyon yoksa veya otomasyon API'sini sunmayan bir OpenCode hizmetinde blok görünmez.
 
+## Oturum arka plan işlerini izleyin {#background-jobs}
+
+1. Etkin bir konuşmada sağ panelden **Durum** sekmesini açın ve çalışma ağacına bağlı **Arka Plan Shell'leri** bölümünden ayrı olarak **Arka Plan İşleri** bölümünü genişletin.
+2. Her satır shell dışı bir arka plan görevini (**Alt ajan**, **Görsel**, **Video** veya **Kod Modu**), durumunu (**Çalışıyor**, **Tamamlandı**, **Başarısız** veya **İptal edildi**), başlığını, bildirildiğinde gerçek ilerleme çubuğunu, aşama veya durum iletisini ve çalışırken kalan süre tahminini gösterir. Sınırlı tam ayrıntıları görmek için satırın üzerine gelin, odaklanın, `Enter` veya `Space` tuşuna basın ya da satıra dokunun.
+3. 32'den fazla iş listelendiğinde tüm girdiler arasında gezinmek için **Önceki sayfa** ve **Sonraki sayfa** düğmelerini kullanın. **Arka Plan İşleri** bölümünü daraltın, gizleyin veya **Sağ paneli özelleştir** üzerinden sırasını değiştirin.
+
+Bu bölüm salt okunurdur ve durdurma ya da iptal denetimi içermez. Başlangıçta daraltılmış olarak açılır, yalnızca etkin konuşma için genişletildiğinde yüklenir, konuşma değiştirildiğinde yeniden daralır, açıkken iş güncelleme olaylarıyla yenilenir, iş olmadığında **Arka plan işi yok.** durumunu gösterir ve geçici bir okuma hatasında **Yeniden dene** sunar. OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır.
+
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 
 Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce devam eden yanıtı durdurur. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
 
-1. Bir mesajda, bu noktadan sonra orijinali değiştirmeden bir konuşma oluşturmak için **Bu mesajdan sonra fork'la** öğesini seçin.
+1. Bu noktadan ayrı bir konuşma başlatmak için **Bu mesajdan sonra fork'la** öğesini seçin. Kopya, oturum listesinin en üst düzeyinde görünür. İlk konuşma olduğu gibi kalır.
 2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Son tur yüklendiğinde geri alınabilecek bir kullanıcı mesajı varsa palette **Son Mesajı Geri Al**, hazırlanmış bir geri alma işlemi varsa **Son Mesajı Yinele** kullanılabilir.
 3. Yürütme başarısız olursa, tekrar göndermeden önce **Session hatası** öğesini, yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
 

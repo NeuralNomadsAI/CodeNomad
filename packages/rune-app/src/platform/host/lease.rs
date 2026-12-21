@@ -135,12 +135,24 @@ pub(crate) fn desktop_scope_in_use(path: &Path) -> Option<bool> {
     }
 }
 
-/// Shared OS file lock held by each attached secondary desktop window while connected to the
-/// owner's managed server. Released automatically on drop or process exit/crash.
+/// Shared for window attachment, exclusive for deletion and idle probes.
 #[cfg(not(mobile))]
 #[derive(Debug)]
 pub(crate) struct AttachHold {
     file: File,
+}
+
+#[cfg(not(mobile))]
+impl AttachHold {
+    pub(crate) fn try_exclusive(file: File) -> Result<Self, fs::TryLockError> {
+        file.try_lock()?;
+        Ok(Self { file })
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn clone_lock_for_test(&self) -> File {
+        self.file.try_clone().unwrap()
+    }
 }
 
 #[cfg(not(mobile))]
@@ -226,8 +238,8 @@ pub(crate) fn presence_in_use(path: &Path) -> Option<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(false),
         Err(_) => return None,
     };
-    match file.try_lock() {
-        Ok(()) => Some(false),
+    match AttachHold::try_exclusive(file) {
+        Ok(_) => Some(false),
         Err(fs::TryLockError::WouldBlock) => Some(true),
         Err(fs::TryLockError::Error(_)) => None,
     }

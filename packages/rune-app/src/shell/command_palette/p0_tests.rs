@@ -1,4 +1,5 @@
 use super::*;
+mod session_export;
 use crate::{State, backend::Backend, gallery::shell::fixture, init, strings, workspace};
 use codenomad_client::{
     Message,
@@ -624,8 +625,8 @@ fn palette_enablement_matches_reading_selector_and_sidecars_guards() {
     assert!(item(&s, "open-sidecars").is_some());
 
     // 5. Localized French keywords match open-sidecars and open-web-preview.
-    let fr_items = strings::with_locale("fr", || commands::filter("aperçu", commands::collect(&s)));
-    let fr_ids: Vec<&str> = fr_items.iter().map(|i| i.id).collect();
+    let fr_items = strings::with_locale("fr", || targets::visible_entries_for_query(&s, "aperçu"));
+    let fr_ids: Vec<&str> = fr_items.iter().filter_map(|i| i.command_id()).collect();
     assert!(fr_ids.contains(&"open-sidecars"), "got {fr_ids:?}");
     assert!(fr_ids.contains(&"open-web-preview"), "got {fr_ids:?}");
 }
@@ -671,7 +672,7 @@ fn remote_desktop_browse_folder_preserves_palette_return_focus() {
     rt.update(|s, tx| {
         strings::with_locale("en", || {
             open(s, tx);
-            assert!(execute_by_id(s, "browse-folder", tx));
+            assert!(execute_by_entry(s, &EntryId::Command("browse-folder"), tx));
         });
     });
     settle(&mut rt);

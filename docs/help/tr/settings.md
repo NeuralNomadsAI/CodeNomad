@@ -20,7 +20,7 @@ Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçi
 
 Seçilen sağ panel sekmesi ve Dosyalar modu her proje sekmesi için ayrı kaydedilir. Son açık seçimleriniz yeni sekmelerin varsayılanlarını belirler; panel boyutları, sekme sırası, özelleştirme ve görünüm ortak düzen ve tercihler olarak kalır.
 
-**İstatistikler**, yalnızca açılan klasörü değil, bağlı OpenCode hizmetinin tamamını (tüm projeler, bağımsız klonlar ve alt oturumlar) son 7, 30, 90 veya 365 gün için kapsar. Açık bir proje gerektirir ve sağlayıcı faturalarını veya abonelik haklarını değil, OpenCode'un kaydettiği token ve maliyetleri gösterir; yenileme sırasında daha önce kaydedilmiş toplamlar görünebilir. Plan kotaları **Kullanım** Durum bölümüne aittir.
+**İstatistikler**, varsayılan olarak son 7, 30, 90 veya 365 gün için **Araçlar** ayarı **Yok** iken **Tüm hizmet** (bağlı OpenCode hizmetindeki tüm projeler, bağımsız klonlar ve alt oturumlar) kapsamını gösterir. Açık çalışma alanının OpenCode projesini filtrelemek için **Kapsam** altında **Geçerli proje** seçeneğini kullanın (paylaşılan genel kapsamdaki çalışma alanları hizmete geri dönmek yerine hata bildirir); **Özet** toplamlarını veya araç başına **Ayrıntı** tablosunu (medyan süre dahil) görmek için **Araçlar** seçimini kullanın; kesintisiz ve çakışmayan dönem pencereleri arasında kesin tarihleriyle gezinmek için **Önceki dönem**, **Sonraki dönem** ve **En güncel** kontrollerini kullanın (**Sonraki dönem**, siz **En güncel** seçeneğini belirleyene kadar ilk pencereye hizalı kalır). Açık bir proje gerektirir ve sağlayıcı faturalarını veya abonelik haklarını değil, OpenCode'un kaydettiği token ve maliyetleri gösterir; daha önce kaydedilmiş toplamlar yalnızca varsayılan hizmet görünümü yenilenirken görünebilir. Uzun model veya araç tabloları **İlk**, **Önceki**, **Sonraki** ve **Son** düğmeleriyle döndürülen tüm öğelerde 25 satırlık sayfalar halinde gezinir ve sunucu boyut sınırını aşan pencereler daha kısa bir dönem veya daha az araç ayrıntısı ister. Plan kotaları **Kullanım** Durum bölümüne aittir.
 
 ## Dil ve görünüm {#language-appearance}
 
@@ -109,6 +109,8 @@ Tarayıcı/İşletim Sistemi izni cihaza ve uygulama kaynağına aittir; kaydedi
 Yalnızca Geçmiş'e yönlendirilen bildirimleri sayan zil/okunmamış geçmiş sayısı, tarayıcı favicon noktasını ve yerel uygulama rozetini yönlendirir. Bir konuşmayı görüntülemek bildirimlerini okundu olarak işaretler. **Uygulama simgesi** altında **Konuşma durumunu göster**, simgenin bunun yerine yanıt bekleyen veya bitip henüz görüntülenmemiş konuşmaları saymasını sağlar; Windows'ta görev çubuğu düğmesi ayrıca bir konuşma beklerken kehribar, çalışırken hareketli bir çubuk gösterir.
 
 Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşma hâlâ açıksa gösterilir. Pencerenin öne gelip gelmemesi masaüstü ortamına bağlıdır.
+
+Desteklenen bir HTTPS tarayıcısında veya yüklü web uygulamasında (iOS’ta önce CodeNomad’ı Ana Ekrana ekleyin) **Anlık bildirimler** bölümü **Doğrudan mesajlar**, **Yanıt gerekiyor** ve **Oturum tamamlandı** için arka plan Web Push uyarılarını etkinleştirmenizi sağlar. Anlık uyarılar mesaj metni veya oturum kimliği olmadan genel etiketler gösterir; bir bildirimi açmak kimlik doğrulamanın ardından hedef başlığı açar ve cihazın eşleşmesini kaldırmak veya yetkisini iptal etmek aboneliği otomatik olarak sonlandırır.
 
 ## Gelişmiş seçenekler {#advanced}
 

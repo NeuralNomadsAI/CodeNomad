@@ -214,7 +214,7 @@ struct WindowMessageMetadata {
     id: String,
     created: Option<u64>,
     agent: Option<crate::http::MessageAgentMeta>,
-    error: Option<String>,
+    error: Option<super::SessionError>,
 }
 
 impl WindowMetadata {
@@ -233,7 +233,7 @@ impl WindowMetadata {
                 backend.record_message_meta(&id, meta);
             }
             if let Some(error) = error {
-                backend.record_message_error(&id, error);
+                backend.record_message_error_detail(&id, error);
             }
         }
         if self.latest {
@@ -258,7 +258,7 @@ fn window_metadata_from_rows(rows: &Value, latest: bool) -> WindowMetadata {
                 && row["role"].as_str() != Some("user"))
             .then(|| Backend::extract_message_meta(row))
             .flatten();
-            let error = Backend::extract_message_error(row);
+            let error = Backend::extract_message_error_detail(row);
             (created.is_some() || agent.is_some() || error.is_some()).then(|| {
                 WindowMessageMetadata {
                     id: id.to_owned(),

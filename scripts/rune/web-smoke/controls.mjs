@@ -76,13 +76,15 @@ export function createConnectedControls({page, messages, width, height, touch, m
     }
   }
 
-  const press = async (label, role = 'button', button = page.getByRole(role, {name: label, exact: true, disabled: false})) => {
+  const mirror = page.locator('[data-rune-a11y]')
+
+  const press = async (label, role = 'button', button = mirror.getByRole(role, {name: label, exact: true, disabled: false})) => {
     const box = await waitStableBox(button, label)
     await dispatchPress(button, label, role, box)
   }
 
   const left = messages['window.menu.leftPanel']
-  const sessions = page.getByRole('region', {name: left, exact: true})
+  const sessions = mirror.getByRole('region', {name: left, exact: true})
 
   const waitDrawerSync = async expected => {
     const deadline = now() + 4000
@@ -125,7 +127,7 @@ export function createConnectedControls({page, messages, width, height, touch, m
   }
 
   const openSessions = async () => {
-    const toggle = page.getByRole('button', {name: left, exact: true})
+    const toggle = mirror.getByRole('button', {name: left, exact: true})
     await toggle.waitFor()
     const expanded = await waitDrawerSync()
     if (!expanded) {
@@ -152,7 +154,7 @@ export function createConnectedControls({page, messages, width, height, touch, m
         await press(left)
         await waitDrawerSync(false)
       }
-      await page.getByRole('heading', {name, exact: true}).waitFor()
+      await mirror.getByRole('heading', {name, exact: true}).waitFor()
     } catch (error) {
       throw new Error(`Selecting ${name}: ${error.message}`, {cause: error})
     }

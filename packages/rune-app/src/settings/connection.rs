@@ -36,12 +36,22 @@ impl HostKind {
 }
 
 impl super::Preferences {
-    pub(super) fn show_memory(&mut self, general: bool) {
-        let relayed = self
-            .provider_target
+    fn provider_relayed(&self) -> bool {
+        self.provider_target
             .as_ref()
-            .is_some_and(|target| target.backend().client.relayed());
-        self.memory.show(general && !relayed);
+            .is_some_and(|target| target.backend().client.relayed())
+    }
+
+    pub(super) fn show_memory(&mut self, general: bool) {
+        self.memory.show(general && !self.provider_relayed());
+    }
+
+    pub(super) fn restore_general_memory(&mut self) -> bool {
+        if self.provider_relayed() || self.memory.visible {
+            return false;
+        }
+        self.memory.show(true);
+        true
     }
 }
 
@@ -167,6 +177,7 @@ pub(crate) fn conversation_authentication(
 }
 
 pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::Backend) -> bool {
+    super::revoke_pictures_for_connection(s, &expired.client);
     let pin_mismatch = expired.client.tls_pin_mismatch();
     let mut prefs = s.settings.shared.borrow_mut();
     let current = match s.screen.launcher() {
@@ -300,15 +311,40 @@ fn provider_session_moved(s: &State, workspace: &str, session: &str) {
     }
 }
 
+fn direct_event_backend(s: &State, affects_preferences: bool) -> Option<crate::backend::Backend> {
+    s.transcript_display
+        .messages
+        .backend()
+        .cloned()
+        .or_else(|| {
+            affects_preferences
+                .then(|| s.settings.shared.borrow().backend.clone())
+                .flatten()
+        })
+}
+
+#[cfg(test)]
 pub(crate) fn connection_event(
     s: &State,
     event: &crate::transport::Event,
     affects_preferences: bool,
 ) {
+    connection_event_with_peer(s, event, affects_preferences, false);
+}
+
+pub(crate) fn connection_event_with_peer(
+    s: &State,
+    event: &crate::transport::Event,
+    affects_preferences: bool,
+    other_same_backend_healthy: bool,
+) {
     use codenomad_client::transport::{Event, WorkspaceEvent};
     match event {
         Event::Workspace(WorkspaceEvent::DeviceRequestsChanged) if affects_preferences => {
             s.settings.shared.borrow_mut().device_approval.invalidate();
+        }
+        Event::Workspace(WorkspaceEvent::TelegramStatusUpdated) if affects_preferences => {
+            s.settings.shared.borrow_mut().invalidate_telegram();
         }
         Event::Workspace(WorkspaceEvent::StatsChanged {
             workspace_id,
@@ -330,6 +366,14 @@ pub(crate) fn connection_event(
         }
         Event::Workspace(WorkspaceEvent::MemoryChanged) => {
             s.settings.shared.borrow_mut().memory.invalidate();
+        }
+        Event::Workspace(WorkspaceEvent::DirectThreadUpdated { thread_id, .. }) => {
+            if let Some(source) = direct_event_backend(s, affects_preferences) {
+                s.settings
+                    .shared
+                    .borrow_mut()
+                    .invalidate_direct_thread(&source, thread_id);
+            }
         }
         Event::Workspace(WorkspaceEvent::ProvidersChanged { workspace_id }) => {
             provider_changed(s, workspace_id)
@@ -455,14 +499,56 @@ pub(crate) fn connection_event(
                 .set_pending_native_outage(false);
         }
         Event::AgentHint(true) => {
+            let direct_source = direct_event_backend(s, affects_preferences);
+            let other_conv_healthy = other_same_backend_healthy
+                || direct_source.as_ref().is_some_and(|source| {
+                    conversation_stream_clients_for(s, source)
+                        .iter()
+                        .any(|(id, healthy)| {
+                            *healthy && s.conversation_client_id.as_deref() != Some(id.as_str())
+                        })
+                });
+            let catalogue_healthy = direct_source.as_ref().is_some_and(|source| {
+                s.screen.launcher().is_some_and(|l| {
+                    l.connection
+                        .as_ref()
+                        .is_some_and(|conn| conn.client.same_connection(&source.client))
+                        && l.workspace_stream_generation % 2 == 1
+                        && l.catalogue_watch.as_ref().is_some_and(|w| !w.is_offline())
+                })
+            });
             if affects_preferences {
                 let mut prefs = s.settings.shared.borrow_mut();
                 prefs.device_approval.invalidate();
+                prefs.invalidate_telegram();
+                if let Some(source) = direct_source.as_ref() {
+                    let watch_healthy = prefs
+                        .backend
+                        .as_ref()
+                        .is_some_and(|bound| bound.client.same_connection(&source.client))
+                        && prefs.has_healthy_watch_stream();
+                    if !other_conv_healthy && !watch_healthy && !catalogue_healthy {
+                        prefs.invalidate_direct_all(source);
+                    }
+                }
                 prefs.revalidate_transport();
                 prefs.clear_native_stream_state();
                 prefs.memory.transport(true);
                 drop(prefs);
                 provider_transport(s, true);
+            } else if let Some(source) = direct_source.as_ref()
+                && !other_conv_healthy
+                && !catalogue_healthy
+            {
+                let mut prefs = s.settings.shared.borrow_mut();
+                let watch_healthy = prefs
+                    .backend
+                    .as_ref()
+                    .is_some_and(|bound| bound.client.same_connection(&source.client))
+                    && prefs.has_healthy_watch_stream();
+                if !watch_healthy {
+                    prefs.invalidate_direct_all(source);
+                }
             }
         }
         Event::Sync(_) | Event::ReaderSync { .. } | Event::GuardedReaderSync { .. }

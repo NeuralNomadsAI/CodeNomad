@@ -311,7 +311,7 @@ pub(crate) use lifecycle::{
     invalidate, latest, latest_local, reconnecting, refresh_for_filter_change, resume, retry,
     suspend,
 };
-pub(super) use lifecycle::{refresh_after_message_action, refresh_window};
+pub(super) use lifecycle::{refresh_after_message_action, refresh_window, suspend_unbound};
 pub(crate) use pages::install_page;
 pub(crate) use pages::{
     admit_page, announce_paging, cancel_page, fail_pending_page, install_anchor, older, oldest,

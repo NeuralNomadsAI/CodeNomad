@@ -26,6 +26,7 @@ pub(super) fn spawn_active_hydration(
     s: &State,
     backend: Backend,
     project: Project,
+    watch_id: u64,
     generation: u64,
     after: Option<String>,
     started_at: u64,
@@ -63,6 +64,7 @@ pub(super) fn spawn_active_hydration(
     ActiveHydration {
         workspace_id,
         backend: Some(captured),
+        watch_id,
         generation,
         started_at,
         reply,
@@ -74,6 +76,7 @@ pub(super) fn spawn_pending_hydration(
     s: &State,
     backend: Backend,
     project: Project,
+    watch_id: u64,
     generation: u64,
     started_at: u64,
 ) -> PendingHydration {
@@ -105,6 +108,7 @@ pub(super) fn spawn_pending_hydration(
     PendingHydration {
         workspace_id,
         backend: Some(captured),
+        watch_id,
         generation,
         started_at,
         reply,
@@ -284,6 +288,7 @@ pub(super) fn observe_bound_tab(
 pub(super) fn apply_hints(
     ui: &mut Ui,
     s: &mut State,
+    watch_id: u64,
     generation: u64,
     hints: VecDeque<SessionActivityHint>,
     now: f64,
@@ -347,7 +352,11 @@ pub(super) fn apply_hints(
             }
             continue;
         }
-        if entry.idle_markers.watch_generation != generation || activity_overflowed {
+        if entry.idle_markers.watch_id != watch_id
+            || entry.idle_markers.watch_generation != generation
+            || activity_overflowed
+        {
+            entry.idle_markers.watch_id = watch_id;
             entry.idle_markers.watch_generation = generation;
             entry.invalidate_owned_directories();
             entry.idle_markers.schedule_reconnect_hydration();
@@ -598,22 +607,16 @@ pub(super) fn apply_hints(
                         .idle_markers
                         .observe_form_resolved(&hint.session, form_id);
                 }
-                SessionActivityKind::Retrying {
-                    next_ms,
-                    attempt,
-                    message,
-                } => {
+                SessionActivityKind::Retrying { attempt, details } => {
                     let wall_now_ms = crate::workspace::now_epoch_ms();
-                    let remaining_secs = if *next_ms > wall_now_ms {
-                        ((*next_ms - wall_now_ms) as f64 / 1000.0).min(MAX_RETRY_REMAINING_SECS)
-                    } else {
-                        0.0
-                    };
+                    let remaining_secs = (details.next_ms.saturating_sub(wall_now_ms) as f64
+                        / 1000.0)
+                        .min(MAX_RETRY_REMAINING_SECS);
                     entry.idle_markers.observe_retrying(
                         &hint.session,
                         now + remaining_secs,
                         *attempt,
-                        message.clone(),
+                        details.clone(),
                         known_parent,
                         now,
                         keep_unseen,

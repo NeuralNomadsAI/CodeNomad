@@ -10,6 +10,58 @@
 - When the cached desktop route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. A read before the first probe finishes yields `PreferenceUnavailable`. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
 - Desktop Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read resolves to API (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
 
+## Where a late dictation result goes
+
+Start dictation in conversation A. While transcription is pending, type a
+character and remove it. Compare that with switching to B and back to A.
+The composer can look identical in both cases. The first leaves the words
+available for manual insertion; the second discards the old result.
+
+At [recording start](../packages/rune-app/src/composer/speech/dictation.rs),
+the composer captures two [snapshots](../packages/rune-app/src/composer/speech/guard.rs).
+Follow them through [dictation polling](../packages/rune-app/src/composer/speech/poll.rs)
+in this order for a successful, nonblank transcription:
+
+1. **Who owns the recording?** `DictationScope` checks the input and picker
+   binding identities and the optional workspace/session pair. Rebinding
+   A → B → A changes the binding identity. A mismatched scope or leaving
+   dictation mode cancels the pending transcription. A scope change also
+   clears any recovered transcript from the old scope.
+2. **Can the words go straight into the draft?** `DraftSnapshot` compares
+   the draft epoch, text, selection, literal spans, attachments and missing
+   attachment flag. A matching snapshot permits an insertion attempt.
+   A changed draft or blocked insertion sends the words to recovery,
+   preserving the user's edits.
+3. **Where will a manual insertion land?** Each recovered transcript gets a
+   fresh identity. The [banner](../packages/rune-app/src/composer/speech/view.rs)
+   passes it to [the insertion handler](../packages/rune-app/src/composer/speech/recovery.rs),
+   which checks that the same transcript and scope are still current before
+   using the live selection. `try_insert_transcript` trims the words, adds spaces
+   beside non-whitespace neighbours as needed and groups the edit for undo.
+
+Use the [gesture fixtures](../packages/rune-app/src/composer/gesture_tests.rs)
+to compare typing and deleting a character, moving the caret away and back, and recalling
+an older prompt. All three can restore the original appearance while changing
+the draft epoch. Conversely, dictating `same` into an untouched `same` at
+the end produces `same same`. Repeated words alone are valid.
+
+For an [attachment-only edit](../packages/rune-app/src/composer/speech_tests.rs),
+adding `notes.txt` preserves the selection over `Keep me` and places `spoken`
+in recovery. In the [cold switch fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs),
+`spec.txt` is already attached before transcription. After editing and
+switching checkouts twice, A's [Send command](PROMPT_DELIVERY.md) carries
+`draft A edited` and one file. The late result reaches neither draft.
+
+### Releasing the microphone before the recording is ready
+
+The [deferred capture fixture](../packages/rune-app/src/composer/speech_tests.rs)
+releases the microphone and enters Shell mode while the recorder finishes.
+The [capture loop](../packages/rune-app/src/composer/speech/dictation.rs)
+keeps listening after `Empty`. The recorder queues `Finished` and exits.
+The queued audio reaches transcription once, and `preserved during finalization`
+appears in recovery. Cancelling before `Finished` leaves the transcription
+endpoint untouched.
+
 ## Native audio capture and limits
 
 - `packages/rune-app/src/platform/speech/wav.rs` defines `MAX_RECORDING_SECONDS = 120` and `MAX_WAV_BYTES = 44 + PCM_RATE * 2 * MAX_RECORDING_SECONDS`.
@@ -28,6 +80,64 @@
 - A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
 - Browser clients use the server's manual API dictation path.
 
+## Speak message works but Classic stays silent
+
+Check the reply before tracing audio. [Speak message](../packages/rune-app/src/chat/message_actions/menu.rs)
+passes the message text straight to synthesis. In the [manual playback test](../packages/rune-app/src/composer/p95_composer_tests/voice.rs),
+`msg_a1` contains just `Read this answer aloud.` The first click makes one
+streaming request and reaches `Playing`; the second returns to `Idle`.
+
+Classic asks for a short `spoken` block at the start of the reply. The
+[voice instruction](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch)
+can fail while the prompt still goes through. Follow the three messages in
+the [Classic test](../packages/rune-app/src/composer/live_voice_tests/classic_and_mode_switches.rs):
+
+| Completed assistant message | What happens |
+| --- | --- |
+| `old_1` is present when Classic starts. | The client marks it as seen. |
+| `plain_1` arrives with ordinary prose. | The client marks it as seen and skips synthesis. |
+| `new_1` arrives while paused. | Only `Ready for review.` enters the queue. `Full details.` stays in the transcript. |
+
+In [chat playback](../packages/rune-app/src/chat/speech.rs),
+`extract_conversation_spoken_text` accepts a leading fenced block after
+whitespace. An empty block ends at its closing fence, even when detailed
+prose and a code sample follow. Switching sessions clears the queue and
+marks completed replies in the new session as seen. Paging, detached history
+and child sessions also mark completed replies as seen.
+
+The [Classic controls](../packages/rune-app/src/composer/live_voice/view.rs)
+distinguish **Pause** from **Stop playback**. Pause cancels active synthesis
+or playback and keeps waiting summaries queued. Resume takes the next one.
+Stop playback also clears the queue and leaves Classic enabled.
+
+### A long conversation repeats an old summary
+
+Each poll scans all loaded messages. `observe_completed` marks completed
+assistant replies as seen by ID, including silent replies. When `spoken_ids`
+needs trimming, it keeps IDs still loaded or queued. Dropping the oldest ID
+by age alone would make a loaded reply look new on the next poll.
+
+Follow `classic_keeps_resident_history_silent_as_the_window_changes` in
+[the playback tests](../packages/rune-app/src/chat/speech.rs). Pause dispatch,
+start with 513 completed replies and page up to the
+[history limit](../crates/codenomad-client/src/history.rs). The queue stays
+empty. Replace the last reply while keeping the first loaded. Two polls
+queue just the replacement. After **Stop playback**, the first poll drops
+the displaced ID. The next poll still leaves the queue empty.
+
+## A read-aloud request finishes without sound
+
+Check the two receivers in [chat playback](../packages/rune-app/src/chat/speech.rs).
+The first returns audio or a synthesis error. In the
+[message action fixture](../packages/rune-app/src/chat/message_actions/tests/dialogs_and_speech.rs),
+the speech endpoint returns 501 and the message action opens an error dialog.
+If playback starts, [`PlaybackHandle::done`](../packages/rune-app/src/platform/speech/playback.rs)
+reports `Finished` or `Failed`. A failure here also opens an error dialog.
+
+Both stages [keep the receiver after an empty poll](PROMPT_DELIVERY.md#a-reply-arrives-between-polls).
+Returning to the launcher or changing the input scope stops playback
+before the client applies a late result.
+
 ## Live voice conversation
 
 `packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic, Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).
@@ -38,12 +148,81 @@
 - Four tools form the full provider interface: `get_session_status`, `get_last_reply`, `get_recent_errors`, and `send_to_agent`. `get_last_reply` takes up to 2,000 characters from the newest completed assistant row in Rune's unfiltered message list. It joins nonblank text parts or falls back to the row body. This can return text hidden by transcript filters or an empty string for a tool-only row with an empty body (`packages/rune-app/src/composer/live_voice.rs`, `packages/rune-app/src/chat/transcript.rs`). `get_recent_errors` returns up to three recent errors of 500 characters each. `send_to_agent` submits a user message through the active session's normal delivery and permission rules without attachments.
 - Each backend admits four live conversations in total, with one slot per local username (the default username when authentication is skipped) or remote paired device ID (`packages/server-rs/src/speech/live/mod.rs`). Limits are 10 seconds for setup, 2 minutes of inactivity, and 8 minutes total. Client messages are capped at 32 KiB and provider messages at 256 KiB; closing either side closes its peer.
 
+### Why a failed command can be missing from recent errors
+
+In the [live voice test](../packages/rune-app/src/composer/live_voice_tests/streaming_and_tools.rs),
+the provider calls `get_recent_errors` and receives
+`{"errors":["Upstream rate limit","Provider authentication failed"]}`.
+The failed command belongs to a tool part. The
+[voice handler](../packages/rune-app/src/composer/live_voice/poll.rs)
+uses only the IDs of the newest 30 assistant, compaction or idle rows
+to look up message errors.
+
+Two errors can take priority over those rows. The
+[client](../crates/codenomad-client/src/backend/errors.rs) checks the active
+retry first, then a pending execution failure, then the supplied message
+IDs in order. It keeps the first three distinct messages after trimming
+and truncating each to 500 characters. The voice result contains strings.
+The [client tests](../crates/codenomad-client/src/backend/session_error_tests.rs)
+show how a structured error with an empty message contributes its type,
+for example `empty-response`.
+
+If a failure disappears after a history refresh, trace
+[`session.execution.failed`](../crates/codenomad-client/src/recovery/transport/native_events.rs).
+It clears the retry and records a parsed failure as pending, also indexing
+it by message ID when available. [Publishing a window](../crates/codenomad-client/src/backend/fence.rs)
+records its message errors and clears the pending failure only when `latest`
+is true. After that, the failure can still appear through a matching row ID.
+
 ## Hex
 
 - `packages/rune-app/src/platform/speech/hex/manifest.rs` pins [Hex 3.4.0](https://github.com/anomalyco/hex/releases/tag/v3.4.0), [Parakeet v3 Q8_0](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) and [Silero 6.2](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf) by byte length and SHA-256. Settings → Voice displays the preparation size.
 - Discovery (`hex/manifest.rs`) reads the versioned CodeNomad cache, checks the artifact receipts and matches the `ready.json` plan to current file identities. Preparation (`hex/prepare.rs`) verifies complete files already in that cache or downloads into partial paths. Each download hop uses an allowed HTTPS host. A resume requests `Range: bytes=<offset>-`, requires HTTP 206 with the exact remaining `Content-Range` and checks the partial's length before appending. The stream is bounded to the remaining artifact size. Preparation checks full SHA-256 before publication, then writes artifact receipts and readiness. On macOS, the staged `Hex.app` must pass Developer ID signature (`anomaly.hex`, OU `5NZ4Q7NXJ4`) and version checks before it enters the cache.
 - Runtime (`hex/service.rs`, `hex/http.rs`): before starting a new `service --embedded` child, Rune verifies the cached installation again. On macOS this rechecks the Developer ID signature and the pinned `Info.plist` version (`hex/manifest.rs`). Rune starts the child via `codenomad_host_process::OwnedProcess` with a file-stamp integrity snapshot (`file_stamp::check_plain_directory`), authenticated IPv4 loopback, private support directory, and a rejecting local proxy (`RejectProxy`). Timeouts are `STARTUP_TIMEOUT = 10 s`, `TRANSCRIBE_TIMEOUT = 120 s`, and `IDLE_TIMEOUT = 180 s` (3 minutes idle retirement, also stopped on engine deselection or app exit). A missing or tampered component fails closed without calling any model-installation endpoint.
 - The Hex artifact matrix covers Windows x64/arm64, Apple Silicon on macOS 15+ (Darwin major >= 24), and Linux x64/arm64 with glibc 2.36+ (`ldd --version`) and the upstream executable's runtime libraries. This matrix is separate from [the published CodeNomad download targets](../docs/help/downloads.json). Intel macOS, older macOS, musl, older glibc and Android have no eligible Hex release.
+
+### Preparing Hex again after cancellation
+
+Why can **Resume Hex activation** show the full download size? The button
+records an interrupted attempt. The byte count comes from a fresh inspection.
+
+In the [Voice settings test](../packages/rune-app/src/settings/speech/device/tests.rs),
+cancel at 512 of 4,096 bytes and leave Voice before `Cancelled` arrives.
+[`close`](../packages/rune-app/src/settings/speech/device.rs) sets the
+resume flag, drops the event receiver and clears `loaded`. On return, the
+[settings poll](../packages/rune-app/src/settings/speech/device/runtime.rs)
+loads a new plan. The fixture supplies 2,048 bytes remaining for the voice
+activity detector. The [button](../packages/rune-app/src/settings/speech/view/dictation.rs)
+starts preparation with that plan's ID when the user chooses Resume.
+
+For a missing artifact, compare two `.part` files:
+
+- The [partial download test](../packages/rune-app/src/platform/speech/hex/prepare/tests.rs)
+  leaves 4,096 bytes on disk. The plan ID changes and the remaining total
+  falls by 4,096 bytes.
+- The Voice settings test creates a partial file exactly as large as the
+  expected detector. [Inspection](../packages/rune-app/src/platform/speech/hex/prepare/inspect.rs)
+  budgets the entire artifact because preparation discards a full-size
+  partial. An exact-size file at the final path goes through verification.
+
+### When the cache stays busy
+
+The [preparation task](../packages/rune-app/src/platform/speech/hex/prepare/pipeline.rs)
+holds a loopback listener while it checks and installs artifacts. The
+[Rust lock](../packages/rune-app/src/platform/speech/hex/prepare/storage.rs)
+and [Node lock](../packages/desktop-speech/hex-cache.mjs) derive the same port
+from the cache path. A child process can briefly keep a copy of the listener
+after the task releases its own handle.
+
+On `AddrInUse`, Rust retries the same port ten times at 25 ms intervals.
+Cancellation or speech shutdown interrupts the wait. Continued contention
+returns `Busy`; other bind errors return `Failed`. After acquiring the lock,
+the task checks the plan again before modifying artifacts.
+
+Compare the [two tests](../packages/rune-app/src/platform/speech/hex/prepare/tests.rs):
+one cancels during verification and replaces the file immediately. The other
+holds a duplicate listener across the first attempt, releases it, then keeps
+the new listener open to verify that a competing preparation stays excluded.
 
 ## Qualification
 

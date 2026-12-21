@@ -12,6 +12,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         let long_a = "a".repeat(20_000);
         let match_dos_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r15-match-dos".into(),
@@ -43,6 +44,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // while bare `^?ok` stays a syntax error.
         let group_assert_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r15-group-assert".into(),
@@ -64,6 +66,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         );
         let bare_assert_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r15-bare-assert".into(),
@@ -82,6 +85,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // and `2026-11-26T24:00:00Z` on required hidden fields all enable Answer and submit.
         let hidden_fmt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r15-hidden-formats".into(),
@@ -135,6 +139,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // default omits the key and does not trigger `when.neq`.
         let vis_ms_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r15-vis-ms".into(),
@@ -192,6 +197,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // `maxItems: 2`.
         let nbsp_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r15-nbsp".into(),
@@ -240,6 +246,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
             .collect();
         let heavy_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r16-heavy".into(),
@@ -262,6 +269,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
             .collect();
         let huge_ms_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r16-huge-ms".into(),
@@ -304,6 +312,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // protocol default is preserved verbatim.
         let dt_mail_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r16-dt-mail".into(),
@@ -358,6 +367,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // and submits `""`.
         let empty_str_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r16-empty-str".into(),
@@ -393,6 +403,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // duplicate multiplicity `["alpha", "alpha"]` for `minItems: 2`.
         let ordered_ms_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r16-ordered-ms".into(),
@@ -450,6 +461,7 @@ fn form_budget_oversized_defaults_opencode_formats_untouched_arrays_and_disjoint
         // collide on sibling keys, and focus lookup returns the exact editor key.
         let disjoint_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r16-disjoint".into(),
@@ -515,6 +527,7 @@ fn reducible_overlimit_multiselect_ordered_edits_optional_hidden_min_items_dst_a
             (0..33).map(|i| json!(format!("opt_{i:02}"))).collect();
         let over_limit_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r17-overlimit".into(),
@@ -566,6 +579,7 @@ fn reducible_overlimit_multiselect_ordered_edits_optional_hidden_min_items_dst_a
         // starting from `["b", "b"]` and checking `a` submits `["b", "b", "a"]`.
         let edit_order_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r17-order-edit".into(),
@@ -595,6 +609,7 @@ fn reducible_overlimit_multiselect_ordered_edits_optional_hidden_min_items_dst_a
         // Answer enabled.
         let opt_hidden_min_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r17-hidden-min".into(),
@@ -680,6 +695,7 @@ fn reducible_overlimit_multiselect_ordered_edits_optional_hidden_min_items_dst_a
         // passes on desktop and submits verbatim.
         let rfc2822_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r17-rfc2822".into(),

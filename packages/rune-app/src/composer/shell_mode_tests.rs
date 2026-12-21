@@ -225,6 +225,7 @@ fn pickers_and_alternate_delivery_are_disabled_in_shell_mode() {
             .any(|state| state == "disabled")
     );
     assert!(queue["description"].is_null());
+    assert!(queue["shortcut"].is_null());
 }
 
 #[test]

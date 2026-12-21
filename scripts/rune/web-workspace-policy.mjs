@@ -219,6 +219,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if(base!==origin)return
       if(req.method()==='GET'){
         if(!search&&pathname==='/api/sidecars'&&(await req.allHeaders()).cookie)return {sidecars:[]}
+        if(!search&&pathname==='/api/direct/threads'&&(await req.allHeaders()).cookie)return {threads:[]}
         if(smoke&&!search&&pathname==='/api/speech/capabilities'&&(await req.allHeaders()).cookie)return {}
         if(!smoke&&!missions&&!mobileDrawers)return
         const owned=pathname.match(/^\/api\/workspaces\/([^/]+)\/(.+)$/)
@@ -385,6 +386,24 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
     },
   }
 }
+export const GITHUB_STARS_URL='https://api.github.com/repos/NeuralNomadsAI/CodeNomad'
+
+export function githubStarsResponse(origin,count=0){
+  const parsed=new URL(origin)
+  assert(['http:','https:'].includes(parsed.protocol),'Expected an HTTP(S) fixture origin')
+  assert(Number.isSafeInteger(count)&&count>=0,'Expected a non-negative integer stargazers count')
+  return {json:{stargazers_count:count},headers:{'access-control-allow-origin':parsed.origin}}
+}
+
+export function routeGithubStars(target,origin,count=0){
+  const {json,headers}=githubStarsResponse(origin,count)
+  return target.route(GITHUB_STARS_URL,route=>{
+    const req=route.request()
+    if(req.method()!=='GET'||new URL(req.url()).href!==GITHUB_STARS_URL)return route.fallback()
+    return route.fulfill({json:{...json},headers:{...headers}})
+  })
+}
+
 export async function fulfillWorkspaceCreation(route,policy){
   const response=await route.fetch({maxRedirects:0,timeout:30000})
   let admission={}

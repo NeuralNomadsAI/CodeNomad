@@ -254,9 +254,8 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let interactive = tab.run(&json!({"action":{"type":"snapshot","interactive":true}}), &owners).await;
             assert_eq!(interactive["code"], "unsupported");
             assert!(interactive["message"].as_str().unwrap().contains("Use snapshot({tabID})"));
-            let background = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/","focus":false}}), &owners).await;
-            assert_eq!(background["code"], "unsupported");
-            assert!(background["message"].as_str().unwrap().contains("The preview opens without switching conversations."));
+            let bad_focus = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/","focus":"no"}}), &owners).await;
+            assert_eq!(bad_focus["code"], "operation_failed");
             for action in [
                 json!({"type":"preview","path":"index.html"}),
                 json!({"type":"navigate.path","tabID":"tab_fixture","path":"index.html"}),
@@ -451,4 +450,240 @@ async fn switching_preview_processes_reads_the_new_console_from_its_own_cursor()
             assert_eq!(tab.run(&console, &owners).await["result"]["value"]["messages"], json!([]));
         })
         .await;
+}
+
+#[tokio::test]
+async fn child_windows_and_site_popups_route_by_tab_id_without_parent_fallback() {
+    #[derive(Clone)]
+    struct Child {
+        reg: String,
+        rev: u64,
+        url: String,
+    }
+    struct MockHost {
+        has_primary: bool,
+        proxied: bool,
+        primary_reg: String,
+        primary_rev: u64,
+        primary_url: String,
+        children: Vec<Child>,
+        commands: Vec<(Option<String>, Value)>,
+    }
+
+    let primary_reg = Uuid::new_v4().to_string();
+    let state = Arc::new(Mutex::new(MockHost {
+        has_primary: false,
+        proxied: false,
+        primary_reg: primary_reg.clone(),
+        primary_rev: 1,
+        primary_url: String::new(),
+        children: Vec::new(),
+        commands: Vec::new(),
+    }));
+    let host_state = state.clone();
+
+    crate::host::native_parent::tests::REQUEST
+        .scope(
+            Box::new(move |method, params| {
+                let mut host = host_state.lock().unwrap();
+                if method == "browser.probe" {
+                    if !host.has_primary {
+                        return Ok(json!({"owns": true, "hasPreview": false, "available": false}));
+                    }
+                    let popups: Vec<Value> = host
+                        .children
+                        .iter()
+                        .map(|c| {
+                            json!({
+                                "available": true,
+                                "proxied": false,
+                                "registration": c.reg,
+                                "target": format!("{}:{}", c.reg, c.rev),
+                                "url": c.url,
+                                "title": c.url,
+                                "loading": false,
+                                "canGoBack": false,
+                                "canGoForward": false,
+                                "fileUpload": true
+                            })
+                        })
+                        .collect();
+                    return Ok(json!({
+                        "owns": true,
+                        "hasPreview": true,
+                        "available": true,
+                        "proxied": host.proxied,
+                        "popupCapable": !host.proxied,
+                        "registration": host.primary_reg,
+                        "target": format!("{}:{}", host.primary_reg, host.primary_rev),
+                        "url": host.primary_url,
+                        "title": host.primary_url,
+                        "loading": false,
+                        "canGoBack": false,
+                        "canGoForward": false,
+                        "fileUpload": true,
+                        "popups": popups
+                    }));
+                }
+                let cmd = params["command"].clone();
+                let target = params["target"].as_str().map(str::to_owned);
+                host.commands.push((target.clone(), cmd.clone()));
+                match cmd["action"].as_str().unwrap_or("") {
+                    "open" => {
+                        host.has_primary = true;
+                        host.primary_rev += 1;
+                        host.primary_url = cmd["url"].as_str().unwrap().to_owned();
+                        Ok(json!({
+                            "url": host.primary_url,
+                            "registration": host.primary_reg,
+                            "target": format!("{}:{}", host.primary_reg, host.primary_rev)
+                        }))
+                    }
+                    "popup" => {
+                        let reg = Uuid::new_v4().to_string();
+                        let url = cmd["url"].as_str().unwrap().to_owned();
+                        host.children.push(Child { reg: reg.clone(), rev: 1, url: url.clone() });
+                        Ok(json!({
+                            "url": url,
+                            "registration": reg,
+                            "target": format!("{reg}:1")
+                        }))
+                    }
+                    "navigate" => {
+                        let url = cmd["url"].as_str().unwrap().to_owned();
+                        let target_reg = target.as_deref().and_then(|t| t.split_once(':')).map(|(r, _)| r);
+                        if let Some(child) = host.children.iter_mut().find(|c| Some(c.reg.as_str()) == target_reg) {
+                            child.rev += 1;
+                            child.url = url.clone();
+                            Ok(json!({
+                                "url": child.url,
+                                "registration": child.reg,
+                                "target": format!("{}:{}", child.reg, child.rev)
+                            }))
+                        } else {
+                            host.primary_rev += 1;
+                            host.primary_url = url.clone();
+                            Ok(json!({
+                                "url": host.primary_url,
+                                "registration": host.primary_reg,
+                                "target": format!("{}:{}", host.primary_reg, host.primary_rev)
+                            }))
+                        }
+                    }
+                    "focus-popup" => Ok(json!({})),
+                    "close-popup" => {
+                        let target_reg = target.as_deref().and_then(|t| t.split_once(':')).map(|(r, _)| r);
+                        host.children.retain(|c| Some(c.reg.as_str()) != target_reg);
+                        Ok(json!({}))
+                    }
+                    "snapshot" => {
+                        let target_reg = target.as_deref().and_then(|t| t.split_once(':')).map(|(r, _)| r);
+                        let url = host
+                            .children
+                            .iter()
+                            .find(|c| Some(c.reg.as_str()) == target_reg)
+                            .map_or(host.primary_url.as_str(), |c| c.url.as_str());
+                        Ok(json!({ "snapshot": format!("document {url}"), "url": url }))
+                    }
+                    other => Err(format!("unexpected test action {other}")),
+                }
+            }),
+            async {
+                let holds = Holds::default();
+                holds
+                    .registry
+                    .lock()
+                    .unwrap()
+                    .put(Uuid::new_v4(), target("verified", "ses_child"), Instant::now(), false)
+                    .unwrap();
+                let mut tab = tab::Tab::new("ses_child", &holds);
+                let owners = ["verified".into()];
+
+                // 1) First tabs.open opens primary preview.
+                let first = tab.run(&json!({"action":{"type":"tabs.open","url":"https://a.test/"}}), &owners).await;
+                assert_eq!(first["type"], "success");
+                let tab_a = first["result"]["value"]["id"].as_str().unwrap().to_owned();
+                let gen_a = first["result"]["value"]["generation"].as_u64().unwrap();
+
+                // 2) Second tabs.open (without focus: false) opens independent child window and focuses it.
+                let second = tab.run(&json!({"action":{"type":"tabs.open","url":"https://b.test/"}}), &owners).await;
+                assert_eq!(second["type"], "success");
+                let tab_b = second["result"]["value"]["id"].as_str().unwrap().to_owned();
+                let gen_b = second["result"]["value"]["generation"].as_u64().unwrap();
+                assert_ne!(tab_a, tab_b);
+                assert_eq!(tab.state()["focusedTabID"], tab_b);
+
+                // 3) Third tabs.open with focus: false opens another child window without changing focus.
+                let third = tab
+                    .run(&json!({"action":{"type":"tabs.open","url":"https://c.test/","focus":false}}), &owners)
+                    .await;
+                assert_eq!(third["type"], "success");
+                let tab_c = third["result"]["value"]["id"].as_str().unwrap().to_owned();
+                assert_ne!(tab_c, tab_a);
+                assert_ne!(tab_c, tab_b);
+                assert_eq!(tab.state()["focusedTabID"], tab_b);
+
+                // 4) Navigate on child B updates only B; primary A keeps its id and generation.
+                let nav_b = tab
+                    .run(&json!({"action":{"type":"navigate","tabID":tab_b,"url":"https://b.test/step2"}}), &owners)
+                    .await;
+                assert_eq!(nav_b["type"], "success");
+                assert_eq!(nav_b["result"]["value"]["id"], tab_b);
+                assert!(nav_b["result"]["value"]["generation"].as_u64().unwrap() > gen_b);
+                let listed = tab.run(&json!({"action":{"type":"tabs.list"}}), &owners).await;
+                assert_eq!(listed["result"]["value"]["tabs"].as_array().unwrap().len(), 3);
+                assert_eq!(listed["result"]["value"]["tabs"][0]["id"], tab_a);
+                assert_eq!(listed["result"]["value"]["tabs"][0]["generation"], gen_a);
+
+                // 5) Site-initiated popup discovered via probe gets its own tabID, can be focused and closed.
+                let site_reg = Uuid::new_v4().to_string();
+                state.lock().unwrap().children.push(Child {
+                    reg: site_reg,
+                    rev: 1,
+                    url: "https://oauth.test/picker".into(),
+                });
+                let listed = tab.run(&json!({"action":{"type":"tabs.list"}}), &owners).await;
+                let tabs = listed["result"]["value"]["tabs"].as_array().unwrap();
+                assert_eq!(tabs.len(), 4);
+                let site_tab = tabs.iter().find(|t| t["url"] == "https://oauth.test/picker").unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let snap = tab.run(&json!({"action":{"type":"snapshot","tabID":site_tab}}), &owners).await;
+                assert_eq!(snap["type"], "success");
+                assert!(snap["result"]["value"]["content"].as_str().unwrap().contains("oauth.test/picker"));
+                let focused = tab.run(&json!({"action":{"type":"tabs.focus","tabID":site_tab}}), &owners).await;
+                assert_eq!(focused["type"], "success");
+                assert_eq!(tab.state()["focusedTabID"], site_tab);
+
+                // 6) Closing child removes it from State and stale tabID never falls back to parent.
+                let closed = tab.run(&json!({"action":{"type":"tabs.close","tabID":site_tab}}), &owners).await;
+                assert_eq!(closed["type"], "success");
+                assert_eq!(closed["result"]["value"]["tabs"].as_array().unwrap().len(), 3);
+                assert_eq!(closed["result"]["value"]["focusedTabID"], tab_a);
+                for stale_action in [
+                    json!({"type":"snapshot","tabID":site_tab}),
+                    json!({"type":"navigate","tabID":site_tab,"url":"https://evil.test/"}),
+                    json!({"type":"tabs.focus","tabID":site_tab}),
+                    json!({"type":"tabs.close","tabID":site_tab}),
+                ] {
+                    let res = tab.run(&json!({"action": stale_action}), &owners).await;
+                    assert_eq!(res["code"], "operation_failed", "stale tabID must fail: {res}");
+                }
+
+                // 7) tabs.close on primary remains unsupported.
+                let close_primary = tab.run(&json!({"action":{"type":"tabs.close","tabID":tab_a}}), &owners).await;
+                assert_eq!(close_primary["code"], "unsupported");
+
+                // 8) Proxied previews never expose child windows.
+                state.lock().unwrap().proxied = true;
+                let proxied = tab.run(&json!({"action":{"type":"tabs.list"}}), &owners).await;
+                assert_eq!(proxied["result"]["value"]["tabs"].as_array().unwrap().len(), 1);
+            },
+        )
+        .await;
+
+    let host = state.lock().unwrap();
+    assert!(host.commands.iter().any(|(_, c)| c["action"] == "popup" && c["focus"] == true));
+    assert!(host.commands.iter().any(|(_, c)| c["action"] == "popup" && c["focus"] == false));
 }

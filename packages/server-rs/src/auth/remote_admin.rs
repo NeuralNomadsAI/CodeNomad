@@ -7,6 +7,14 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     if path == "/api/auth/logout" && *method == Method::POST {
         return false;
     }
+    // Paired browsers manage their own Web Push subscription and resolve opaque route tokens.
+    if (matches!(*method, Method::GET | Method::HEAD) && path == "/api/push/status")
+        || (matches!(*method, Method::PUT | Method::DELETE) && path == "/api/push/subscription")
+        || (matches!(*method, Method::GET | Method::HEAD)
+            && path.strip_prefix("/api/push/routes/").is_some_and(crate::auth_types::valid_push_route_token))
+    {
+        return false;
+    }
     // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
     if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
         return false;
@@ -35,6 +43,7 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
         "/sidecars/",
         "/previews/",
         "/api/push/",
+        "/api/telegram/",
     ];
     LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
 }

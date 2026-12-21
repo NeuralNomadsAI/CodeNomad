@@ -139,6 +139,7 @@ for (const reporter of ["worker", "coordinator"]) {
         await refuse(h, m.id, async () => {
           Object.assign(h.ctx.storage, {
             set: (...args: Parameters<typeof set>) => {
+              if (args[0].endsWith("/_epoch")) return set(...args)
               if (++writes !== 1) return set(...args)
               return (committed ? set(...args) : Effect.void).pipe(Effect.andThen(Effect.fail(new Error("lost receipt"))))
             },

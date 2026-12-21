@@ -6,7 +6,7 @@
 
 1. **Dosyalar** öğesini açın ve **Çalışma alanı** öğesini seçin.
 2. Başka çalışma kopyası istiyorsanız **İncelenecek çalışma ağacı** seçimini değiştirin; klasörleri gerektiğinde genişletin.
-3. Dosya satırını tıklayarak seçin. Merkezi önizlemeyi açıp kapatmak için göz simgesini kullanın.
+3. Dosya satırını tıklayarak seçin. Etkin bir oturum olmadan da merkezi önizlemeyi açıp kapatmak için göz simgesini kullanın. Önizlemeyi kapatmak proje görünümüne döner; bir konuşma başlatmak veya seçmek önizlemeyi kapatır.
 4. Görünür anlık görüntünün yeniden kontrol edilmesi gerekiyorsa **Yenile** öğesini kullanın.
 
 | Mod | Okur | Konuşma üzerindeki etkisi |
@@ -25,6 +25,17 @@ Workspace `.mmd` dosyaları diyagram olarak açılır. Düzenlemek için **Kayna
 
 Workspace'teki `.html` ve `.htm` dosyaları işlenmiş bir önizleme olarak açılır. Düzenlemek için **Kaynağı göster**, geçerli taslağı görmek için **HTML'ı önizle** kullanın. Önizleme çevrimdışı kalır: dış veya komşu dosyaları yüklemez ve içindeki bağlantılar sayfadan ayrılmaz.
 
+## Dosyalarda metin arayın {#search-file-contents}
+
+1. **Dosyalar** öğesini açın ve aramak istediğiniz klasör veya worktree için **Çalışma alanı** öğesini seçin. Bu işlem etkin bir oturum olmadan da çalışır.
+2. **Dosyalarda ara…** alanına tek satırlık birebir Unicode metin girin (boşluklar korunur, en fazla 512 bayt) ve gerektiğinde **Büyük/küçük harf duyarlı** seçeneğini açın.
+3. Aramayı başlatmak için **Enter** tuşuna basın veya **Ara** öğesini seçin. Arama sırasında durdurmak için **İptal** öğesini seçin.
+4. Dosyayı kaynak okuyucuda 1 tabanlı eşleşen satırda açmak için bir sonuç satırı seçin.
+
+Sonuçlar bir satırdaki tekil eşleşmeleri değil, eşleşen satır sayısını (arama başına en fazla 100 satır) sayar. Her satır, 400 baytlık alıntı bütçesi içinde (daha uzun bir ilk eşleşmeyi sığdırmak için genişletilebilir) eşleşen kısımları vurgular; aramanın kendisi kısaltılmamış olsa bile satır alıntısı yine de kısaltılabilir. Tarama bütçesi veya 100 satır sınırı aramayı erken durdurursa CodeNomad bir kısaltma bildirimi gösterir.
+
+Bir sonucu açmak, okuyucuyu kapattığınızda ileti taslağınızı, kaydedilmemiş dosya taslaklarını, **Çalışma alanı** dosya ağacını ve arama sonuçlarını korur. Sonuçlarınızı **Sonuçları göster** altında saklayarak dosya ağacına dönmek için **Dosyalara dön** düğmesini, sorguyu ve sonuçları temizlemek için **Aramayı temizle** düğmesini kullanın. Bağlı sunucu metin aramasını desteklemiyorsa veya meşgulse CodeNomad yerel taramaya geri dönmeden aramanın kullanılamadığını bildirir. Açık dosya içi arama (**Ctrl/Cmd+F**) ayrı kalır.
+
 ## Kaynağı düzenleyin ve güvenle kaydedin {#edit-save}
 
 1. Çalışma Alanındaki bir metin dosyasını göz simgesiyle açın.
@@ -39,6 +50,8 @@ Kaydetme, bağlantılı çalışma ağacı dahil göz atılan çalışma kopyas�
 **Önceki durumu geri yükle** açıksa, masaüstü uygulamasını yeniden başlattıktan sonra aynı projede ve çalışma ağacında aynı dosyayı açarak taslağınızı geri yükleyin. Dosya diskte değişmişse CodeNomad taslağı korur ve çakışmayı gösterir. Özgün dosya yalnızca açıkça kaydettiğinizde değişir. Her masaüstü penceresi toplam 256 KiB içinde en çok 32 dosya taslağı tutar. Kaydedilmemiş dosya taslağı olsa bile pencere kapatılır; korunamayan değişiklikler **Kopyala** düğmeli ayrı bir kurtarma penceresinde açılır. **Yenile**, taslağı atmadan önce onay ister.
 
 Okuyucunun sonundaki kapatma düğmesi konuşmaya döner; ileti düzenleyicisi okuyucunun altında kullanılabilir kalır. Paneli **Sağ panel** ile gizlemek ya da panel için fazla dar bir pencere, okuyucuyu açılan genişlikle açık bırakır; paneli yeniden göstermek onu olduğu gibi korur. Oturumu/çalışma ağacını değiştirmek seçili okuyucuyu temizler, taslağı kaydetme garantisi vermez. Tarayıcı önizlemesi okuyucunun yerini alır; dosya açmak bu görünümü sohbet moduna döndürür.
+
+Windows, macOS ve Linux'ta, ana pencerede konuşma kullanılabilir kalırken dosya okuyucusunu ayırmak için okuyucu araç çubuğunda **Kayan pencere** düğmesini seçin. Dosyayı yazmadan okuyucuyu geri yerleştirmek ve aynı taslağı korumak için **Konuşmaya yerleştir** düğmesini seçin veya belgenin kayan penceresini kapatın; bir web önizlemesinin kayan penceresini kapatmak ise o önizlemeyi kapatır. Başka bir proje sekmesine geçmek kayan pencereyi gizler; okuyucu açık kaldığı sürece ait olduğu sekmeye dönüldüğünde pencere yeniden görünür.
 
 Okuyucunun değiştirilmesi ve kapatılması yalnızca geçerli proje sekmesini etkiler. Aynı projeye ait sekmeler farklı dosyaları okuyabilir veya bir dosyayı sohbet, web ya da Görev içeriğinin yanında tutabilir. Hedef ve model bellekte tutulduğu sürece kaynak/işlenmiş görünüm tercihi, düzenleyici seçimi ve kaydırma konumu sekme geçişlerinde korunur. Dosyalar modu sekme başına geri yüklenir; diff ve satır kaydırma tercihleri ortak kalır.
 

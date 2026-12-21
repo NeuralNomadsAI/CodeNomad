@@ -1,5 +1,5 @@
 use super::details::{self, DetailsState};
-use crate::{Space, kit, tokens, workspace_tree::icons as workspace_icons};
+use crate::{Length, Space, kit, tokens};
 use rune::{El, TextStyle};
 use rune_kit::MarkdownStyle;
 use rune_kit::markdown::{Block, CodeFrame, parse};
@@ -104,6 +104,7 @@ pub fn code_header(language: &str, wrap: El, copy: El) -> El {
     let label_font = TextStyle::new(size, t.number("font-weight-semibold").px()).lh(size * line);
     rune::row()
         .w_full()
+        .min_h(t.length(Length::IconButton).px())
         .items_center()
         .gap(t.space(Space::Xs).px())
         .px(t.space(Space::Sm).px())
@@ -117,10 +118,19 @@ pub fn code_header(language: &str, wrap: El, copy: El) -> El {
         .child(copy)
 }
 
-pub fn code_copy<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
+pub fn code_wrap<S: 'static>(
+    label: &str,
+    active: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
     let dark = crate::layout::dark();
-    crate::icon_button::IconButton::action(&workspace_icons::COPY, label)
-        .control_size(rune_kit::ControlSize::Regular)
+    crate::icon_button::IconButton::toggle(&crate::icons::WRAP_TEXT, label, active)
+        .profile(crate::icon_button::IconButtonProfile::RowInline)
         .activate_on_space(false)
-        .build_copy(dark, copy)
+        .on_press_tx(press)
+        .build_for(dark)
+}
+
+pub fn code_copy<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
+    crate::markdown::copy_button(label, copy)
 }

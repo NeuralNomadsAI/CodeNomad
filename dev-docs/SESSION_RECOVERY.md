@@ -18,33 +18,305 @@ its request with verified placement, directory and attested server identity
 until the parent proves ownership, dropping entries settled meanwhile
 (`reconcile/deferred.rs`, `authority.rs`; tests `tests/subproject_requests.rs`,
 `crates/codenomad-client/src/agent_api/tests/control_tests.rs`). Reconnect
-revalidates native state through read-only recovery.
+revalidates native state through read-only recovery: after a stream drop, the
+reader reconciles both authoritative history order and inbox state on the new
+SSE connection without duplicating silently delivered prompts
+(`crates/codenomad-client/src/inbox_tests/reconciliation.rs`).
 
-During concurrent sync, `OverlapSnapshot` tracks only non-empty persisted text
-and reasoning parts at or below `overlap_fence` (`live_version`);
-`is_overlap_delta` skips only those parts so empty-part and post-fence deltas
-apply normally (`crates/codenomad-client/src/recovery/reader/{sync,dedup}.rs`,
-`recovery/transport/stream_events.rs`; tests `reader/tests.rs`,
-`wake_tests/live_sse_reconciliation.rs`). On close or auth expiry,
+During concurrent sync, [the streaming reader](STREAMING.md) suppresses
+overlapping deltas for populated parts of incomplete assistant messages.
+The [snapshot tests](../crates/codenomad-client/src/recovery/reader/tests.rs)
+cover the distinction between empty and populated parts. On close or auth expiry,
 `recovery/transport/settle.rs` closes command admission before drain, waits for
 admitted shell receipts and keeps current-epoch inbox evidence
 (`recovery/transport/tests.rs`).
 
+## Why does Send wait after a model selection?
+
+An agent or model change can arrive while a local selection is in flight.
+The [transport](../crates/codenomad-client/src/recovery/transport/native_events.rs)
+routes both `session.agent.selected` and `session.model.selected` to
+`AgentLane::Session`. The [lane test](../crates/codenomad-client/src/recovery/transport/tests.rs)
+checks both names. [Chat](../packages/rune-app/src/chat/events/dispatch.rs)
+requests a session read with `refresh_session(false)`. If a read or action
+is already running, [the controls](../packages/rune-app/src/agent/poll.rs)
+coalesce requests into one follow-up read.
+
+Follow `previous` and `next` in the
+[selection test](../packages/rune-app/src/agent/tests/session_models.rs):
+
+1. **Rejected selection.** A session event arrives while the model change
+   is pending. The rejection leaves `previous` selected and clears `model_pick`.
+   The follow-up read confirms `previous`. During that read the
+   [model selector stays locked](../packages/rune-app/src/agent/mod.rs),
+   but the rejected pick has already released its hold on Send. The recent
+   models list stays empty.
+2. **Accepted selection, newer activity.** The session becomes idle and
+   the model generation advances to 1. The generation 0 action reply still
+   says running. [`apply_session`](../packages/rune-app/src/agent/session.rs)
+   preserves the newer idle observation. Send waits for the generation 1
+   read, which confirms `next` and idle. Only then does
+   [the composer](../packages/rune-app/src/composer/recall/persistence.rs)
+   add `fixture/next` to recent models.
+
 ## Display acknowledgement
 
-Acknowledging an Interrupted badge clears its in-memory marker. Rune also
-saves the per-tab, per-session `seenInterruptions` boundary if the catalogue
-already has a native idle boundary newer than any saved acknowledgement.
-A newer native boundary can show Interrupted again. Viewing the conversation
-in the focused window with no pending interruption clears its ordinary Idle
-marker across tracking tabs and marks its notifications read. These markers
-drive display only; native activity, pending requests and send admission keep
-their own authority
-(`packages/rune-app/src/workspace/state/idle_markers/{api,poll}.rs`,
-`packages/rune-app/src/workspace/state/idle_markers/poll/`).
+In the [restart fixture](../packages/rune-app/src/shell/sidebar/tests/status_badges.rs),
+`ses_aborted` shows Interrupted at `time.idle = 900`. Dismiss the badge
+and restore the saved tab. The same interruption stays hidden at `900`.
+At `1200` the badge returns. [`clear_session_badge`](../packages/rune-app/src/workspace/state/idle_markers/api.rs)
+clears the in-memory marker and advances the tab's `seenInterruptions`
+entry for that session when the catalogue has a newer native boundary.
 
-Remote tab Retry preserves its saved descriptor and validates its backend
-again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
+For Idle, compare two ways to view a conversation:
+
+- **View the child.** [`viewed_in`](../packages/rune-app/src/workspace/state/idle_markers/api.rs)
+  checks window focus, pending selection, interruptions and covering previews.
+  When the child is in view, [polling](../packages/rune-app/src/workspace/state/idle_markers/poll.rs)
+  clears its Idle marker on the active tab and other tracking tabs on the
+  same attested server. [Notification polling](../packages/rune-app/src/shell/notifications.rs)
+  marks matching history entries read.
+- **View the root.** In the [timer fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/markers_and_reconcile.rs),
+  `ses_child` finishes at 10 seconds. With **Keep subagent idle markers**
+  enabled, viewing the root leaves the child's marker visible even at
+  30 seconds. With it disabled the marker expires at 15 seconds, or
+  [`mark_viewed`](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+  clears it sooner when the known root is viewed.
+
+To clear a collapsed branch explicitly, use
+[Mark as read](UI_SHELL.md#marking-a-session-tree-as-read).
+
+These markers drive display only; native activity, pending requests and send
+admission keep their own authority.
+
+Remote tab Retry preserves its saved descriptor and validates its backend again.
+See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
+
+## A finished conversation still shows Working
+
+First identify the session that still looks busy. The
+[workspace poll](../packages/rune-app/src/workspace/state/polling.rs)
+processes a hidden tab's cached conversation before updating activity
+markers.
+
+### The hidden tab's own conversation
+
+The [cached tab fixture](../packages/rune-app/src/workspace/state/observation.rs)
+queues ten text deltas for `m_bg`, then `Event::Done`. Keep the tab hidden
+and compare two frames:
+
+1. `poll_cached` gives each cached conversation a budget of eight events.
+   The first frame consumes eight deltas and leaves the conversation
+   streaming. [`drain_chat`](../packages/rune-app/src/chat/events/drain.rs)
+   returns `!drained` because the loop reached its limit before observing
+   an empty queue. [`HiddenChatPoll`](../packages/rune-app/src/chat/events/mod.rs)
+   carries that result as `has_more`. If any cached conversation sets it,
+   `poll_cached` requests another frame with `wake_after(Duration::ZERO)`.
+2. The next frame consumes the remaining two deltas and
+   [handles `Done`](../packages/rune-app/src/chat/events/dispatch.rs),
+   setting `Phase::Ready`. The fixture checks that
+   [`Cache::is_session_working`](../packages/rune-app/src/workspace/cache.rs)
+   returns false and no wake remains pending. An online agent that is
+   still running can keep this flag true even in `Ready`.
+
+### Tab and sidebar activity markers
+
+For a hidden workspace tab, [`observe_bound_tab`](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)
+compares the flag with the previous observation for the same bound session.
+Only a change from true to false calls `observe_idle` here. The
+[tab strip](../packages/rune-app/src/workspace/state/strip.rs) filters out
+the cache's `Working` status and checks activity markers in the tab's
+scope through `fallback_status`. If the flag is false and the badge
+persists, check which session still has a working marker.
+
+The [parked tab fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/edge_cases.rs)
+shows the reverse: a complete empty active snapshot clears `ses_parked`
+while its cache still says `Streaming`. Polling that unchanged cache
+again leaves the marker clear, even after a reconnect reset.
+
+Check whether the sidebar requested `/api/session/active` after the last
+change of observer. In the [replacement test](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs),
+`ses_parent` and `ses_child` finish between two catalogue observers. A
+background subscriber keeps the shared event stream open. Both observers
+reach generation 1, but their [watch IDs](../crates/codenomad-client/src/stream/catalogue/watch.rs)
+differ. The second observer triggers a fresh read. Its empty result clears
+both Working badges.
+
+If the observer stayed in place, check for `ActivityOverflow`. The
+[catalogue test](../crates/codenomad-client/src/stream/catalogue/tests.rs)
+shows how `invalidate_all` produces this signal. The
+[workspace](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)
+requests fresh activity after an overflow, a new watch ID or a new generation.
+
+If a read arrived but the badge stayed, check two things:
+
+- [Which observer started it?](../packages/rune-app/src/workspace/state/idle_markers/poll/active.rs)
+  A result from the previous watch loses authority even if the generation matches.
+- [Was the snapshot complete?](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs)
+  A partial list containing only `ses_compact` keeps `ses_worker` marked
+  Working. A complete list with the same IDs clears it, provided
+  [newer activity](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+  has not arrived since the read started.
+
+## Pending-request recovery after reconnect
+
+Suppose two global Forms were open before a disconnect. Another client
+answered the one in `/wt/a`. On reconnect the first scan covers `/wt/a`
+but fails to read `/wt/b`. For the server route, batching and fallback rules, see
+[pending recovery](NATIVE_INTERRUPTION_UX.md#pending-recovery).
+
+After reconnect, an open conversation calls `stream_opened` and refreshes both
+lanes ([connection.rs](../packages/rune-app/src/chat/events/connection.rs),
+[session.rs](../packages/rune-app/src/agent/session.rs)). Tabs without a live
+`agent::Ui` call `schedule_reconnect_hydration` and poll pending snapshots
+([hydration.rs](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs),
+[pending.rs](../packages/rune-app/src/workspace/state/idle_markers/poll/pending.rs)).
+
+Compare [the directories attempted](../crates/codenomad-client/src/agent_api/pending_accumulator.rs)
+with [`scanned_global_directories`](../crates/codenomad-client/src/agent_api/forms.rs).
+The latter records where the client can interpret absence. The
+[scanner](../crates/codenomad-client/src/agent_api/pending_scan.rs) can split
+a failed batch into smaller reads. In the [split fixture](../crates/codenomad-client/src/agent_api/tests/pending_split_tests.rs),
+every multi-directory request fails, yet individual reads cover all 32 worktrees.
+An unresolved directory or unfinished split leaves the scan incomplete.
+Check the owner of each missing request
+with [`covers_owner`](../crates/codenomad-client/src/agent_api/types.rs).
+
+Reconciliation then separates absence by exact coverage:
+
+- **Settled request:** `/wt/a` is in `scanned_global_directories` without the
+  item. [`apply_forms_with_authority`](../packages/rune-app/src/agent/forms_sync/apply.rs)
+  retires the missing Form and its draft. `apply_coverage`
+  ([agent.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/agent.rs),
+  [coverage.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/coverage.rs))
+  keeps badge changes from newer events.
+- **Uncovered request:** `/wt/b` is absent from `scanned_global_directories`.
+  `merge_prior_with_dirs` preserves prior data for uncovered owners. Keep the
+  draft even if the Form falls outside the visible dock list. Follow
+  [bounded follow-up reads](../packages/rune-app/src/agent/forms_sync.rs)
+  until one covers `/wt/b`.
+
+Witnesses: client
+[forms_reconcile_tests.rs](../crates/codenomad-client/src/agent_api/tests/forms_reconcile_tests.rs),
+[pending_scan_tests.rs](../crates/codenomad-client/src/agent_api/tests/pending_scan_tests.rs);
+app [badge_pruning.rs](../packages/rune-app/src/agent/tests/badge_pruning.rs),
+[global_forms_scan.rs](../packages/rune-app/src/agent/tests/global_forms_scan.rs),
+[reconcile/tests.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/tests.rs).
+
+## Why can a queued prompt stay visible with its actions disabled?
+
+After an inbox read fails, [the queue](../packages/rune-app/src/chat/queue.rs)
+keeps its rows and marks them stale. The user can still
+[copy text](../packages/rune-app/src/chat/queue/tests/actions_and_navigation.rs).
+Changing delivery, editing or removing a prompt requires a current queue.
+
+Compare two cases in the [queue tests](../packages/rune-app/src/chat/queue/tests/gestures_and_attachments.rs):
+
+- **A newer event arrived.** Removing `m1` leaves `q-att` visible. An empty
+  list marked `authoritative: false` leaves the queue stale. Even an
+  authoritative list captured at revision 1 arrives too late once the
+  [inbox revision](../crates/codenomad-client/src/inbox.rs) reaches 2.
+  The current empty list at revision 2 clears both the row and the error.
+- **A local action succeeded.** Choose **Steer now** on `q1`. The successful
+  PATCH advances `mutation_epoch` to 1 and requests `SyncInbox(1)`. Even
+  with a current revision, the snapshot from epoch 0 would switch `q1`
+  back to `Queue`. [`receive_authoritative`](../packages/rune-app/src/chat/queue/sync.rs)
+  rejects it before replacing the rows.
+
+### What if the conversation was hidden?
+
+In the [cancellation test](../packages/rune-app/src/chat/queue/tests/reconciliation.rs),
+`InboxDelta::Removed` identifies a prompt whose HTTP reply was lost.
+The [event handler](../packages/rune-app/src/chat/events/content.rs)
+settles the matching attempt and drops its optimistic row before checking
+visibility. The hidden tab keeps its suspended queue. If the event was
+already waiting when the tab [suspended](../packages/rune-app/src/chat/reader/lifecycle.rs),
+[`settle_discarded_inbox`](../packages/rune-app/src/chat/reader/sync.rs)
+uses the captured ID to release the same hold on Send.
+
+An empty inbox on return can also mean the prompt reached history. In the
+[bookmark test](../packages/rune-app/src/chat/queue/tests/sync_and_bookmarks.rs),
+the inbox empties before the history page arrives. While `resume_pending`
+is set, [`reconcile_queued_bookmark`](../packages/rune-app/src/chat/reader/reconcile.rs)
+leaves the bookmark on `q-commit`. The incoming page contains a user
+message with that ID, so the reader keeps its place.
+
+## Rebinding after a worktree move
+
+Suppose window A moves a conversation while window B has a prompt queued
+for it. Follow the [queued prompt fixture](../crates/codenomad-client/src/transport_tests/queued_prompt_lifecycle.rs):
+the old transport rejects the queued command before sending its HTTP POST.
+This path starts when the server routes `session.moved` to the old owner
+([worktree placement](WORKTREE_SESSION_PLACEMENT.md)).
+
+At SSE ingress, [shared.rs](../crates/codenomad-client/src/stream/hub/shared.rs)
+advances the session location revision.
+[subscriber.rs](../crates/codenomad-client/src/stream/hub/subscriber.rs) and
+[sessions.rs](../crates/codenomad-client/src/stream/sessions.rs) ignore delayed
+events matching `session_directory` with no foreign `workspaceID`. Any move away
+revokes the placement signal, bumps `history_revision`, and keeps the terminal
+frame across queue overflow.
+
+[relay.rs](../crates/codenomad-client/src/stream/sessions/relay.rs) closes
+placement before downstream sends, fencing reads and `send_admission`.
+[native_events.rs](../crates/codenomad-client/src/recovery/transport/native_events.rs)
+and [settle.rs](../crates/codenomad-client/src/recovery/transport/settle.rs)
+close command admission, reject queued prompts and preparing shells without HTTP
+dispatch, emit `WorkspaceEvent::SessionMoved` and stop the transport. Pre-open
+and cold-sync placement changes take the same close path
+([transport/mod.rs](../crates/codenomad-client/src/recovery/transport/mod.rs)).
+
+In the app, [workspace.rs](../packages/rune-app/src/chat/events/workspace.rs)
+clears the session snapshot, messages and queue, cancels attachment work and
+suspends the reader. For the active conversation it sets `Phase::Reconnecting`
+and arms `rebind_after_send`. Catalogue watchers drop stale badges and re-arm pending
+hydration
+([hints.rs](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)).
+
+Once sends, launcher jobs and permission writes settle,
+[the launcher](../packages/rune-app/src/launcher/poll.rs) checks that the
+same conversation is still active. [`choose_destination`](../packages/rune-app/src/launcher/sessions/select.rs)
+rereads its placement through
+[`bind_history_selection_with_revert`](../crates/codenomad-client/src/catalog/binding.rs).
+On a successful [selection reply](../packages/rune-app/src/launcher/reply.rs),
+[`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs) resets
+checkout-bound surfaces, starts a fresh transport and keeps the reading anchor.
+The separate `retry_cold_selection` branch handles a placement change during
+cold prefetch of a different conversation.
+
+Witnesses:
+[filtering.rs](../crates/codenomad-client/src/stream/hub_tests/filtering.rs),
+[overflow.rs](../crates/codenomad-client/src/stream/hub_tests/overflow.rs),
+[placement.rs](../packages/rune-app/src/shell/worktree_dialogs/tests/placement.rs),
+[preview_and_reading.rs](../packages/rune-app/src/git/tests/preview_and_reading.rs),
+[owner_move_reconnect.rs](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs).
+
+## Restoring a sidebar branch when its parent arrives late
+
+Open `deep-child` before `root-page2` arrives. In the
+[expansion fixture](../packages/rune-app/src/shell/session_actions/tests/dialogs_and_expansion.rs),
+the first lookup leaves the parent closed. The
+[next page](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions)
+adds the parent without changing `listing_epoch`. Why does expansion run again?
+
+[`expand_ancestors_for_active`](../packages/rune-app/src/shell/session_actions/filters.rs)
+tracks the target ID, session revision, root and linked list lengths and
+child index version. A new revision can trigger another lookup even when
+the list length stays constant. Once the path reaches a listed root,
+refreshing that list alone leaves a manual collapse intact.
+
+The same fixture starts another path at `child` under a provisional `parent`.
+Collapse `parent`, switch projects and return after `root` appears in the
+linked list. Only `root` opens. The lookup skips the previously known
+part of the path.
+
+For activity-driven expansion, compare the
+[working child and restore cases](../packages/rune-app/src/shell/sidebar/tests/tree_and_archive.rs).
+`expand_active_branches` can open a visible selected branch on a new child
+status. Repeating the same status leaves a manual collapse intact.
+[`poll`](../packages/rune-app/src/shell/session_actions/poll.rs) saves changes
+to the [active tab's view](../packages/rune-app/src/workspace/state/persistence_state.rs).
+Restoring saved expansion IDs can reopen a branch without a new activity event.
 
 ## Multi-window and write authority
 
@@ -81,6 +353,30 @@ stay staged for `depart_web_state` (`pagehide`) and withhold record release;
 tests `platform/storage/tests.rs` `file_draft_save_releases_files_before_waking_caller`,
 `stale_async_file_draft_write_cannot_overwrite_newer_write`,
 `workspace/persistence/tests.rs`).
+
+## When a session disappears from Back and Forward
+
+Visit `a`, `b`, then `c` in one tab. In the
+[`Visits` fixture](../packages/rune-app/src/workspace/visits.rs), `b` becomes
+unavailable. **Back** from `c` skips to `a`. **Forward** can still reach
+`c` until the user opens `d` from `a`, replacing the forward history.
+
+If a visit disappears after a sidebar refresh, trace the evidence:
+
+1. In the [listing fixture](../packages/rune-app/src/launcher/tests/listing_and_visits.rs),
+   a partial page containing only `b` keeps `a` reachable. Even the last
+   page can omit a session that moved across the cursor.
+   [`check_omitted_visits`](../packages/rune-app/src/launcher/sessions/listing.rs)
+   checks previously listed visits missing from the new inventory. A child
+   visited only by direct navigation can lack that listing history.
+2. The [client](../crates/codenomad-client/src/catalog/binding.rs) allows
+   one second per lookup. A 404 with `SessionNotFoundError` and the matching
+   session ID proves deletion. A 403 with `session_located_elsewhere`
+   identifies a move. A timeout or generic 404 leaves the visit intact.
+3. `Visits::poll_checks` ignores an absence if the session was verified at
+   or after the check started. Both accepted outcomes retire the visit.
+   Only deletion sends the ID from [launcher polling](../packages/rune-app/src/launcher/poll.rs)
+   to [draft recovery](#transfer-after-session-deletion).
 
 ## Blank-session cleanup
 
@@ -133,18 +429,201 @@ Keep explicit row deletion on its own confirmed mutation path.
 See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
 for staged undo.
 
+### Selecting a session during cleanup
+
+Start with the [Scrub Sessions fixture](../packages/rune-app/src/shell/blank_cleanup/tests/confirm_and_sweep.rs).
+Of six sessions, only two reach the cleanup POST. The active session, the
+one with a draft and the schedule carrier need no request. The message read
+rules out `ses_non_empty`.
+
+Now select a candidate. The [launcher](../packages/rune-app/src/launcher/sessions/select.rs)
+checks manual and automatic cleanup. Compare the two sessions in the
+[automatic sweep fixture](../packages/rune-app/src/workspace/state/blank_cleanup/sweep_tests.rs):
+
+| Selection timing | Outcome |
+|---|---|
+| `ses_preflight` is waiting for its message page. | [`abort_for_session`](../packages/rune-app/src/shell/blank_cleanup/mod.rs) cancels verification. The session remains listed and sends no cleanup POST. |
+| `ses_dispatch` already has a cleanup POST in flight. | Selection is blocked. The client keeps the request and removes the session after `deleted: true`. |
+
+That POST starts a second set of checks on the server. When investigating
+a missing reply, distinguish it from the native DELETE in
+[`settle_delete`](../packages/server-rs/src/sessions/cleanup.rs). For example,
+a native 202 without observed deletion leaves the backend uncertain. The
+cleanup caller can receive 503 while the backend still blocks addressed
+proxy writes for that session.
+
+## When a bulk session deletion stops midway
+
+Select several conversations in sidebar search and confirm deletion.
+[`confirm_delete`](../packages/rune-app/src/shell/session_actions/actions.rs)
+cancels if the search is no longer confirmed or a selected ID has left
+the visible results. It orders candidates by known depth, deepest first,
+and skips disabled rows and those without a cached directory.
+
+The client processes the remaining IDs serially. For each one,
+[`delete_matching_session`](../crates/codenomad-client/src/session_actions.rs)
+reads the session again and checks its ID, directory, title and archive
+state before issuing a separate DELETE. A rename detected here stops the
+batch before that DELETE. Earlier deletions stand.
+
+Compare the [partial results](../packages/rune-app/src/shell/session_actions/tests/bulk_delete.rs)
+in [`poll`](../packages/rune-app/src/shell/session_actions/poll.rs):
+
+- `ses_1` succeeds while `ses_2` is pending. The client removes the first
+  row and defers the catalogue refresh. When `ses_2` fails, the client
+  invalidates the search and schedules the refresh.
+- A failed item followed by an aborted one counts as one failure. An
+  authorization failure requests sign-in. Aborted items lose their
+  pending markers without adding errors.
+
+If the active session belongs to a deleted subtree, the
+[parent deletion fixture](../packages/rune-app/src/shell/session_actions/tests/deletion.rs)
+shows why the client skips `ses_deleting` and selects `ses_survivor`.
+The fallback uses the displayed order captured before removing favorites.
+The same file checks that a confirmed deletion can
+[recover an unsent draft](#transfer-after-session-deletion) without waiting
+for a deletion event.
+
+## Undo and redo on a message
+
+Take user message `prompt` and reply `answer`
+([revert_and_undo.rs](../packages/rune-app/src/chat/message_actions/tests/revert_and_undo.rs)).
+Row Undo requires authoritative, settled history, an idle composer device and a
+saved user row ([state.rs](../packages/rune-app/src/chat/message_actions/state.rs)).
+Palette Undo and `/undo` require the latest window. They read
+`GET .../session/:id` first, refusing if a confirmed boundary shifted or an
+unconfirmed boundary sits outside loaded rows
+([revert.rs](../packages/rune-app/src/chat/message_actions/revert.rs)).
+
+When window decoding truncates `prompt` under the 8 MiB resident cap, it stores a
+SHA-256 digest ([bounds.rs](../crates/codenomad-client/src/history/bounds.rs)).
+`stage_prompt` fetches `GET .../message/prompt` and checks session, ID, role and
+digest before staging
+([session_ops.rs](../crates/codenomad-client/src/message_actions/session_ops.rs),
+[long_prompt.rs](../packages/rune-app/src/chat/message_actions/menu/long_prompt.rs)).
+
+Undo sends `POST .../revert/stage` for `prompt`; see
+[busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
+for the single retry on `SessionBusyError`. OpenCode handles the staged
+revert. CodeNomad hides `prompt` and later rows,
+revalidates the boundary and reloads history. Random IDs require broker sequence
+order: admitted windows hide later appends, unverified pages require a resident
+boundary, and detached pages survive reconnect only on the same confirmed boundary
+([boundaries.rs](../packages/rune-app/src/chat/message_actions/tests/boundaries.rs)).
+
+[Row Undo](../packages/rune-app/src/chat/message_actions/dispatch.rs) can
+replace a draft that still matches the one present at dispatch. The
+[palette](../packages/rune-app/src/shell/command_palette/actions/session.rs)
+and [`/undo`](../packages/rune-app/src/composer/slash_builtin.rs) check for
+an empty composer before inserting the original text. Compare the draft
+both before dispatch and when the reply arrives.
+
+The banner uses the confirmed boundary for Redo. Palette Redo rereads the
+session and checks that the current boundary matches the expected one.
+`/redo` checks for a staged boundary. Clearing it sends `DELETE .../revert`.
+Rune reloads history and [clears the prefilled draft](../packages/rune-app/src/composer/actions/mod.rs)
+only while it still matches the saved prefill. In the
+[late receipt fixture](../packages/rune-app/src/chat/message_actions/tests/revert_and_undo.rs),
+new edits survive and an input scope change prevents the old result from
+replacing the new conversation's draft.
+
+If the palette's initial session read returns 503, Redo becomes unavailable.
+The [recovery fixture](../packages/rune-app/src/chat/message_actions/tests/boundaries.rs)
+delivers the latest page before or after a fresh session read. The page
+can restore visible rows while Redo still waits for the boundary.
+[`poll`](../packages/rune-app/src/chat/message_actions/dispatch.rs) keeps
+the receiver on `Empty`: the sender can queue the result and close before
+the next poll. A current response confirming the same boundary restores
+Redo without another page request.
+
 ## Draft recovery
 
-Confirmed deletion recovers unsent text and attachments together. An active
-editor can defer transfer until leaving the conversation. Recovery places
-the bundle in the new-conversation slot if free, otherwise in a separate
-recoverable local draft; it preserves sibling drafts and clear authority.
-When creating a blank conversation, Rune adopts the new-conversation draft
-if present, otherwise the first queued recovery by draft key. If the
-new-conversation slot is free across matching tabs, Rune promotes the next
-queued bundle into it (`packages/rune-app/src/workspace/state/drafts/deletion.rs`,
-`packages/rune-app/src/workspace/state/drafts/closed.rs`).
+### Trace a desktop draft through restart
 
+Suppose two windows show the same conversation. In window A, replace `old.txt`
+with `fresh.txt` and edit the message while a save is pending. In window B,
+repair the restore preference or choose **Clear saved startup state**. Which copy
+should A offer at the next launch?
+
+Start with the [desktop profile](DESKTOP_DATA_PROFILES.md), connection and
+window ID. Each window saves its own workspace snapshot. The profile shares
+the restore policy. Within A, follow the project tab and session from
+[`capture`](../packages/rune-app/src/workspace/state/drafts/capture.rs) to
+[`snapshot_with_stashed`](../packages/rune-app/src/workspace/state/snapshot.rs).
+Use the [prompt ID](PROMPT_DELIVERY.md) as well if a send was pending.
+
+**First isolate the pending write.** The
+[restart fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
+stages a snapshot with `old.txt`, creates its save future, then stages a second snapshot
+with `fresh.txt` before polling the first save. Both writes use one window store.
+The first returns `Ok(false)`. The fixture saves the second on exit, reopens the profile
+and checks the newer text, attachment and `file_wrap` preference.
+
+Three different values explain this ordering:
+
+| Value | What to compare |
+|---|---|
+| Workspace `revision` | [`poll_save_ready`](../packages/rune-app/src/workspace/persistence/snapshot.rs) compares the saved revision with the current one. A superseded write leaves the new state eligible for saving. |
+| Store `staged_seq` | [`stage_with_stashed`](../packages/rune-app/src/workspace/state/persistence_state.rs) can invalidate a pending save even at the same revision when a temporary tab is stashed. [`start_save_with`](../packages/rune-app/src/platform/storage/native/snapshots.rs) captures the sequence before the future runs. A [late success at the same revision](../packages/rune-app/src/workspace/persistence/tests.rs) must still match that sequence. |
+| Profile generation | [Window policy](../packages/rune-app/src/platform/storage/native/windows.rs) determines whether a window can publish across a profile-wide clear. Compare the generation accepted by A with the current profile policy. |
+
+**Then change the policy in B.** Follow the two `audit_host_final_policy_repair`
+cases and `a_live_sibling_restarts_saving_only_after_accepting_the_new_profile_policy`
+in the [window tests](../packages/rune-app/src/platform/storage/native/windows/tests.rs).
+Repairing an unreadable preference to enabled in the same generation preserves
+the saved snapshot. Clearing startup state changes the generation. A write
+started in A before that clear fails in the sibling test. A must
+[apply the new policy](../packages/rune-app/src/platform/storage/native/profile_policy.rs)
+and retire the old startup files before publishing fresh state. The
+[workspace mutation handler](../packages/rune-app/src/workspace/persistence/mutations.rs)
+reloads preserved state after a repair, keeping writers idle until loading finishes.
+
+**If the text returns without a file**, inspect the
+[attachment store](../packages/rune-app/src/platform/storage/native/draft_blobs.rs).
+`save_snapshot_with` writes admitted payloads under `composer-draft-blobs/`
+before the rename of `state.json` commits their references. Until that rename,
+the previous snapshot still needs its files. If directory synchronization fails
+after the rename, the writer keeps both sets unless a reread establishes that
+the new metadata is absent.
+
+On [desktop startup](../packages/rune-app/src/workspace/persistence/load.rs),
+`hydrate_draft_snapshot` reads payloads within the [snapshot limits](../packages/rune-app/src/workspace/mod.rs)
+and checks their digests. Follow the restored bundle into
+[`bound_with_adopt_and_checkout`](../packages/rune-app/src/workspace/state/drafts/delivery.rs).
+The [two-attachment fixture](../packages/rune-app/src/workspace/state/tests/draft_attachments.rs)
+removes one payload or makes it oversized. The text and the other attachment
+survive. `attachments_missing` blocks [ordinary Send](../packages/rune-app/src/composer/actions/send.rs)
+so the incomplete draft cannot go out silently.
+
+### Transfer after session deletion
+
+Two closed tabs hold independent drafts for `ses_fail_res`: `closed first`
+and `closed second`. The tab that learns of the deletion has an empty
+composer. Follow the [reservation fixture](../packages/rune-app/src/workspace/state/drafts/tests/confirmation.rs)
+to see which draft appears first and where to find the other.
+
+1. **Collect the drafts.** Within the same project,
+   [`collect_closed_bundles_for_recovery`](../packages/rune-app/src/workspace/state/drafts/closed.rs)
+   keeps text and attachments together. A later explicit clear drops earlier
+   closed entries for that session. Independent edits take priority over
+   restored copies, newest first within each group. The
+   [cross-tab fixture](../packages/rune-app/src/workspace/state/tests/drafts/recovery.rs)
+   shows how an undelivered copy in a sibling tab is removed while an
+   independent edit survives closing and reopening both tabs.
+2. **Reserve every destination.** [Recovery](../packages/rune-app/src/workspace/state/drafts/recovery.rs)
+   can use `NO_SESSION_DRAFT_ID` once if the new-conversation slot is free
+   across matching tabs. The fixture makes UUID allocation fail for the
+   second slot. Both drafts stay under `ses_fail_res` in the closed tabs.
+   The origin tab records `pending_deleted` and receives neither draft.
+3. **Retry and adopt.** On successful retry, `poll_pending_deleted` clears
+   the marker. `closed second` takes the free slot and `closed first` gets
+   a recovery key. When a blank conversation needs a draft,
+   [`adopt_recovered_draft`](../packages/rune-app/src/workspace/state/drafts/deletion.rs)
+   takes the new-conversation draft if present, otherwise the queued draft
+   with the smallest recovery key. It then promotes the next queued draft
+   if the slot is available across tabs.
+
+An active editor can defer transfer until leaving the conversation.
 When unselecting or switching conversations, or closing a tab and keeping
 its drafts, Rune drains queued confirmations and captures the draft state
 before processing deletion recovery. This keeps a confirmed prompt from
@@ -169,6 +648,8 @@ A current binding or presence evidence newer than the probe supersedes its
 result (`packages/rune-app/src/workspace/state/drafts/probes.rs`). Partial
 inventories, a verified move elsewhere and uncertain reads retain the
 original association.
+
+### Closing and reopening a project tab
 
 A closed occurrence stashes its draft bundles in memory. Each window retains
 up to 16 ordinary closed occurrences and evicts the oldest first. Pending
@@ -195,6 +676,45 @@ restart, reconciling pending copies across matching open and stashed tabs
 `packages/rune-app/src/workspace/state/snapshot.rs`). A failed or early close
 returns undelivered bundles, and a delivered bundle follows the receiving
 occurrence.
+
+### When a temporary project closes
+
+After [Discard](PROJECTS.md#temporary-projects), the tab can disappear before
+the [server finishes deleting the project](architecture.md#discarding-a-temporary-project).
+[`stash_for_discard`](../packages/rune-app/src/workspace/state/temporary/lifecycle.rs)
+sets the tab aside. If active, it yields to a neighbor or a blank tab.
+[`snapshot_with_stashed`](../packages/rune-app/src/workspace/state/snapshot.rs)
+includes the stashed tab in the exit snapshot.
+
+If `workspace.stopped` arrives first,
+[`detach_stopped_temporary`](../packages/rune-app/src/workspace/state/temporary/reconcile.rs)
+takes `discarding` via `take_stopped`, so a late reply (including `500`) is
+ignored. A stop marked deleted without folder retention purges drafts.
+Otherwise the client keeps drafts. If file edits, device attachments,
+oversized drafts or Form answers need the live tab, it clears the dead
+binding and restores the tab.
+
+If the HTTP reply wins, [`poll`](../packages/rune-app/src/shell/temporary/poll.rs)
+checks the [structured error code](../crates/codenomad-client/src/temporary_workspaces.rs):
+
+- **`204`:** purges drafts (`finish_discarded`).
+- **`temporary_not_found` (`404` or registry `500`):** keeps sibling marks,
+  skips another `DELETE`, and restores in-memory work after `clear_dead_binding`
+  or detaches keeping drafts.
+- **`temporary_not_temporary`:** clears marks and restores in-memory work or
+  detaches keeping drafts and releasing the workspace.
+- **Other failures:** `restore_stashed` reinserts the tab. It reactivates a
+  previously active tab only if the neighbor is idle. A `401` requests
+  sign-in. After an ordinary refusal of `onlyIfEmpty`, a still-temporary
+  tab can offer **Keep / Discard / Cancel** if the neighbor is idle and the
+  dialog can open. Otherwise the client reports the error.
+
+Witnesses:
+[discard_recovery_and_sync.rs](../packages/rune-app/src/shell/temporary/tests/discard_recovery_and_sync.rs),
+[close_dialog_and_focus.rs](../packages/rune-app/src/shell/temporary/tests/close_dialog_and_focus.rs),
+[temporary/tests.rs](../packages/rune-app/src/workspace/state/temporary/tests.rs).
+
+### Unconfirmed sends
 
 An unconfirmed prompt blocks further ordinary sends in that conversation.
 Unconfirmed slash and shell receipts block matching commands in the same
@@ -238,5 +758,31 @@ exceed snapshot limits or a sibling has independent edits
 (`packages/rune-app/src/workspace/state/drafts/capture.rs`,
 `packages/rune-app/src/workspace/state/snapshot.rs`).
 
-For recovery triage, trace the initial owner, the fact intervening in flight,
-and the final consumer's authority gate across the module/test pairs above.
+## Which project receives a recalled command?
+
+[Draft recovery](#draft-recovery) restores a window's unsent drafts,
+attachments and send holds. [Prompt history](../crates/codenomad-client/src/prompt_history.rs)
+stores resolved text in `messageHistory` alongside `agentModelSelections`
+at `/api/storage/instances/:directory`. Compare the backend and exact
+session directory, including linked checkouts, when an entry appears in
+one project's [recall list](PROMPT_DELIVERY.md#recalling-a-rejected-prompt).
+
+Follow `/review changes` in
+[persistence/tests.rs](../packages/rune-app/src/composer/recall/persistence/tests.rs).
+At submission,
+[`defer_until_receipt`](../packages/rune-app/src/composer/recall/persistence.rs)
+captures the attempt ID, resolved text, project key and picker backend for
+`/original`. Switching projects rebinds or clears the picker; when
+[confirmation arrives](../packages/rune-app/src/composer/actions/reconcile.rs),
+`settle_recall` consumes the receipt once and enqueues `Job::Append` for `/original`.
+
+Now follow `draft_review_retry_keeps_history_written_by_another_window`
+in the same fixture. Window A's `PUT` for `first` returns 503. Window B
+saves `other` and changes the `build` model. When A submits `second`, a
+fresh `GET` lets `PendingChanges::rebase` apply A's pending edits to B's
+document. The resulting order is `second`, `first`, `other`, `old`, and
+the model stays at B's choice.
+
+Check the bounds if history is incomplete: up to 100 entries within a
+1 MiB encoded document on write, 24 deferred receipts and 16 projects
+with pending edits in `FailedWrites`.

@@ -1,6 +1,7 @@
 mod actions;
 mod lanes;
 mod poll;
+mod refresh;
 mod row_activity;
 mod row_probes;
 mod selection;
@@ -47,6 +48,13 @@ pub(super) enum Kind {
 enum Read {
     Refresh,
     More,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PassiveRefresh {
+    None,
+    Targeted { target_detail: bool },
+    Full,
 }
 
 #[derive(Default)]
@@ -121,6 +129,7 @@ pub(crate) struct Panel {
     serial: u64,
     visible: bool,
     refresh_due: Option<f64>,
+    pub(super) passive_refresh: PassiveRefresh,
     last_passive: Option<f64>,
     now: f64,
     pub(super) scope: std::rc::Rc<()>,
@@ -201,6 +210,7 @@ impl Panel {
             serial: 0,
             visible: false,
             refresh_due: None,
+            passive_refresh: PassiveRefresh::None,
             last_passive: None,
             now: 0.0,
             scope: std::rc::Rc::new(()),
@@ -397,6 +407,7 @@ impl Panel {
         self.reader_suspended = false;
         if !self.visible {
             self.refresh_due = None;
+            self.passive_refresh = PassiveRefresh::None;
             self.detail.cancel();
             self.observation.cancel();
         }
@@ -408,6 +419,7 @@ impl Panel {
         self.mark_panel_flights(true, true, true);
         self.show(false);
         self.refresh_due = None;
+        self.passive_refresh = PassiveRefresh::None;
         self.detail.cancel();
         self.observation.cancel();
         self.reader.suspend();
@@ -509,6 +521,7 @@ impl Panel {
             self.mark_panel_flights(!keep_reader, true, false);
             if !keep_reader {
                 self.refresh_due = None;
+                self.passive_refresh = PassiveRefresh::None;
                 self.detail.cancel();
                 self.observation.cancel();
             }
@@ -521,85 +534,6 @@ impl Panel {
                     cancel.cancel();
                 }
                 lane.owed = false;
-            }
-        }
-    }
-
-    pub(crate) fn refresh(&mut self) {
-        self.selected_task_lookup_failed = None;
-        if self.visible {
-            self.detail.refresh();
-            self.observation.refresh();
-            self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
-            self.cancel_row_activities();
-            self.row_activity_dirty.clear();
-            self.row_activity_deferred.clear();
-            self.row_flag_deferred.clear();
-            if !self.summaries.is_empty() {
-                self.row_activity_due = Some(self.now + 0.25);
-            }
-            self.calendars
-                .refresh(&self.backend, &self.reads, &self.wake);
-            for kind in KINDS {
-                if self.busy(kind) {
-                    self.lanes[kind as usize].owed = true;
-                } else {
-                    self.start(kind, Read::Refresh);
-                }
-            }
-        } else if self.reader.is_open() {
-            self.detail.refresh();
-            self.observation.refresh();
-        }
-    }
-
-    pub(crate) fn invalidate(&mut self, change: Option<(&str, u64)>, now: f64) {
-        if let Some((id, revision)) = change {
-            if self.selected.as_deref() == Some(id)
-                || self.reader.target().and_then(|t| t.mission_id()) == Some(id)
-            {
-                self.detail.observe(id, revision);
-                self.observation.observe(revision);
-            }
-        } else {
-            // A reconnect retires publication authority while keeping the display.
-            self.selected_task_lookup_failed = None;
-            self.mark_panel_flights(true, false, false);
-            self.detail.cancel();
-            self.observation.cancel();
-            self.cancel_row_activities();
-            self.calendars.on_reconnect();
-            self.reader.invalidate();
-            for lane in &mut self.lanes {
-                if let Some((_, cancel)) = lane.active.take() {
-                    cancel.cancel();
-                }
-            }
-        }
-        if (self.visible || self.reader.is_open()) && self.refresh_due.is_none() {
-            self.refresh_due = Some(self.last_passive.map_or(now, |last| now.max(last + 1.5)));
-            (self.wake)();
-        }
-    }
-
-    pub(crate) fn refresh_when_due(&mut self, now: f64, tx: &mut rune::Tx) {
-        self.now = now;
-        self.observation.schedule(now, tx);
-        if let Some(due) = self.row_activity_due {
-            if due > now {
-                tx.wake_at(due);
-            } else {
-                self.row_activity_due = None;
-                self.sync_row_activities();
-            }
-        }
-        if let Some(due) = self.refresh_due {
-            if due > now {
-                tx.wake_at(due);
-            } else {
-                self.refresh_due = None;
-                self.last_passive = Some(now);
-                self.refresh();
             }
         }
     }

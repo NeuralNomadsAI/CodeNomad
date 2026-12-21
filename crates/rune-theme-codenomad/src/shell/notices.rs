@@ -5,6 +5,7 @@ pub use history::{
     DateGroup, Filter, HistoryAction, HistoryChrome, HistoryItem, Variant, actions_toolbar,
     empty_state, filter_bar, group_section, history, history_item, is_mobile_viewport,
 };
+pub use rune::LiveRegion;
 pub use rune_kit::headless::toast::{
     ToastEntry, ToastEvent, ToastPage, ToastStack, ToastTimer, VISIBLE as VISIBLE_TOASTS,
 };
@@ -14,34 +15,12 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, Mods, ScrollSpec, Tx, col, row, text};
 
 pub const ANCHOR: &str = "notification-history-toggle";
 
 pub fn bell<S: 'static>(
-    label: &'static str,
-    unread: Option<(String, String)>,
-    open: bool,
-    touch: bool,
-    skip_tab: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    bell_button(label, unread, open, touch, skip_tab, false, invoke)
-}
-
-pub fn compact_bell<S: 'static>(
-    label: &'static str,
-    unread: Option<(String, String)>,
-    open: bool,
-    touch: bool,
-    skip_tab: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    bell_button(label, unread, open, touch, skip_tab, true, invoke)
-}
-
-fn bell_button<S: 'static>(
-    label: &'static str,
+    label: &str,
     unread: Option<(String, String)>,
     open: bool,
     touch: bool,
@@ -49,38 +28,18 @@ fn bell_button<S: 'static>(
     compact: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let name = unread
-        .as_ref()
-        .map_or_else(|| label.into(), |(_, count)| format!("{label} · {count}"));
-    let button = if compact {
-        crate::tabs::bar_action_button_compact(
-            &super::icons::BELL,
-            &name,
-            label,
-            touch,
-            open,
-            invoke,
-        )
-    } else {
-        crate::tabs::bar_action_button(&super::icons::BELL, &name, label, touch, open, invoke)
-    }
-    .tab_index(if skip_tab { -1 } else { 0 })
-    .key(ANCHOR);
-    // Rune resolves `.pin(left, top, right, bottom)` logically inside RTL subtrees, so pinning
-    // `right = 2` matches CSS `inset-inline-end: 2px` in both LTR and RTL.
-    row()
-        .center_y()
-        .child(button)
-        .children(unread.map(|(count, _)| {
-            text(count)
-                .key("notification-bell-badge")
-                .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
-                .color(t.color("accent-primary"))
-                .pin(None, Some(2.0), Some(2.0), None)
-                .inert()
-                .a11y_hidden()
-        }))
+    crate::tabs::badged_bar_action(
+        &super::icons::BELL,
+        label,
+        ANCHOR,
+        "notification-bell-badge",
+        unread,
+        open,
+        touch,
+        skip_tab,
+        compact,
+        invoke,
+    )
 }
 
 fn title(title: &str) -> El {
@@ -103,8 +62,9 @@ pub struct ToastCard<'a> {
 
 /// Renders a square-cornered `surface-overlay` toast card backed by [`rune_kit::headless::Toast`].
 ///
-/// Error toasts announce assertively (`role="alert"`); other variants announce politely
-/// (`role="status"`).
+/// Card role and urgency follow [`Variant::live_region`] (`role="alert"` for `Error`,
+/// `role="status"` for other variants). On Web, the card sets `aria-live="off"` so
+/// `Tx::announce` owns live announcements without changing card semantics, actions, or focus.
 pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx) + 'static) -> El {
     let t = tokens(layout::dark());
     let accent = match card.variant {
@@ -135,22 +95,24 @@ pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx
             text(card.body).wrap_anywhere()
         })
         .child(card.toolbar);
-    let accent_key = format!("{}-accent", card.key);
     let mut content = row()
         .full_width()
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
-        .child(rune::el().key(accent_key).w(3.0).fill(accent).a11y_hidden())
+        .child(rune::el().w(3.0).fill(accent).a11y_hidden())
         .child(body);
     for sh in t.shadows("scroll-elevation-shadow") {
         content = content.shadow(sh.y, sh.blur, sh.color);
     }
 
-    let mut builder = if card.variant == Variant::Error {
-        rune_kit::headless::Toast::alert(card.key)
-    } else {
-        rune_kit::headless::Toast::new(card.key)
+    let mut builder = match card.variant.live_region() {
+        LiveRegion::Assertive => rune_kit::headless::Toast::alert(card.key),
+        LiveRegion::Polite | LiveRegion::Off => rune_kit::headless::Toast::new(card.key),
     };
+    #[cfg(target_arch = "wasm32")]
+    {
+        builder = builder.live_region(LiveRegion::Off);
+    }
     if card.title.trim().is_empty() {
         builder = builder.label(card.body);
     } else {
@@ -285,14 +247,6 @@ mod tests {
 
         let error = find_a11y(&tree, "notification-error").expect("error toast");
         assert_eq!(error["role"], "alert");
-
-        let bar = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("notification-error-accent"))
-            .expect("toast accent bar");
-        assert!((bar.rect[2] - 3.0).abs() < 0.5);
-        assert!(bar.rect[3] >= 24.0, "accent bar collapsed: {:?}", bar.rect);
         assert_eq!(error["name"], "Write failed");
         assert_eq!(error["description"], "Disk full");
         assert!(has_state(error, "live-assertive"));

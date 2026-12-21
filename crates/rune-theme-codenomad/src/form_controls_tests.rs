@@ -843,3 +843,84 @@ fn form_number_input_exposes_a11y_states_and_preserves_partial_or_invalid_text()
     rt.frame(6.0 / 60.0);
     assert_eq!(rt.state.integer.text, "abc");
 }
+
+#[test]
+fn question_custom_textarea_keeps_newlines_utf16_budget_and_tab_focus() {
+    #[derive(Default)]
+    struct Custom {
+        answer: rune::TextEdit,
+    }
+
+    fn view(s: &Custom, cx: &mut Cx<Custom>) -> El {
+        layout::render(cx, |_| {
+            col()
+                .w_full()
+                .h_full()
+                .child(question_custom_textarea(
+                    "custom-answer",
+                    &s.answer,
+                    "Custom answer",
+                    "Type your own answer",
+                    Some("Extra details"),
+                    false,
+                    true,
+                    true,
+                    |s: &mut Custom| &mut s.answer,
+                ))
+                .child(primary_button(
+                    "submit-btn",
+                    "Submit",
+                    false,
+                    |_: &mut Custom| {},
+                ))
+        })
+    }
+
+    let mut rt = Runtime::new(Custom::default(), view, (320.0, 280.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    // Focus and confirm plain Enter and Shift+Enter insert newlines (unlike compact editors).
+    let (x, y) = rt.find("custom-answer").expect("custom-answer bounds");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Text("a".into())));
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.key(KeyEvent::from(Key::Text("b".into())));
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    rt.key(KeyEvent::from(Key::Text("c".into())));
+    rt.frame(2.0 / 60.0);
+    assert_eq!(rt.state.answer.text, "a\nb\nc");
+
+    // Tab advances focus out of the editor instead of inserting a tab character.
+    rt.key(KeyEvent::from(Key::Tab));
+    rt.frame(3.0 / 60.0);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("submit-btn"));
+    assert_eq!(rt.state.answer.text, "a\nb\nc");
+
+    // Pasting near MAX_FORM_EDITOR_UTF16 preserves newlines and keeps suffix within budget.
+    let expected = "A\nB😀z";
+    let prefix = "x".repeat(MAX_FORM_EDITOR_UTF16 - expected.encode_utf16().count());
+    rt.update(|s, tx| {
+        s.answer = rune::TextEdit::new(format!("{prefix}z"));
+        s.answer.focused = true;
+        s.answer.set_caret(prefix.len());
+        tx.focus("custom-answer", false);
+    });
+    rt.frame(4.0 / 60.0);
+    rt.paste("A\r\nB😀!");
+    rt.frame(5.0 / 60.0);
+    assert_eq!(rt.state.answer.text.strip_prefix(&prefix), Some(expected));
+    assert_eq!(
+        rt.state.answer.text.encode_utf16().count(),
+        MAX_FORM_EDITOR_UTF16
+    );
+}

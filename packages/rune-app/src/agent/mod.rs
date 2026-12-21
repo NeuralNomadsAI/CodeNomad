@@ -1,5 +1,6 @@
 //! Session-owned controls. Session, permissions, forms, model catalogue and stop use separate HTTP lanes.
 mod actions;
+mod dock_keys;
 mod drafts;
 mod focus;
 pub(crate) mod form_view;
@@ -10,6 +11,7 @@ mod forms_sync;
 mod permission_diff;
 mod permissions_sync;
 mod poll;
+mod question_keys;
 mod session;
 #[cfg(test)]
 mod shortcut_tests;
@@ -51,7 +53,13 @@ enum PendingJob {
     ReadSession(String, u64),
     ReconcileFormOwner(crate::agent_api::FormOwner, u64),
     Act(Action, u64),
-    PermissionDetail(Option<String>, String, u64),
+    PermissionDetail {
+        target_session: Option<String>,
+        id: String,
+        generation: u64,
+        request_id: u64,
+        cancelled: Receiver<()>,
+    },
 }
 enum CatalogJob {
     Models(String, u64),
@@ -67,7 +75,7 @@ enum Result {
     Session(Snapshot, Option<String>, bool, u64),
     PermissionRead(Option<PermissionList>, u64),
     PermissionOwnerRead(String, Option<PermissionList>, OwnerRead, u64),
-    PermissionDetail(String, u64, Option<Permission>),
+    PermissionDetail(String, u64, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
     FormOwnerReconcile(Option<FormsSnapshot>, u64),
@@ -212,14 +220,14 @@ pub struct Ui {
     departed_model_pick: bool,
     pub current_agent: Option<String>,
     pub is_child: bool,
-    pub recent_models: Vec<serde_json::Value>,
     pub usage: Option<crate::content::Usage>,
     pub directory: Option<String>,
     model_generation: u64,
     confirmed_model_generation: u64,
     pub permissions: Vec<Permission>,
     permission_reviews: Box<std::collections::HashMap<String, permission_diff::Review>>,
-    permission_detail_job: Option<(String, u64)>,
+    permission_detail_seq: u64,
+    permission_detail_job: Option<Box<permission_diff::DetailJob>>,
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
     reconcile_permission_session: Option<PermissionRecovery>,
@@ -248,7 +256,7 @@ pub struct Ui {
     pub pending_known: bool,
     pub online: bool,
     scope_missing: bool,
-    pub(crate) attention: crate::shell::notifications::Attention,
+    pub(crate) attention: Box<crate::shell::notifications::Attention>,
     reading: bool,
     catalog_reading: bool,
     agents_reading: bool,
@@ -308,6 +316,7 @@ pub struct Ui {
     reused_catalog_results: Option<Receiver<Result>>,
     skip_initial_catalog_refresh: bool,
     pub(crate) panel_mounted: std::cell::Cell<bool>,
+    question_guard: std::cell::RefCell<question_keys::QuestionKeyGuard>,
     pub(crate) dock_collapsed: bool,
     pub(crate) selected_explicit: bool,
     pub(crate) descendant_sessions: std::collections::HashSet<String>,
@@ -564,13 +573,13 @@ impl Ui {
             departed_model_pick: false,
             current_agent: None,
             is_child: false,
-            recent_models: vec![],
             usage: None,
             directory: None,
             model_generation: 0,
             confirmed_model_generation: 0,
             permissions: vec![],
             permission_reviews: Default::default(),
+            permission_detail_seq: 0,
             permission_detail_job: None,
             permission_detail_loaded: None,
             permission_detail_failed: None,
@@ -597,7 +606,7 @@ impl Ui {
             pending_known: false,
             online: false,
             scope_missing: false,
-            attention: Default::default(),
+            attention: Box::default(),
             reading: false,
             catalog_reading: false,
             agents_reading: false,
@@ -650,6 +659,7 @@ impl Ui {
             reused_catalog_results: None,
             skip_initial_catalog_refresh: false,
             panel_mounted: std::cell::Cell::new(false),
+            question_guard: std::cell::RefCell::default(),
             dock_collapsed: false,
             selected_explicit: false,
             descendant_sessions: std::collections::HashSet::new(),

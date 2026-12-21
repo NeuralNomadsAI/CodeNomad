@@ -144,9 +144,11 @@ fn two_occurrences_keep_their_drafts_when_the_user_selects_another_tab() {
 
 #[test]
 fn six_tabs_leave_only_the_fresh_draft_when_a_large_recall_is_suspended() {
-    use crate::composer::draft::{Attachment, MAX_FILE};
+    use crate::composer::draft::Attachment;
     use crate::transport::{Command, PromptOutcome};
     use std::sync::{Arc, Weak};
+
+    const FILE_BYTES: usize = 5 * 1024 * 1024;
 
     let mut s = init();
     let mut ui = Ui::new();
@@ -178,7 +180,7 @@ fn six_tabs_leave_only_the_fresh_draft_when_a_large_recall_is_suspended() {
         rt.update(|s, tx| {
             s.draft.replace_text(format!("attempt-{i}"));
             for file in 0..3 {
-                let bytes: Arc<[u8]> = Arc::from(vec![i as u8; MAX_FILE]);
+                let bytes: Arc<[u8]> = Arc::from(vec![i as u8; FILE_BYTES]);
                 if i == 0 && file == 0 {
                     first = Some(Arc::downgrade(&bytes));
                 }
@@ -201,7 +203,7 @@ fn six_tabs_leave_only_the_fresh_draft_when_a_large_recall_is_suspended() {
             draft_changed(s, tx);
             assert!(crate::composer::recall::step(s, true, true, tx));
             assert_eq!(s.draft.text, format!("attempt-{i}"));
-            assert_eq!(s.composer.draft.inline_usage().1, 3 * MAX_FILE);
+            assert_eq!(s.composer.draft.inline_usage().1, 3 * FILE_BYTES);
         });
     }
     assert!(

@@ -54,7 +54,7 @@ fn saved_project() -> (crate::State, Http) {
 #[test]
 fn audit_prefs_saved_project_keeps_provider_and_stats_source() {
     let (mut s, _http) = saved_project();
-    settings::web::open_providers(&mut s);
+    settings::web::open_section(&mut s, Section::Providers);
     settings::poll(&mut s, &mut rune::Tx::default());
     let prefs = s.settings.shared.borrow();
     let target = prefs
@@ -92,7 +92,7 @@ fn audit_prefs_detached_relay_visibility_preserves_another_windows_hidden_model(
             .await;
         stream
     });
-    settings::web::open_providers(&mut s);
+    settings::web::open_section(&mut s, Section::Providers);
     let shared = s.settings.shared.clone();
     let mut catalog = settings::providers::Catalog::default();
     let revision = {

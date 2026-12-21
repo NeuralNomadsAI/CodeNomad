@@ -1,9 +1,9 @@
-use super::{Panels, host_supports_remote_control, notifications};
+use super::{Panels, direct, host_supports_remote_control, notifications};
 use crate::{State, breakpoints, screen, settings, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
     action_menu::{self, Item, SurfaceOptions},
-    shell::icons::{BELL, REMOTE, SETTINGS},
+    shell::icons::{BELL, CONVERSATION, REMOTE, SETTINGS},
     tabs::overflow_trigger,
 };
 use std::rc::Rc;
@@ -13,10 +13,50 @@ const POPOVER: &str = "project-tabs-actions-popover";
 
 const ITEM_PREFERENCES: &str = "tab-strip-menu-preferences";
 const ITEM_NOTIFICATIONS: &str = "tab-strip-menu-notifications";
+const ITEM_DIRECT: &str = "tab-strip-menu-direct";
 const ITEM_REMOTE: &str = "tab-strip-menu-remote";
 
 pub(crate) fn is_collapsed(s: &State) -> bool {
     breakpoints::tab_strip_actions_collapsed(s.shell.width())
+}
+
+pub(super) fn anchor_or(s: &State, default: &'static str) -> &'static str {
+    if s.workspace.is_some() && is_collapsed(s) {
+        TRIGGER
+    } else {
+        default
+    }
+}
+
+pub(super) fn unread_label(count: impl std::fmt::Display, label_key: &'static str) -> String {
+    t(label_key).replace("{count}", &count.to_string())
+}
+
+pub(super) fn unread_badge(count: usize, label_key: &'static str) -> Option<(String, String)> {
+    (count > 0).then(|| {
+        let badge = if count > 9 {
+            "9+".into()
+        } else {
+            count.to_string()
+        };
+        (badge, unread_label(count, label_key))
+    })
+}
+
+pub(super) fn exact_unread_badge(
+    count: usize,
+    label_key: &'static str,
+) -> Option<(String, String)> {
+    (count > 0).then(|| (count.to_string(), unread_label(count, label_key)))
+}
+
+fn labeled_with_unread(title_key: &'static str, count: usize, unread_key: &'static str) -> String {
+    let title = t(title_key);
+    if count > 0 {
+        format!("{title} · {}", unread_label(count, unread_key))
+    } else {
+        title.to_owned()
+    }
 }
 
 pub(crate) fn close(s: &mut State) {
@@ -27,15 +67,27 @@ fn last_item_key(s: &State) -> &'static str {
     if host_supports_remote_control(s) {
         ITEM_REMOTE
     } else {
-        ITEM_NOTIFICATIONS
+        ITEM_DIRECT
     }
+}
+
+fn combined_unread_badge(s: &State) -> Option<(String, String)> {
+    let notif = notifications::unread_count(s);
+    let direct_count = direct::unread_count(s);
+    let total = notif.saturating_add(direct_count);
+    let key = if notif > 0 {
+        "toastHistory.unread"
+    } else {
+        "direct.unread"
+    };
+    unread_badge(total, key)
 }
 
 pub(crate) fn trigger(s: &State, touch: bool, skip_tab: bool) -> El {
     notifications::sync_touch(s, touch);
     let open_now = s.shell.tab_strip_menu_open;
     let label = t("messageItem.actions.more");
-    let unread = notifications::unread_badge(s);
+    let unread = combined_unread_badge(s);
     let last = last_item_key(s);
     let scope = s.input_scope.clone();
     overflow_trigger(
@@ -84,7 +136,7 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         return;
     }
     let scope = s.input_scope.clone();
-    let mut items = Vec::with_capacity(3);
+    let mut items = Vec::with_capacity(4);
 
     items.push(menu_item(
         ITEM_PREFERENCES,
@@ -97,10 +149,10 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         }),
     ));
 
-    let bell_title = t("toastHistory.title");
-    let bell_label = notifications::unread_badge(s).map_or_else(
-        || bell_title.to_owned(),
-        |(_, count)| format!("{bell_title} · {count}"),
+    let bell_label = labeled_with_unread(
+        "toastHistory.title",
+        notifications::unread_count(s),
+        "toastHistory.unread",
     );
     items.push(menu_item(
         ITEM_NOTIFICATIONS,
@@ -110,6 +162,19 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         screen::action_tx(&scope, |s, tx| {
             Panels::dismiss_outside(s, tx);
             notifications::open_history(s, tx);
+        }),
+    ));
+
+    let direct_label =
+        labeled_with_unread("direct.title", direct::unread_count(s), "direct.unread");
+    items.push(menu_item(
+        ITEM_DIRECT,
+        &CONVERSATION,
+        direct_label,
+        direct::is_open(s),
+        screen::action_tx(&scope, |s, tx| {
+            Panels::dismiss_outside(s, tx);
+            direct::open_inbox(s, tx);
         }),
     ));
 

@@ -8,10 +8,13 @@ use std::sync::{
 use std::time::Duration;
 
 mod control_tests;
+mod form_decode_tests;
 mod forms_reconcile_tests;
 mod pending_scan_tests;
 mod pending_split_tests;
+mod permission_review_v2_tests;
 mod permissions_tests;
+mod saved_permissions_tests;
 
 pub(super) fn test_backend(addr: std::net::SocketAddr, session: &str) -> Backend {
     let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();

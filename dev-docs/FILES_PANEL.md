@@ -3,6 +3,8 @@
 The right panel has three modes: **Workspace** (the default lazy tree),
 **Changes** (staged and unstaged files), and **Commits** (paginated history and
 commit details). Browsing a checkout is independent of conversation placement.
+For a panel script that moves a conversation to an issue or pull request,
+follow [work item branch selection and approval](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree).
 Rune's `packages/rune-app/src/files/` and `packages/rune-app/src/git/` retain
 their display state with the occurrence. Switching modes leaves the central
 reader open. With startup restoration enabled, Rune saves the occurrence's
@@ -10,37 +12,53 @@ selected Files mode and reapplies it after restart
 (`packages/rune-app/src/workspace/mod.rs`,
 `packages/rune-app/src/workspace/state/panel_state.rs`).
 
-Ordinary commits use the host Git hooks and signing configuration within
-bounded Git operations (`packages/server-rs/src/git/user_command.rs`,
-`packages/server-rs/src/git/mod.rs`). A failed ordinary commit leaves the
-staged changes available for retry. A failed commit or Replace keeps the
-draft and triggers a Changes refresh. Rune reports the failure only if
-the original checkout and tree epoch are still current
-(`packages/rune-app/src/git/settle.rs`).
+During a commit or **Replace**, opening the checkout picker keeps existing
+choices and defers its refresh until settlement; otherwise it refreshes while
+keeping current choices ([`refresh.rs`](../packages/rune-app/src/git/refresh.rs)).
+Switching checkouts stashes the user's commit draft with the previous checkout and loads
+the destination's draft or an empty field
+([`git/mod.rs`](../packages/rune-app/src/git/mod.rs),
+[`worktrees.rs`](../packages/rune-app/src/git/view/worktrees.rs)). A failed
+commit or **Replace** keeps the draft and triggers a
+Changes refresh; a `HEAD` conflict (`git_head_changed`) also refreshes checkouts
+and keeps **Replace** active even with nothing staged. Rune reports failures only
+while the original checkout and tree epoch remain current
+([`actions.rs`](../packages/rune-app/src/git/actions.rs),
+[`settle.rs`](../packages/rune-app/src/git/settle.rs)). See
+[Committing from a root or subfolder](#committing-from-a-root-or-subfolder) for
+server publication.
 
-Opening the checkout picker requests a refresh while keeping the current
-choices available. During a commit, the picker uses the existing inventory
-and defers the refresh until the mutation settles
-(`packages/rune-app/src/git/refresh.rs`). Switching checkouts stashes the
-typed commit draft with the previous checkout and loads the destination's
-draft or an empty field (`packages/rune-app/src/git/mod.rs`,
-`packages/rune-app/src/git/view/worktrees.rs`).
-Commit from the checkout root when staged changes lie outside the opened
-subfolder. A subfolder commit checks one index tree against HEAD (the empty
-tree on an unborn branch), including submodule changes, then publishes that
-exact tree with an expected-old ref update. Changes after the snapshot stay
-out of the commit
-(`packages/server-rs/src/git/scoped_commit.rs`).
+## Committing from a root or subfolder
 
-**Replace** requires a checked-out branch and sends its displayed ref and
-commit hash to `git-commit-amend/:head`. It skips commit hooks, builds from the
-captured index tree and the original commit's raw parents, and updates the
-displayed branch ref using the expected old hash. The server refuses shallow
-boundary commits and unsupported headers such as merge tags or signatures.
-A HEAD conflict refreshes the checkout and keeps the draft and Replace mode
-active, even with no staged changes
-(`packages/server-rs/src/git/scoped_commit.rs`,
-`packages/rune-app/src/git/actions.rs`, `packages/rune-app/src/git/settle.rs`).
+Open `pkg` inside a checkout, stage `pkg/file`, then stage an unrelated file
+from the repository root in another client. The two directories share an
+index. A commit from `pkg` refuses the outside change with HTTP 409. Open
+the checkout root to review and commit both changes together.
+
+Follow [`commit_inner`](../packages/server-rs/src/git/mod.rs) after worktree
+validation:
+
+- **Ordinary root commit.** CodeNomad invokes `git commit -m` on the host
+  with its [Git hooks and signing configuration](../packages/server-rs/src/git/user_command.rs).
+  Check the staged state again after a hook failure.
+- **Ordinary subfolder commit.** `pre-commit`, `prepare-commit-msg` and
+  `commit-msg` run before the [index snapshot](../packages/server-rs/src/git/index_lock.rs).
+  A hook can stage another file. [`checked_tree`](../packages/server-rs/src/git/scoped_commit.rs)
+  compares the captured tree with HEAD, or the empty tree on an unborn branch.
+  The check includes type changes and submodules even with
+  `diff.ignoreSubmodules=all`. Every changed path must be inside `pkg`.
+  The checkout's index stays locked through signing and publication of that
+  exact tree. Git must still find the expected old ref value. `post-commit`
+  runs best-effort after the lock drops.
+- **Replace.** The [displayed branch and commit](RUNE.md#staging-and-replacing-a-commit-in-changes)
+  identify the target. [Replacement](architecture.md#git-commit-replacement-path)
+  skips commit hooks and can change just the message. The subfolder check
+  still applies. Shallow boundaries and unsupported commit headers such as
+  signatures and merge tags block replacement.
+
+Compare both orders in the [index lock tests](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs):
+a concurrent unstage may already own the lock when the commit starts, or
+the commit may hold it when unstage tries to publish.
 
 ## Large inventories
 
@@ -79,6 +97,48 @@ the original object from the source. A staged binary-to-symlink change at
 a non-image path can show the binary fallback
 (`packages/server-rs/src/git/status_read.rs`, `packages/server-rs/src/git/preview.rs`).
 
+### When Git status reaches the entry limit
+
+At 8,192 and 8,193 distinct changed paths, both direct and saved-server
+`git-status` responses can return HTTP 200 with 8,192 rows. Response headers
+carry the difference across layers.
+
+1. **8,192 vs 8,193 on the server and relay.**
+   [`status_read.rs`](../packages/server-rs/src/git/status_read.rs) caps status
+   at 8,192 distinct paths: at 8,192 it omits truncation headers; at 8,193 it
+   returns 8,192 rows with `x-codenomad-git-status-truncated: 1` and
+   `x-codenomad-git-status-limit: 8192`. The
+   [saved-server relay](../packages/server-rs/src/previews/backend/relay.rs)
+   forwards both headers on `GET .../git-status`
+   ([`limits_tests.rs`](../packages/server-rs/src/previews/backend/limits_tests.rs)).
+2. **Client decoding.**
+   [`git_status`](../crates/codenomad-client/src/git/reads.rs) marks the
+   inventory truncated from the presence of `x-codenomad-git-status-truncated`
+   and rejects an 8,193-row body as `UnexpectedResponse`
+   ([client Git tests](../crates/codenomad-client/src/git/tests.rs)).
+3. **Prepared actions on truncation.**
+   Follow [`amend_tests.rs`](../packages/rune-app/src/git/amend_tests.rs): on a
+   complete 8,192-row status, enable **Replace** and open a discard
+   confirmation, then refresh into an identical 8,192-row body with
+   `x-codenomad-git-status-truncated: 1`.
+   [`settle.rs`](../packages/rune-app/src/git/settle.rs) clears index authority
+   and dismisses the pending discard while
+   [`changes_panel.rs`](../packages/rune-app/src/git/view/changes_panel.rs)
+   shows the truncation notice over the readable rows.
+   [`actions.rs`](../packages/rune-app/src/git/actions.rs) blocks commit,
+   **Replace**, staging/unstaging and discard; an armed **Replace** flag can
+   only be cleared and stays blocked on re-enable.
+4. **Recovery and the inverse order.**
+   Refresh back to a complete 8,192-row response without the truncation header:
+   staging, Commit, **Replace** and discard resume even with unchanged rows.
+   While the [recovery read is pending](../packages/rune-app/src/git/discard_amend_tests/status_and_scope.rs),
+   the previous truncation still blocks changes. If a complete response
+   arrives after another invalidation, `display_changes` clears truncation.
+   Staging, unstaging and toggling **Replace** can become available again.
+   Commit, submitting **Replace** and discard still require `can_use_checked_index()`.
+   Compare the [refresh cases](../packages/rune-app/src/git/tests/refresh_and_invalidation.rs)
+   for a pending file hint and a failed read.
+
 ## Folders without a repository
 
 A known uninitialized folder offers **Initialize Git** in Changes and
@@ -102,7 +162,16 @@ and history.
 The reader above the composer shows editable source, rendered Markdown or
 Mermaid, offline HTML where supported, images, binary fallback, or a read-only
 Git diff. The eye opens a preview; row selection can stay in the panel. Workspace
-and Git previews replace each other. A session switch, move or confirmed
+file previews also open at the project level without an active session,
+replacing the no-session view until closed or a conversation starts
+(`packages/rune-app/src/files/view/actions.rs`, `packages/rune-app/src/shell/mod.rs`).
+On-demand Workspace path lookup (`packages/rune-app/src/files/path_search.rs`)
+exposes `workspace_path_target`, `path_search_query` and `open_workspace_path`
+for the exact selected Workspace checkout even when the Files panel is hidden or
+no session is active, excluding directories, `.git` path segments and
+non-previewable paths (including backslashes on POSIX) and revalidating tab,
+backend, checkout, confirmation and detached-reader state before opening via the
+same reader entry points. Workspace and Git previews replace each other. A session switch, move or confirmed
 checkout removal closes its reader. Switching the Files panel's browsing
 checkout also closes an ordinary file reader, even if the conversation stays
 in place; session previews stay open. Hiding the panel leaves the reader open.
@@ -132,13 +201,10 @@ Rune returns to source when the native WebView blocks navigation or the web
 preview reports a leaving notification matching the mounted frame's nonce.
 Preserve the isolation in `packages/rune-app/src/files/html_preview/`.
 
-The source editor checks the on-disk version before saving and asks about
-external edits. Conflicts and uncertain writes preserve the draft. The next
-explicit **Save** rereads the target before deciding whether the requested
-content is already on disk, a conditional write can proceed, or an overwrite
-needs confirmation (`packages/rune-app/src/files/document/editor/save.rs`).
-Explicit **Refresh** of a dirty file asks for discard confirmation. Acceptance
-clears the draft and rereads the file; cancellation keeps the edits
+Source saves use the pre-`PUT` check in
+[Saving a source file](#saving-a-source-file). Explicit **Refresh** of a dirty
+file asks for discard confirmation. Acceptance clears the draft and rereads the
+file; cancellation keeps the edits
 (`packages/rune-app/src/files/document/editor.rs`).
 With restoration enabled, native Rune stores file drafts in the persistent
 profile's `workspace-file-drafts.json`. Web Rune uses a separate
@@ -162,6 +228,85 @@ dirty file drafts it cannot retain. If a file-draft checkpoint fails with
 no draft text to copy, the window still opens to report the save error
 (`packages/rune-app/src/workspace/persistence.rs`,
 `packages/rune-app/src/files/document/recovery.rs`).
+
+### Detaching a reader with unsaved edits
+
+In the [floating editor fixture](../packages/rune-app/src/files/view/tests/floating.rs),
+replace the contents of `main.rs` with `unsaved`, select `nsa` and leave
+`chat draft` in the composer. Detach the reader, then close its window.
+The editor returns with the selection intact and the file still dirty.
+The conversation keeps its own draft. Only [Save](#saving-a-source-file)
+starts the explicit write.
+
+On Windows, macOS and Linux, the project tab owns `files::Ui` and its
+document. Tabs share a native reader window. Only one window renders a
+given reader at a time. Follow [`detached.rs`](../packages/rune-app/src/files/detached.rs):
+
+1. `toggle` captures the selection and records the input and document scopes
+   before opening or reusing the window. `sync` checks both scopes when the
+   window is ready. Open `second.rs` while detachment of `first.rs` is
+   pending: the late callback leaves `second.rs` in the main window.
+2. `finish_open` remounts the reader and returns the main window to chat.
+   `remount` retains scroll state and clears the measured width. On tab
+   switches, `set_visible` keeps keyboard focus in the main window. Returning
+   to a detached reader triggers a fresh layout.
+3. Closing the floating window or docking calls `redock`. A live
+   [offline HTML view](../packages/rune-app/src/files/html_preview/mod.rs)
+   needs a ready controller to change parents. If detaching fails, the
+   reader stays docked. If transfer back fails, `redock` closes the HTML
+   view and shows the document source.
+
+For a lost selection, check [the transfer](../packages/rune-app/src/files/view/transfer.rs).
+`TextEdit` retains the editor selection. Rendered Markdown can transfer one
+selected node by relative path and range. Restoration requires the same
+document scope, revision and display mode. A source text range also needs
+the same fold generation.
+
+### Saving a source file
+
+Start with `first.txt` containing `a`. Edit it to `b` and save while an
+earlier preview read is still pending. Which version belongs in the write?
+The [post-gesture fixture](../packages/rune-app/src/files/document/editor/tests/fencing_and_lifecycle.rs)
+checks that the PUT contains `b` and the version `after-gesture` returned by
+the second read.
+
+1. **Capture the edit.** **Save** or its shortcut
+   ([`view/editor.rs`](../packages/rune-app/src/files/view/editor.rs)) calls
+   [`Editor::save`](../packages/rune-app/src/files/document/editor/save.rs).
+   It checks scope, readiness and the 5 MiB limit on both draft text and
+   the bytes produced after restoring the byte order mark and line endings
+   ([`source_text.rs`](../packages/rune-app/src/files/document/source_text.rs)).
+   It snapshots those bytes and calls
+   [`Reader::reread`](../packages/rune-app/src/files/reader.rs), cancelling
+   the older preview request and starting a fresh `/files/preview` read.
+2. **External-edit check.**
+   [`Editor::poll`](../packages/rune-app/src/files/document/editor/sync.rs)
+   hands that receipt to `checked`. Failed or non-text reads stop with `Read`
+   or `ReadOnly`. If the disk contains the bytes of a prior uncertain save,
+   those bytes become the baseline. If the disk already contains the requested
+   edit, the check succeeds without a PUT. Otherwise, a missing or empty
+   `version` stops the write with `MissingVersion`. Changed disk bytes, or a recovered
+   draft whose version mismatches, open overwrite confirmation
+   ([`save_and_conflicts.rs`](../packages/rune-app/src/files/document/editor/tests/save_and_conflicts.rs)).
+3. **Overwrite confirmation.**
+   The dialog focuses **Cancel**
+   ([`view/tests/editor.rs`](../packages/rune-app/src/files/view/tests/editor.rs)).
+   The [dialog callback](../packages/rune-app/src/files/view/editor.rs)
+   checks the input and document scopes. [`Editor::confirm`](../packages/rune-app/src/files/document/editor/sync.rs)
+   checks reader readiness and the pending confirmation ID.
+   **Cancel** keeps the draft with no `PUT`;
+   closing, suspending or going offline cancels the check.
+4. **Conditional `PUT`.**
+   An unchanged baseline or confirmed overwrite calls `write`, which fences
+   preview reads. [`write_file`](../crates/codenomad-client/src/files.rs) then
+   sends `PUT /api/workspaces/:id/files/content` with `directory` and `path`
+   in the query and `contents` and `expectedVersion` in the JSON body.
+   The [client fixture](../crates/codenomad-client/src/files_write_tests.rs)
+   checks that the version passes through unchanged, including embedded quotes.
+   A successful response can carry the next version in `ETag`. A `409` or
+   transport failure preserves the draft. Follow the
+   [server write](architecture.md#conditional-file-write-path) and
+   [the draft after the response](RUNE.md#settling-a-file-save-after-put).
 
 ### Hide whitespace-only changes
 
@@ -189,6 +334,71 @@ index and worktree scope before restoring. It refuses to restore through an
 obstructing parent or to undo a staged deletion if a worktree entry occupies
 that path
 (`packages/rune-app/src/git/actions.rs`, `packages/server-rs/src/git/discard.rs`).
+
+## Why does a complete search return part of a line?
+
+`truncated` describes the search across files and matching lines. Each
+line has a separate excerpt budget. In the [server tests](../packages/server-rs/src/files/content_search/tests.rs),
+`src/a.txt` has two matching lines. With `limit=2`, both fit and
+`truncated` is false. With `limit=1`, the [scanner](../packages/server-rs/src/files/content_search/scan.rs)
+finds a second matching line, omits it and sets `truncated` to true.
+
+To check a highlight, slice the returned `text` using the half-open UTF-8
+byte ranges in `submatches`. In `long_line_excerpt_stays_utf8_bounded_and_includes_full_match`,
+`NEEDLE` starts after 220 copies of `é` (440 bytes). The
+[matcher](../packages/server-rs/src/files/content_search/matcher.rs)
+keeps 120 bytes of leading context in this example. The range in the
+excerpt is `120..126`. Use `path` and the one-based `line` to locate the
+source line.
+
+Case conversion can change the byte count too. In `İi`, lowercasing `İ`
+produces `i` plus a combining dot. A case-insensitive search for `i` skips
+that partial match and returns `2..3` for the final `i`. The
+[client decoder](../crates/codenomad-client/src/files/content_search.rs)
+rejects ranges that split a UTF-8 character or overlap a previous match.
+
+## Opening a matching line from Workspace
+
+In **Files → Workspace**, enter `café` followed by one space and turn on
+**Match case**. The [view fixture](../packages/rune-app/src/files/view/tests/content_search.rs)
+starts on the launcher with a project open and no selected conversation.
+The server sees the first search only when the user chooses **Search**
+or presses **Enter**.
+
+1. **Count the lines.** [Submit](../packages/rune-app/src/files/content_search.rs)
+   passes the literal query, including the space, to `search_file_contents`
+   on the visible read lane with a 100-line limit. The fixture returns
+   `line3 café and café again` from `notes.txt`. The
+   [results view](../packages/rune-app/src/files/view/content_search.rs)
+   shows **1 matching line** and a truncation notice. The two
+   [highlights](../crates/rune-theme-codenomad/src/workspace_tree_search.rs)
+   use UTF-8 byte ranges `6..12` and `16..22` within the excerpt.
+2. **Open the row.** `open_content_search_result` passes `notes.txt` and
+   `FileLineTarget { start_line: 3, start_col: None, end_line: None }`
+   to `open_at`. The [editor](../packages/rune-app/src/files/document/editor/position.rs)
+   places both ends of the selection at byte 12, just after `line1\nline2\n`.
+   If the preview arrives before the project identity, check `pending_target`
+   while the draft is still read-only. The [editor fixture](../packages/rune-app/src/files/document/editor/tests/project_and_peers.rs)
+   checks that the target survives attachment to the project.
+3. **Return to the list.** Edit the file and close the reader. The tab
+   retains the unsaved file edit, the composer draft, the query and its
+   result. **Back to files** restores the tree. **Show results** brings
+   the row back. **Ctrl/Cmd+F** searches within a file independently.
+
+**If a click appears to do nothing**, compare the result ID, directory,
+query and case setting with the settled search. In the
+[stale row fixture](../packages/rune-app/src/files/content_search/tests.rs),
+`first.rs` and `second.rs` both occupy row zero in successive searches.
+The first ID is rejected after the second response arrives. Only the
+second ID opens `second.rs`.
+
+Editing the query or toggling **Match case** cancels the read and clears
+results until the next submit. **Cancel**, hiding the panel, leaving the
+tab or going offline cancels a pending read and preserves settled results.
+Opening a preview requires a visible, online panel. Changing the directory
+or backend or stopping the workspace clears the results and drops the
+pending receiver. Surface `FileError::Unavailable` through the localized
+error state; never fall back to a path search.
 
 ## Backend boundaries
 
@@ -218,10 +428,7 @@ that path
   the quoted SHA-256 version as `version` and `ETag`. `PUT
   /api/workspaces/:id/files/content` accepts one version selector
   (`expectedVersion` or `If-Match`), or neither for an unconditional save.
-  The backend rejects contents over 5 MiB before writing. Rune checks both
-  the draft text and encoded file bytes against that limit, keeping the
-  draft intact if either is too large
-  (`packages/rune-app/src/files/document/editor/save.rs`).
+  The backend rejects contents over 5 MiB before writing.
   Both selectors, repeated `If-Match` headers, an empty body selector or a
   blank header return 400. A save fences both the browsing checkout and the
   resolved target against deletion through the blocking write, including
@@ -233,10 +440,10 @@ that path
   save compares the supplied version with bytes from the current
   handle, so hard-link aliases share the version check. A conditional save
   returns 409 for a missing target, a mismatched version or a target that
-  grew beyond 5 MiB. Success returns 204 with the new `ETag`.
-  Rune sends the exact directory, path and observed version; a reread without
-  a usable version stops the editor before dispatching a write
-  (`packages/server-rs/src/files/mod.rs`, `crates/codenomad-client/src/files/`).
+  grew beyond 5 MiB. Success returns 204 with the new `ETag`
+  (`packages/server-rs/src/files/preview.rs`,
+  `packages/server-rs/src/files/put.rs`; see
+  [Saving a source file](#saving-a-source-file) for Rune's pre-`PUT` checks).
 - The server stages and flushes data alongside the resolved target before
   replacement. Immediately before publication it rechecks the parent and
   target identities and compares the expected version again for a conditional
@@ -259,10 +466,35 @@ that path
 - A successful save invalidates cached and in-flight file searches covering
   the logical path or resolved target, including searches through links from
   other workspaces (`packages/server-rs/src/search/cache.rs`).
+- `GET /api/workspaces/:id/files/content-search` (`directory`, optional
+  `worktree`, required single-line Unicode literal `q` with significant spaces
+  up to 512 bytes, `case_sensitive` default `false`, `limit` 1..200 default
+  100) searches preview-readable UTF-8 text files (up to 5 MiB, NUL-free) in
+  the selected workspace or owned worktree without requiring a session. Unlike
+  `files/search`, traversal stays physically confined to the canonical checkout
+  root: symlinks and Windows reparse points resolving outside the root or into
+  protected names (`.git`, reserved names) are skipped, and canonical directory
+  identities prevent loop or duplicate traversal. VCS directories (`.git`,
+  `.hg`, `.svn`), default ignored build/dependency directories, `.ignore`
+  rules, and project `.gitignore` rules (when `respectGitignore` is enabled)
+  are excluded. Four searches can run at once; saturation returns 503 with
+  `Retry-After: 1`. Dropping a request signals cancellation. `truncated: true`
+  indicates that a scan budget (10,000 files, 64 MiB, 5,000 directories or
+  5 s), the response budget (512 KiB) or the result limit stopped the scan.
+  Each line contributes up to 32 matches within an excerpt of 400 bytes,
+  expanded to fit a longer first match. Each matching line returns a
+  preview-valid relative `path`, 1-based `line` (initial UTF-8 BOM stripped;
+  `\r\n`, `\n` and `\r` each count as one line break), a terminator-free UTF-8
+  `text` excerpt, and sorted disjoint non-empty UTF-8 byte ranges `submatches`
+  relative to `text` (`packages/server-rs/src/files/content_search/`,
+  `crates/codenomad-client/src/files/content_search.rs`). `Backend::search_file_contents`
+  validates the response bounds and maps missing routes (non-workspace 404) or
+  503/501 to `FileError::Unavailable` while preserving
+  `FileError::WorkspaceUnavailable` and access errors.
 - Staging passes exact, NUL-delimited names to `git update-index` with the
   host's clean filters and newline normalization. Staging accepts directories
   only as indexed gitlinks. If a directory replaces a selected file, staging
-  leaves its children untouched. Checkout-root commits use `git commit`
+  leaves its children untouched
   (`packages/server-rs/src/git/mod.rs`, `packages/server-rs/src/git/stage_scope.rs`).
 - Unstage removes the selected index entries before restoring exact file
   and gitlink entries from the captured HEAD. Selecting both ends of a

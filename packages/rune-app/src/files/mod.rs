@@ -1,9 +1,13 @@
+pub mod content_search;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) mod detached;
 pub mod document;
 mod errors;
 pub(crate) mod html_preview;
 mod layout;
 mod links;
 mod markdown_images;
+mod path_search;
 mod presentation;
 pub mod reader;
 pub mod request;
@@ -11,13 +15,52 @@ pub mod search;
 pub mod state;
 mod ui;
 pub(crate) mod view;
+pub(crate) use path_search::{
+    WorkspacePathTarget, open_workspace_path, path_search_query, workspace_path_matches,
+    workspace_path_target,
+};
 pub use ui::Ui;
 pub(crate) use view::tree;
 
 pub(crate) fn has_preview(s: &crate::State) -> bool {
-    s.files
-        .as_ref()
-        .is_some_and(|ui| ui.reader.target().is_some())
+    s.files.as_ref().is_some_and(Ui::has_preview)
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn reader_detach_pending(s: &crate::State) -> bool {
+    s.document_window.pending.is_some()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub(super) fn reader_detach_pending(_s: &crate::State) -> bool {
+    false
+}
+
+/// Returns whether the active file reader cannot be closed or replaced right now
+/// (detach/redock in flight, pending save/check, reader IME composition, or an open confirmation).
+pub(super) fn reader_transition_blocked(s: &crate::State) -> bool {
+    reader_detach_pending(s)
+        || s.files.as_ref().is_some_and(|files| {
+            files.document.pending()
+                || files.document.edit().is_composing()
+                || files.document.confirmation().is_some()
+        })
+}
+
+/// Closes a clean, idle, docked file preview to reveal the active conversation while leaving
+/// detached reader windows, unsaved/pending edits, IME composition and open confirmations intact.
+pub(crate) fn close_clean_docked_preview(s: &mut crate::State) {
+    if reader_transition_blocked(s) {
+        return;
+    }
+    if let Some(files) = &mut s.files
+        && files.has_preview()
+        && !files.document.has_unsaved_edits()
+        && !files.document.dirty()
+        && !files.document.writing()
+    {
+        files.close_reader();
+    }
 }
 
 pub(crate) fn is_local(s: &crate::State) -> bool {
@@ -40,9 +83,9 @@ pub(crate) fn can_list_backend(s: &crate::State, backend: &crate::backend::Backe
 }
 
 pub(crate) fn modal_open(s: &crate::State) -> bool {
-    s.files
-        .as_ref()
-        .is_some_and(|ui| ui.document.confirmation().is_some() || ui.actions.is_menu_open())
+    s.files.as_ref().is_some_and(|ui| {
+        (!ui.detached && ui.document.confirmation().is_some()) || ui.actions.is_menu_open()
+    })
 }
 
 pub(crate) fn poll_notices(s: &mut crate::State) -> bool {
@@ -89,6 +132,19 @@ pub(crate) fn open_session_path_at(
         return false;
     };
     ui.open_session_path_at(directory, path, line_target)
+}
+
+pub(crate) fn poll_shell(
+    s: &mut crate::State,
+    now: f64,
+    deferred: bool,
+    tx: &mut rune::Tx,
+) -> bool {
+    if deferred {
+        html_preview::sync(s, tx)
+    } else {
+        poll(s, now, tx)
+    }
 }
 
 pub(crate) fn poll(s: &mut crate::State, now: f64, tx: &mut rune::Tx) -> bool {
@@ -153,6 +209,7 @@ pub(crate) fn detach_session(s: &mut crate::State) -> bool {
         let mut backend = launcher.connection.clone()?;
         backend.workspace.clone_from(&launcher.project.as_ref()?.id);
         backend.session.clear();
+        backend.session_directory = None;
         Some(backend)
     });
     let is_online = s.screen.launcher().is_some_and(|launcher| {

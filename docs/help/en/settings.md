@@ -20,7 +20,7 @@ Most choices apply immediately, including Mission preferences, which save each c
 
 The selected right-panel tab and Files mode are saved separately for each project tab. Your latest explicit choices supply defaults for new tabs; panel sizes, tab order, customization and appearance remain shared layout/preferences.
 
-**Stats** covers the entire connected OpenCode service (all projects, independent clones and subsessions), not only the opened folder, for the last 7, 30, 90 or 365 days. It needs an open project and shows OpenCode's recorded tokens and cost, not provider invoices or subscription allowances; previous saved totals can appear while it refreshes. Plan quotas belong to the **Usage** Status section.
+**Stats** defaults to **Entire service** (all projects, independent clones and subsessions on the connected OpenCode service) with **Tools** set to **None** for the last 7, 30, 90 or 365 days. Use **Scope** to filter to the **Current project** (the opened workspace's OpenCode project; workspaces in the shared global scope report an error instead of falling back to the service), **Tools** to show **Summary** totals or per-tool **Detail** (including median duration), and **Previous period**, **Next period** and **Latest** to step through contiguous non-overlapping windows with their exact effective dates (**Next period** stays aligned to the initial window until you choose **Latest**). It needs an open project and shows OpenCode's recorded tokens and cost, not provider invoices or subscription allowances; previous saved totals can appear only while refreshing the default service view. Large model or tool tables paginate in 25-row pages across all returned items using **First**, **Previous**, **Next** and **Last**, and windows that exceed server size limits ask for a shorter period or fewer tool details. Plan quotas belong to the **Usage** Status section.
 
 ## Language and appearance {#language-appearance}
 
@@ -109,6 +109,8 @@ Browser/OS permission belongs to the device and application origin; a saved pref
 The bell/history unread count, which only counts notifications routed to History, drives the browser favicon dot and native application badge. Viewing a conversation marks its notifications as read. Under **App icon**, **Show conversation status** makes the icon count conversations waiting for an answer or finished and not yet viewed instead; on Windows, the taskbar button also shows an amber bar while one waits and a moving bar while one works.
 
 If your system supports notification actions, clicking a notification opens the conversation if it’s still open. Whether the window comes to the front depends on your desktop environment.
+
+In a supported HTTPS browser or installed web app (add CodeNomad to the Home Screen first on iOS), **Push notifications** lets you enable background Web Push alerts for **Direct messages**, **Needs input** and **Session completed**. Push alerts show generic labels without message text or session IDs; opening one resolves the target thread after authentication, and unpairing or revoking the device unsubscribes it automatically.
 
 ## Advanced options {#advanced}
 

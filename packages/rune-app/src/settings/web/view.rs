@@ -214,10 +214,12 @@ fn push_dialogs(panel: &Panel, prefs: &Preferences, layers: &mut Vec<El>) {
         layers.push(super::super::config_files::confirm_discard(
             |s: &mut State, accept, _| {
                 s.settings.web.confirm_config_close = false;
+                let mut prefs = s.settings.shared.borrow_mut();
                 if accept {
                     s.settings.web.config_files.discard_draft();
-                    let mut prefs = s.settings.shared.borrow_mut();
                     request_close_panel(&mut s.settings.web, &mut prefs);
+                } else {
+                    s.settings.web.sync_general_memory(&mut prefs);
                 }
             },
         ));
@@ -225,10 +227,12 @@ fn push_dialogs(panel: &Panel, prefs: &Preferences, layers: &mut Vec<El>) {
         layers.push(super::super::config_files::confirm_discard(
             |s: &mut State, accept, _| {
                 s.settings.web.confirm_palette_close = false;
+                let mut prefs = s.settings.shared.borrow_mut();
                 if accept {
-                    let mut prefs = s.settings.shared.borrow_mut();
                     s.settings.web.general.discard_draft(&mut prefs);
                     request_close_panel(&mut s.settings.web, &mut prefs);
+                } else {
+                    s.settings.web.sync_general_memory(&mut prefs);
                 }
             },
         ));
@@ -236,10 +240,12 @@ fn push_dialogs(panel: &Panel, prefs: &Preferences, layers: &mut Vec<El>) {
         layers.push(super::super::config_files::confirm_discard(
             |s: &mut State, accept, _| {
                 s.settings.web.confirm_memory_close = false;
+                let mut prefs = s.settings.shared.borrow_mut();
                 if accept {
                     s.settings.web.memory_editor.close();
-                    let mut prefs = s.settings.shared.borrow_mut();
                     request_close_panel(&mut s.settings.web, &mut prefs);
+                } else {
+                    s.settings.web.sync_general_memory(&mut prefs);
                 }
             },
         ));
@@ -305,8 +311,11 @@ fn push_dialogs(panel: &Panel, prefs: &Preferences, layers: &mut Vec<El>) {
                         apply_web_section(&mut s.settings.web, &mut prefs, next_section);
                         drop(prefs);
                         s.settings.web.narrow.close_picker_focus(tx);
+                        return;
                     }
                 }
+                let mut prefs = s.settings.shared.borrow_mut();
+                s.settings.web.sync_general_memory(&mut prefs);
             },
         ));
     }

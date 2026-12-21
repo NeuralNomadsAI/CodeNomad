@@ -313,23 +313,33 @@ fn keeping_temporary_workspace_records_folder_and_custom_name_in_recent_folders(
 #[test]
 fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_not_temporary_skips_patch()
  {
-    let server = MockServer::start(vec![
-        // 1. First Keep succeeds while saved-server tab is active -> patches primary host recentFolders.
-        MockReply {
-            status: "200 OK",
-            body: r#"{"ok":true}"#.into(),
-        },
-        // 2. Second Keep in a row while saved-server tab is active -> chains on optimistic snapshot.
-        MockReply {
-            status: "200 OK",
-            body: r#"{"ok":true}"#.into(),
-        },
-        // 3. Keep returns 409 temporary_not_temporary -> clears mark without overwriting recentFolders.
-        MockReply {
-            status: "409 Conflict",
-            body: r#"{"error":"temporary_not_temporary"}"#.into(),
-        },
-    ]);
+    let server = MockServer::start_with_ui_state(
+        vec![
+            // 1. First Keep succeeds while saved-server tab is active -> patches primary host recentFolders.
+            MockReply {
+                status: "200 OK",
+                body: r#"{"ok":true}"#.into(),
+            },
+            // 2. Second Keep in a row while saved-server tab is active -> chains on optimistic snapshot.
+            MockReply {
+                status: "200 OK",
+                body: r#"{"ok":true}"#.into(),
+            },
+            // 3. Keep returns 409 temporary_not_temporary -> clears mark without overwriting recentFolders.
+            MockReply {
+                status: "409 Conflict",
+                body: r#"{"error":"temporary_not_temporary"}"#.into(),
+            },
+        ],
+        json!({
+            "recentFolders": [],
+            "remoteServers": [{
+                "id": "srv-remote",
+                "name": "Remote",
+                "baseUrl": "http://127.0.0.1:9999"
+            }]
+        }),
+    );
     let mut rt = connected_runtime(server.backend.clone());
     open_fixture_tab(
         &mut rt,
@@ -357,33 +367,16 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
     );
     let temp_key_2 = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
     rt.update(|s, tx| {
-        crate::settings::fixture_state(
-            s,
-            serde_json::json!({
-                "locale": "en",
-                "recentFolders": [],
-                "remoteServers": [{
-                    "id": "srv-remote",
-                    "name": "Remote",
-                    "baseUrl": "http://127.0.0.1:9999"
-                }]
-            }),
-        );
         workspace::rename_tab(s, &temp_key, "BG Kept");
         workspace::rename_tab(s, &temp_key_2, "BG Kept 2");
         // Switch launcher to a saved server while keeping both primary-host temp tabs open.
         workspace::new_tab(s, tx);
+        let profile = crate::settings::remote_servers_snapshot(s)
+            .into_iter()
+            .next()
+            .expect("seeded saved server profile");
         if let Some(l) = s.screen.launcher_mut() {
-            let profile = codenomad_client::settings::servers::RemoteServerProfile {
-                id: "srv-remote".into(),
-                name: "Remote".into(),
-                base_url: "http://127.0.0.1:9999".into(),
-                skip_tls_verify: false,
-                tls_pin: None,
-                ssh: None,
-                extra: Default::default(),
-            };
-            let remote = Backend::unauthenticated("http://127.0.0.1:9999").unwrap();
+            let remote = Backend::unauthenticated(&profile.base_url).unwrap();
             crate::launcher::saved_server::activate(
                 l,
                 Some(crate::launcher::saved_server::Selection::fixture_connected(
@@ -397,6 +390,12 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
             assert!(keep_tab(s, &temp_key, tx));
         });
     });
+    let launcher_tab_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    let has_recent = |s: &State, path: &str, name: &str| {
+        crate::settings::recent_folders(s)
+            .iter()
+            .any(|(p, _, n)| p == path && n.as_deref() == Some(name))
+    };
     wait_until(&mut rt, |s| {
         !s.temporary.in_flight()
             && server
@@ -405,19 +404,23 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
                 .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
                 .count()
                 == 1
+            && has_recent(s, "/tmp/cn-primary-bg", "BG Kept")
     });
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().active_key(),
+        launcher_tab_key,
+        "active tab must stay on the saved-server launcher tab during primary-host Keep"
+    );
     assert!(
-        rt.state
-            .screen
-            .launcher()
-            .is_some_and(|l| l.saved_server.is_some()),
+        rt.state.screen.launcher().is_some_and(|l| {
+            l.saved_server
+                .as_ref()
+                .is_some_and(|sel| sel.profile.id == "srv-remote")
+        }),
         "saved server selection must remain active during primary-host Keep"
     );
     assert!(
-        crate::settings::recent_folders(&rt.state)
-            .iter()
-            .any(|(path, _, name)| path == "/tmp/cn-primary-bg"
-                && name.as_deref() == Some("BG Kept")),
+        has_recent(&rt.state, "/tmp/cn-primary-bg", "BG Kept"),
         "remember_kept_recent must update local settings snapshot so chained Keeps do not overwrite earlier recents"
     );
 
@@ -435,7 +438,31 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
                 .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
                 .count()
                 == 2
+            && has_recent(s, "/tmp/cn-primary-bg", "BG Kept")
+            && has_recent(s, "/tmp/cn-primary-bg-2", "BG Kept 2")
     });
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().active_key(),
+        launcher_tab_key,
+        "active tab must stay on the saved-server launcher tab after chained primary-host Keep"
+    );
+    assert!(
+        rt.state.screen.launcher().is_some_and(|l| {
+            l.saved_server
+                .as_ref()
+                .is_some_and(|sel| sel.profile.id == "srv-remote")
+        }),
+        "saved server selection must remain active after chained primary-host Keep"
+    );
+    assert!(
+        workspace::temporary_tab_info(&rt.state, &temp_key_2).is_none(),
+        "second kept tab must clear its temporary mark"
+    );
+    assert!(
+        has_recent(&rt.state, "/tmp/cn-primary-bg", "BG Kept")
+            && has_recent(&rt.state, "/tmp/cn-primary-bg-2", "BG Kept 2"),
+        "client recent folders must retain both kept folders and names after chained primary-host Keep"
+    );
     let second_patch = server
         .requests()
         .into_iter()

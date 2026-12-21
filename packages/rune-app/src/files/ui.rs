@@ -28,6 +28,7 @@ pub struct Ui {
     pub document: Box<Editor>,
     pub reader: Box<Reader>,
     pub tree: Box<Tree>,
+    pub content_search: Box<super::content_search::ContentSearch>,
     pub rows: Vec<Row>,
     pub(super) rows_version: u64,
     pub panel: bool,
@@ -37,6 +38,7 @@ pub struct Ui {
     pub(super) actions: Box<super::view::Actions>,
     pub host_width: Option<f32>,
     pub(super) reader_width: Option<f32>,
+    pub(super) detached: bool,
     pub(super) backend: Backend,
     reads: Reads,
     collation: std::result::Result<Collation, String>,
@@ -72,6 +74,24 @@ impl Ui {
         self.online
     }
 
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub(crate) fn has_preview(&self) -> bool {
+        !self.detached && self.reader.target().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_detached(&self) -> bool {
+        self.detached
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_set_detached(&mut self, detached: bool) {
+        self.detached = detached;
+    }
+
     pub(crate) fn retained_bytes(
         &self,
         seen_file_drafts: &mut std::collections::HashSet<usize>,
@@ -82,6 +102,7 @@ impl Ui {
             .saturating_add(self.document.clean_retained_bytes(seen_file_drafts))
             .saturating_add(self.pictures.retained_bytes())
             .saturating_add(self.tree.retained_bytes())
+            .saturating_add(self.content_search.retained_bytes())
             .saturating_add(self.rows.len().saturating_mul(size_of::<Row>()))
     }
 
@@ -97,6 +118,7 @@ impl Ui {
             .saturating_add(self.presentation.retained_bytes())
             .saturating_add(self.pictures.retained_bytes())
             .saturating_add(self.tree.retained_bytes())
+            .saturating_add(self.content_search.retained_bytes())
             .saturating_add(self.rows.len().saturating_mul(size_of::<Row>()))
     }
 
@@ -108,6 +130,7 @@ impl Ui {
         let mut freed = self.pictures.evict();
         freed = freed.saturating_add(self.presentation.evict_image(self.wake.clone()));
         freed = freed.saturating_add(self.tree.evict_listings());
+        freed = freed.saturating_add(self.content_search.evict_results());
         freed = freed.saturating_add(self.rows.len().saturating_mul(size_of::<Row>()));
         self.rows.clear();
         self.rows_version = self.rows_version.wrapping_add(1);
@@ -129,6 +152,12 @@ impl Ui {
 
     pub fn new(backend: Backend, directory: String, reads: Reads, wake: Wake) -> Self {
         let (out, incoming) = bounded(16);
+        let content_search = Box::new(super::content_search::ContentSearch::new(
+            &backend,
+            directory.clone(),
+            reads.clone(),
+            wake.clone(),
+        ));
         let mut tree = Box::new(Tree::new(directory));
         tree.bind(&backend.client);
         Self {
@@ -142,6 +171,7 @@ impl Ui {
             )),
             reader: Box::new(Reader::new(backend.clone(), reads.clone(), wake.clone())),
             tree,
+            content_search,
             rows: vec![],
             rows_version: 0,
             panel: false,
@@ -151,6 +181,7 @@ impl Ui {
             actions: Default::default(),
             host_width: None,
             reader_width: None,
+            detached: false,
             backend,
             reads,
             collation: Collation::try_default(),
@@ -198,6 +229,7 @@ impl Ui {
         }
         self.document.activate(active);
         self.reader.activate(active);
+        self.content_search.activate(active);
         self.demand();
     }
     pub fn show(&mut self, show: bool) {
@@ -206,6 +238,7 @@ impl Ui {
         }
         if !show {
             self.tree_scroll.retain_for_remount();
+            self.content_search.hide();
         }
         self.panel = show;
         self.demand();
@@ -217,6 +250,7 @@ impl Ui {
             if !self.session_preview() {
                 self.close_reader();
             }
+            self.content_search.switch_directory(directory.clone());
             self.tree.switch(directory);
             self.demand();
         }
@@ -231,6 +265,7 @@ impl Ui {
     pub fn detach_session(&mut self) {
         self.close_reader();
         self.backend.session.clear();
+        self.backend.session_directory = None;
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
         let renewed = !self.uses_connection(backend);
@@ -246,11 +281,14 @@ impl Ui {
         }
     }
     pub(crate) fn switch_session(&mut self, backend: &Backend) {
+        let connection_changed = !self.uses_connection(backend);
         self.close_reader();
         self.backend = backend.clone();
         self.tree.bind(&backend.client);
         self.reader.rebind_session(backend);
         self.document.rebind_session(backend);
+        self.content_search
+            .rebind_backend(backend, connection_changed);
     }
     pub fn online(&mut self, online: bool) {
         if !online {
@@ -258,6 +296,7 @@ impl Ui {
         }
         self.document.online(online && !self.stopped);
         self.reader.online(online && !self.stopped);
+        self.content_search.online(online && !self.stopped);
         if self.online == online {
             return;
         }
@@ -322,10 +361,9 @@ impl Ui {
             WorkspaceEvent::Stopped { workspace_id, .. }
                 if workspace_id == self.backend.workspace =>
             {
-                self.pictures.suspend();
                 self.tree.close();
-                self.document.close();
-                self.reader.close();
+                self.close_reader();
+                self.content_search.stop();
                 self.pending = None;
                 self.stopped = true;
                 self.actions.revoke();
@@ -397,76 +435,6 @@ impl Ui {
         }
         self.tree.select(path.into());
         true
-    }
-
-    pub fn navigate_event(
-        &mut self,
-        path: &str,
-        event: &rune::KeyEvent,
-        rtl: bool,
-        tx: &mut rune::Tx,
-    ) -> bool {
-        use rune_theme_codenomad::workspace_tree::{TreeNavAction, TreeNodeState, decode_tree_key};
-        let Some(index) = self.rows.iter().position(|row| row.entry.path == path) else {
-            return false;
-        };
-        let row = &self.rows[index];
-        let action = decode_tree_key(event, self.rows.len(), Some(index), 10, false, rtl, |r| {
-            let current = &self.rows[r];
-            let has_visible_children = self
-                .rows
-                .get(r + 1)
-                .is_some_and(|child| child.parent == current.entry.path);
-            let parent_row = (current.parent != ".")
-                .then(|| {
-                    self.rows
-                        .iter()
-                        .position(|cand| cand.entry.path == current.parent)
-                })
-                .flatten();
-            TreeNodeState {
-                is_branch: current.expanded.is_some(),
-                expanded: current.expanded == Some(true),
-                has_visible_children,
-                parent_row,
-            }
-        });
-        match action {
-            TreeNavAction::Activate { .. } => {
-                if !tx.key_repeat() {
-                    self.select(path.into(), row.expanded.is_some());
-                }
-                true
-            }
-            TreeNavAction::Expand { .. } | TreeNavAction::Collapse { .. } => {
-                if !tx.key_repeat() {
-                    self.select(path.into(), true);
-                }
-                true
-            }
-            TreeNavAction::Move { row: target, .. } => {
-                let next = self.rows[target].entry.path.clone();
-                self.focus_row(next, tx);
-                true
-            }
-            TreeNavAction::Consume => {
-                let forward = if rtl {
-                    rune::Key::Left
-                } else {
-                    rune::Key::Right
-                };
-                !(row.expanded.is_none() && event.key == forward)
-            }
-            TreeNavAction::Ignored | TreeNavAction::SelectAll | TreeNavAction::TypeAhead(_) => {
-                false
-            }
-        }
-    }
-    fn focus_row(&mut self, path: String, tx: &mut rune::Tx) {
-        let key = format!("file-row-{path}");
-        tx.focus_when_shown(&key, true);
-        tx.scroll_into_view_in("workspace-tree-scroll", key);
-        self.tree.select(path);
     }
     pub(super) fn previews(&self, path: &str) -> bool {
         self.reader
@@ -553,7 +521,7 @@ impl Ui {
         self.open_at(directory, path, self.session_preview, line_target)
     }
 
-    fn open_at(
+    pub(super) fn open_at(
         &mut self,
         directory: String,
         path: String,
@@ -582,6 +550,7 @@ impl Ui {
         super::links::open(self, href, tx);
     }
     pub fn close_reader(&mut self) {
+        self.detached = false;
         self.session_preview = false;
         self.rendered_format = false;
         self.pictures.suspend();
@@ -705,12 +674,14 @@ impl Ui {
                 .target()
                 .is_some_and(|target| target.directory != self.tree.directory())
         {
-            self.reader.close();
-            self.document.close();
+            self.close_reader();
             changed = true;
         }
         self.reader
             .activate(self.active && !self.document.writing());
+        changed |=
+            self.content_search
+                .poll(&self.backend, self.tree.directory(), self.actions_ready());
         changed |= self.reader.poll(now);
         changed |= self.document.poll(&mut self.reader);
         changed |= self
@@ -782,5 +753,6 @@ impl Ui {
     }
 }
 
+mod nav;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

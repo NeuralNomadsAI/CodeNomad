@@ -1,4 +1,4 @@
-use super::input::changed;
+use super::input::{attachment_removed, changed};
 use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
@@ -110,7 +110,7 @@ pub(super) fn section(s: &State, scope: &Rc<()>, locale: &'static str) -> Option
             screen::action_tx(scope, move |s, tx| {
                 if s.composer.draft.attachments.get(index) == Some(&captured) {
                     s.composer.draft.remove(&mut s.draft, index);
-                    changed(s, tx);
+                    attachment_removed(s, tx);
                     tx.focus("composer", false);
                 }
             }),

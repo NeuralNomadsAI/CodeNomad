@@ -71,15 +71,58 @@ The **Restore previous state** card in Settings → General (`packages/rune-app/
 
 Every other non-active named scope (`scope:<scope>`) offers deletion when its status is `Available` (disabled when `InUse` or `Unknown`):
 
-- **In-use probing (`dir_in_use`, `rune_scope_status`)** fails closed on unreadable directories or symlinks/junctions and checks: Rune's `<scope>.profile.lock` and `<scope>.host.lock`; cross-host `client-state/election/` and `election/` owner/participant files (excluding Rune's own `rune-storage-*` witnesses, which are covered by `rune_scope_status`); lockfiles (`client-state.primary.lock`, `client-state.registration.lock`, `lockfile`, `SingletonLock`); running markers (`.codenomad.running.*`, `client-state.running.*`); nested WebView2 `EBWebView/lockfile` files (`developer-mode/local`, `local`, `browser/shared-v1`, `sidecars/shared-v1`); and per-scope `ai.neuralnomads.codenomad.client.scope.s<hash>` directories.
-- **Deletion (`delete_profile` / `delete_in_roots`)** accepts only a `scope:<scope>` ID validated against `parse_scope_dir_name` and distinct from the open scope. It holds an exclusive lock on the sibling `<scope>.windows.lock` while checking `windows-live.lock` and removing directories. Window startup takes the sibling lock in shared mode before creating the registry and holds it until the live window is registered. Before removing each candidate, deletion rechecks `Available` status and verifies that the configured base, scope container and candidate are plain directories without symlinks or junctions:
+- **In-use probing (`dir_in_use`, `rune_scope_status`)** fails closed on unreadable directories or symlinks/junctions and checks: Rune's `<scope>/windows-live.lock`, `<scope>.profile.lock` and `<scope>.host.lock`; cross-host `client-state/election/` and `election/` owner/participant files (excluding Rune's own `rune-storage-*` witnesses, which are covered by `rune_scope_status`); lockfiles (`client-state.primary.lock`, `client-state.registration.lock`, `lockfile`, `SingletonLock`); running markers (`.codenomad.running.*`, `client-state.running.*`); nested WebView2 `EBWebView/lockfile` files (`developer-mode/local`, `local`, `browser/shared-v1`, `sidecars/shared-v1`); and per-scope `ai.neuralnomads.codenomad.client.scope.s<hash>` directories.
+- **Deletion (`delete_profile` / `delete_in_roots`)** accepts only a `scope:<scope>` ID validated against `parse_scope_dir_name` and distinct from the open scope. It acquires the exclusive `<scope>.windows.lock` gate ([Deleting a profile while another launch opens it](#deleting-a-profile-while-another-launch-opens-it)) and, before removing each candidate, rechecks `Available` status and verifies that the configured base, scope container and candidate are plain directories without symlinks or junctions:
   - `<appData>/CodeNomad`, `<appData>/CodeNomad/scopes`, `<appData>/CodeNomad/scopes/<scope>`.
   - `<localData>/ai.neuralnomads.codenomad.client-v2`, `<localData>/ai.neuralnomads.codenomad.client-v2/scopes`, `<localData>/ai.neuralnomads.codenomad.client-v2/scopes/<scope>`.
-  - `<localData>/CodeNomad`, `<localData>/CodeNomad/rune`, and the recorded `<localData>/CodeNomad/rune/<scope>`.
-- **Remembered choice cleanup** is best-effort after successful deletion (`packages/rune-app/src/platform/data_profiles/selection.rs`, `forget_scope`). Under `choices.lock`, it attempts to remove only the current configuration's choice in `profile-selection/choices.json`, when that choice names the deleted profile and its folder is confirmed missing. A lock or write failure leaves the choice saved.
+  - `<localData>/CodeNomad`, `<localData>/CodeNomad/rune`, and the recorded `<localData>/CodeNomad/rune/<scope>` (when `<scope>.host.lock` or `<scope>.profile.lock` exists).
+- **Remembered choice cleanup** is best-effort after successful deletion ([`selection.rs`](../packages/rune-app/src/platform/data_profiles/selection.rs), `forget_scope`). Under `choices.lock`, it attempts to remove only the current configuration's choice in `profile-selection/choices.json`, when that choice names the deleted profile and its folder is confirmed missing. A lock or write failure leaves the choice saved.
 - **macOS WebKit containers** are managed by macOS outside profile folders and remain untouched by folder deletion.
+
+## Deleting a profile while another launch opens it
+
+If Settings reports a profile in use before a window appears, follow the
+[launch sequence](../packages/rune-app/src/main.rs). Two similarly named locks
+protect different operations:
+
+1. [`data_profiles::active`](../packages/rune-app/src/platform/data_profiles.rs) freezes the scope via [`Selection::resolve`](../packages/rune-app/src/platform/data_profiles/selection.rs) without locking it.
+2. [`Window::open`](../packages/rune-app/src/platform/storage/native/windows.rs)
+   takes a shared lock beside the profile (`<scope>.windows.lock`) through
+   [`opening_window`](../packages/rune-app/src/platform/data_profiles/presence.rs).
+   Inside the profile, `transaction` takes `<scope>/windows.lock` exclusively
+   for the window registry. A successful open holds `window-<id>.lock`
+   exclusively and `windows-live.lock` in shared mode. The two registration
+   locks are released when `Window::open` returns.
+3. [`presence::start`](../packages/rune-app/src/platform/data_profiles/presence.rs) takes shared `<scope>.profile.lock` and writes `participant.<pid>.rune-storage-<nonce>.json`.
+4. The backend takes exclusive [`DesktopLease`](../packages/rune-app/src/platform/host/lease.rs) on `<scope>.host.lock`.
+
+[`delete_in_roots`](../packages/rune-app/src/platform/data_profiles/manage.rs) takes exclusive non-blocking `<scope>.windows.lock` (`presence::idle_windows(..., true)`, failing closed as `InUse`), checks `windows-live.lock`, and rechecks [`rune_lock_status`](../packages/rune-app/src/platform/data_profiles/inspect.rs) and `dir_in_use` before each removal.
+
+The [attachment guard](../packages/rune-app/src/platform/host/lease.rs)
+explicitly unlocks the deletion gate and successful presence probes before
+closing their descriptors. On Unix a child process can still hold a duplicate
+between fork and exec. The first-window test keeps that duplicate open while
+the next launch acquires the gate.
+
+Compare the [selection tests](../packages/rune-app/src/platform/data_profiles/selection/tests.rs),
+[presence test](../packages/rune-app/src/platform/data_profiles/presence.rs)
+and [backend lease test](../packages/rune-app/src/platform/host/tests/desktop_launch.rs):
+
+- `diagnosis_boot_profile_open_before_presence_blocks_delete`: holding `.profile.lock` alone, or `windows-live.lock` via `Window::open`, sets `rune_scope_status` to `InUse`, keeps `workspace-file-drafts.json` and `scopes/<scope>`, and allows `Deleted` once `Window` drops.
+- `diagnosis_boot_resolve_delete_excludes_first_window_before_registry_creation`: holding `.windows.lock` before `<scope>` exists makes `Window::open` return `Ok(None)` without creating `<scope>`, blocks concurrent deletion as `InUse`, then after release lets `Window::open` block deletion until `Window` drops.
+- `deleted_and_invalid_choices_fall_back_without_opening_a_named_scope`: once `scopes/<scope>` is missing, `Selection::resolve` falls back to `stable`.
+- `cleanup_witness_is_live_only_while_this_rune_profile_is_open` and `desktop_profile_lease_enforces_exclusivity_releases_on_drop_and_isolates_profiles`: dropping `Presence` unlinks the witness and frees `.profile.lock`; dropping `DesktopLease` frees `.host.lock`.
+
+Check the gap between `active()` and `Window::open` separately. Selection
+can already hold the resolved name when deletion finishes. A launch using
+that name can still create the window directory on entry to `Window::open`.
+
+After the other process exits, refresh the list in
+[Settings](../packages/rune-app/src/settings/data_profiles.rs). Check
+`Available` again before deleting. The OS releases locks on process exit;
+`dir_in_use` ignores leftover `rune-storage-*` witnesses.
 
 ## Validation
 
-- Rust unit tests in `packages/rune-app/src/platform/data_profiles/selection/tests.rs`, `packages/rune-app/src/platform/data_profiles/presence.rs`, `packages/rune-app/src/workspace/tauri_import/tests.rs`, `packages/rune-app/src/platform/storage/tests.rs`, `packages/rune-app/src/platform/storage/native/windows/tests.rs`, and `crates/codenomad-desktop-webview/src/storage.rs`.
+- Rust unit tests in [`selection/tests.rs`](../packages/rune-app/src/platform/data_profiles/selection/tests.rs), [`data_profiles/tests.rs`](../packages/rune-app/src/platform/data_profiles/tests.rs), [`presence.rs`](../packages/rune-app/src/platform/data_profiles/presence.rs), [`desktop_launch.rs`](../packages/rune-app/src/platform/host/tests/desktop_launch.rs), [`tauri_import/tests.rs`](../packages/rune-app/src/workspace/tauri_import/tests.rs), [`storage/tests.rs`](../packages/rune-app/src/platform/storage/tests.rs), [`windows/tests.rs`](../packages/rune-app/src/platform/storage/native/windows/tests.rs), and [`storage.rs`](../crates/codenomad-desktop-webview/src/storage.rs).
 - **Restart in <name>** and concurrent two-host deletion locks require manual checks on desktop hosts.

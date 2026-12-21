@@ -1,0 +1,679 @@
+//! Direct channel ("Fil direct") state, SSE/HTTP synchronization, and actions.
+#[cfg(test)]
+mod push_tests;
+mod sync;
+#[cfg(test)]
+mod sync_tests;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use crate::{State, backend::Backend, platform};
+use codenomad_client::{
+    Receiver, bounded,
+    direct::{
+        self, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, Error,
+        ReplyRequest, ReplyResponse, Sender, SourceRef,
+    },
+    push::{self, PushAlertKind, PushRouteTarget},
+};
+use rune::{Tx, edit::TextEdit};
+use rune_theme_codenomad::shell::direct as theme;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
+
+pub(crate) use sync::poll;
+use sync::{
+    latest_unanswered_agent_message, needs_read_up_to, now_epoch_ms, sort_summaries,
+    summary_from_thread,
+};
+pub(crate) use view::{direct_entry, entry, layers, open_inbox};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum View {
+    Inbox,
+    Thread(String),
+}
+
+pub(super) struct InFlightList {
+    pub(super) generation: u64,
+    pub(super) rx: Receiver<Result<Vec<DirectThreadSummary>, Error>>,
+    pub(super) _cancel: codenomad_client::Sender<()>,
+}
+
+pub(super) struct InFlightThread {
+    pub(super) generation: u64,
+    pub(super) thread_id: String,
+    pub(super) rx: Receiver<Result<DirectThread, Error>>,
+    pub(super) _cancel: codenomad_client::Sender<()>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PendingDraftRetry {
+    pub(super) text: String,
+    pub(super) in_reply_to: Option<String>,
+    pub(super) source_ref: Option<SourceRef>,
+    pub(super) client_message_id: String,
+}
+
+pub(super) struct InFlightSend {
+    pub(super) generation: u64,
+    pub(super) client_message_id: String,
+    pub(super) draft_text: Option<String>,
+    pub(super) choice_key: Option<(String, String, String)>,
+    pub(super) rx: Receiver<Result<ReplyResponse, Error>>,
+}
+
+pub(super) struct InFlightRead {
+    pub(super) generation: u64,
+    pub(super) thread_id: String,
+    pub(super) revision: u64,
+    pub(super) rx: Receiver<Result<DirectThread, Error>>,
+}
+
+pub(crate) struct Host {
+    pub(super) opened: bool,
+    pub(super) view: View,
+    pub(super) filter: theme::Filter,
+    pub(super) viewport: (f32, f32),
+    pub(super) bound: Option<Backend>,
+    pub(super) generation: u64,
+    pub(super) threads: Vec<DirectThreadSummary>,
+    pub(super) details: HashMap<String, DirectThread>,
+    pub(super) thread_revisions: HashMap<String, u64>,
+    pub(super) drafts: HashMap<String, TextEdit>,
+    /// Tracks the last message ID actually rendered in Thread view so `mark_read` never marks
+    /// messages that were not yet shown to the user.
+    pub(super) rendered_last_message: RefCell<Option<(String, String)>>,
+    pub(super) read_wake_sent: RefCell<Option<(String, String)>>,
+    pub(super) last_read_sent: HashMap<String, String>,
+    pub(super) list_dirty: bool,
+    pub(super) list_loaded: bool,
+    pub(super) list_error: bool,
+    pub(super) list_in_flight: Option<InFlightList>,
+    pub(super) thread_dirty: Option<String>,
+    pub(super) thread_error: Option<String>,
+    pub(super) thread_in_flight: Option<InFlightThread>,
+    pub(super) send_in_flight: HashMap<String, InFlightSend>,
+    pub(super) send_error: Option<(String, &'static str)>,
+    pub(super) pending_retry_client_id: HashMap<String, PendingDraftRetry>,
+    pub(super) pending_choice_client_id: HashMap<(String, String, String), String>,
+    pub(super) read_in_flight: Option<InFlightRead>,
+    pub(super) pending_push_route: Option<String>,
+    pub(super) push_route_in_flight:
+        Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,
+    reply_seq: u64,
+    pub(super) empty_draft: TextEdit,
+    #[cfg(test)]
+    pub(super) test_read_requests: Vec<(String, Option<String>)>,
+    #[cfg(test)]
+    pub(super) test_reply_requests: Vec<(String, ReplyRequest)>,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            opened: false,
+            view: View::Inbox,
+            filter: theme::Filter::All,
+            viewport: (0.0, 0.0),
+            bound: None,
+            generation: 0,
+            threads: Vec::new(),
+            details: HashMap::new(),
+            thread_revisions: HashMap::new(),
+            drafts: HashMap::new(),
+            rendered_last_message: RefCell::new(None),
+            read_wake_sent: RefCell::new(None),
+            last_read_sent: HashMap::new(),
+            list_dirty: false,
+            list_loaded: false,
+            list_error: false,
+            list_in_flight: None,
+            thread_dirty: None,
+            thread_error: None,
+            thread_in_flight: None,
+            send_in_flight: HashMap::new(),
+            send_error: None,
+            pending_retry_client_id: HashMap::new(),
+            pending_choice_client_id: HashMap::new(),
+            read_in_flight: None,
+            pending_push_route: None,
+            push_route_in_flight: None,
+            reply_seq: 0,
+            empty_draft: TextEdit::new(""),
+            #[cfg(test)]
+            test_read_requests: Vec::new(),
+            #[cfg(test)]
+            test_reply_requests: Vec::new(),
+        }
+    }
+}
+
+pub(crate) fn is_open(s: &State) -> bool {
+    s.shell.direct.opened
+}
+
+pub(crate) fn is_composing(s: &State) -> bool {
+    s.shell.direct.opened
+        && matches!(s.shell.direct.view, View::Thread(_))
+        && s.shell
+            .direct
+            .active_draft()
+            .is_some_and(TextEdit::is_composing)
+}
+
+pub(crate) fn unread_count(s: &State) -> usize {
+    s.shell
+        .direct
+        .threads
+        .iter()
+        .map(|t| t.unread_count as usize)
+        .sum()
+}
+
+pub(crate) fn measure(s: &mut State, [_, _, w, h]: [f32; 4], _tx: &mut Tx) -> bool {
+    let next = (w, h);
+    if (s.shell.direct.viewport.0 - next.0).abs() < 0.5
+        && (s.shell.direct.viewport.1 - next.1).abs() < 0.5
+    {
+        return false;
+    }
+    s.shell.direct.viewport = next;
+    s.shell.direct.opened
+}
+
+pub(crate) fn invalidate(s: &mut State, thread_id: Option<&str>) {
+    s.shell.direct.list_dirty = active_backend(s).is_some();
+    if let Some(tid) = thread_id {
+        s.shell.direct.bump_thread_revision(tid);
+        s.shell.direct.last_read_sent.remove(tid);
+    } else {
+        let keys: Vec<String> = s.shell.direct.thread_revisions.keys().cloned().collect();
+        for key in keys {
+            s.shell.direct.bump_thread_revision(&key);
+        }
+        s.shell.direct.last_read_sent.clear();
+    }
+    if active_backend(s).is_some()
+        && let View::Thread(active) = &s.shell.direct.view
+        && thread_id.is_none_or(|id| id == active)
+    {
+        s.shell.direct.thread_dirty = Some(active.clone());
+    }
+}
+
+pub(crate) fn active_backend(s: &State) -> Option<Backend> {
+    s.screen
+        .launcher()
+        .and_then(|l| l.connection.clone())
+        .or_else(|| crate::settings::bound_backend(s))
+}
+
+impl Host {
+    pub(super) fn active_draft(&self) -> Option<&TextEdit> {
+        let View::Thread(id) = &self.view else {
+            return None;
+        };
+        self.drafts.get(id)
+    }
+
+    pub(super) fn active_draft_mut(&mut self) -> &mut TextEdit {
+        let View::Thread(id) = &self.view else {
+            return &mut self.empty_draft;
+        };
+        let key = id.clone();
+        self.drafts.entry(key).or_insert_with(|| TextEdit::new(""))
+    }
+
+    pub(super) fn is_loading_list(&self) -> bool {
+        self.bound.is_some()
+            && !self.list_loaded
+            && (self.list_in_flight.is_some() || self.list_dirty)
+    }
+
+    pub(super) fn is_sending(&self, thread_id: &str) -> bool {
+        self.send_in_flight.contains_key(thread_id)
+    }
+
+    /// Wakes the runtime once after `view()` renders an unread message tail so `poll()` can
+    /// dispatch `POST /api/direct/threads/{id}/read` on the immediately following tick.
+    pub(super) fn maybe_wake_for_read(
+        &self,
+        thread: &DirectThread,
+        displayed_mid: &str,
+        wake: &codenomad_client::Wake,
+    ) {
+        if self.read_in_flight.is_some()
+            || !needs_read_up_to(thread, displayed_mid)
+            || self
+                .last_read_sent
+                .get(&thread.id)
+                .is_some_and(|sent| sent == displayed_mid)
+        {
+            return;
+        }
+        let target = (thread.id.clone(), displayed_mid.to_owned());
+        let mut wake_slot = self.read_wake_sent.borrow_mut();
+        if wake_slot.as_ref() != Some(&target) {
+            *wake_slot = Some(target);
+            drop(wake_slot);
+            wake();
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn clear_pending_push_route(&mut self) {
+        self.pending_push_route = None;
+        self.push_route_in_flight = None;
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::push_web::clear_route_queue();
+    }
+
+    fn reset_for_backend(&mut self, next: Option<Backend>) {
+        let leaving_backend = self.bound.is_some();
+        self.generation = self.generation.wrapping_add(1);
+        self.bound = next;
+        self.view = View::Inbox;
+        self.threads.clear();
+        self.details.clear();
+        self.thread_revisions.clear();
+        self.drafts.clear();
+        self.last_read_sent.clear();
+        self.rendered_last_message.borrow_mut().take();
+        self.read_wake_sent.borrow_mut().take();
+        self.list_loaded = false;
+        self.list_error = false;
+        self.list_in_flight = None;
+        self.thread_dirty = None;
+        self.thread_error = None;
+        self.thread_in_flight = None;
+        self.send_in_flight.clear();
+        self.send_error = None;
+        self.pending_retry_client_id.clear();
+        self.pending_choice_client_id.clear();
+        self.read_in_flight = None;
+        self.push_route_in_flight = None;
+        if leaving_backend {
+            self.pending_push_route = None;
+        }
+        self.list_dirty = self.bound.is_some();
+    }
+
+    fn bump_thread_revision(&mut self, thread_id: &str) {
+        let rev = self
+            .thread_revisions
+            .entry(thread_id.to_owned())
+            .or_insert(0);
+        *rev = rev.wrapping_add(1);
+    }
+
+    fn apply_thread(&mut self, thread: DirectThread) {
+        let summary = summary_from_thread(&thread);
+        if let Some(slot) = self.threads.iter_mut().find(|t| t.id == summary.id) {
+            *slot = summary;
+        } else {
+            self.threads.push(summary);
+        }
+        sort_summaries(&mut self.threads);
+        let tid = thread.id.clone();
+        self.details.insert(tid.clone(), thread);
+        self.bump_thread_revision(&tid);
+        self.list_loaded = true;
+        self.list_error = false;
+        self.reconcile_pending_with_cached_thread(&tid);
+    }
+
+    pub(super) fn reconcile_pending_with_cached_thread(&mut self, thread_id: &str) {
+        if self.is_sending(thread_id) {
+            return;
+        }
+        let Some(thread) = self.details.get(thread_id) else {
+            return;
+        };
+        if let Some(pending) = self.pending_retry_client_id.get(thread_id)
+            && let Some(recorded) = thread.messages.iter().find(|m| {
+                m.sender == Sender::User
+                    && m.client_message_id.as_deref() == Some(pending.client_message_id.as_str())
+            })
+        {
+            let status = recorded.delivery.as_ref().map(|d| d.status);
+            if status != Some(DeliveryStatus::Pending) {
+                let sent_text = pending.text.clone();
+                let delivered = status != Some(DeliveryStatus::Failed);
+                self.pending_retry_client_id.remove(thread_id);
+                if let Some(draft) = self.drafts.get_mut(thread_id)
+                    && draft.text.trim() == sent_text.as_str()
+                {
+                    *draft = TextEdit::new("");
+                }
+                if delivered
+                    && self
+                        .send_error
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == thread_id)
+                {
+                    self.send_error = None;
+                }
+            }
+        }
+        self.pending_choice_client_id.retain(|(tid, _, _), cid| {
+            if tid != thread_id {
+                return true;
+            }
+            !thread.messages.iter().any(|m| {
+                m.sender == Sender::User
+                    && m.client_message_id.as_deref() == Some(cid.as_str())
+                    && m.delivery
+                        .as_ref()
+                        .is_none_or(|d| d.status == DeliveryStatus::Delivered)
+            })
+        });
+    }
+
+    fn prune_to_live_threads(&mut self) {
+        let live: HashSet<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
+        let active_tid = match &self.view {
+            View::Thread(id) => Some(id.as_str()),
+            View::Inbox => None,
+        };
+        let keep = |id: &str| live.contains(id) || active_tid == Some(id);
+        self.details.retain(|id, _| keep(id));
+        self.thread_revisions.retain(|id, _| keep(id));
+        self.last_read_sent.retain(|id, _| keep(id));
+        self.pending_retry_client_id.retain(|id, _| keep(id));
+        self.pending_choice_client_id
+            .retain(|(id, _, _), _| keep(id));
+        self.drafts
+            .retain(|id, edit| keep(id) && (!edit.text.is_empty() || active_tid == Some(id)));
+    }
+
+    fn next_client_message_id(&mut self, backend: &Backend) -> String {
+        self.reply_seq = self.reply_seq.wrapping_add(1);
+        let prefix: String = backend
+            .client_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .take(24)
+            .collect();
+        let prefix = if prefix.is_empty() { "ui" } else { &prefix };
+        format!("cn-{prefix}-{}-{}", now_epoch_ms(), self.reply_seq)
+    }
+}
+
+pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx) {
+    crate::shell::Panels::dismiss_outside(s, tx);
+    s.command_palette.dismiss();
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
+    crate::settings::close_web(s);
+    match target.kind {
+        PushAlertKind::DirectMessage => {
+            s.shell.direct.opened = true;
+            if active_backend(s).is_some() {
+                s.shell.direct.list_dirty = true;
+            }
+            if let Some(tid) = target.thread_id {
+                open_thread(s, tid, tx);
+            } else {
+                s.shell.direct.view = View::Inbox;
+                tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
+                tx.instant();
+            }
+        }
+        PushAlertKind::NeedsInput | PushAlertKind::SessionDone => {
+            if let Some(tid) = target.thread_id {
+                s.shell.direct.opened = true;
+                if active_backend(s).is_some() {
+                    s.shell.direct.list_dirty = true;
+                }
+                open_thread(s, tid, tx);
+            } else {
+                s.shell.direct.opened = false;
+                crate::shell::notifications::open_history(s, tx);
+            }
+        }
+    }
+}
+
+pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {
+    if s.shell
+        .direct
+        .thread_in_flight
+        .as_ref()
+        .is_some_and(|flight| flight.thread_id != thread_id)
+    {
+        s.shell.direct.thread_in_flight = None;
+    }
+    s.shell.direct.view = View::Thread(thread_id.clone());
+    s.shell.direct.thread_error = None;
+    s.shell.direct.send_error = None;
+    s.shell.direct.last_read_sent.remove(&thread_id);
+    s.shell.direct.rendered_last_message.borrow_mut().take();
+    s.shell.direct.read_wake_sent.borrow_mut().take();
+    if active_backend(s).is_some() {
+        s.shell.direct.thread_dirty = Some(thread_id);
+    }
+    tx.focus_when_shown(theme::BACK_KEY, tx.focus_visible());
+    tx.instant();
+}
+
+pub(super) fn back_to_inbox(s: &mut State, tx: &mut Tx) {
+    let prev = match std::mem::replace(&mut s.shell.direct.view, View::Inbox) {
+        View::Thread(id) => Some(id),
+        View::Inbox => None,
+    };
+    s.shell.direct.thread_dirty = None;
+    s.shell.direct.thread_in_flight = None;
+    s.shell.direct.thread_error = None;
+    s.shell.direct.rendered_last_message.borrow_mut().take();
+    s.shell.direct.read_wake_sent.borrow_mut().take();
+    if let Some(id) = prev {
+        tx.focus_when_shown(format!("direct-thread-row-{id}"), tx.focus_visible());
+    } else {
+        tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
+    }
+    tx.instant();
+}
+
+pub(super) fn request_reload(s: &mut State, tx: &mut Tx) {
+    s.shell.direct.list_error = false;
+    s.shell.direct.last_read_sent.clear();
+    let has_backend = active_backend(s).is_some();
+    s.shell.direct.list_dirty = has_backend;
+    if let View::Thread(id) = &s.shell.direct.view {
+        s.shell.direct.thread_error = None;
+        if has_backend {
+            s.shell.direct.thread_dirty = Some(id.clone());
+        }
+    }
+    tx.instant();
+}
+
+pub(super) fn submit_draft_reply(s: &mut State, tx: &mut Tx) {
+    let View::Thread(thread_id) = s.shell.direct.view.clone() else {
+        return;
+    };
+    if s.shell.direct.is_sending(&thread_id) {
+        return;
+    }
+    let text = s
+        .shell
+        .direct
+        .drafts
+        .get(&thread_id)
+        .map(|d| d.text.trim().to_owned())
+        .unwrap_or_default();
+    if text.is_empty() {
+        return;
+    }
+    let target_msg = s
+        .shell
+        .direct
+        .details
+        .get(&thread_id)
+        .and_then(latest_unanswered_agent_message)
+        .cloned();
+    let in_reply_to = target_msg.as_ref().map(|m| m.id.clone());
+    let source_ref = target_msg.and_then(|m| m.source_ref);
+    let reused_id = s
+        .shell
+        .direct
+        .pending_retry_client_id
+        .get(&thread_id)
+        .filter(|prev| {
+            prev.text == text && prev.in_reply_to == in_reply_to && prev.source_ref == source_ref
+        })
+        .map(|prev| prev.client_message_id.clone());
+    dispatch_reply(
+        s,
+        thread_id,
+        text.clone(),
+        in_reply_to,
+        None,
+        source_ref,
+        reused_id,
+        Some(text),
+        None,
+        tx,
+    );
+}
+
+pub(super) fn submit_choice_reply(
+    s: &mut State,
+    thread_id: String,
+    message_id: String,
+    choice_id: String,
+    choice_label: String,
+    source_ref: Option<SourceRef>,
+    tx: &mut Tx,
+) {
+    if s.shell.direct.is_sending(&thread_id) {
+        return;
+    }
+    let choice_key = (thread_id.clone(), message_id.clone(), choice_id.clone());
+    let reused_id = s
+        .shell
+        .direct
+        .pending_choice_client_id
+        .get(&choice_key)
+        .cloned();
+    dispatch_reply(
+        s,
+        thread_id,
+        choice_label,
+        Some(message_id),
+        Some(choice_id),
+        source_ref,
+        reused_id,
+        None,
+        Some(choice_key),
+        tx,
+    );
+}
+
+pub(super) fn retry_failed_message(
+    s: &mut State,
+    thread_id: String,
+    msg: DirectMessage,
+    tx: &mut Tx,
+) {
+    if s.shell.direct.is_sending(&thread_id) {
+        return;
+    }
+    dispatch_reply(
+        s,
+        thread_id,
+        msg.text,
+        msg.in_reply_to,
+        msg.choice_id,
+        msg.source_ref,
+        msg.client_message_id,
+        None,
+        None,
+        tx,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_reply(
+    s: &mut State,
+    thread_id: String,
+    text: String,
+    in_reply_to: Option<String>,
+    choice_id: Option<String>,
+    source_ref: Option<SourceRef>,
+    explicit_client_id: Option<String>,
+    draft_text: Option<String>,
+    choice_key: Option<(String, String, String)>,
+    tx: &mut Tx,
+) {
+    let Some(backend) = active_backend(s) else {
+        s.shell.direct.send_error = Some((thread_id, "direct.error.send"));
+        tx.instant();
+        return;
+    };
+    let client_message_id = explicit_client_id
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| s.shell.direct.next_client_message_id(&backend));
+    if let Some(ref sent) = draft_text {
+        s.shell.direct.pending_retry_client_id.insert(
+            thread_id.clone(),
+            PendingDraftRetry {
+                text: sent.clone(),
+                in_reply_to: in_reply_to.clone(),
+                source_ref: source_ref.clone(),
+                client_message_id: client_message_id.clone(),
+            },
+        );
+    }
+    if let Some(ref ckey) = choice_key {
+        s.shell
+            .direct
+            .pending_choice_client_id
+            .insert(ckey.clone(), client_message_id.clone());
+    }
+    let request = ReplyRequest {
+        client_message_id: client_message_id.clone(),
+        text,
+        in_reply_to,
+        choice_id,
+        source_ref,
+    };
+    #[cfg(test)]
+    {
+        s.shell
+            .direct
+            .test_reply_requests
+            .push((thread_id.clone(), request.clone()));
+    }
+    if s.shell
+        .direct
+        .send_error
+        .as_ref()
+        .is_some_and(|(id, _)| id == &thread_id)
+    {
+        s.shell.direct.send_error = None;
+    }
+    let generation = s.shell.direct.generation;
+    let wake = s.wake.clone();
+    let (out, rx) = bounded(1);
+    let tid = thread_id.clone();
+    s.shell.direct.send_in_flight.insert(
+        thread_id,
+        InFlightSend {
+            generation,
+            client_message_id,
+            draft_text,
+            choice_key,
+            rx,
+        },
+    );
+    platform::spawn(async move {
+        let res = direct::send_reply(&backend, &tid, &request).await;
+        let _ = out.send(res).await;
+        wake();
+    });
+    tx.instant();
+}

@@ -188,11 +188,24 @@ fn broadcast_frame_prefilters_cross_workspace_and_streaming_deltas_per_scope() {
         SubscriberSignals::default(),
         SubscriberScope::Preferences,
     );
+    let workspace_a = Subscriber::with_scope(
+        5,
+        None,
+        None,
+        SubscriberSignals::default(),
+        SubscriberScope::Workspace("ws-a".into()),
+    );
     let shared = Arc::new(SharedStream {
         base: "http://127.0.0.1:8/".into(),
         inner: Mutex::new(StreamInner {
             phase: Phase::Connecting,
-            subscribers: vec![ws_a.clone(), ws_b.clone(), catalogue.clone(), prefs.clone()],
+            subscribers: vec![
+                ws_a.clone(),
+                ws_b.clone(),
+                catalogue.clone(),
+                prefs.clone(),
+                workspace_a.clone(),
+            ],
             replays: HashMap::new(),
             replays_overflowed: false,
             chunk_active: false,
@@ -201,12 +214,12 @@ fn broadcast_frame_prefilters_cross_workspace_and_streaming_deltas_per_scope() {
         done: done_rx,
     });
     assert!(shared.mark_open());
-    for sub in [&ws_a, &ws_b, &catalogue, &prefs] {
+    for sub in [&ws_a, &ws_b, &catalogue, &prefs, &workspace_a] {
         assert!(matches!(sub.pop(), Some(HubItem::Opened)));
     }
 
-    // Flood streaming deltas for ws-b (> MAX_SUBSCRIBER_FRAMES): ws-a, catalogue, and prefs
-    // must receive ZERO of them and stay completely open with empty queues.
+    // Flood streaming deltas for ws-b (> MAX_SUBSCRIBER_FRAMES): ws-a, catalogue, prefs,
+    // and workspace_a must receive ZERO of them and stay completely open with empty queues.
     let delta_b = r#"{"type":"instance.event","instanceId":"ws-b","event":{"type":"session.text.delta","data":{"sessionID":"ses-b","assistantMessageID":"m1","delta":"tok"}}}"#;
     for _ in 0..(MAX_SUBSCRIBER_FRAMES + 100) {
         shared.broadcast_frame(&hub, "message".into(), delta_b.into());
@@ -224,36 +237,56 @@ fn broadcast_frame_prefilters_cross_workspace_and_streaming_deltas_per_scope() {
         prefs.pop().is_none(),
         "preferences must skip instance.event frames"
     );
+    assert!(
+        workspace_a.pop().is_none(),
+        "workspace_a must skip cross-workspace streaming deltas"
+    );
 
-    // Same-workspace sibling text delta is skipped by ws_a (ses-a), while sibling tool event is kept.
+    // Same-workspace sibling text delta is skipped by ws_a (ses-a) and workspace_a,
+    // while sibling tool event is kept.
     let sibling_delta = r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.text.delta","data":{"sessionID":"ses-other","assistantMessageID":"m2","delta":"sib"}}}"#;
     shared.broadcast_frame(&hub, "message".into(), sibling_delta.into());
     assert!(
         ws_a.pop().is_none(),
         "ws-a must skip same-workspace sibling text delta"
     );
+    assert!(
+        workspace_a.pop().is_none(),
+        "workspace_a must skip same-workspace streaming deltas"
+    );
     let own_delta = r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.text.delta","data":{"sessionID":"ses-a","assistantMessageID":"m1","delta":"own"}}}"#;
     shared.broadcast_frame(&hub, "message".into(), own_delta.into());
     assert!(matches!(ws_a.pop(), Some(HubItem::Frame(f)) if f.1 == own_delta));
+    assert!(
+        workspace_a.pop().is_none(),
+        "workspace_a must skip streaming deltas even for ws-a"
+    );
+    let tool_delta = r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.input.delta","data":{"sessionID":"ses-other","id":"call-1","delta":"tok"}}}"#;
+    shared.broadcast_frame(&hub, "message".into(), tool_delta.into());
+    assert!(workspace_a.pop().is_none());
+    assert!(ws_a.pop().is_none());
+    assert!(catalogue.pop().is_none());
     let sibling_tool = r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.called","data":{"sessionID":"ses-child","id":"call-1"}}}"#;
     shared.broadcast_frame(&hub, "message".into(), sibling_tool.into());
     assert!(matches!(ws_a.pop(), Some(HubItem::Frame(f)) if f.1 == sibling_tool));
     assert!(matches!(catalogue.pop(), Some(HubItem::Frame(f)) if f.1 == sibling_tool));
+    assert!(matches!(workspace_a.pop(), Some(HubItem::Frame(f)) if f.1 == sibling_tool));
     assert!(ws_b.pop().is_none());
     assert!(prefs.pop().is_none());
 
-    // Lifecycle instance.event on ws-a reaches ws-a and catalogue, not ws-b or prefs.
+    // Lifecycle instance.event on ws-a reaches ws-a, catalogue, and workspace_a, not ws-b or prefs.
     let created_a = r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.created","data":{"sessionID":"ses-a"}}}"#;
     shared.broadcast_frame(&hub, "message".into(), created_a.into());
     assert!(matches!(ws_a.pop(), Some(HubItem::Frame(f)) if f.1 == created_a));
     assert!(matches!(catalogue.pop(), Some(HubItem::Frame(f)) if f.1 == created_a));
+    assert!(matches!(workspace_a.pop(), Some(HubItem::Frame(f)) if f.1 == created_a));
     assert!(ws_b.pop().is_none());
     assert!(prefs.pop().is_none());
 
     // Global storage.configChanged reaches every subscriber.
     let cfg = r#"{"type":"storage.configChanged","owner":"ui"}"#;
     shared.broadcast_frame(&hub, "message".into(), cfg.into());
-    for sub in [&ws_a, &ws_b, &catalogue, &prefs] {
+    for sub in [&ws_a, &ws_b, &catalogue, &prefs, &workspace_a] {
         assert!(matches!(sub.pop(), Some(HubItem::Frame(f)) if f.1 == cfg));
     }
     shared.finish(&hub, false);

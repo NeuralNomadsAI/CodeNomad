@@ -7,7 +7,7 @@ use std::{
 
 #[cfg(test)]
 use codenomad_client::{Receiver, bounded};
-use codenomad_client::{Sender, speech::SpeechApiError};
+use codenomad_client::{Sender, TryRecvError, speech::SpeechApiError};
 
 use super::message_actions::ReturnFocus;
 use crate::{
@@ -40,8 +40,6 @@ struct ActivePlayback {
     handle: PlaybackHandle,
 }
 
-const MAX_SPOKEN_IDS: usize = 512;
-
 #[derive(Default)]
 pub(crate) struct Playback {
     synthesizing: Option<PendingSynthesis>,
@@ -52,26 +50,33 @@ pub(crate) struct Playback {
     conversation_was_paging: bool,
     conversation_history_detached: bool,
     spoken_ids: HashSet<String>,
-    spoken_order: VecDeque<String>,
     queue: VecDeque<(String, String)>,
 }
 
 impl Playback {
-    fn mark_spoken(&mut self, id: String) {
-        if self.spoken_ids.insert(id.clone()) {
-            self.spoken_order.push_back(id);
-            while self.spoken_order.len() > MAX_SPOKEN_IDS {
-                if let Some(evicted) = self.spoken_order.pop_front() {
-                    self.spoken_ids.remove(&evicted);
+    fn observe_completed(&mut self, rows: &[crate::history::Row], enqueue: bool) -> bool {
+        let before = self.queue.len();
+        for row in rows {
+            if row.role != "assistant" || !row.completed || self.spoken_ids.contains(&row.id) {
+                continue;
+            }
+            self.spoken_ids.insert(row.id.clone());
+            if enqueue {
+                let summary = extract_conversation_spoken_text(&row_speak_text(row));
+                if !summary.is_empty() {
+                    self.queue.push_back((row.id.clone(), summary));
                 }
             }
         }
+        // Every poll scans the whole window. Evicting a loaded ID would replay that reply.
+        if self.spoken_ids.len() > crate::history::MAX_ROWS.max(rows.len()) + self.queue.len() {
+            let mut keep: HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
+            keep.extend(self.queue.iter().map(|(id, _)| id.as_str()));
+            self.spoken_ids.retain(|id| keep.contains(id.as_str()));
+        }
+        self.queue.len() != before
     }
 
-    fn clear_spoken(&mut self) {
-        self.spoken_ids.clear();
-        self.spoken_order.clear();
-    }
     pub(crate) fn state_for(&self, message_id: &str) -> MessagePlaybackState {
         if self
             .synthesizing
@@ -128,7 +133,7 @@ impl Playback {
             self.conversation_session = None;
             self.conversation_was_paging = false;
             self.conversation_history_detached = false;
-            self.clear_spoken();
+            self.spoken_ids.clear();
             changed = true;
         }
         changed
@@ -161,15 +166,10 @@ fn active_session_key(s: &State) -> Option<(String, String)> {
 }
 
 fn seed_existing_completed(s: &mut State) {
-    let existing: Vec<String> = s
+    s.transcript_display
         .messages
-        .iter()
-        .filter(|row| row.role == "assistant" && row.completed)
-        .map(|row| row.id.clone())
-        .collect();
-    for id in existing {
-        s.transcript_display.messages.speech.mark_spoken(id);
-    }
+        .speech
+        .observe_completed(&s.messages, false);
 }
 
 pub(crate) fn stop(s: &mut State) -> bool {
@@ -193,7 +193,7 @@ pub(crate) fn toggle_conversation_mode(s: &mut State) -> bool {
     }
     let session = active_session_key(s);
     s.transcript_display.messages.speech.stop();
-    s.transcript_display.messages.speech.clear_spoken();
+    s.transcript_display.messages.speech.spoken_ids.clear();
     s.transcript_display.messages.speech.conversation_session = session;
     s.transcript_display.messages.speech.conversation_was_paging = s.paging;
     s.transcript_display
@@ -328,7 +328,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
             s.transcript_display.messages.speech.stop();
             return true;
         }
-        if let Ok(result) = pending.replies.try_recv() {
+        let reply = pending.replies.try_recv();
+        if let Ok(result) = reply {
             let pending = s
                 .transcript_display
                 .messages
@@ -365,7 +366,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 }
             }
             changed = true;
-        } else if pending.replies.is_closed() {
+        } else if let Err(TryRecvError::Closed) = reply {
             s.transcript_display.messages.speech.synthesizing = None;
             changed = true;
         }
@@ -376,7 +377,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
             s.transcript_display.messages.speech.stop();
             return true;
         }
-        if let Ok(outcome) = active.handle.done.try_recv() {
+        let reply = active.handle.done.try_recv();
+        if let Ok(outcome) = reply {
             let return_focus = active.return_focus.clone();
             s.transcript_display.messages.speech.playing = None;
             if outcome == PlaybackOutcome::Failed {
@@ -389,7 +391,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 );
             }
             changed = true;
-        } else if active.handle.done.is_closed() {
+        } else if let Err(TryRecvError::Closed) = reply {
             s.transcript_display.messages.speech.playing = None;
             changed = true;
         }
@@ -417,7 +419,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
 
         if session_changed {
             changed |= s.transcript_display.messages.speech.stop();
-            s.transcript_display.messages.speech.clear_spoken();
+            s.transcript_display.messages.speech.spoken_ids.clear();
             s.transcript_display.messages.speech.conversation_session = current_session;
             seed_existing_completed(s);
         } else if paging_settled || detached_changed || s.paging || s.history_detached {
@@ -428,39 +430,11 @@ pub(crate) fn poll(s: &mut State) -> bool {
         } else if s.composer.voice.is_recording() || s.composer.live_voice.is_running() {
             changed |= s.transcript_display.messages.speech.stop_active();
         } else {
-            let mut to_enqueue: Vec<(String, String)> = Vec::new();
-            let mut empty_spoken: Vec<String> = Vec::new();
-            for row in &s.messages {
-                if row.role == "assistant"
-                    && row.completed
-                    && !s
-                        .transcript_display
-                        .messages
-                        .speech
-                        .spoken_ids
-                        .contains(&row.id)
-                {
-                    let raw = row_speak_text(row);
-                    let spoken = extract_conversation_spoken_text(&raw);
-                    if !spoken.is_empty() {
-                        to_enqueue.push((row.id.clone(), spoken));
-                    } else {
-                        empty_spoken.push(row.id.clone());
-                    }
-                }
-            }
-            for id in empty_spoken {
-                s.transcript_display.messages.speech.mark_spoken(id);
-            }
-            for (id, text) in to_enqueue {
-                s.transcript_display.messages.speech.mark_spoken(id.clone());
-                s.transcript_display
-                    .messages
-                    .speech
-                    .queue
-                    .push_back((id, text));
-                changed = true;
-            }
+            changed |= s
+                .transcript_display
+                .messages
+                .speech
+                .observe_completed(&s.messages, true);
 
             if !s.transcript_display.messages.speech.conversation_paused
                 && !s.transcript_display.messages.speech.is_active()
@@ -482,6 +456,56 @@ pub(crate) fn poll(s: &mut State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classic_keeps_resident_history_silent_as_the_window_changes() {
+        let reply = |id: usize| -> crate::history::Row {
+            crate::Message {
+                id: id.to_string(),
+                role: "assistant".into(),
+                completed: true,
+                body: format!("```spoken\nReply {id}\n```"),
+                usage: None,
+                parts: Vec::new(),
+            }
+            .into()
+        };
+        let mut s = crate::init();
+        let speech = &mut s.transcript_display.messages.speech;
+        speech.conversation_mode = true;
+        speech.conversation_paused = true;
+        s.messages = (0..513).map(reply).collect();
+        seed_existing_completed(&mut s);
+        poll(&mut s);
+        poll(&mut s);
+        assert!(s.transcript_display.messages.speech.queue.is_empty());
+
+        s.paging = true;
+        s.messages
+            .extend((513..crate::history::MAX_ROWS).map(reply));
+        poll(&mut s);
+        s.paging = false;
+        poll(&mut s);
+        poll(&mut s);
+        assert!(s.transcript_display.messages.speech.queue.is_empty());
+
+        // The oldest reply stays loaded while another leaves the window.
+        s.messages.pop();
+        s.messages.push(reply(crate::history::MAX_ROWS));
+        poll(&mut s);
+        poll(&mut s);
+        let queue = &s.transcript_display.messages.speech.queue;
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].0, crate::history::MAX_ROWS.to_string());
+        stop(&mut s);
+        poll(&mut s);
+        let seen = &s.transcript_display.messages.speech.spoken_ids;
+        assert_eq!(seen.len(), crate::history::MAX_ROWS);
+        assert!(seen.contains("0"));
+        assert!(!seen.contains(&(crate::history::MAX_ROWS - 1).to_string()));
+        poll(&mut s);
+        assert!(s.transcript_display.messages.speech.queue.is_empty());
+    }
 
     #[test]
     fn child_snapshot_suppresses_automatic_speech_before_the_catalogue_arrives() {

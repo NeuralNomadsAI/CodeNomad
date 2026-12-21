@@ -56,6 +56,59 @@ revoke quota authority and clear the display
 `crates/codenomad-client/src/provider_usage.rs`,
 `packages/rune-app/src/shell/status_usage.rs`).
 
+### Saving the first notification route
+
+Enable History for Copy while `osNotificationsEnabled` is false. The
+[checkbox](../packages/rune-app/src/settings/preferences/notifications.rs)
+can show the pending choice immediately. Compare the first request in the
+[Preferences fixture](../packages/rune-app/src/settings/preferences/tests/notifications.rs)
+with the capabilities confirmed for that server:
+
+- **With `settings-atomic-patches`.** `PATCH /api/storage/config/ui?conditional=atomic-v1`
+  carries just `settings.notificationRouting.copy.history = true`.
+  The [server](../packages/server-rs/src/settings/store.rs) reads the file
+  under the write lock. If the table is absent, it [fills the other cells](../packages/server-rs/src/settings/patches.rs)
+  from the current defaults. In the [server fixture](../packages/server-rs/src/settings/tests/transcript_defaults.rs),
+  System stays off for updates and completed sessions. A later patch
+  disabling Screen for Files preserves History for Copy.
+- **Without it.** Before creating the table, Preferences requests
+  `GET /api/storage/config/ui?authoritative=1`. If that returns 503,
+  Retry reads again before sending a patch. When the fresh document still
+  lacks the table, [`build_patch`](../packages/rune-app/src/settings/preferences/document/runtime/dispatch.rs)
+  starts with [all nine rows](../packages/rune-app/src/settings/notification_routing.rs)
+  and applies the edit. Once the table exists, later edits can send just
+  the changed cells.
+
+For an alert arriving during the save, follow
+[the confirmed configuration](SETTINGS.md#when-a-notification-waits-for-settings).
+
+### A bulk Git action spans several requests
+
+Select 280 short paths and stage them. In the
+[batching fixture](../crates/codenomad-client/src/git/tests.rs),
+`path_batches` splits those names into 256 and 24, preserving order.
+The [client](../crates/codenomad-client/src/git/mutations.rs) also caps each
+batch at 16,000 bytes of path names. Long names can force an earlier split.
+
+The [server](../packages/server-rs/src/git/mod.rs) validates the checkout and
+paths for each request. When investigating a partial result, distinguish
+these two boundaries:
+
+- **Inside one unstage request**, [Git command batches](../packages/server-rs/src/git/unstage.rs)
+  contribute to a single index publication. The
+  [server fixture](../packages/server-rs/src/git/tests/status_and_staging.rs)
+  exercises 320 paths.
+- **Across HTTP requests**, [`git_move_paths`](../crates/codenomad-client/src/git/mutations.rs)
+  waits for each [acknowledgement](../crates/codenomad-client/src/git/wire.rs)
+  before sending the next batch. If the second request fails, the first
+  batch may already be visible in the index. The client stops at the error.
+
+Trace [`settle_mutation`](../packages/rune-app/src/git/settle.rs) on both
+success and failure. It invalidates the index and history and flags Files
+for refresh. Check the [new inventory](FILES_PANEL.md#when-git-status-reaches-the-entry-limit)
+before deciding which paths still need action. Never replay the whole
+selection automatically after losing a response.
+
 ### Client-state capture checkpoints
 
 Rune's window snapshot waits for 250 ms of quiet. Explicit flush captures the
@@ -69,8 +122,8 @@ See `packages/rune-app/src/workspace/persistence.rs` and
 
 ### Stats restoration and native cost
 
-`packages/server-rs/src/usage.rs` owns the metrics and period caches in
-`state.ui.serviceUsage`. The owner hash binds host, authenticated channel
+The [Stats cache](../packages/server-rs/src/usage/cache.rs) stores service-wide
+metrics and period choices in `state.ui.serviceUsage`. The owner hash binds host, authenticated channel
 and opened folder for period selection; restoring metrics also requires the
 authenticated native discovery identity. Period and timezone qualify the
 snapshot; malformed or oversized entries are misses.
@@ -80,8 +133,13 @@ same owner and live connection token. A conflicting owner or identity
 invalidates the display; a token change also invalidates a snapshot whose
 discovery identity is still unknown (`crates/codenomad-client/src/settings/stats.rs`).
 
-The route aggregates native `session.stats` with `tools: none`. Receipt order
-is assigned before connection acquisition and uses a bounded 64-entry
+When both `scope` and `tools` are omitted, the
+[handler](../packages/server-rs/src/usage/mod.rs) requests native `session.stats`
+with `tools: none`. [Filtered reads](SETTINGS.md#reading-project-stats-without-changing-the-saved-period)
+bypass period selection and cache publication.
+
+For unfiltered reads the handler assigns receipt order before connection
+acquisition and uses a bounded 64-entry
 frontier. Up to 32 optional publications can resolve identity within its
 ten-second discovery deadline and save only while their connection, workspace
 and receipt remain current. The live response can finish before that save.
@@ -90,23 +148,61 @@ five-second cooldown (`packages/rune-app/src/settings/stats.rs`).
 
 ### Event relay ordering and recovery
 
-`packages/server-rs/src/events/bridge/` routes events FIFO by session,
-including moves and deletes, then falls back to PTY, Shell or Form ID, or
-to the envelope Location (directory and `workspaceID`). Delivery has a
-separate FIFO queue per workspace and routing key. Ownership
-uses registered-only checkout evidence, fenced by worktree invalidations
-and source/recipient lifetime. `server.connected` carries an opaque daemon
-token that survives verified same-source reconnects and changes on replacement.
+Close workspace B while workspace A has a delivery (`E1`) blocked on
+linked-worktree ownership verification, leaving only A open. Later events for A
+on that session (`E2`, `E3`) wait behind `E1` and drain as `E1`, `E2`, `E3`.
+Once that delivery queue empties, `E4` switches back to inline delivery on the
+root lane ([concurrent delivery](../packages/server-rs/src/events/bridge/tests/lanes_load.rs)).
 
-Routing limits are 2,048 jobs, 32 MiB retained payload and 60 seconds
-including queue time. If the routing queue rejects a job for exceeding its
-budget, the bridge publishes an error status and reconnects the event stream
-using the same daemon connection.
+The [bridge](../packages/server-rs/src/events/bridge/mod.rs) keys root FIFO
+lanes with [`lane`](../packages/server-rs/src/events/bridge/routes.rs) by
+session (including moves, deletes and `form.created`), then PTY, Shell or Form
+ID, or envelope Location (`directory` and `workspaceID`).
+[`enqueue_root_with_raw`](../packages/server-rs/src/events/bridge/lanes.rs)
+marks `session.moved` and `session.deleted` placement changes at ingress
+([routing](../packages/server-rs/src/events/bridge/tests/routing.rs)).
+[`route_with_raw`](../packages/server-rs/src/events/bridge/delivery.rs)
+snapshots live `store.workspaces` under one lock; multiple workspaces fan out
+onto `deliver:<workspace_id>:<lane_key>` queues, incrementing `deliver_lanes`.
 
-`packages/server-rs/src/events/hub.rs` allows 4 MiB
-of backlog per subscriber beyond its largest queued frame, with 32 MiB
-retained across subscribers. This lets a legal frame exceed 4 MiB. The hub
-folds superseding events and triggers resynchronization on overflow.
+[`App::remove`](../packages/server-rs/src/workspaces.rs) wakes
+`workspace_closed`, pruning closed recipients and resync timers
+([close tests](../packages/server-rs/src/events/bridge/routes/close_tests.rs)).
+With one workspace left, `route_with_raw` calls `enqueue_deliver_if_active`.
+While `deliver:<workspace_id>:<lane_key>` stays in `queues` (including while
+its last job runs), new arrivals queue behind it. When `Lanes::drain` next sees
+it empty, it removes the key and decrements `deliver_lanes`, restoring inline
+delivery.
+
+Compare the opposite orders before tracing client rendering ([streaming text](STREAMING.md)):
+
+- **Single workspace from the start:** 16 concurrent sessions (320 events:
+  locationless deltas plus unique `permission.asked`, `session.text.ended` and
+  `session.execution.succeeded`) run inline with `active_deliver_lanes() == 0`,
+  strict order, zero loss and one emission per action ([concurrent delivery](../packages/server-rs/src/events/bridge/tests/lanes_load.rs)).
+- **Closing the active target:** closing during location lookup omits the
+  workspace from the snapshot; closing during ownership lookup drops the stale
+  delivery at `workspace_live_in_store` (`id`, `path`, `location`, `created_at`,
+  generation, endpoint) while siblings keep delivering
+  ([ownership and close](../packages/server-rs/src/events/bridge/tests/owner_and_move.rs)).
+  A resync before pruning falls back to open workspaces ([regression events](../packages/server-rs/src/events/bridge/tests/regression_events.rs)).
+
+Ownership uses registered-only checkout evidence, fenced by worktree
+invalidations and source/recipient lifetime ([OpenCode compatibility](OPENCODE_COMPATIBILITY.md)
+covers fallbacks, retries and backoff). `server.connected` carries an opaque
+daemon token that survives verified same-source reconnects and rotates on
+replacement, clearing remembered recipients. Routing limits are 2,048 jobs,
+32 MiB retained across wire text and decoded `Value` under one `BytesLease`,
+and 60 seconds including queue time (`run_before_deadline`). Rejecting a job
+(admission, fan-out or `enqueue_deliver_if_active`) or timing out cancels
+`lanes.failed`, drops buffered frames ([reconnect backlog](../packages/server-rs/src/events/bridge/tests/reconnect.rs)),
+publishes an `error` status and reopens `/api/event` on the same daemon
+connection ([regression events](../packages/server-rs/src/events/bridge/tests/regression_events.rs)).
+
+[`events/hub.rs`](../packages/server-rs/src/events/hub.rs) allows 4 MiB of
+backlog per subscriber beyond its largest queued frame, with 32 MiB retained
+across subscribers. This lets a legal frame exceed 4 MiB. The hub folds
+superseding events and triggers resynchronization on overflow.
 
 ### UI event stream liveness
 
@@ -127,6 +223,68 @@ families. Live execution and interruption observations can supersede an
 older activity read (`packages/rune-app/src/launcher/sessions/`,
 `packages/rune-app/src/workspace/state/catalogue/`,
 `packages/rune-app/src/workspace/state/idle_markers/`).
+
+### Returning to a visited conversation
+
+Visit `ses-warm`, scroll mid-history, switch to `ses-a`, then select `ses-warm`
+again ([warm preview](../packages/rune-app/src/launcher/session_switch_ux_tests/warm_preview.rs)).
+Leaving `ses-warm` saves settled rows and its `Bookmark::Message` via
+[`remember`](../packages/rune-app/src/chat/session_cache.rs). Before placement
+replies, [`choose_from_inner`](../packages/rune-app/src/launcher/sessions/select.rs)
+checks `transcript_cache_readable()` and
+[`peek_warm_session`](../packages/rune-app/src/chat/session_cache/store.rs)
+(server identity, project path, workspace, current `HistoryFence` and
+`window_filter`), attaches `ColdSelection.warm` and skips fast-tail prefetch.
+
+`finish_session_switch` restores `warm.bookmark` synchronously so
+[`pending_selection_view`](../packages/rune-app/src/chat/view.rs) paints
+[`rows_for_preview`](../packages/rune-app/src/chat/transcript.rs) at that
+mid-history offset on the first frame. The history container stays `.inert()`
+above `pending_composer_shell`. Check the usage figures on the incoming rows:
+they should belong to `ses-warm` even while `ses-a` is still bound. File
+chips are static. A pending selection holds back timeline tracking,
+passive observers, local-image lookups and the departing session's permissions.
+
+On placement, [`bind_at`](../packages/rune-app/src/launcher/sessions/bind.rs)
+hydrates the filtered snapshot with `mark_cached_preview` and anchors the
+bookmark; `reader.provisional()` blocks actions requiring live history. In
+[`handle_sync`](../packages/rune-app/src/chat/events/sync.rs), `reader.install`
+lifts provisional state and `reuse_unchanged_rows` keeps equal `Arc<Message>`
+rows. Compare this with [a cold selection](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+when the previous visit has left the cache.
+
+[`pending_warm_preview`](../packages/rune-app/src/launcher/selection.rs) hides on
+ticket, connection-generation, fence, auth or readability drift, and aborted
+switches restore the active position. Invalidation drops the session on delete or
+`SessionMoved`, the workspace on `WorkspaceEvent::Stopped`, and all warm state on
+`forget_saved`, auth revocation, pairing loss or a sibling window's startup clear
+([multi-window](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)),
+and expires a bound preview on `HistoryFence` expiry or revert.
+
+### Loading older sidebar sessions
+
+In the [paging fixture](../packages/rune-app/src/shell/sidebar/tests/paging_and_shell.rs),
+page two returns HTTP 500. `root-1` stays visible and the client stops
+after one request for that page. Once the server recovers, **Retry** brings
+back both `root-1` and `root-2`.
+
+1. [`poll`](../packages/rune-app/src/shell/session_actions/poll.rs) takes
+   the next cursor and requests a background read, leaving the sidebar
+   interactive. An open search with a nonempty query or a catalogue refresh
+   prevents a new automatic page request.
+2. Before appending rows, the client checks the project ID, connection
+   generation, `listing_epoch` and expected cursor. The
+   [launcher](../packages/rune-app/src/launcher/sessions/listing.rs)
+   records the consumed cursor and appends unseen IDs. Compare these rows
+   with [the visible tree](UI_SHELL.md#why-an-archived-parent-stays-visible).
+3. [Retry](../packages/rune-app/src/shell/sidebar/view.rs) requests the
+   first page again. Applying it advances `listing_epoch`, resetting the
+   automatic page count and cursor history. Page two can use the same cursor.
+
+Check the [automatic limits](../packages/rune-app/src/shell/session_actions/mod.rs)
+if paging stops without an error: 128 background pages, 16 MiB of IDs and
+titles, or a repeated cursor fingerprint. The launcher also applies its
+own 1,000-page and 24 MiB limits.
 
 ## Agent conventions
 

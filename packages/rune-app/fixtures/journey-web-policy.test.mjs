@@ -26,18 +26,20 @@ async function setup(){
       },
     })
   }finally{await rm(web,{recursive:true})}
-  async function send(method,pathname,body,result,headers={}){
+  let reply
+  async function send(method,pathname,body,result,headers={},base=origin){
     receipt=result
-    const request={url:()=>origin+pathname,method:()=>method,allHeaders:async()=>({cookie:'trial=fixture',...headers}),
+    reply=undefined
+    const request={url:()=>base+pathname,method:()=>method,allHeaders:async()=>({cookie:'trial=fixture',...headers}),
       postDataJSON:()=>body,postDataBuffer:()=>body?Buffer.from(JSON.stringify(body)):null}
     let action
-    await handler({request:()=>request,fulfill(){action='fulfilled'},continue(){action='continued'},abort(){action='refused'}})
+    await handler({request:()=>request,fulfill(value){reply=value;action='fulfilled'},continue(){action='continued'},abort(){action='refused'}})
     return action
   }
   const requestId='trial-journey'
   assert.equal(await send('POST','/api/workspaces',{path:project,requestId},{id:'ws_trial',requestId,location}),'fulfilled')
   forwarded.length=0
-  return {send,forwarded,refused}
+  return {send,forwarded,refused,reply:()=>reply}
 }
 
 const workspace='/api/workspaces/ws_trial', native='/workspaces/ws_trial/instance/api'
@@ -197,4 +199,24 @@ test('an uncertain creation cannot be repeated',async()=>{
   assert.equal(await send('POST',sessions,{location},()=>new Response(null,{status:500})),'fulfilled')
   assert.equal(await send('POST',sessions,{location},{data:{id,location}}),'refused')
   assert.deepEqual(forwarded,[sessions])
+})
+
+test('direct thread listing is simulated read-only without opening other synthetic routes',async()=>{
+  const {send,forwarded,refused,reply}=await setup()
+  assert.equal(await send('GET','/api/direct/threads'),'fulfilled')
+  assert.deepEqual(reply(),{json:{threads:[]}})
+  assert.deepEqual(forwarded,[])
+  assert.deepEqual(refused,[])
+  assert.equal(await send('GET','/api/direct/threads',undefined,undefined,{cookie:''}),'refused')
+  assert.equal(await send('GET','/api/direct/threads',undefined,undefined,{},'http://localhost:1'),'refused')
+  assert.equal(await send('GET','/api/direct/threads?extra=1'),'refused')
+  for(const method of ['POST','PATCH','DELETE','HEAD'])
+    assert.equal(await send(method,'/api/direct/threads'),'refused')
+  for(const path of ['/api/direct/threads/dth_1','/api/direct/threads/dth_1/replies','/api/direct/threads/dth_1/read']){
+    assert.equal(await send('GET',path),'refused')
+    assert.equal(await send('POST',path,{}),'refused')
+  }
+  assert.equal(await send('GET','/api/sidecars'),'refused')
+  assert.equal(await send('PATCH','/api/storage/state/ui',{recentFolders:[{path:project,lastAccessed:1}]},undefined,{'content-type':'application/json'}),'refused')
+  assert.deepEqual(forwarded,[])
 })

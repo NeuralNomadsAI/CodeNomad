@@ -13,6 +13,7 @@ import {
   deviceId,
   directory,
   directOrigin,
+  fixtureEnvSecret,
   fixtureSearchKey,
   project,
   proof,
@@ -250,7 +251,7 @@ export function createFixtureServer(ctx) {
         if (ctx.configFiles) {
           if (req.method === 'PATCH') {
             const patch = await readJson(req)
-            assert.deepEqual(patch,{environmentVariables:{CN_FIXTURE:'fixture'},secureEnvVarsMask:{CN_FIXTURE:true}})
+            assert.deepEqual(patch,{environmentVariables:{CN_FIXTURE:fixtureEnvSecret},secureEnvVarsMask:{CN_FIXTURE:true}})
             ctx.environmentVariables = {...ctx.environmentVariables,...patch.environmentVariables}
             for (const [name,masked] of Object.entries(patch.secureEnvVarsMask ?? {})) {
               ctx.secureEnvVars = ctx.secureEnvVars.filter(k => k.toLowerCase() !== name.toLowerCase())
@@ -322,6 +323,7 @@ export function createFixtureServer(ctx) {
           `${base}session/${ctx.cleanupSession}/permission`, `${base}session/${ctx.cleanupSession}/form`,
         ].includes(p))) return json({location:{directory},data:[]})
         if (p === '/api/speech/capabilities') return json({available:false,configured:false})
+        if (!url.search && p === '/api/direct/threads') return json({threads:[]})
       }
       if (ctx.websearchKey && p === `/api/workspaces/${project.id}/websearch-settings`) {
         return json({location:{directory},effective:null,scopes:[

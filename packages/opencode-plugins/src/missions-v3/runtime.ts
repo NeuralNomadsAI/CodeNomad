@@ -8,10 +8,10 @@ import { preserveAccounting } from "./budget-attribution"
 import { canCheckChildWake, childWaitBoundToPass, matchesChildWait, pendingChildRepair } from "./child-wait"
 import { collectResumeOpenings, decideResumeNode, heldResumeNodes, initResumeGuards } from "./delivery-decision"
 import type { EventEvaluatorDeps } from "./events"
-import { beforeArming } from "./goal-observation"
+import { beforeArming, resetGoalForNextPass } from "./goal-observation"
 import { IdlePublication } from "./idle-publication"
 import { cleanupManagedSessions } from "./managed-sessions"
-import { movingCalendar, withRegistrationMove } from "./registration-batches"
+import { movingCalendar } from "./registration-batches"
 import {
   MissionCrudHandler, ownsParentPublication,
   type CreateMissionInput, type ReportMissionInput, type TaskManageInput, type UpdateMissionInput,
@@ -248,8 +248,9 @@ export class MissionRuntimeV3 {
    * at OpenCode's default depth. Between launches (idle or draft) one gets a root conversation; a running or paused
    * one keeps its conversation, and is upgraded before its next start or launch. Callers hold the lifecycle lock.
    * Ticks must run in the coordinator session, so the Automations move with it: they are deleted first, then the new
-   * session and the cleared IDs land in one write. A restart in between leaves either the old child session (upgraded
-   * again) or no Automation IDs (recreated by `syncAutomations`).
+   * session and the cleared IDs land in one write. On a partial failure before commit, rollback re-reads storage,
+   * restores any withdrawn schedules on the old coordinator (pinning observed one-shot deadlines), and cleans up the
+   * unclaimed replacement session. A restart after commit recreates the cleared IDs via `syncAutomations`.
    */
   private async ensureRootCoordinator(
     doc: MissionDocV3, caller?: { scheduleID: string; origin?: string; pending?: DueCaller }, native = this.native,
@@ -263,8 +264,9 @@ export class MissionRuntimeV3 {
     // The replacement keeps the old conversation's checkout, whichever worktree runs this reconciliation.
     const sessionID = await this.createMissionSession(
       doc.id, doc.rootID, doc.parentID, doc.title, info.location?.directory, doc.profiles?.coordinator)
-    const switched = await withRegistrationMove(this.store.projectToken, doc, withdrawals =>
-      native.moveCoordinator(doc, sessionID, inventory, withdrawals, caller))
+    const switched = await native.moveCoordinator(doc, sessionID, inventory, caller, async restored => {
+      this.emit(await this.reconcileCalendarLink(doc, restored))
+    })
     // The verified tick moves with its coordinator, without a new native ID.
     // Keep the parent waiting through publication and condition evaluation.
     if (caller?.pending) {
@@ -437,8 +439,8 @@ export class MissionRuntimeV3 {
     return this.crud.report(input)
   }
 
-  interruptChildWait(sessionID: string, created: number, handled?: Promise<void>, directory?: string) {
-    return this.wake.interruptChildWait(sessionID, created, handled, directory)
+  interruptChildWait(sessionID: string, created: number, handled?: Promise<void>, directory?: string, coordinator?: Promise<MissionDocV3 | undefined>) {
+    return this.wake.interruptChildWait(sessionID, created, handled, directory, coordinator)
   }
 
   recoverChildDelivery(sessionID: string, directory?: string) {
@@ -700,7 +702,7 @@ export class MissionRuntimeV3 {
           ...(cur.autonomy ? { autonomy: begin(runID, startedAt, cur.autonomy.tokenBudget) } : {}),
           schedules: launchBudgetSpent(cur, startedAt, 1) ? cur.schedules.map(s => ({ ...s, enabled: false }))
             : liveRules ? reactivatedSchedules(cur, liveRules) : cur.schedules,
-          ...(cur.goal ? { goal: { ...cur.goal, childWait: undefined, childResult: undefined, restartResumes: 0, updatedAt: startedAt } } : {}),
+          ...(cur.goal ? { goal: resetGoalForNextPass(cur.goal, startedAt) } : {}),
           runs: [...cur.runs, { id: runID, trigger: "manual", status: "running", startedAt }],
         }
       }).catch(async error => {
@@ -757,6 +759,8 @@ export class MissionRuntimeV3 {
   reconcileStartup(options: ReconcileStartupOptions = {}): Promise<number> {
     return this.reconciler.reconcileStartup(options)
   }
+
+  forgetSessionAncestry(sessionID: string): void { this.idleHandler.forgetSessionParent(sessionID) }
 
   resolveSessionContext(
     sessionID: string,

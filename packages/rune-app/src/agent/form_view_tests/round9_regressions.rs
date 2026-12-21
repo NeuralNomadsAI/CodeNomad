@@ -13,6 +13,7 @@ pub(super) fn check_round9_regressions() {
         // 8a. Hidden string option value must NOT leak into custom editor when revealed with new options.
         let hidden_opt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r9-hidden-opt".into(),
@@ -62,6 +63,7 @@ pub(super) fn check_round9_regressions() {
         // exposing hidden keys or values.
         let hidden_invalid_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r9-hidden-invalid".into(),
@@ -105,6 +107,7 @@ pub(super) fn check_round9_regressions() {
         // 8c. Promoting a multiselect line preserves trailing newline and caret on empty last line.
         let trailing_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r9-trailing".into(),
@@ -151,6 +154,7 @@ pub(super) fn check_round9_regressions() {
         // radio without selecting it, so the next Tab continues forward instead of restarting.
         let clear_nav_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r9-clear-nav".into(),
@@ -221,6 +225,7 @@ pub(super) fn check_round9_regressions() {
         ] {
             let hm_form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-r10-multi-prov".into(),
@@ -268,6 +273,7 @@ pub(super) fn check_round9_regressions() {
         // adopts that hidden default and enables Answer cleanly.
         let vis_to_hidden = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r10-hide".into(),
@@ -325,6 +331,7 @@ pub(super) fn check_round9_regressions() {
         // instead of silently stripped, disabling Answer and surfacing the hidden-field alert.
         let invalid_hidden_multi = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r10-bad-hidden-multi".into(),
@@ -363,6 +370,7 @@ pub(super) fn check_round9_regressions() {
         // promotes the newly declared option first instead of discarding it.
         let promo_disable_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r10-promo-disable".into(),
@@ -401,6 +409,7 @@ pub(super) fn check_round9_regressions() {
         // radio itself without setting invalid aria-required on individual radios.
         let two_bools_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r10-web-radios".into(),

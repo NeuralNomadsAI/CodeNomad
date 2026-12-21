@@ -197,7 +197,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .transcript_display
                         .reading()
                         .queue_replay_replacement(s.transcript_display.queue.items(), &next);
-                    s.transcript_display.queue.items = next;
+                    s.transcript_display.queue.replace_items(next);
                     s.transcript_display
                         .reading_mut()
                         .note_queue_layout_change(replay_replacement);
@@ -229,7 +229,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .transcript_display
                         .reading()
                         .queue_replay_replacement(s.transcript_display.queue.items(), &next);
-                    s.transcript_display.queue.items = next;
+                    s.transcript_display.queue.replace_items(next);
                     s.transcript_display
                         .reading_mut()
                         .note_queue_layout_change(replay_replacement);

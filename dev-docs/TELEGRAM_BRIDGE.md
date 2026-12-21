@@ -1,0 +1,135 @@
+# Native Telegram Bridge
+
+The native Telegram bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bidirectionally with paired Telegram private chats or forum topics through a single centralized Bot API adapter in `packages/server-rs/src/telegram/`.
+
+## Storage, secrets and host-only administration
+
+- The [store](../packages/server-rs/src/telegram/store/mod.rs) writes `<data>/telegram-bridge.json` atomically through [private file I/O](../packages/server-rs/src/fs_util/private_io.rs). The 512 KiB limit includes the lookup tables for mirrored messages and callbacks. Compaction discards the oldest records first. The JSON contains the bot token in plaintext. Protect the file and its backups as credentials.
+- The host sends the entered bot token to the local server, which verifies it via `getMe` before persistence and sanitizes transport and API error descriptions. Status responses expose only `maskedToken` (`<bot_id>:***`), `botId`, and `botUsername` for bot identification.
+- HTTP administration routes (`/api/telegram/*` in `packages/server-rs/src/telegram/routes.rs`) mount strictly on the local loopback listener, carry `Cache-Control: no-store` across local, preview-host, and remote middlewares (`auth_types::is_telegram_path`), and remain host-only (`LOCAL_ONLY_PREFIXES` in `auth/remote_admin.rs`):
+  - `GET /api/telegram/status`: current configuration mask, runtime state, paired chats, active pairing preview (`expiresAt`, `remainingAttempts`), and thread bindings.
+  - `PUT /api/telegram/config`: validates and verifies a new `botToken`, toggles `enabled` / `autoMirrorNewThreads`, or sets/clears `defaultChatId`. Switching to a different `botId` clears existing paired chats, bindings, and `defaultChatId` so the new bot must pair freshly.
+  - `DELETE /api/telegram/config`: wipes the stored token, disables the bridge, revokes all active Telegram chat principals, and clears pairings and bindings.
+  - `POST /api/telegram/pairing` / `DELETE /api/telegram/pairing`: creates (returns the plaintext `CN-XXXXX-XXXXX` code once; stores only its SHA-256 hash, 10-minute TTL, and 10-attempt budget) or cancels the one-time pairing challenge.
+  - `DELETE /api/telegram/chats/{chatId}`: unpairs a chat, revokes its `Principal` immediately, and clears its thread bindings and lookup rings.
+  - `PUT /api/telegram/bindings/{threadId}` / `DELETE /api/telegram/bindings/{threadId}`: binds or unbinds an existing Direct thread to a paired `(chatId, optional messageThreadId)` topic.
+- `crates/codenomad-client/src/telegram.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
+- State mutations emit a minimal `telegram.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::TelegramStatusUpdated` and `PreferencesWatch::take_telegram_status_updated` to refresh the host UI live.
+- **Settings → Remote Access → Telegram** opens automatically on the local host when configured or enabled. The [card](../packages/rune-app/src/settings/remote/telegram/view.rs) stays hidden on paired remote clients and when status returns `404` or `403`. The [save handler](../packages/rune-app/src/settings/remote/telegram/sync.rs) clears the token field after a successful token update. The [form test](../packages/rune-app/src/settings/remote/tests/telegram.rs) checks the submitted value and the empty field after confirmation.
+- The host can enable mirroring, choose a default chat and issue or cancel a pairing code. Removing the bot or unpairing a chat requires confirmation. The [chat list](../packages/rune-app/src/settings/remote/telegram/chats_view.rs) shows the binding count. Use the binding routes above to assign a thread to a specific topic.
+
+## The bot stopped receiving messages
+
+Check `running` and `lastError` in the local status response. The
+[worker](../packages/server-rs/src/telegram/worker.rs) keeps a `getUpdates`
+request open for up to 25 seconds on Telegram's side. Telegram can answer
+as soon as an update arrives. Most transport failures delay the next attempt
+by 1, 2, 5, 15 and then 30 seconds. An unauthorized response pauses polling
+until configuration changes or the worker stops.
+
+In the [bot switch test](../packages/server-rs/src/telegram/bridge_tests.rs),
+the first bot receives a 401. Configuring a different bot wakes the worker
+and clears the pairings, thread bindings and default chat. The store ignores
+an offset from the old configuration. The new bot processes update 50 and reports
+`running: true`, but the sender needs to pair again before a prompt can
+reach the session.
+
+### Which update will the next poll request?
+
+Compare two cases in the [bridge tests](../packages/server-rs/src/telegram/bridge_tests.rs).
+`update_id` controls the polling offset. For a text reply, the chat and
+message IDs identify the reply within its Direct thread.
+
+**The same reply arrives twice.** Updates 12 and 13 both carry message
+501 from chat 4242, replying to the same mirrored question. The
+[worker](../packages/server-rs/src/telegram/worker.rs) uses
+`tg_msg_4242_501` for both. The simulated OpenCode service receives one
+prompt for “Ship it” with `visa:V-43@v1`. Including the earlier button
+choice, the count stays at two after the [fake Bot API](../packages/server-rs/src/telegram/tests.rs)
+observes an offset past 13. For a lost prompt response, follow
+[Direct delivery reconciliation](DIRECT_CHANNEL.md#did-the-reply-reach-the-session).
+
+**The host stops during delivery.** In the shutdown fixture:
+
+1. The worker ignores a bot message in update 39. After the handler
+   returns, the [store](../packages/server-rs/src/telegram/store/mirror.rs)
+   records 39 and the next `getUpdates` requests offset 40.
+2. Update 40 carries message 700. Stop the worker while the session
+   environment PUT is blocked, then release the PUT. The chat loses
+   authorization and [delivery](../packages/server-rs/src/direct/delivery.rs)
+   stops before the prompt POST.
+3. Check both sides. The last observed HTTP offset is 40. Reopening
+   `TelegramState` from the fixture's data directory still yields
+   `last_update_id = 39`, so polling resumes at 40.
+
+`advance_update_offset` skips stale configuration epochs, shutdown and
+IDs at or below the saved value. For delivery success, inspect the Direct
+message's `delivery.status`: even an ignored update can advance polling.
+
+## One-time pairing and sender authorization
+
+- Pairing requires redeeming an active one-time code via `/pair <CODE>` or `/start <CODE>` from a human Telegram account (`from.is_bot == false`). Code comparison is constant-time against the stored SHA-256 digest and consumes the code atomically on match. Invalid or unsolicited codes receive no reply.
+- Every paired chat records `pairedByUserId` (the canonical Telegram user ID who redeemed the pairing code). Inbound messages and inline button callbacks are admitted only when the bridge is enabled, the chat is paired, and `from.id == pairedByUserId`.
+- Each paired chat owns a dedicated revocable `Principal`. Unpairing a chat, disabling the bridge, rotating or deleting the bot token, or shutting down the server cancels its `Principal` immediately so any in-flight OpenCode delivery aborts before `POST /prompt`.
+
+### Why is the code active but the copy button gone?
+
+In the [pairing test](../packages/rune-app/src/settings/remote/tests/telegram.rs),
+choose **Create pairing code**. The POST returns the command's code and
+expiry. A later status read can supply the expiry and remaining attempts
+only. Follow `telegram_pairing_code_create_cancel_and_sse_refresh` through
+these two updates:
+
+1. Another request replaces the challenge. The test simulates the
+   [Preferences invalidation](../packages/rune-app/src/settings/preferences/sync.rs)
+   from `telegram.statusUpdated`. On the next status read,
+   [`apply_status`](../packages/rune-app/src/settings/remote/telegram/sync.rs)
+   sees a different `expiresAt` and drops the local code. The
+   [card](../packages/rune-app/src/settings/remote/telegram/chats_view.rs)
+   shows **Remaining attempts** instead of the copyable `/pair` command.
+2. The user redeems the new code. The next status contains the paired chat
+   and no active challenge. The card offers to unpair that chat.
+
+Two other tests in the same file explain what a refresh can change:
+
+- **Close during a save.** Toggle automatic mirroring, close Settings
+  while the PUT is pending, then reopen. [`close`](../packages/rune-app/src/settings/remote/telegram.rs)
+  retains the pending write receiver. The card waits for it to settle
+  before requesting fresh status.
+- **Pairing request returns 502.** The automatic status read succeeds
+  and the action error remains visible. An explicit refresh clears that
+  error and requests status again.
+
+## Why did the bot ask for a direct reply?
+
+Pairing identifies the sender. Choosing the destination also requires a
+Direct thread. Compare these cases in the [simulated bridge](../packages/server-rs/src/telegram/bridge_tests.rs):
+
+1. **Unknown reply.** Only one thread has been mirrored. Message `800`
+   replies to unknown message `99999`. The [router](../packages/server-rs/src/telegram/routing.rs)
+   returns `Ambiguous`. Even a single candidate cannot replace an explicit
+   reply target. A reply to the forum topic root itself can use topic routing.
+2. **Thread moved to topic 42.** Message `801` is plain text at the chat
+   root. The old mirror still points to the thread, but the
+   [worker](../packages/server-rs/src/telegram/worker.rs) checks where active
+   threads would send a message now. The thread points to topic 42, so the
+   root message also gets a request for a direct reply.
+3. **Two dedicated topics.** In the separate two-thread test, both threads
+   initially share the chat root. Message `600` there is ambiguous. Bind A
+   to topic 10 and B to topic 20. Message `601` in topic 20 reaches
+   `ses_tg_route_b`.
+
+If the bot instead reports “Could not deliver reply”, follow message `602`.
+The test unpairs the chat while `PUT /environment` is pending. The
+[delivery](../packages/server-rs/src/direct/delivery.rs) stops before the
+prompt POST. Only the earlier message to B reached OpenCode.
+
+## Bidirectional mirroring and fail-closed routing
+
+- **Outbound (Direct -> Telegram)**: `direct::routes` notifies `app.telegram.notify_direct_message` non-blockingly on newly published agent messages and delivered non-Telegram human replies. `telegram/worker.rs` mirrors sequentially to the thread's explicit binding (or `defaultChatId` when `autoMirrorNewThreads` is enabled), suppresses echo loops for `deviceId` starting with `telegram:`, truncates plain text cleanly to 4000 UTF-16 code units, and attaches inline keyboard buttons (`c:<random_token>`, <= 64 bytes) for `question` / `decision` choices.
+- **Inbound (Telegram -> Direct -> OpenCode)**:
+  - Inline choice taps (`callback_query`) verify the chat binding of the callback token and submit through `direct::submit_user_reply` with deterministic `clientMessageId = tg_choice_<token>`, preserving `inReplyTo`, `choiceId`, and `sourceRef`. Replayed taps deduplicate cleanly; once delivered, the inline keyboard is cleared.
+  - Swipe-replies (`reply_to_message`) resolve the mirrored Telegram message to its canonical Direct `threadId` (and agent `inReplyTo` + `sourceRef`) with deterministic `clientMessageId = tg_msg_<chatId>_<messageId>`.
+  - Plain text without `reply_to_message` routes only when `(chatId, messageThreadId)` maps uniquely to one Direct thread (dedicated forum topic binding or sole mirrored thread). Ambiguous chats fail closed and ask the user to reply directly to a specific message.
+  - Inbound replies execute the full `direct::submit_user_reply` and `direct::delivery::deliver_reply` path (`session_cleanup`, `worktrees::fence`, `exact_root_supported`, `DirectoryProof`, `ensure_delivery_live`, and `delivery: "steer"` framing). Permissions, native Forms, and Wayfinder gates remain strictly isolated to their dedicated controls.
+- Production transport targets `https://api.telegram.org` with redirects disabled, explicit timeouts, and a 1 MiB response ceiling. Tests inject a local loopback fake Bot API server (`#[cfg(test)]`) with synthetic credentials only.

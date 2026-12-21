@@ -14,6 +14,8 @@ impl Ui {
         self.online = false;
         self.permissions_lane.known = false;
         self.forms_lane.known = false;
+        self.permission_detail_job = None;
+        self.purge_permission_detail(None, super::permission_diff::DetailPurge::Guarded);
         self.sync_pending_known();
     }
 
@@ -44,6 +46,7 @@ impl Ui {
     }
 
     pub(crate) fn mark_scope_missing(&mut self) {
+        self.purge_permission_detail(None, super::permission_diff::DetailPurge::All);
         self.permission_reviews.clear();
         self.permission_detail_job = None;
         self.permission_detail_loaded = None;
@@ -248,7 +251,7 @@ impl Ui {
         replacement.external_request_dirs = std::mem::take(&mut self.external_request_dirs);
         replacement.restored_reason_owners = std::mem::take(&mut self.restored_reason_owners);
         replacement.settled_requests = std::mem::take(&mut self.settled_requests);
-        replacement.attention = std::mem::take(&mut self.attention);
+        std::mem::swap(&mut replacement.attention, &mut self.attention);
         *self = replacement;
     }
 
@@ -267,7 +270,6 @@ impl Ui {
         next.models_directory = self.models_directory.take();
         next.agents_directory = self.agents_directory.take();
         next.providers_directory = self.providers_directory.take();
-        next.recent_models = std::mem::take(&mut self.recent_models);
         next.catalog_generation = self.catalog_generation;
         next.catalog_reading = self.catalog_reading;
         next.agents_reading = self.agents_reading;
@@ -430,33 +432,6 @@ impl Ui {
         let lane = &mut self.forms_lane;
         if idle_forms && !lane.reconciling && !lane.busy && read_retry_due(lane, now, tx) {
             self.dispatch_session_forms_read(self.forms_lane.generation);
-        }
-    }
-    pub fn record_recent_model(&mut self, reference: &serde_json::Value) {
-        const MAX_RECENT_MODELS: usize = 8;
-        let Some((provider, id)) = reference
-            .get("providerID")
-            .and_then(|v| v.as_str())
-            .zip(reference.get("id").and_then(|v| v.as_str()))
-        else {
-            return;
-        };
-        if provider.is_empty() || id.is_empty() {
-            return;
-        }
-        if self.recent_models.first().is_some_and(|head| {
-            head.get("providerID").and_then(|v| v.as_str()) == Some(provider)
-                && head.get("id").and_then(|v| v.as_str()) == Some(id)
-        }) {
-            return;
-        }
-        self.recent_models.retain(|existing| {
-            existing.get("providerID").and_then(|v| v.as_str()) != Some(provider)
-                || existing.get("id").and_then(|v| v.as_str()) != Some(id)
-        });
-        self.recent_models.insert(0, reference.clone());
-        if self.recent_models.len() > MAX_RECENT_MODELS {
-            self.recent_models.drain(MAX_RECENT_MODELS..);
         }
     }
     fn can_choose_model(&self, reference: &serde_json::Value) -> bool {
@@ -733,9 +708,6 @@ impl Ui {
             self.directory = s.directory;
             if !self.busy && self.trailing.is_none() {
                 self.model_pick = false;
-            }
-            if let Some(ref current) = s.current {
-                self.record_recent_model(current);
             }
             self.current = s.current;
             self.current_agent = s.agent;

@@ -14,6 +14,7 @@ import {
   observeMemoryRequest,
   PRESENCE_INTERVAL_MS,
 } from "../desktop-plugin-presence"
+import { createDirectToolDefinition } from "../direct/desktop-plugin"
 import { registerExtensionAgents } from "../extension-agents"
 import { createMemoryToolDefinition, registerMemoryPromptHook, registerQuotaRetryHook } from "../memory/desktop-plugin"
 import { registerPluginPackageVersions } from "../plugin-package-versions"
@@ -103,10 +104,10 @@ function createUnifiedPromisePlugin(
         let memoryEnabled = !follows || await memoryRequest.read()
         let automationEnabled = await automationRequest.read()
         const memoryTool = createMemoryToolDefinition()
+        const directTool = createDirectToolDefinition()
         tools = await ctx.tool.transform(editor => {
-          if (memoryEnabled || automationEnabled) {
-            editor.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
-          }
+          editor.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
+          editor.add(directTool)
           if (memoryEnabled) editor.add(memoryTool)
           if (automationEnabled) addDeveloperTools(editor)
         })

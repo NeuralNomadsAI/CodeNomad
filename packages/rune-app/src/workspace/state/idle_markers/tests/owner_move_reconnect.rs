@@ -131,8 +131,11 @@ fn closing_child_tab_flushes_settlements_and_live_requests_before_removal() {
             message: String::new(),
             tool: None,
             diff: None,
+            save: vec!["*".into()],
             can_save: true,
             supported: true,
+            detail: None,
+            review_v2: false,
         }]));
         agent.resolve_request(true, "frm_done");
         s.agent = Some(agent);
@@ -183,7 +186,7 @@ fn move_cancels_pending_hydration_clears_inherited_parent_and_fences_pre_move_lo
         }
 
         let mut sub = tab_for("sub", "/repo/sub", &http.backend, false);
-        let mut parent = tab_for("parent", "/repo", &http.backend, false);
+        let parent = tab_for("parent", "/repo", &http.backend, false);
         let mut dest = tab_for("dest", "/other", &http.backend, false);
 
         // 1. Subproject observes a permission and relays it (inherited) to parent.
@@ -203,6 +206,7 @@ fn move_cancels_pending_hydration_clears_inherited_parent_and_fences_pre_move_lo
         dest.idle_markers.pending_hydration = Some(PendingHydration {
             workspace_id: "dest".into(),
             backend: Some(http.backend.clone()),
+            watch_id: 0,
             generation: 0,
             started_at: pending_observation(),
             reply: stale_rx,
@@ -233,6 +237,7 @@ fn move_cancels_pending_hydration_clears_inherited_parent_and_fences_pre_move_lo
         apply_hints(
             &mut ui,
             &mut s,
+            0,
             0,
             [move_sub, move_dest, ask_dest].into(),
             2.0,
@@ -321,6 +326,7 @@ fn move_cancels_pending_hydration_clears_inherited_parent_and_fences_pre_move_lo
         ui.entries[2].idle_markers.active_hydration = Some(ActiveHydration {
             workspace_id: "dest".into(),
             backend: Some(http.backend.clone()),
+            watch_id: ui.entries[2].idle_markers.watch_id,
             generation: ui.entries[2].idle_markers.watch_generation,
             started_at: post_move_active_start,
             reply: active_rx,
@@ -346,6 +352,7 @@ fn reconnect_to_different_server_on_same_url_and_path_isolates_hints_fetches_sco
         let mut s = crate::init();
         crate::gallery::shell::fixture(&mut s);
         let (watch_a, _task) = CatalogueWatch::new(backend_a.clone(), s.wake.clone());
+        let watch_a_id = watch_a.id();
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend_a.clone());
             l.catalogue_watch = Some(watch_a);
@@ -392,10 +399,12 @@ fn reconnect_to_different_server_on_same_url_and_path_isolates_hints_fetches_sco
         // 2. apply_hints from srv-a's catalogue_watch with identical workspace ID must NOT touch srv-b.
         let mut ui = Ui::new();
         ui.entries = entries.into();
+        let b_watch_id_before = ui.entries[1].idle_markers.watch_id;
         let b_watch_gen_before = ui.entries[1].idle_markers.watch_generation;
         apply_hints(
             &mut ui,
             &mut s,
+            watch_a_id,
             7,
             [
                 hint(
@@ -432,6 +441,10 @@ fn reconnect_to_different_server_on_same_url_and_path_isolates_hints_fetches_sco
             "srv-a's Working hint must never leak into srv-b"
         );
         assert_eq!(
+            ui.entries[1].idle_markers.watch_id, b_watch_id_before,
+            "srv-a's watch_id must not overwrite srv-b's watch_id"
+        );
+        assert_eq!(
             ui.entries[1].idle_markers.watch_generation, b_watch_gen_before,
             "srv-a's watch_generation must not overwrite srv-b's watch_generation"
         );
@@ -448,6 +461,7 @@ fn reconnect_to_different_server_on_same_url_and_path_isolates_hints_fetches_sco
         ui.entries[1].idle_markers.pending_hydration = Some(PendingHydration {
             workspace_id: "ws_same".into(),
             backend: Some(backend_a.clone()),
+            watch_id: ui.entries[1].idle_markers.watch_id,
             generation: ui.entries[1].idle_markers.watch_generation,
             started_at: pending_observation(),
             reply: pend_rx,
@@ -468,6 +482,7 @@ fn reconnect_to_different_server_on_same_url_and_path_isolates_hints_fetches_sco
         ui.entries[1].idle_markers.active_hydration = Some(ActiveHydration {
             workspace_id: "ws_same".into(),
             backend: Some(backend_a.clone()),
+            watch_id: ui.entries[1].idle_markers.watch_id,
             generation: ui.entries[1].idle_markers.watch_generation,
             started_at: pending_observation(),
             reply: act_rx,
@@ -570,4 +585,250 @@ fn reconnect_to_different_server_on_same_url_and_path_isolates_hints_fetches_sco
             "viewing ses_same on srv-a must not suppress finished count on srv-b"
         );
     });
+}
+
+#[test]
+fn replacing_catalogue_watch_with_same_generation_rehydrates_finished_sessions() {
+    use crate::workspace::{self, SessionRowStatus, Snapshot};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    };
+    use std::time::{Duration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let phase2 = Arc::new(AtomicBool::new(false));
+    let active_calls = Arc::new(AtomicUsize::new(0));
+    let (sse_connected_tx, sse_connected_rx) = mpsc::channel::<()>();
+    let (sse_close_tx, sse_close_rx) = mpsc::channel::<()>();
+
+    let stop_srv = stop.clone();
+    let phase2_srv = phase2.clone();
+    let active_calls_srv = active_calls.clone();
+    let server = std::thread::spawn(move || {
+        let mut sse_close_rx = Some(sse_close_rx);
+        for stream in listener.incoming().flatten() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                continue;
+            }
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("");
+            if path.starts_with("/api/events") {
+                let close_rx = sse_close_rx.take();
+                let connected_tx = sse_connected_tx.clone();
+                std::thread::spawn(move || {
+                    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+                    if stream.write_all(header.as_bytes()).is_err() {
+                        return;
+                    }
+                    let frame = "data: {\"type\":\"instance.eventStatus\",\"instanceId\":\"ws1\",\"status\":\"connected\",\"generation\":1}\n\n";
+                    let _ = stream.write_all(frame.as_bytes());
+                    let _ = stream.flush();
+                    let _ = connected_tx.send(());
+                    if let Some(rx) = close_rx {
+                        let _ = rx.recv();
+                    }
+                });
+                continue;
+            }
+            let (status, body) = if path.starts_with("/workspaces/ws1/instance/api/session/active")
+            {
+                active_calls_srv.fetch_add(1, Ordering::SeqCst);
+                if phase2_srv.load(Ordering::SeqCst) {
+                    ("200 OK", r#"{"data":{},"paginated":true}"#.to_string())
+                } else {
+                    (
+                        "200 OK",
+                        r#"{"data":{"ses_parent":{},"ses_child":{}},"paginated":true}"#.to_string(),
+                    )
+                }
+            } else if path.starts_with("/workspaces/ws1/instance/api/session/ses_child") {
+                (
+                    "200 OK",
+                    r#"{"data":{"id":"ses_child","parentID":"ses_parent","title":"Child","location":{"directory":"/repo"}}}"#
+                        .to_string(),
+                )
+            } else if path.starts_with("/workspaces/ws1/instance/api/session/ses_parent") {
+                (
+                    "200 OK",
+                    r#"{"data":{"id":"ses_parent","title":"Parent","location":{"directory":"/repo"}}}"#
+                        .to_string(),
+                )
+            } else {
+                ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+    let project = Project {
+        id: "ws1".into(),
+        path: "/repo".into(),
+        temporary: false,
+    };
+    // Keep the shared SSE hub stream open in Phase::Open across CatalogueWatch replacement
+    // (mirroring a cached tab conversation stream staying open during a remote-server switch).
+    let (keep_open, keep_open_task) = CatalogueWatch::new(backend.clone(), state.wake.clone());
+    crate::platform::spawn(keep_open_task);
+    let (watch_1, watch_1_task) = CatalogueWatch::new(backend.clone(), state.wake.clone());
+    let watch_1_id = watch_1.id();
+    crate::platform::spawn(watch_1_task);
+    if let Some(l) = state.screen.launcher_mut() {
+        l.connection = Some(backend.clone());
+        l.project = Some(project.clone());
+        l.catalogue_watch = Some(watch_1);
+        l.listed_sessions.insert("ses_parent".into());
+    }
+    let mut ui = Ui::new();
+    ui.fixture_hydrate(Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![Tab::Workspace(Workspace {
+            backend_id: None,
+            server_id: None,
+            folder: "/repo".into(),
+            project_name: None,
+            temporary: false,
+            occurrence: 0,
+            workspace_id: Some("ws1".into()),
+            active_session_id: Some("ses_other".into()),
+            drafts: Default::default(),
+            attachment_drafts: Default::default(),
+            attachment_parts: Default::default(),
+            view: Default::default(),
+        })],
+        active: Some(0),
+    });
+    ui.fixture_ready();
+    ui.entries[0].project = Some(project);
+    ui.entries[0].binding = Some(backend.clone());
+    state.workspace = Some(ui);
+
+    let mut rt = rune::Runtime::new(
+        state,
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
+        (800.0, 80.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.poll = Some(workspace::poll);
+
+    sse_connected_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("shared /api/events stream must open");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut clock = 1.0;
+    while Instant::now() < deadline {
+        rt.frame(clock);
+        clock += 0.01;
+        let settled = rt.state.workspace.as_ref().is_some_and(|ws| {
+            ws.entries[0].idle_markers.watch_id == watch_1_id
+                && ws.entries[0].idle_markers.watch_generation == 1
+                && !ws.entries[0].idle_markers.active_hydration_needed
+                && ws.entries[0].idle_markers.active_hydration.is_none()
+        });
+        if settled
+            && workspace::session_badge_state(&rt.state, "ses_parent")
+                == Some(SessionRowStatus::Working)
+            && workspace::session_badge_state(&rt.state, "ses_child")
+                == Some(SessionRowStatus::Working)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "ses_parent"),
+        Some(SessionRowStatus::Working)
+    );
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "ses_child"),
+        Some(SessionRowStatus::Working)
+    );
+    let calls_before_replace = active_calls.load(Ordering::SeqCst);
+
+    // Drop watch_1 while sessions finish off-watch, then install a replacement watch_2
+    // whose generation immediately jumps to 1 on the already-open SharedStream.
+    if let Some(l) = rt.state.screen.launcher_mut() {
+        l.catalogue_watch = None;
+    }
+    phase2.store(true, Ordering::SeqCst);
+    let (watch_2, watch_2_task) = CatalogueWatch::new(backend, rt.state.wake.clone());
+    let watch_2_id = watch_2.id();
+    assert_ne!(watch_1_id, watch_2_id);
+    crate::platform::spawn(watch_2_task);
+    let open_deadline = Instant::now() + Duration::from_secs(5);
+    while watch_2.generation() == 0 && Instant::now() < open_deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        watch_2.generation(),
+        1,
+        "replacement watch on an already-open shared stream must collide on generation == 1"
+    );
+    if let Some(l) = rt.state.screen.launcher_mut() {
+        l.catalogue_watch = Some(watch_2);
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        rt.frame(clock);
+        clock += 0.01;
+        if active_calls.load(Ordering::SeqCst) > calls_before_replace
+            && workspace::session_badge_state(&rt.state, "ses_parent").is_none()
+            && workspace::session_badge_state(&rt.state, "ses_child").is_none()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        active_calls.load(Ordering::SeqCst) > calls_before_replace,
+        "replacing CatalogueWatch must trigger a fresh /api/session/active read even when generation == 1"
+    );
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "ses_parent"),
+        None,
+        "finished parent session must not remain Working after CatalogueWatch replacement"
+    );
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "ses_child"),
+        None,
+        "finished child session must not remain Working after CatalogueWatch replacement"
+    );
+    let ws = rt.state.workspace.as_ref().unwrap();
+    assert_eq!(ws.entries[0].idle_markers.watch_id, watch_2_id);
+
+    drop(keep_open);
+    if let Some(l) = rt.state.screen.launcher_mut() {
+        l.catalogue_watch = None;
+    }
+    let _ = sse_close_tx.send(());
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    let _ = server.join();
 }

@@ -15,8 +15,8 @@ mod tests;
 pub(crate) use model::RightPanelCustomization;
 pub(crate) use model::{
     CORE_STATUS_SECTION_IDS, SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL,
-    SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
-    tab_id,
+    SECTION_JOBS, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE,
+    SECTION_TOKENS, tab_id,
 };
 pub(crate) use persistence::{current, mutate};
 #[cfg(test)]

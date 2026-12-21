@@ -31,7 +31,7 @@ struct InFlight {
 struct Sweep {
     backend: Backend,
     project: Project,
-    watch_generation: Option<u64>,
+    watch_generation: Option<(u64, u64)>,
     protected: HashSet<String>,
     candidates: VecDeque<String>,
     in_flight: Option<InFlight>,
@@ -67,7 +67,7 @@ pub(crate) fn schedule(s: &mut State, exclude_session_id: &str) {
     let (Some(backend), Some(project)) = (l.connection.clone(), l.project.clone()) else {
         return;
     };
-    let watch_generation = l.catalogue_watch.as_ref().map(|w| w.generation());
+    let watch_generation = l.catalogue_watch.as_ref().map(|w| (w.id(), w.generation()));
     let mut seen = HashSet::new();
     let mut candidates = VecDeque::new();
     for row in l.sessions.iter().chain(l.linked.rows.iter()) {

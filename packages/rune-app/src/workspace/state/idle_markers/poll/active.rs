@@ -26,7 +26,8 @@ fn drain(entry: &mut Entry, ctx: &EntryContext, s: &State, tx: &mut Tx) -> bool 
         ctx.auth_blocked,
         &hydration.workspace_id,
         hydration.backend.as_ref(),
-        entry.idle_markers.watch_generation == hydration.generation,
+        entry.idle_markers.watch_id == hydration.watch_id
+            && entry.idle_markers.watch_generation == hydration.generation,
     );
     match hydration.reply.try_recv() {
         Ok(ActiveHydrationReply::Snapshot(snapshot)) if still_current => apply_snapshot_reply(
@@ -225,13 +226,14 @@ fn launch_if_needed(entry: &mut Entry, ctx: &EntryContext, s: &State, tx: &mut T
         && tracker.active_hydration_needed
         && retry_ready(&mut tracker.active_retry_after, ctx.now, tx)
     {
+        let watch_id = tracker.watch_id;
         let generation = tracker.watch_generation;
         let (after, started_at) = match &tracker.active_continuation {
             Some(cont) => (Some(cont.next_cursor.clone()), cont.started_at),
             None => (None, codenomad_client::stream::pending_observation()),
         };
         tracker.active_hydration = Some(spawn_active_hydration(
-            s, backend, project, generation, after, started_at,
+            s, backend, project, watch_id, generation, after, started_at,
         ));
     }
 }

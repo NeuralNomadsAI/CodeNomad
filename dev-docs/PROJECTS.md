@@ -1,5 +1,90 @@
 # Projects and tabs
 
+## Opening a local folder
+
+Open the same folder in two desktop tabs. They share the directory and
+its OpenCode conversations. Each tab owns a separate CodeNomad workspace,
+so closing one can release its server record while the other stays open.
+
+1. **Reserve a tab.** After a folder selection,
+   [`open_path`](../packages/rune-app/src/launcher/projects.rs) calls
+   [`prepare_open`](../packages/rune-app/src/workspace/state/lifecycle.rs)
+   to use an empty tab or append one. The client sends `path` and a new
+   `requestId` in [`POST /api/workspaces`](../crates/codenomad-client/src/catalog/projects.rs).
+2. **Verify the directory.** [The server](../packages/server-rs/src/workspaces.rs)
+   authorizes the canonical path, checks for deletion in progress and
+   [acquires OpenCode](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace).
+   It passes that path as `location[directory]` to `GET /api/location`.
+   The returned directory must resolve to the same folder. The server
+   checks the path again before allocating the workspace UUID.
+3. **Adopt the workspace.** Rune reads the first page of
+   [root sessions](../crates/codenomad-client/src/catalog/sessions.rs).
+   In [`Reply::Opened`](../packages/rune-app/src/launcher/reply.rs),
+   `opening.adopt()` transfers ownership to the tab and schedules release
+   of the creation claim. `finish_opened` connects the project with no session
+   selected. The [empty project view](../packages/rune-app/src/chat/view.rs)
+   supports file previews and keeps a draft under `NO_SESSION_DRAFT_ID`.
+   [First Send](PROMPT_DELIVERY.md#first-send-in-a-project-without-a-selected-conversation)
+   creates and binds the conversation.
+
+| Identifier | Owner | Scope |
+|---|---|---|
+| Tab `key`, `occurrence` | Rune window ([`workspace/mod.rs`](../packages/rune-app/src/workspace/mod.rs)) | Tab slot and per-folder ordinal |
+| `requestId` | Rune `Openings` ([`opening.rs`](../packages/rune-app/src/platform/opening.rs)) | Pending creation, cancel, and release claim |
+| Workspace `id` (UUID) | `codenomad-rs` ([`workspaces.rs`](../packages/server-rs/src/workspaces.rs)) | Logical occurrence and `/workspaces/{id}/instance` scope |
+| `location.directory` | OpenCode daemon | Canonical native Location validated at open and bind |
+| Session `id` | OpenCode daemon | Conversation identity; unset while using `NO_SESSION_DRAFT_ID` |
+
+Compare [workspace creation and cleanup](../crates/codenomad-client/src/catalog_tests/workspace_lifecycle.rs)
+with [cancellation before the server replies](../packages/rune-app/src/platform/opening.rs).
+If a workspace record arrives after cancellation, cleanup still needs to
+release that specific record. For a successful open, the
+[preview fixture](../packages/rune-app/src/files/view/tests/project_preview.rs)
+opens a file and returns to the project without creating a conversation.
+
+## Moving a conversation to another worktree
+
+Suppose `ses-1` is idle on `root` and has a child outside the visible session
+list. Pick `wt-new` in the composer worktree selector. Picking a checkout in Files
+([`browse`](../packages/rune-app/src/git/view/worktrees.rs)) changes only the
+browsed tree (`ui.slug`) and leaves `session_slug` intact; the composer selector
+([`session_worktree`](../packages/rune-app/src/git/view/worktrees.rs)) relocates
+the conversation family.
+
+1. **Snapshot and dispatch.** When `can_place` and `placeable` pass, `start_place`
+   runs [`move_family`](../packages/rune-app/src/launcher/placement.rs). It reads
+   exact placement (`bind_session_placed`), finishes the paginated project
+   inventory to capture the child, and checks worktrees. If the whole family
+   is already on `wt-new` or `ses-1` moved to a third checkout, it skips the mutation.
+   Otherwise it sends one `POST .../sessions/ses-1/worktree` via
+   [`place_session`](../crates/codenomad-client/src/git/worktrees.rs); see
+   [moving a split family](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees)
+   for server checks and rollback.
+2. **Classify the reply.** `place_session` validates `worktreeSlug`,
+   `rootSessionId` and `sessionIds`. A valid 2xx reply or a 4xx
+   [`Refusal`](../crates/codenomad-client/src/git.rs) with a message (except
+   `408`) marks the POST `answered`. A `408`, `5xx`, transport drop or truncated
+   success body leaves `answered` false.
+3. **Reconcile or hold without replay.** After an answered reply, `reconcile`
+   verifies inventory, placement and activity via read-only calls and
+   [`Reply::Placed`](../packages/rune-app/src/launcher/reply.rs) rebinds. When
+   reconciliation or server attestation fails,
+   [`PlacementHold`](../packages/rune-app/src/git/binding.rs) (`answered: true`)
+   blocks family actions on that server. The composer shows
+   [**Retry**](../packages/rune-app/src/composer/view.rs) only when
+   [`can_reconcile_placement`](../packages/rune-app/src/git/placement.rs)
+   also passes. After a loss of server attestation, that check must recover
+   first. Retry repeats the reads. With `answered: false`, Rune keeps the
+   hold, hides Retry and blocks `release_placement`. Never automatically
+   replay `POST .../worktree`. If another window receives
+   `session.moved`, follow [rebinding](SESSION_RECOVERY.md#rebinding-after-a-worktree-move)
+   separately from this request's outcome.
+
+See tests for
+[Files vs placement](../packages/rune-app/src/git/tests/worktrees_and_placement.rs),
+[reply timeouts](../crates/codenomad-client/src/git/tests.rs) and
+[uncertain holds](../packages/rune-app/src/shell/worktree_dialogs/tests/placement.rs).
+
 ## Agent conventions
 
 ### Remote opening ownership
@@ -129,55 +214,65 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
 
 ### Temporary projects
 
-The backend registers CodeNomad-created direct children of the
-`temporary-workspaces` directory. **Keep** unregisters the folder and makes it
-an ordinary recent project. Explicit **Discard** targets only a registered
-child. The tab check covers other tabs opened at that folder or below it.
-Running conversations and families with descendants in another folder also
-block discard. Before deleting any conversation, the server reserves the
-deletion root against new opens and checks the folder's recorded identity
-and tree for replacement or nested mounts. It removes sessions deepest-first,
-then removes the folder before closing the workspace record. A folder removal
-failure keeps the occurrence and registry entry available for retry; the
-sessions have already been deleted. If registry cleanup fails after folder
-removal, the server reports the workspace as gone
-(`packages/server-rs/src/temporary_workspaces/handlers.rs`).
+Close a temporary tab immediately after opening it. Then try again on a tab
+with a short draft. [`close`](../packages/rune-app/src/workspace/state/tabs/close.rs)
+captures live state and stops if `busy` or `close_blocked` applies.
 
-If opening a new temporary project fails or is cancelled, Rune asks the
-owning backend to abandon the allocated folder. When the backend supports
-combined cancellation and abandonment, Rune includes the original creation
-request ID. The backend cancels that creation, blocks overlapping opens, refuses while any
-workspace is open at or below the folder (even when empty), reserves the
-deletion root against new opens, and removes only an empty registered direct
-child with matching identity
-(`packages/rune-app/src/launcher/projects.rs`,
-`packages/server-rs/src/temporary_workspaces/handlers.rs`).
+1. **Can the tab close silently?** On a bound tab,
+   [`temporary_tab_info`](../packages/rune-app/src/workspace/state/temporary.rs)
+   checks for conversations, draft text, attachments and file edits. An active
+   listing, another page of sessions or uncertain creation also rules out
+   `untouched`. For an untouched tab,
+   [`request_close`](../packages/rune-app/src/shell/temporary/actions.rs)
+   sets the tab aside and sends `POST /api/workspaces/{id}/discard` with
+   `onlyIfEmpty: true`. The [server](architecture.md#discarding-a-temporary-project)
+   independently checks for conversations and directory entries before
+   removing an empty folder through the registry root handle.
+2. **Which action did the user choose?** The short draft opens the
+   [close dialog](../packages/rune-app/src/shell/temporary/dialog.rs).
+   **Cancel** starts focused. Escape cancels, as does Enter unless **Keep**
+   or **Discard** has focus. **Discard** sends `/discard` with
+   `onlyIfEmpty: false`. Follow [tab recovery](SESSION_RECOVERY.md#when-a-temporary-project-closes)
+   if the reply fails or arrives after `workspace.stopped`.
+3. **Why did Keep leave the tab open?** The dialog sends
+   `POST /api/workspaces/{id}/keep` while the tab stays live. Try attaching
+   a local file or typing 32,769 UTF-16 code units before the response.
+   On success or `temporary_not_temporary`,
+   [`poll`](../packages/rune-app/src/shell/temporary/poll.rs) clears the
+   temporary mark. [`close_after_keep`](../packages/rune-app/src/workspace/state/temporary/reconcile.rs)
+   checks the live state again. The new attachment or oversized draft keeps
+   the tab open. If the checks pass, ordinary close releases the workspace.
+   Standalone **Keep** skips the close step.
 
-Rune silently tries `onlyIfEmpty` for an untouched temporary tab and offers
-Keep/Discard/Cancel for a touched tab. The dialog focuses **Cancel** when it
-opens. Enter cancels unless **Keep** or **Discard** has focus
-(`packages/rune-app/src/shell/temporary/mod.rs`). The backend refuses
-`onlyIfEmpty` if native inventory finds conversations in the folder or the
-verified folder contains entries. It checks identity and removes the empty
-directory through the registry root handle before releasing the workspace record
-(`packages/server-rs/src/temporary_workspaces/handlers.rs`).
-During discard the closing tab yields to a neighbor. On an ordinary quiet
-refusal, Rune restores the tab and offers
-Keep/Discard/Cancel if the neighbor is idle and the dialog can open. It
-reports the failure if the neighbor is busy or another modal owns the window.
-Authentication failures restore the tab and request sign-in. If the
-workspace record is missing and the tab has in-memory-only work, Rune
-clears the dead binding and restores the tab. Otherwise it detaches locally.
-Confirmed discard purges the temporary project's drafts, as does a stop
-marked deleted without folder retention. A stop that retains the folder
-preserves drafts and leaves the tab open if it holds in-memory-only work,
-such as attachments, unsaved file edits or pending Form drafts. Whole-window
-release retains the folder; open temporary tabs restore with their temporary
-mark. Registry events clear kept marks across windows
-(`packages/rune-app/src/shell/temporary/`,
-`packages/rune-app/src/workspace/state/temporary.rs`).
+**Which host owns the folder?** The backend registers CodeNomad-created direct
+children of `temporary-workspaces`. **Keep** unregisters the folder. For primary
+host scopes (`backend_id` absent, `external` or `web`), a successful response
+[records the folder and custom name](../packages/rune-app/src/launcher/menus/recent_folders.rs)
+on the original backend even if a saved server is now active.
+`temporary_not_temporary` skips the recents update.
 
+An unopened, inactive temporary tab can queue its close after restoration
+on the matching, authenticated primary host with `temporary-workspaces`
+support. Otherwise `close` takes the ordinary path. Whole-window release
+retains the folder. Open tabs restore with their temporary mark, and registry
+events or reconnect reads reconcile marks across windows.
+
+On failed or cancelled open,
+[`open_temporary_folder`](../packages/rune-app/src/launcher/projects.rs) and
+[`queue_abandon`](../packages/rune-app/src/shell/temporary/actions.rs) ask the owning
+backend (retrying only on matching base URL and `server_identity`) to abandon it,
+with `requestId` when `supportsCancelAndAbandon` is set;
+[`abandon`](../packages/server-rs/src/temporary_workspaces/handlers.rs) cancels that
+creation, blocks overlapping opens, refuses while any workspace is open at or below
+it, reserves the deletion root and removes only an empty registered direct child with
+matching identity.
+
+Compare tests for
+[untouched discard and focus](../packages/rune-app/src/shell/temporary/tests/close_dialog_and_focus.rs),
+[in-flight Keep and recents](../packages/rune-app/src/shell/temporary/tests/keep_and_recents.rs),
+[unopened closes](../packages/rune-app/src/shell/temporary/tests/unopened_restore_close.rs)
+and [failed-open abandon](../packages/rune-app/src/shell/temporary/tests/creation_and_abandon.rs).
 The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) check
-directory-only authority and exact-root prompts (`test:native:git-degraded`)
-and temporary folder Keep/Discard with native conversation families
+directory-only authority and exact-root prompts (`test:native:git-degraded`) and
+temporary folder Keep/Discard with native conversation families
 (`test:native:temporary-workspaces`).

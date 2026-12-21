@@ -39,7 +39,7 @@ pub(crate) enum SessionRowStatus {
     Retrying {
         seconds: u64,
         attempt: u32,
-        message: String,
+        details: codenomad_client::stream::RetryDetails,
     },
     Working,
     Compacting,
@@ -51,7 +51,7 @@ pub(crate) enum SessionRowStatus {
 struct RetryMarker {
     next_at: f64,
     attempt: u32,
-    message: String,
+    details: codenomad_client::stream::RetryDetails,
     last_seconds: u64,
     recovering: bool,
 }
@@ -169,6 +169,7 @@ enum ActiveHydrationReply {
 struct ActiveHydration {
     workspace_id: String,
     backend: Option<crate::backend::Backend>,
+    watch_id: u64,
     generation: u64,
     started_at: u64,
     reply: Receiver<ActiveHydrationReply>,
@@ -178,6 +179,7 @@ struct ActiveHydration {
 struct PendingHydration {
     workspace_id: String,
     backend: Option<crate::backend::Backend>,
+    watch_id: u64,
     generation: u64,
     started_at: u64,
     reply: Receiver<crate::agent_api::FormsSnapshot>,
@@ -236,6 +238,7 @@ pub(crate) struct Tracker {
     owned_dirs_retry_backoff: f64,
     bound_working: Option<(String, bool)>,
     last_visible: bool,
+    watch_id: u64,
     watch_generation: u64,
     reconciled_agent_instance: u64,
     reconciled_settlements: u64,

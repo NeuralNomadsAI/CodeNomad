@@ -198,7 +198,6 @@ impl<'a> Tab<'a> {
             })
         }) {
             let hint = match (kind, key.as_str()) {
-                ("tabs.open", "focus") => "Omit focus: false. The preview opens without switching conversations.",
                 ("tabs.open" | "navigate", _) => URL_GUIDANCE,
                 ("click", _) => "Use click({tabID, ref}) for one left click.",
                 ("press", _) => PRESS_GUIDANCE,
@@ -215,6 +214,97 @@ impl<'a> Tab<'a> {
         if kind == "tabs.list" {
             return success(self.state());
         }
+        if kind == "tabs.open" {
+            let focus = match action.get("focus") {
+                None | Some(Value::Null) => true,
+                Some(Value::Bool(focus)) => *focus,
+                Some(_) => return failure("operation_failed", "focus must be a boolean."),
+            };
+            if self.target.is_some() && self.details["popupCapable"] == true {
+                let mut open = match command(kind, action, &Value::Null) {
+                    Ok(command) => command,
+                    Err(err) => return err,
+                };
+                open["action"] = json!("popup");
+                open["focus"] = json!(focus);
+                let result = match self.dispatch(open, owners).await {
+                    Ok(done) => done,
+                    Err(message) => return map_error(kind, &message),
+                };
+                self.refresh(owners).await;
+                let Some(popup) = self.popups.iter().find(|p| {
+                    result["registration"].as_str() == p.registration.as_deref()
+                        && result["target"].as_str() == p.target.as_deref()
+                }) else {
+                    return failure(
+                        "document_changed",
+                        "The child browser window is no longer available. Call browser.tabs.list({}).",
+                    );
+                };
+                if focus {
+                    self.focused = Some(popup.id.clone());
+                }
+                return success(popup.tab());
+            }
+            let outcome = self.run_target(kind, input, owners).await;
+            if outcome["type"] == "success" {
+                self.focused = None;
+            }
+            return outcome;
+        }
+        if let Some(raw_tab_id) = action.get("tabID").filter(|v| !v.is_null()) {
+            let Some(tab_id) = raw_tab_id.as_str() else {
+                return failure(
+                    "operation_failed",
+                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
+                );
+            };
+            if let Some(index) = self.popups.iter().position(|p| p.id == tab_id) {
+                if matches!(kind, "tabs.focus" | "tabs.close") {
+                    let op = if kind == "tabs.close" { "close-popup" } else { "focus-popup" };
+                    if let Err(message) = self.popups[index].dispatch(json!({"action": op}), owners).await {
+                        return map_error(kind, &message);
+                    }
+                    if kind == "tabs.focus" {
+                        let id = self.popups[index].id.clone();
+                        let tab = self.popups[index].tab();
+                        self.focused = Some(id);
+                        return success(tab);
+                    }
+                    let closed = self.popups.remove(index).id;
+                    if self.focused.as_deref() == Some(closed.as_str()) {
+                        self.focused = None;
+                    }
+                    return success(self.state());
+                }
+                let outcome = self.popups[index].run_target(kind, input, owners).await;
+                if self.popups[index].target.is_none() {
+                    let closed = self.popups.remove(index).id;
+                    if self.focused.as_deref() == Some(closed.as_str()) {
+                        self.focused = None;
+                    }
+                }
+                return outcome;
+            }
+            if self.target.is_none() || tab_id != self.id {
+                return failure(
+                    "operation_failed",
+                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
+                );
+            }
+        }
+        if kind == "tabs.close" {
+            return unsupported(kind);
+        }
+        let outcome = self.run_target(kind, input, owners).await;
+        if kind == "tabs.focus" && outcome["type"] == "success" {
+            self.focused = None;
+        }
+        outcome
+    }
+
+    async fn run_target(&mut self, kind: &str, input: &Value, owners: &[String]) -> Value {
+        let action = &input["action"];
         if kind != "tabs.open" {
             let tab_id = action["tabID"].as_str();
             if self.target.is_none()

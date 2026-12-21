@@ -1,5 +1,31 @@
 use super::{Cache, State, Tab, Tx, Ui, drafts, notification};
 
+fn other_same_backend_healthy_stream(
+    ui: &Ui,
+    active_has_healthy_stream: bool,
+    index: usize,
+) -> bool {
+    let Some(binding) = ui.entries[index].binding.as_ref() else {
+        return false;
+    };
+    let active_healthy = active_has_healthy_stream
+        && ui
+            .active_binding()
+            .is_some_and(|ab| ab.client.same_connection(&binding.client));
+    active_healthy
+        || ui.entries.iter().enumerate().any(|(other_index, other)| {
+            other_index != index
+                && other
+                    .cache
+                    .as_ref()
+                    .is_some_and(Cache::has_healthy_conversation_stream)
+                && other
+                    .binding
+                    .as_ref()
+                    .is_some_and(|ob| ob.client.same_connection(&binding.client))
+        })
+}
+
 pub(super) fn poll_cached(
     s: &mut State,
     ui: &mut Ui,
@@ -15,6 +41,7 @@ pub(super) fn poll_cached(
         .as_ref()
         .is_some_and(Cache::has_healthy_conversation_stream);
     let mut changed = false;
+    let mut has_more = false;
     let mut drafts_changed = false;
     let mut projection_sync: Vec<(super::ProjectScope, String)> = Vec::new();
     let mut deleted_by_tab: Vec<(usize, String)> = Vec::new();
@@ -30,6 +57,8 @@ pub(super) fn poll_cached(
                             .as_ref()
                             .is_some_and(Cache::has_healthy_conversation_stream)
                 }));
+        let other_same_backend_healthy = ui.entries[index].cache.is_some()
+            && other_same_backend_healthy_stream(ui, active_has_healthy_stream, index);
         let item = &mut ui.entries[index];
         if index != ui.active {
             let checked = item.visits.poll_checks();
@@ -46,8 +75,15 @@ pub(super) fn poll_cached(
                 .composer
                 .settled_command()
                 .map(|(id, accepted)| (id.to_owned(), accepted));
-            let (hidden_changed, session_deleted) =
-                crate::chat::events::poll_hidden_chat(s, 8, other_healthy_stream);
+            let hidden = crate::chat::events::poll_hidden_chat_with_peer(
+                s,
+                8,
+                other_healthy_stream,
+                other_same_backend_healthy,
+            );
+            let hidden_changed = hidden.changed;
+            let session_deleted = hidden.deleted;
+            has_more |= hidden.has_more;
             let input_changed = !session_deleted && crate::composer::poll_queued_input(s, tx);
             changed |= hidden_changed || input_changed;
             let mut capture_here = |item: &mut super::Entry, s: &State| {
@@ -149,6 +185,9 @@ pub(super) fn poll_cached(
     if drafts_changed {
         ui.changed();
     }
+    if has_more {
+        tx.wake_after(std::time::Duration::ZERO);
+    }
     (changed, deleted_by_tab)
 }
 
@@ -162,8 +201,10 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         s.workspace = Some(ui);
         return false;
     }
+    crate::settings::suspend_workspace_picture_unbinds(s);
     let active = Cache::park(s);
-    let other_healthy_stream = active.has_healthy_conversation_stream()
+    let active_has_healthy_stream = active.has_healthy_conversation_stream();
+    let other_healthy_stream = active_has_healthy_stream
         || ui.entries.iter().enumerate().any(|(other_index, other)| {
             other_index != index
                 && other
@@ -171,6 +212,8 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
                     .as_ref()
                     .is_some_and(Cache::has_healthy_conversation_stream)
         });
+    let other_same_backend_healthy =
+        other_same_backend_healthy_stream(&ui, active_has_healthy_stream, index);
     let mut session_deleted = false;
     let mut drafts_changed = false;
     let mut projection_sync: Vec<(super::ProjectScope, String)> = Vec::new();
@@ -180,8 +223,13 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         if let Some(cache) = item.cache.take() {
             cache.apply(s);
             let prev_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
-            let (_, deleted) = crate::chat::events::poll_hidden_chat(s, 1024, other_healthy_stream);
-            session_deleted = deleted;
+            session_deleted = crate::chat::events::poll_hidden_chat_with_peer(
+                s,
+                1024,
+                other_healthy_stream,
+                other_same_backend_healthy,
+            )
+            .deleted;
             let next_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
             if prev_unconfirmed != next_unconfirmed
                 && let Tab::Workspace(saved) = &item.saved
@@ -236,6 +284,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         ui.changed();
     }
     s.workspace = Some(ui);
+    crate::settings::resume_workspace_picture_unbinds(s);
     session_deleted
 }
 
@@ -245,8 +294,10 @@ pub(crate) fn poll_cached_notifications(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     crate::platform::pairing::set_defer_checks(s, true);
+    crate::settings::suspend_workspace_picture_unbinds(s);
     let (mut changed, deleted_by_tab) = poll_cached(s, &mut ui, None, tx);
     s.workspace = Some(ui);
+    changed |= crate::settings::resume_workspace_picture_unbinds(s);
     crate::platform::pairing::flush_deferred_checks(s);
     for (index, id) in deleted_by_tab {
         changed |= drafts::recover_missing_session_draft_in(s, Some(index), &id);
@@ -501,5 +552,80 @@ mod tests {
         assert!(!taken.has_detached_panel_scripts_for_test());
         taken.apply(&mut s);
         assert!(!s.panel_scripts.is_detached(&pkg.id));
+    }
+
+    #[test]
+    fn poll_cached_schedules_immediate_wake_when_hidden_tab_exhausts_budget() {
+        use codenomad_client::content::TextEvent;
+        use rune::{Env, Runtime};
+
+        let mut inactive = crate::init();
+        inactive.show_chat();
+        inactive.phase = crate::Phase::Streaming;
+        let row: crate::history::Row = crate::history::decode_message(&serde_json::json!({
+            "id": "m_bg",
+            "type": "assistant",
+            "time": { "created": 1 },
+            "content": [{ "type": "text", "text": "" }]
+        }))
+        .unwrap()
+        .into();
+        inactive.messages = vec![row];
+        let (tx_in, rx_in) = bounded(32);
+        inactive.incoming = Some(rx_in);
+        for i in 0..10 {
+            tx_in
+                .try_send(Event::Text(
+                    "m_bg".into(),
+                    TextEvent::Delta {
+                        ordinal: Some(0),
+                        text: format!("[{i}]"),
+                    },
+                ))
+                .unwrap();
+        }
+        tx_in.try_send(Event::Done).unwrap();
+
+        let mut s = crate::init();
+        let mut ui = Ui::new();
+        ui.ready = true;
+        let mut hidden = entry("tab-1".into(), Tab::Blank);
+        hidden.cache = Some(Cache::take(&mut inactive));
+        ui.entries.push(hidden);
+        s.workspace = Some(ui);
+
+        let mut rt = Runtime::new(s, |_, _| rune::el(), (800.0, 600.0), Env::new(false, 1.0));
+        rt.poll = Some(crate::workspace::poll);
+
+        // First poll drains only the 8-event hidden budget and schedules an immediate wake.
+        rt.frame(1.0);
+        assert!(
+            rt.state.workspace.as_ref().unwrap().entries[1]
+                .cache
+                .as_ref()
+                .unwrap()
+                .is_session_working(),
+            "first hidden-tab poll must preserve the 8-event budget before draining Event::Done"
+        );
+        assert!(
+            rt.wake_deadline().is_some(),
+            "exhausting a hidden tab's 8-event budget must schedule an immediate continuation wake"
+        );
+
+        // Follow-up poll drains the remaining 3 events (including Event::Done) and stops waking.
+        rt.frame(0.02);
+        assert!(
+            !rt.state.workspace.as_ref().unwrap().entries[1]
+                .cache
+                .as_ref()
+                .unwrap()
+                .is_session_working(),
+            "follow-up hidden-tab poll must drain Event::Done and clear Working state"
+        );
+        assert!(
+            rt.wake_deadline().is_none(),
+            "once hidden-tab queues are drained, poll_cached must not schedule another wake"
+        );
+        drop(tx_in);
     }
 }

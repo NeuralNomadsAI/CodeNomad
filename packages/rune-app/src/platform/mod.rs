@@ -42,6 +42,8 @@ pub(crate) mod paired_device;
 pub(crate) mod pairing;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod pairing_state;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod push_web;
 pub(crate) mod reads;
 pub(crate) mod speech;
 pub(crate) mod storage;

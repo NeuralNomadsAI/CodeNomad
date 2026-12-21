@@ -207,17 +207,45 @@ fn cancel_during_verification_emits_cancelled_and_closes_file_handle() {
             Some(HexPrepareEvent::Cancelled),
             "expected terminal Cancelled event, got {events:?}"
         );
-        // File handle closed and cache lock released immediately after prepare() returns.
+        // The model file can be replaced immediately. The next preparation can take the lock.
         fs::remove_file(&vad_path).unwrap();
         OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&vad_path)
             .unwrap();
-        assert!(acquire_cache_lock(&root).is_ok());
+        rt.block_on(acquire_cache_lock(&root))
+            .expect("cache lock released after cancellation");
     }
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cache_lock_waits_for_a_duplicate_but_never_takes_a_held_port() {
+    let root = temp_test_dir("lock");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let lock = acquire_cache_lock(&root).await.unwrap();
+        let duplicate = lock.try_clone().unwrap();
+        drop(lock);
+        let mut next = std::pin::pin!(acquire_cache_lock(&root));
+        std::future::poll_fn(|cx| {
+            assert!(next.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(duplicate);
+        let _held = next.await.expect("the duplicate has closed");
+        assert_eq!(
+            acquire_cache_lock(&root).await.unwrap_err(),
+            super::HexPrepareError::Busy
+        );
+    });
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

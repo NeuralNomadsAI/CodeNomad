@@ -36,7 +36,10 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
             resources: vec!["/synthetic/banner.rs".into()],
             message: "Pending permission keeping interruption dock mounted.".into(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
+            detail: None,
+            review_v2: false,
         });
         ui.reasons.insert("perm-banner".into(), TextEdit::new(""));
     }

@@ -20,8 +20,12 @@ OpenCode soruları, Formları ve izin istekleri, konuşma dökümündeki bekleye
 ## Soruları ve Formları yanıtlayın {#answer-questions-forms}
 
 1. Amaçlanan isteği genişletin ve alanlarını doldurun veya sunulan seçenekleri seçin.
-2. Bir seçim alanı özel yanıtlara izin verdiğinde ek bir metin alanı gösterilir: sunulan bir seçenek yerine kendi yanıtınızı buraya yazın (veya çoklu seçim alanına özel değerler ekleyin). Gerekli tüm soruları yanıtlayın.
+2. Bir seçim alanı özel yanıtlara izin verdiğinde kendi yanıtınız için ek bir alan gösterilir. Tek seçimli yerel bir soruda bu alan birden çok satıra genişler ve satır sonlarıyla virgülleri yazıldığı gibi korur. Çoklu seçim alanında özel değerleri virgülle ayırın. Gerekli tüm soruları yanıtlayın.
 3. **Gönder** öğesini seçin; **İptal** öğesini yalnızca yerel iptali istediğinizde bir soru veya Form için kullanın.
+
+Genişletilmiş yerel bir soruda metin alanları dışındayken `1`–`9` bir seçenek seçer: tek sorulu tek seçimde rakam hemen gönderir, çoklu seçimde seçeneği açıp kapatır ve sonraki numara özel yanıt alanına odaklanır. `Shift+Enter` göndermeden seçer veya değiştirir; `Enter` ilerler ya da her sorunun yanıtı olduğunda gönderir. Tek seçimli bir sorunun özel yanıt alanında `Enter` ve `Shift+Enter` yeni satır ekler, `Ctrl+Enter` / `Cmd+Enter` ise herhangi bir alandan gönderir. Bir soru geldikten, değiştikten veya yeniden açıldıktan sonraki 800 ms boyunca klavyeyle gönderme yoksayılır; panel içinde daha önce bilinçli bir etkileşim yapılırsa bu koruma erken kalkar. İşaretçi kontrolleri, izinler ve diğer Formlar değişmeden kalır.
+
+Yerel soru metinleri 10.000 karaktere kadar salt okunur basit Markdown (vurgu, listeler, alıntılar, satır içi kod ve düz kod blokları) olarak gösterilir; etkileşimli bağlantılar, onay kutuları veya harici medya olmadan düz metin olarak seçilip kopyalanabilir. Bağlantı, görsel, tablo, ham HTML, diyagram içeren veya daha uzun metinler eksiksiz düz metin olarak gösterilir; diğer Formlar düz metin olarak kalır.
 
 Kısmi yanıtlar ve ret taslakları çalışan istemcide kuyruk yenilemeleri ve konuşma değişimleri boyunca korunur. Bunlar gönderilmiş karar veya istemci verileri temizlendikten sonra kurtarma garantisi değildir.
 
@@ -44,6 +48,15 @@ Tamamlanan OpenCode soru araçları geçmişte soruyu, seçili yanıtı, seçene
 İzin onayı aracın hemen çalışmasını sağlayabilir. İstenen içerik doğrulanamadığında fark ve okuma sınırları ya da kaynak kimliği denetimleri onayı engelleyebilir. Onaylamadan önce yenileyip asıl isteği inceleyin.
 
 Başka bir istemci isteği sonuçlandırırsa istek buradan kaybolabilir. Zaman aşımından veya başarısız bir yanıttan sonra tekrar yanıt vermeye karar vermeden önce kesinti panelinin bekleyen isteği güncellemesini bekleyin.
+
+### Korumalı otomasyon ve yayınlama ayrıntılarını inceleme {#protected-permission-details}
+
+Gözetimsiz zamanlanmış otomasyonlara ve yapı yayınlamalarına yönelik korumalı istekler, siz incelemeyi talep edene kadar yalnızca özetlerini (işlem, kaynaklar ve varsa **Her Zaman İzin Ver kapsamı**) gösterir. İsteğe bağlı olarak tam ayrıntıları almak için paneli genişletin ve **Ayrıntıları yükle** (yükleme hatasından sonra **Yeniden dene**) düğmesini seçin. Paneli daraltmak, başka bir isteğe geçmek, yenilemek, çevrimdışı olmak veya reddetmek yüklenen ayrıntıları temizler.
+
+- **Gözetimsiz otomasyonlar**, **Gözetimsiz zamanlanmış çalıştırma** göstergesini, **Otomasyon** adını, **Tetikleyici** zamanlamasını (`at`, `every` veya `cron`, tanımlıysa saat dilimiyle birlikte) ve tam **Shell komutu** ya da tam **Kod** ile bildirilen tüm **Araçlar** listesini gösterir. Uzun komutlar veya kodlar sayfalara bölünür (**Önceki sayfa** / **Sonraki sayfa**) ve herhangi bir **İstenen diff** bölümünden ayrı olarak kendi **Komutu kopyala** / **Kodu kopyala** eylemine sahiptir.
+- **Yapı yayınlamaları**, **Görünürlük** (**Yerel**, **Özel** veya **Herkese açık**), **Başlık**, **Sağlayıcı** ve **Hedef** bilgilerini gösterir.
+
+Bu görünüm salt okunurdur. Korumalı otomasyon ve yayınlama isteklerinde tüm ayrıntılar yüklendikten sonra bile (ve ayrıntılar kullanılamadığında) **Bir Kez İzin Ver** ve **Her Zaman İzin Ver** devre dışı kalır. İsteğe bağlı geri bildirimle **Reddet** kullanılabilir durumda kalır.
 
 ## İzin makbuzlarını okuma {#permission-receipts}
 
@@ -71,6 +84,14 @@ Bir alt ajanda **İzinler**, kök konuşmanın modunu gösterir ve değiştirir.
 Çatallanan konuşma kaynak konuşmanın kurallarını kopyalar ve kendi modu vardır. CodeNomad hangi kuralların kaldırılacağını doğrulayamazsa kurallar korunur ve mesaj göndermeye devam edebilirsiniz.
 
 Mod doğrulanmadıysa **İzinleri yeniden yükle** seçeneğini kullanın. Başlangıç modunu seçmek için [Yeni konuşmalar için özerk izinler](settings.md#new-conversation-permissions) bölümüne bakın.
+
+## Kayıtlı Her Zaman İzin Ver kurallarını görüntüleme {#saved-rules}
+
+Projenin kayıtlı **Her Zaman İzin Ver** onaylarını salt okunur olarak incelemek için **Durum → İzinler** bölümünü açın ve **Her Zaman İzin Ver kuralları** öğesini genişletin. Bu görünüm, hiçbir konuşma seçili olmasa bile açık her projede çalışır.
+
+- Liste yalnızca **Her Zaman İzin Ver kuralları** genişletildiğinde yüklenir. Daraltmak, sürmekte olan okumayı iptal eder. Yenilemek için **Kayıtlı kuralları yeniden yükle** (hata sonrasında **Yeniden dene**) düğmesini kullanın.
+- Bir konuşma bağlı bir worktree içindeyse CodeNomad ana çalışma kopyasına düşmek yerine doğrudan o worktree’nin kayıtlı kurallarını okur.
+- **Bu proje için kayıtlı kural yok.** yalnızca doğrulanan boş bir yanıttan sonra görünür. Erişim reddi, kimlik doğrulama hatası, sunucu desteğinin olmaması, kapatılmış proje, boyut sınırını aşan liste ve okuma hataları ayrı durumlar olarak gösterilir ve önceden gösterilen kuralları temizler.
 
 ## Eksik veya eski istekleri kurtarma {#request-recovery}
 

@@ -1,70 +1,63 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {directory,project,releasePage} from './context.mjs'
+import {directory,fixtureEnvSecret,project,releasePage} from './context.mjs'
 
 export async function checkConfigFiles(page, ui, ctx) {
-  const {click,section,visible,mirrorTextbox,fillField} = ui
-  const chooseOtherFile = async () => {
-    await page.getByRole('combobox',{name:'File',exact:true}).press('Enter')
-    await page.getByRole('option',{name:'OpenCode Global Config — ~/.config/opencode/opencode.json',exact:true}).press('Enter')
-  }
+  const {controls,click,pick,section,visible,mirrorTextbox,focusField,fillField} = ui
+  const chooseOtherFile = () => pick('File','OpenCode Global Config — ~/.config/opencode/opencode.json')
   await click('Settings')
   await section('Config Files')
   const draft = '{ "my draft": true }\n'
   await fillField('Config Files',draft)
   ctx.configVersion = 'c'.repeat(64)
   ctx.configContent = '{\r\n  "external": true\r\n}\r\n'
-  await page.getByRole('button',{name:'Save',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Save',exact:true}).press('Enter')
   await visible('The file changed on disk. Your draft was kept.')
-  const editor = page.locator('textarea:focus').and(page.getByRole('textbox',{name:'Config Files',exact:true}))
-  if (!await editor.count()) await page.touchscreen.tap(96,182)
-  await editor.waitFor()
+  const editor = await focusField('Config Files')
   await page.keyboard.press('Control+a')
   assert.equal(await editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),draft)
   assert.equal(ctx.configWrites,0)
   assert.equal(ctx.configContent,'{\r\n  "external": true\r\n}\r\n')
-  await page.getByRole('button',{name:'Reload',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Reload',exact:true}).press('Enter')
   await visible('Discard unsaved changes before continuing?')
-  await page.getByRole('button',{name:'Discard changes',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Discard changes',exact:true}).press('Enter')
 
-  await mirrorTextbox('Config Files').waitFor({state:'attached'})
-  if (!await editor.count()) await page.touchscreen.tap(96,182)
-  await editor.fill('{\n  // edited\n  "key": invalid\n}\n')
+  await fillField('Config Files','{\n  // edited\n  "key": invalid\n}\n')
   await visible('Unsaved changes')
   await visible('Syntax error on line 3')
   await chooseOtherFile()
   await visible('Discard unsaved changes before continuing?')
-  await page.getByRole('button',{name:'Keep editing',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Keep editing',exact:true}).press('Enter')
   await visible('Unsaved changes')
   const beforeReads = ctx.configReads
-  await page.getByRole('button',{name:'Save',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Save',exact:true}).press('Enter')
   await visible('Config file saved.')
   assert.equal(ctx.configWrites,1)
   assert.equal(ctx.configReads,beforeReads+1,'A lost save receipt must be confirmed by one GET')
   assert.equal(ctx.configContent,'{\r\n  // edited\r\n  "key": invalid\r\n}\r\n')
   await section('Advanced')
-  const whitespace = page.getByRole('checkbox',{name:'Hide whitespace-only changes',exact:true})
+  const whitespace = controls.getByRole('checkbox',{name:'Hide whitespace-only changes',exact:true})
   assert.equal(await whitespace.getAttribute('aria-checked'),'true')
   await whitespace.press('Enter')
-  await page.getByRole('checkbox',{name:'Hide whitespace-only changes',checked:false,exact:true}).waitFor({state:'attached'})
+  await controls.getByRole('checkbox',{name:'Hide whitespace-only changes',checked:false,exact:true}).waitFor({state:'attached'})
   assert.deepEqual(ctx.writes,[{settings:{hideDiffWhitespaceChanges:false}}])
-  assert.equal(await page.getByRole('button',{name:'Focus existing window on second launch',exact:true}).count(),0)
-  assert.deepEqual(await page.getByRole('checkbox').allTextContents(),[
+  assert.equal(await controls.getByRole('button',{name:'Focus existing window on second launch',exact:true}).count(),0)
+  assert.deepEqual(await controls.getByRole('checkbox').evaluateAll(els => els.map(el => el.getAttribute('aria-label') || el.textContent)),[
     'Auto-cleanup blank sessions',
     'Keep subagent idle markers',
     'Provider credit balance',
     'Hide whitespace-only changes','Respect .gitignore files',
     'Hold long assistant replies',
   ])
-  for (const setting of await page.getByRole('checkbox').all()) {
+  for (const setting of await controls.getByRole('checkbox').all()) {
     assert.equal(await setting.getAttribute('aria-disabled'),null)
   }
-  const info = page.getByRole('button',{name:'Hold long assistant replies',exact:true})
+  const info = controls.getByRole('button',{name:'Hold long assistant replies',exact:true})
   assert.equal(await info.getAttribute('aria-description'),'Stop following automatically when a streaming reply grows beyond the viewport.')
   await info.press('Enter')
   assert.deepEqual(ctx.writes,[{settings:{hideDiffWhitespaceChanges:false}}])
-  await page.getByRole('button',{name:'Environment Variables (0 variables)',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'Show value',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Environment Variables (0 variables)',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Show value',exact:true,disabled:false}).press('Enter')
   await fillField('Variable name','CN_FIXTURE')
   // Move directly from the name to the value on Rune's input bridge.
   await page.keyboard.press('Tab')
@@ -74,13 +67,13 @@ export async function checkConfigFiles(page, ui, ctx) {
   await page.locator('input[type=password]:focus').waitFor({state:'attached'})
   const valueMirror = mirrorTextbox('Variable value')
   await valueMirror.waitFor({state:'detached',timeout:15000})
-  await page.keyboard.insertText('fixture')
+  await page.keyboard.insertText(fixtureEnvSecret)
   await page.keyboard.press('Tab')
   await valueMirror.waitFor({state:'attached',timeout:15000})
-  assert.equal(await valueMirror.evaluate(el => el.textContent?.includes('fixture') || [...el.attributes].some(attr => attr.value.includes('fixture'))),false,'Blurred password mirror must not expose secret value')
-  assert(!(await page.locator('[data-rune-a11y]').innerText()).includes('fixture'),'Mirror must never expose secret value')
-  await page.getByRole('button',{name:'Add variable',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'CN_FIXTURE',exact:true}).waitFor({state:'attached'})
+  assert.equal(await valueMirror.evaluate((el, secret) => el.textContent?.includes(secret) || [...el.attributes].some(attr => attr.value.includes(secret)), fixtureEnvSecret),false,'Blurred password mirror must not expose secret value')
+  assert(!(await controls.innerText()).includes(fixtureEnvSecret),'Mirror must never expose secret value')
+  await controls.getByRole('button',{name:'Add variable',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'CN_FIXTURE',exact:true}).waitFor({state:'attached'})
   assert.deepEqual(ctx.secureEnvVars,['CN_FIXTURE'])
   assert.deepEqual(ctx.writes,[{settings:{hideDiffWhitespaceChanges:false}}])
   console.log(JSON.stringify({fixture:'config-files',configWrites:ctx.configWrites,hideWhitespace:ctx.hideWhitespace,environmentStored:true}))
@@ -170,65 +163,131 @@ export async function checkShortcuts(page, ui, ctx) {
   await click('Settings')
   await section('Keyboard shortcuts')
   const save = page.getByRole('group',{name:'Save file',exact:true})
-  const edit = save.getByRole('button',{name:'Edit',exact:true})
-  await edit.waitFor({state:'attached'})
+  const editName = 'Shortcut for Save file'
+  const edit = save.getByRole('button',{name:editName,exact:true})
+  const idle = save.getByRole('button',{name:editName,exact:true,pressed:false})
+  const capture = save.getByRole('button',{name:editName,exact:true,pressed:true})
+  await idle.waitFor({state:'attached'})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.equal(await edit.getAttribute('aria-invalid'),null)
   assert.match(await save.getAttribute('aria-description'),/is also assigned to: New tab/)
   const inactive = page.getByRole('group',{name:'Browse for a folder',exact:true})
   assert.equal(await inactive.getAttribute('aria-description'),'This action has no configurable shortcut in Rune yet.')
-  assert.equal(await inactive.getByRole('button',{name:'Edit',exact:true}).count(),0)
+  assert.equal(await inactive.getByRole('button',{name:'Shortcut for Browse for a folder',exact:true}).count(),0)
   const search = page.getByRole('searchbox',{name:'Filter shortcuts',exact:true})
   const filter = page.locator('input:focus').and(search)
+  const filterMirror = mirrorTextbox('Filter shortcuts')
   const filterFocused = () => page.evaluate(() =>
     document.activeElement?.getAttribute('aria-label')==='Filter shortcuts')
-  const capture = save.getByRole('button',{name:'Press a key combination',exact:true})
-  await mirrorTextbox('Filter shortcuts').waitFor({state:'attached',timeout:15000})
+  const activeDescendant = () => page.evaluate(() => {
+    const id = document.activeElement?.getAttribute('aria-activedescendant')
+    const el = id ? document.getElementById(id) : null
+    return el ? {
+      label: el.getAttribute('aria-label'),
+      pressed: el.getAttribute('aria-pressed'),
+      invalid: el.getAttribute('aria-invalid'),
+      description: el.getAttribute('aria-description'),
+      value: el.textContent,
+    } : null
+  })
+  await filterMirror.waitFor({state:'attached',timeout:15000})
   for (let i=0;i<24 && !await filterFocused();i++) await page.keyboard.press('Tab')
   assert(await filterFocused())
   await filter.waitFor({state:'attached',timeout:15000})
-  await mirrorTextbox('Filter shortcuts').waitFor({state:'detached',timeout:15000})
+  await filterMirror.waitFor({state:'detached',timeout:15000})
   assert.equal(await search.count(),1,'Focused Filter shortcuts must not duplicate its mirror')
-  const caret = await filter.boundingBox()
-  assert(caret)
-  const focusFilter = () => page.mouse.click(caret.x + 4, caret.y + caret.height / 2)
-  const beginEdit = async key => {
-    const focused = () => page.evaluate(() => {
-      const id = document.activeElement?.getAttribute('aria-activedescendant')
-      return id && document.getElementById(id)?.getAttribute('aria-label') === 'Edit'
-    })
-    for (let i=0;i<12 && !await focused();i++) {
+  const focusFilter = async () => {
+    if (!await filter.count()) {
+      await filterMirror.waitFor({state:'attached',timeout:15000})
+      await filterMirror.evaluate(el => el.click())
+    }
+    await filter.waitFor({state:'attached',timeout:15000})
+    await filterMirror.waitFor({state:'detached',timeout:15000})
+    assert.equal(await search.count(),1,'Focused Filter shortcuts must not duplicate its mirror')
+  }
+  const beginEdit = async (key, expectedBinding) => {
+    for (let i=0;i<12 && (await activeDescendant())?.label !== editName;i++) {
       await page.keyboard.press('Tab')
       await afterPaint()
     }
-    assert(await focused(),'Tab must reach Edit for Save file')
+    const before = await activeDescendant()
+    assert.equal(before?.label,editName,'Tab must reach Shortcut for Save file')
+    assert.equal(before?.pressed,'false')
+    if (expectedBinding !== undefined) assert.equal(before?.value,expectedBinding)
     await page.keyboard.press(key)
     await capture.waitFor({state:'attached',timeout:5000})
+    assert.equal(await edit.textContent(),'Press a key combination')
+    const during = await activeDescendant()
+    assert.equal(during?.label,editName)
+    assert.equal(during?.pressed,'true')
+    assert.equal(during?.value,'Press a key combination')
   }
   await filter.fill('Save')
   await inactive.waitFor({state:'detached'})
-  await beginEdit('Enter')
+  await beginEdit('Enter','Ctrl+N')
   await focusFilter()
-  await capture.waitFor({state:'detached'})
+  await idle.waitFor({state:'attached'})
+  assert.equal(await edit.textContent(),'Edit')
   assert.deepEqual(ctx.writes,[])
-  await beginEdit('Enter')
+  await beginEdit('Enter','Ctrl+N')
   await focusFilter()
   await filter.fill('Save file')
-  await capture.waitFor({state:'detached'})
+  await idle.waitFor({state:'attached'})
+  assert.equal(await edit.textContent(),'Edit')
   assert.equal(await filter.inputValue(),'Save file')
   assert.deepEqual(ctx.writes,[])
   const confirm = expect => page.waitForResponse(response=>response.request().method()==='PATCH'
     && expect(response.request().postDataJSON()?.settings?.hotkeyOverrides))
-  await beginEdit('Space')
+  const reserved = 'The editor reserves this shortcut. Choose another combination.'
+  await beginEdit('Space','Ctrl+N')
   await page.keyboard.press('F6')
-  await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:'The editor reserves this shortcut.'}).waitFor({state:'attached'})
+  await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:reserved}).waitFor({state:'attached'})
+  await save.getByRole('alert').filter({hasText:reserved}).waitFor({state:'attached'})
+  await capture.waitFor({state:'attached'})
+  assert.equal(await edit.getAttribute('aria-invalid'),'true')
+  assert.equal(await edit.getAttribute('aria-description'),reserved)
+  assert.equal(await edit.textContent(),'Press a key combination')
+  const refusedFocus = await activeDescendant()
+  assert.equal(refusedFocus?.label,editName)
+  assert.equal(refusedFocus?.pressed,'true')
+  assert.equal(refusedFocus?.invalid,'true')
+  assert.equal(refusedFocus?.description,reserved)
+  assert.equal(refusedFocus?.value,'Press a key combination')
   assert.deepEqual(ctx.writes,[])
+  await page.keyboard.press('Escape')
+  await idle.waitFor({state:'attached',timeout:5000})
+  await save.getByRole('alert').filter({hasText:reserved}).waitFor({state:'detached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.equal(await edit.getAttribute('aria-invalid'),null)
+  assert.equal(await edit.getAttribute('aria-description'),null)
+  const cancelledFocus = await activeDescendant()
+  assert.equal(cancelledFocus?.label,editName)
+  assert.equal(cancelledFocus?.pressed,'false')
+  assert.equal(cancelledFocus?.invalid,null)
+  assert.equal(cancelledFocus?.description,null)
+  assert.equal(cancelledFocus?.value,'Ctrl+N')
+  assert.deepEqual(ctx.writes,[])
+  await page.keyboard.press('Space')
+  await capture.waitFor({state:'attached',timeout:5000})
+  await page.keyboard.press('Tab')
+  await idle.waitFor({state:'attached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.notEqual((await activeDescendant())?.label,editName,'Tab must exit capture and move focus')
+  assert.deepEqual(ctx.writes,[])
+  await focusFilter()
+  await beginEdit('Space','Ctrl+N')
   await Promise.all([
     confirm(overrides=>overrides?.['file-save']?.[0]?.key==='f8'),
     page.keyboard.press('Control+F8'),
   ])
   await save.getByText('Ctrl+F8',{exact:true}).waitFor({state:'attached'})
+  await idle.waitFor({state:'attached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.equal(await edit.getAttribute('aria-invalid'),null)
+  assert.equal(await edit.getAttribute('aria-description'),null)
+  assert.equal(await save.getAttribute('aria-description'),null)
   // An unrelated failed write must neither announce a conflict nor suppress the next one.
   await focusFilter()
-  await filter.waitFor({state:'attached',timeout:15000})
   await filter.press('Control+a')
   await filter.press('Backspace')
   const close = page.getByRole('group',{name:'Close app tab',exact:true})
@@ -240,12 +299,16 @@ export async function checkShortcuts(page, ui, ctx) {
   await focusFilter()
   await filter.fill('Save file')
   await inactive.waitFor({state:'detached'})
-  await beginEdit('Enter')
+  await beginEdit('Enter','Ctrl+F8')
   await Promise.all([
     confirm(overrides=>overrides?.['file-save']?.[0]?.key==='n'),
     page.keyboard.press('Control+n'),
   ])
   await page.locator('[aria-atomic="true"][aria-live="polite"]').filter({hasText:'Ctrl+N is also assigned to: New tab'}).waitFor({state:'attached'})
+  await save.getByText('Ctrl+N',{exact:true}).waitFor({state:'attached'})
+  await idle.waitFor({state:'attached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.match(await save.getAttribute('aria-description'),/Ctrl\+N is also assigned to: New tab/)
   await focusFilter()
   await filter.fill('')
   await failed.waitFor({state:'attached'})
@@ -274,10 +337,16 @@ export async function checkNotifications(page, ui, ctx) {
     id:'toast-fixture',type:'tui.toast.show',data:{title:'Fixture toast',message,variant:'info',duration:2000},
   }}
   stream.write(`data: ${JSON.stringify(envelope)}\n\n`)
-  const live = page.locator('[role="status"][aria-live="polite"]').filter({hasText:message})
+  const live = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]').filter({hasText:message})
   await live.waitFor({state:'attached'})
   assert.equal(await live.textContent(),`Fixture toast\n${message}`)
-  const bubble = page.getByText(message,{exact:true})
+  const toast = controls.getByRole('status',{name:'Fixture toast',exact:true})
+  await toast.waitFor({state:'attached'})
+  assert.equal(await toast.getAttribute('aria-description'),message)
+  assert.equal(await toast.getAttribute('aria-live'),'off')
+  assert.equal(await page.locator('[aria-live="polite"]').filter({hasText:message}).count(),1)
+  assert.equal(await page.locator('[aria-live="assertive"]').filter({hasText:message}).count(),0)
+  const bubble = toast.getByText(message,{exact:true})
   await bubble.waitFor({state:'attached'})
   const unreadBell = 'More actions · 1 unread'
   const bell = controls.getByRole('button',{name:unreadBell,exact:true})
@@ -288,14 +357,33 @@ export async function checkNotifications(page, ui, ctx) {
     image.src = src
     await image.decode()
   },unreadIcon)
-  await bubble.waitFor({state:'detached',timeout:4000})
+  await toast.waitFor({state:'detached',timeout:4000})
+  assert.equal(await bubble.count(),0)
   assert.equal(await bell.count(),1,'Expiration leaves the history entry unread')
   assert.equal(await favicon.getAttribute('href'),unreadIcon)
 
+  const errorMessage = 'Urgent failure from the fixture'
+  const errorEnvelope = {type:'instance.event',instanceId:project.id,event:{
+    id:'toast-error-fixture',type:'tui.toast.show',data:{title:'Fixture error',message:errorMessage,variant:'error',duration:2000},
+  }}
+  stream.write(`data: ${JSON.stringify(errorEnvelope)}\n\n`)
+  const alertLive = page.locator('[role="alert"][aria-live="assertive"][aria-atomic="true"]').filter({hasText:errorMessage})
+  await alertLive.waitFor({state:'attached'})
+  assert.equal(await alertLive.textContent(),`Fixture error\n${errorMessage}`)
+  const errorToast = controls.getByRole('alert',{name:'Fixture error',exact:true})
+  await errorToast.waitFor({state:'attached'})
+  assert.equal(await errorToast.getAttribute('aria-description'),errorMessage)
+  assert.equal(await errorToast.getAttribute('aria-live'),'off')
+  assert.equal(await page.locator('[aria-live="polite"]').filter({hasText:errorMessage}).count(),0)
+  assert.equal(await page.locator('[aria-live="assertive"]').filter({hasText:errorMessage}).count(),1)
+  const twoUnreadBell = 'More actions · 2 unread'
+  await controls.getByRole('button',{name:twoUnreadBell,exact:true}).waitFor({state:'attached'})
+  await errorToast.waitFor({state:'detached',timeout:4000})
+
   await click('Settings')
   await section('Notifications')
-  const switcher = page.getByRole('checkbox',{name:'Notify when the app is focused',exact:true})
-  const table = page.getByRole('table',{name:'Where each notification appears',exact:true})
+  const switcher = controls.getByRole('checkbox',{name:'Notify when the app is focused',exact:true})
+  const table = controls.getByRole('table',{name:'Where each notification appears',exact:true})
   await table.waitFor({state:'attached'})
   for (const heading of ['Notification','On screen','History','System']) {
     assert.equal(await table.getByRole('columnheader',{name:heading,exact:true}).count(),1)
@@ -320,15 +408,15 @@ export async function checkNotifications(page, ui, ctx) {
     assert.equal(await focusedName(),name)
   }
   assert.deepEqual(await page.evaluate(()=>window.permissionGestures),[])
-  const history = page.getByRole('checkbox',{name:'Copy confirmations · History',exact:true})
+  const history = table.getByRole('checkbox',{name:'Copy confirmations · History',exact:true})
   const historySaved = page.waitForResponse(response=>response.request().method()==='PATCH'
     && response.request().postDataJSON()?.settings?.notificationRouting?.copy?.history===true)
   await history.press('Enter')
   await historySaved
-  await page.getByRole('checkbox',{name:'Copy confirmations · History',exact:true,checked:true}).waitFor({state:'attached'})
+  await table.getByRole('checkbox',{name:'Copy confirmations · History',exact:true,checked:true}).waitFor({state:'attached'})
   assert.deepEqual(await page.evaluate(()=>window.permissionGestures),[])
-  await page.getByRole('checkbox',{name:'Copy confirmations · System',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'Request permission',exact:true}).waitFor({state:'detached'})
+  await table.getByRole('checkbox',{name:'Copy confirmations · System',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Request permission',exact:true}).waitFor({state:'detached'})
   assert.deepEqual(await page.evaluate(()=>window.permissionGestures),[true])
   const patch = page.waitForResponse(response=>response.request().method()==='PATCH'
     && response.request().postDataJSON()?.settings?.osNotificationsAllowWhenVisible===true)
@@ -339,8 +427,8 @@ export async function checkNotifications(page, ui, ctx) {
   assert.equal(ctx.notifyFocused,true)
   assert.equal(ctx.streams.size,1,'Notifications keeps the single multiplexed EventSource')
   await click('Close settings')
-  await click(unreadBell)
-  await clickMenuItem('Notification History · 1 unread')
+  await click(twoUnreadBell)
+  await clickMenuItem('Notification History · 2 unread')
   await click('Mark all read')
   assert.equal(await favicon.getAttribute('href'),originalIcon)
   console.log(JSON.stringify({fixture:'notifications-preferences',cells:27,permissionGesture:true,foregroundSaved:true,bubbleAnnounced:true,bubbleExpired:true,accessibleUnread:true,faviconRestored:true}))

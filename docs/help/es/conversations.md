@@ -33,6 +33,12 @@ En la búsqueda de sesiones, elige **Solo favoritas**. **Mostrar … resultados 
 
 Las ventanas conectadas al mismo servidor CodeNomad que abren la misma carpeta comparten los favoritos. La limpieza conserva los favoritos y sus antecesores; eliminarlos explícitamente sigue siendo posible.
 
+## Exportar una conversación {#export-conversation}
+
+Abre la conversación y elige **Exportar conversación (JSON)** en la **Paleta de comandos**. La opción **Ocultar parte de los datos sensibles** está marcada de forma predeterminada. Los identificadores, las subrutas y los permisos pueden seguir visibles. Revisa el archivo antes de compartirlo. Si desmarcas la opción, el archivo puede contener mensajes privados, comandos y secretos.
+
+Elige **Exportar** y selecciona el destino o, en la web, **Descargar JSON**. El archivo incluye los mensajes que OpenCode ha terminado de registrar, incluso fuera del historial visible. Se omiten las respuestas, los comandos de shell y las compactaciones en curso. Se rechazan las exportaciones de más de 32 MiB.
+
 ## Archivar y restaurar {#archive}
 
 Elige **Archivar sesión** en las acciones de una fila para conservar su historial y ocultar su rama inactiva de la navegación normal. La conversación seleccionada y las que tienen trabajo en curso o preguntas pendientes siguen accesibles. Archivar no detiene el trabajo, no elimina mensajes ni cambia el estado de archivo propio de las subsesiones.
@@ -55,8 +61,8 @@ Selecciona texto en un mensaje y haz clic derecho en la selección. En el teléf
 
 Con la restauración al iniciar activada, la aplicación de escritorio recupera los archivos y las imágenes pegadas en los borradores guardados dentro de los límites de adjuntos.
 
-Pasa el puntero por una imagen adjunta para verla o elige **Ampliar imagen**.
-Usa **+** y **−** para cambiar el zoom. Selecciona el porcentaje para ajustar la imagen a la ventana. **Esc** primero restablece el zoom y después cierra la vista previa.
+Pasa el puntero por una imagen adjunta para verla o elige **Ampliar imagen** en una imagen adjunta o en una imagen de herramienta.
+Usa **+** y **−** para cambiar el zoom, y selecciona el porcentaje para ajustar la imagen a la ventana. A escala ajustada, usa **←** y **→** para moverte entre las imágenes de la misma respuesta o del mismo grupo de adjuntos. **Esc** primero restablece el zoom y después cierra la vista previa.
 
 1. Escribe en la conversación seleccionada. Cambiar de conversación conserva su borrador en lugar de enviarlo.
 2. Elige **Adjuntar archivo…** en el menú **Más acciones** del editor, o arrastra o pega, para archivos de este dispositivo; o escribe `@` para seleccionar archivos del proyecto, agentes o habilidades.
@@ -64,12 +70,12 @@ Usa **+** y **−** para cambiar el zoom. Selecciona el porcentaje para ajustar 
 
 | Entrada | Origen y efecto |
 | --- | --- |
-| Adjunto del dispositivo | El selector, el arrastre o el portapapeles leen bytes del dispositivo que ejecuta la interfaz; no es una ruta del servidor |
-| Referencia `@` del proyecto | Se resuelve en el proyecto/Location de la conversación en el backend, incluido su worktree |
+| Adjunto del dispositivo | El selector, el arrastre o el portapapeles leen bytes del dispositivo que ejecuta la interfaz; no es una ruta del servidor. Escribe `@` para mencionar adjuntos de imagen, audio o vídeo ya incluidos en el borrador actual bajo **Adjuntos**, insertando un marcador como `[Image #1]` sin duplicar el adjunto |
+| Referencia `@` del proyecto | Se resuelve en el proyecto/Location de la conversación en el backend, incluido su worktree. Añadir `#7` o `#10-25` y seleccionar el resultado adjunta una captura de texto UTF-8 de esas líneas (lectura de hasta 5 MiB, incluida en el límite de adjuntos); **Tab** completa sin leer y **Mayús+Intro** conserva solo la ruta |
 | Mención de agente | Adjunta la referencia del agente seleccionado en lugar de cambiar mensajes anteriores |
 | Habilidad | Busca las habilidades de la Location por nombre/descripción y adjunta una selección de habilidad que se puede quitar |
 
-Los archivos del dispositivo deben poder leerse y ajustarse al límite de adjuntos: como máximo 5 MiB cada uno, 10 archivos y 20 MiB en total. Un archivo rechazado no se adjunta; revisa el aviso en lugar de suponer que toda la selección se adjuntó correctamente.
+Los archivos del dispositivo deben poder leerse y ajustarse al límite de adjuntos: como máximo 20 MiB cada uno, 10 archivos y 20 MiB en total. Un archivo rechazado no se adjunta; revisa el aviso en lugar de suponer que toda la selección se adjuntó correctamente.
 
 Elegir una habilidad retira el token `@query` y añade una etiqueta. Enviar borra esa selección del editor, no las instrucciones ya almacenadas por OpenCode con el mensaje enviado. Los mensajes históricos conservan las etiquetas de habilidades.
 
@@ -87,7 +93,7 @@ Los borradores son estado de trabajo del cliente, no mensajes nativos compartido
 
 ## Comandos y modo shell {#commands-shell}
 
-1. Escribe `/` y selecciona un comando personalizado descubierto; después, proporciona sus argumentos.
+1. Escribe `/`, selecciona un comando personalizado e introduce sus argumentos. Para usar un borrador como argumentos, escribe `/` al principio del borrador y elige el comando. Se conserva el texto que sigue al cursor.
 2. Para un comando de shell directo, escribe `!` al principio de un editor vacío —o mientras lees la conversación con el editor vacío— para enfocarlo y entrar en **Modo shell**.
 3. Envía el comando. El comando y su salida aparecen en la conversación como una llamada de shell del agente. Para salir del modo shell sin ejecutarlo, usa Escape o Retroceso con el campo vacío.
 
@@ -136,11 +142,19 @@ Un objetivo pertenece a su conversación: las subsesiones y las bifurcaciones em
 
 Solo se muestran las automatizaciones de la conversación activa. Eliminar una automatización es irreversible y no deshace el trabajo ya realizado. Sin automatizaciones, o con un servicio de OpenCode sin API de automatizaciones, el bloque no aparece.
 
+## Seguir tareas en segundo plano de la sesión {#background-jobs}
+
+1. Abre **Estado** en el panel derecho con una conversación activa y despliega **Tareas en segundo plano**, separada de **Shells en segundo plano** del worktree.
+2. Cada fila muestra una tarea en segundo plano sin shell (**Subagente**, **Imagen**, **Vídeo** o **Modo Código**) con su estado (**En ejecución**, **Completada**, **Fallida** o **Cancelada**), título, barra de progreso real cuando se informa, fase o mensaje de estado y tiempo restante estimado mientras se ejecuta. Pasa el puntero por una fila, dale el foco, pulsa `Intro` o `Espacio`, o tócala para leer sus detalles completos acotados.
+3. Cuando hay más de 32 tareas, usa **Página anterior** y **Página siguiente** para recorrer toda la lista. Pliega **Tareas en segundo plano**, ocúltala o reordénala desde **Personalizar panel derecho**.
+
+Esta sección es de solo lectura y no incluye controles para detener ni cancelar tareas. Comienza plegada, carga solo al desplegarla para la conversación activa, se vuelve a plegar al cambiar de conversación, se actualiza con los eventos de actualización de tareas mientras está desplegada, muestra **No hay tareas en segundo plano.** cuando no hay ninguna y muestra **Reintentar** si falla una lectura temporal. Si un servicio de OpenCode no expone esta ruta, la sección permanece oculta.
+
 ## Bifurcar, deshacer y recuperar una ejecución fallida {#fork-errors}
 
 Deshacer vuelve a poner el texto original en el cuadro de redacción, en lugar del borrador, y antes detiene una respuesta en curso. Usa **Rehacer último mensaje** encima de la conversación para recuperar el historial. Deshacer y eliminar herramientas y razonamientos requieren compatibilidad del servidor.
 
-1. En un mensaje, elige **Bifurcar después de este mensaje** para crear una conversación después de ese punto sin reemplazar la original.
+1. Elige **Bifurcar después de este mensaje** para iniciar una conversación independiente desde ese punto. La copia aparece en el primer nivel de la lista de sesiones. La conversación original queda intacta.
 2. Para deshacer, revisa cuidadosamente **Deshacer cambios hasta aquí (elimina mensajes)**. La paleta ofrece **Deshacer último mensaje** en el turno más reciente si hay un mensaje de usuario que se pueda deshacer, y **Rehacer último mensaje** si hay una operación de deshacer preparada.
 3. Si la ejecución falla, inspecciona **Error de sesión**, el error de la respuesta y los detalles de **Error al enviar** antes de volver a enviar.
 

@@ -63,25 +63,30 @@ export function createPageHelpers(page) {
     : activateControl(page,controls.getByRole('button',{name,exact:true}),{timeout:15000})
   const afterPaint = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  const radio = name => page.getByRole('radio',{name,exact:true})
+  const radio = name => controls.getByRole('radio',{name,exact:true})
   const pick = async (label,name) => {
     await controls.getByRole('combobox',{name:label,exact:true,disabled:false}).press('Enter')
     await controls.getByRole('option',{name,exact:true}).press('Enter')
   }
   const section = name => pick('Settings sections',name)
   const visible = name => page.getByText(name,{exact:true}).waitFor({state:'attached',timeout:15000})
-  const mirrorTextbox = label => page.locator(`[data-rune-a11y] [role="textbox"][aria-label="${label}"]`)
-  const fillField = async (label, value) => {
+  const mirrorTextbox = label => controls.locator(`[role="textbox"][aria-label="${label}"]`)
+  const focusField = async label => {
     const mirror = mirrorTextbox(label)
+    const enabledMirror = controls.locator(`[role="textbox"][aria-label="${label}"]:not([disabled],[aria-disabled="true"])`)
     const focused = page.locator('textarea:focus').and(page.getByRole('textbox',{name:label,exact:true}))
     if (!await focused.count()) {
-      await mirror.waitFor({state:'attached',timeout:15000})
-      await mirror.evaluate(el => el.click())
+      await enabledMirror.waitFor({state:'attached',timeout:15000})
+      await enabledMirror.evaluate(el => el.click())
       await focused.waitFor({state:'attached',timeout:15000})
     }
     await mirror.waitFor({state:'detached',timeout:15000})
     assert.equal(await page.getByRole('textbox',{name:label,exact:true}).count(),1,`Focused textbox ${label} must not duplicate its mirror`)
+    return focused
+  }
+  const fillField = async (label, value) => {
+    const focused = await focusField(label)
     await focused.fill(value)
   }
-  return {controls,click,clickMenuItem,afterPaint,radio,pick,section,visible,mirrorTextbox,fillField}
+  return {controls,click,clickMenuItem,afterPaint,radio,pick,section,visible,mirrorTextbox,focusField,fillField}
 }

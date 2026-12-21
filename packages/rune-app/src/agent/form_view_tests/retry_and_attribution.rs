@@ -11,6 +11,7 @@ fn transient_503_keeps_deferred_retryable_unicode_capture_names_extended_iso_yea
         // keeps the unchanged valid answer retryable with Answer enabled.
         let retry_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r24-503".into(),
@@ -85,6 +86,7 @@ fn transient_503_keeps_deferred_retryable_unicode_capture_names_extended_iso_yea
         // locally, and escaped names defer instead of marking the form unsupported.
         let unicode_cap_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r24-unicode-cap".into(),
@@ -139,6 +141,7 @@ fn transient_503_keeps_deferred_retryable_unicode_capture_names_extended_iso_yea
         );
         let escaped_cap_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r24-escaped-cap".into(),
@@ -196,6 +199,7 @@ fn transient_503_keeps_deferred_retryable_unicode_capture_names_extended_iso_yea
         );
         let oor_dt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r24-oor-dt".into(),
@@ -224,6 +228,7 @@ fn transient_503_keeps_deferred_retryable_unicode_capture_names_extended_iso_yea
         // custom text with `qa` keeps Production checked and submits `["prod", "qa"]`.
         let commit_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r24-commit".into(),
@@ -270,6 +275,7 @@ fn transient_503_keeps_deferred_retryable_unicode_capture_names_extended_iso_yea
         let long_desc = "D".repeat(500);
         let reveal_focus_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r24-reveal-focus".into(),
@@ -314,6 +320,7 @@ fn exact_validator_field_attribution_rtl_lookbehind_defer_committed_multiselect_
         // `Form field does not match pattern: code` must mark ONLY `code` invalid, never `pattern`.
         let two_def_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r25-attr".into(),
@@ -408,6 +415,7 @@ fn exact_validator_field_attribution_rtl_lookbehind_defer_committed_multiselect_
         // of falsely rejecting ECMAScript's valid right-to-left match `"abca"`.
         let rtl_lb_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r25-rtl-lb".into(),
@@ -447,6 +455,7 @@ fn exact_validator_field_attribution_rtl_lookbehind_defer_committed_multiselect_
         // preserve deterministic typed order `["beta", "alpha"]`.
         let order_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r25-order".into(),
@@ -530,6 +539,7 @@ fn exact_validator_field_attribution_rtl_lookbehind_defer_committed_multiselect_
     crate::strings::with_locale("fr", || {
         let ws_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: true,
             owner: Default::default(),
             id: "form-r25-ws".into(),

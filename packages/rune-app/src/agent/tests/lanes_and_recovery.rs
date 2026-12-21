@@ -221,6 +221,7 @@ fn permission_events_never_invalidate_or_starve_in_flight_forms_read() {
             title: "Question".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
         }])),
@@ -394,9 +395,12 @@ fn transient_session_refresh_failure_keeps_known_session_sendable_and_retries_un
         resources: vec![],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     }];
     ui.reply_permission("perm_retry".into(), "once");
     let act_gen = match perm_rx.try_recv().unwrap() {
@@ -524,20 +528,23 @@ fn bounded_one_full_channels_preserve_trailing_refreshes_and_verify_idle() {
     while catalog_rx.try_recv().is_ok() {}
 
     // Full `handle.permissions` (e.g. a queued PermissionDetail) marks trailing instead of dropping.
+    let (_cancel, cancelled) = super::super::bounded(1);
     ui.handle
         .permissions
-        .try_send(super::super::PendingJob::PermissionDetail(
-            None,
-            "perm_1".into(),
-            0,
-        ))
+        .try_send(super::super::PendingJob::PermissionDetail {
+            target_session: None,
+            id: "perm_1".into(),
+            generation: 0,
+            request_id: 1,
+            cancelled,
+        })
         .unwrap();
     ui.refresh_permissions();
     assert!(!ui.permissions_lane.reading);
     assert!(ui.permissions_lane.trailing);
     assert!(matches!(
         perm_rx.try_recv(),
-        Ok(super::super::PendingJob::PermissionDetail(..))
+        Ok(super::super::PendingJob::PermissionDetail { .. })
     ));
     ui.poll();
     assert!(ui.permissions_lane.reading);
@@ -614,4 +621,127 @@ fn bounded_one_full_channels_preserve_trailing_refreshes_and_verify_idle() {
         catalog_rx.try_recv(),
         Ok(super::super::CatalogJob::Models(dir, _)) if dir == "/repo"
     ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cancelled_permission_detail_wakes_worker_and_replays_trailing_read() {
+    use crate::files::test_http::{Http, wait};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake_tx, wake_rx) = super::super::bounded::<()>(16);
+        let wake = Arc::new(move || {
+            let _ = wake_tx.try_send(());
+        });
+        let worker = super::super::start(http.backend.clone(), wake);
+        let (jobs, _jobs_rx) = super::super::bounded(1);
+        let (forms, _forms_rx) = super::super::bounded(1);
+        let (catalog, _catalog_rx) = super::super::bounded(2);
+        let (stop, _stop_rx) = super::super::bounded(1);
+        let mut ui = super::super::Ui::new(super::super::Handle {
+            connection: worker.connection,
+            workspace_id: worker.workspace_id,
+            session_id: worker.session_id,
+            jobs,
+            permissions: worker.permissions,
+            permission_mutations: None,
+            form_mutations: None,
+            session_forms: None,
+            forms,
+            catalog,
+            stop,
+            results: worker.results,
+        });
+        ui.test_mark_ready();
+        ui.reading = false;
+        ui.forms_lane.reading = false;
+        ui.catalog_reading = false;
+
+        let initial = http.accept().await;
+        assert!(
+            initial
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
+        );
+        initial.reply(200, json!({"data": []})).await;
+        while ui.permissions_lane.reading {
+            wait(wake_rx.recv()).await.unwrap();
+            ui.poll();
+        }
+        while wake_rx.try_recv().is_ok() {}
+
+        // 1. Pre-cancelled PermissionDetail wakes the worker without touching HTTP and lets
+        //    poll() replay a trailing Read.
+        let (cancel_pre, cancelled_pre) = super::super::bounded::<()>(1);
+        drop(cancel_pre);
+        assert!(cancelled_pre.is_closed());
+        ui.permissions_lane.trailing = true;
+        ui.handle
+            .permissions
+            .try_send(super::super::PendingJob::PermissionDetail {
+                target_session: None,
+                id: "perm_pre".into(),
+                generation: ui.permissions_lane.generation,
+                request_id: 1,
+                cancelled: cancelled_pre,
+            })
+            .unwrap();
+        wait(wake_rx.recv()).await.unwrap();
+        assert!(ui.handle.results.try_recv().is_err());
+        ui.poll();
+        assert!(ui.permissions_lane.reading);
+        assert!(!ui.permissions_lane.trailing);
+        let replayed = http.accept().await;
+        assert!(
+            replayed
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
+        );
+        replayed.reply(200, json!({"data": []})).await;
+        while ui.permissions_lane.reading {
+            wait(wake_rx.recv()).await.unwrap();
+            ui.poll();
+        }
+        while wake_rx.try_recv().is_ok() {}
+
+        // 2. In-flight PermissionDetail cancelled mid-request wakes promptly without a reply
+        //    and lets poll() replay a trailing Read.
+        let (cancel_live, cancelled_live) = super::super::bounded::<()>(1);
+        ui.handle
+            .permissions
+            .try_send(super::super::PendingJob::PermissionDetail {
+                target_session: None,
+                id: "perm_live".into(),
+                generation: ui.permissions_lane.generation,
+                request_id: 2,
+                cancelled: cancelled_live,
+            })
+            .unwrap();
+        let held_detail = http.accept().await;
+        assert!(held_detail.header.starts_with(
+            "GET /workspaces/owned/instance/api/session/session/permission/perm_live "
+        ));
+        ui.permissions_lane.trailing = true;
+        drop(cancel_live);
+        wait(wake_rx.recv()).await.unwrap();
+        assert!(ui.handle.results.try_recv().is_err());
+        ui.poll();
+        assert!(ui.permissions_lane.reading);
+        assert!(!ui.permissions_lane.trailing);
+        let replayed_after_cancel = http.accept().await;
+        assert!(
+            replayed_after_cancel
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
+        );
+        replayed_after_cancel.reply(200, json!({"data": []})).await;
+        while ui.permissions_lane.reading {
+            wait(wake_rx.recv()).await.unwrap();
+            ui.poll();
+        }
+        drop(held_detail);
+    });
 }

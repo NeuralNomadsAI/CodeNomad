@@ -115,7 +115,7 @@ fn active_hydration_tracks_298_subsessions_and_restores_working_after_reconnect_
         "ses_retrying_keep",
         30.0,
         2,
-        "Backoff".into(),
+        Default::default(),
         Some(None),
         6.5,
         true,
@@ -247,6 +247,7 @@ fn reconnect_preserves_compacting_and_full_capacity_replacement_retires_before_i
     evict_tracker.active_hydration = Some(ActiveHydration {
         workspace_id: "ws1".into(),
         backend: None,
+        watch_id: 0,
         generation: 1,
         started_at: 1,
         reply: rx,
@@ -487,7 +488,7 @@ fn reconnect_expired_retry_after_confirmed_absence_does_not_become_permanent_wor
         "ses_retry_done",
         15.0,
         2,
-        "Rate limited".into(),
+        Default::default(),
         Some(None),
         10.0,
         true,
@@ -750,7 +751,7 @@ fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching
         ),
     ]);
     assert!(super::super::hints::apply_hints(
-        &mut ui, &mut state, 1, hints, 1.0, true
+        &mut ui, &mut state, 0, 1, hints, 1.0, true
     ));
     let children = conn_a.session_children(&project, "ses_root");
     assert_eq!(children.len(), 1);
@@ -768,7 +769,7 @@ fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching
             updated: 300,
         },
     )]);
-    super::super::hints::apply_hints(&mut ui, &mut state, 1, blocked_hints, 2.0, true);
+    super::super::hints::apply_hints(&mut ui, &mut state, 0, 1, blocked_hints, 2.0, true);
     assert_eq!(conn_a.session_children(&project, "ses_root").len(), 1);
 
     // 3. Mismatched connection binding fences new child hints.
@@ -783,7 +784,7 @@ fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching
             updated: 400,
         },
     )]);
-    super::super::hints::apply_hints(&mut ui, &mut state, 1, stale_conn_hints, 3.0, true);
+    super::super::hints::apply_hints(&mut ui, &mut state, 0, 1, stale_conn_hints, 3.0, true);
     assert!(conn_b.session_children(&project, "ses_root").is_empty());
     assert_eq!(conn_a.session_children(&project, "ses_root").len(), 1);
 }
@@ -837,6 +838,7 @@ fn live_rename_updates_header_title_for_active_session_only() {
     assert!(super::super::hints::apply_hints(
         &mut ui,
         &mut state,
+        0,
         1,
         VecDeque::from([mk_hint("ses_background", "Background renamed")]),
         1.0,
@@ -848,6 +850,7 @@ fn live_rename_updates_header_title_for_active_session_only() {
     assert!(super::super::hints::apply_hints(
         &mut ui,
         &mut state,
+        0,
         1,
         VecDeque::from([mk_hint("ses_active", "Explore updated")]),
         2.0,

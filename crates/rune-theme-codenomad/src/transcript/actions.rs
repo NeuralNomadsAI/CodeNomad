@@ -243,9 +243,12 @@ pub fn wrap_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    icon_toggle(&icons::WRAP_TEXT, label, active, disabled, move |s, _| {
-        press(s);
-    })
+    IconButton::toggle(&icons::WRAP_TEXT, label, active)
+        .profile(IconButtonProfile::RowInline)
+        .disabled(disabled)
+        .activate_on_space(false)
+        .on_press_tx(move |s, _| press(s))
+        .build()
 }
 
 pub fn diff_mode_button<S: 'static>(
@@ -253,8 +256,12 @@ pub fn diff_mode_button<S: 'static>(
     split: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let glyph = if split { &icons::ROWS } else { &icons::COLUMNS };
-    icon_toggle(glyph, label, split, false, move |s, _| press(s))
+    let glyph = if split { &icons::COLUMNS } else { &icons::ROWS };
+    IconButton::action(glyph, label)
+        .profile(IconButtonProfile::RowInline)
+        .activate_on_space(false)
+        .on_press_tx(move |s, _| press(s))
+        .build()
 }
 
 pub fn arguments_button<S: 'static>(

@@ -53,18 +53,20 @@ impl Ui {
         true
     }
 
+    pub(crate) fn set_dock_collapsed(&mut self, collapsed: bool) {
+        self.dock_collapsed = collapsed;
+        if collapsed {
+            self.purge_permission_detail(None, permission_diff::DetailPurge::Guarded);
+        }
+    }
+
     pub fn select_request(&mut self, id: String) {
         if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
             self.mission_question = None;
             self.selected_explicit = true;
             if self.selected != id {
-                if let Some(loaded) = self.permission_detail_loaded.take()
-                    && let Some(previous) = self.permissions.iter_mut().find(|p| p.id == loaded)
-                {
-                    previous.diff = Some(PermissionDiff::Deferred);
-                }
+                self.unload_selected_permission_detail();
                 self.selected = id;
-                self.permission_detail_failed = None;
                 self.request_permission_detail();
             }
         }
@@ -73,12 +75,12 @@ impl Ui {
     pub(crate) fn step_request(&mut self, id: String) {
         let external = self.is_external_request(&id);
         self.select_request(id);
-        self.dock_collapsed = external;
+        self.set_dock_collapsed(external);
     }
 
     pub(crate) fn open_request(&mut self, id: String) {
         self.select_request(id);
-        self.dock_collapsed = false;
+        self.set_dock_collapsed(false);
     }
 
     pub(crate) fn focus_session_request(&mut self, session_id: &str) -> bool {
@@ -152,6 +154,7 @@ impl Ui {
             "once" | "always" => {
                 !self.permissions_locked()
                     && permission.supported
+                    && permission.detail.is_none()
                     && (decision != "always" || permission.can_save)
                     && match &permission.diff {
                         None => true,
@@ -184,10 +187,10 @@ impl Ui {
             && !self.handle.session_id.is_empty()
             && permission.session_id != self.handle.session_id)
             .then(|| permission.session_id.clone());
-        let diff = if decision == "reject" {
+        let review = if decision == "reject" {
             None
         } else {
-            permission.diff.clone()
+            Some(permission.review())
         };
         let message = if decision == "reject" {
             self.reasons
@@ -198,7 +201,7 @@ impl Ui {
             String::new()
         };
         let acted_id = id.clone();
-        let action = Action::Permission(id, decision.into(), message, diff, target_session);
+        let action = Action::Permission(id, decision.into(), message, review, target_session);
         let generation = self.permissions_lane.generation.wrapping_add(1);
         let started = codenomad_client::stream::pending_observation();
         let sender = self
@@ -212,9 +215,10 @@ impl Ui {
         {
             return false;
         }
-        self.pending_permission_mutation_id = Some(acted_id);
+        self.pending_permission_mutation_id = Some(acted_id.clone());
         self.permissions_lane.generation = generation;
         self.permissions_lane.started = started;
+        self.purge_permission_detail(Some(&acted_id), permission_diff::DetailPurge::Guarded);
         self.attention.invalidate_kind(0);
         self.permissions_lane.busy = true;
         self.permissions_lane.hint_during_job = false;
@@ -242,6 +246,7 @@ impl Ui {
                     answer,
                     fields,
                     form.owner.clone(),
+                    form.kind,
                 ))
             }
         }
@@ -258,6 +263,63 @@ impl Ui {
             self.act(Action::Cancel(id, owner));
         }
     }
+    pub(super) fn choose_form_option(
+        &mut self,
+        form_id: &str,
+        field_key: &str,
+        value: &str,
+    ) -> bool {
+        if self.forms_mutating() {
+            return false;
+        }
+        self.note_question_interaction(form_id);
+        let Some(d) = self
+            .drafts
+            .get_mut(&(form_id.to_owned(), field_key.to_owned()))
+        else {
+            return false;
+        };
+        d.choose_option(value);
+        true
+    }
+
+    pub(super) fn toggle_multiselect_option(
+        &mut self,
+        form_id: &str,
+        field_key: &str,
+        value: &str,
+        preserved_custom: bool,
+    ) -> bool {
+        if self.forms_mutating() {
+            return false;
+        }
+        let identity = (form_id.to_owned(), field_key.to_owned());
+        if self
+            .drafts
+            .get(&identity)
+            .is_none_or(|d| d.oversized_multiselect_default)
+        {
+            return false;
+        }
+        self.note_question_interaction(form_id);
+        if let Some(d) = self.drafts.get_mut(&identity)
+            && (d.custom.focused || d.custom_was_focused)
+        {
+            d.custom.focused = false;
+            d.custom_was_focused = true;
+        }
+        self.reconcile_custom_focus();
+        let Some(d) = self.drafts.get_mut(&identity) else {
+            return false;
+        };
+        if preserved_custom {
+            d.toggle_preserved_custom(value);
+        } else {
+            d.toggle(value);
+        }
+        true
+    }
+
     pub(crate) fn reconcile_custom_focus(&mut self) -> bool {
         let mut changed = false;
         for form in &self.forms {
@@ -307,12 +369,12 @@ impl Ui {
                 self.dispatch_session_job(Job::Act(action, self.model_generation));
             }
             Action::Permission(..) => {}
-            Action::Answer(_, _, _, _) | Action::Cancel(_, _) => {
+            Action::Answer(_, _, _, _, _) | Action::Cancel(_, _) => {
                 if self.forms_locked() {
                     return;
                 }
                 let (settled_id, owner) = match &action {
-                    Action::Answer(id, _, _, owner) | Action::Cancel(id, owner) => {
+                    Action::Answer(id, _, _, owner, _) | Action::Cancel(id, owner) => {
                         (Some(id.clone()), Some(owner.clone()))
                     }
                     _ => (None, None),
@@ -404,6 +466,7 @@ impl Ui {
             self.mission_question = None;
         }
         let mut removed_any = false;
+        self.forget_rendered_request(form, id);
         if form {
             let before = self.forms.len();
             self.forms.retain(|f| f.id != id);
@@ -426,6 +489,16 @@ impl Ui {
             if self.permission_detail_loaded.as_deref() == Some(id) {
                 self.permission_detail_loaded = None;
             }
+            if self
+                .permission_detail_job
+                .as_deref()
+                .is_some_and(|job| job.target.id == id)
+            {
+                self.permission_detail_job = None;
+            }
+            if self.permission_detail_failed.as_deref() == Some(id) {
+                self.permission_detail_failed = None;
+            }
         }
         if removed_any {
             self.pending_mutation_rev = self.pending_mutation_rev.wrapping_add(1);
@@ -436,7 +509,8 @@ impl Ui {
     pub(super) fn reconcile_selected(&mut self) {
         let ids = self.ids();
         if ids.is_empty() {
-            self.dock_collapsed = false;
+            self.unload_selected_permission_detail();
+            self.set_dock_collapsed(false);
             self.selected_explicit = false;
             self.selected.clear();
             return;
@@ -465,10 +539,11 @@ impl Ui {
         let next = in_scope_first
             .or_else(|| ids.first().cloned())
             .unwrap_or_default();
-        self.dock_collapsed = self.is_external_request(&next);
+        self.unload_selected_permission_detail();
+        let external = self.is_external_request(&next);
         self.selected_explicit = false;
         self.selected = next;
-        self.permission_detail_failed = None;
+        self.set_dock_collapsed(external);
         self.request_permission_detail();
     }
 }

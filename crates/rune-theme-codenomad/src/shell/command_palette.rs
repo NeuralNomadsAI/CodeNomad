@@ -11,6 +11,11 @@ use rune::{El, KeyEvent, ScrollSpec, Tx, col, row, text};
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
 
+pub use rune_kit::{
+    headless::score_combobox_match,
+    search::{Fold, FoldScratch, FoldSearcher},
+};
+
 const MODAL_MAX_WIDTH: f32 = 672.0;
 const MODAL_BORDER_X: f32 = 2.0;
 const MIN_ROW_TEXT_WIDTH: f32 = 180.0;
@@ -153,18 +158,15 @@ pub fn command_row<S: 'static>(
     description: Option<&str>,
     shortcut: Option<&str>,
     shortcut_budget: f32,
+    literal: bool,
     selected: bool,
     disabled: bool,
     on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let shortcut = shortcut.map(str::trim).filter(|s| !s.is_empty());
-    let accessible = match (description, shortcut) {
-        (Some(desc), Some(binding)) if !desc.is_empty() => {
-            format!("{label} · {desc} ({binding})")
-        }
-        (Some(desc), _) if !desc.is_empty() => format!("{label} · {desc}"),
-        (_, Some(binding)) => format!("{label} ({binding})"),
+    let accessible = match description {
+        Some(desc) if !desc.is_empty() => format!("{label} · {desc}"),
         _ => label.to_owned(),
     };
     let help = match shortcut {
@@ -174,7 +176,7 @@ pub fn command_row<S: 'static>(
     let trailing = shortcut
         .and_then(|binding| crate::primitives::keybind_hint_within(binding, shortcut_budget))
         .map(El::a11y_hidden);
-    crate::popup_list::palette_option_row(
+    let row = crate::popup_list::palette_option_row(
         key,
         None,
         label,
@@ -182,12 +184,18 @@ pub fn command_row<S: 'static>(
         trailing,
         accessible,
         help,
-        false,
+        literal,
+        literal,
         selected,
         disabled,
         on_hover,
         on_press,
     )
+    .description("");
+    match shortcut {
+        Some(binding) => row.shortcut_hint(crate::primitives::shortcut_keys(binding)),
+        None => row,
+    }
 }
 
 pub const PRUNE_DIALOG: &str = "command-palette-prune-dialog";
@@ -229,7 +237,6 @@ pub fn prune_confirm_dialog<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let width = crate::window_frame::clamped_modal_width(viewport.0, 440.0, 1400.0);
     let cancel_btn = crate::button::Button::secondary(cancel_label)
         .disabled(submitting)
         .key(PRUNE_CANCEL)
@@ -241,23 +248,43 @@ pub fn prune_confirm_dialog<S: 'static>(
         .key(PRUNE_CONFIRM)
         .on_press_tx(on_confirm)
         .build();
+    let warning = (!message.is_empty()).then(|| {
+        text(message)
+            .text_role(TextRole::Small)
+            .color(t.color("text-secondary"))
+            .wrap()
+    });
+    let card = session_action_panel(
+        PRUNE_DIALOG,
+        title,
+        viewport,
+        options.into_iter().chain(warning),
+        crate::button::confirm_footer(cancel_btn, confirm_btn),
+    )
+    .on_key(on_key);
+    crate::window_frame::centered_dialog(PRUNE_DIALOG, "alertdialog", card, None)
+}
+
+/// Keep warnings and actions together in the scrollable body on short screens.
+pub fn session_action_panel(
+    key: &str,
+    title: &str,
+    viewport: (f32, f32),
+    rows: impl IntoIterator<Item = El>,
+    footer: El,
+) -> El {
+    let t = tokens(layout::dark());
+    let width = crate::window_frame::clamped_modal_width(viewport.0, 440.0, 1400.0);
     let header = crate::window_frame::UtilityHeader::new(title)
         .surface(crate::window_frame::HeaderSurface::Chrome)
         .title_role(TextRole::Label)
         .pad_uniform(Space::Sm)
         .build();
-    let mut choices = col().full_width().separate(Space::Sm).children(options);
-    if !message.is_empty() {
-        choices = choices.child(
-            text(message)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap(),
-        );
-    }
-    // Keep the irreversible-action warning immediately above the buttons,
-    // including when the choices overflow a short viewport.
-    choices = choices.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
+    let mut choices = col()
+        .full_width()
+        .separate(Space::Sm)
+        .children(rows)
+        .child(footer);
     if viewport.1 > 0.0 {
         choices = choices
             .max_h(
@@ -269,14 +296,12 @@ pub fn prune_confirm_dialog<S: 'static>(
             .hover_scrollbar();
     }
     let body = col().full_width().pad(Space::Md).child(choices);
-    let card = crate::window_frame::WindowFrame::new(title)
+    crate::window_frame::WindowFrame::new(title)
         .alert()
-        .key(PRUNE_DIALOG)
+        .key(key)
         .width_px(width)
         .header(header)
         .child(body)
         .elevation(crate::window_frame::WindowElevation::Overlay)
         .build()
-        .on_key(on_key);
-    crate::window_frame::centered_dialog(PRUNE_DIALOG, "alertdialog", card, None)
 }

@@ -669,15 +669,13 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
         .unwrap();
     assert!(!native.current(&endpoint));
 
-    // 3. Re-acquire against a new listener, stop it, and verify fresh connect failures invalidate
-    // synchronously without waiting on a background probe.
+    // 3. Re-acquire, then inject a fresh connection refusal from a separate reserved port.
     let (second_url, _) = fake_daemon("secret", 304).await;
     fs::write(dir.join("status.txt"), format!("{second_url}\n")).unwrap();
     let endpoint2 = native.acquire(soon()).await.unwrap();
     assert_eq!(endpoint2.pid, 304);
-    let dead_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let dead_addr = dead_listener.local_addr().unwrap();
-    drop(dead_listener);
+    let dead = crate::opencode::connection_tests::non_listening_socket();
+    let dead_addr = dead.local_addr().unwrap();
     let connect_err = native
         .client
         .get(format!("http://{dead_addr}/api/info"))
@@ -686,7 +684,7 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
         .expect_err("closed port must fail connect");
     assert!(
         crate::opencode::is_connect_transport_error(&connect_err),
-        "refused fresh connection must classify as connect error: {connect_err}"
+        "refused fresh connection must classify as connect error: {connect_err:?}"
     );
     native.handle_transport_error(&endpoint2, &connect_err);
     assert!(!native.current(&endpoint2), "connect failure must invalidate endpoint immediately");

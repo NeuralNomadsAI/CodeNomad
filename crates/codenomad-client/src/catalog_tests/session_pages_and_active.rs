@@ -146,6 +146,12 @@ fn all_member_directory_pages_record_children_across_rootless_and_continuation_p
                             "time": {"created": 10, "updated": 300}
                         },
                         {
+                            "id": "ses_fork",
+                            "fork": {"sessionID": "ses_root", "boundary": {"type": "through", "messageID": "msg_answer"}},
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 15, "updated": 250}
+                        },
+                        {
                             "id": "ses_child_old",
                             "title": "Older child",
                             "parentID": "ses_root",
@@ -193,14 +199,14 @@ fn all_member_directory_pages_record_children_across_rootless_and_continuation_p
             vec!["ses_child_new"]
         );
 
-        // Continuation page 2 delivers the root and accumulates older children without dropping page 1.
+        // The source and its fork are both roots. Only parentID attaches a child.
         let page2 = backend
             .session_page_with_mode(&project, "/trial", page1.next.as_deref(), false)
             .await
             .unwrap();
         assert_eq!(
             page2.rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            vec!["ses_root"]
+            vec!["ses_root", "ses_fork"]
         );
         assert!(page2.next.is_none());
         let children2 = backend.session_children(&project, "ses_root");

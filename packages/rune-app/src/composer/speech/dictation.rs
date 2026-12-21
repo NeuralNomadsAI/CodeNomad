@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use codenomad_client::{
-    bounded,
+    TryRecvError, bounded,
     speech::{SpeechApiError, TranscribeAudioRequest, transcribe_audio},
 };
 use rune::Tx;
@@ -171,20 +171,22 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
         if !scope.matches(current_scope) || !dictation_mode {
             recording_closed = true;
         } else {
-            while let Ok(ev) = handle.events.try_recv() {
-                match ev {
-                    CaptureEvent::Started => {
+            loop {
+                match handle.events.try_recv() {
+                    Ok(CaptureEvent::Started) => {
                         *started = true;
                         changed = true;
                     }
-                    CaptureEvent::Finished(res) => {
+                    Ok(CaptureEvent::Finished(res)) => {
                         finished_capture = Some(res);
                         break;
                     }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Closed) => {
+                        recording_closed = true;
+                        break;
+                    }
                 }
-            }
-            if finished_capture.is_none() && handle.events.is_closed() {
-                recording_closed = true;
             }
         }
     }

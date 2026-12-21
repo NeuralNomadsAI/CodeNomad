@@ -1,0 +1,133 @@
+# Direct Channel (`Fil direct`)
+
+Direct threads provide a short, human-facing messaging layer above raw session transcripts and Mission trees, with round-trip delivery back to the owning OpenCode session.
+
+## Ownership and identity
+
+- Every thread (`dth_<hex>`) is persisted atomically under `<data>/direct-threads.json` (`packages/server-rs/src/direct/store.rs`) with owner-only permissions (`fs_util::private_io`) and bounded capacity (128 threads, 200 messages per thread, 4 MiB store ceiling with automatic byte-budget compaction preserving headroom for delivery and read updates).
+- `target.sessionId` fixes the destination. A new agent publication updates
+  `target.directory` in the [store](../packages/server-rs/src/direct/store.rs).
+  Delivery reads the session's current location and uses
+  [`resolve_session_ownership`](../packages/server-rs/src/worktrees/ownership/mod.rs)
+  to find the owning workspace, canonical directory and checkout root. `missionId`, `title`
+  and `label` are display metadata.
+- Schedule carrier sessions (`opencode_wire::is_carrier_session`) and unowned locations are refused.
+- Agents act only through the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
+
+## User HTTP and SSE contract
+
+Authenticated local callers and paired remote clients (`auth_types::in_catalog`) consume:
+
+- `GET /api/direct/threads`: returns thread summaries sorted by `needsReply`, unread state, and `updatedAt`.
+- `GET /api/direct/threads/{id}`: returns the thread and its bounded messages.
+- `POST /api/direct/threads/{id}/replies`: records and delivers a human reply (`clientMessageId`, `text`, optional `inReplyTo`, `choiceId`, `sourceRef`).
+- `POST /api/direct/threads/{id}/read`: advances `lastReadMessageId` monotonically and recomputes `unreadCount`.
+
+All `/api/direct/*` responses carry `Cache-Control: no-store`. Mutations publish `direct.threadUpdated` on `/api/events`. `crates/codenomad-client/src/direct.rs` provides the typed client contract shared across desktop, mobile, and `wasm32`.
+
+## Idempotency, delivery, and authority boundaries
+
+- Agent `publish` accepts an optional `clientMessageId` and deduplicates retries within the thread.
+- Human replies require `clientMessageId`. Reuse it for retries of the same
+  reply. The [route](../packages/server-rs/src/direct/routes.rs) serializes
+  requests by `(threadId, clientMessageId)`. Its detached task holds the lock
+  through delivery and settlement even if the caller disconnects.
+- Direct replies use `delivery: "steer"` outside the [composer queue](PROMPT_DELIVERY.md).
+  The prompt framing reserves permission decisions, native Form answers and
+  Wayfinder gates for their dedicated controls.
+- Agent messages and human replies accept a typed `sourceRef` (`kind`, `id`, optional `version`) so downstream approval workflows can reference exact artifact versions without conflating conversational replies with formal approvals.
+
+### Did the reply reach the session?
+
+Check `message.delivery.status` even on HTTP 200. In the
+[reconnect fixture](../packages/server-rs/src/direct/tests.rs), the simulated
+service records the prompt for `clientMessageId: "drop-after-save"` before
+the delivery request fails. The reply returns `failed`
+and the question still needs an answer. Retrying resolves it with one native
+prompt POST across both requests.
+
+[`prepare_user_reply`](../packages/server-rs/src/direct/store.rs) persists a
+pending reply with a stable `opencodeMessageId` before dispatch. While the
+reply remains in the thread, the same client ID retrieves that stored reply
+only when `(text, inReplyTo, choiceId, sourceRef)` match; reusing an existing
+client ID for a different reply payload returns HTTP `409 Conflict`.
+An already delivered reply returns immediately. After a recorded attempt,
+[`deliver_reply`](../packages/server-rs/src/direct/delivery.rs) checks
+`GET /api/session/{sessionId}/message/{messageId}` on the pinned endpoint:
+
+| Evidence | Decision |
+|---|---|
+| Matching user message ID and matching `sessionID` if supplied | Mark delivered and return `deduplicated: true`. |
+| 404 with `MessageNotFoundError` matching both IDs | Run the send checks again and reuse the OpenCode ID. |
+| Generic 404, malformed success or transport failure | Keep delivery failed and skip the POST. |
+
+For a fresh attempt, [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs)
+acquires the same session-cleanup (`app.session_cleanup.enter_mutation`) and
+worktree/session mutation (`worktrees::fence::admit`) guards as the OpenCode
+proxy, re-verifying the caller, endpoint, workspace, checkout identity and
+session target under those guards before writing the
+[session environment](SESSION_ENVIRONMENT.md) and refreshing Supervised
+permissions if needed, and again before recording the attempt and sending
+`POST /api/session/{sessionId}/prompt`. Both guards stay held through the
+upstream prompt POST so concurrent blank-session cleanup, worktree deletion
+or session moves cannot race with delivery. In the fixture, moving the
+session outside the owned project after the environment PUT stops that POST.
+
+## Rune shell UI
+
+- `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
+- The floating panel (bottom sheet on mobile viewports `<= 720 px`) integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry (scoped to matching text, `inReplyTo`, and `sourceRef`, and reconciled when a refreshed thread already shows the persisted reply), and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
+
+### Switching threads during a read
+
+In the [single-slot fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
+`dth_a` takes the only shared read slot and the server holds its response.
+Select `dth_b`. [`open_thread`](../packages/rune-app/src/shell/direct.rs)
+drops A's pending request. The [cancellable read](../packages/rune-app/src/shell/direct/sync.rs)
+releases the slot so B can load while the server still holds A's response.
+Returning to the inbox, closing the panel or changing backends also
+cancels the detail read.
+
+Compare that switch with a [`DirectThreadUpdated` event](../crates/codenomad-client/src/stream/routing.rs).
+Follow the thread ID through the [settings watch](../crates/codenomad-client/src/settings/watch.rs)
+or [launcher stream](../packages/rune-app/src/launcher/stream.rs).
+[Preferences](../packages/rune-app/src/settings/preferences/mod.rs) groups
+updates by backend connection.
+
+- **B changes while A is open.** Refresh the inbox and clear B's
+  `last_read_sent`. A keeps its detail and read position.
+- **A changes during its own read.** Let the read finish. `thread_dirty`
+  requests one follow-up for A.
+- **Full invalidation on this connection.** Clear all `last_read_sent`
+  entries and refresh the open thread. A full invalidation for another
+  connection leaves this inbox alone.
+
+The list uses [visible or background reads](../packages/rune-app/src/platform/reads.rs)
+according to whether the panel is open. A [push click](WEB_PUSH.md#following-a-push-alert-into-direct)
+can select a thread before its summary reaches the list.
+
+### A new message arrives before the read receipt
+
+Open thread B with `dmsg_b1` unread. While the read request is pending,
+the thread receives `dmsg_b2`. In the [panel fixture](../packages/rune-app/src/shell/direct/tests.rs),
+the older response contains only B1. Both messages remain in the panel.
+
+1. [`render_thread`](../packages/rune-app/src/shell/direct/view.rs) records
+   the thread ID and the last message ID in the detail it renders.
+   [`maybe_wake_for_read`](../packages/rune-app/src/shell/direct.rs) wakes
+   the loop once for that pair. The read boundary follows the rendered
+   detail, even when the thread extends beyond the viewport.
+2. [`poll`](../packages/rune-app/src/shell/direct/sync.rs) checks the active
+   thread and looks for an agent message after the previous read position
+   through B1 inclusive. It captures the backend generation and thread revision
+   and [posts the ID of B1](../crates/codenomad-client/src/direct.rs).
+   The [server](../packages/server-rs/src/direct/store.rs) counts agent
+   messages after that position. If B2 is already present, it stays unread.
+3. Applying the newer detail advances the revision. When the old response
+   arrives, the client requests fresh detail if B is still selected.
+   If the user switched to A, the client refreshes the list and preserves
+   A's pending detail request.
+
+For a failed read, check `last_read_sent`. An `Unavailable` error leaves
+the ID there to prevent an immediate retry. Explicit reload clears it.
+For the effect on pending alerts, see [partial reads](WEB_PUSH.md#reading-a-direct-thread-while-an-alert-is-queued).

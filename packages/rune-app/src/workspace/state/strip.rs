@@ -71,6 +71,96 @@ pub(super) fn entry_stopped(entry: &super::Entry, is_active: bool, s: &State) ->
     })
 }
 
+fn self_root_keys<'a>(
+    project_root: Option<&'a (bool, String)>,
+    owned_directories: Option<&'a HashSet<(bool, String)>>,
+) -> Vec<&'a (bool, String)> {
+    let mut self_roots = Vec::new();
+    if let Some(root) = project_root {
+        self_roots.push(root);
+    }
+    if let Some(owned) = owned_directories {
+        for dir in owned {
+            if project_root != Some(dir) {
+                self_roots.push(dir);
+            }
+        }
+    }
+    self_roots
+}
+
+fn collect_nested_entry_dirs<'a>(
+    entry: &super::Entry,
+    other: &'a super::Entry,
+    project_root: Option<&(bool, String)>,
+    self_roots: &[&(bool, String)],
+    nested_open_tabs: &mut Vec<(bool, String)>,
+) -> Option<(Option<(bool, String)>, Option<&'a HashSet<(bool, String)>>)> {
+    if !same_tab_host(entry, other) {
+        return None;
+    }
+    let other_root = other.project_root().and_then(exact_key);
+    let same_project_id = entry
+        .project
+        .as_ref()
+        .zip(other.project.as_ref())
+        .is_some_and(|(a, b)| a.id == b.id);
+    if same_project_id || (other_root.is_some() && other_root.as_ref() == project_root) {
+        return None;
+    }
+    let dir_strictly_nested = |dir: &(bool, String)| {
+        self_roots.iter().any(|sr| path_strictly_within(dir, sr))
+            && !self_roots.iter().any(|sr| **sr == *dir)
+    };
+    let other_owned = other.current_owned_directories();
+    let other_root_nested = other_root.as_ref().is_some_and(&dir_strictly_nested);
+    let has_nested_owned = other_owned.is_some_and(|dirs| dirs.iter().any(&dir_strictly_nested));
+    if !other_root_nested && !has_nested_owned {
+        return None;
+    }
+    let mut push_nested = |dir: (bool, String)| {
+        if !dir_strictly_nested(&dir) || nested_open_tabs.iter().any(|existing| *existing == dir) {
+            return;
+        }
+        nested_open_tabs.push(dir);
+    };
+    if let Some(root) = &other_root {
+        push_nested(root.clone());
+    }
+    if let Some(dirs) = other_owned {
+        for od in dirs {
+            push_nested(od.clone());
+        }
+    }
+    Some((other_root, other_owned))
+}
+
+pub(super) fn nested_open_tab_directories(
+    entries: &[super::Entry],
+    index: usize,
+    project_root: Option<&(bool, String)>,
+    owned_directories: Option<&HashSet<(bool, String)>>,
+) -> Vec<(bool, String)> {
+    let entry = &entries[index];
+    let self_roots = self_root_keys(project_root, owned_directories);
+    let mut nested_open_tabs = Vec::new();
+    if self_roots.is_empty() {
+        return nested_open_tabs;
+    }
+    for (j, other) in entries.iter().enumerate() {
+        if j != index {
+            let _ = collect_nested_entry_dirs(
+                entry,
+                other,
+                project_root,
+                &self_roots,
+                &mut nested_open_tabs,
+            );
+        }
+    }
+    nested_open_tabs
+}
+
 pub(super) fn build_tab_scope<'a>(
     entries: &'a [super::Entry],
     index: usize,
@@ -89,60 +179,23 @@ pub(super) fn build_tab_scope<'a>(
     let pairing_blocked = crate::platform::pairing::required(s);
     #[cfg(not(target_arch = "wasm32"))]
     let pairing_blocked = false;
-    let mut self_roots: Vec<&(bool, String)> = Vec::new();
-    if let Some(root) = &project_root {
-        self_roots.push(root);
-    }
-    if let Some(owned) = owned_directories {
-        for dir in owned {
-            if project_root.as_ref() != Some(dir) {
-                self_roots.push(dir);
-            }
-        }
-    }
+    let self_roots = self_root_keys(project_root.as_ref(), owned_directories);
     let mut nested_open_tabs: Vec<(bool, String)> = Vec::new();
     let mut nested_live_tabs: Vec<NestedLiveTab<'a>> = Vec::new();
     if !self_roots.is_empty() {
-        let dir_strictly_nested = |dir: &(bool, String)| {
-            self_roots.iter().any(|sr| path_strictly_within(dir, sr))
-                && !self_roots.iter().any(|sr| **sr == *dir)
-        };
         for (j, other) in entries.iter().enumerate() {
-            if j == index || !same_tab_host(entry, other) {
+            if j == index {
                 continue;
             }
-            let other_root = other.project_root().and_then(exact_key);
-            let same_project_id = entry
-                .project
-                .as_ref()
-                .zip(other.project.as_ref())
-                .is_some_and(|(a, b)| a.id == b.id);
-            if same_project_id || (other_root.is_some() && other_root == project_root) {
+            let Some((other_root, other_owned)) = collect_nested_entry_dirs(
+                entry,
+                other,
+                project_root.as_ref(),
+                &self_roots,
+                &mut nested_open_tabs,
+            ) else {
                 continue;
-            }
-            let other_owned = other.current_owned_directories();
-            let other_root_nested = other_root.as_ref().is_some_and(&dir_strictly_nested);
-            let has_nested_owned =
-                other_owned.is_some_and(|dirs| dirs.iter().any(&dir_strictly_nested));
-            if !other_root_nested && !has_nested_owned {
-                continue;
-            }
-            let mut push_nested = |dir: (bool, String)| {
-                if !dir_strictly_nested(&dir)
-                    || nested_open_tabs.iter().any(|existing| *existing == dir)
-                {
-                    return;
-                }
-                nested_open_tabs.push(dir);
             };
-            if let Some(root) = &other_root {
-                push_nested(root.clone());
-            }
-            if let Some(dirs) = other_owned {
-                for od in dirs {
-                    push_nested(od.clone());
-                }
-            }
             let other_launcher_host = matches_launcher_host(other, s);
             let other_stopped = entry_stopped(other, j == active_index, s);
             let other_connected = if j == active_index {
@@ -500,6 +553,7 @@ mod tests {
                 title: "Q".into(),
                 fields: vec![],
                 tool: None,
+                kind: None,
                 infer_websearch: false,
             }]);
             scan.external_item_directories

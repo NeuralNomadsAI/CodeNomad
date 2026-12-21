@@ -157,23 +157,23 @@ fn delivery_promotion_and_reconnect_reconcile_authoritative_order_without_duplic
         .await;
         assert_eq!(delivered_rows, vec!["u1", "q2", "a1"]);
 
-        // 4. SSE disconnect during which q1 is silently delivered and reordered -> reconnect reconciles both.
+        // 4. Drop SSE. An inbox read still pending from q2 must see q1 queued
+        // until the next stream opens and exposes the silent delivery.
         {
             let mut st = server.state.lock().unwrap();
-            st.inbox.clear();
-            st.rows = vec![
+            assert_eq!(st.sse_connections, 1);
+            st.finish_on_reconnect = Some(vec![
                 user_json("u1", "start"),
                 user_json("q2", "second queued"),
                 assistant_json("a1", "working", true),
                 user_json("q1", "first queued"),
                 assistant_json("a2", "done", true),
-            ];
-            st.running = false;
-            st.drop_sse = true;
+            ]);
         }
         let mut reconnected_rows = Vec::new();
         let mut reconnected_inbox = vec![inbox_json("placeholder", "queue", "x")];
-        recv_reader(&reader_rx, |_, event| {
+        recv_reader(&reader_rx, |seen_gen, event| {
+            assert_eq!(seen_gen, generation);
             match event {
                 Event::ReaderSync { page, .. } => {
                     reconnected_rows = page.rows.iter().map(|r| r.id.clone()).collect();

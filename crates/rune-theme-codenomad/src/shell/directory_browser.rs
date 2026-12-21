@@ -187,6 +187,7 @@ pub fn folder_row<S: 'static>(
         accessible,
         label.to_owned(),
         literal,
+        false,
         selected,
         disabled,
         on_hover,

@@ -119,10 +119,10 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
         Err(refusal) => return refusal.into_response(),
     };
     match body["mode"].as_str().unwrap_or_default() {
-        mode @ ("memory-probe" | "quota-probe") => {
+        mode @ ("memory-probe" | "quota-probe" | "direct-probe") => {
             let Some(id) = body["sessionID"].as_str() else { return invalid() };
             let memory = mode == "memory-probe";
-            let limit = if memory { 200 } else { 256 };
+            let limit = if memory || mode == "direct-probe" { 200 } else { 256 };
             if !crate::opencode::valid_id(id) || id.len() > limit {
                 return invalid();
             }
@@ -144,6 +144,12 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
         mode @ ("memory-input" | "memory-context") => match body["sessionID"].as_str() {
             Some(session) => {
                 crate::memory::bridge(&app, mode, session, body.get("command").cloned()).await.into_response()
+            }
+            None => invalid(),
+        },
+        mode @ ("direct-publish" | "direct-read") => match body["sessionID"].as_str() {
+            Some(session) => {
+                crate::direct::bridge(&app, mode, session, body.get("command").cloned()).await.into_response()
             }
             None => invalid(),
         },

@@ -1,6 +1,6 @@
 use super::*;
 use crate::layout;
-use rune::{Env, Runtime, col};
+use rune::{Env, Runtime, TouchPhase, Tx, col};
 
 #[test]
 fn busy_review_freezes_trust() {
@@ -400,4 +400,179 @@ fn status_section_header_toggles_on_enter_and_space_and_isolates_trailing_contro
     rt.pointer_up(tx, ty);
     rt.frame(0.07);
     assert!(rt.state.expanded, "clicking trigger must toggle section");
+}
+
+#[test]
+fn saved_permissions_disclosure_supports_keyboard_touch_rtl_and_virtualizes_2000_rules() {
+    struct App {
+        open: bool,
+        reloads: usize,
+        rtl: bool,
+        rules: Vec<(String, String, String)>,
+    }
+
+    fn row_key(s: &App, i: usize, key: &mut String) {
+        use std::fmt::Write;
+        if let Some((id, _, _)) = s.rules.get(i) {
+            let _ = write!(key, "permission-saved-rule-{i}-{id}");
+        }
+    }
+
+    fn row_fields(s: &App, i: usize) -> Option<SavedRuleRow<'_>> {
+        s.rules.get(i).map(|(_, action, resource)| SavedRuleRow {
+            action: action.as_str(),
+            resource: resource.as_str(),
+        })
+    }
+
+    let send_key = |rt: &mut Runtime<App>, key: rune::Key| {
+        let ev = rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(1.0 / 60.0);
+    };
+
+    let rules: Vec<(String, String, String)> = (0..2_000)
+        .map(|i| {
+            (
+                format!("psv_{i}"),
+                "edit".into(),
+                format!("src/file_{i}.rs"),
+            )
+        })
+        .collect();
+    let mut rt = Runtime::new(
+        App {
+            open: false,
+            reloads: 0,
+            rtl: false,
+            rules,
+        },
+        |s, cx| {
+            layout::render(cx, |_| {
+                let body = s.open.then(|| {
+                    saved_permissions_list::<App>(
+                        "Always Allow rules",
+                        s.rules.len(),
+                        1,
+                        s.rtl,
+                        row_key,
+                        row_fields,
+                    )
+                });
+                let reload = s.open.then(|| {
+                    (
+                        "Reload saved rules",
+                        false,
+                        Box::new(|s: &mut App, _: &mut Tx| s.reloads += 1)
+                            as Box<dyn Fn(&mut App, &mut Tx)>,
+                    )
+                });
+                saved_permissions_disclosure(
+                    "Always Allow rules",
+                    s.open.then_some(s.rules.len()),
+                    s.open,
+                    true,
+                    s.rtl,
+                    reload,
+                    |s: &mut App, _| s.open = !s.open,
+                    body,
+                )
+            })
+        },
+        (320.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("permission-saved-list").is_none());
+
+    // Keyboard Enter opens the disclosure and mounts bounded virtualized rows.
+    rt.update(|_, tx| tx.focus("permission-saved-toggle", true));
+    rt.frame(0.01);
+    send_key(&mut rt, rune::Key::Enter);
+    assert!(rt.state.open, "Enter must open saved rules disclosure");
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    let list_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("permission-saved-list"))
+        .expect("saved rules list mounted");
+    assert_eq!(list_el.role, "region");
+    assert!(
+        list_el.scroll_axes[1],
+        "saved rules viewport must scroll vertically"
+    );
+    assert!(
+        rt.find("permission-saved-rule-0-psv_0").is_some(),
+        "first rule row must be mounted"
+    );
+    assert!(
+        rt.find("permission-saved-rule-1999-psv_1999").is_none(),
+        "2000th rule row must stay virtualized offscreen"
+    );
+
+    // Reload action stays isolated from the disclosure trigger.
+    let (rx, ry) = rt.find("permission-saved-reload").expect("reload button");
+    rt.pointer_down(rx, ry);
+    rt.pointer_up(rx, ry);
+    rt.frame(0.02);
+    assert_eq!(rt.state.reloads, 1);
+    assert!(
+        rt.state.open,
+        "clicking reload must not collapse saved rules disclosure"
+    );
+
+    // Touch and RTL mode preserve accessibility semantics and respond to real touch taps.
+    rt.set_touch_controls(true);
+    rt.update(|s, _| s.rtl = true);
+    rt.frame(0.03);
+    let els = rt.elements();
+    let toggle = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("permission-saved-toggle"))
+        .expect("touch disclosure trigger");
+    let reload_el = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("permission-saved-reload"))
+        .expect("touch reload button");
+    assert_eq!(toggle.role, "button");
+    assert_eq!(toggle.expanded, Some(true));
+    assert_eq!(reload_el.role, "button");
+
+    let (rx, ry) = rt
+        .find("permission-saved-reload")
+        .expect("touch reload button");
+    rt.touch(1, TouchPhase::Started, rx, ry, 0.1);
+    rt.touch(1, TouchPhase::Ended, rx, ry, 0.12);
+    rt.frame(0.02);
+    assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+    assert_eq!(rt.state.reloads, 2);
+    assert!(
+        rt.state.open,
+        "tapping reload in touch RTL mode must not collapse saved rules disclosure"
+    );
+
+    // Space collapses the disclosure again, and a touch tap reopens it.
+    rt.update(|_, tx| tx.focus("permission-saved-toggle", true));
+    rt.frame(0.04);
+    send_key(&mut rt, rune::Key::Text(" ".into()));
+    assert!(!rt.state.open, "Space must collapse saved rules disclosure");
+    assert!(rt.find("permission-saved-list").is_none());
+
+    let (tx_x, tx_y) = rt
+        .find("permission-saved-toggle")
+        .expect("collapsed touch disclosure trigger");
+    rt.touch(2, TouchPhase::Started, tx_x, tx_y, 0.2);
+    rt.touch(2, TouchPhase::Ended, tx_x, tx_y, 0.22);
+    rt.frame(0.02);
+    assert!(
+        rt.state.open,
+        "touch tap must reopen saved rules disclosure"
+    );
 }

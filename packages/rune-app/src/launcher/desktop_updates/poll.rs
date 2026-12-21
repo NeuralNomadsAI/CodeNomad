@@ -7,6 +7,7 @@ use crate::{
     State,
     platform::updater::{self, CheckResult, InstallProgress},
 };
+use codenomad_client::TryRecvError;
 use rune::Tx;
 use std::time::{Duration, Instant};
 
@@ -117,7 +118,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let terminal = loop {
             let progress = match install.try_recv() {
                 Ok(progress) => progress,
-                Err(_) => break install.is_closed(),
+                Err(TryRecvError::Empty) => break false,
+                Err(TryRecvError::Closed) => break true,
             };
             notice = match progress {
                 InstallProgress::Downloading => continue,

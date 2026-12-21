@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { Tool } from "@opencode/schema/tool"
 import { activeRun } from "./autonomy"
 import { evaluateConditions, type EventEvaluationResult } from "./events"
+import { resetGoalForNextPass } from "./goal-observation"
 import {
   buildOpeningPrompt, dueCallers, isRunningShellPass, lastPassOutcome, matchesRegistrationName,
   oneShotDeadline, stripScheduleServerFields, type DueCaller,
@@ -376,10 +377,7 @@ async function admitTick(
         ...(cur.autonomy && schedule.kind !== "shell" ? { autonomy: begin(runID, ts, cur.autonomy.tokenBudget) } : {}),
         // The previous ID can exclude a stale activation, but its command
         // and ownership evidence belong exclusively to the settled pass.
-        ...(cur.goal && schedule.kind !== "shell" ? { goal: {
-          armingPreviousID: cur.goal.goalID ?? cur.goal.armingID ?? cur.goal.observedID ?? cur.goal.armingPreviousID,
-          restartResumes: 0, updatedAt: ts,
-        } } : {}),
+        ...(cur.goal && schedule.kind !== "shell" ? { goal: resetGoalForNextPass(cur.goal, ts) } : {}),
       }
     }, once && !deferred && receipt.sessionID ? cur => {
       if (!receipt.directory) throw new ScheduleTickAbort("unverified-directory")

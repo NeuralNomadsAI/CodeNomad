@@ -78,7 +78,7 @@ pub(in crate::files) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(ui) = s.files.as_mut() else {
         return false;
     };
-    let visible = ui.tree_visible();
+    let visible = ui.tree_visible() && !ui.content_search.shows_results_pane();
     let gone = ui
         .actions
         .open
@@ -154,9 +154,10 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         let run = screen::action_tx(scope, {
             let (directory, path) = (directory.to_owned(), path.clone());
             move |s, tx| {
-                if !has_session(s) {
+                if !can_preview(s) {
                     return;
                 }
+                let was_detached = s.files.as_ref().is_some_and(|ui| ui.detached);
                 let opened = s
                     .files
                     .as_mut()
@@ -166,21 +167,25 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                     s.notifications.supersede_navigation();
                 }
                 match opened {
-                    Some(true) => {
-                        #[cfg(target_arch = "wasm32")]
-                        super::refresh_browser_file_wrap(s);
-                        crate::git::close_preview(s);
-                        if let Some(ui) = &mut s.workspace {
-                            ui.close_mission_reader();
-                        }
-                    }
+                    Some(true) => finish_open_preview(s, tx),
                     Some(false) => {
-                        let bounds = s.tool_diff_preferences.history_bounds.get();
-                        s.transcript_display.reading_mut().restore_position(
-                            s.reader.as_ref(),
-                            bounds,
-                            tx,
-                        );
+                        if was_detached {
+                            #[cfg(any(
+                                target_os = "windows",
+                                target_os = "macos",
+                                target_os = "linux"
+                            ))]
+                            crate::files::detached::sync(s, tx);
+                        } else if s.screen.is_launcher() {
+                            tx.instant();
+                        } else {
+                            let bounds = s.tool_diff_preferences.history_bounds.get();
+                            s.transcript_display.reading_mut().restore_position(
+                                s.reader.as_ref(),
+                                bounds,
+                                tx,
+                            );
+                        }
                     }
                     None => {}
                 }
@@ -192,7 +197,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
             &EYE,
             run,
         );
-        preview.disabled = !ready || !has_session(s);
+        preview.disabled = !ready || !can_preview(s);
         preview.checked = Some(ui.previews(path));
         items.push(Rc::new(preview));
     }
@@ -354,17 +359,38 @@ fn owns(ui: &Ui, directory: &str, path: &str) -> bool {
         && ui.rows.iter().any(|row| row.entry.path == path)
 }
 
-pub(super) fn has_session(s: &State) -> bool {
-    !s.screen.is_launcher()
+pub(in crate::files) fn can_preview(s: &State) -> bool {
+    !s.launcher_replaces_project()
         && s.workspace
             .as_ref()
             .and_then(|ui| ui.active_session())
-            .is_some_and(|id| !matches!(id, "" | "info"))
+            .is_none_or(|id| !matches!(id, "" | "info"))
         && !s
             .git
             .owner
             .as_ref()
             .is_some_and(|owner| owner.session_checkout_removed())
+}
+
+pub(in crate::files) fn finish_open_preview(s: &mut State, tx: &mut Tx) {
+    s.notifications.supersede_navigation();
+    #[cfg(target_arch = "wasm32")]
+    super::refresh_browser_file_wrap(s);
+    if s.files.as_ref().is_some_and(|ui| ui.detached) {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        crate::files::detached::focus(s);
+    } else {
+        if crate::preview::is_showing_for_active_session(s) {
+            crate::preview::show_chat(s, tx);
+        }
+        crate::git::close_preview(s);
+        if let Some(ui) = &mut s.workspace {
+            ui.close_mission_reader();
+        }
+    }
+    if s.screen.is_launcher() {
+        tx.instant();
+    }
 }
 
 fn launch(s: &mut State, directory: &str, path: &str, slug: &str, target: Target) {

@@ -19,11 +19,11 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("GET",r"^/api/panel-scripts/[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}/sources$"),
     ("POST",r"^/api/panel-scripts/[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}/(?:call|worktree|viewport-frame)$"),
     ("PUT",r"^/api/panel-scripts/[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}/data$"),
-    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|git-branches|repository-source|worktrees|pending-requests|sessions/[^/]+/(?:permission-receipts|automations|goal)))?$"),
+    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|git-branches|repository-source|worktrees|pending-requests|permission/saved|sessions/[^/]+/(?:permission-receipts|automations|goal|context/usage|export|jobs)))?$"),
     ("POST",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+/(?:pause|resume|run)$"),
     ("DELETE",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+$"),
     ("GET PUT",r"^/api/workspaces/[^/]+/sessions/[^/]+/permission-mode$"),
-    ("GET",r"^/api/workspaces/[^/]+/(?:files(?:/preview|/search|/content)?|worktrees/[^/]+/(?:git-status|git-diff|git-history(?:/[a-f0-9]+)?))$"),
+    ("GET",r"^/api/workspaces/[^/]+/(?:files(?:/preview|/search|/content|/content-search)?|worktrees/[^/]+/(?:git-status|git-diff|git-history(?:/[a-f0-9]+)?))$"),
     ("PUT",r"^/api/workspaces/[^/]+/files/content$"),
     ("POST",r"^/api/workspaces/[^/]+/(?:git-init|worktrees/[^/]+/git-(?:(?:stage|unstage)(?:/literal)?|discard(?:/confirmed)?|commit|commit-amend/(?:[a-f0-9]{40}|[a-f0-9]{64})))$"),
     ("POST",r"^/api/workspaces/[^/]+/(?:worktrees|sessions/[^/]+/worktree)$"),
@@ -73,6 +73,8 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("PUT DELETE",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}$"),
     ("GET POST",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}/channel$"),
     ("GET",r"^/api/workspaces/[^/]+/service-usage(?:/(?:owner|cache))?$"),
+    ("GET",r"^/api/direct/threads(?:/dth_[A-Za-z0-9_-]{1,60})?$"),
+    ("POST",r"^/api/direct/threads/dth_[A-Za-z0-9_-]{1,60}/(?:replies|read)$"),
 ].into_iter().map(|(method,path)|(method,Regex::new(path).unwrap())).collect()
 });
 

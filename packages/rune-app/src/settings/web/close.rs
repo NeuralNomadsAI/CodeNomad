@@ -16,16 +16,28 @@ pub(super) fn close(s: &mut State) {
     request_close_panel(panel, &mut prefs);
 }
 
+pub(in crate::settings) fn close_for_navigation(s: &mut State) {
+    let panel = &mut s.settings.web;
+    if panel.config_files.busy() || panel.memory_editor.busy() {
+        return;
+    }
+    let _ = panel.general.dismiss_overlay();
+    let mut prefs = s.settings.shared.borrow_mut();
+    request_close_panel(panel, &mut prefs);
+}
+
 pub(in crate::settings) fn finish_server_open(s: &mut State) {
     close(s);
 }
 
 pub(super) fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
+    panel.deferred_open = None;
     if panel.config_files.busy()
         || panel.memory_editor.busy()
         || panel.sidecars.busy()
         || prefs.memory.has_pending_entry_write()
     {
+        panel.sync_general_memory(prefs);
         return;
     }
     panel.general.settle_save(prefs);
@@ -119,6 +131,7 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.shown = false;
     panel.narrow.close_picker();
     panel.deferred_open = None;
+    panel.memory_deferred = false;
     panel.confirm_config_close = false;
     panel.confirm_palette_close = false;
     panel.confirm_memory_close = false;
@@ -165,7 +178,7 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.config_files = Default::default();
     if matches!(
         panel.section,
-        Section::OpenCode | Section::Remote | Section::ConfigFiles
+        Section::OpenCode | Section::Remote | Section::Servers | Section::ConfigFiles
     ) {
         panel.section = Section::General;
     }
@@ -191,27 +204,37 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     }
     if panel.confirm_config_close {
         panel.confirm_config_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.confirm_palette_close {
         panel.confirm_palette_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.confirm_memory_close {
         panel.confirm_memory_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.save_warning {
         acknowledge_save_warning(s);
         return true;
     }
-    if panel.pending_section.take().is_some() || panel.general.dismiss_overlay() {
+    if panel.pending_section.take().is_some() {
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
+        return true;
+    }
+    if panel.general.dismiss_overlay() {
         return true;
     }
     if panel.section == Section::OpenCode && panel.opencode.dismiss_overlays() {
         return true;
     }
     if panel.section == Section::SideCars && panel.sidecars.dismiss_picker() {
+        return true;
+    }
+    if panel.section == Section::Remote && panel.remote.dismiss_picker() {
         return true;
     }
     if let Some(tx) = tx

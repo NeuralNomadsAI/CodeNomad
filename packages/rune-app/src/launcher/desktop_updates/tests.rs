@@ -31,13 +31,15 @@ fn a_download_checks_the_saved_feed_before_opening_a_retained_apk() {
     offer.installable = None;
     offer.apk_url = Some(format!("{}/app.apk", offer.release_url));
     let (send, reply) = bounded(1);
-    send.try_send(Ok(false)).unwrap();
     let (_check, fixture) = bounded(1);
     rt.update(|s, tx| {
         s.desktop_updates.offer = Some(offer.clone());
         s.desktop_updates.offer_feed_confirmed = true;
         s.desktop_updates.apk_open = Some((offer.clone(), reply));
         s.desktop_updates.fixture = Some(fixture);
+        assert!(!poll_apk_open(s, tx));
+        send.try_send(Ok(false)).unwrap();
+        send.close();
         assert!(poll_apk_open(s, tx));
         assert!(s.desktop_updates.apk_offer(&offer.version).is_none());
         assert!(s.desktop_updates.check.is_some());

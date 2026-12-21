@@ -6,7 +6,7 @@ The **Files** right-panel tab combines checkout browsing, local changes and comm
 
 1. Open **Files** and choose **Workspace**.
 2. Select **Worktree to browse** when you want a different checkout; expand folders as needed.
-3. Click a file row to select it. Use its eye action to open or close the central preview.
+3. Click a file row to select it. Use its eye action to open or close the central preview, even without an active session. Closing the preview returns to the project view; starting or selecting a conversation closes it.
 4. Use **Refresh** if the visible snapshot needs rechecking.
 
 | Mode | Reads | Effect on the conversation |
@@ -25,6 +25,17 @@ Workspace `.mmd` files open as diagrams. Use **Show source** to edit and **Show 
 
 Workspace `.html` and `.htm` files open as a rendered preview. Use **Show source** to edit and **Preview HTML** to see the current draft. The preview stays offline: it loads no external or sibling files, and links inside it do not leave the page.
 
+## Search text in files {#search-file-contents}
+
+1. Open **Files** and choose **Workspace** on the folder or worktree you want to search. This works even without an active session.
+2. Enter a single line of literal Unicode text in **Search in files…** (spaces are preserved, up to 512 bytes) and toggle **Match case** when needed.
+3. Press **Enter** or choose **Search** to run the search. Choose **Cancel** while searching to stop it.
+4. Select a result row to open that file in the source reader at the matching 1-based line.
+
+Results count matching lines (up to 100 lines per search), rather than individual occurrences within a line. Each row highlights matched spans inside a 400-byte line excerpt budget (which can expand to fit a longer first match); an excerpt may still be shortened even when the search itself is not truncated. When the scan budget or the 100-line limit stops the search early, CodeNomad shows a truncation notice.
+
+Opening a result keeps your composer draft, unsaved file drafts, the Workspace file tree, and the search results intact when you close the reader. Use **Back to files** to return to the file tree while keeping your results available under **Show results**, or **Clear search** to clear the query and results. If the connected server does not support text search or is busy, CodeNomad reports that text search is unavailable without falling back to a local scan. In-file search (**Ctrl/Cmd+F** inside an open file) stays separate.
+
 ## Edit source and save safely {#edit-save}
 
 1. Open a Workspace text file with its eye action.
@@ -39,6 +50,8 @@ Save writes the actual file in the browsed checkout, including a linked worktree
 With **Restore previous state** enabled, reopen the same file in the same project and checkout after restarting the desktop app to recover your draft. If the file changed on disk, CodeNomad keeps the draft and flags the conflict. The original changes only when you explicitly save. Each desktop window retains up to 32 file drafts, with a total limit of 256 KiB. Closing a window proceeds with an unsaved file draft; edits that could not be preserved open in a separate recovery window with **Copy**. **Refresh** asks before discarding a draft.
 
 Closing the reader with its trailing close button returns to the conversation; the composer remains available below the reader. Hiding the panel with **Right panel**, or a window too narrow for it, leaves the reader open with the freed width; showing the panel again keeps it as it was. Changing session/worktree clears the selected reader, not a promise to save its draft. Opening a browser preview replaces the reader; opening a file returns that view to chat mode.
+
+On Windows, macOS and Linux, choose **Floating window** in the reader toolbar to read the document while chatting in the main window. Choose **Dock in conversation** or close the document window to return the reader to the chat and keep your draft without saving. Closing a floating web preview closes that preview. The document window hides when you switch project tabs and reappears when you return if the reader is still open.
 
 Reader replacement and closure affect only the current project tab. Duplicate tabs can read different files or keep a file beside chat/web/Mission content. Source/rendered choice, editor selection and scroll survive tab switches while their in-memory target/model is retained. Files mode is restored per tab; diff and wrap preferences remain shared.
 

@@ -246,10 +246,17 @@ export class AutonomyAccounting {
     return saved
   }
 
+  hasTrackedOwner(sid: string): boolean {
+    return this.owners.has(sid)
+  }
+
   // Claim the detailed event before its FIFO handler can wait behind a
   // generic session.get on this or another Location's lifecycle lock.
-  queueEvent(enqueue: Enqueue, sessionID: string, created: number, event: ExecutionEvent, message?: string) {
-    const done = enqueue(() => this.event(sessionID, created, event, message))
+  queueEvent(
+    enqueue: Enqueue, sessionID: string, created: number, event: ExecutionEvent, message?: string,
+    coordinator?: Promise<MissionDocV3 | undefined>,
+  ) {
+    const done = enqueue(() => this.event(sessionID, created, event, message, coordinator))
     return this.trackEvent({ project: this.host.store.projectToken, sessionID, created, done })
   }
 
@@ -271,10 +278,15 @@ export class AutonomyAccounting {
     }
   }
 
-  private async event(sid: string, created: number, event: ExecutionEvent, message?: string) {
+  private async event(
+    sid: string, created: number, event: ExecutionEvent, message?: string,
+    coordinator?: Promise<MissionDocV3 | undefined>,
+  ) {
     // A different Location can start a draft before this Location sees its first context hook.
     const id = this.owners.get(sid)?.id
-    const observed = await this.host.store.eventCoordinator(id ? { id } : { sessionID: sid })
+    const observed = id
+      ? await this.host.store.eventCoordinator({ id })
+      : await (coordinator ?? this.host.store.eventCoordinator({ sessionID: sid }))
     // A provisional wake can advance `since` and then restore it. Check
     // the timestamp only once the lifecycle transition has settled.
     if (!observed?.autonomy || observed.sessionID !== sid) return

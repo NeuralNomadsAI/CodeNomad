@@ -231,6 +231,7 @@ fn dropped_frame_invalidates_both_catalogues_without_changing_connection() {
     ));
     assert!(signals.workspace_overflow.load(SeqCst));
     assert!(signals.session_favorites.load(SeqCst));
+    assert!(signals.session_activity.lock().unwrap().1);
     assert_eq!(signals.generation.load(SeqCst), 3);
     assert_eq!(count.load(SeqCst), 1);
 
@@ -241,6 +242,41 @@ fn dropped_frame_invalidates_both_catalogues_without_changing_connection() {
     assert_eq!(count.load(SeqCst), 2);
     signals.invalidate_all();
     assert_eq!(count.load(SeqCst), 2);
+
+    // Clearing only session_activity overflow and invalidating again must flip it back and wake once.
+    {
+        let mut activity = signals.session_activity.lock().unwrap();
+        assert!(activity.1);
+        activity.1 = false;
+    }
+    signals.invalidate_all();
+    assert!(signals.session_activity.lock().unwrap().1);
+    assert_eq!(count.load(SeqCst), 3);
+    signals.invalidate_all();
+    assert_eq!(count.load(SeqCst), 3);
+}
+
+#[test]
+fn invalidate_all_emits_activity_overflow_and_watch_ids_are_distinct() {
+    let (watch_a, _task_a) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+        Arc::new(|| {}),
+    );
+    let (watch_b, _task_b) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+        Arc::new(|| {}),
+    );
+    assert!(watch_a.id() > 0 && watch_b.id() > 0);
+    assert_ne!(watch_a.id(), watch_b.id());
+
+    watch_a.signals.invalidate_all();
+    let (_, hints) = watch_a.take_session_activity();
+    assert!(
+        hints
+            .iter()
+            .any(|hint| matches!(hint.kind, SessionActivityKind::ActivityOverflow)),
+        "invalidate_all must surface ActivityOverflow so idle_markers schedules active hydration"
+    );
 }
 
 #[test]
@@ -668,7 +704,7 @@ fn session_activity_tracks_pending_permissions_forms_and_retry_schedule() {
         json!({"type": "form.created", "data": {"form": {"sessionID": "ses_f", "id": "form-1"}}}),
         json!({"type": "form.replied", "data": {"sessionID": "ses_f", "id": "form-1"}}),
         json!({"type": "form.cancelled", "data": {"sessionID": "ses_f", "id": "form-2"}}),
-        json!({"type": "session.retry.scheduled", "data": {"sessionID": "ses_r", "at": 1_800_000_000_000u64, "attempt": 3, "error": {"message": "Rate limited"}}}),
+        json!({"type": "session.retry.scheduled", "data": {"sessionID": "ses_r", "assistantMessageID":"msg_retry", "at": 1_800_000_000_000u64, "attempt": 3, "error": {"type":"provider.rate-limit","status":429,"message": "Rate limited"}}}),
     ] {
         watch.signals.observe(&json!({
             "type": "instance.event",
@@ -703,9 +739,13 @@ fn session_activity_tracks_pending_permissions_forms_and_retry_schedule() {
             (
                 "ses_r".into(),
                 SessionActivityKind::Retrying {
-                    next_ms: 1_800_000_000_000,
                     attempt: 3,
-                    message: "Rate limited".into(),
+                    details: super::RetryDetails {
+                        next_ms: 1_800_000_000_000,
+                        assistant_id: Some("msg_retry".into()),
+                        message: "Rate limited".into(),
+                        quota: false,
+                    },
                 },
             ),
         ]
@@ -735,6 +775,27 @@ fn session_activity_overflow_emits_activity_overflow_hint() {
 }
 
 #[test]
+fn fork_refreshes_the_catalogue_without_registering_a_child() {
+    let (watch, _task) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+        Arc::new(|| {}),
+    );
+    watch.signals.observe(&json!({
+        "type": "instance.event", "instanceId": "ws1",
+        "event": {
+            "type": "session.forked", "location": {"directory": "/repo"},
+            "data": {"sessionID": "ses_fork", "parentID": "ses_root",
+                     "boundary": {"type": "through", "messageID": "msg_answer"}}
+        }
+    }));
+    assert!(matches!(
+        watch.take(),
+        CatalogueChanges::Workspaces(ids) if ids == HashSet::from(["ws1".into()])
+    ));
+    assert!(watch.take_session_activity().1.is_empty());
+}
+
+#[test]
 fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
     let (watch, _task) = CatalogueWatch::new(
         Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
@@ -742,7 +803,6 @@ fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
     );
     for frame in [
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","created":100,"location":{"directory":"/repo"},"data":{"sessionID":"ses_child","parentID":"ses_root","title":"Explore"}}}),
-        json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.forked","created":200,"location":{"directory":"/repo"},"data":{"sessionID":"ses_fork","parentID":"ses_root"}}}),
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.renamed","location":{"directory":"/repo"},"data":{"sessionID":"ses_child","title":"Renamed child"}}}),
         // Rejected: root session (no parentID), self-parent, scheduled session, foreign workspaceID.
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_root_only","parentID":null}}}),
@@ -768,16 +828,6 @@ fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
                     parent_id: "ses_root".into(),
                     title: "Explore".into(),
                     updated: 100,
-                },
-                Some("/repo".into()),
-            ),
-            (
-                "ws1".into(),
-                "ses_fork".into(),
-                SessionActivityKind::ChildCreated {
-                    parent_id: "ses_root".into(),
-                    title: String::new(),
-                    updated: 200,
                 },
                 Some("/repo".into()),
             ),

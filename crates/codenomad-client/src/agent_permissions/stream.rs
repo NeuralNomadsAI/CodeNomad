@@ -1,12 +1,21 @@
 use super::{
     PermissionList, STREAM_MAX_BYTES,
     envelope::{DetailEnvelope, PermissionsSeed},
+    review_projection::REVIEW_V2_HEADER,
     row::RowOutcome,
 };
 use crate::{agent_api::Permission, history::Result};
 use futures_lite::StreamExt;
 use reqwest::Response;
 use serde::de::DeserializeSeed;
+
+fn has_review_v2_header(response: &Response) -> bool {
+    let mut values = response
+        .headers()
+        .get_all("x-codenomad-permission-review")
+        .into_iter();
+    values.next().is_some_and(|value| value == REVIEW_V2_HEADER) && values.next().is_none()
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 const INLINE_BYTES: usize = 256 * 1024;
@@ -53,7 +62,12 @@ async fn read_permissions_buffered(
     session: &str,
     max_bytes: usize,
 ) -> Result<PermissionList> {
-    parse_slice(&read_body(response, max_bytes).await?, session)
+    let review_v2 = has_review_v2_header(&response);
+    let mut list = parse_slice(&read_body(response, max_bytes).await?, session)?;
+    for row in &mut list.rows {
+        row.review_v2 = review_v2;
+    }
+    Ok(list)
 }
 
 async fn read_body(response: Response, max_bytes: usize) -> Result<Vec<u8>> {
@@ -70,6 +84,7 @@ async fn read_body(response: Response, max_bytes: usize) -> Result<Vec<u8>> {
 }
 
 pub(crate) async fn read_detail(response: Response, session: &str, id: &str) -> Result<Permission> {
+    let review_v2 = has_review_v2_header(&response);
     // A selected patch may exceed the legacy Web queue budget, but Web holds one source only.
     let limit = if cfg!(target_arch = "wasm32") {
         24 * 1024 * 1024
@@ -81,7 +96,10 @@ pub(crate) async fn read_detail(response: Response, session: &str, id: &str) -> 
     let row = DetailEnvelope { session }.deserialize(&mut de)?;
     de.end()?;
     match row {
-        RowOutcome::Entry(row) if row.id == id => Ok(*row),
+        RowOutcome::Entry(mut row) if row.id == id => {
+            row.review_v2 = review_v2;
+            Ok(*row)
+        }
         _ => Err("unexpected permission detail".into()),
     }
 }
@@ -93,11 +111,18 @@ pub(crate) async fn read_permissions_with_limits(
     inline_limit: usize,
     max_bytes: usize,
 ) -> Result<PermissionList> {
+    let review_v2 = has_review_v2_header(&response);
     let mut buf = Vec::new();
     let mut chunks = response.bytes_stream();
     let overflow = loop {
         match chunks.next().await {
-            None => return parse_slice(&buf, session),
+            None => {
+                let mut list = parse_slice(&buf, session)?;
+                for row in &mut list.rows {
+                    row.review_v2 = review_v2;
+                }
+                return Ok(list);
+            }
             Some(Err(error)) => return Err(error.into()),
             Some(Ok(chunk)) => {
                 if chunk.len() > max_bytes.saturating_sub(buf.len()) {
@@ -151,7 +176,11 @@ pub(crate) async fn read_permissions_with_limits(
     if let Some(error) = stream_err {
         return Err(error);
     }
-    parsed.map_err(|_| "permission parser cancelled")?
+    let mut list = parsed.map_err(|_| "permission parser cancelled")??;
+    for row in &mut list.rows {
+        row.review_v2 = review_v2;
+    }
+    Ok(list)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

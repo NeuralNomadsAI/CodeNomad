@@ -22,7 +22,7 @@ pub struct Token {
 
 pub fn model(value: &str) -> Option<&str> {
     static FORM: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^gemini-[0-9]{1,2}(?:\.[0-9]{1,2})?-(?:pro|flash(?:-lite)?)(?:-(?:preview|exp))?(?:-[0-9]{2}-[0-9]{2}|-[0-9]{3})?$").unwrap()
+        regex::Regex::new(r"^gemini-(?:[0-9]{1,2}(?:\.[0-9]{1,2})?-)?[a-z][a-z0-9]{1,23}(?:-lite)?(?:-(?:preview|exp))?(?:-[0-9]{2}-[0-9]{2}|-[0-9]{3})?$").unwrap()
     });
     let value = value.strip_prefix("google/").unwrap_or(value);
     let value = ["models/", "gemini-cli/", "gemini-cli-"].iter().find_map(|p| value.strip_prefix(p)).unwrap_or(value);

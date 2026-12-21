@@ -1,5 +1,6 @@
 use super::{Editor, Read, ReadKind, Uncertainty, WriteOutcome};
 use crate::settings::{Preferences, ServerOwner, opencode::remote::ServersSupport};
+use codenomad_client::TryRecvError;
 use rune::{TextEdit, Waker};
 
 impl Editor {
@@ -63,7 +64,7 @@ impl Editor {
                     }
                     changed = true;
                 }
-                Err(_) if inbox.is_closed() => {
+                Err(TryRecvError::Closed) => {
                     self.write = None;
                     self.unconfirmed_writes.insert(file_id, payload);
                     self.unconfirmed_baseline = true;
@@ -71,7 +72,7 @@ impl Editor {
                     self.notice = Some("settings.configFiles.errors.save");
                     changed = true;
                 }
-                Err(_) => {}
+                Err(TryRecvError::Empty) => {}
             }
         }
         let Some(backend) = target_backend.as_ref().filter(|_| prefs.can_retry()) else {
@@ -243,7 +244,7 @@ impl Editor {
                         }
                         changed = true;
                     }
-                    Err(_) if inbox.is_closed() => {
+                    Err(TryRecvError::Closed) => {
                         self.read = None;
                         self.goal = None;
                         self.notice = Some(if self.files.is_none() {
@@ -253,7 +254,7 @@ impl Editor {
                         });
                         changed = true;
                     }
-                    Err(_) => {}
+                    Err(TryRecvError::Empty) => {}
                 }
             }
         }

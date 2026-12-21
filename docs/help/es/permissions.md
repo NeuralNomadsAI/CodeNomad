@@ -20,8 +20,12 @@ Las preguntas nativas, los formularios y las solicitudes de permiso se responden
 ## Responder preguntas y formularios {#answer-questions-forms}
 
 1. Expande la solicitud deseada y completa sus campos o selecciona las opciones ofrecidas.
-2. Cuando un campo de selección permite respuestas personalizadas, aparece un campo de texto adicional: escribe allí tu propia respuesta en lugar de una opción ofrecida (o añade valores personalizados en un campo de selección múltiple). Responde todas las preguntas obligatorias.
+2. Cuando un campo de selección permite respuestas personalizadas, aparece un campo adicional para tu propia respuesta. En una pregunta nativa de selección simple se amplía en varias líneas y conserva los saltos de línea y las comas tal como se escriben. En un campo de selección múltiple, separa los valores personalizados con comas. Responde todas las preguntas obligatorias.
 3. Elige **Enviar**; usa **Cancelar** para una pregunta o formulario solo cuando quieras esa cancelación nativa.
+
+Fuera de los campos de texto en una pregunta nativa expandida, `1`–`9` elige una opción: envía de inmediato en una única pregunta de selección simple, alterna opciones en selección múltiple o enfoca el campo personalizado con el número siguiente. `Mayús+Intro` selecciona o alterna sin enviar, e `Intro` avanza o envía cuando todas las preguntas tienen respuesta. En el campo personalizado de una pregunta de selección simple, `Intro` y `Mayús+Intro` insertan un salto de línea, y `Ctrl+Intro` / `Cmd+Intro` envía desde cualquier campo. El envío por teclado se ignora durante 800 ms tras llegar, reemplazarse o reabrirse una pregunta, salvo que interactúes antes en el panel. Los controles con puntero, los permisos y los demás formularios permanecen sin cambios.
+
+El enunciado de una pregunta nativa muestra Markdown sencillo de solo lectura (énfasis, listas, citas, código en línea y bloques de código simples) hasta 10.000 caracteres, con texto seleccionable para copiar como texto sin formato y sin enlaces interactivos, casillas editables ni contenido externo. Los enunciados con enlaces, imágenes, tablas, HTML sin procesar, diagramas o textos más largos se muestran completos como texto sin formato; los demás formularios permanecen en texto sin formato.
 
 Las respuestas parciales y los borradores de rechazo sobreviven a las actualizaciones de la cola y a la navegación entre conversaciones dentro del cliente en ejecución. No son una decisión enviada ni una garantía de recuperación después de borrar los datos del cliente.
 
@@ -44,6 +48,15 @@ Las herramientas nativas de preguntas completadas muestran en el historial la pr
 La aprobación puede permitir que la herramienta se ejecute de inmediato. Los límites de lectura o de diferencias y las comprobaciones de identidad del origen pueden impedir la aprobación si no se puede validar el contenido solicitado. Actualiza y revisa la solicitud real antes de aprobarla.
 
 Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Tras un tiempo de espera agotado o un fallo al responder, espera a que el panel actualice la solicitud pendiente antes de decidir si respondes de nuevo.
+
+### Consultar detalles de automatizaciones y publicaciones protegidas {#protected-permission-details}
+
+Las solicitudes protegidas de automatizaciones programadas sin supervisión y publicaciones de artefactos muestran solo su resumen (operación, recursos y cualquier **Alcance de Permitir siempre**) hasta que pides consultarlas. Despliega el panel y elige **Cargar detalles** (o **Reintentar** tras un error de carga) para obtener los detalles completos bajo demanda. Plegar el panel, cambiar de solicitud, actualizar, perder la conexión o denegar borra los detalles cargados.
+
+- **Automatizaciones sin supervisión**: muestran el indicador **Ejecución programada sin supervisión**, el nombre de **Automatización**, el **Disparador** (`at`, `every` o `cron`, con su zona horaria si está definida) y el **Comando shell** exacto o el **Código** exacto junto con todas las **Herramientas** declaradas. Los comandos o códigos largos se dividen en páginas (**Página anterior** / **Página siguiente**) con su propia acción **Copiar comando** / **Copiar código**, independiente de cualquier **Diff solicitado**.
+- **Publicaciones de artefactos**: muestran **Visibilidad** (**Local**, **Privado** o **Público**), **Título**, **Proveedor** y **Destino**.
+
+Esta consulta es de solo lectura. **Permitir una vez** y **Permitir siempre** permanecen desactivados en las solicitudes protegidas de automatización y publicación incluso después de cargar todos los detalles (y siempre que los detalles no estén disponibles). **Denegar**, con comentarios opcionales, sigue disponible.
 
 ## Leer los comprobantes de permisos {#permission-receipts}
 
@@ -71,6 +84,14 @@ En un subagente, **Permisos** muestra y cambia el modo de la conversación raíz
 Una bifurcación copia las reglas de su conversación de origen y tiene su propio modo. Si CodeNomad no puede verificar qué reglas quitar, la bifurcación las conserva y puedes seguir enviando mensajes.
 
 Si el modo está sin confirmar, selecciona **Volver a cargar los permisos**. Para elegir el modo inicial, consulta [Permisos autónomos para conversaciones nuevas](settings.md#new-conversation-permissions).
+
+## Consultar las reglas de Permitir siempre guardadas {#saved-rules}
+
+Abre **Estado → Permisos** y despliega **Reglas de Permitir siempre** para consultar en modo de solo lectura las aprobaciones **Permitir siempre** guardadas del proyecto. Esta vista funciona en cualquier proyecto abierto, incluso sin ninguna conversación seleccionada.
+
+- La lista solo se carga al desplegar **Reglas de Permitir siempre**. Plegarla cancela cualquier lectura en curso. Usa **Volver a cargar las reglas guardadas** (o **Reintentar** tras un error) para actualizarla.
+- Cuando una conversación está en un worktree vinculado, CodeNomad lee las reglas guardadas de ese worktree exacto en lugar de recurrir al checkout principal.
+- **No hay reglas guardadas para este proyecto.** solo aparece tras una respuesta vacía confirmada. El acceso denegado, los fallos de autenticación, la falta de compatibilidad del servidor, un proyecto cerrado, una lista demasiado grande y los errores de lectura muestran estados distintos y borran cualquier regla mostrada antes.
 
 ## Recuperar solicitudes ausentes u obsoletas {#request-recovery}
 

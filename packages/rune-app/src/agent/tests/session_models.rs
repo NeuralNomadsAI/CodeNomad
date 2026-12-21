@@ -30,6 +30,7 @@ fn terminal_event_fences_only_activity_in_a_pending_control_response() {
         out.try_send(super::super::Result::Read(
             snapshot(vec![Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form_pending".into(),
@@ -203,9 +204,12 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
         resources: vec!["git status".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     });
     ui.reply_permission("live_perm".into(), "once");
     assert!(matches!(
@@ -219,6 +223,7 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
         title: "Confirm".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
     });
@@ -636,6 +641,7 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
         title: "Question".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
     }]);
     ui.rebind(super::super::Handle::test(jobs2, stop2, results2));

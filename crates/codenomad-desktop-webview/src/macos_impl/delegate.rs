@@ -2,7 +2,6 @@
 //! `NSWindowDelegate`, `WKUIDelegate`).
 use super::{
     Inner,
-    popup::Popup,
     support::{read_history_flags, webview_url_string},
 };
 use crate::{
@@ -30,7 +29,6 @@ use std::{cell::RefCell, rc::Weak};
 
 pub(super) struct DelegateIvars {
     pub(super) inner: Weak<RefCell<Inner>>,
-    pub(super) popups: RefCell<Vec<Popup>>,
     is_popup: bool,
 }
 
@@ -265,14 +263,25 @@ define_class!(
                 && guard.navigation
                     == navigation.map(|navigation| std::ptr::from_ref(navigation) as usize)
             {
-                if let Some(url) = url {
-                    guard.push_event(WebViewEvent::SourceChanged(url));
+                if let Some(url) = &url {
+                    guard.push_event(WebViewEvent::SourceChanged(url.clone()));
                 }
                 guard.push_event(WebViewEvent::NavigationCompleted {
                     success: true,
                     can_go_back,
                     can_go_forward,
                 });
+            }
+            if self.ivars().is_popup
+                && let Some(window) = web_view.window()
+            {
+                let title = unsafe { web_view.title() }
+                    .map(|t| t.to_string())
+                    .filter(|t| !t.is_empty())
+                    .or_else(|| url.as_deref().and_then(extract_origin));
+                if let Some(title) = title {
+                    window.setTitle(&NSString::from_str(&title));
+                }
             }
         }
 
@@ -331,14 +340,23 @@ define_class!(
                 .object()
                 .and_then(|o| o.downcast::<NSWindow>().ok())
             {
-                if let Some(inner) = self.ivars().inner.upgrade()
-                    && let Ok(mut state) = inner.try_borrow_mut()
-                {
-                    state.disposed = true;
-                }
-                // Close descendants now, before the opener prunes this window on a later open.
-                drop(self.ivars().popups.take());
+                let (popups, wake) = self
+                    .ivars()
+                    .inner
+                    .upgrade()
+                    .and_then(|inner| {
+                        inner.try_borrow_mut().ok().map(|mut state| {
+                            state.disposed = true;
+                            (std::mem::take(&mut state.popups), state.wake.clone())
+                        })
+                    })
+                    .unzip();
+                // Close descendants now, before the opener prunes this window on a later poll.
+                drop(popups);
                 window.setContentView(None);
+                if let Some(wake) = wake {
+                    wake();
+                }
             }
         }
     }
@@ -377,11 +395,9 @@ impl RuneWebViewDelegate {
         mtm: MainThreadMarker,
         is_popup: bool,
     ) -> Retained<Self> {
-        let alloc = mtm.alloc::<Self>().set_ivars(DelegateIvars {
-            inner,
-            popups: RefCell::default(),
-            is_popup,
-        });
+        let alloc = mtm
+            .alloc::<Self>()
+            .set_ivars(DelegateIvars { inner, is_popup });
         // SAFETY: `NSObject::init` on a freshly allocated subclass instance on the main thread.
         unsafe { msg_send![super(alloc), init] }
     }

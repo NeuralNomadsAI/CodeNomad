@@ -186,16 +186,21 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
                 .1
                 .is_disabled()
         };
-        assert!(disabled(&rt), "no active conversation");
-        click(&mut rt, eye);
-        assert!(!crate::files::has_preview(&rt.state));
+        assert!(
+            !disabled(&rt),
+            "project-level preview eye is enabled without a session"
+        );
         rt.update(|s, _| {
             crate::workspace::bound(s, &http.backend);
         });
         settle_shell(&mut rt);
-        assert!(!disabled(&rt), "an active conversation enables the eye");
+        assert!(
+            !disabled(&rt),
+            "an active conversation keeps the eye enabled"
+        );
         rt.update(|s, _| s.files.as_mut().unwrap().online(false));
         settle_shell(&mut rt);
+        assert!(disabled(&rt), "offline files panel disables the eye");
         assert!(shown(&rt, "workspace-actions:docs:inline:copy-path"));
         assert!(!shown(&rt, "workspace-actions:docs:inline:open-folder"));
         assert!(!shown(
@@ -214,11 +219,13 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
         http.quiet().await;
         let long = format!("workspace-actions:{long_name}");
         let long_row = format!("file-row-{long_name}");
-        let before_scroll = rt.find(&long_row).unwrap().1;
+        let scroll_y =
+            |rt: &Runtime<State>| rt.state.files.as_ref().unwrap().tree_scroll.scroll_y();
+        assert_eq!(scroll_y(&rt), 0.0);
         rt.update(|_, tx| tx.scroll_to_instant("workspace-tree-scroll", 0.0, 680.0));
         settle_shell(&mut rt);
-        let scrolled = rt.find(&long_row).unwrap().1;
-        assert!(before_scroll - scrolled > 500.0);
+        let scrolled = scroll_y(&rt);
+        assert_eq!(scrolled, 680.0);
         let viewport = |rt: &Runtime<State>| {
             rt.elements()
                 .into_iter()
@@ -230,17 +237,16 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
         assert!(shown(&rt, &format!("{long}:pinned:preview")));
         assert!(!shown(&rt, &format!("{long}:inline:copy-path")));
         let trigger = format!("{long}:trigger");
-        let (x, y) = rt.find(&trigger).unwrap();
-        rt.pointer_move(x, y);
-        rt.frame(0.02);
-        click(&mut rt, &trigger);
+        rt.update(|_, tx| tx.focus(&long_row, true));
+        settle_shell(&mut rt);
+        rt.click(&trigger);
         settle_shell(&mut rt);
         assert_eq!(viewport(&rt), viewport_path);
-        assert!((rt.find(&long_row).unwrap().1 - scrolled).abs() < 1.0);
-        click(&mut rt, &format!("{long}:item:copy-path"));
+        assert_eq!(scroll_y(&rt), scrolled);
+        rt.click(&format!("{long}:item:copy-path"));
         settle_shell(&mut rt);
         assert_eq!(viewport(&rt), viewport_path);
-        assert!((rt.find(&long_row).unwrap().1 - scrolled).abs() < 1.0);
+        assert_eq!(scroll_y(&rt), scrolled);
         assert_eq!(
             clipboard.text().as_deref().map(String::as_str),
             Some(long_name.as_str())
@@ -250,9 +256,21 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
         assert!(rt.find("workspace-tree-scroll").is_none());
         click(&mut rt, "git-mode/git-mode-segment0");
         settle_shell(&mut rt);
-        assert!(
-            (rt.find(&long_row).unwrap().1 - scrolled).abs() < 1.0,
-            "returning to Workspace restores the scroll offset"
+        assert_eq!(
+            scroll_y(&rt),
+            scrolled,
+            "returning to Workspace restores the scroll bookmark"
+        );
+        clipboard.set_text("");
+        rt.update(|_, tx| tx.focus(&long_row, true));
+        settle_shell(&mut rt);
+        rt.click(&trigger);
+        settle_shell(&mut rt);
+        rt.click(&format!("{long}:item:copy-path"));
+        settle_shell(&mut rt);
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some(long_name.as_str())
         );
         if crate::platform::workspace_open::AVAILABLE {
             rt.update(|s, tx| {

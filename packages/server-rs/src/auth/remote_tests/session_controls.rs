@@ -194,31 +194,37 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
             .await
             .unwrap();
         assert_eq!(perm.status(), Status::NO_CONTENT, "{label} permission reply");
-        let summary: Value = request(Method::GET, format!("{prefix}/permission"))
+        let summary_resp = request(Method::GET, format!("{prefix}/permission"))
             .header("x-codenomad-permission-diff", "summary-v1")
             .send()
             .await
             .unwrap()
             .error_for_status()
-            .unwrap()
-            .json()
-            .await
             .unwrap();
+        assert_eq!(
+            summary_resp.headers().get("x-codenomad-permission-review").and_then(|v| v.to_str().ok()),
+            Some("v2"),
+            "{label} permission summary advertises review v2"
+        );
+        let summary: Value = summary_resp.json().await.unwrap();
         let rows = summary["data"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
         for row in rows {
             assert_eq!(row["metadata"]["codenomadPatchDeferred"], true);
             assert!(row["metadata"].get("diff").is_none());
         }
-        let other: Value = request(Method::GET, format!("{prefix}/permission/per_other"))
+        let other_resp = request(Method::GET, format!("{prefix}/permission/per_other"))
             .send()
             .await
             .unwrap()
             .error_for_status()
-            .unwrap()
-            .json()
-            .await
             .unwrap();
+        assert_eq!(
+            other_resp.headers().get("x-codenomad-permission-review").and_then(|v| v.to_str().ok()),
+            Some("v2"),
+            "{label} permission detail advertises review v2"
+        );
+        let other: Value = other_resp.json().await.unwrap();
         assert_eq!(other["data"]["metadata"]["files"][0]["patch"], "b".repeat(31_000));
         let foreign = request(Method::GET, format!("{prefix}/permission/per_wrong")).send().await.unwrap();
         assert_eq!(foreign.status(), Status::NOT_FOUND);

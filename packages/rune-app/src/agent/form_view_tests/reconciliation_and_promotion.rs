@@ -12,6 +12,7 @@ fn promoted_duplicate_replacement_bounded_nullable_repeat_escaped_capture_names_
         // `["prod", "qa"]` without leaving a ghost duplicate `prod`.
         let dup_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r26-dup".into(),
@@ -85,6 +86,7 @@ fn promoted_duplicate_replacement_bounded_nullable_repeat_escaped_capture_names_
         // prevents optional second iteration from overwriting capture 1 with an empty match).
         let repeat_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r26-repeat".into(),
@@ -116,6 +118,7 @@ fn promoted_duplicate_replacement_bounded_nullable_repeat_escaped_capture_names_
         // 3. Valid escaped capture group name `^(?<\u0061>x)\k<a>$` decodes and matches `"xx"`.
         let esc_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r26-esc".into(),
@@ -148,6 +151,7 @@ fn promoted_duplicate_replacement_bounded_nullable_repeat_escaped_capture_names_
         // without stripping punctuation onto `code`, and an unrecognized message stays form-level.
         let dotted_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r26-dot".into(),

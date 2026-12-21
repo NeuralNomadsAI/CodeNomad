@@ -228,6 +228,7 @@ fn notification_observation_requires_a_root_and_a_new_confirmed_idle() {
             title: "Question".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
         }]),

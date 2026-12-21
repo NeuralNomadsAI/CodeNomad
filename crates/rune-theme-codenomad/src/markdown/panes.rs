@@ -30,7 +30,10 @@ pub fn language_for_path(path: &str) -> &str {
 }
 
 pub fn copy_button<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
-    crate::transcript::copy_action(label, copy)
+    crate::icon_button::IconButton::action(&crate::icons::COPY, label)
+        .profile(crate::icon_button::IconButtonProfile::RowInline)
+        .activate_on_space(false)
+        .build_copy(dark(), copy)
 }
 
 pub fn hold_frame(key: String, stamp: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
@@ -193,16 +196,21 @@ pub(crate) fn code_viewport(body: El, wrap: bool, font: rune::TextStyle) -> El {
         .selectable(true)
         .selection_color(kit.selection())
         .literal_direction();
-    if wrap {
+    let viewport = if wrap {
         rune::col()
             .full_width()
             .child(body.full_width().wrap_anywhere())
     } else {
         rune_kit::ScrollBar::scroll_bar_styled(
-            rune::col().full_width().scroll_x().child(body),
+            rune::col()
+                .full_width()
+                .literal_direction()
+                .scroll_x()
+                .child(body),
             crate::layout::scroll_bar_style().horizontal(),
         )
-    }
+    };
+    viewport.literal_direction()
 }
 
 #[cfg(test)]

@@ -3,6 +3,8 @@ use crate::{Space, layout::Layout, tokens};
 use rune::{El, Icon, TextStyle, icon};
 #[path = "workspace_tree_icons.rs"]
 pub mod icons;
+#[path = "workspace_tree_search.rs"]
+pub mod search;
 
 pub use rune_kit::headless::tree::{TreeNavAction, TreeNodeState, decode_tree_key};
 
@@ -116,7 +118,7 @@ pub fn action_glyph(glyph: &'static Icon) -> El {
 pub type ActionGlyph = &'static Icon;
 
 pub fn with_actions(tree: El, overlays: Vec<El>) -> El {
-    rune_kit::root(tree, overlays)
+    rune_kit::root(tree, overlays).remaining()
 }
 
 /// Virtualized workspace tree rows with scroll anchoring disabled (`no_scroll_anchor`),

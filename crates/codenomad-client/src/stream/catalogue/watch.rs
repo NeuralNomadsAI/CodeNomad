@@ -7,11 +7,17 @@ use super::{
 use crate::{Wake, bounded, transport::WorkspaceEvent};
 use std::{
     collections::{HashSet, VecDeque},
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64},
+    },
 };
+
+static NEXT_WATCH_ID: AtomicU64 = AtomicU64::new(1);
 
 /// One scoped catalogue observer per backend attachment, independent of message recovery.
 pub struct CatalogueWatch {
+    id: u64,
     pub(super) signals: Arc<Signals>,
     _stop: crate::Sender<()>,
 }
@@ -90,13 +96,19 @@ impl CatalogueWatch {
                 delay = (delay * 2).min(4000);
             }
         };
+        let id = NEXT_WATCH_ID.fetch_add(1, SeqCst);
         (
             Self {
+                id,
                 signals,
                 _stop: stop,
             },
             task,
         )
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn take_authentication_required(&self) -> bool {
@@ -151,6 +163,7 @@ impl CatalogueWatch {
                 | WorkspaceEvent::SessionMoved { workspace_id, .. }
                 | WorkspaceEvent::ServicesConfigChanged { workspace_id }
                 | WorkspaceEvent::ShellExited { workspace_id }
+                | WorkspaceEvent::SessionJobsChanged { workspace_id, .. }
                 | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
                 | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
                 | WorkspaceEvent::Stopped { workspace_id, .. } => {

@@ -11,15 +11,19 @@ use serde_json::json;
 
 fn attested_backend() -> (Backend, codenomad_client::Receiver<()>) {
     crate::platform::block_on(async {
-        let http = crate::files::test_http::Http::new().await;
+        use crate::files::test_http::Http;
+        let http = Http::new().await;
         let backend = http.backend.clone();
         let (hold, live) = bounded::<()>(1);
         crate::platform::spawn(async move {
-            while let Some(mut req) =
-                codenomad_client::runtime::until_closed(&hold, http.accept()).await
+            while let Some(socket) =
+                codenomad_client::runtime::until_closed(&hold, http.accept_socket()).await
             {
                 let hold = hold.clone();
                 crate::platform::spawn(async move {
+                    let Some(mut req) = Http::read_until_closed(socket, &hold).await else {
+                        return;
+                    };
                     let path = req
                         .header
                         .lines()

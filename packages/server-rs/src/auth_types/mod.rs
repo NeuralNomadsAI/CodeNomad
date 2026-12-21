@@ -33,6 +33,55 @@ pub(crate) fn is_integrations_path(path: &str) -> bool {
     !ws.is_empty() && matches(api, "api") && matches(workspaces, "workspaces") && matches(integrations, "integrations")
 }
 
+/// Apply no-store even to refused direct-channel requests with encoded segments or a `;` suffix.
+pub(crate) fn is_direct_path(path: &str) -> bool {
+    let path = path.split_once(';').map_or(path, |(head, _)| head);
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(api), Some(direct)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let matches =
+        |part: &str, name: &str| percent_encoding::percent_decode_str(part).decode_utf8().is_ok_and(|s| s == name);
+    matches(api, "api") && matches(direct, "direct")
+}
+
+/// Apply no-store even to refused Web Push requests with encoded segments or a `;` suffix.
+pub(crate) fn is_push_path(path: &str) -> bool {
+    let path = path.split_once(';').map_or(path, |(head, _)| head);
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(api), Some(push)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let matches =
+        |part: &str, name: &str| percent_encoding::percent_decode_str(part).decode_utf8().is_ok_and(|s| s == name);
+    matches(api, "api") && matches(push, "push")
+}
+
+/// Apply no-store even to refused Telegram bridge requests with encoded segments or a `;` suffix.
+pub(crate) fn is_telegram_path(path: &str) -> bool {
+    let path = path.split_once(';').map_or(path, |(head, _)| head);
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(api), Some(telegram)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let matches =
+        |part: &str, name: &str| percent_encoding::percent_decode_str(part).decode_utf8().is_ok_and(|s| s == name);
+    matches(api, "api") && matches(telegram, "telegram")
+}
+
+pub(crate) fn valid_push_route_token(token: &str) -> bool {
+    (16..=128).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 /// Startup choices (`AuthManagerInit`).
 pub struct Settings {
     pub username: String,

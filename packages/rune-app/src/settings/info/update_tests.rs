@@ -161,6 +161,31 @@ fn explicitly_unknown_feed_is_not_treated_as_the_default_feed() {
 }
 
 #[test]
+fn installer_feed_change_after_an_empty_poll_clears_the_offer_and_requests_a_recheck() {
+    use platform::updater::InstallProgress;
+
+    let (out, reply) = bounded(1);
+    let mut info = Info {
+        value: Some(json!({"updateFeed": "alpha"})),
+        updater_checked_feed: Some(UpdateFeed::Alpha),
+        updater_release: Some(DesktopRelease::Available(Box::new(
+            platform::updater::fixture_offer(ALPHA, UpdateFeed::Alpha),
+        ))),
+        updater_install: Some(reply),
+        updater_status: Some(DesktopUpdateStatus::Downloading),
+        ..Info::default()
+    };
+    let wake: Waker = Arc::new(|| {});
+    assert!(!info.poll_desktop_updater(&wake, None::<fn(_) -> _>, None));
+    assert_eq!(release(&info).0, Some(ALPHA));
+    out.try_send(InstallProgress::OfferChanged).unwrap();
+    drop(out);
+    assert!(info.poll_desktop_updater(&wake, None::<fn(_) -> _>, None));
+    assert_eq!(release(&info), (None, None, false));
+    assert!(info.refresh && info.updater_trigger);
+}
+
+#[test]
 fn a_late_check_does_not_replace_the_new_feeds_result() {
     let mut info = Info {
         value: Some(json!({"updateFeed": "alpha"})),

@@ -286,6 +286,9 @@ pub fn poll(
             if let Some(ui) = s.workspace.as_mut() {
                 ui.revoke_cached_sessions();
             }
+            if let Some(stashed) = s.temporary.stashed_for_snapshot_mut() {
+                stashed.revoke_pairing();
+            }
             if s.pairing.focus.is_none() {
                 s.pairing.focus = FocusCheck::new(s.wake.clone());
             }

@@ -13,7 +13,7 @@ Missions are recursive, headless orchestration documents managed by the `codenom
 - First-load migration (`migrate.ts`) converts `codenomad-missions/` records and native calendar rules once per project and records `missions-v3/<projectToken>/_migrated`. It resolves calendars through their latest launch or prepared Mission ID and reads the rules and pause state from OpenCode Automations. It keeps compatible profiles, task retirements, dependencies, structured report artifacts, the latest settled launch and any admitted pass, including one suspended by a pause.
 - `_repaired_v2` tracks repair of existing documents from the same project records. `migrate-launches.ts` matches retained receipts to recover launch totals and checks rule identity before restoring missing limits. Restoring calendar state or rules requires an intact conversion. Keep intervening V3 edits and skip ambiguous matches.
 - The store key derives from OpenCode's project ID and canonical path. A folder without a Git commit has the ID `global` on OpenCode 2.4 and its own ID on later versions; under a non-`global` ID, `recoverGlobalProjectMissions` brings that folder's `global` Missions (v3 documents when `global` was already migrated, else its v2 records) under the current ID once, never overwriting an existing document, and records `_recovered_global`.
-- The panel lists Missions newest first (`createdAt`). The plugin projects summary rows and active calendars before transport, with a revision fingerprint across windows. `panel-page` responses re-slice rows by cursor under the client's 64 KiB limit. The panel automatically continues directory and selected-task windows, retaining displayed rows while refreshing. A changed directory cursor schedules a new pass.
+- The panel lists Missions newest first (`createdAt`). The plugin projects summary rows and active calendars before transport, with a revision fingerprint across windows. The `calendars` inventory view retains normalized `summary` text bounded to 241 Unicode code points on `failed` runs (projected into `last.history[].detail` at 240 characters with ellipsis) and omits `summary` on other run statuses, blank values, and all `summaries` rows. `panel-page` responses re-slice rows by cursor under the client's 64 KiB limit. The panel automatically continues directory and selected-task windows, retaining displayed rows while refreshing. A changed directory cursor schedules a new pass.
 - The panel uses task brief descriptors (UTF-16 length and SHA-256 digest) only when they reduce the transfer and requests the selected brief with `briefKey`. Compatibility controls request a compact acknowledgement. Each RPC fits within the 4 MiB transport budget or fails closed.
 
 ## Continuation
@@ -25,6 +25,39 @@ Once an autonomous pause commits, the runtime publishes the transition, cascades
 Ready or running tasks take priority over an autonomous child wait, including tasks added during verification. A progress report returns the current plan in `working` without starting another turn. An idle coordinator uses its normal continuation path.
 
 `tokenBudget` on creation is an optional token allowance for the pass. The context hook associates observed steps with the owning Mission and ancestors. Accounting uses OpenCode step totals; concurrent requests can finish after the threshold. Resuming an exhausted budget grants another allowance. Quota errors use persisted cooldown deadlines (1, 4 and 16 minutes), then pause a one-time Mission or fail a scheduled pass. Qualify against an isolated service with `scripts/test-mission-autonomy-native.mjs`.
+
+### When two children finish
+
+Start with a parent and two running sub-Missions, A and B. In the
+[two-child fixture](../packages/opencode-plugins/src/missions-v3/child-wait-matrix.test.ts)
+both completion orders produce the same result. To trace the wake, first
+check which driver owns the parent.
+
+**Autonomous parent.** At idle,
+[`waitForChildren`](../packages/opencode-plugins/src/missions-v3/autonomy.ts)
+records `[A, B]` in `autonomy.waiting` and sets `phase` to `children`.
+When A reports completion, `checkChildren` finds that A can no longer
+advance. It rechecks the parent session and pass, then starts one turn.
+The parent returns to `working` and clears `waiting`. If B finishes while
+that turn is running, its report updates the plan without another wake.
+
+**Native Goal parent.** On a progress report with `waitForChildren: true`,
+[`runtime-crud.ts`](../packages/opencode-plugins/src/missions-v3/runtime-crud.ts)
+reserves `goal.childWait` in the report write. If A reports completion
+after the pause, [`wakeForChildren`](../packages/opencode-plugins/src/missions-v3/child-wait.ts)
+resumes the matching Goal once. The fixture records A in `goal.childResult`
+and the prompt count stays constant. Waiting again clears A's result.
+B's report can now trigger a second resume. If A had simply stopped while
+B could still report, the original wait would have continued.
+
+For either driver, end the turn when the [report receipt](../packages/opencode-plugins/src/missions-v3/tools.ts)
+returns `waitingForChildren: true`. Read the updated plan on continuation.
+In the [three-level fixture](../packages/opencode-plugins/src/missions-v3/autonomy-child-wait.test.ts),
+60 idle callbacks leave the three opening prompts unchanged. The leaf's
+report wakes the middle coordinator, whose report then wakes the root.
+The same file checks a quiet child: with `autoReport: false`, its completion
+releases an autonomous parent while the summary stays private. A native
+Goal wait requires a reporting child.
 
 ## Playbooks
 - `missions/one_time_view/` shares one form for creation and editing. A Mission detail header carries editable metadata at its revision; the controller reads full objective and notes through the bounded content reader. Changing the parent uses the same cycle-checked store operation as `tools.mission.manage`.
@@ -57,11 +90,50 @@ Ready or running tasks take priority over an autonomous child wait, including ta
 
 The panel's compatibility routes bind creation and control receipts to the workspace occurrence. A calendar pause sends the captured `missionID` and `expectedRevision` on the first mutation; the resume step sends the revision acknowledged by Start. A `409` with `code: "revision-conflict"` confirms rejection. Recover an uncertain creation by its request ID; a replayed creation POST never triggers another automatic Start.
 
-During a graceful pause, the detail header exposes `root.gracefulPause` and the bounded `root.runningTaskSessionIDs` across task pages. The panel checks native activity before offering or sending an immediate interruption. A task report can advance the revision and invalidate the exact control receipt while the pause remains in effect.
+During a graceful pause, the detail header exposes `root.gracefulPause` and the bounded `root.runningTaskSessionIDs` across task pages. The panel checks native activity before offering or sending an immediate interruption. A task report can advance the revision and invalidate the exact control receipt while the pause remains in effect. Mission row marks (`row_activity` and `mission_row_state`) combine observed Mission activity with the workspace's live coordinator session activity cache (`Permission`, `Form`, and running states) for both selected and unselected rows, keeping worker sessions on the child disclosure badge.
+
+Passive panel invalidation is scoped to relevant events:
+- `session.created` and `session.forked` relay a `MissionActivityChanged` notice only when `parentID` is present (targeting the parent session); `session.deleted` targets `sessionID`, `session.moved` remains workspace-wide, and `SubscriberScope::Workspace` skips streaming deltas.
+- `PreferencesWatch` coalesces `MissionChanged` notices per `(workspace_id, mission_id)` keeping the highest revision and collapses `MissionActivityChanged` bursts above 128 entries into a single workspace-wide `MissionActivityChanged` notice without triggering a reconnect refresh.
+- `Observation` and row probes track whether `source: "activity"` provides live coverage (`coverage != unknown || requests != unknown`), complete `family_sessions`, and each row's known sessions (coordinator, observed actors, task actors, native links, and discovered direct children). When `server-rs` returns `unknown` coverage, session activity skips `Observation` revalidation and flag-only row probes, and narrows live-task row probes to known sessions; complete observed families narrow to family and known sessions.
+- Targeted `MissionChanged { id, revision }` refreshes only `summaries` (plus `calendars`, and `cleanups` when cleanups or deletions are active) and observes `id` without bumping `row_activity_epoch` or re-reading unchanged rows; when the panel is hidden with an open Reader, `MissionChanged` for another Mission schedules nothing. `Panel::session_activity` reports UI changes only while the panel or Reader is visible and a tracked Mission session changes.
 
 Stop keeps the Mission paused until interrupts are confirmed throughout its subtree. `pendingStopSessionIDs` records remaining sessions in storage; an empty list waits for descendants. The inventory, detail header and agent tools expose this state as `stopPending`. Accepted reports during Stop and late reports bound to a task remain evidence only. After Stop, the native Goal driver records late coordinator reports as evidence; the autonomous driver rejects coordinator reports outside a running pass. Resume checks the reserved subtree for incomplete stops before waking any coordinator. Retry Stop with a fresh confirmation at the current revision.
 
-Calendar responses carry `window` when paged. The client continues with GET `offset` and `order`, including after a mutation, and publishes only a complete inventory (4 MiB per window, 64 MiB and 256 windows per read). Lifecycle discovery sends the base64url-encoded Mission ID in `x-codenomad-calendar-mission`. Calendar deletion checks the inventory revision before removing rules, then the returned revision before stopping a paused Mission between passes.
+### A calendar write succeeds but the page order expires
+
+When a pause seems to run twice, count HTTP methods before counting requests.
+In the [client fixture](../crates/codenomad-client/src/missions/calendars/pagination_tests.rs),
+`cal_50` is the 51st calendar. The response to one pause POST contains only
+the first 50 rows. The client still needs the second page to display the
+paused calendar.
+
+1. [`control_mission_calendar`](../crates/codenomad-client/src/missions/calendars.rs)
+   passes the POST response to [`calendar_pages`](../crates/codenomad-client/src/missions/calendars/pages.rs).
+   Each continuation is a GET with `offset` set to the previous `window.end`
+   and `order` copied from that window.
+2. If the continuation returns HTTP 503 with `code: "calendar-unavailable"`,
+   the client discards the accumulated rows and starts one new GET without
+   `offset` or `order`. Only a continuation can trigger this restart. It
+   shares the original budget of 256 responses and 64 MiB, at most 4 MiB
+   per response.
+3. The next page must advance the offset and preserve the order and total
+   within that read. The client publishes the complete inventory. In the
+   fixture the restarted read finds `cal_50` paused. The next case saves
+   `cal_0` with one PUT. The inventory shrinks to 50 during pagination, so
+   the restarted GET can finish with a single response without `window`.
+
+Compare the [direct and saved-server routes](../packages/server-rs/src/previews/backend/limits_tests.rs)
+at 50 and 51 rows. At exactly 50 the first response is complete. An extra
+request at `offset=50` can itself produce `calendar-unavailable`.
+
+For lifecycle actions, trace `mission_calendar_for` and
+`control_mission_calendar_at_revision` separately. Discovery sends the
+base64url-encoded Mission ID in `x-codenomad-calendar-mission`. The
+[server](../packages/server-rs/src/missions/v2_compat/calendars.rs) rejects
+a positive offset with this header. Calendar deletion checks the inventory
+revision before removing rules, then the returned revision before stopping
+a paused Mission between passes.
 
 ## Agent conventions
 - Keep all Mission runtime logic headless inside `packages/opencode-plugins/src/missions-v3/` using public `@opencode/plugin/effect` APIs and `effect/Schema` (no `zod`, no desktop presence dependency, no loopback bridge).

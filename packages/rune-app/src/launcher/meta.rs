@@ -1,7 +1,7 @@
 use super::{VersionMeta, update_backend};
 use crate::{State, platform};
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender, TryRecvError, bounded,
     settings::{Owner, info::metadata},
 };
 use std::time::Duration;
@@ -203,8 +203,8 @@ fn poll_home_meta(s: &mut State) -> bool {
         .as_ref()
         .and_then(|(owner, _, rx)| match rx.try_recv() {
             Ok(meta) => Some((owner.clone(), meta)),
-            Err(_) if rx.is_closed() => Some((owner.clone(), None)),
-            Err(_) => None,
+            Err(TryRecvError::Closed) => Some((owner.clone(), None)),
+            Err(TryRecvError::Empty) => None,
         });
     let Some((owner, meta)) = received else {
         return false;
@@ -283,8 +283,8 @@ pub(super) fn poll(s: &mut State) -> bool {
     };
     let next = match flight.try_recv() {
         Ok(next) => next,
-        Err(_) if flight.is_closed() => None,
-        Err(_) => return home_changed,
+        Err(TryRecvError::Closed) => None,
+        Err(TryRecvError::Empty) => return home_changed,
     };
     s.version_refresh.flight = None;
     let backend = update_backend(s);

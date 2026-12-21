@@ -125,6 +125,7 @@ pub fn segments<S: 'static>(
     choose: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
     crate::segmented::kit_fit(
+        None,
         label,
         options,
         selected,
@@ -221,6 +222,7 @@ pub(crate) fn committing_segments<S: 'static>(
     choose: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
     crate::segmented::kit_fit(
+        None,
         label,
         options,
         selected,

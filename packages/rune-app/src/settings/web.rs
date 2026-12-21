@@ -2,16 +2,12 @@ mod close;
 mod host_sections;
 mod navigation;
 mod poll;
+mod push;
 mod sections;
 mod view;
 
-pub(super) use close::finish_server_open;
-#[cfg(any(target_arch = "wasm32", mobile))]
-pub(super) use navigation::open_voice;
-pub(super) use navigation::{
-    entry, open, open_info, open_notifications, open_opencode, open_providers, open_remote,
-    open_sidecars,
-};
+pub(super) use close::{close_for_navigation, finish_server_open};
+pub(super) use navigation::{entry, open, open_section};
 pub(super) use view::view;
 
 use super::{
@@ -38,7 +34,8 @@ pub(super) struct Panel {
     pub(super) shown: bool,
     pub(super) section: Section,
     pub(super) narrow: NarrowState,
-    pub(super) deferred_open: Option<Section>,
+    pub(super) deferred_open: Option<super::host_support::DeferredOpen>,
+    memory_deferred: bool,
     pub(super) pending_section: Option<Section>,
     after_palette_save: Option<(u64, AfterPaletteSave)>,
     pub(super) general: super::general::Controls,
@@ -58,6 +55,7 @@ pub(super) struct Panel {
     advanced_help: Option<super::advanced::Toggle>,
     notification_info: Option<super::notification_routing::Destination>,
     notification_sweep: notification_settings::RoutingSweep,
+    push: push::WebPushState,
     pub(super) confirm_config_close: bool,
     pub(super) confirm_palette_close: bool,
     confirm_memory_close: bool,
@@ -130,6 +128,16 @@ impl Panel {
         self.shown
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(in crate::settings) fn on_pairing_lost(&mut self) {
+        self.deferred_open = None;
+        self.push.on_disconnect();
+    }
+
+    pub(super) fn host_section_blocked(&self, prefs: &Preferences, section: Section) -> bool {
+        self.shown && (self.scope.section_unsupported(prefs, section) || self.scope.failed(prefs))
+    }
+
     pub(super) fn sidecars_allowed(&self, prefs: &Preferences) -> bool {
         self.scope.sidecars_allowed(prefs)
     }
@@ -167,7 +175,7 @@ impl Panel {
     }
 
     fn local(&self, prefs: &Preferences) -> bool {
-        self.scope.local(prefs)
+        self.scope.is_local(prefs)
     }
 
     fn servers_support(&self, prefs: &Preferences) -> opencode::ServersSupport {

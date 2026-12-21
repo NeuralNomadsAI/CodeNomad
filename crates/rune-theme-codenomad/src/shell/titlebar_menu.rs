@@ -564,7 +564,7 @@ fn build_item_row<S: 'static>(
         );
     let hint = shortcut.as_deref().map(str::trim);
     let badge = if let Some(hint) = hint.filter(|s| !s.is_empty()) {
-        entry = entry.shortcut(hint);
+        entry = entry.shortcut(crate::primitives::shortcut_keys(hint));
         match shortcut_budget {
             Some(budget) => crate::primitives::keybind_hint_within(hint, budget),
             None => Some(crate::primitives::keybind_hint(hint)),

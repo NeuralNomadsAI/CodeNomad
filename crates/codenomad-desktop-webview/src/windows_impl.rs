@@ -11,6 +11,7 @@ mod handlers;
 mod lifecycle;
 mod mobile;
 mod page;
+mod popup;
 #[cfg(test)]
 mod reparent_test;
 #[cfg(test)]
@@ -32,7 +33,9 @@ use std::{
 };
 use webview2_com::{
     CoTaskMemPWSTR,
-    Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller},
+    Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller, ICoreWebView2Environment,
+    },
     take_pwstr,
 };
 use windows::Win32::{
@@ -50,6 +53,8 @@ struct Inner {
     allow_next_offline_load: bool,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
+    environment: Option<ICoreWebView2Environment>,
+    owner_hwnd: isize,
     pending: PendingOps,
     initial_cookies: Vec<CookieSeed>,
     allowed_sidecar_scope: Option<(String, String)>,
@@ -60,6 +65,7 @@ struct Inner {
     history_pending: bool,
     diagnostics: diagnostics::Buffer,
     events: VecDeque<WebViewEvent>,
+    popups: Vec<PlatformWebView>,
     wake: Wake,
 }
 
@@ -86,6 +92,8 @@ impl Drop for Inner {
     fn drop(&mut self) {
         self.disposed.set(true);
         self.webview = None;
+        self.environment = None;
+        self.popups.clear();
         if let Some(controller) = self.controller.take() {
             lifecycle::close_controller(controller);
         }
@@ -93,6 +101,7 @@ impl Drop for Inner {
 }
 
 pub(crate) struct PlatformWebView {
+    popup: Option<Rc<popup::Window>>,
     inner: Rc<RefCell<Inner>>,
     disposed: Rc<Cell<bool>>,
     mobile: Rc<RefCell<mobile::Mobile>>,
@@ -224,6 +233,8 @@ impl PlatformWebView {
             allow_next_offline_load: false,
             controller: None,
             webview: None,
+            environment: None,
+            owner_hwnd: parent_hwnd,
             pending,
             initial_cookies: Vec::new(),
             allowed_sidecar_scope: None,
@@ -234,6 +245,7 @@ impl PlatformWebView {
             history_pending: false,
             diagnostics: diagnostics::Buffer::new(),
             events: VecDeque::new(),
+            popups: Vec::new(),
             wake,
         }));
         lifecycle::start_environment(parent_hwnd, &storage_directory, inner, disposed, None)
@@ -271,6 +283,8 @@ impl PlatformWebView {
             allow_next_offline_load: false,
             controller: None,
             webview: None,
+            environment: None,
+            owner_hwnd: parent_hwnd,
             pending,
             initial_cookies: config.initial_cookies,
             allowed_sidecar_scope,
@@ -281,6 +295,7 @@ impl PlatformWebView {
             history_pending: false,
             diagnostics: diagnostics::Buffer::new(),
             events: VecDeque::new(),
+            popups: Vec::new(),
             wake,
         }));
         lifecycle::start_environment(
@@ -317,6 +332,7 @@ impl PlatformWebView {
             let _ = controller.NotifyParentWindowPositionChanged();
         }
         if let Ok(mut inner) = self.inner.try_borrow_mut() {
+            inner.owner_hwnd = handle;
             inner.last_bounds = None;
         }
         Ok(())
@@ -445,21 +461,59 @@ impl PlatformWebView {
             .unwrap_or_default()
     }
 
+    pub(crate) fn supports_popups(&self) -> bool {
+        self.inner.try_borrow().is_ok_and(|g| {
+            !g.is_disposed()
+                && g.kind == ViewKind::WebPreview
+                && !g.restricted
+                && g.allowed_sidecar_scope.is_none()
+        })
+    }
+
+    pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {
+        popup::open(&self.inner, url, focus)
+    }
+
+    pub(crate) fn take_popups(&self) -> Vec<Self> {
+        self.inner
+            .try_borrow_mut()
+            .map(|mut g| std::mem::take(&mut g.popups))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn popup_closed(&self) -> bool {
+        self.disposed.get() || self.popup.as_ref().is_some_and(|w| w.is_closed())
+    }
+
+    pub(crate) fn focus_popup(&self) {
+        if let Some(window) = &self.popup {
+            window.focus();
+        }
+    }
+
     pub(crate) fn close(&mut self) {
         self.disposed.set(true);
         self.stop_preview_comment();
         if let Ok(mut mobile) = self.mobile.try_borrow_mut() {
             mobile.close();
         }
-        let controller = {
+        let (controller, popups) = {
             let Ok(mut guard) = self.inner.try_borrow_mut() else {
+                if let Some(window) = self.popup.take() {
+                    window.close();
+                }
                 return;
             };
             guard.webview = None;
-            guard.controller.take()
+            guard.environment = None;
+            (guard.controller.take(), std::mem::take(&mut guard.popups))
         };
+        drop(popups);
         if let Some(controller) = controller {
             lifecycle::close_controller(controller);
+        }
+        if let Some(window) = self.popup.take() {
+            window.close();
         }
     }
 }

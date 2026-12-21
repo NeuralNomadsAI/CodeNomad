@@ -16,6 +16,7 @@ pub(crate) fn event_workspace_id(event: &WorkspaceEvent) -> Option<&str> {
         | WorkspaceEvent::SessionGoalChanged { workspace_id, .. }
         | WorkspaceEvent::ServicesConfigChanged { workspace_id }
         | WorkspaceEvent::ShellExited { workspace_id }
+        | WorkspaceEvent::SessionJobsChanged { workspace_id, .. }
         | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
         | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
         | WorkspaceEvent::Stopped { workspace_id, .. } => Some(workspace_id.as_str()),
@@ -48,6 +49,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let Some(mut ui) = s.workspace.take() else {
         return false;
     };
+    crate::settings::suspend_workspace_picture_unbinds(s);
     ui.clock = now;
     let loading = ui.persistence.loading;
     let mut changed = s.command_receipts.poll_closed_shells();
@@ -137,6 +139,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         ui.persistence.partial,
     );
     s.workspace = Some(ui);
+    changed |= crate::settings::resume_workspace_picture_unbinds(s);
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     if let Some(erased) = cleared_transcripts {
         crate::chat::session_cache::forget_saved(s, erased);

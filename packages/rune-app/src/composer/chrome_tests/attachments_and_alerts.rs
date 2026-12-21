@@ -117,7 +117,7 @@ fn composer_alerts_render_as_structured_field_errors() {
     let (mut rt, _rx) = chat_runtime((960.0, 640.0));
     rt.update(|s, _| {
         s.composer.send_error = true;
-        s.composer.device.notice = Some("report.bin: exceeds 5 MiB per file.".into());
+        s.composer.device.notice = Some("report.bin: exceeds 20 MiB per file.".into());
     });
     rt.frame(0.0);
 
@@ -128,14 +128,14 @@ fn composer_alerts_render_as_structured_field_errors() {
 
     let device_err = node(&tree, "composer-device-notice").expect("device notice alert");
     assert_eq!(device_err["role"], "alert");
-    assert_eq!(device_err["name"], "report.bin: exceeds 5 MiB per file.");
+    assert_eq!(device_err["name"], "report.bin: exceeds 20 MiB per file.");
 }
 
 #[test]
 fn attachment_error_banner_can_be_dismissed_by_button_and_clears_on_edit() {
     let (mut rt, _rx) = chat_runtime((400.0, 800.0));
     rt.update(|s, _| {
-        s.composer.device.notice = Some("clip.mp4: exceeds 5 MiB per file.".into());
+        s.composer.device.notice = Some("clip.mp4: exceeds 20 MiB per file.".into());
     });
     rt.frame(0.0);
 
@@ -152,7 +152,7 @@ fn attachment_error_banner_can_be_dismissed_by_button_and_clears_on_edit() {
 
     // Re-trigger notice and verify the next composer edit also clears it.
     rt.update(|s, _| {
-        s.composer.device.notice = Some("clip.mp4: exceeds 5 MiB per file.".into());
+        s.composer.device.notice = Some("clip.mp4: exceeds 20 MiB per file.".into());
     });
     rt.frame(0.0);
     assert!(rt.find("composer-device-notice").is_some());

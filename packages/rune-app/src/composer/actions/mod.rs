@@ -148,7 +148,9 @@ pub(crate) fn clear_undo_prefill(s: &mut State) {
     s.composer.draft_was_empty.set(true);
     s.composer.mark_edited();
     s.composer.bump_draft_epoch(&s.draft);
-    s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+    s.composer
+        .picker
+        .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     super::capture_workspace(s);
 }
 impl Default for Owner {

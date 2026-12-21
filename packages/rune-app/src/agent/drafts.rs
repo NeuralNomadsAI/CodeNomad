@@ -224,6 +224,7 @@ fn restored_edits_need_their_exact_directory_or_owner() {
         owner: FormOwner::Session,
         fields: vec![serde_json::json!({"key":"note","type":"string"})],
         tool: None,
+        kind: None,
         infer_websearch: false,
     }]);
     child.apply_permissions(Some(vec![Permission {
@@ -234,8 +235,11 @@ fn restored_edits_need_their_exact_directory_or_owner() {
         message: String::new(),
         tool: None,
         diff: None,
+        save: vec!["*".into()],
         can_save: true,
         supported: true,
+        detail: None,
+        review_v2: false,
     }]));
     let key = ("q".into(), "note".into());
     child.drafts.get_mut(&key).unwrap().edit.insert("answer");

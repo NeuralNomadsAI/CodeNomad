@@ -25,6 +25,14 @@ pub struct AttentionHint {
     pub event: WorkspaceEvent,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RetryDetails {
+    pub next_ms: u64,
+    pub assistant_id: Option<String>,
+    pub message: String,
+    pub quota: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionActivityKind {
     Working,
@@ -36,9 +44,8 @@ pub enum SessionActivityKind {
     FormCreated(String),
     FormResolved(String),
     Retrying {
-        next_ms: u64,
         attempt: u32,
-        message: String,
+        details: RetryDetails,
     },
     ChildCreated {
         parent_id: String,

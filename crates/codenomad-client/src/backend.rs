@@ -6,6 +6,7 @@ mod response;
 mod window;
 
 pub use auth::AuthStatus;
+pub use errors::SessionError;
 pub(crate) use errors::SessionErrorTable;
 pub(crate) use fence::{ColdPlacementChanged, WindowMetadata, history_stamp, history_stamp_header};
 pub use fence::{

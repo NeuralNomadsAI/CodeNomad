@@ -72,13 +72,31 @@ export function shell(messages, direction, locale = 'en') {
   return `<!doctype html>
 <html lang="${escapeHtml(locale)}" dir="${escapeHtml(direction)}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="color-scheme" content="light dark"><title>${escapeHtml(messages.title)}</title>
+<meta name="color-scheme" content="light dark"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><title>${escapeHtml(messages.title)}</title>
 <link id="rune-favicon" rel="icon" type="image/png" href="./favicon.png" data-unread-href="./favicon-unread.png">
+<link rel="apple-touch-icon" href="./icon-192.png"><link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">
 <link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./shell.css">
 <link rel="preload" href="./app_bg.wasm" as="fetch" type="application/wasm" crossorigin="anonymous"></head>
 <body><div id="rune-boot" role="status" aria-live="polite" data-state="loading" data-failure="${escapeHtml(messages.failed)}">
 <span id="rune-status">${escapeHtml(messages.loading)}</span><button id="rune-retry" hidden>${escapeHtml(messages.retry)}</button></div>
 <script type="module" src="./boot.js"></script></body></html>\n`
+}
+export function webManifest(messages, theme) {
+  const bg = theme?.strings?.dark?.['surface-canvas'] ?? '#141414'
+  const title = String(messages?.title ?? 'CodeNomad')
+  return JSON.stringify({
+    name: title,
+    short_name: title,
+    start_url: './',
+    scope: './',
+    display: 'standalone',
+    background_color: bg,
+    theme_color: bg,
+    icons: [
+      {src: './icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any'},
+      {src: './icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any'},
+    ],
+  }, null, 2) + '\n'
 }
 export function pairShell(messages, css, script) {
   return `<!doctype html>

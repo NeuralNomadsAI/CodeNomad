@@ -1,7 +1,10 @@
 mod commands;
+mod line_range;
 mod lookup;
 mod mentions;
+pub use super::draft_media::DraftMedia;
 pub(super) use commands::{CommandOrigin, parts as command_parts};
+pub use line_range::LineRange;
 #[cfg(test)]
 mod scope_tests;
 #[cfg(test)]
@@ -55,33 +58,69 @@ pub struct Picker {
     binding_scope: Rc<()>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
+    Media(DraftMedia),
     File(ProjectMatch),
+    FileRange(ProjectMatch, LineRange),
     Agent(Named),
     Skill(Named),
     Command(Named),
 }
 
+#[derive(PartialEq, Eq)]
+enum ItemIdentity<'a> {
+    Media {
+        name: &'a str,
+        mime: &'a str,
+        token: Option<&'a str>,
+        raw_token: Option<&'a str>,
+        bytes_ptr: usize,
+        occurrence: usize,
+    },
+    Other(std::mem::Discriminant<Item>, &'a str),
+}
+
 impl Item {
-    fn identity(&self) -> (std::mem::Discriminant<Self>, &str) {
-        let id = match self {
-            Self::File(item) => &item.path,
-            Self::Agent(item) | Self::Skill(item) | Self::Command(item) => &item.id,
-        };
-        (std::mem::discriminant(self), id)
+    fn identity(&self) -> ItemIdentity<'_> {
+        match self {
+            Self::Media(item) => ItemIdentity::Media {
+                name: item.name.as_str(),
+                mime: item.mime.as_str(),
+                token: item.token.as_deref(),
+                raw_token: item.raw_token(),
+                bytes_ptr: item.bytes_ptr(),
+                occurrence: item.occurrence(),
+            },
+            Self::File(item) | Self::FileRange(item, _) => {
+                ItemIdentity::Other(std::mem::discriminant(self), item.path.as_str())
+            }
+            Self::Agent(item) | Self::Skill(item) | Self::Command(item) => {
+                ItemIdentity::Other(std::mem::discriminant(self), item.id.as_str())
+            }
+        }
     }
 
     pub fn label(&self) -> &str {
         match self {
-            Self::File(item) => &item.path,
+            Self::Media(item) => &item.name,
+            Self::File(item) | Self::FileRange(item, _) => &item.path,
             Self::Agent(item) | Self::Skill(item) | Self::Command(item) => &item.name,
+        }
+    }
+
+    pub(super) fn display_label(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::Media(item) => item.accessible_label().into(),
+            Self::FileRange(item, range) => range.display_label(&item.path).into(),
+            _ => self.label().into(),
         }
     }
 
     pub fn description(&self) -> &str {
         match self {
-            Self::File(_) => "",
+            Self::Media(item) => item.search_description(),
+            Self::File(_) | Self::FileRange(_, _) => "",
             Self::Agent(item) | Self::Skill(item) | Self::Command(item) => &item.description,
         }
     }
@@ -90,6 +129,10 @@ impl Item {
 impl Picker {
     pub(crate) fn backend(&self) -> Option<&Backend> {
         self.backend.as_ref()
+    }
+
+    pub(in crate::composer) fn mentions_directory(&self) -> Option<&str> {
+        self.mentions.directory.as_deref()
     }
 
     pub(crate) fn binding_scope(&self) -> Rc<()> {
@@ -160,7 +203,15 @@ impl Picker {
     }
 
     pub fn blocks_send(&self) -> bool {
-        self.open() && !self.entries.is_empty()
+        self.open() && (!self.entries.is_empty() || self.mentions_range_intent())
+    }
+
+    fn mentions_range_intent(&self) -> bool {
+        matches!(
+            self.current.as_ref(),
+            Some((Query::Mention(_), query))
+                if !matches!(line_range::parse(query), line_range::MentionQuery::Plain(_))
+        )
     }
 
     pub fn slash(&self) -> bool {
@@ -229,7 +280,7 @@ impl Picker {
         self.mentions.reset();
     }
 
-    pub fn changed(&mut self, edit: &TextEdit, reads: &Reads, wake: &Waker) {
+    pub fn changed(&mut self, edit: &TextEdit, draft: &Draft, reads: &Reads, wake: &Waker) {
         self.commands.retain_intent(&edit.text);
         let Some(token) = self.token(edit) else {
             self.reset();
@@ -238,12 +289,12 @@ impl Picker {
         let range = match &token {
             Query::Command(range) | Query::Mention(range) => range,
         };
-        let draft = &edit.text[range.start + 1..range.end];
+        let query = &edit.text[range.start + 1..range.end];
         if match token {
             Query::Mention(_) => self
                 .dismissed_mention
                 .as_ref()
-                .is_some_and(|(start, query)| *start == range.start && query == draft),
+                .is_some_and(|(start, prev)| *start == range.start && prev == query),
             Query::Command(_) => self.dismissed_command.as_deref() == Some(edit.text.as_str()),
         } {
             return;
@@ -255,8 +306,11 @@ impl Picker {
         if self
             .current
             .as_ref()
-            .is_some_and(|(old, query)| old == &token && query == draft)
+            .is_some_and(|(old, prev)| old == &token && prev == query)
         {
+            if !slash && self.mentions.sync_media(draft) {
+                self.refresh_preserving_selection();
+            }
             return;
         }
         if !same_mode {
@@ -267,14 +321,21 @@ impl Picker {
                 self.refresh_commands(reads, wake);
             }
         } else {
+            self.mentions.sync_media(draft);
             self.mentions
-                .search(self.backend.as_ref(), draft, !same_mode, reads, wake);
+                .search(self.backend.as_ref(), query, !same_mode, reads, wake);
         }
-        self.current = Some((token, draft.to_owned()));
+        self.current = Some((token, query.to_owned()));
         self.selected = 0;
         self.selection_moved = false;
         self.reveal = Rc::new(Cell::new(Reveal::Reset));
         self.refresh_entries();
+    }
+
+    pub fn draft_updated(&mut self, edit: &TextEdit, draft: &Draft, reads: &Reads, wake: &Waker) {
+        if self.open() {
+            self.changed(edit, draft, reads, wake);
+        }
     }
 
     pub fn poll(&mut self, reads: &Reads, wake: &Waker, tx: &mut Tx) -> bool {
@@ -371,7 +432,8 @@ impl Picker {
         } else {
             self.mentions.entries(text, &mut self.entries);
             if !self.attachments_supported {
-                self.entries.retain(|item| !matches!(item, Item::Skill(_)));
+                self.entries
+                    .retain(|item| !matches!(item, Item::Skill(_) | Item::Media(_)));
             }
         }
     }
@@ -393,7 +455,7 @@ impl Picker {
             if !matches!(self.reveal.get(), Reveal::Manual) {
                 self.reveal.set(Reveal::FollowKeyboard);
             }
-            rune_theme_codenomad::layout::announce_polite(tx, item.label());
+            rune_theme_codenomad::layout::announce_polite(tx, item.display_label());
             // Reveal every arrow in its input frame, even under continuous key repeat.
             self.reveal_selection(tx);
         }
@@ -439,6 +501,37 @@ impl Picker {
         false
     }
 
+    pub(in crate::composer) fn pending_file_range(
+        &self,
+        edit: &TextEdit,
+        index: usize,
+        tab: bool,
+        path_only: bool,
+    ) -> Option<(Range<usize>, String, LineRange)> {
+        if !self.attachments_supported || tab || path_only {
+            return None;
+        }
+        let (token @ Query::Mention(range), query) = self.current.as_ref()? else {
+            return None;
+        };
+        if edit.text.get(range.start + 1..range.end) != Some(query.as_str())
+            || self.token(edit).as_ref() != Some(token)
+        {
+            return None;
+        }
+        let Item::FileRange(file, lines) = self.entries.get(index)? else {
+            return None;
+        };
+        if file.kind == codenomad_client::files::EntryKind::Directory {
+            return None;
+        }
+        Some((
+            range.clone(),
+            file.path.trim_end_matches('/').to_owned(),
+            *lines,
+        ))
+    }
+
     pub fn choose(
         &mut self,
         edit: &mut TextEdit,
@@ -460,8 +553,8 @@ impl Picker {
             return false;
         };
         match (token, item) {
-            (Query::Command(_), Item::Command(command)) if edit.text.starts_with('/') => {
-                self.commands.choose(edit, command)
+            (Query::Command(range), Item::Command(command)) if edit.text.starts_with('/') => {
+                self.commands.choose(edit, range.clone(), command)
             }
             (Query::Mention(range), _) if self.token(edit).as_ref() == Some(token) => {
                 let mode = if !self.attachments_supported {
@@ -471,14 +564,14 @@ impl Picker {
                 } else {
                     mentions::Mode::Attachment
                 };
-                let Some(keep_open) =
+                let Some(chosen) =
                     self.mentions
                         .choose(edit, draft, range.clone(), item, tab, mode)
                 else {
                     return false;
                 };
-                if keep_open {
-                    let completed = range.start..edit.range().0;
+                if let mentions::Chosen::Completed { prefix_len } = chosen {
+                    let completed = range.start..range.start + prefix_len;
                     self.completed = edit
                         .text
                         .get(completed.clone())

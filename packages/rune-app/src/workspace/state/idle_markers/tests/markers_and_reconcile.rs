@@ -348,7 +348,10 @@ fn inactive_sessions_track_pending_permissions_forms_and_reconcile_with_agent() 
         diff: None,
         tool: None,
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     agent.forms.push(crate::agent_api::Form {
         id: "form-ext".into(),
@@ -356,6 +359,7 @@ fn inactive_sessions_track_pending_permissions_forms_and_reconcile_with_agent() 
         title: "Question".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
     });
 
@@ -447,7 +451,10 @@ fn active_streaming_session_preserves_retrying_and_wake_lock_ignores_external_in
         diff: None,
         tool: None,
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     assert!(
         crate::workspace::cache::has_wake_lock_eligible_work(&state.phase, Some(&agent)),
@@ -482,7 +489,7 @@ fn active_streaming_session_preserves_retrying_and_wake_lock_ignores_external_in
         "ses_root",
         20.0,
         2,
-        "Rate limited".into(),
+        Default::default(),
         Some(None),
         10.0,
         true,
@@ -542,7 +549,10 @@ fn older_http_read_cannot_remove_a_new_hint_or_resurrect_a_settled_permission() 
         diff: None,
         tool: None,
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     assert!(!tracker.reconcile_agent_pending(&agent, 4.0, true));
     assert_eq!(tracker.row_status("ses_other", 4.0, true), None);
@@ -551,7 +561,7 @@ fn older_http_read_cannot_remove_a_new_hint_or_resurrect_a_settled_permission() 
 #[test]
 fn reconnect_retains_the_observed_retry_until_its_deadline() {
     let mut tracker = Tracker::default();
-    tracker.observe_retrying("ses_retry", 15.0, 2, "Backoff".into(), None, 10.0, true);
+    tracker.observe_retrying("ses_retry", 15.0, 2, Default::default(), None, 10.0, true);
     tracker.reset_working_on_reconnect();
     assert!(matches!(
         tracker.row_status("ses_retry", 12.0, true),
@@ -573,7 +583,11 @@ fn retrying_status_ticks_countdown_via_wake_at_and_clears_on_working_or_idle() {
         "ses_retry",
         15.0,
         2,
-        "Rate limited".into(),
+        codenomad_client::stream::RetryDetails {
+            message: "Rate limited".into(),
+            quota: true,
+            ..Default::default()
+        },
         None,
         10.0,
         true,
@@ -583,11 +597,12 @@ fn retrying_status_ticks_countdown_via_wake_at_and_clears_on_working_or_idle() {
         Some(SessionRowStatus::Retrying {
             seconds,
             attempt,
-            message,
+            details,
         }) => {
             assert_eq!(seconds, 5);
             assert_eq!(attempt, 2);
-            assert_eq!(message, "Rate limited");
+            assert_eq!(details.message, "Rate limited");
+            assert!(details.quota);
         }
         other => panic!("expected Retrying status, got {other:?}"),
     }

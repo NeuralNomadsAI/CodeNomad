@@ -147,7 +147,7 @@ async fn form_read(
 
 async fn after_form_failure(backend: &Backend, action: &Action, generation: u64) -> Result {
     match action {
-        Action::Answer(_, _, _, owner) | Action::Cancel(_, owner) => {
+        Action::Answer(_, _, _, owner, _) | Action::Cancel(_, owner) => {
             form_read(backend, owner, generation, true).await
         }
         _ => Result::ActFormSnapshot(None, generation),
@@ -190,16 +190,29 @@ pub(super) fn start_with_catalog(
     crate::platform::spawn(async move {
         while let Ok(job) = prx.recv().await {
             match job {
-                PendingJob::PermissionDetail(target_session, id, generation) => {
+                PendingJob::PermissionDetail {
+                    target_session,
+                    id,
+                    generation,
+                    request_id,
+                    cancelled,
+                } => {
+                    if cancelled.is_closed() {
+                        w();
+                        continue;
+                    }
                     let (b, o, w) = (b.clone(), o.clone(), w.clone());
                     crate::platform::spawn(async move {
-                        let detail = b
-                            .permission_detail_for(target_session.as_deref(), &id)
-                            .await
-                            .ok();
-                        let _ = o
-                            .send(Result::PermissionDetail(id, generation, detail))
-                            .await;
+                        let _ = crate::platform::reads::cancellable(&cancelled, async {
+                            let detail = b
+                                .permission_detail_for(target_session.as_deref(), &id)
+                                .await
+                                .ok();
+                            let _ = o
+                                .send(Result::PermissionDetail(id, generation, request_id, detail))
+                                .await;
+                        })
+                        .await;
                         w();
                     });
                 }
@@ -292,7 +305,7 @@ pub(super) fn start_with_catalog(
     crate::platform::spawn(async move {
         while let Ok(job) = frx.recv().await {
             match job {
-                PendingJob::PermissionDetail(..) | PendingJob::ReadSession(..) => continue,
+                PendingJob::PermissionDetail { .. } | PendingJob::ReadSession(..) => continue,
                 PendingJob::Read(generation) => {
                     if o.send(Result::GlobalForms(
                         b.global_forms_only_snapshot().await,

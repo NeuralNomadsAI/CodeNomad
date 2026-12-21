@@ -43,7 +43,7 @@ fn drain(entry: &mut Entry, ctx: &EntryContext, tx: &mut Tx) -> PhaseOutcome {
         ctx.auth_blocked,
         &hydration.workspace_id,
         hydration.backend.as_ref(),
-        tracker.watch_generation == hydration.generation,
+        tracker.watch_id == hydration.watch_id && tracker.watch_generation == hydration.generation,
     );
     match hydration.reply.try_recv() {
         Ok(snapshot) => {
@@ -112,10 +112,11 @@ fn launch_if_needed(entry: &mut Entry, ctx: &EntryContext, s: &State, tx: &mut T
         && tracker.pending_hydration_needed
         && retry_ready(&mut tracker.pending_retry_after, ctx.now, tx)
     {
+        let watch_id = tracker.watch_id;
         let generation = tracker.watch_generation;
         let started_at = codenomad_client::stream::pending_observation();
         tracker.pending_hydration = Some(spawn_pending_hydration(
-            s, backend, project, generation, started_at,
+            s, backend, project, watch_id, generation, started_at,
         ));
     }
 }
