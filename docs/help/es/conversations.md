@@ -61,8 +61,8 @@ Selecciona texto en un mensaje y haz clic derecho en la selección. En el teléf
 
 Con la restauración al iniciar activada, la aplicación de escritorio recupera los archivos y las imágenes pegadas en los borradores guardados dentro de los límites de adjuntos.
 
-Pasa el puntero por una imagen adjunta para verla o elige **Ampliar imagen**.
-Usa **+** y **−** para cambiar el zoom. Selecciona el porcentaje para ajustar la imagen a la ventana. **Esc** primero restablece el zoom y después cierra la vista previa.
+Pasa el puntero por una imagen adjunta para verla o elige **Ampliar imagen** en una imagen adjunta o en una imagen de herramienta.
+Usa **+** y **−** para cambiar el zoom, y selecciona el porcentaje para ajustar la imagen a la ventana. A escala ajustada, usa **←** y **→** para moverte entre las imágenes de la misma respuesta o del mismo grupo de adjuntos. **Esc** primero restablece el zoom y después cierra la vista previa.
 
 1. Escribe en la conversación seleccionada. Cambiar de conversación conserva su borrador en lugar de enviarlo.
 2. Elige **Adjuntar archivo…** en el menú **Más acciones** del editor, o arrastra o pega, para archivos de este dispositivo; o escribe `@` para seleccionar archivos del proyecto, agentes o habilidades.

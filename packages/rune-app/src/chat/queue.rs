@@ -36,6 +36,7 @@ pub(crate) struct Queue {
     error_item: Option<String>,
     announce_error: Option<&'static str>,
     mutation_epoch: u64,
+    content_revision: u64,
     pending_sync: Option<u64>,
     deferred_snapshot: Option<(Vec<QueuedPrompt>, InboxFence)>,
 }
@@ -76,6 +77,24 @@ fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
 }
 
 impl Queue {
+    fn bump_content_revision(&mut self) {
+        self.content_revision = self.content_revision.wrapping_add(1);
+        if self.content_revision == 0 {
+            self.content_revision = 1;
+        }
+    }
+
+    pub(in crate::chat) fn content_revision(&self) -> u64 {
+        self.content_revision
+    }
+
+    pub(super) fn replace_items(&mut self, items: Vec<QueuedPrompt>) {
+        if self.items != items {
+            self.items = items;
+            self.bump_content_revision();
+        }
+    }
+
     pub(super) fn bind(&mut self, backend: Backend) {
         if !self
             .backend
@@ -85,10 +104,13 @@ impl Queue {
             if let Some(job) = self.busy.take() {
                 job.cancel.close();
             }
+            let content_revision = self.content_revision;
             *self = Self {
                 backend: Some(backend),
+                content_revision,
                 ..Self::default()
             };
+            self.bump_content_revision();
         } else {
             self.backend = Some(backend);
             self.stale = true;
@@ -119,6 +141,7 @@ impl Queue {
             job.cancel.close();
         }
         self.items.clear();
+        self.bump_content_revision();
         self.stale = false;
         self.saved_edit = None;
         self.copied = None;
@@ -140,7 +163,7 @@ impl Queue {
         if self.items == items && !was_stale && !cleared_read_error {
             return false;
         }
-        self.items = items;
+        self.replace_items(items);
         true
     }
 
@@ -178,7 +201,7 @@ impl Queue {
     }
 
     pub(super) fn apply_preview(&mut self, items: Vec<QueuedPrompt>) {
-        self.items = items;
+        self.replace_items(items);
     }
 
     pub(super) fn failed(&mut self) {
@@ -233,6 +256,7 @@ impl Queue {
     pub(crate) fn fixture_set(&mut self, backend: Option<Backend>, items: Vec<QueuedPrompt>) {
         self.backend = backend;
         self.items = items;
+        self.bump_content_revision();
         self.stale = false;
         self.saved_edit = None;
         self.copied = None;
@@ -244,8 +268,17 @@ impl Queue {
         self.deferred_snapshot = None;
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(in crate::chat) fn fixture_defer_snapshot(
+        &mut self,
+        items: Vec<QueuedPrompt>,
+        fence: InboxFence,
+    ) {
+        self.deferred_snapshot = Some((items, fence));
+    }
+
     #[cfg(test)]
-    pub(super) fn fixture_settle_remove(&mut self, id: String) {
+    pub(in crate::chat) fn fixture_settle_remove(&mut self, id: String) {
         let backend = self.backend.clone().unwrap_or_else(|| {
             platform::block_on(Backend::connect("http://127.0.0.1:1/", "")).unwrap()
         });

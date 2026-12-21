@@ -623,6 +623,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     #[cfg(all(not(target_arch = "wasm32"), mobile))]
     platform::launch::sync(s, false);
     workspace::poll_surface_capture(s, now, tx);
+    changed |= chat::reconcile_preview(s);
     // Last, so the native menu bar reflects every dialog and state this poll settled.
     changed |= platform::titlebar::poll(s);
     if changed {

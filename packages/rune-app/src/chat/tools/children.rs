@@ -320,6 +320,10 @@ pub(super) fn bump_generation(counter: &mut u64) -> u64 {
 }
 
 impl Children {
+    pub(in crate::chat) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub(super) fn next_generation(&mut self) -> u64 {
         bump_generation(&mut self.generation)
     }
@@ -411,7 +415,9 @@ impl Children {
         if self.unavailable.len() >= 64 && !self.unavailable.contains(&ck) {
             self.unavailable.clear();
         }
-        self.unavailable.insert(ck);
+        if self.unavailable.insert(ck) {
+            self.next_generation();
+        }
     }
 
     pub(super) fn release(s: &mut State, key: &str) {
@@ -572,6 +578,31 @@ impl Children {
 impl Children {
     pub(in crate::chat) fn install(&mut self, child: &str, page: crate::history::Page) -> Rc<()> {
         self.install_under(None, child, page)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::chat) fn fixture_replace_same_epoch(
+        &mut self,
+        child: &str,
+        page: crate::history::Page,
+    ) {
+        let entry = self
+            .entries
+            .get_mut(&child_key(None, child))
+            .expect("installed child entry");
+        let WatchState::Active(watcher) = &mut entry.watch else {
+            panic!("expected active child watcher");
+        };
+        let mut snapshot = snapshot::snapshot(page);
+        snapshot.file_epoch = entry.snapshot.file_epoch;
+        let (out, result) = bounded(1);
+        out.try_send(ChildUpdate::Loaded {
+            snapshot,
+            settled: true,
+            unavailable: false,
+        })
+        .unwrap();
+        watcher.result = result;
     }
 
     pub(super) fn install_under(

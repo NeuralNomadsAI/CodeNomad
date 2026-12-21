@@ -206,6 +206,22 @@ fn download_source(file: &crate::content::File) -> Option<DownloadSource> {
     })
 }
 
+pub(super) fn contains_file_picture(
+    rows: &[crate::history::Row],
+    file_id: &str,
+    mime: &str,
+    source: &PictureSource,
+) -> bool {
+    rows.iter().any(|row| {
+        row.parts.iter().any(|part| {
+            matches!(part, crate::content::Part::File(file)
+                if file.id == file_id
+                    && file.mime == mime
+                    && file.picture.as_ref() == Some(source))
+        })
+    })
+}
+
 fn contains(s: &State, target: &DownloadSource) -> bool {
     let rows = super::anchors::visible_rows(s);
     match target {
@@ -220,14 +236,7 @@ fn contains(s: &State, target: &DownloadSource) -> bool {
             file_id,
             source,
             mime,
-        } => rows.iter().any(|row| {
-            row.parts.iter().any(|part| {
-                matches!(part, crate::content::Part::File(file)
-                    if file.id == *file_id
-                        && file.mime == *mime
-                        && file.picture.as_ref() == Some(source))
-            })
-        }),
+        } => contains_file_picture(rows, file_id, mime, source),
         DownloadSource::ToolFile {
             tool_key,
             epochs,
@@ -343,11 +352,19 @@ pub fn skill_chip(skill: &crate::content::Skill) -> rune::El {
 }
 
 pub fn file_chip(s: &State, file: &crate::content::File) -> rune::El {
-    file_chip_inner(s, file, true)
+    file_chip_inner(s, file, true, None)
 }
 
 pub fn file_chip_static(s: &State, file: &crate::content::File) -> rune::El {
-    file_chip_inner(s, file, false)
+    file_chip_inner(s, file, false, None)
+}
+
+pub(super) fn queued_file_chip(
+    s: &State,
+    prompt_id: &str,
+    file: &crate::content::File,
+) -> rune::El {
+    file_chip_inner(s, file, false, Some(prompt_id))
 }
 
 pub(super) fn tool_file(
@@ -395,7 +412,12 @@ pub(super) fn tool_file(
         .key(format!("{tool_key}-file-{index}"))
 }
 
-fn file_chip_inner(s: &State, file: &crate::content::File, downloadable: bool) -> rune::El {
+fn file_chip_inner(
+    s: &State,
+    file: &crate::content::File,
+    downloadable: bool,
+    queued_prompt: Option<&str>,
+) -> rune::El {
     use rune_theme_codenomad::{attachment, workspace_tree::icons};
     let icon = if file.mime.starts_with("image/") {
         &icons::IMAGE
@@ -435,6 +457,8 @@ fn file_chip_inner(s: &State, file: &crate::content::File, downloadable: bool) -
             .child(super::media::attachment_chip(
                 s,
                 format!("{}-image", file.id),
+                &file.id,
+                queued_prompt,
                 picture,
                 name,
                 &file.mime,

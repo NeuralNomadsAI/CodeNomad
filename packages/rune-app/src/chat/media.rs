@@ -16,11 +16,16 @@ use std::{
 
 mod budget;
 mod full_res;
+mod gallery;
 mod poll;
 mod view;
 mod visibility;
 
 use budget::{THUMBNAIL_MAX_EDGE, decoded_bytes};
+pub(in crate::chat) use gallery::GalleryScope;
+use gallery::{Gallery, PictureFetch, PreviewItem, PreviewSession};
+pub(in crate::chat) use poll::poll_in_view;
+pub(crate) use poll::reconcile_preview;
 pub use view::attachment_chip;
 pub(super) use view::{preview, tool, tool_file_owner};
 
@@ -41,9 +46,10 @@ pub(crate) struct Pictures {
     cache: Option<ImageCache>,
     sentinel: RefCell<Option<Image>>,
     local_rects: RefCell<HashMap<String, Weak<DrawnRect>>>,
+    gallery_stack: RefCell<Vec<Option<Gallery>>>,
     images: HashMap<String, Entry>,
     waiting: VecDeque<String>,
-    preview: Option<(String, String, Image)>,
+    preview: Option<PreviewSession>,
     zoom: attachment::ImageZoom,
     hover: Option<(String, String)>,
     full_res: Option<FullResLoad>,
@@ -56,10 +62,7 @@ struct FullResLoad {
     media: PictureSource,
     child: Option<Rc<str>>,
     mime: String,
-    request: Option<(Sender<()>, Receiver<Option<Arc<Vec<u8>>>>)>,
-    image: Option<Image>,
-    frames: usize,
-    settled: bool,
+    fetch: PictureFetch,
 }
 
 struct Entry {
@@ -99,6 +102,18 @@ fn entry_in_view(entry: &Entry, view: Option<(&Clock, [f32; 4])>) -> bool {
 }
 
 impl Pictures {
+    pub(super) fn register_gallery_item(&self, item: PreviewItem) -> (Gallery, usize) {
+        let mut stack = self.gallery_stack.borrow_mut();
+        if let Some(slot) = stack.last_mut() {
+            let gallery = slot.get_or_insert_with(|| Rc::new(RefCell::new(Vec::new())));
+            let mut items = gallery.borrow_mut();
+            let index = items.len();
+            items.push(item);
+            return (Rc::clone(gallery), index);
+        }
+        (Rc::new(RefCell::new(vec![item])), 0)
+    }
+
     pub(crate) fn bind(&mut self, backend: Backend) {
         self.clear();
         self.backend = Some(backend);
@@ -169,17 +184,26 @@ impl Pictures {
                 .saturating_add(entry.mime.len())
                 .saturating_add(source)
         });
-        if let Some((_, _, image)) = &self.preview {
-            let bytes = decoded_bytes(image, 1);
+        if let Some(preview) = &self.preview {
+            let bytes = decoded_bytes(&preview.image, preview.frames);
             decoded_by_id
-                .entry(image.id())
+                .entry(preview.image.id())
                 .and_modify(|existing: &mut usize| *existing = (*existing).max(bytes))
                 .or_insert(bytes);
+            if let Some(pending) = &preview.pending
+                && let Some(image) = pending.fetch.image.as_ref()
+            {
+                let bytes = decoded_bytes(image, pending.fetch.frames);
+                decoded_by_id
+                    .entry(image.id())
+                    .and_modify(|existing: &mut usize| *existing = (*existing).max(bytes))
+                    .or_insert(bytes);
+            }
         }
         if let Some(slot) = &self.full_res
-            && let Some(image) = slot.image.as_ref()
+            && let Some(image) = slot.fetch.image.as_ref()
         {
-            let bytes = decoded_bytes(image, slot.frames);
+            let bytes = decoded_bytes(image, slot.fetch.frames);
             decoded_by_id
                 .entry(image.id())
                 .and_modify(|existing: &mut usize| *existing = (*existing).max(bytes))
@@ -207,5 +231,9 @@ fn source_key_with_origin(
     format!("{key}-{:x}", stamp.finish())
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod authority_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod navigation_tests;
 #[cfg(test)]
 mod tests;
