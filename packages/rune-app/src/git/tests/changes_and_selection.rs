@@ -257,3 +257,147 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
         "Changes row must expose More actions menu trigger"
     );
 }
+
+#[test]
+fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
+    use codenomad_client::git::Commit;
+    use rune::{Env, Runtime};
+
+    let mut s = crate::init();
+    let mut owner = ui();
+    owner.online = true;
+    owner.shown = true;
+    owner.mode = Mode::Changes;
+    for lane in [
+        Lane::Worktrees,
+        Lane::Changes,
+        Lane::Preferences,
+        Lane::History,
+    ] {
+        owner.requests.slot_mut(lane).dirty = false;
+    }
+    statuses(
+        &mut owner,
+        (0..20)
+            .map(|n| change(format!("file-{n:02}.rs"), false, false, 1))
+            .collect(),
+    );
+    let head = owner.tree().unwrap().head.clone().unwrap();
+    owner.history.page = Some(Page {
+        head: Some(head.clone()),
+        commits: (0..20)
+            .map(|n| Commit {
+                id: if n == 19 {
+                    head.clone()
+                } else {
+                    format!("{n:040x}")
+                },
+                subject: format!("commit {n}"),
+                author: "Dev".into(),
+                date: "2026-01-01T00:00:00Z".into(),
+                refs: String::new(),
+            })
+            .collect(),
+        has_more: false,
+    });
+    s.git.owner = Some(owner);
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| {
+            rune_theme_codenomad::layout::render(cx, |_| {
+                crate::strings::with_locale("en", || {
+                    super::super::view::panel(s, 360.0, rune::el())
+                })
+            })
+        },
+        (360.0, 177.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let last_change = Id {
+        section: Section::Unstaged,
+        path: "file-19.rs".into(),
+    };
+    rt.update({
+        let key = last_change.key();
+        move |_, tx| tx.focus(&key, true)
+    });
+    rt.frame(0.0);
+    rt.click(&last_change.key());
+    assert!(
+        rt.state
+            .git
+            .owner
+            .as_ref()
+            .unwrap()
+            .changes
+            .is_selected(&last_change)
+    );
+
+    rt.update(|_, tx| tx.scroll_into_view("git-mode-segment2"));
+    rt.frame(0.0);
+    rt.click("git-mode-segment2");
+    assert_eq!(rt.state.git.owner.as_ref().unwrap().mode, Mode::History);
+    let commit_key = format!("git-commit-{head}");
+    rt.update({
+        let key = commit_key.clone();
+        move |_, tx| tx.focus(&key, true)
+    });
+    rt.frame(0.0);
+    rt.click(&commit_key);
+    assert_eq!(
+        rt.state
+            .git
+            .owner
+            .as_ref()
+            .unwrap()
+            .history
+            .selected
+            .as_deref(),
+        Some(head.as_str())
+    );
+    rt.click("git-history-back");
+    assert!(
+        rt.state
+            .git
+            .owner
+            .as_ref()
+            .unwrap()
+            .history
+            .selected
+            .is_none()
+    );
+
+    rt.update(|s, _| {
+        let owner = s.git.owner.as_mut().unwrap();
+        owner.mode = Mode::Changes;
+        owner.accept(
+            Lane::Worktrees,
+            Value::Worktrees(Worktrees {
+                repository: Repository::Uninitialized,
+                default_directory: None,
+                non_removable: Default::default(),
+                trees: vec![Worktree {
+                    slug: "root".into(),
+                    label: None,
+                    directory: "D:/repo".into(),
+                    branch: None,
+                    head: None,
+                    service_directory: None,
+                    missing: false,
+                }],
+            }),
+        );
+        *owner.requests.slot_mut(Lane::Worktrees) = Default::default();
+    });
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.scroll_into_view("git-init"));
+    rt.frame(0.0);
+    rt.click("git-init");
+    assert_eq!(
+        rt.state.git.owner.as_ref().unwrap().requests.mutation,
+        Some(MutationKind::Init)
+    );
+}

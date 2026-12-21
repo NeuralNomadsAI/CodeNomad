@@ -91,7 +91,7 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         tools = tools.child(theme::count(file_count(ui.changes.count())).key("git-count"));
     }
     let mut panel = theme::panel()
-        .key("git-panel")
+        .key(theme::PANEL_KEY)
         .role("region")
         .label(title)
         .child(context)
@@ -132,7 +132,7 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         }
     }
     let body = if ui.mode == Mode::Workspace {
-        workspace
+        theme::body(workspace)
     } else if ui.repository() == Repository::Uninitialized {
         let mut init = button(
             s,
@@ -157,12 +157,12 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             )
             .child(layout::action_row().pad(Space::Md).child(init))
     } else {
-        match ui.mode {
+        theme::body(match ui.mode {
             Mode::Changes => changes_panel::view(s, ui, width, &mut overlay),
             Mode::History if ui.history.selected.is_some() => detail::view(s, ui),
             Mode::History => history::view(s, ui),
             Mode::Workspace => el(),
-        }
+        })
     };
     theme::dock(theme::with_overlays(panel.child(body), overlay), width)
 }

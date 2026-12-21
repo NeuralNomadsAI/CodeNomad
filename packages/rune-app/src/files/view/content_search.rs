@@ -6,7 +6,7 @@ use crate::{
 };
 use rune::{El, Key, Mods, TextEdit, Tx};
 use rune_theme_codenomad::{
-    catalogue, document_reader as theme,
+    catalogue, git_panel,
     layout::{self, Layout},
     workspace_tree::search as search_theme,
 };
@@ -62,6 +62,7 @@ fn focus_result(s: &mut State, indices: impl Iterator<Item = usize>, tx: &mut Tx
     ui.content_search.selected = Some(index);
     let key = format!("files-content-search-result-{index}");
     tx.focus_when_shown(&key, true);
+    git_panel::reveal_viewport(tx, SCROLL_KEY);
     tx.scroll_into_view_in(SCROLL_KEY, key);
     true
 }
@@ -359,9 +360,8 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
     }
 
     rune::col().full_width().remaining().child(header).child(
-        ui.content_search
-            .scroll
-            .apply::<State>(theme::viewport(body, true), SCROLL_KEY)
+        git_panel::saved_scroll::<State>(SCROLL_KEY, &ui.content_search.scroll)
+            .child(body)
             .hover_scrollbar(),
     )
 }

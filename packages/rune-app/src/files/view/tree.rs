@@ -1,7 +1,7 @@
 use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
-    Space, document_reader as theme, feedback,
+    Space, document_reader as theme, feedback, git_panel,
     layout::{self, Layout},
     workspace_tree,
 };
@@ -218,8 +218,8 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         .children(validation)
         .children(super::content_search::saved_results_bar(s, ui, touch, rtl))
         .child(
-            ui.tree_scroll
-                .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll")
+            git_panel::saved_scroll::<State>("workspace-tree-scroll", &ui.tree_scroll)
+                .child(contents)
                 .hover_scrollbar(),
         );
     let surface = if ui.shell_managed {
