@@ -304,10 +304,28 @@ its pending lookup and returning keeps the stale jump and resize anchor cleared.
 
 ### Excerpt previews
 
-The hover/focus excerpt owner (`packages/rune-app/src/timeline/preview.rs`)
-uses a resident block or a nearby batch of 12, prioritizing the current
-target. Up to 512 cached entries revalidate after 30 seconds on demand.
-Obsolete demand cancels; excerpt reads leave transcript windows untouched.
+Focus a timeline marker with the keyboard. Escape dismisses its excerpt
+and leaves focus on the marker. In the [rail tests](../packages/rune-app/src/timeline/preview/tests.rs),
+hovering opens the preview again, resizing dismisses it and a held touch
+keeps it closed. Reading an excerpt leaves the transcript window in place.
+
+If the excerpt is missing, follow these decisions:
+
+1. [`preview_text`](../packages/rune-app/src/timeline/preview.rs) prefers a
+   resident block matching the marker's message, kind, ordinal and continuation
+   flag. For a tool, it can append output from that block.
+2. `candidates` gives the visible target priority, then works outward from
+   the center of the visible rail. It skips reasoning markers, repeated
+   message IDs, resident messages and fresh cache entries. In the fixture,
+   `marker-39` puts `message-39` first in a batch of 12.
+3. The [client](../crates/codenomad-client/src/timeline/previews.rs) rejects
+   duplicate or unexpected response IDs. The [plugin](../packages/opencode-plugins/src/opencode/session-pruning/outline-preview.ts)
+   reads the batch in one transaction. In the [concurrent write fixture](../packages/opencode-plugins/src/opencode/session-pruning/navigation-projections.test.ts),
+   both excerpts still say `old` after a writer replaces both rows between reads.
+4. A successful response caches even missing entries. An absence recorded
+   at 10 seconds is fresh at 20 and eligible again on demand at 41.
+   Tabs share a 512-entry budget within one window. A changed request list
+   cancels the previous read; a failed read keeps earlier excerpts.
 
 ## Validation
 
