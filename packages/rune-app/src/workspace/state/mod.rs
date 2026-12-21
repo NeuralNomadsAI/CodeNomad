@@ -44,7 +44,7 @@ mod session_targets;
 #[cfg(test)]
 use session_targets::can_open_session_target;
 pub(crate) use session_targets::{
-    LoadedSessionCandidate, SessionTarget, open_session_target, visit_loaded_session_targets,
+    SessionTarget, open_session_target, visit_loaded_session_targets,
 };
 mod snapshot;
 mod snapshot_fallback;

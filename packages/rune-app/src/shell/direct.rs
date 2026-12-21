@@ -264,6 +264,7 @@ impl Host {
         }
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn clear_pending_push_route(&mut self) {
         self.pending_push_route = None;
         self.push_route_in_flight = None;
