@@ -182,8 +182,10 @@ removes the optimistic row and leaves `next draft` in the composer.
 
 For another conversation in the same project, inspect the resolved text and
 input kind. In the fixture, a custom command with a 40 KiB argument becomes
-`/inspect [pasted #1]`. An ordinary prompt of similar length starting with
-`/btw` becomes one literal `[pasted #1]`, keeping it on the prompt path.
+`/inspect [pasted #1]`. For an ordinary prompt of similar length starting
+with `/btw`, recall puts the entire text in a paste attachment. The composer sees only
+`[pasted #1]` when choosing the route. [Prompt preparation](../packages/rune-app/src/composer/draft/submission.rs)
+then expands the marker back to the original text.
 For entries read from storage, follow [project history](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
 
 ## Which compact command runs?
