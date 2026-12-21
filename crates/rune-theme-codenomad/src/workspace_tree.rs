@@ -118,7 +118,7 @@ pub fn action_glyph(glyph: &'static Icon) -> El {
 pub type ActionGlyph = &'static Icon;
 
 pub fn with_actions(tree: El, overlays: Vec<El>) -> El {
-    rune_kit::root(tree, overlays)
+    rune_kit::root(tree, overlays).remaining()
 }
 
 /// Virtualized workspace tree rows with scroll anchoring disabled (`no_scroll_anchor`),
