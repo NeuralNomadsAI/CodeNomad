@@ -3,68 +3,61 @@ import {readFile} from 'node:fs/promises'
 import {directory,project,releasePage} from './context.mjs'
 
 export async function checkConfigFiles(page, ui, ctx) {
-  const {click,section,visible,mirrorTextbox,fillField} = ui
-  const chooseOtherFile = async () => {
-    await page.getByRole('combobox',{name:'File',exact:true}).press('Enter')
-    await page.getByRole('option',{name:'OpenCode Global Config — ~/.config/opencode/opencode.json',exact:true}).press('Enter')
-  }
+  const {controls,click,pick,section,visible,mirrorTextbox,focusField,fillField} = ui
+  const chooseOtherFile = () => pick('File','OpenCode Global Config — ~/.config/opencode/opencode.json')
   await click('Settings')
   await section('Config Files')
   const draft = '{ "my draft": true }\n'
   await fillField('Config Files',draft)
   ctx.configVersion = 'c'.repeat(64)
   ctx.configContent = '{\r\n  "external": true\r\n}\r\n'
-  await page.getByRole('button',{name:'Save',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Save',exact:true}).press('Enter')
   await visible('The file changed on disk. Your draft was kept.')
-  const editor = page.locator('textarea:focus').and(page.getByRole('textbox',{name:'Config Files',exact:true}))
-  if (!await editor.count()) await page.touchscreen.tap(96,182)
-  await editor.waitFor()
+  const editor = await focusField('Config Files')
   await page.keyboard.press('Control+a')
   assert.equal(await editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),draft)
   assert.equal(ctx.configWrites,0)
   assert.equal(ctx.configContent,'{\r\n  "external": true\r\n}\r\n')
-  await page.getByRole('button',{name:'Reload',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Reload',exact:true}).press('Enter')
   await visible('Discard unsaved changes before continuing?')
-  await page.getByRole('button',{name:'Discard changes',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Discard changes',exact:true}).press('Enter')
 
-  await mirrorTextbox('Config Files').waitFor({state:'attached'})
-  if (!await editor.count()) await page.touchscreen.tap(96,182)
-  await editor.fill('{\n  // edited\n  "key": invalid\n}\n')
+  await fillField('Config Files','{\n  // edited\n  "key": invalid\n}\n')
   await visible('Unsaved changes')
   await visible('Syntax error on line 3')
   await chooseOtherFile()
   await visible('Discard unsaved changes before continuing?')
-  await page.getByRole('button',{name:'Keep editing',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Keep editing',exact:true}).press('Enter')
   await visible('Unsaved changes')
   const beforeReads = ctx.configReads
-  await page.getByRole('button',{name:'Save',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Save',exact:true}).press('Enter')
   await visible('Config file saved.')
   assert.equal(ctx.configWrites,1)
   assert.equal(ctx.configReads,beforeReads+1,'A lost save receipt must be confirmed by one GET')
   assert.equal(ctx.configContent,'{\r\n  // edited\r\n  "key": invalid\r\n}\r\n')
   await section('Advanced')
-  const whitespace = page.getByRole('checkbox',{name:'Hide whitespace-only changes',exact:true})
+  const whitespace = controls.getByRole('checkbox',{name:'Hide whitespace-only changes',exact:true})
   assert.equal(await whitespace.getAttribute('aria-checked'),'true')
   await whitespace.press('Enter')
-  await page.getByRole('checkbox',{name:'Hide whitespace-only changes',checked:false,exact:true}).waitFor({state:'attached'})
+  await controls.getByRole('checkbox',{name:'Hide whitespace-only changes',checked:false,exact:true}).waitFor({state:'attached'})
   assert.deepEqual(ctx.writes,[{settings:{hideDiffWhitespaceChanges:false}}])
-  assert.equal(await page.getByRole('button',{name:'Focus existing window on second launch',exact:true}).count(),0)
-  assert.deepEqual(await page.getByRole('checkbox').allTextContents(),[
+  assert.equal(await controls.getByRole('button',{name:'Focus existing window on second launch',exact:true}).count(),0)
+  assert.deepEqual(await controls.getByRole('checkbox').evaluateAll(els => els.map(el => el.getAttribute('aria-label') || el.textContent)),[
     'Auto-cleanup blank sessions',
     'Keep subagent idle markers',
     'Provider credit balance',
     'Hide whitespace-only changes','Respect .gitignore files',
     'Hold long assistant replies',
   ])
-  for (const setting of await page.getByRole('checkbox').all()) {
+  for (const setting of await controls.getByRole('checkbox').all()) {
     assert.equal(await setting.getAttribute('aria-disabled'),null)
   }
-  const info = page.getByRole('button',{name:'Hold long assistant replies',exact:true})
+  const info = controls.getByRole('button',{name:'Hold long assistant replies',exact:true})
   assert.equal(await info.getAttribute('aria-description'),'Stop following automatically when a streaming reply grows beyond the viewport.')
   await info.press('Enter')
   assert.deepEqual(ctx.writes,[{settings:{hideDiffWhitespaceChanges:false}}])
-  await page.getByRole('button',{name:'Environment Variables (0 variables)',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'Show value',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Environment Variables (0 variables)',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Show value',exact:true,disabled:false}).press('Enter')
   await fillField('Variable name','CN_FIXTURE')
   // Move directly from the name to the value on Rune's input bridge.
   await page.keyboard.press('Tab')
@@ -78,9 +71,9 @@ export async function checkConfigFiles(page, ui, ctx) {
   await page.keyboard.press('Tab')
   await valueMirror.waitFor({state:'attached',timeout:15000})
   assert.equal(await valueMirror.evaluate(el => el.textContent?.includes('fixture') || [...el.attributes].some(attr => attr.value.includes('fixture'))),false,'Blurred password mirror must not expose secret value')
-  assert(!(await page.locator('[data-rune-a11y]').innerText()).includes('fixture'),'Mirror must never expose secret value')
-  await page.getByRole('button',{name:'Add variable',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'CN_FIXTURE',exact:true}).waitFor({state:'attached'})
+  assert(!(await controls.innerText()).includes('fixture'),'Mirror must never expose secret value')
+  await controls.getByRole('button',{name:'Add variable',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'CN_FIXTURE',exact:true}).waitFor({state:'attached'})
   assert.deepEqual(ctx.secureEnvVars,['CN_FIXTURE'])
   assert.deepEqual(ctx.writes,[{settings:{hideDiffWhitespaceChanges:false}}])
   console.log(JSON.stringify({fixture:'config-files',configWrites:ctx.configWrites,hideWhitespace:ctx.hideWhitespace,environmentStored:true}))
@@ -344,10 +337,13 @@ export async function checkNotifications(page, ui, ctx) {
     id:'toast-fixture',type:'tui.toast.show',data:{title:'Fixture toast',message,variant:'info',duration:2000},
   }}
   stream.write(`data: ${JSON.stringify(envelope)}\n\n`)
-  const live = page.locator('[role="status"][aria-live="polite"]').filter({hasText:message})
+  const live = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]').filter({hasText:message})
   await live.waitFor({state:'attached'})
   assert.equal(await live.textContent(),`Fixture toast\n${message}`)
-  const bubble = page.getByText(message,{exact:true})
+  const toast = controls.getByRole('status',{name:'Fixture toast',exact:true})
+  await toast.waitFor({state:'attached'})
+  assert.equal(await toast.getAttribute('aria-description'),message)
+  const bubble = toast.getByText(message,{exact:true})
   await bubble.waitFor({state:'attached'})
   const unreadBell = 'More actions · 1 unread'
   const bell = controls.getByRole('button',{name:unreadBell,exact:true})
@@ -358,14 +354,15 @@ export async function checkNotifications(page, ui, ctx) {
     image.src = src
     await image.decode()
   },unreadIcon)
-  await bubble.waitFor({state:'detached',timeout:4000})
+  await toast.waitFor({state:'detached',timeout:4000})
+  assert.equal(await bubble.count(),0)
   assert.equal(await bell.count(),1,'Expiration leaves the history entry unread')
   assert.equal(await favicon.getAttribute('href'),unreadIcon)
 
   await click('Settings')
   await section('Notifications')
-  const switcher = page.getByRole('checkbox',{name:'Notify when the app is focused',exact:true})
-  const table = page.getByRole('table',{name:'Where each notification appears',exact:true})
+  const switcher = controls.getByRole('checkbox',{name:'Notify when the app is focused',exact:true})
+  const table = controls.getByRole('table',{name:'Where each notification appears',exact:true})
   await table.waitFor({state:'attached'})
   for (const heading of ['Notification','On screen','History','System']) {
     assert.equal(await table.getByRole('columnheader',{name:heading,exact:true}).count(),1)
@@ -390,15 +387,15 @@ export async function checkNotifications(page, ui, ctx) {
     assert.equal(await focusedName(),name)
   }
   assert.deepEqual(await page.evaluate(()=>window.permissionGestures),[])
-  const history = page.getByRole('checkbox',{name:'Copy confirmations · History',exact:true})
+  const history = table.getByRole('checkbox',{name:'Copy confirmations · History',exact:true})
   const historySaved = page.waitForResponse(response=>response.request().method()==='PATCH'
     && response.request().postDataJSON()?.settings?.notificationRouting?.copy?.history===true)
   await history.press('Enter')
   await historySaved
-  await page.getByRole('checkbox',{name:'Copy confirmations · History',exact:true,checked:true}).waitFor({state:'attached'})
+  await table.getByRole('checkbox',{name:'Copy confirmations · History',exact:true,checked:true}).waitFor({state:'attached'})
   assert.deepEqual(await page.evaluate(()=>window.permissionGestures),[])
-  await page.getByRole('checkbox',{name:'Copy confirmations · System',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'Request permission',exact:true}).waitFor({state:'detached'})
+  await table.getByRole('checkbox',{name:'Copy confirmations · System',exact:true}).press('Enter')
+  await controls.getByRole('button',{name:'Request permission',exact:true}).waitFor({state:'detached'})
   assert.deepEqual(await page.evaluate(()=>window.permissionGestures),[true])
   const patch = page.waitForResponse(response=>response.request().method()==='PATCH'
     && response.request().postDataJSON()?.settings?.osNotificationsAllowWhenVisible===true)
