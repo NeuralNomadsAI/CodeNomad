@@ -460,8 +460,8 @@ impl Picker {
             return false;
         };
         match (token, item) {
-            (Query::Command(_), Item::Command(command)) if edit.text.starts_with('/') => {
-                self.commands.choose(edit, command)
+            (Query::Command(range), Item::Command(command)) if edit.text.starts_with('/') => {
+                self.commands.choose(edit, range.clone(), command)
             }
             (Query::Mention(range), _) if self.token(edit).as_ref() == Some(token) => {
                 let mode = if !self.attachments_supported {

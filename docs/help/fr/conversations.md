@@ -87,7 +87,7 @@ Les brouillons sont un état de travail côté client, pas des messages natifs p
 
 ## Commandes et mode shell {#commands-shell}
 
-1. Tapez `/` et sélectionnez une commande personnalisée découverte, puis fournissez ses arguments.
+1. Tapez `/` et choisissez une commande personnalisée, puis saisissez ses arguments. Pour utiliser un brouillon comme arguments, tapez `/` au début du brouillon et choisissez la commande. Le texte après le curseur est conservé.
 2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide — ou pendant la lecture de la conversation avec une zone de saisie vide — pour lui donner le focus et entrer en **Mode shell**.
 3. Envoyez la commande. La commande et sa sortie apparaissent dans la conversation comme un appel shell de l’agent. Pour quitter le mode shell sans l’exécuter, utilisez Échap, ou Retour arrière dans un champ vide.
 
