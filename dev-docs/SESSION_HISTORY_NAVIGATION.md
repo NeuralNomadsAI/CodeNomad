@@ -333,6 +333,29 @@ resume toward the active marker. The fixture uses a local notification
 and disables the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
 to keep network timing out of the measurement.
 
+#### A queued prompt disappears during a scroll
+
+In the [wheel replay tests](../packages/rune-app/src/chat/reader/resume_tests/replay_inbox_and_queue.rs),
+the reader is restoring a position on queued prompt A, followed by B.
+Scroll down 40 px and remove A before the next frame. The top of B should
+land 40 px above the top of the transcript, within 3 px in the fixture.
+
+Compare the two ways A disappears. A remote
+[inbox removal](../packages/rune-app/src/chat/events/content.rs) can arrive
+first, or the [local cancellation](../packages/rune-app/src/chat/queue/sync.rs)
+can finish before any inbox event. Both paths compare the old and new
+queues before replacing the rows.
+
+[`queue_replay_replacement`](../packages/rune-app/src/chat/reading/frame_restore.rs)
+looks forward from A in the old queue for the first item still present
+in the new one. It gives B an initial offset of zero. If no later item
+survives, it chooses `Latest`. The [replay code](../packages/rune-app/src/chat/reading/replay.rs)
+measures the changed layout and applies the accepted wheel movement from
+the replacement position. This is how B ends up at −40 px.
+
+If the user chose Edit, follow the [withdrawn text](PROMPT_DELIVERY.md#where-did-the-queued-prompt-go-after-edit)
+separately from the reading position.
+
 #### A search result moves after a filter change
 
 Center a match in a long message, change the Message content filter, then

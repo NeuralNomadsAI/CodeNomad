@@ -110,6 +110,33 @@ such as `data:;base64,abc` triggers HTTP 400.
 | Local command channel | `queued_input` holds one submission because the channel is full. Even a `Steer` prompt can wait here. | `poll_queued_input` retries only on the same channel for up to ten seconds. A timeout or channel replacement rejects the waiting attempt locally. |
 | OpenCode inbox | `follow_up_delivery` selects `Queue` while the conversation is running. The alternate action reverses the configured choice. | The client still sends a POST. A matching [inbox item](../packages/rune-app/src/chat/queue/sync.rs) can confirm delivery before the prompt appears in history. |
 
+### Where did the queued prompt go after Edit?
+
+**Edit queued prompt** withdraws an editable inbox item before putting its
+text in the composer. The [queue action](../packages/rune-app/src/chat/queue/actions.rs)
+captures the text and the current draft. The [client](../crates/codenomad-client/src/inbox.rs)
+sends the same `DELETE` as **Remove queued prompt**. On failure the
+[queue](../packages/rune-app/src/chat/queue/sync.rs) reports the error and
+requests a fresh inbox.
+
+Follow `q1` in the [recovery test](../packages/rune-app/src/chat/queue/tests/edit_and_draft_recovery.rs).
+Suspend the tab while the DELETE is in flight. The server replies `204`.
+The draft stays empty and `saved_edit` holds “Preserve me”. Even after a
+fresh inbox lists `q2`, another edit stays blocked until the user deals
+with the saved text.
+
+The [recovery controls](../packages/rune-app/src/chat/queue/view.rs) offer
+three choices. **Copy** keeps the saved text available. **Cancel editing**
+discards it. **Edit queued prompt** takes the saved text and
+[replaces the draft](../packages/rune-app/src/chat/queue.rs), including
+any text entered since the withdrawal.
+
+Now edit `q2` and type “typed meanwhile” before the reply. The
+[draft check](../packages/rune-app/src/composer/actions/mod.rs) compares
+text, attachments and Shell mode. The typed text stays in the composer
+and “Second queued” goes to `saved_edit`. Entering Shell mode can trigger
+the same protection even when the text field still looks empty.
+
 ## Client session instructions before dispatch
 
 In the [composer test](../packages/rune-app/src/composer/actions/tests.rs),
