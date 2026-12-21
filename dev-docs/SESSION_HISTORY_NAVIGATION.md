@@ -233,6 +233,17 @@ sends `{}` and requires `{"type":"through","messageID":"prompt"}`. On a match,
 the new session while the ticket stays current and no selection or search jump
 is pending; otherwise the fork stays in the session list.
 
+**Check the sidebar before and after reopening the project.** A fork
+appears at the root on both reads. In `session.forked`, `data.parentID`
+names the source copied through the chosen boundary. The
+[catalogue observer](../crates/codenomad-client/src/stream/catalogue/observe.rs)
+requests a refresh. Only `session.created` with a valid parent can emit
+[`ChildCreated`](../crates/codenomad-client/src/stream/catalogue/activity.rs).
+Compare the [live events](../crates/codenomad-client/src/stream/catalogue/tests.rs)
+with the [directory pages](../crates/codenomad-client/src/catalog_tests/session_pages_and_active.rs):
+`ses_fork` lists `ses_root` in `fork.sessionID`, while `ses_child_new`
+and `ses_child_old` carry `parentID` and appear under `ses_root`.
+
 In the reverse race (`an_append_racing_the_tail_fork_deletes_only_the_created_copy`),
 a row `appended` lands after the tail scan, so `{}` creates `copy` with boundary
 `{"type":"through","messageID":"appended"}`. Once `data.id` is a valid distinct

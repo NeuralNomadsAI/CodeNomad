@@ -146,7 +146,7 @@ Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann
 
 Rückgängig setzt den ursprünglichen Text anstelle des Entwurfs ins Eingabefeld und stoppt zuvor eine laufende Antwort. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.
 
-1. Wählen Sie an einer Nachricht **Nach dieser Nachricht abzweigen (Fork)**, um nach diesem Punkt eine Unterhaltung anzulegen, ohne das Original zu ersetzen.
+1. Wählen Sie **Nach dieser Nachricht abzweigen (Fork)**, um ab dieser Stelle eine eigene Unterhaltung zu beginnen. Die Kopie erscheint auf der obersten Ebene der Sitzungsliste. Das Original bleibt erhalten.
 2. Prüfen Sie zum Rückgängigmachen **Änderungen bis hierhin rückgängig machen (löscht Nachrichten)** sorgfältig. Die Palette bietet **Letzte Nachricht rückgängig machen** beim neuesten Gesprächsbeitrag an, wenn eine Benutzernachricht rückgängig gemacht werden kann, und **Letzte Nachricht wiederherstellen**, wenn eine Rücknahme vorgemerkt ist.
 3. Prüfen Sie bei fehlgeschlagener Ausführung vor erneutem Senden **Sitzungsfehler**, den Antwortfehler und gegebenenfalls Details unter **Senden fehlgeschlagen**.
 

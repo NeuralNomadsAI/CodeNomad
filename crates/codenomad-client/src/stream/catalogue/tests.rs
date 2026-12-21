@@ -775,6 +775,27 @@ fn session_activity_overflow_emits_activity_overflow_hint() {
 }
 
 #[test]
+fn fork_refreshes_the_catalogue_without_registering_a_child() {
+    let (watch, _task) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+        Arc::new(|| {}),
+    );
+    watch.signals.observe(&json!({
+        "type": "instance.event", "instanceId": "ws1",
+        "event": {
+            "type": "session.forked", "location": {"directory": "/repo"},
+            "data": {"sessionID": "ses_fork", "parentID": "ses_root",
+                     "boundary": {"type": "through", "messageID": "msg_answer"}}
+        }
+    }));
+    assert!(matches!(
+        watch.take(),
+        CatalogueChanges::Workspaces(ids) if ids == HashSet::from(["ws1".into()])
+    ));
+    assert!(watch.take_session_activity().1.is_empty());
+}
+
+#[test]
 fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
     let (watch, _task) = CatalogueWatch::new(
         Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
@@ -782,7 +803,6 @@ fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
     );
     for frame in [
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","created":100,"location":{"directory":"/repo"},"data":{"sessionID":"ses_child","parentID":"ses_root","title":"Explore"}}}),
-        json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.forked","created":200,"location":{"directory":"/repo"},"data":{"sessionID":"ses_fork","parentID":"ses_root"}}}),
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.renamed","location":{"directory":"/repo"},"data":{"sessionID":"ses_child","title":"Renamed child"}}}),
         // Rejected: root session (no parentID), self-parent, scheduled session, foreign workspaceID.
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_root_only","parentID":null}}}),
@@ -808,16 +828,6 @@ fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
                     parent_id: "ses_root".into(),
                     title: "Explore".into(),
                     updated: 100,
-                },
-                Some("/repo".into()),
-            ),
-            (
-                "ws1".into(),
-                "ses_fork".into(),
-                SessionActivityKind::ChildCreated {
-                    parent_id: "ses_root".into(),
-                    title: String::new(),
-                    updated: 200,
                 },
                 Some("/repo".into()),
             ),
