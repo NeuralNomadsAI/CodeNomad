@@ -1,7 +1,7 @@
 use super::*;
 use rune_theme_codenomad::search_field::{FieldSize, SearchField};
 
-pub(super) fn view(s: &State, ui: &Ui, scroll_panel: bool) -> El {
+pub(super) fn view(s: &State, ui: &Ui) -> El {
     let name = t("gitPanel.filter");
     let filter_input = SearchField::boxed(
         layout::hinted_field(&ui.filter, name)
@@ -22,8 +22,7 @@ pub(super) fn view(s: &State, ui: &Ui, scroll_panel: bool) -> El {
     )
     .build();
     let filter_bar = theme::filter_bar(filter_input).key("git-filter-bar");
-    let mut body =
-        files_panel::saved_scroll::<State>("git-history-list", &ui.history_scroll, scroll_panel);
+    let mut body = files_panel::saved_scroll::<State>("git-history-list", &ui.history_scroll);
     let filter = (!ui.filter.text.is_empty()).then(|| ui.filter.text.to_lowercase());
     let has_commits = ui
         .history
@@ -102,7 +101,7 @@ pub(super) fn view(s: &State, ui: &Ui, scroll_panel: bool) -> El {
         body =
             body.child(theme::note(t("instanceInfo.loading"), "status").key("git-history-loading"));
     }
-    files_panel::body_column(scroll_panel)
+    files_panel::pane_column()
         .child(filter_bar)
-        .child(files_panel::viewport(body, scroll_panel))
+        .child(body.hover_scrollbar())
 }

@@ -4,33 +4,26 @@ use crate::git::{
     menu,
 };
 
-pub(super) fn view(
-    s: &State,
-    ui: &Ui,
-    width: f32,
-    scroll_panel: bool,
-    overlay: &mut Vec<El>,
-) -> El {
-    let mut body =
-        files_panel::saved_scroll::<State>("git-changes-body", &ui.changes_scroll, scroll_panel)
-            .on_drawn_layout_tx(action(s, |s, bounds, _| {
-                if let Some(ui) = &mut s.git.owner {
-                    ui.body_bounds = bounds;
+pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
+    let mut body = files_panel::saved_scroll::<State>("git-changes-body", &ui.changes_scroll)
+        .on_drawn_layout_tx(action(s, |s, bounds, _| {
+            if let Some(ui) = &mut s.git.owner {
+                ui.body_bounds = bounds;
+            }
+        }))
+        .on_key({
+            let scope = s.input_scope.clone();
+            move |s: &mut State, key, _| {
+                if key.key == rune::Key::Escape
+                    && key.mods == rune::Mods::default()
+                    && s.current_scope(&scope)
+                    && let Some(ui) = &mut s.git.owner
+                {
+                    return ui.changes.clear_bulk();
                 }
-            }))
-            .on_key({
-                let scope = s.input_scope.clone();
-                move |s: &mut State, key, _| {
-                    if key.key == rune::Key::Escape
-                        && key.mods == rune::Mods::default()
-                        && s.current_scope(&scope)
-                        && let Some(ui) = &mut s.git.owner
-                    {
-                        return ui.changes.clear_bulk();
-                    }
-                    false
-                }
-            });
+                false
+            }
+        });
     let status = ui.requests.slot(Lane::Changes);
     if ui.changes.truncated {
         body = body.child(theme::note(
@@ -125,7 +118,7 @@ pub(super) fn view(
         }
         body = body.child(group);
     }
-    files_panel::viewport(body, scroll_panel)
+    body.hover_scrollbar()
 }
 
 fn section_bulk_action(s: &State, ui: &Ui, section: Section) -> Option<El> {

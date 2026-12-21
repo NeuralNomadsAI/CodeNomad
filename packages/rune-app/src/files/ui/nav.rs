@@ -68,7 +68,7 @@ impl Ui {
     fn focus_row(&mut self, path: String, tx: &mut rune::Tx) {
         let key = format!("file-row-{path}");
         tx.focus_when_shown(&key, true);
-        rune_theme_codenomad::files_panel::reveal_item(tx, key);
+        tx.scroll_into_view_in("workspace-tree-scroll", key);
         self.tree.select(path);
     }
 }

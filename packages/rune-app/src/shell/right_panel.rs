@@ -214,16 +214,16 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 (None, RightPanelTab::Files) => {
                     let mut overlays = Vec::new();
                     let tree = if crate::git::mode(s) == crate::git::Mode::Workspace {
-                        crate::files::tree(
-                            s,
-                            width,
-                            touch,
-                            s.git.owner.is_some().then_some(&mut overlays),
-                        )
+                        if s.git.owner.is_some()
+                            && let Some(menu) = crate::files::tree_overlay(s, width, touch)
+                        {
+                            overlays.push(menu);
+                        }
+                        crate::files::tree(s, width, touch)
                     } else {
                         rune::el()
                     };
-                    crate::git::panel(s, width, tree, overlays).remaining()
+                    crate::git::panel_with_overlays(s, width, tree, overlays).remaining()
                 }
                 (None, RightPanelTab::Missions) => workspace::mission_panel(s, touch).remaining(),
                 (None, RightPanelTab::Status) => {

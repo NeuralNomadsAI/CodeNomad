@@ -5,159 +5,111 @@ use crate::{
     primitives::{ScrollBookmark, scroll},
     tokens,
 };
-use rune::{El, ScrollSpec, Tx, col};
+use rune::{El, Key, ScrollSpec, Tx, col};
 
 pub const PANEL_KEY: &str = "git-panel";
 
-const LIST_KEYS: [&str; 5] = [
-    "workspace-tree-scroll",
-    "workspace-content-search-scroll",
-    "git-changes-body",
-    "git-history-list",
-    "git-history-detail",
-];
-const INIT_KEY: &str = "git-init-empty";
-
-fn vertical_span(rect: [f32; 4]) -> (f32, f32) {
-    (rect[1], rect[3])
+fn panel_height(rect: [f32; 4]) -> f32 {
+    rect[3]
 }
 
-fn top_edge(rect: [f32; 4]) -> f32 {
-    rect[1]
-}
-
-fn bottom_edge(rect: [f32; 4]) -> f32 {
-    rect[1] + rect[3]
-}
-
-fn min_list_height() -> f32 {
+/// Minimum height reserved for the active Files list viewport (at most two rows, bounded by the
+/// panel's own height so revealing the list inside `git-panel` never clips its top or bottom).
+fn list_min_height() -> f32 {
     let row = if layout::touch_controls() {
         TOUCH_ROW_MIN_HEIGHT
     } else {
         DESKTOP_ROW_MIN_HEIGHT
     };
-    row * 2.0
-}
-
-fn visible_vertical_band(panel_y: f32, panel_h: f32) -> (f32, f32) {
-    let panel_bottom = panel_y + panel_h;
-    let [_, vis_y, _, vis_h] = crate::theme_context::visible_viewport();
-    if vis_y.is_finite() && vis_h.is_finite() && vis_h > 0.0 {
-        let vis_top = vis_y.max(0.0);
-        let vis_bottom = vis_top + vis_h;
-        (panel_y.max(vis_top), panel_bottom.min(vis_bottom))
-    } else {
-        (panel_y, panel_bottom)
+    let base = row * 2.0;
+    match rune::memo::layout_with(PANEL_KEY, panel_height) {
+        Some(height) if height.is_finite() && height > 0.0 => base.min(height),
+        _ => base,
     }
 }
 
-/// Whether the outer Files panel scrolls as a single vertical viewport because the visible
-/// space below its chrome cannot fit two panel rows (or an uninitialized panel's content).
-pub fn scrolls_panel() -> bool {
-    let Some((panel_y, panel_h)) = rune::memo::layout_with(PANEL_KEY, vertical_span) else {
-        return false;
-    };
-    if !panel_y.is_finite() || !panel_h.is_finite() || panel_h <= 0.0 {
-        return false;
-    }
-    let (vis_top, vis_bottom) = visible_vertical_band(panel_y, panel_h);
-    if let Some(list_top) = LIST_KEYS
-        .iter()
-        .find_map(|key| rune::memo::layout_with(key, top_edge))
-        && list_top.is_finite()
-    {
-        let available = (vis_bottom - list_top.max(vis_top)).max(0.0);
-        return available < min_list_height();
-    }
-    if let Some(init_bottom) = rune::memo::layout_with(INIT_KEY, bottom_edge) {
-        return init_bottom.is_finite() && init_bottom > vis_bottom + 0.5;
-    }
-    false
-}
-
-pub fn panel(scroll_panel: bool) -> El {
-    let base = col()
+/// Permanent native vertical scroller for the Files panel, active only when its chrome plus the
+/// bounded list floor overflows the available height.
+pub fn panel() -> El {
+    col()
         .full_width()
         .full_height()
         .min_h(0.0)
-        .fill(tokens(dark()).color("surface-secondary"));
-    if scroll_panel {
-        base.scroll(ScrollSpec {
+        .fill(tokens(dark()).color("surface-secondary"))
+        .scroll(ScrollSpec {
             stick_bottom: false,
         })
-    } else {
-        base
-    }
 }
 
-pub fn with_overlays(panel: El, overlays: Vec<El>, scroll_panel: bool) -> El {
-    let surface = if scroll_panel {
-        panel.hover_scrollbar()
-    } else {
-        layout::plain_scroll_area(panel)
-    };
-    rune_kit::root(surface, overlays)
+pub fn with_overlays(panel: El, overlays: Vec<El>) -> El {
+    rune_kit::root(panel.hover_scrollbar(), overlays)
 }
 
-/// Column inside the Files panel that takes remaining height when inner lists scroll and
-/// expands to natural content height when the outer Files panel scrolls as one viewport.
-pub fn body_column(scroll_panel: bool) -> El {
-    if scroll_panel {
-        col().full_width()
-    } else {
-        col().full_width().remaining()
-    }
+/// Flex column inside `git-panel` that grows to fill remaining height at normal sizes while
+/// preserving its children's natural minimum height (`bars + list_min_height`) when tight.
+pub fn pane_column() -> El {
+    col().full_width().grow(1.0)
 }
 
-/// Wraps a Workspace checkout surface: flows directly inside the outer Files panel when hosted,
-/// or retains its own overlay root when rendered without an enclosing `git-panel`.
-pub fn checkout_container(
-    surface: El,
-    local_overlays: Vec<El>,
-    hosted: bool,
-    scroll_panel: bool,
-) -> El {
+/// Wraps a Workspace checkout surface: flows directly inside `git-panel` when hosted, or retains
+/// its own overlay root when rendered without an enclosing `git-panel`.
+pub fn checkout_container(surface: El, local_overlays: Vec<El>, hosted: bool) -> El {
     if hosted {
-        body_column(scroll_panel).child(surface)
+        pane_column().child(surface)
     } else {
         crate::workspace_tree::with_actions(surface, local_overlays)
     }
 }
 
-/// Inner mode viewport: scrolls independently at normal heights and becomes an auto-height
-/// column (keeping the same `*-scroll-area` tree path) when the outer panel scrolls.
-pub fn saved_scroll<S: 'static>(
-    key: &'static str,
-    bookmark: &ScrollBookmark,
-    scroll_panel: bool,
-) -> El {
-    if scroll_panel {
-        col().full_width().key(key)
-    } else {
-        bookmark.apply::<S>(scroll(), key)
-    }
+fn reveal_viewport(tx: &mut Tx, key: &'static str) {
+    tx.scroll_into_view_in(PANEL_KEY, key);
 }
 
-pub fn viewport(el: El, scroll_panel: bool) -> El {
-    if scroll_panel {
-        layout::plain_scroll_area(el)
-    } else {
-        el.hover_scrollbar()
-    }
-}
-
-pub fn reveal_item(tx: &mut Tx, key: impl Into<String>) {
-    tx.scroll_into_view(key);
+/// Permanent inner mode viewport with its own `ScrollBookmark`, bounded minimum height and
+/// automatic outer-panel reveal on focus entry and internal keyboard navigation.
+pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) -> El {
+    bookmark
+        .apply::<S>(scroll(), key)
+        .min_h(list_min_height())
+        .on_focus_within_change_any(move |within, tx| {
+            if within {
+                reveal_viewport(tx, key);
+                if let Some(path) = tx.focused_path() {
+                    tx.scroll_into_view_in(key, path);
+                }
+            }
+        })
+        .on_key_preview(move |_: &mut S, ev, tx| {
+            if !ev.mods.ctrl
+                && !ev.mods.alt
+                && !ev.mods.meta
+                && matches!(
+                    ev.key,
+                    Key::Tab
+                        | Key::Up
+                        | Key::Down
+                        | Key::Left
+                        | Key::Right
+                        | Key::Home
+                        | Key::End
+                        | Key::PageUp
+                        | Key::PageDown
+                )
+            {
+                reveal_viewport(tx, key);
+            }
+            false
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::git_panel;
-    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    use rune::{Env, KeyEvent, Mods, Runtime};
 
     #[test]
-    fn single_scroller_keeps_rows_and_bar_reachable_under_touch_and_keyboard() {
+    fn nested_scrollers_keep_rows_and_bar_reachable_under_touch_and_soft_keyboard() {
         struct Test {
             bookmark: ScrollBookmark,
             first_clicks: usize,
@@ -173,8 +125,7 @@ mod tests {
         let mut rt = Runtime::new(
             state,
             |s, cx| {
-                layout::render(cx, |_| {
-                    let scroll_panel = scrolls_panel();
+                layout::render(cx, |cx| {
                     let top = git_panel::context().key("git-context").child(
                         layout::action_row()
                             .child(git_panel::branch("repo".into()).key("git-branch"))
@@ -199,33 +150,36 @@ mod tests {
                         )
                         .key("git-mode"),
                     );
-                    let list = viewport(
-                        saved_scroll::<Test>("git-changes-body", &s.bookmark, scroll_panel)
-                            .children((0..20).map(|n| {
-                                layout::button(&format!("row {n}"), false, move |s: &mut Test| {
-                                    if n == 0 {
-                                        s.first_clicks += 1;
-                                    } else if n == 19 {
-                                        s.last_clicks += 1;
-                                    }
-                                })
-                                .key(format!("row-{n}"))
-                            })),
-                        scroll_panel,
-                    );
-                    let root = panel(scroll_panel)
+                    let list = saved_scroll::<Test>("git-changes-body", &s.bookmark)
+                        .children((0..20).map(|n| {
+                            layout::button(&format!("row {n}"), false, move |s: &mut Test| {
+                                if n == 0 {
+                                    s.first_clicks += 1;
+                                } else if n == 19 {
+                                    s.last_clicks += 1;
+                                }
+                            })
+                            .key(format!("row-{n}"))
+                        }))
+                        .hover_scrollbar();
+                    let root = panel()
                         .key(PANEL_KEY)
                         .child(top)
                         .child(mode_bar)
                         .child(list);
-                    git_panel::dock(with_overlays(root, Vec::new(), scroll_panel), 340.0)
+                    layout::web_root(
+                        git_panel::dock(with_overlays(root, Vec::new()), 340.0),
+                        None,
+                        cx.keyboard_inset(),
+                    )
                 })
             },
-            (340.0, 400.0),
+            (340.0, 320.0),
             Env::new(true, 1.0),
         );
         rt.set_touch_controls(true);
         rt.set_keyboard_inset(240.0);
+        rt.frame(0.0);
         rt.frame(0.0);
 
         let tab = |rt: &mut Runtime<Test>, shift: bool| {
@@ -241,7 +195,7 @@ mod tests {
             rt.frame(0.0);
         };
 
-        // Tabbing from the top bar into the list reaches the first row without clipping it.
+        // Tabbing from the top bar into the list reaches the first row inside the shrunk viewport.
         rt.update(|_, tx| tx.focus("git-mode-segment1", true));
         rt.frame(0.0);
         tab(&mut rt, false);
@@ -249,7 +203,7 @@ mod tests {
         rt.click("row-0");
         assert_eq!(rt.state.first_clicks, 1);
 
-        // Internal Tab across the list reveals the last row via the single outer scroller.
+        // Internal Tab across the list reveals and activates the last row inside the shrunk area.
         for _ in 0..19 {
             tab(&mut rt, false);
         }

@@ -28,11 +28,20 @@ const MODE_NAMES: [&str; 3] = [
     "filesPanel.commits",
 ];
 
-pub(crate) fn panel(s: &State, width: f32, workspace: El, mut overlay: Vec<El>) -> El {
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
+    panel_with_overlays(s, width, workspace, Vec::new())
+}
+
+pub(crate) fn panel_with_overlays(
+    s: &State,
+    width: f32,
+    workspace: El,
+    mut overlay: Vec<El>,
+) -> El {
     let Some(ui) = &s.git.owner else {
         return workspace;
     };
-    let scroll_panel = files_panel::scrolls_panel();
     let title = t("instanceShell.rightPanel.tabs.files");
     let mode = MODES.iter().position(|mode| *mode == super::mode(s));
     let set_mode = action(s, move |s, i, _| {
@@ -90,7 +99,7 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El, mut overlay: Vec<El>) 
     if ui.mode == Mode::Changes && ui.changes.ready() {
         tools = tools.child(theme::count(file_count(ui.changes.count())).key("git-count"));
     }
-    let mut panel = files_panel::panel(scroll_panel)
+    let mut panel = files_panel::panel()
         .key(files_panel::PANEL_KEY)
         .role("region")
         .label(title)
@@ -158,14 +167,14 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El, mut overlay: Vec<El>) 
             .child(layout::action_row().pad(Space::Md).child(init))
     } else {
         match ui.mode {
-            Mode::Changes => changes_panel::view(s, ui, width, scroll_panel, &mut overlay),
-            Mode::History if ui.history.selected.is_some() => detail::view(s, ui, scroll_panel),
-            Mode::History => history::view(s, ui, scroll_panel),
+            Mode::Changes => changes_panel::view(s, ui, width, &mut overlay),
+            Mode::History if ui.history.selected.is_some() => detail::view(s, ui),
+            Mode::History => history::view(s, ui),
             Mode::Workspace => el(),
         }
     };
     theme::dock(
-        files_panel::with_overlays(panel.child(body), overlay, scroll_panel),
+        files_panel::with_overlays(panel.child(body), overlay),
         width,
     )
 }

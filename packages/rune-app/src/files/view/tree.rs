@@ -7,11 +7,19 @@ use rune_theme_codenomad::{
 };
 use std::borrow::Cow;
 
-pub(crate) fn tree(s: &State, width: f32, touch: bool, hoist_overlays: Option<&mut Vec<El>>) -> El {
-    layout::with_source_palette(|| tree_content(s, width, touch, hoist_overlays))
+pub(crate) fn tree(s: &State, width: f32, touch: bool) -> El {
+    layout::with_source_palette(|| tree_content(s, width, touch))
 }
 
-fn tree_content(s: &State, width: f32, touch: bool, hoist_overlays: Option<&mut Vec<El>>) -> El {
+pub(crate) fn tree_overlay(s: &State, width: f32, touch: bool) -> Option<El> {
+    let ui = s.files.as_ref()?;
+    if !ui.shell_managed || ui.content_search.shows_results_pane() {
+        return None;
+    }
+    layout::with_source_palette(|| super::actions::open_overlay(s, ui, width, touch))
+}
+
+fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let Some(ui) = &s.files else {
         return rune::el();
     };
@@ -19,28 +27,21 @@ fn tree_content(s: &State, width: f32, touch: bool, hoist_overlays: Option<&mut 
     let active_locale = crate::strings::locale();
     let rtl = rune_theme_codenomad::catalogue::direction(active_locale) == "rtl";
     let directory = ui.tree.directory();
-    let hosted = hoist_overlays.is_some();
-    let scroll_panel = hosted && files_panel::scrolls_panel();
+    let hosted = s.git.owner.is_some();
     let search_bar = super::content_search::bar(s, ui, touch, rtl);
     let validation = super::content_search::validation_error(ui, rtl);
     if ui.content_search.shows_results_pane() {
-        let surface = files_panel::body_column(scroll_panel)
+        let surface = files_panel::pane_column()
             .key("files-panel")
             .child(search_bar)
             .children(validation)
-            .child(super::content_search::results_pane(
-                s,
-                ui,
-                touch,
-                rtl,
-                scroll_panel,
-            ));
+            .child(super::content_search::results_pane(s, ui, touch, rtl));
         let surface = if ui.shell_managed {
             surface
         } else {
             surface.reading_surface()
         };
-        return files_panel::checkout_container(surface, Vec::new(), hosted, scroll_panel)
+        return files_panel::checkout_container(surface, Vec::new(), hosted)
             .key(format!("workspace-checkout-{directory}"));
     }
     let count = ui.rows.len();
@@ -174,14 +175,11 @@ fn tree_content(s: &State, width: f32, touch: bool, hoist_overlays: Option<&mut 
     .label(t("filesPanel.workspace"))
     .virtual_rows_version(rows_version);
     let mut local_overlays = Vec::new();
-    if ui.shell_managed
+    if !hosted
+        && ui.shell_managed
         && let Some(menu) = super::actions::open_overlay(s, ui, width, touch)
     {
-        if let Some(target) = hoist_overlays {
-            target.push(menu);
-        } else {
-            local_overlays.push(menu);
-        }
+        local_overlays.push(menu);
     }
     let mut status = Vec::new();
     if let Some((success, message)) = &ui.actions.notice {
@@ -220,25 +218,21 @@ fn tree_content(s: &State, width: f32, touch: bool, hoist_overlays: Option<&mut 
         tree,
         status,
     );
-    let surface = files_panel::body_column(scroll_panel)
+    let surface = files_panel::pane_column()
         .key("files-panel")
         .child(search_bar)
         .children(validation)
         .children(super::content_search::saved_results_bar(s, ui, touch, rtl))
-        .child(files_panel::viewport(
-            files_panel::saved_scroll::<State>(
-                "workspace-tree-scroll",
-                &ui.tree_scroll,
-                scroll_panel,
-            )
-            .child(contents),
-            scroll_panel,
-        ));
+        .child(
+            files_panel::saved_scroll::<State>("workspace-tree-scroll", &ui.tree_scroll)
+                .child(contents)
+                .hover_scrollbar(),
+        );
     let surface = if ui.shell_managed {
         surface
     } else {
         surface.reading_surface()
     };
-    files_panel::checkout_container(surface, local_overlays, hosted, scroll_panel)
+    files_panel::checkout_container(surface, local_overlays, hosted)
         .key(format!("workspace-checkout-{directory}"))
 }

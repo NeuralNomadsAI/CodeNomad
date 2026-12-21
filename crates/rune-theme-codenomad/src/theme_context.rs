@@ -59,7 +59,6 @@ thread_local! {
     };
     static SCOPE_CACHE: RefCell<Vec<(ScopeKey, CachedScope)>> = const { RefCell::new(Vec::new()) };
     static WINDOW_SIZE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
-    static VISIBLE_VIEWPORT: std::cell::Cell<[f32; 4]> = const { std::cell::Cell::new([0.0; 4]) };
 }
 
 struct RestoreWindowSize((f32, f32));
@@ -70,20 +69,8 @@ impl Drop for RestoreWindowSize {
     }
 }
 
-struct RestoreVisibleViewport([f32; 4]);
-
-impl Drop for RestoreVisibleViewport {
-    fn drop(&mut self) {
-        VISIBLE_VIEWPORT.with(|cell| cell.set(self.0));
-    }
-}
-
 pub(crate) fn window_size() -> (f32, f32) {
     WINDOW_SIZE.with(std::cell::Cell::get)
-}
-
-pub(crate) fn visible_viewport() -> [f32; 4] {
-    VISIBLE_VIEWPORT.with(std::cell::Cell::get)
 }
 
 struct RestoreOverrides(LocalOverrides);
@@ -223,8 +210,6 @@ pub(crate) fn render_with_scope<S, T>(
     let touch = cx.touch_controls() || cx.hover_none();
     let prev_size = WINDOW_SIZE.with(|cell| cell.replace(cx.window_size()));
     let _restore_size = RestoreWindowSize(prev_size);
-    let prev_visible = VISIBLE_VIEWPORT.with(|cell| cell.replace(cx.visible_viewport()));
-    let _restore_visible = RestoreVisibleViewport(prev_visible);
     let source = source_palette();
     let entry = cached_scope(ThemeScope {
         dark,

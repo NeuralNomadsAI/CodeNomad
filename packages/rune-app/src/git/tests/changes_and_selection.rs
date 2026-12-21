@@ -181,9 +181,7 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
     let mut rt = Runtime::new(
         s,
         |s, _| {
-            crate::strings::with_locale("en", || {
-                super::super::view::panel(s, 360.0, rune::el(), Vec::new())
-            })
+            crate::strings::with_locale("en", || super::super::view::panel(s, 360.0, rune::el()))
         },
         (360.0, 480.0),
         Env::new(true, 1.0),
@@ -309,7 +307,7 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
         |s, cx| {
             rune_theme_codenomad::layout::render(cx, |_| {
                 crate::strings::with_locale("en", || {
-                    super::super::view::panel(s, 360.0, rune::el(), Vec::new())
+                    super::super::view::panel(s, 360.0, rune::el())
                 })
             })
         },
@@ -404,7 +402,7 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
     assert!(!rt.state.git.owner.as_ref().unwrap().picker);
     assert_eq!(rt.state.git.owner.as_ref().unwrap().slug, "other");
 
-    // Uninitialized folder: Tab reveals Initialize Git inside the single outer scroller.
+    // Uninitialized folder: Tab reveals Initialize Git inside the outer scroller.
     rt.update(|s, _| {
         let owner = s.git.owner.as_mut().unwrap();
         owner.mode = Mode::Changes;

@@ -836,11 +836,7 @@ mod hosts_automation {
         }
         exercise_scene(
             fixture,
-            |s, _| {
-                crate::strings::with_locale("en", || {
-                    crate::git::panel(s, 900., rune::el(), Vec::new())
-                })
-            },
+            |s, _| crate::strings::with_locale("en", || crate::git::panel(s, 900., rune::el())),
             |run| {
                 let inspect = || {
                     run(json!({"action":"inspect"}))["snapshot"]
