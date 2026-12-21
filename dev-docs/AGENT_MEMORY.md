@@ -143,6 +143,25 @@ The disclosure starts folded and renders rows when expanded. Its summary repeats
 
 If transport or backend verification is lost, Rune retains the last verified snapshot and open drafts in state. **Entries** is read-only while Preferences can retry and the selected scope is available, and hidden when reauthentication is required. In Project scope, an offline target hides **Entries** and shows **Memory is unavailable.** while retaining the snapshot and draft. Reauthentication to the same server and scope keeps the draft and refreshes the snapshot to confirm revisions.
 
+### Why did Save report a read error?
+
+Check which operation reached `/api/memory`. Both `list` and `save` use POST.
+[`Action::Write`](../packages/rune-app/src/settings/memory/review/actions.rs)
+queues the edit with the current Preferences authority. If the list becomes
+stale before dispatch, [the review](../packages/rune-app/src/settings/memory/review/sync.rs)
+refreshes it before deciding whether to send `save`.
+
+In the [pre-write refresh test](../packages/rune-app/src/settings/preferences/tests/memory.rs),
+the user submits `Updated text` for `entry-1`. The `list` request returns
+503 with `code: "unreadable"`. The cached revision still matches, so the
+[editor](../packages/rune-app/src/settings/memory/editor.rs) keeps the draft,
+leaves the busy state and shows **Memory cannot be read.** Save stays
+disabled until the entry is writable again.
+
+A successful refresh that finds a different revision triggers a conflict.
+If `save` reached the server and its reply was lost, check the fresh list
+against the submitted fields as described below.
+
 ### Did the memory change survive a lost reply?
 
 Follow the two [Preferences tests](../packages/rune-app/src/settings/preferences/tests/memory.rs)
