@@ -3523,6 +3523,7 @@
   "unifiedPicker.loading.loadingWorkspace": "Загрузка рабочего пространства…",
   "unifiedPicker.loading.searching": "Поиск…",
   "unifiedPicker.sections.agents": "АГЕНТЫ",
+  "unifiedPicker.sections.attachments": "ВЛОЖЕНИЯ",
   "unifiedPicker.sections.commands": "КОМАНДЫ",
   "unifiedPicker.sections.files": "ФАЙЛЫ",
   "unifiedPicker.sections.skills": "НАВЫКИ",

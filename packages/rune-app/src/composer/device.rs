@@ -244,6 +244,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                             if let (Some(marker), PendingTarget::Image(target)) = (marker, target) {
                                 target.insert(s, &marker);
                             }
+                            s.composer.picker.sync_draft_media(&s.composer.draft);
                             super::draft_changed(s, tx);
                             None
                         } else {
@@ -301,20 +302,11 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
 }
 
 fn image_marker(s: &State) -> String {
-    let tokens = s
-        .composer
-        .draft
-        .attachments
-        .iter()
-        .filter_map(|part| match part {
-            Attachment::Device { token, .. } => token.as_deref(),
-            _ => None,
-        });
-    let used = std::iter::once(s.draft.text.as_str())
-        .chain(tokens)
-        .flat_map(|text| super::long_paste::numbered_tokens(text, "image"))
-        .map(|(_, id)| id);
-    format!("[Image #{}]", super::long_paste::next_id(used, 0))
+    super::draft_media::media_marker(
+        &s.draft.text,
+        &s.composer.draft.attachments,
+        super::draft_media::MediaKind::Image,
+    )
 }
 
 pub fn notice(name: &str, error: Error) -> String {

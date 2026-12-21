@@ -1,6 +1,6 @@
 mod submission;
 
-use super::tokens::{mention_start, whitespace};
+use super::tokens::whitespace;
 use rune::edit::TextEdit;
 use std::{ops::Range, sync::Arc};
 
@@ -38,7 +38,7 @@ pub enum Attachment {
 }
 
 impl Attachment {
-    fn tokens(&self) -> Vec<String> {
+    fn tokens(&self, attachments: &[Attachment]) -> Vec<String> {
         match self {
             Self::Agent(name) => vec![format!("@{name}")],
             Self::Project {
@@ -54,23 +54,26 @@ impl Attachment {
                 format!("@{path}"),
                 format!("@{}/", path.strip_prefix("./").unwrap_or(path)),
             ],
-            Self::Device { token, .. } => token.iter().cloned().collect(),
+            Self::Device { mime, token, .. } => match super::draft_media::media_kind(mime) {
+                Some(kind) => {
+                    super::draft_media::canonical_unique_token(attachments, token.as_deref(), kind)
+                        .map(|token| vec![token.to_owned()])
+                        .unwrap_or_default()
+                }
+                None => token
+                    .iter()
+                    .filter(|token| token.starts_with('[') && token.ends_with(']'))
+                    .cloned()
+                    .collect(),
+            },
             Self::Skill { .. } | Self::Pasted { .. } => vec![],
         }
     }
 }
 
 fn token_ranges<'a>(edit: &'a TextEdit, token: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
-    let text = &edit.text;
-    // `@` mentions need word boundaries; bracketed `[Image #N]` markers delimit themselves.
-    let bracketed = token.starts_with('[') && token.ends_with(']');
-    text.match_indices(token).filter_map(move |(start, found)| {
-        let end = start + found.len();
-        let boundary = bracketed
-            || mention_start(text, start) && text[end..].chars().next().is_none_or(whitespace);
-        (boundary
-            && super::literal::ranges(edit).all(|span| end <= span.start || span.end <= start))
-        .then_some(start..end)
+    super::tokens::token_matches(&edit.text, token).filter(move |range| {
+        super::literal::ranges(edit).all(|span| range.end <= span.start || span.end <= range.start)
     })
 }
 
@@ -201,8 +204,9 @@ impl Draft {
             });
             return;
         }
-        let item = self.attachments.remove(index);
-        for token in item.tokens() {
+        let tokens = self.attachments[index].tokens(&self.attachments);
+        self.attachments.remove(index);
+        for token in tokens {
             let ranges: Vec<_> = token_ranges(edit, &token).collect();
             for range in ranges.into_iter().rev() {
                 edit.set_selection(range.start, range.end);
@@ -215,9 +219,17 @@ impl Draft {
         let (start, end) = edit.range();
         let selection = start < end;
         let mut deletion = None;
+        let item_tokens: Vec<Vec<String>> = self
+            .attachments
+            .iter()
+            .map(|item| item.tokens(&self.attachments))
+            .collect();
+        let mut index = 0usize;
         self.attachments.retain(|item| {
-            let matched = item.tokens().iter().find_map(|token| {
-                token_ranges(edit, token).find(|range| {
+            let tokens = &item_tokens[index];
+            index += 1;
+            let matched = tokens.iter().find_map(|token| {
+                let range = token_ranges(edit, token).find(|range| {
                     if selection {
                         start <= range.start && range.end <= end
                     } else if backwards {
@@ -225,11 +237,15 @@ impl Draft {
                     } else {
                         start == range.start
                     }
-                })
+                })?;
+                Some((token.as_str(), range))
             });
-            if let Some(range) = matched {
-                deletion = Some(if selection { start..end } else { range });
-                false
+            if let Some((token, range)) = matched {
+                let del = if selection { start..end } else { range };
+                deletion = Some(del.clone());
+                matches!(item, Attachment::Device { .. })
+                    && token_ranges(edit, token)
+                        .any(|other| other.end <= del.start || del.end <= other.start)
             } else {
                 true
             }

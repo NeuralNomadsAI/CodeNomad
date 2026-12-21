@@ -3521,6 +3521,7 @@
   "unifiedPicker.loading.loadingWorkspace": "טוען סביבת עבודה...",
   "unifiedPicker.loading.searching": "מחפש...",
   "unifiedPicker.sections.agents": "סוכנים",
+  "unifiedPicker.sections.attachments": "קבצים מצורפים",
   "unifiedPicker.sections.commands": "פקודות",
   "unifiedPicker.sections.files": "קבצים",
   "unifiedPicker.sections.skills": "מיומנויות",

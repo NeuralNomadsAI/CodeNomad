@@ -3517,6 +3517,7 @@
   "unifiedPicker.loading.loadingWorkspace": "正在加载工作区...",
   "unifiedPicker.loading.searching": "正在搜索...",
   "unifiedPicker.sections.agents": "智能体",
+  "unifiedPicker.sections.attachments": "附件",
   "unifiedPicker.sections.commands": "命令",
   "unifiedPicker.sections.files": "文件",
   "unifiedPicker.sections.skills": "技能",
