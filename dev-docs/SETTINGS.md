@@ -82,10 +82,10 @@ expectation before replacing the file.
 ## Did Remote Access save the change?
 
 In the [listening mode test](../packages/rune-app/src/settings/remote/tests/direct_access.rs),
-the server listens on all interfaces. Switch to local access and reopen
-Preferences while the saved configuration read returns `503`. The restart
-notice still reflects the confirmed change. Retry restores editing once
-the configuration is readable again.
+the server listens locally. Save `all` and reopen Preferences while
+the saved configuration read returns `503`. The restart notice still
+reflects the confirmed change. Retry restores editing once the
+configuration is readable again.
 
 For a port or listening mode change, follow
 [`set_direct_setting`](../crates/codenomad-client/src/settings/remote/direct_setting.rs).
