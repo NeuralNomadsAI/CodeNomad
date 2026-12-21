@@ -311,10 +311,8 @@ fn settings_open_remote_public_entrypoint_is_callable_and_safe() {
 
 #[test]
 fn settings_palette_sections_dispatch_and_validate_stats_against_captured_backend() {
-    use crate::files::test_http::{Http, wait};
-    use crate::platform;
+    use crate::files::test_http::Http;
     use crate::settings::PaletteSection;
-    use serde_json::json;
 
     let mut app = crate::init();
     {
@@ -355,33 +353,8 @@ fn settings_palette_sections_dispatch_and_validate_stats_against_captured_backen
     // when a project is open, falling back to prefs.backend otherwise) and refuses activation
     // rather than falling back to General when unsupported.
     let stats = PaletteSection::from_nav_key(Section::Stats.nav_key()).unwrap();
-    let (http_no_stats, http_host) = platform::block_on(async {
-        let no_stats = Http::new().await;
-        let backend = no_stats.backend.clone();
-        let attest = tokio::spawn(async move { backend.attest_server().await.unwrap() });
-        no_stats
-            .accept()
-            .await
-            .reply(
-                200,
-                json!({"apiContract": 1, "serverId": "no-stats", "capabilities": []}),
-            )
-            .await;
-        assert_eq!(wait(attest).await.unwrap(), "no-stats");
-
-        let host = Http::new().await;
-        let host_backend = host.backend.clone();
-        let attest_host = tokio::spawn(async move { host_backend.attest_server().await.unwrap() });
-        host.accept()
-            .await
-            .reply(
-                200,
-                json!({"apiContract": 1, "serverId": "home", "capabilities": ["service-usage"]}),
-            )
-            .await;
-        assert_eq!(wait(attest_host).await.unwrap(), "home");
-        (no_stats, host)
-    });
+    let http_no_stats = Http::attested("no-stats", &[]);
+    let http_host = Http::attested("home", &["service-usage"]);
     app.settings
         .shared
         .borrow_mut()

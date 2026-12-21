@@ -693,42 +693,19 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use crate::State;
-        use std::{
-            io::{Read, Write},
-            net::TcpListener,
-            thread,
-        };
+        use crate::{State, files::test_http::Http};
 
-        let attest_with = |capabilities_json: &'static str| -> State {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let base = format!("http://{}/", listener.local_addr().unwrap());
-            let body = format!(
-                r#"{{"apiContract":1,"serverId":"palette-stats","capabilities":{capabilities_json}}}"#
-            );
-            let handle = thread::spawn(move || {
-                if let Ok((mut stream, _)) = listener.accept() {
-                    let mut buf = [0u8; 2048];
-                    let _ = stream.read(&mut buf);
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = stream.write_all(resp.as_bytes());
-                }
-            });
+        let attest_with = |capabilities: &[&str]| -> State {
+            let http = Http::attested("palette-stats", capabilities);
             let mut s = workspace_state(1);
-            let backend = Backend::unauthenticated(&base).unwrap();
-            let _ = crate::platform::block_on(backend.attest_server());
-            let _ = handle.join();
             if let Some(l) = s.screen.launcher_mut() {
-                l.connection = Some(backend.clone());
+                l.connection = Some(http.backend.clone());
             }
-            settings::fixture_backend(&mut s, backend);
+            settings::fixture_backend(&mut s, http.backend);
             s
         };
 
-        let mut without_stats = attest_with(r#"["history-prefetch"]"#);
+        let mut without_stats = attest_with(&["history-prefetch"]);
         strings::with_locale("en", || {
             let ids: Vec<&str> =
                 commands::collect_search_settings_sections(&without_stats, "stats")
@@ -757,7 +734,7 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
             "unsupported Stats must stay inert on execute instead of opening General"
         );
 
-        let mut with_stats = attest_with(r#"["service-usage"]"#);
+        let mut with_stats = attest_with(&["service-usage"]);
         strings::with_locale("en", || {
             let ids: Vec<&str> = commands::collect_search_settings_sections(&with_stats, "stats")
                 .into_iter()

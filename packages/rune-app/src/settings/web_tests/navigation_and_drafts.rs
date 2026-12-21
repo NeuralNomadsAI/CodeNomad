@@ -293,39 +293,11 @@ fn inline_panel_palette_sections_open_directly_and_preserve_dirty_guards() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn inline_panel_stats_revalidates_against_active_project_backend() {
-    use crate::files::test_http::{Http, wait};
-    use crate::platform;
-    use serde_json::json;
+    use crate::files::test_http::Http;
 
     let stats = PaletteSection::from_nav_key(Section::Stats.nav_key()).unwrap();
-    let (http_with_stats, http_no_stats) = platform::block_on(async {
-        let with_stats = Http::new().await;
-        let backend = with_stats.backend.clone();
-        let attest = tokio::spawn(async move { backend.attest_server().await.unwrap() });
-        with_stats
-            .accept()
-            .await
-            .reply(
-                200,
-                json!({"apiContract": 1, "serverId": "with-stats", "capabilities": ["service-usage"]}),
-            )
-            .await;
-        assert_eq!(wait(attest).await.unwrap(), "with-stats");
-
-        let no_stats = Http::new().await;
-        let backend = no_stats.backend.clone();
-        let attest = tokio::spawn(async move { backend.attest_server().await.unwrap() });
-        no_stats
-            .accept()
-            .await
-            .reply(
-                200,
-                json!({"apiContract": 1, "serverId": "no-stats", "capabilities": []}),
-            )
-            .await;
-        assert_eq!(wait(attest).await.unwrap(), "no-stats");
-        (with_stats, no_stats)
-    });
+    let http_with_stats = Http::attested("with-stats", &["service-usage"]);
+    let http_no_stats = Http::attested("no-stats", &[]);
 
     let mut rt = inline_runtime((411.0, 890.0));
     rt.state
