@@ -7,7 +7,9 @@ OpenCode may already be acting on the first one.
 
 Follow one ordinary prompt. Keep the server, workspace,
 session and attempted message ID together throughout the trace. The same text can
-belong to two independent drafts. Slash commands and Shell use [separate receipts](SESSION_RECOVERY.md).
+belong to two independent drafts. For commands, see
+[Shell delivery](#did-the-shell-command-run) and
+[saved command receipts](SESSION_RECOVERY.md#unconfirmed-sends).
 
 ## First Send in a project without a selected conversation
 
@@ -156,3 +158,35 @@ If confirmation never arrives, follow [Keep as draft](SESSION_RECOVERY.md):
 after the local POST settles, the user can request an exact message lookup and
 a fresh activity check. Only a matching missing-message result followed by an
 idle session releases the hold through this action. Never automatically replay the prompt.
+
+## Did the Shell command run?
+
+In the [Shell fixture](../packages/rune-app/src/composer/shell_mode_tests.rs),
+send `echo once` with a skill attached. Try the same command in another tab
+of the same window on the same project and session. The second Send is
+blocked even while the first request is in flight.
+
+1. [The composer](../packages/rune-app/src/composer/actions/send.rs) resolves
+   pasted text, reserves the command under a fresh attempt ID and enqueues
+   `Command::Shell`. A failed enqueue releases the reservation. The skill
+   stays in the composer.
+2. [`send_shell`](../crates/codenomad-client/src/recovery/receipts.rs) checks
+   admission before starting the POST. [`prompt_shell`](../crates/codenomad-client/src/prompt_shell.rs)
+   sends `{id, command}` to the session's `/shell` endpoint. A 204 confirms
+   delivery. A 401 with `X-CodeNomad-Before-Dispatch: 1` rejects the attempt;
+   an unmarked 401 leaves delivery uncertain.
+3. [Reconciliation](../packages/rune-app/src/composer/actions/reconcile.rs)
+   looks for a `shell` row with the attempt ID. Even a running row confirms
+   delivery. Check the command's output and status separately.
+
+Compare the two orders in [`CommandReceipts`](../packages/rune-app/src/composer/command_receipts.rs):
+
+| First evidence | What happens next |
+|---|---|
+| `Unconfirmed` with an untouched composer | The command returns in Shell mode. The matching row releases the hold and clears the unchanged restored command. The skill remains attached. |
+| Matching row while the POST is pending | The reservation still prevents a duplicate. A late `Unconfirmed` releases it without restoring the command. |
+
+If the session has moved on, `observe_shells` can read a history window
+around the attempt ID. It checks the history revision and backend fence
+again before publishing evidence. Never retry a command solely because
+its row is missing from the visible transcript.
