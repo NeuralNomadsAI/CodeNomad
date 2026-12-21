@@ -204,23 +204,40 @@ permits for the destination and every source checkout, then blocks conflicting
 requests for each family member. It scans project sessions once per attempt and
 verifies the selected root and its project-scoped children before dispatch.
 A changed family at admission triggers a bounded retry for placement and
-stops evacuation.
-The server groups the family into same-Location subtrees
-and calls native move once per subtree root that needs relocation, relying
-on the [native descendant cascade](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/session/move.ts#L169-L183).
-Before each subsequent move it rechecks the pending subtree at its source.
-A concurrent change stops dispatch. The server verifies each moved group
-and the whole family. It checks destination identity before dispatch and
-after the final move. Ordinary moves allow HEAD to advance; work-item moves
-also require the pinned branch and revision.
+stops evacuation. Ordinary moves allow HEAD to advance; work-item moves also
+require the pinned branch and revision.
 
-On failure, rollback starts with dispatched groups, including a group whose
-move returned an error. It restores parents first, checking each member's
-expected Location and the live cascade before moving it back. An unsent
-child can join a rollback cascade only from its original Location. The
-server tracks the resulting Location of each affected descendant so it
-can restore that child in turn
-(`packages/server-rs/src/worktrees/linked/placement.rs`).
+#### Moving a split family across worktrees
+
+Why can a move of three conversations make two native requests and leave
+the family split after an error? In the [rollback fixture](../packages/server-rs/src/worktrees/linked/rollback_and_race_tests/rollback_guards.rs),
+the parent and one child start in `repo`. A second child starts in `wt-other`.
+The user wants all three in `wt-feature`. Follow `move_members` in
+[`placement.rs`](../packages/server-rs/src/worktrees/linked/placement.rs).
+
+1. **Move the parent.** `same_location_groups` divides the family into
+   subtrees sharing a Location. The server skips roots already at the
+   destination. It verifies checkout identities and family inactivity,
+   marks the first group dispatched, then moves `ses_place_rb_root`. The
+   [native descendant cascade](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/session/move.ts#L169-L183)
+   moves `ses_place_rb_child`; the server verifies both at `wt-feature`.
+2. **Move the other child.** The server rechecks the pending subtree at
+   `wt-other` and stops on a change. It records dispatch before calling
+   native move so that rollback also checks a request that returned an error.
+   Success requires verifying the whole family and the destination after
+   the last move. In this example the move of `ses_place_rb_fail` returns 500.
+3. **Guarded rollback.** Rollback checks family inactivity, then walks
+   dispatched members parent-first. Before moving a member back, it checks
+   original checkout identity, expected Location, inactivity and
+   `rollback_cascade`. An unsent child joins a cascade only from its original
+   Location; the server tracks each cascaded child's Location for its turn.
+   When `ses_place_rb_child` turns `busy`, `inactive` returns HTTP 409
+   (`Active sessions block this operation`). When `ses_place_rb_intruder`
+   appears under `ses_place_rb_root` at `wt-feature`, `rollback_cascade`
+   returns HTTP 409 (`Session move requires manual recovery`). Only the two
+   forward calls occur. Check each session's current directory before retrying.
+
+#### Disconnection and removal
 
 A disconnected observer cancels admission before dispatch. After dispatch,
 verification and rollback can continue after tab closure using the original
@@ -236,10 +253,14 @@ including members already in other checkouts,
 and verifies that every member reached the opened workspace's exact native
 Location (the `root` inventory row's service directory), which may be a nested
 folder or a linked checkout. An ambiguous deletion leaves evacuated sessions
-at that Location. A confirmed failure allows rollback only after revalidating
-the checkout and checking each session's project, placement and inactivity
-before moving it back. The server verifies each restored placement
-(`packages/server-rs/src/worktrees/linked/remove.rs`).
+at that Location. A confirmed failure allows rollback only under family
+placement guards after revalidating the checkout and checking each session's
+project, placement, inactivity and `rollback_cascade` before moving it back.
+The server verifies each restored placement
+([`remove.rs`](../packages/server-rs/src/worktrees/linked/remove.rs),
+`remove_rollback_guards_active_descendants_unexpected_children_and_placement_state`
+in
+[`rollback_guards.rs`](../packages/server-rs/src/worktrees/linked/rollback_and_race_tests/rollback_guards.rs)).
 
 The shared physical-checkout deletion fence drains admitted operations and
 holds the removal target against overlapping opens. An admitted proxy write

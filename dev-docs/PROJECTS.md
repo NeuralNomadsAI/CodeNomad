@@ -42,6 +42,49 @@ release that specific record. For a successful open, the
 [preview fixture](../packages/rune-app/src/files/view/tests/project_preview.rs)
 opens a file and returns to the project without creating a conversation.
 
+## Moving a conversation to another worktree
+
+Suppose `ses-1` is idle on `root` and has a child outside the visible session
+list. Pick `wt-new` in the composer worktree selector. Picking a checkout in Files
+([`browse`](../packages/rune-app/src/git/view/worktrees.rs)) changes only the
+browsed tree (`ui.slug`) and leaves `session_slug` intact; the composer selector
+([`session_worktree`](../packages/rune-app/src/git/view/worktrees.rs)) relocates
+the conversation family.
+
+1. **Snapshot and dispatch.** When `can_place` and `placeable` pass, `start_place`
+   runs [`move_family`](../packages/rune-app/src/launcher/placement.rs). It reads
+   exact placement (`bind_session_placed`), finishes the paginated project
+   inventory to capture the child, and checks worktrees. If the whole family
+   is already on `wt-new` or `ses-1` moved to a third checkout, it skips the mutation.
+   Otherwise it sends one `POST .../sessions/ses-1/worktree` via
+   [`place_session`](../crates/codenomad-client/src/git/worktrees.rs); see
+   [moving a split family](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees)
+   for server checks and rollback.
+2. **Classify the reply.** `place_session` validates `worktreeSlug`,
+   `rootSessionId` and `sessionIds`. A valid 2xx reply or a 4xx
+   [`Refusal`](../crates/codenomad-client/src/git.rs) with a message (except
+   `408`) marks the POST `answered`. A `408`, `5xx`, transport drop or truncated
+   success body leaves `answered` false.
+3. **Reconcile or hold without replay.** After an answered reply, `reconcile`
+   verifies inventory, placement and activity via read-only calls and
+   [`Reply::Placed`](../packages/rune-app/src/launcher/reply.rs) rebinds. When
+   reconciliation or server attestation fails,
+   [`PlacementHold`](../packages/rune-app/src/git/binding.rs) (`answered: true`)
+   blocks family actions on that server. The composer shows
+   [**Retry**](../packages/rune-app/src/composer/view.rs) only when
+   [`can_reconcile_placement`](../packages/rune-app/src/git/placement.rs)
+   also passes. After a loss of server attestation, that check must recover
+   first. Retry repeats the reads. With `answered: false`, Rune keeps the
+   hold, hides Retry and blocks `release_placement`. Never automatically
+   replay `POST .../worktree`. If another window receives
+   `session.moved`, follow [rebinding](SESSION_RECOVERY.md#rebinding-after-a-worktree-move)
+   separately from this request's outcome.
+
+See tests for
+[Files vs placement](../packages/rune-app/src/git/tests/worktrees_and_placement.rs),
+[reply timeouts](../crates/codenomad-client/src/git/tests.rs) and
+[uncertain holds](../packages/rune-app/src/shell/worktree_dialogs/tests/placement.rs).
+
 ## Agent conventions
 
 ### Remote opening ownership
