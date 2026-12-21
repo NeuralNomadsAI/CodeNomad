@@ -420,6 +420,85 @@ pub(crate) fn mode(s: &State) -> Mode {
     s.git.owner.as_ref().map_or(Mode::Workspace, Ui::mode)
 }
 
+pub(crate) enum SessionCheckout {
+    Root,
+    Directory(String),
+    Pending,
+    Removed,
+}
+
+/// Resolves the exact checkout for `backend` only when the Git owner matches the same server,
+/// connection, workspace, session, and session directory. Never falls back to root when the owner
+/// is absent, misaligned, stopped, removed, or has a non-root slug without a confirmed directory.
+pub(crate) fn session_checkout(s: &State, backend: &Backend) -> SessionCheckout {
+    let Some(owner) = s.git.owner.as_ref() else {
+        return SessionCheckout::Pending;
+    };
+    if owner.stopped
+        || !owner.backend.same_session_scope(backend)
+        || owner.backend.session_directory != backend.session_directory
+    {
+        return SessionCheckout::Pending;
+    }
+    if owner.session_checkout_removed() {
+        return SessionCheckout::Removed;
+    }
+    if owner.session_slug.is_empty() {
+        return SessionCheckout::Pending;
+    }
+    let project_root = s
+        .screen
+        .launcher()
+        .and_then(|launcher| launcher.project.as_ref())
+        .filter(|project| project.id == backend.workspace)
+        .map(|project| project.path.as_str());
+    if owner.session_slug == "root" {
+        if let Some(dir) = backend
+            .session_directory
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+        {
+            let matches_root = project_root
+                .is_some_and(|root| codenomad_client::same_server_path(dir, root))
+                || owner.inventory.as_ref().is_some_and(|inv| {
+                    inv.trees.iter().any(|tree| {
+                        tree.slug == "root"
+                            && (codenomad_client::same_server_path(dir, &tree.directory)
+                                || tree.service_directory.as_deref().is_some_and(|svc| {
+                                    codenomad_client::same_server_path(dir, svc)
+                                }))
+                    })
+                });
+            if !matches_root {
+                return SessionCheckout::Pending;
+            }
+        }
+        return SessionCheckout::Root;
+    }
+    if let Some(inv) = owner.inventory.as_ref()
+        && let Some(tree) = inv.trees.iter().find(|t| t.slug == owner.session_slug)
+    {
+        return if tree.missing {
+            SessionCheckout::Removed
+        } else {
+            SessionCheckout::Directory(tree.directory.clone())
+        };
+    }
+    match owner
+        .backend
+        .session_directory
+        .as_deref()
+        .filter(|dir| !dir.is_empty())
+    {
+        Some(dir)
+            if !project_root.is_some_and(|root| codenomad_client::same_server_path(dir, root)) =>
+        {
+            SessionCheckout::Directory(dir.to_owned())
+        }
+        _ => SessionCheckout::Pending,
+    }
+}
+
 pub(crate) fn conversation_checkout(
     s: &State,
     workspace_id: &str,

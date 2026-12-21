@@ -338,9 +338,11 @@ also cover a missing CodeNomad route: a plain `404 Not Found` maps to
   collapsed until explicitly expanded (skipping target resolution while folded
   and idle), works without a selected conversation through
   `Launcher::project_backend`, and targets strictly the active conversation's
-  checkout (`crate::git::conversation_checkout`, checking
-  `session_checkout_removed`) or the Launcher project root without falling back
-  to root when placement is pending, unconfirmed or removed. Reads use the
+  checkout (`crate::git::session_checkout`, requiring matching server,
+  connection, workspace, session and directory plus `session_checkout_removed`)
+  or the Launcher project root without falling back to root when placement or
+  selection is pending, attestation is revoked, the Git owner is misaligned, or
+  the checkout is removed. Reads use the
   visible cancellable budget (`Reads::visible` + `platform::reads::cancellable`)
   with a dedicated per-request channel dropped on cancel or target change, and
   rendering checks target identity so a stale snapshot never paints before the

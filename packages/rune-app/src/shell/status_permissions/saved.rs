@@ -93,6 +93,7 @@ struct BorrowedTarget<'a> {
 enum TargetState<'a> {
     None,
     AuthRequired,
+    Revoked,
     Removed,
     Pending,
     Ready(BorrowedTarget<'a>),
@@ -102,6 +103,7 @@ pub(super) enum PollPlan {
     Idle,
     ClearAndClose,
     HoldAuthError,
+    Revoked,
     CheckoutRemoved,
     Pending,
     Ready {
@@ -170,7 +172,7 @@ impl SavedRules {
             self.failure = None;
             self.dirty = true;
         } else {
-            self.cancel_read();
+            self.read = None;
             self.bound = None;
             self.snapshot = None;
             self.failure = None;
@@ -183,13 +185,25 @@ impl SavedRules {
         if !self.open {
             return;
         }
-        self.cancel_read();
+        self.read = None;
         self.failure = None;
         self.dirty = true;
     }
 
-    pub(super) fn cancel_read(&mut self) {
-        self.read = None;
+    pub(super) fn cancel_inflight(&mut self) -> bool {
+        if self.read.take().is_some() {
+            if self.open {
+                self.dirty = true;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn suspend(&mut self) -> bool {
+        self.visible = false;
+        self.cancel_inflight()
     }
 
     pub(super) fn reset_for_workspace(&mut self, workspace_id: &str) {
@@ -238,12 +252,7 @@ impl SavedRules {
         if self.visible != visible {
             self.visible = visible;
             if !visible {
-                if self.read.take().is_some() {
-                    if self.open {
-                        self.dirty = true;
-                    }
-                    changed = true;
-                }
+                changed |= self.cancel_inflight();
             } else if self.open && self.snapshot.is_none() && self.failure.is_none() {
                 self.dirty = true;
             }
@@ -261,8 +270,25 @@ impl SavedRules {
                 return (changed, None);
             }
             PollPlan::HoldAuthError => {
-                if self.read.take().is_some() || self.snapshot.take().is_some() {
+                let cleared_read = self.read.take().is_some();
+                let cleared_snapshot = self.snapshot.take().is_some();
+                if cleared_snapshot {
                     self.version = self.version.wrapping_add(1);
+                }
+                if cleared_read || cleared_snapshot {
+                    changed = true;
+                }
+                self.dirty = false;
+                return (changed, None);
+            }
+            PollPlan::Revoked => {
+                let already_revoked = self.read.is_none()
+                    && self.snapshot.is_none()
+                    && self.failure == Some(SavedFailure::Error)
+                    && self.bound.is_none();
+                if !already_revoked {
+                    self.clear_for_target_change();
+                    self.failure = Some(SavedFailure::Error);
                     changed = true;
                 }
                 self.dirty = false;
@@ -340,9 +366,7 @@ impl SavedRules {
         }
 
         if !online {
-            if self.read.take().is_some() {
-                changed = true;
-            }
+            changed |= self.cancel_inflight();
             return (changed, unauthorized);
         }
 
@@ -411,6 +435,9 @@ pub(super) fn has_section(s: &State) -> bool {
 }
 
 fn resolve_target_ref(s: &State) -> TargetState<'_> {
+    let switch_pending = s.screen.launcher().is_some_and(|launcher| launcher.pending)
+        || crate::launcher::pending_selection(s).is_some();
+
     if s.screen.is_launcher() {
         let Some(launcher) = s.screen.launcher() else {
             return TargetState::None;
@@ -432,6 +459,12 @@ fn resolve_target_ref(s: &State) -> TargetState<'_> {
         let Some(conn) = launcher.connection.as_ref() else {
             return TargetState::None;
         };
+        if conn.client.attestation_revoked() {
+            return TargetState::Revoked;
+        }
+        if switch_pending {
+            return TargetState::Pending;
+        }
         return TargetState::Ready(BorrowedTarget {
             base: conn.base.as_str(),
             workspace: project.id.as_str(),
@@ -452,63 +485,22 @@ fn resolve_target_ref(s: &State) -> TargetState<'_> {
         return TargetState::None;
     };
 
-    if crate::git::placement_unconfirmed(s) || crate::chat::reader::placement_pending(s) {
+    if backend.client.attestation_revoked() {
+        return TargetState::Revoked;
+    }
+
+    if switch_pending
+        || crate::git::placement_unconfirmed(s)
+        || crate::chat::reader::placement_pending(s)
+    {
         return TargetState::Pending;
     }
 
-    let project_root = s
-        .screen
-        .launcher()
-        .and_then(|launcher| launcher.project.as_ref())
-        .filter(|project| project.id == backend.workspace)
-        .map(|project| project.path.as_str());
-    let raw_session_dir = backend
-        .session_directory
-        .as_deref()
-        .filter(|dir| !dir.is_empty());
-    let git_matches = s
-        .git
-        .owner
-        .as_ref()
-        .is_some_and(|owner| owner.workspace_id() == backend.workspace);
-
-    let directory = if git_matches {
-        let Some((slug, expected)) =
-            crate::git::conversation_checkout(s, &backend.workspace, project_root.unwrap_or(""))
-        else {
-            return TargetState::Removed;
-        };
-        if slug != "root" {
-            let Some(dir) = expected
-                .filter(|dir| !dir.is_empty())
-                .or_else(|| raw_session_dir.map(str::to_owned))
-            else {
-                return TargetState::Pending;
-            };
-            Some(Cow::Owned(dir))
-        } else if let Some(dir) = raw_session_dir {
-            let inventory = crate::git::worktrees_inventory(s);
-            let is_root = project_root
-                .is_some_and(|root| codenomad_client::same_server_path(dir, root))
-                || inventory.is_some_and(|inv| {
-                    inv.trees.iter().any(|tree| {
-                        tree.slug == "root"
-                            && (codenomad_client::same_server_path(dir, &tree.directory)
-                                || tree.service_directory.as_deref().is_some_and(|svc| {
-                                    codenomad_client::same_server_path(dir, svc)
-                                }))
-                    })
-                });
-            (!is_root).then(|| Cow::Borrowed(dir))
-        } else {
-            None
-        }
-    } else if let Some(dir) = raw_session_dir {
-        let is_root =
-            project_root.is_some_and(|root| codenomad_client::same_server_path(dir, root));
-        (!is_root).then(|| Cow::Borrowed(dir))
-    } else {
-        None
+    let directory = match crate::git::session_checkout(s, backend) {
+        crate::git::SessionCheckout::Root => None,
+        crate::git::SessionCheckout::Directory(dir) => Some(Cow::Owned(dir)),
+        crate::git::SessionCheckout::Pending => return TargetState::Pending,
+        crate::git::SessionCheckout::Removed => return TargetState::Removed,
     };
 
     TargetState::Ready(BorrowedTarget {
@@ -529,6 +521,7 @@ pub(super) fn inspect_for_poll(s: &State) -> PollPlan {
     match resolve_target_ref(s) {
         TargetState::None => PollPlan::ClearAndClose,
         TargetState::AuthRequired => PollPlan::HoldAuthError,
+        TargetState::Revoked => PollPlan::Revoked,
         TargetState::Removed => PollPlan::CheckoutRemoved,
         TargetState::Pending => PollPlan::Pending,
         TargetState::Ready(target) => {
@@ -624,6 +617,7 @@ pub(super) fn view(s: &State, show_divider: bool) -> Option<El> {
             None,
             error_view(s, "permissions.saved.unauthorized", false),
         ),
+        TargetState::Revoked => (false, None, error_view(s, "permissions.saved.error", false)),
         TargetState::Removed => (
             false,
             None,

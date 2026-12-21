@@ -213,7 +213,7 @@ impl Permissions {
         if !online {
             self.revalidating = true;
             self.read = None;
-            self.saved.cancel_read();
+            self.saved.cancel_inflight();
         } else if self.saved.open {
             self.saved.dirty = true;
         }
@@ -238,7 +238,7 @@ impl Permissions {
         }
     }
 
-    pub(crate) fn show(&mut self, visible: bool) {
+    fn show_mode(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
             self.dirty = true;
@@ -247,9 +247,14 @@ impl Permissions {
                 if self.checking.is_none() && !self.family_probe {
                     self.read = None;
                 }
-                self.saved.visible = false;
-                self.saved.cancel_read();
             }
+        }
+    }
+
+    pub(crate) fn show(&mut self, visible: bool) {
+        self.show_mode(visible);
+        if !visible {
+            self.saved.suspend();
         }
     }
 
@@ -505,7 +510,7 @@ pub(crate) fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
     let demanded = !s.screen.is_launcher() && section_shown;
     let saved_demanded = section_shown && s.status_permissions.expanded;
     let saved_plan = saved::inspect_for_poll(s);
-    s.status_permissions.show(demanded);
+    s.status_permissions.show_mode(demanded);
     let owner = &mut s.status_permissions;
     let mut changed = owner.poll(&s.reads, &s.wake);
     let (saved_changed, unauthorized) =
@@ -686,7 +691,7 @@ pub(super) fn view_in_panel(s: &State, _show_empty: bool) -> Option<El> {
             s.status_permissions.expanded = !s.status_permissions.expanded;
             s.status_permissions.info = false;
             if !s.status_permissions.expanded {
-                s.status_permissions.saved.cancel_read();
+                s.status_permissions.saved.suspend();
             } else if s.status_permissions.saved.open {
                 s.status_permissions.saved.dirty = true;
             }

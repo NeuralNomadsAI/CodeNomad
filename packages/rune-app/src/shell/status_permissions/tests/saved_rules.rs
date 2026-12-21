@@ -196,6 +196,7 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
         s.wake = wake;
         s.show_chat();
         crate::workspace::bound(&mut s, &backend);
+        crate::git::connected_placed(&mut s, &backend, "wt-feature");
         s.status_permissions.bind(&backend);
         s.status_permissions.online(true);
 
@@ -277,6 +278,7 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
         .await;
 
         // Switch target before poll(): render must stop showing wt-feature's snapshot immediately.
+        // While Git owner is still on wt-feature (misaligned), poll must pause without querying root.
         let mut moved = backend.clone();
         moved.session_directory = Some("/repo/wt-next".into());
         rt.update(|s, _| {
@@ -290,8 +292,16 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
         );
         assert!(rt.find("permission-saved-loading").is_some());
 
-        // Polling drops the old receiver/cancels late_req and dispatches wt-next.
+        // Polling while Git owner is still misaligned cancels late_req and sends zero requests.
         rt.update(|s, tx| {
+            assert!(poll(s, tx));
+        });
+        assert!(!rt.state.status_permissions.saved.loading());
+        http.quiet().await;
+
+        // Once Git owner aligns to wt-next, polling dispatches wt-next.
+        rt.update(|s, tx| {
+            crate::git::connected_placed(s, &moved, "wt-next");
             assert!(poll(s, tx));
         });
         let req_wt2 = accept_saved(
@@ -625,6 +635,7 @@ fn saved_rules_preserve_conversation_permission_mode_state_and_controls() {
         s.wake = wake;
         s.show_chat();
         crate::workspace::bound(&mut s, &backend);
+        crate::git::connected(&mut s, &backend);
         s.status_permissions.bind(&backend);
         s.status_permissions.online(true);
         s.status_permissions.confirmed = Some(Snapshot {
@@ -764,4 +775,159 @@ fn saved_rules_virtualize_2000_items_with_keyboard_touch_and_rtl() {
     send_key(&mut rt, Key::Text(" ".into()));
     assert!(!rt.state.status_permissions.saved.open);
     assert!(rt.find("permission-saved-list").is_none());
+}
+
+#[test]
+fn saved_rules_hide_and_show_during_reload_restarts_cancelled_read() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, notify) = wake_signal();
+        let mut s = launcher_project_state(&http.backend);
+        s.wake = wake;
+
+        let mut rt = Runtime::new(s, render_en, (360.0, 480.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            crate::shell::toggle_panel(s, 1, tx);
+            crate::workspace::set_right_panel_tab(s, crate::workspace::RightPanelTab::Status);
+            let _ = poll(s, tx);
+        });
+        rt.frame(0.01);
+
+        // 1. Open and load an initial rule snapshot.
+        click_key(&mut rt, "permission-saved-toggle");
+        rt.update(|s, tx| {
+            assert!(poll(s, tx));
+        });
+        let req1 = accept_saved(&http, "GET /api/workspaces/owned/permission/saved HTTP/").await;
+        req1.reply(
+            200,
+            json!({
+                "projectId": "proj_1",
+                "items": [{
+                    "id": "psv_old",
+                    "action": "edit",
+                    "resource": "old/*",
+                    "createdMs": 1,
+                    "updatedMs": 1
+                }]
+            }),
+        )
+        .await;
+        settle_until(&notify, "initial snapshot", || {
+            let mut done = false;
+            rt.update(|s, tx| {
+                let _ = poll(s, tx);
+                done = !s.status_permissions.saved.loading();
+            });
+            done
+        })
+        .await;
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("permission-saved-rule-0-psv_old").is_some());
+
+        // 2. Start a reload while the snapshot is populated, then hide the panel mid-flight.
+        click_key(&mut rt, "permission-saved-reload");
+        rt.update(|s, tx| {
+            assert!(poll(s, tx));
+        });
+        let inflight_reload =
+            accept_saved(&http, "GET /api/workspaces/owned/permission/saved HTTP/").await;
+        assert!(rt.state.status_permissions.saved.loading());
+        assert!(rt.state.status_permissions.saved.snapshot.is_some());
+
+        rt.update(|s, tx| {
+            crate::shell::toggle_panel(s, 1, tx);
+            assert!(poll(s, tx));
+        });
+        assert!(!rt.state.status_permissions.saved.loading());
+        assert!(rt.state.status_permissions.saved.dirty);
+        inflight_reload.disconnected().await;
+
+        // 3. Re-showing the panel restarts the cancelled reload even though a snapshot existed.
+        rt.update(|s, tx| {
+            crate::shell::toggle_panel(s, 1, tx);
+            assert!(poll(s, tx));
+        });
+        let resumed = accept_saved(&http, "GET /api/workspaces/owned/permission/saved HTTP/").await;
+        resumed
+            .reply(
+                200,
+                json!({
+                    "projectId": "proj_1",
+                    "items": [{
+                        "id": "psv_fresh",
+                        "action": "shell",
+                        "resource": "cargo test",
+                        "createdMs": 2,
+                        "updatedMs": 2
+                    }]
+                }),
+            )
+            .await;
+        settle_until(&notify, "resumed reload", || {
+            let mut done = false;
+            rt.update(|s, tx| {
+                let _ = poll(s, tx);
+                done = !s.status_permissions.saved.loading();
+            });
+            done
+        })
+        .await;
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("permission-saved-rule-0-psv_fresh").is_some());
+        assert!(rt.find("permission-saved-rule-0-psv_old").is_none());
+
+        // 4. launcher.pending clears rules and pauses without issuing any read.
+        rt.update(|s, tx| {
+            if let Some(launcher) = s.screen.launcher_mut() {
+                launcher.pending = true;
+            }
+            assert!(poll(s, tx));
+        });
+        assert!(rt.state.status_permissions.saved.snapshot.is_none());
+        assert!(!rt.state.status_permissions.saved.loading());
+        http.quiet().await;
+
+        // 5. Revoked attestation clears state and refuses to send any read.
+        rt.update(|s, _| {
+            if let Some(launcher) = s.screen.launcher_mut() {
+                launcher.pending = false;
+                if let Some(conn) = launcher.connection.as_ref() {
+                    conn.client.require_attestation();
+                }
+            }
+        });
+        let attest_probe = http.backend.clone();
+        let attest_task = tokio::spawn(async move { attest_probe.attest_server().await });
+        let meta1 = http.accept().await;
+        meta1
+            .reply(200, json!({"serverId":"srv-a","apiContract":1}))
+            .await;
+        attest_task.await.unwrap().unwrap();
+        let mismatch_probe = http.backend.clone();
+        let mismatch_task = tokio::spawn(async move { mismatch_probe.attest_server().await });
+        let meta2 = http.accept().await;
+        meta2
+            .reply(200, json!({"serverId":"srv-b","apiContract":1}))
+            .await;
+        assert!(mismatch_task.await.unwrap().is_err());
+        assert!(http.backend.client.attestation_revoked());
+
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+        rt.frame(0.15);
+        assert!(rt.state.status_permissions.saved.snapshot.is_none());
+        assert_eq!(
+            rt.state.status_permissions.saved.error_key(),
+            Some("permissions.saved.error")
+        );
+        assert!(rt.find("permission-saved-error").is_some());
+        http.quiet().await;
+    });
 }
