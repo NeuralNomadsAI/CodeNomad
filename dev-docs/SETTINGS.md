@@ -34,7 +34,7 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 | Missions | `missions/`: profile defaults, deletion preference, saved configurations and subagent depth. Catalog and depth reads use the captured conversation Location when bound; conditional saves reread on conflict. See [Missions](MISSIONS.md). |
 | Stats | `stats.rs`, `stats/{dates,view}.rs`: service-wide usage and cached period on the captured project's backend; cancels reads on attachment loss or hidden web document and revalidates on return. |
 | SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. [Unconfirmed writes](#when-a-sidecar-disappears-after-delete) block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
-| Config Files | `config_files.rs`, `config_files/syntax.rs`: only server catalogue IDs, with a dirty-draft guard and JSON/JSONC diagnostics. The server validates the running daemon for its global directory and retries discovery once after a connection or authentication failure. It checks a supplied byte version before an in-place save or exclusive create; legacy saves are unconditional. A failure during writing leaves the draft dirty and reports possible partial writes. Readback confirms the resolved path and submitted bytes by hash. On older servers without those fields, a new client leaves a lost receipt unconfirmed. |
+| Config Files | `config_files.rs`, `config_files/syntax.rs`: server catalogue IDs, a dirty-draft guard and JSON/JSONC diagnostics. Trace [the server's destination and version checks](architecture.md#saving-an-opencode-configuration-file) and [draft recovery](#recovering-a-config-files-draft). |
 | Advanced | `advanced.rs`, `advanced/`: blank-session cleanup, unseen subagent markers, Files whitespace, provider balance, follow behavior, desktop second-launch focus, and host execution environment. |
 | Info | `info.rs`, `info/diagnostics.rs`: versions, support, update feed (`stable`, `preview`, `alpha`), and copy/save diagnostics. The bug report prefills CodeNomad and OpenCode versions, client OS, runtime/platform and window context, UI source, server OS and architecture, and browser information when available. It checks the published form and uses a Markdown fallback for a confirmed incompatible schema (`crates/codenomad-client/src/settings/info.rs`). |
 
@@ -140,6 +140,41 @@ shares the overall deadline and stall timeout across owners. In the
 the language save and its confirmation read fail, yet State still saves
 dark mode. Check each owner's snapshot: `flush()` returns `false` even
 though the appearance change succeeded.
+
+## Recovering a Config Files draft
+
+Why can a draft become dirty on reconnect when the text stays the same?
+The [editor](../packages/rune-app/src/settings/config_files.rs) compares
+the draft with `original`. It tracks unconfirmed saves separately by file ID.
+Follow the `locale` values in the [editor fixture](../packages/rune-app/src/settings/config_files/tests.rs).
+It uses a mock YAML file to exercise the editor.
+
+| Step | `original` | Draft | Dirty | Save unconfirmed |
+|---|---|---|---|---|
+| Load the initial text | `after-drop` | `after-drop` | No | No |
+| Both PUT and the follow-up GET return 500 | `after-drop` | `saved-before-reconnect` | Yes | Yes |
+| Restore the earlier text in the editor | `after-drop` | `after-drop` | No | Yes |
+| Reconnect and confirm the submitted bytes | `saved-before-reconnect` | `after-drop` | Yes | No |
+
+[`save`](../packages/rune-app/src/settings/config_files/io.rs) keeps the
+resolved path and the payload after restoring any CRLF line endings.
+On the same verified server, [`Read::Verify`](../packages/rune-app/src/settings/config_files/poll.rs)
+can advance `original` and the file version while preserving the current
+draft. Confirmation requires the same path and an existing file whose
+[`contentHash`](../crates/codenomad-client/src/settings/config_files.rs)
+matches the submitted bytes. A readback missing the path or hash
+leaves the save unconfirmed.
+
+Compare three failures in the same fixture:
+
+- `dirty online`: a 409 leaves the external edit intact and blocks Save.
+  Reloading a dirty draft requires confirmation.
+- `elsewhere`: the readback has the right bytes at `/other/config.yaml`
+  instead of `/tmp/config.yaml`. The editor flags a conflict and keeps the
+  write unconfirmed until a later read matches both.
+- `partial-failure`: the server reports `config_file_partial_write`.
+  The editor keeps the full draft and warns about a possible partial write.
+  The mock server retained only the `locale:` prefix and a space.
 
 ## When a SideCar disappears after Delete
 
