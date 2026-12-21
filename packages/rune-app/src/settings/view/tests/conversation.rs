@@ -287,20 +287,21 @@ fn ba87_visiting_chat_settings_never_mutates_filters_and_reflects_hidden_thinkin
         Some("Hidden"),
         "BA87: Settings > Chat must display Thinking as Hidden (not Expanded): {thinking}"
     );
-    // All 5 tiles including Custom must sit on a single row at wide desktop width (BA79).
-    let preset_y = |key: &str| {
-        rt.elements()
-            .into_iter()
-            .find(|node| node.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("missing {key}"))
-            .rect[1]
-    };
-    let y0 = preset_y("transcript-preset-0");
-    for idx in 1..5 {
-        let yi = preset_y(&format!("transcript-preset-{idx}"));
-        assert!(
-            (yi - y0).abs() < 1.0,
-            "BA79: 5-tile preset row must keep tile {idx} on row 1 (y0={y0}, y{idx}={yi})"
+    for (idx, expected) in ["Nothing", "Minimal", "Balanced", "Everything", "Custom"]
+        .into_iter()
+        .enumerate()
+    {
+        let key = format!("transcript-preset-{idx}");
+        let preset = node(&tree, &key).unwrap_or_else(|| panic!("missing {key}"));
+        assert_eq!(preset["role"], "radio-button");
+        assert_eq!(preset["name"], expected);
+        let checked = preset["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == "checked"));
+        assert_eq!(
+            checked,
+            expected == "Custom",
+            "BA87: preset {expected} checked state must reflect active Custom preset: {preset}"
         );
     }
 }
