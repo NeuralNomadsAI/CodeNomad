@@ -178,6 +178,30 @@ tests `platform/storage/tests.rs` `file_draft_save_releases_files_before_waking_
 `stale_async_file_draft_write_cannot_overwrite_newer_write`,
 `workspace/persistence/tests.rs`).
 
+## When a session disappears from Back and Forward
+
+Visit `a`, `b`, then `c` in one tab. In the
+[`Visits` fixture](../packages/rune-app/src/workspace/visits.rs), `b` becomes
+unavailable. **Back** from `c` skips to `a`. **Forward** can still reach
+`c` until the user opens `d` from `a`, replacing the forward history.
+
+If a visit disappears after a sidebar refresh, trace the evidence:
+
+1. In the [listing fixture](../packages/rune-app/src/launcher/tests/listing_and_visits.rs),
+   a partial page containing only `b` keeps `a` reachable. Even the last
+   page can omit a session that moved across the cursor.
+   [`check_omitted_visits`](../packages/rune-app/src/launcher/sessions/listing.rs)
+   checks previously listed visits missing from the new inventory. A child
+   visited only by direct navigation can lack that listing history.
+2. The [client](../crates/codenomad-client/src/catalog/binding.rs) allows
+   one second per lookup. A 404 with `SessionNotFoundError` and the matching
+   session ID proves deletion. A 403 with `session_located_elsewhere`
+   identifies a move. A timeout or generic 404 leaves the visit intact.
+3. `Visits::poll_checks` ignores an absence if the session was verified at
+   or after the check started. Both accepted outcomes retire the visit.
+   Only deletion sends the ID from [launcher polling](../packages/rune-app/src/launcher/poll.rs)
+   to [draft recovery](#transfer-after-session-deletion).
+
 ## Blank-session cleanup
 
 Automatic cleanup and confirmed **Scrub Sessions** share
