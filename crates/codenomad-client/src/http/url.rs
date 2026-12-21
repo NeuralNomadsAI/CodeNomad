@@ -30,6 +30,8 @@ pub fn is_unauthorized(error: &crate::history::Error) -> bool {
             == Some(&crate::context_usage::ContextUsageError::Unauthorized)
         || error.downcast_ref::<crate::session_transfer::SessionTransferError>()
             == Some(&crate::session_transfer::SessionTransferError::Unauthorized)
+        || error.downcast_ref::<crate::settings::stats::StatsError>()
+            == Some(&crate::settings::stats::StatsError::Unauthorized)
         || error
             .downcast_ref::<reqwest::Error>()
             .and_then(reqwest::Error::status)
@@ -47,6 +49,8 @@ pub fn authentication_expired(error: &crate::history::Error) -> bool {
                 == Some(&crate::context_usage::ContextUsageError::Unauthorized)
             || error.downcast_ref::<crate::session_transfer::SessionTransferError>()
                 == Some(&crate::session_transfer::SessionTransferError::Unauthorized)
+            || error.downcast_ref::<crate::settings::stats::StatsError>()
+                == Some(&crate::settings::stats::StatsError::Unauthorized)
             || error
                 .downcast_ref::<reqwest::Error>()
                 .and_then(reqwest::Error::status)
