@@ -293,15 +293,7 @@ are separate read-only annotations. Rune appends per-message receipts only
 to assistant rows, outside tool rendering; the session-level disclosure holds
 unanchored receipts. Message copy, search and speech use native message bodies
 and parts, separate from the annotations
-(`packages/rune-app/src/chat/reading/anchor.rs`,
-`packages/rune-app/src/chat/receipts/tests.rs`). Receipt-change events dirty the
-affected scopes and reconnect dirties all receipt scopes. A completion
-overtaken by invalidation is discarded. Automatic refresh starts at the
-first page in the shared background lane for scopes in view. An off-screen
-message scope can stay dirty until its row is shown
-(`packages/rune-app/src/chat/receipts.rs`).
-**Load more decisions** follows the server cursor one bounded,
-ownership-checked page at a time, including through empty pages.
+(`packages/rune-app/src/chat/reading/anchor.rs`).
 Other Forms are presented through the request dock.
 
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and settlements
@@ -332,6 +324,34 @@ Reconnect enumerates loaded Locations, checks registered ownership and
 captures snapshots only for requests still in the permission queues.
 Receipts for deletions missed during disconnect remain on disk
 (`packages/server-rs/src/sessions/receipts/recovery.rs`).
+
+### Why did the decision count drop after switching tabs?
+
+**Session permission decisions** counts the unanchored receipts currently
+loaded in the [session disclosure](../packages/rune-app/src/chat/receipts/view.rs).
+Follow `ses_fixture` in the [receipt tests](../packages/rune-app/src/chat/receipts/tests.rs):
+
+1. The first `unanchored=true` read returns `one` and cursor `page-b`.
+   **Load more decisions** follows that cursor and adds `two`. The count is 2.
+2. Hide the tab. A [receipt change](../packages/rune-app/src/chat/events/workspace.rs)
+   with `message: None` marks the session list dirty. The hidden tab
+   consumes the event without starting a request.
+3. Return to the conversation. The automatic read starts at page one,
+   without a cursor. Both receipts remain visible until the response
+   replaces the list with `one` and a new cursor, `page-c`. The count is 1.
+4. Choose **Load more decisions** again. Only now does the client request
+   `page-c`. The count returns to 2 and the next cursor is `page-d`.
+
+On [reconnect](../packages/rune-app/src/chat/events/connection.rs) every
+tracked scope becomes dirty. [`Receipts::poll`](../packages/rune-app/src/chat/receipts.rs)
+discards results overtaken by invalidation and refreshes visible scopes
+through the background read queue. An off-screen message can wait until
+its row returns. First pages replace the list; subsequent pages append
+previously unseen request IDs.
+
+Check `next` even on an empty page. In the ten-page fixture `page-8`
+returns no rows and points to `page-9`. Following that cursor adds
+`receipt-128`, the 129th decision, and ends pagination.
 
 ## Conversation permissions
 
