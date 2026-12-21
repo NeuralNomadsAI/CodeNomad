@@ -496,10 +496,33 @@ mod tests {
             "second touch tap must dismiss the job details overlay"
         );
 
-        // Keyboard focus reveals the overlay, Escape dismisses it, and Enter reopens it.
-        rt.update(|_, tx| tx.focus("status-job-row-job_det", true));
-        rt.frame(0.25);
-        rt.frame(0.26);
+        // After the two touch taps, focus stays on `job_det` without a keyboard ring.
+        // Moving keyboard focus away with Tab and back with Shift+Tab reveals each row's
+        // overlay, Escape dismisses it, and Enter reopens it.
+        let tab = rune::KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        };
+        rt.key(tab.clone());
+        rt.key_up(tab);
+        rt.frame(0.24);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| !el.exiting
+                    && el.key.as_deref() == Some("status-job-row-job_bare-content")),
+            "Tab must move keyboard focus to the next job row and reveal its tooltip"
+        );
+        let shift_tab = rune::KeyEvent {
+            key: Key::Tab,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        };
+        rt.key(shift_tab.clone());
+        rt.key_up(shift_tab);
+        rt.frame(0.28);
         assert!(
             rt.elements().iter().any(
                 |el| !el.exiting && el.key.as_deref() == Some("status-job-row-job_det-content")

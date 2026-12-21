@@ -143,7 +143,7 @@ fn filter_segments_require_explicit_commit_and_support_rtl() {
     let mut roles = Vec::new();
     collect_roles(&tree, &mut roles);
     assert!(roles.contains(&("radio-group".into(), "Tools".into())));
-    assert_eq!(roles.iter().filter(|(r, _)| r == "radio").count(), 3);
+    assert_eq!(roles.iter().filter(|(r, _)| r == "radio-button").count(), 3);
 
     // Clicking commits the chosen segment.
     rt.click("stats-tools-2");
