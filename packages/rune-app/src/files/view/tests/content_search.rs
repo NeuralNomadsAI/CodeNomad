@@ -436,6 +436,15 @@ fn workspace_content_search_cancel_unavailable_and_ctrl_f_independence() {
         assert_eq!(err["name"].as_str(), Some("Text search is unavailable."));
         http.quiet().await;
 
+        rt.update(|_, tx| tx.focus("files-content-search-retry", true));
+        settle_shell(&mut rt);
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(inner_search_input_focused(&rt));
+        let retry = http.accept().await;
+        press(&mut rt, Key::Escape, Mods::default());
+        retry.disconnected().await;
+        assert!(!rt.state.files.as_ref().unwrap().content_search.busy());
+
         // Opening a file and using Ctrl+F in-file search stays independent of Workspace content search.
         open(
             &mut rt,

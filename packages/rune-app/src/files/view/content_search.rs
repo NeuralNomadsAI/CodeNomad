@@ -257,7 +257,7 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
                 if let Some(ui) = &mut s.files
                     && ui.submit_content_search()
                 {
-                    tx.instant();
+                    return_to_input(tx);
                 }
             }),
         ));
