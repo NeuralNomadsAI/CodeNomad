@@ -265,6 +265,7 @@ impl Ui {
     pub fn detach_session(&mut self) {
         self.close_reader();
         self.backend.session.clear();
+        self.backend.session_directory = None;
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
         let renewed = !self.uses_connection(backend);

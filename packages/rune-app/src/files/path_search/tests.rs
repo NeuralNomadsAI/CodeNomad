@@ -73,10 +73,14 @@ fn runtime(state: State) -> Runtime<State> {
     rt
 }
 
+async fn accept(http: &http::Http) -> http::Request {
+    http::wait(http.accept()).await
+}
+
 async fn attest_platform(http: &http::Http, platform: &str) {
     let backend = http.backend.clone();
     let attest = tokio::spawn(async move { backend.attest_server().await });
-    let meta = http.accept().await;
+    let meta = accept(http).await;
     assert!(meta.header.starts_with("GET /api/meta "), "{}", meta.header);
     meta.reply(
         200,
@@ -108,7 +112,7 @@ async fn open_and_settle_preview(
     let mut saw_preview = false;
     let mut saw_location = false;
     for _ in 0..2 {
-        let request = http.accept().await;
+        let request = accept(http).await;
         if request.header.contains("/instance/api/location") {
             assert!(!saw_location, "duplicate location read: {}", request.header);
             saw_location = true;
@@ -198,7 +202,7 @@ fn prompt_files_filters_directories_git_paths_and_posix_backslashes() {
         let search =
             tokio::spawn(async move { backend.prompt_files(&directory, &query_owned).await });
 
-        let req = http.accept().await;
+        let req = accept(&http).await;
         assert!(
             req.header
                 .starts_with("GET /api/workspaces/owned/files/search?")
@@ -288,6 +292,37 @@ fn target_tracks_selected_worktree_without_root_fallback_and_enforces_auth() {
         let wt_target = workspace_path_target(&state).expect("selected linked worktree target");
         assert_eq!(wt_target.directory, "/repo/.codenomad/worktrees/wt-a");
 
+        // Detaching a session bound on a worktree clears backend.session_directory so
+        // session_checkout does not stay Pending and block no-session file search.
+        let mut wt_session = backend.clone();
+        wt_session.session = "ses_wt".into();
+        wt_session.session_directory = Some("/repo/.codenomad/worktrees/wt-a".into());
+        state.files.as_mut().unwrap().switch_session(&wt_session);
+        state.git.owner = None;
+        crate::git::connected_placed(&mut state, &wt_session, "wt-a");
+        crate::git::fixture_inventory(
+            &mut state,
+            inventory(vec![
+                worktree("root", "/repo", false),
+                worktree("wt-a", "/repo/.codenomad/worktrees/wt-a", false),
+            ]),
+        );
+        crate::git::show(&mut state, false);
+        crate::files::detach_session(&mut state);
+        state.files.as_mut().unwrap().online(true);
+        assert_eq!(
+            state
+                .files
+                .as_ref()
+                .unwrap()
+                .fixture_backend()
+                .session_directory,
+            None
+        );
+        let detached_target =
+            workspace_path_target(&state).expect("worktree target after session detach");
+        assert_eq!(detached_target.directory, "/repo/.codenomad/worktrees/wt-a");
+
         // Missing worktree (nestedFolderMissing), auth loss, offline/inactive/stopped, and pending placement return None.
         crate::git::fixture_inventory(
             &mut state,
@@ -353,7 +388,7 @@ fn target_tracks_selected_worktree_without_root_fallback_and_enforces_auth() {
                 .await
                 .unwrap()
         });
-        let home_meta = remote_http.accept().await;
+        let home_meta = accept(&remote_http).await;
         assert!(home_meta.header.starts_with("GET /api/meta "));
         home_meta
             .reply(
@@ -369,7 +404,7 @@ fn target_tracks_selected_worktree_without_root_fallback_and_enforces_auth() {
                 }),
             )
             .await;
-        let remote_meta = remote_http.accept().await;
+        let remote_meta = accept(&remote_http).await;
         assert!(
             remote_meta
                 .header
@@ -482,6 +517,53 @@ fn activation_revalidates_identity_preserves_edits_confirmations_and_detached_re
             "unsaved edit"
         );
         http.quiet().await;
+
+        // Reader IME composition, in-flight detach, and Editor::pending() (Intent::Checking)
+        // all block replacing the active reader.
+        rt.update(|s, tx| {
+            let ui = s.files.as_mut().unwrap();
+            let scope = ui.document.scope();
+            ui.document.input(scope).ime(&rune::edit::Ime::Preedit(
+                "かな".into(),
+                None,
+                Vec::new(),
+            ));
+            assert!(!open_workspace_path(s, &captured, "second.rs", tx));
+            let ui = s.files.as_mut().unwrap();
+            assert!(ui.document.edit().is_composing());
+            ui.document.input(scope).ime(&rune::edit::Ime::Preedit(
+                String::new(),
+                None,
+                Vec::new(),
+            ));
+        });
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        rt.update(|s, tx| {
+            s.document_window.pending = Some((std::rc::Rc::new(()), 1));
+            assert!(!open_workspace_path(s, &captured, "first.rs", tx));
+            assert!(!open_workspace_path(s, &captured, "second.rs", tx));
+            s.document_window.pending = None;
+        });
+        rt.update(|s, tx| {
+            let ui = s.files.as_mut().unwrap();
+            let scope = ui.document.scope();
+            ui.document.save(scope, &mut ui.reader);
+            assert!(ui.document.pending());
+            assert!(!open_workspace_path(s, &captured, "second.rs", tx));
+            assert!(s.files.as_ref().unwrap().document.pending());
+        });
+        rt.state.files.as_mut().unwrap().poll(20.0);
+        let check_req = accept(&http).await;
+        check_req.reply(500, json!({"error": "check failed"})).await;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            rt.update_if(|s, _| s.files.as_mut().unwrap().poll(20.0));
+            if !rt.state.files.as_ref().unwrap().document.pending() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "check settle deadline");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
 
         // Open Discard confirmation blocks switching to another file (docked and detached).
         rt.update(|s, _| {

@@ -217,7 +217,10 @@ pub(crate) fn open_workspace_path(
     path: &str,
     tx: &mut Tx,
 ) -> bool {
-    if !workspace_path_matches(s, target) || !target.is_admissible_path(path) {
+    if super::reader_detach_pending(s)
+        || !workspace_path_matches(s, target)
+        || !target.is_admissible_path(path)
+    {
         return false;
     }
     let already_open = s.files.as_ref().is_some_and(|ui| {
@@ -230,10 +233,7 @@ pub(crate) fn open_workspace_path(
         super::view::finish_open_preview(s, tx);
         return true;
     }
-    if s.files
-        .as_ref()
-        .is_some_and(|ui| ui.document.confirmation().is_some())
-    {
+    if super::reader_transition_blocked(s) {
         return false;
     }
     let opened = s

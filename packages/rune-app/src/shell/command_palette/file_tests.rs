@@ -89,6 +89,10 @@ async fn poll_until_settled(rt: &mut Runtime<State>) {
     }
 }
 
+async fn accept(http: &http::Http) -> http::Request {
+    http::wait(http.accept()).await
+}
+
 async fn drain_open_preview(
     rt: &mut Runtime<State>,
     http: &http::Http,
@@ -98,7 +102,7 @@ async fn drain_open_preview(
 ) {
     rt.state.files.as_mut().unwrap().poll(20.0);
     for _ in 0..2 {
-        let preview_req = http.accept().await;
+        let preview_req = accept(http).await;
         if preview_req.header.contains("/instance/api/location") {
             preview_req
                 .reply(
@@ -134,7 +138,7 @@ fn file_search_awaits_display_before_enter_and_opens_worktree_path_without_sessi
         assert!(palette_open(&rt.state));
         assert!(!crate::files::has_preview(&rt.state));
 
-        let req = http.accept().await;
+        let req = accept(&http).await;
         assert!(
             req.header
                 .starts_with("GET /api/workspaces/owned/files/search?")
@@ -238,7 +242,7 @@ fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
         edit_palette_query(&mut rt, "foo");
         settle(&mut rt);
 
-        let req_a = http.accept().await;
+        let req_a = accept(&http).await;
         assert!(
             req_a
                 .header
@@ -287,7 +291,7 @@ fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
         });
         assert!(rt.state.command_palette.files.is_pending());
 
-        let req_b = http.accept().await;
+        let req_b = accept(&http).await;
         assert!(
             req_b
                 .header
@@ -365,7 +369,7 @@ fn pinned_command_selection_stays_unchanged_when_files_arrive_at_end() {
             .selected_command_id()
             .expect("pinned command");
 
-        let req = http.accept().await;
+        let req = accept(&http).await;
         assert!(req.header.contains("q=settings"), "{}", req.header);
         req.reply(200, json!([{"path": "src/settings.rs", "type": "file"}]))
             .await;
@@ -423,7 +427,7 @@ fn query_guards_debounce_invalidation_and_confirmation_refusal_restore_focus() {
         // Rapid edits cancel the first debounced request so only the latest query hits the server.
         edit_palette_query(&mut rt, "sst");
         edit_palette_query(&mut rt, "sstrf");
-        let req = http.accept().await;
+        let req = accept(&http).await;
         assert!(
             req.header.contains("q=sstrf"),
             "expected debounced query: {}",
@@ -448,79 +452,81 @@ fn query_guards_debounce_invalidation_and_confirmation_refusal_restore_focus() {
         rt.update(super::close);
         settle(&mut rt);
 
-        // Open a dirty file with an active Discard confirmation, then attempt to open another
-        // file from the palette: refusal closes palette, restores focus, and preserves state.
-        let target = crate::files::workspace_path_target(&rt.state).expect("target");
-        rt.update(|s, tx| {
-            assert!(crate::files::open_workspace_path(
-                s, &target, "first.rs", tx
-            ));
-        });
-        drain_open_preview(&mut rt, &http, &target.directory, "first.rs", "alpha").await;
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            rt.update_if(|s, _| s.files.as_mut().unwrap().poll(20.0));
-            if rt.state.files.as_ref().unwrap().document.editable() {
-                break;
-            }
-            assert!(Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-        rt.update(|s, _| {
-            let ui = s.files.as_mut().unwrap();
-            let scope = ui.document.scope();
-            ui.document.input(scope).set_selection(0, 5);
-            ui.document.input(scope).insert("dirty");
-            ui.document.changed(scope);
-            ui.refresh_document(scope);
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            ui.fixture_set_detached(true);
-        });
-        let confirm = rt
-            .state
-            .files
-            .as_ref()
-            .unwrap()
-            .document
-            .confirmation()
-            .expect("confirmation");
-
-        rt.update(|_, tx| {
-            tx.focus(rune_theme_codenomad::shell::command_palette::TRIGGER, true);
-        });
-        settle(&mut rt);
-        rt.update(open);
-        settle(&mut rt);
-        edit_palette_query(&mut rt, "second");
-        let req2 = http.accept().await;
-        assert!(req2.header.contains("q=second"), "{}", req2.header);
-        req2.reply(200, json!([{"path": "second.rs", "type": "file"}]))
-            .await;
-        poll_until_settled(&mut rt).await;
-        settle(&mut rt);
-
-        let second_id = strings::with_locale("en", || visible_entries(&rt.state))
-            .into_iter()
-            .find(|entry| entry.group == Group::Files)
-            .expect("settled second.rs entry")
-            .id;
-        rt.update(|s, tx| {
-            assert!(strings::with_locale("en", || super::execute_by_entry(
-                s, &second_id, tx
-            )));
-        });
-        settle(&mut rt);
-        assert!(!palette_open(&rt.state));
-        let ui = rt.state.files.as_ref().unwrap();
-        assert_eq!(ui.reader.target().unwrap().path, "first.rs");
-        assert_eq!(ui.document.edit().text, "dirty");
-        assert_eq!(ui.document.confirmation(), Some(confirm));
+        // Open a dirty detached file with an active Discard confirmation, then attempt to open
+        // another file from the palette: refusal closes palette, restores focus, and preserves state.
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        assert!(ui.is_detached());
-        assert!(rt.elements().into_iter().any(|el| {
-            el.focused
-                && el.key.as_deref() == Some(rune_theme_codenomad::shell::command_palette::TRIGGER)
-        }));
+        {
+            let target = crate::files::workspace_path_target(&rt.state).expect("target");
+            rt.update(|s, tx| {
+                assert!(crate::files::open_workspace_path(
+                    s, &target, "first.rs", tx
+                ));
+            });
+            drain_open_preview(&mut rt, &http, &target.directory, "first.rs", "alpha").await;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                rt.update_if(|s, _| s.files.as_mut().unwrap().poll(20.0));
+                if rt.state.files.as_ref().unwrap().document.editable() {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            rt.update(|s, _| {
+                let ui = s.files.as_mut().unwrap();
+                let scope = ui.document.scope();
+                ui.document.input(scope).set_selection(0, 5);
+                ui.document.input(scope).insert("dirty");
+                ui.document.changed(scope);
+                ui.refresh_document(scope);
+                ui.fixture_set_detached(true);
+            });
+            let confirm = rt
+                .state
+                .files
+                .as_ref()
+                .unwrap()
+                .document
+                .confirmation()
+                .expect("confirmation");
+
+            rt.update(|_, tx| {
+                tx.focus(rune_theme_codenomad::shell::command_palette::TRIGGER, true);
+            });
+            settle(&mut rt);
+            rt.update(open);
+            settle(&mut rt);
+            edit_palette_query(&mut rt, "second");
+            let req2 = accept(&http).await;
+            assert!(req2.header.contains("q=second"), "{}", req2.header);
+            req2.reply(200, json!([{"path": "second.rs", "type": "file"}]))
+                .await;
+            poll_until_settled(&mut rt).await;
+            settle(&mut rt);
+
+            let second_id = strings::with_locale("en", || visible_entries(&rt.state))
+                .into_iter()
+                .find(|entry| entry.group == Group::Files)
+                .expect("settled second.rs entry")
+                .id;
+            rt.update(|s, tx| {
+                assert!(strings::with_locale("en", || super::execute_by_entry(
+                    s, &second_id, tx
+                )));
+            });
+            settle(&mut rt);
+            assert!(!palette_open(&rt.state));
+            let ui = rt.state.files.as_ref().unwrap();
+            assert_eq!(ui.reader.target().unwrap().path, "first.rs");
+            assert_eq!(ui.document.edit().text, "dirty");
+            assert_eq!(ui.document.confirmation(), Some(confirm));
+            assert!(ui.is_detached());
+            assert!(rt.elements().into_iter().any(|el| {
+                el.focused
+                    && el.key.as_deref()
+                        == Some(rune_theme_codenomad::shell::command_palette::TRIGGER)
+            }));
+        }
         http.quiet().await;
     });
 }

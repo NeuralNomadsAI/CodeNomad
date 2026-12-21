@@ -217,6 +217,7 @@ pub(crate) fn palette_option_row<S: 'static>(
     accessible_label: String,
     help: String,
     literal_label: bool,
+    literal_description: bool,
     selected: bool,
     disabled: bool,
     on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
@@ -242,13 +243,15 @@ pub(crate) fn palette_option_row<S: 'static>(
     }
     let mut details = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(name);
     if let Some(desc) = description.filter(|d| !d.is_empty()) {
-        details = details.child(
-            text(desc)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap()
-                .a11y_hidden(),
-        );
+        let mut subtitle = text(desc)
+            .text_role(TextRole::Small)
+            .color(t.color("text-secondary"))
+            .wrap()
+            .a11y_hidden();
+        if literal_description {
+            subtitle = subtitle.literal_direction();
+        }
+        details = details.child(subtitle);
     }
     let mut row_builder = ListRow::option(accessible_label, selected)
         .key(key)

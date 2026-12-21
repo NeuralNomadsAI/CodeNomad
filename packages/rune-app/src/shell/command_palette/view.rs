@@ -110,6 +110,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 item.description.as_deref(),
                 shortcut.as_deref(),
                 shortcut_budget,
+                item.group == Group::Files,
                 selected == Some(index),
                 item.disabled,
                 move |s: &mut State, hovered, _| {
