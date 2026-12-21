@@ -279,7 +279,7 @@ returns `false`, so the relay stops at `unavailable()` before dispatch.
 background jobs (`subagent`, `image`, `video`, `codemode`) for the active
 session without accepting query parameters.
 
-1. Before calling OpenCode, the server validates the session ID, rejects
+1. Before listing jobs, the server validates the session ID, rejects
    schedule carriers, verifies the ordinary session and its directory against
    the workspace, and requests `/api/experimental/job?sessionID={session}&descendants=false`.
 2. The [projection](../packages/server-rs/src/sessions/jobs/parse.rs) verifies
@@ -294,30 +294,50 @@ session without accepting query parameters.
    `experimental.job.updated` events for non-shell jobs emit
    `WorkspaceEvent::SessionJobsChanged { workspace_id, session_id }` so UI
    consumers refresh on demand without permanent polling.
-4. In Rune, **Status → Background Jobs**
-   ([`status_jobs/`](../packages/rune-app/src/shell/status_jobs/mod.rs),
-   [`status_panel/jobs.rs`](../crates/rune-theme-codenomad/src/status_panel/jobs.rs))
-   renders a read-only section (`jobs`, separate from worktree `background-processes`)
-   that can be hidden and reordered like other Status sections. The section
-   starts collapsed (`expanded = false`) with its disclosure trigger (`trigger`
-   inside `status-section-header-jobs` under `status-jobs`) reachable even when
-   empty for any admitted active session, and resets to collapsed when switching
-   sessions, servers or checkouts. Reads acquire a cancellable visible permit
-   (`Reads::visible` + `cancellable`) strictly via `GET` only after explicit
-   expansion while visible, online, authenticated and settled via shared
-   [`session_target`](../packages/rune-app/src/shell/session_target.rs) (outside
-   `placement_pending`, `git::placement_unconfirmed`, pending selection or auth
-   blocks); hiding, collapsing, pending placement or auth loss cancels in-flight
-   reads. Identity is re-verified before displaying any cached row. Session,
-   server or location changes, `401 Unauthorized` (triggering sign-in recovery),
-   `403 Forbidden` and `501 Unavailable` clear cached rows immediately. Bursts
-   of `WorkspaceEvent::SessionJobsChanged` while expanded coalesce over 250 ms
-   into one trailing refresh. Up to 256 returned jobs render in bounded 32-row
-   pages with shared **Previous page** / **Next page** controls, bounded
-   titles/details (full bounded server-projection details open on hover,
-   keyboard focus/`Enter`/`Space` and touch tap via the panel overlay), real
-   determinate `rune_kit::Progress` bars (never fabricating `0%`), an empty
-   state after a successful empty read, and ETA only while running.
+
+### Why the folded job count disappears
+
+Open **Status → Background Jobs** for `ses_1`. This read-only section
+can be hidden or reordered independently of Background Shells. In the
+[panel fixture](../packages/rune-app/src/shell/status_jobs/tests.rs),
+the first GET returns an empty list. Fold and reopen the section.
+The next GET returns `job_reopen`, a running image job. Fold again:
+the header now shows a summary.
+
+- **While folded**, a matching `SessionJobsChanged` clears the summary.
+  The [status services](../packages/rune-app/src/shell/status_services.rs)
+  also invalidate it on reconnect, including `online(false)` followed by
+  `synchronized()`. [`mark_reconnected`](../packages/rune-app/src/shell/status_jobs/state.rs)
+  clears a cached `Unavailable` error and resets the folded section to
+  page zero. The fixture checks for zero GETs until expansion.
+- **While expanded**, follow the burst fixture. Five matching events
+  50 ms after a completed read lead to one GET once 250 ms have elapsed
+  since that read. Four more events during the request lead to one
+  follow-up after the next interval. A `503` keeps the previous rows;
+  **Retry** changes `job_a` from running to completed. A `403` clears
+  the rows and a `401` also starts sign-in recovery.
+
+The [view](../packages/rune-app/src/shell/status_jobs/view.rs) checks the
+[session target](../packages/rune-app/src/shell/session_target.rs) before
+showing cached rows. Hiding or folding the section, pending placement and
+authentication loss cancel pending reads. Switching sessions, servers or
+checkouts resets the section to collapsed. Reads require a visible,
+expanded, online section and use `Reads::visible` with `cancellable`.
+
+### Finding the last job
+
+The [page calculation](../packages/rune-app/src/shell/status_jobs/model.rs)
+slices the sorted snapshot locally. In the 256-job fixture, page one shows
+`job_000` and 31 other rows. Activate **Next page** six times, then press
+**Enter** on it once more. Page index 7 displays `job_255` on page eight.
+**Previous page** moves back within the same snapshot.
+
+The [read-only rows](../crates/rune-theme-codenomad/src/status_panel/jobs.rs)
+show a progress bar only for a determinate ratio and an ETA only while
+running. Hover, keyboard focus, **Enter**, **Space** or a tap reveal
+bounded details. The touch fixture retains the same overlay state across
+frames so the second tap can dismiss the details. For shell output and
+stop controls, follow [Background Shells](#following-a-background-shell).
 
 ## Agent conventions
 

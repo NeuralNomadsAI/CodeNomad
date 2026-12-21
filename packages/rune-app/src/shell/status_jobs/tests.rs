@@ -538,13 +538,13 @@ fn pagination_reaches_last_job_256_with_bounded_render_keyboard_touch_and_rtl() 
         s.status_services.jobs.expanded = true;
         s.status_services.jobs.snapshot = Some(jobs);
 
-        let hints = status_panel::Hints::default();
-        let render = move |s: &State, cx: &mut rune::Cx<State>| {
+        let render = |s: &State, cx: &mut rune::Cx<State>| {
             layout::render(cx, |_| {
                 crate::strings::with_locale("he", || {
-                    let (content, overlays) = status_panel::collect_overlays(&hints, || {
-                        col().full_width().children(view(s)).locale_direction("he")
-                    });
+                    let (content, overlays) =
+                        status_panel::collect_overlays(&s.shell.status_hints, || {
+                            col().full_width().children(view(s)).locale_direction("he")
+                        });
                     layout::with_overlays(content, overlays)
                 })
             })
