@@ -79,19 +79,55 @@ dock's controls reachable.
   or extra-key guarded requests project as `codenomadReviewUnavailable: true`
   (`PermissionReviewDetail::Unavailable`), blocking `once`/`always` while
   preserving `reject` by exact `(session, id)`.
-- Before `POST .../permission/:id/reply`, `Backend::agent_action` re-reads the
-  owning session queue (and detail when deferred or guarded) and verifies exact
-  equality of `action`, `resources`, `save`, `diff`, and `detail`
-  (`crates/codenomad-client/src/agent_api/actions.rs`). For `v2` servers it sends
-  `x-codenomad-permission-review: v2` with a `v2:<sha256>` proof bound to
-  `(session, request_id, action, resources, save, diff, detail)` in
-  `x-codenomad-permission-diff`. Guarded categories fail closed without `v2` on
-  both client and server (HTTP 409 `permission_review_required` for `v1`/legacy
-  approvals, HTTP 409 `permission_review_changed` on any decisive mutation, zero
-  automatic replay), while ordinary permissions remain compatible with `v1` diff
-  proofs (`permission_diff_changed`). Rune keeps dock approvals closed on guarded
-  `PermissionReviewDetail` requests while preserving `reject`. Durable receipts
-  exclude `metadata` and `save`.
+
+## Did a permission reply reach the server?
+
+Start with the [dock fixture](../packages/rune-app/src/agent/shortcut_tests/diff_review.rs).
+For a protected request, [`can_reply_permission`](../packages/rune-app/src/agent/actions.rs)
+blocks `once` and `always` even with a complete publication detail. With
+the owning session online and the queue ready, **Deny** still sends `reject`.
+The approval examples below call the client directly.
+
+### Count the reply POSTs
+
+Follow `per_art` and `per_auto` in the
+[client fixtures](../crates/codenomad-client/src/agent_api/tests/permission_review_v2_tests.rs).
+Both summaries in `ses_1` defer the details. Before approving,
+[`Backend::agent_action`](../crates/codenomad-client/src/agent_api/actions.rs)
+reads the owning session's queue again. It fetches detail for a deferred
+diff or detail, an expected protected detail, or a list without `v2`.
+
+| Change during review | Requests to `POST .../permission/:id/reply` |
+|---|---|
+| `per_art` changes from `github-gist:public` to `github-gist:private` on the detail read. | Zero. The reviewed destination and visibility must still match. |
+| `per_auto` changes from 04:00 UTC daily to every minute. | Zero, even with identical code and tools. |
+| Restore the original details. | One `always` for `per_art` with its exact `save` scope and one `once` for `per_auto`. |
+| In the conflict fixture the server answers `409 permission_review_changed`. | One approval attempt. The client never replays it. The fixture's other POST is the rejection of `per_bad`. |
+
+### Identify which check stopped approval
+
+The client compares `action`, `resources`, `save`, `diff` and `detail`.
+For `v2` it sends `x-codenomad-permission-review: v2` and a
+[`v2:<sha256>` proof](../crates/codenomad-client/src/agent_permissions/review_projection.rs)
+in `x-codenomad-permission-diff`, binding those fields to the session and
+request ID. The [proxy](../packages/server-rs/src/opencode_proxy/mutation/finalize.rs)
+checks the headers and [reads the live request](../packages/server-rs/src/opencode/controls.rs)
+before forwarding. Compare the [server cases](../packages/server-rs/src/opencode/controls/review_tests.rs):
+changing just the title of `per_art_1` with the same ID and diff gives
+`409 permission_review_changed`. A `v1` or legacy approval of the original
+protected request gives `409 permission_review_required`.
+
+For a saved server, check the [relay fixture](../packages/server-rs/src/previews/backend/relay_tests.rs):
+only a single `v2` response header on a session permission list or detail
+GET passes through. In the client's `v1` case, `per_auto_stripped` looks
+like an ordinary shell command in the list. The detail reveals an unattended
+automation and stops approval. The ordinary `per_ord` edit still accepts
+a `v1` diff proof; a changed diff yields `permission_diff_changed`.
+
+For `reject`, the client skips the approval comparison. The proxy checks
+the exact pending session and request through the
+[denial reader](../packages/server-rs/src/opencode/controls/denial.rs).
+Durable receipts exclude `metadata` and `save`.
 
 ## Replying to a native Form
 
