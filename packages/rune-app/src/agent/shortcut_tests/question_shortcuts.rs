@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_api::ToolSource;
 
-fn question_form(id: &str, fields: Vec<serde_json::Value>) -> Form {
+pub(super) fn question_form(id: &str, fields: Vec<serde_json::Value>) -> Form {
     Form {
         id: id.into(),
         title: "Questions".into(),
@@ -15,7 +15,7 @@ fn question_form(id: &str, fields: Vec<serde_json::Value>) -> Form {
     }
 }
 
-fn single_choice_field(key: &str) -> serde_json::Value {
+pub(super) fn single_choice_field(key: &str) -> serde_json::Value {
     json!({
         "key": key,
         "title": "Mode",
@@ -29,7 +29,7 @@ fn single_choice_field(key: &str) -> serde_json::Value {
     })
 }
 
-fn multi_choice_field(key: &str) -> serde_json::Value {
+pub(super) fn multi_choice_field(key: &str) -> serde_json::Value {
     json!({
         "key": key,
         "title": "Targets",
@@ -43,12 +43,12 @@ fn multi_choice_field(key: &str) -> serde_json::Value {
     })
 }
 
-fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+pub(super) fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });
     rt.frame(0.02);
 }
 
-fn focused_key(rt: &mut Runtime<State>) -> Option<String> {
+pub(super) fn focused_key(rt: &mut Runtime<State>) -> Option<String> {
     let mut out = None;
     rt.update(|_, tx| out = tx.focused().map(str::to_owned));
     out
@@ -466,281 +466,4 @@ fn question_shortcuts_guard_text_input_ime_repeat_modifiers_buttons_and_non_ques
         perm_rx.try_recv().is_err(),
         "digit key must never approve or reject a permission"
     );
-}
-
-#[test]
-fn question_shortcuts_reject_stale_locked_collapsed_and_replaced_requests() {
-    let (mut rt, _perm_rx, form_rx) = runtime_with_channels(
-        |ui| {
-            ui.forms = vec![question_form("q-old", vec![single_choice_field("q0")])];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-old".into();
-        },
-        view_en,
-    );
-    rt.frame(0.85);
-    let fast_key = crate::agent_forms::string_option_key("q0", "fast");
-    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
-    rt.frame(0.02);
-
-    // Stale read (reading newer generation) locks Question shortcuts.
-    rt.update(|s, _| {
-        let a = s.agent.as_mut().unwrap();
-        a.forms_lane.generation += 1;
-        a.forms_lane.reading = true;
-    });
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    send_key(&mut rt, Key::Enter, Mods::default());
-    assert!(
-        form_rx.try_recv().is_err(),
-        "stale reading generation must block question shortcuts"
-    );
-
-    // Restore settled generation, then replace the form BEFORE rendering a new frame.
-    rt.update(|s, _| {
-        let a = s.agent.as_mut().unwrap();
-        a.forms_lane.reading = false;
-        a.confirmed_forms_generation = a.forms_lane.generation;
-        a.forms = vec![question_form("q-new", vec![single_choice_field("q0")])];
-        crate::agent_forms::seed(&a.forms, &mut a.drafts);
-        a.selected = "q-new".into();
-    });
-    rt.key(KeyEvent {
-        key: Key::Text("1".into()),
-        mods: Mods::default(),
-    });
-    rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::default(),
-    });
-    assert!(
-        form_rx.try_recv().is_err(),
-        "unrendered replacement request must block stale submit keys"
-    );
-
-    // Rendering the replacement arms a fresh 800 ms guard.
-    rt.frame(0.02);
-    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
-    rt.frame(0.02);
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    assert!(
-        form_rx.try_recv().is_err(),
-        "newly rendered replacement must start a fresh 800 ms guard"
-    );
-
-    // Collapsing clears the guard; re-expanding starts a fresh 800 ms window.
-    rt.frame(0.85);
-    rt.update(|s, _| s.agent.as_mut().unwrap().dock_collapsed = true);
-    rt.frame(0.02);
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    assert!(
-        form_rx.try_recv().is_err(),
-        "collapsed dock must ignore digit shortcuts"
-    );
-    rt.update(|s, _| s.agent.as_mut().unwrap().dock_collapsed = false);
-    rt.frame(0.02);
-    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
-    rt.frame(0.02);
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    assert!(
-        form_rx.try_recv().is_err(),
-        "re-expanded question must re-arm the 800 ms guard"
-    );
-    rt.frame(0.85);
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    match form_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
-            assert_eq!(id, "q-new");
-            assert_eq!(answer, json!({"q0": "fast"}));
-        }
-        other => panic!(
-            "expected replacement Answer after fresh 800 ms window, got {}",
-            other.is_ok()
-        ),
-    }
-}
-
-#[test]
-fn question_same_id_and_options_with_changed_prompt_or_tool_rearms_guard() {
-    let (mut rt, _perm_rx, form_rx) = runtime_with_channels(
-        |ui| {
-            ui.forms = vec![question_form("q-same", vec![single_choice_field("q0")])];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-same".into();
-        },
-        view_en,
-    );
-    rt.frame(0.85);
-    let fast_key = crate::agent_forms::string_option_key("q0", "fast");
-    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
-    rt.frame(0.02);
-
-    // Replace prompt text (description) while keeping identical id, tool and options.
-    let mut updated_field = single_choice_field("q0");
-    updated_field["description"] = json!("Deploy to production now?");
-    rt.update(|s, _| {
-        let a = s.agent.as_mut().unwrap();
-        a.forms = vec![question_form("q-same", vec![updated_field.clone()])];
-        crate::agent_forms::seed(&a.forms, &mut a.drafts);
-    });
-    // Before next render: Enter, Ctrl+Enter and 1 must be blocked.
-    rt.key(KeyEvent {
-        key: Key::Text("1".into()),
-        mods: Mods::default(),
-    });
-    rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::default(),
-    });
-    rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    });
-    assert!(
-        form_rx.try_recv().is_err(),
-        "prompt replacement with identical id/options must block stale keys before render"
-    );
-
-    // After rendering the updated prompt, a fresh 800 ms guard must block immediate submit.
-    rt.frame(0.02);
-    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
-    rt.frame(0.02);
-    send_key(&mut rt, Key::Enter, Mods::default());
-    send_key(
-        &mut rt,
-        Key::Enter,
-        Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    );
-    assert!(
-        form_rx.try_recv().is_err(),
-        "rendered prompt change with same id/options must re-arm the 800 ms guard"
-    );
-
-    // Changing tool identity with identical id/options/prompt also re-arms the guard.
-    rt.frame(0.85);
-    rt.update(|s, _| {
-        let a = s.agent.as_mut().unwrap();
-        let mut next = question_form("q-same", vec![updated_field]);
-        next.tool = Some(ToolSource {
-            message: "msg_q2".into(),
-            call: "call_q2".into(),
-        });
-        a.forms = vec![next];
-        crate::agent_forms::seed(&a.forms, &mut a.drafts);
-    });
-    rt.frame(0.02);
-    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
-    rt.frame(0.02);
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    assert!(
-        form_rx.try_recv().is_err(),
-        "tool source change with same id/options must re-arm the 800 ms guard"
-    );
-
-    // After the fresh 800 ms window, bare Enter submits the updated Question.
-    rt.frame(0.85);
-    send_key(&mut rt, Key::Enter, Mods::default());
-    match form_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
-            assert_eq!(id, "q-same");
-            assert_eq!(answer, json!({"q0": "fast"}));
-        }
-        other => panic!(
-            "expected Answer after tool-change 800 ms window, got {}",
-            other.is_ok()
-        ),
-    }
-}
-
-#[test]
-fn question_keys_stay_scoped_to_dock_and_keep_other_forms_ctrl_enter() {
-    // Focus in composer input (outside dock): typing 1 or Enter never triggers Question.
-    let (mut rt, _perm_rx, form_rx) = runtime_with_channels(
-        |ui| {
-            ui.forms = vec![question_form("q-scope", vec![single_choice_field("q0")])];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-scope".into();
-        },
-        view_en,
-    );
-    rt.frame(0.85);
-    rt.update(|_, tx| tx.focus("input", true));
-    rt.frame(0.02);
-    assert_eq!(focused_key(&mut rt).as_deref(), Some("input"));
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    send_key(&mut rt, Key::Enter, Mods::default());
-    send_key(
-        &mut rt,
-        Key::Enter,
-        Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    );
-    assert!(
-        form_rx.try_recv().is_err(),
-        "digits and Enter typed in composer must never reach Question shortcuts"
-    );
-    assert!(
-        rt.state.agent.as_ref().unwrap().drafts[&("q-scope".into(), "q0".into())]
-            .choice
-            .is_none()
-    );
-
-    // Non-Question provider Form still supports Ctrl+Enter when valid while ignoring 1-9.
-    let ws_form = Form {
-        id: "ws-ctrl".into(),
-        title: "Web Search".into(),
-        fields: vec![json!({
-            "key": "choice",
-            "type": "string",
-            "required": true,
-            "custom": false,
-            "default": "allow",
-            "options": [
-                {"value": "allow", "label": "Allow"},
-                {"value": "choose", "label": "Choose"},
-                {"value": "disable", "label": "Disable"}
-            ]
-        })],
-        tool: None,
-        infer_websearch: true,
-        owner: FormOwner::Session,
-    };
-    let (mut wrt, _, wrx) = runtime_with_channels(
-        |ui| {
-            ui.forms = vec![ws_form];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "ws-ctrl".into();
-        },
-        view_en,
-    );
-    wrt.update(|_, tx| tx.focus("pending-toggle", true));
-    wrt.frame(0.02);
-    send_key(&mut wrt, Key::Text("2".into()), Mods::default());
-    assert!(wrx.try_recv().is_err());
-    send_key(
-        &mut wrt,
-        Key::Enter,
-        Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    );
-    match wrx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
-            assert_eq!(id, "ws-ctrl");
-            assert_eq!(answer, json!({"choice": "allow"}));
-        }
-        other => panic!(
-            "expected non-question Form Ctrl+Enter to keep submitting, got {}",
-            other.is_ok()
-        ),
-    }
 }

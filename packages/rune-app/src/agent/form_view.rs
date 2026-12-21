@@ -35,6 +35,7 @@ struct FieldContext<'a> {
     short_desc: Option<&'a str>,
 }
 
+#[cfg(test)]
 pub fn form_panel(s: &State, form: &Form) -> (El, El) {
     let (body, actions, _) = form_panel_with_support(s, form);
     (body, actions)

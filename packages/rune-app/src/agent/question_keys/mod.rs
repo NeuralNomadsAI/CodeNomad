@@ -10,6 +10,7 @@ pub(super) use guard::QuestionKeyGuard;
 
 use super::{
     Ui,
+    dock_keys::primary_command_mods,
     focus::{FocusedChoice, focused_form_choice, focused_form_field_index},
 };
 use crate::{
@@ -21,16 +22,28 @@ use guard::is_question_form;
 use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
 
-fn digit_option(event: &KeyEvent) -> Option<usize> {
+fn digit_char_index(ch: char) -> Option<usize> {
+    matches!(ch, '1'..='9').then(|| (ch as usize) - ('1' as usize))
+}
+
+fn digit_option(event: &KeyEvent, tx: &Tx) -> Option<usize> {
+    if !event.mods.shift
+        && let Some(idx) = tx
+            .physical_key()
+            .and_then(crate::platform::keyboard::physical_slot)
+            .and_then(digit_char_index)
+    {
+        return Some(idx);
+    }
     let Key::Text(text) = &event.key else {
         return None;
     };
     let mut chars = text.chars();
     let ch = chars.next()?;
-    if chars.next().is_some() || !matches!(ch, '1'..='9') {
+    if chars.next().is_some() {
         return None;
     }
-    Some((ch as usize) - ('1' as usize))
+    digit_char_index(ch)
 }
 
 fn field_focus_key(field: &Value, draft: Option<&Draft>) -> Option<String> {
@@ -77,17 +90,21 @@ fn field_has_answer(field: &Value, draft: &Draft) -> bool {
     }
 }
 
+fn field_answered(form: &Form, field: &Value, drafts: &Drafts) -> bool {
+    field["key"]
+        .as_str()
+        .and_then(|key| drafts.get(&(form.id.clone(), key.to_owned())))
+        .is_some_and(|draft| field_has_answer(field, draft))
+}
+
+fn first_unanswered_index(form: &Form, drafts: &Drafts) -> Option<usize> {
+    form.fields
+        .iter()
+        .position(|field| !field_answered(form, field, drafts))
+}
+
 fn can_submit_by_enter(form: &Form, drafts: &Drafts) -> bool {
-    if agent_forms::answer(form, drafts).is_err() {
-        return false;
-    }
-    if form.fields.len() == 1 {
-        return form.fields[0]["key"]
-            .as_str()
-            .and_then(|key| drafts.get(&(form.id.clone(), key.to_owned())))
-            .is_some_and(|draft| field_has_answer(&form.fields[0], draft));
-    }
-    true
+    agent_forms::answer(form, drafts).is_ok() && first_unanswered_index(form, drafts).is_none()
 }
 
 fn focus_and_reveal(key: String, tx: &mut Tx) {
@@ -107,14 +124,14 @@ fn next_question_focus_key(a: &Ui, form_id: &str, next_idx: usize) -> Option<Str
 fn is_interaction_key(event: &KeyEvent, in_text: bool) -> bool {
     let mods = event.mods;
     if in_text {
-        let primary = mods.ctrl || mods.cmd;
-        if primary && !mods.alt && !mods.logo {
+        if primary_command_mods(mods) {
             return matches!(event.key, Key::Command('v' | 'x' | 'z'))
                 || matches!(&event.key, Key::Text(t) if t.eq_ignore_ascii_case("v")
                     || t.eq_ignore_ascii_case("x")
                     || t.eq_ignore_ascii_case("z"));
         }
-        return !primary
+        return !mods.ctrl
+            && !mods.cmd
             && !mods.alt
             && !mods.logo
             && matches!(event.key, Key::Text(_) | Key::Backspace | Key::Delete);
@@ -152,8 +169,9 @@ fn submit_selected_form(s: &mut State, form_id: &str, tx: &mut Tx) {
     tx.focus("pending-toggle", tx.focus_visible());
 }
 
-/// Handles Question-specific preview keys (`Ctrl+Enter`/`Cmd+Enter` arrival guard,
-/// `Enter`/`Shift+Enter` on Question choice cards, and interaction tracking).
+/// Handles Question-specific preview keys (`answer-question` keyboard guard,
+/// `Ctrl+Enter`/`Cmd+Enter` arrival guard, `Enter`/`Shift+Enter` on Question choice cards,
+/// and interaction tracking).
 pub(super) fn handle_preview_key(
     s: &mut State,
     event: &KeyEvent,
@@ -164,18 +182,31 @@ pub(super) fn handle_preview_key(
     let form = selected_question(a)?;
     let rendered_matches = a.rendered_question_matches(form);
 
+    // Guard keyboard activation of the static Submit button before interaction tracking so Space
+    // or Enter on a replaced Question cannot bypass or lift the 800 ms window.
+    if tx.focused() == Some("answer-question")
+        && !event.mods.ctrl
+        && !event.mods.cmd
+        && !event.mods.alt
+        && !event.mods.logo
+        && (event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " "))
+    {
+        if tx.key_repeat()
+            || !rendered_matches
+            || a.forms_locked()
+            || !a.allow_question_submit_key(form, tx.clock())
+        {
+            return Some(true);
+        }
+        return None;
+    }
+
     if !tx.key_repeat() && rendered_matches && is_interaction_key(event, in_text) {
         a.note_question_interaction_active();
         return None;
     }
 
-    let primary_mod = event.mods.ctrl || event.mods.cmd;
-    if primary_mod
-        && !event.mods.alt
-        && !event.mods.shift
-        && !event.mods.logo
-        && event.key == Key::Enter
-    {
+    if primary_command_mods(event.mods) && !event.mods.shift && event.key == Key::Enter {
         if tx.key_repeat() || !rendered_matches {
             return Some(true);
         }
@@ -190,7 +221,13 @@ pub(super) fn handle_preview_key(
         return Some(true);
     }
 
-    if in_text || primary_mod || event.mods.alt || event.mods.logo || event.key != Key::Enter {
+    if in_text
+        || event.mods.ctrl
+        || event.mods.cmd
+        || event.mods.alt
+        || event.mods.logo
+        || event.key != Key::Enter
+    {
         return None;
     }
 
@@ -251,6 +288,7 @@ pub(super) fn handle_preview_key(
         return Some(true);
     }
 
+    let mut jump_to = None;
     if let Some(a) = s.agent.as_mut() {
         if let FocusedChoice::Radio {
             field_key, value, ..
@@ -258,15 +296,26 @@ pub(super) fn handle_preview_key(
         {
             a.choose_form_option(&form_id, &field_key, &value);
         }
-        let can_submit = a
-            .forms
-            .iter()
-            .find(|f| f.id == form_id)
-            .is_some_and(|f| can_submit_by_enter(f, &a.drafts));
-        if can_submit {
-            a.answer_form(&form_id);
-            tx.focus("pending-toggle", tx.focus_visible());
+        let outcome = a.forms.iter().find(|f| f.id == form_id).map(|f| {
+            if can_submit_by_enter(f, &a.drafts) {
+                Ok(())
+            } else {
+                Err(first_unanswered_index(f, &a.drafts)
+                    .filter(|&missing| missing != field_idx)
+                    .and_then(|missing| next_question_focus_key(a, &form_id, missing)))
+            }
+        });
+        match outcome {
+            Some(Ok(())) => {
+                a.answer_form(&form_id);
+                tx.focus("pending-toggle", tx.focus_visible());
+            }
+            Some(Err(Some(key))) => jump_to = Some(key),
+            _ => {}
         }
+    }
+    if let Some(key) = jump_to {
+        focus_and_reveal(key, tx);
     }
     Some(true)
 }
@@ -358,7 +407,7 @@ pub(super) fn handle_key(s: &mut State, event: &KeyEvent, in_text: bool, tx: &mu
     let rendered_matches = a.rendered_question_matches(form);
     let locked = a.forms_locked();
 
-    if let Some(digit_idx) = digit_option(event) {
+    if let Some(digit_idx) = digit_option(event, tx) {
         if tx.key_repeat() || !rendered_matches || locked {
             return true;
         }
@@ -445,6 +494,10 @@ pub(super) fn handle_key(s: &mut State, event: &KeyEvent, in_text: bool, tx: &mu
         if can_submit_by_enter(form, &a.drafts) {
             let form_id = form.id.clone();
             submit_selected_form(s, &form_id, tx);
+        } else if let Some(missing) = first_unanswered_index(form, &a.drafts)
+            && let Some(key) = next_question_focus_key(a, &form.id, missing)
+        {
+            focus_and_reveal(key, tx);
         }
         return true;
     }

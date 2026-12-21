@@ -6,11 +6,10 @@ use crate::agent_api::{Form, FormOwner, ToolSource};
 use serde_json::Value;
 
 /// Newly shown or replaced Questions ignore submit keys (`Enter`, `Ctrl+Enter`/`Cmd+Enter`,
-/// and single-question single-choice `1–9` auto-submit) for 800 ms unless the user first
-/// interacts inside the dock.
-pub(super) const ARRIVAL_SUBMIT_GUARD_SECS: f64 = 0.8;
+/// `Enter`/`Space` on `answer-question`, and single-question single-choice `1–9` auto-submit)
+/// for 800 ms unless the user first interacts inside the dock.
+const ARRIVAL_SUBMIT_GUARD_SECS: f64 = 0.8;
 
-#[derive(Clone, Debug, PartialEq)]
 struct QuestionIdentity {
     id: String,
     owner: FormOwner,

@@ -44,6 +44,12 @@ fn step_pending_request(s: &mut State, forward: bool) -> bool {
     true
 }
 
+/// Matches the platform primary command modifier (`Ctrl` on Windows/Linux, `Cmd` on macOS where
+/// Rune sets `cmd` alongside `logo`) while rejecting standalone `logo` and `Ctrl+Win`/`Ctrl+Cmd`.
+pub(super) fn primary_command_mods(mods: rune::Mods) -> bool {
+    (mods.ctrl || mods.cmd) && !mods.alt && (!mods.logo || (mods.cmd && !mods.ctrl))
+}
+
 fn dock_keys_blocked(s: &State, scope: &Rc<()>) -> bool {
     !s.current_scope(scope)
         || s.screen.is_launcher()
@@ -87,12 +93,9 @@ pub(super) fn handle_preview_key(
         return false;
     }
 
-    let primary_mod = event.mods.ctrl || event.mods.cmd;
     if !a.dock_collapsed
-        && primary_mod
-        && !event.mods.alt
+        && primary_command_mods(event.mods)
         && !event.mods.shift
-        && !event.mods.logo
         && event.key == Key::Enter
     {
         if let Some(permission) = selected_permission {
@@ -122,7 +125,8 @@ pub(super) fn handle_preview_key(
     }
 
     if event.mods.alt
-        && !primary_mod
+        && !event.mods.ctrl
+        && !event.mods.cmd
         && !event.mods.shift
         && !event.mods.logo
         && matches!(event.key, Key::Left | Key::Right)

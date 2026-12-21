@@ -127,32 +127,40 @@ non-global owner, `tool.is_some()`, `title == "Questions"`, sequential `q0..qN`
   timestamp `shown_at` and an `interacted` flag. `on_layout_tx` /
   `poll_forms_followup` stamp `tx.clock()`. For 800 ms after arrival,
   replacement (including same `id` and options with a changed prompt or tool
-  source) or re-expansion, submit keys (`Enter`, `Ctrl+Enter`/`Cmd+Enter`, and
-  single-question single-choice `1–9`) are consumed without mutating, falling
-  through or submitting until the window elapses or the user interacts inside
-  the dock (pointer selection, arrow/Tab navigation, `Space`, `Shift+Enter`, or
-  editing the custom input). Keys arriving for an unrendered/replaced Form,
-  during `forms_locked()`, on held-key repeat (`tx.key_repeat()`), during IME
+  source) or re-expansion, keyboard submit paths (`Enter`,
+  `Ctrl+Enter`/`Cmd+Enter`, `Enter`/`Space` on `answer-question`, and
+  single-question single-choice `1–9`) are consumed without mutating, lifting
+  the guard, falling through or submitting until the window elapses or the user
+  interacts inside the dock (pointer selection, arrow/Tab navigation, `Space`
+  on choices, `Shift+Enter`, or editing the custom input including macOS
+  `Cmd+V`/`X`/`Z`). Deliberate pointer clicks on `answer-question` stay
+  immediate. Keys arriving for an unrendered/replaced Form, during
+  `forms_locked()`, on held-key repeat (`tx.key_repeat()`), during IME
   composition, behind a modal/overlay, or inside a text input are blocked.
 - **Digits `1–9`, `Enter` and `Shift+Enter`.** Dock key dispatch in
   [`dock_keys.rs`](../packages/rune-app/src/agent/dock_keys.rs) delegates
   Question keys to `question_keys`, reusing focus matching in
   [`focus.rs`](../packages/rune-app/src/agent/focus.rs) and choice mutations in
   [`actions.rs`](../packages/rune-app/src/agent/actions.rs). Outside text
-  inputs and with no `Ctrl`/`Cmd`/`Alt`/`Logo` modifier, `1–9` targets the
-  focused question field (or the sole question when only one exists;
-  multi-question forms ignore ambiguous dock-header focus). On single-choice
-  Questions, `1..=n` selects and submits when it is the sole question (after
-  the 800 ms guard), or selects and advances focus to the next question on
-  multi-question forms without auto-submitting the last question. On
-  multi-choice Questions, `1..=n` toggles without submitting. Digit `n + 1`
-  (when `n < 9`) focuses `custom-{key}`. On a focused choice card,
-  `Shift+Enter` selects or toggles without submitting, while bare `Enter`
-  advances to the next question or submits on the last/only question (requiring
-  a non-empty answer on a sole question). Focused buttons and disclosures
-  (`Cancel`, `Submit`, collapse toggle, navigation) keep their own `Enter`
-  activation, and non-Question Forms keep their own `Ctrl+Enter` and `Escape`
-  shortcuts.
+  inputs and with no `Ctrl`/`Cmd`/`Alt`/`Logo` modifier, `1–9` accepts both the
+  unshifted physical digit row (`tx.physical_key()` via `physical_slot`) and
+  logical `'1'..='9'` characters, targeting the focused question field (or the
+  sole question when only one exists; multi-question forms ignore ambiguous
+  dock-header focus). On single-choice Questions, `1..=n` selects and submits
+  when it is the sole question (after the 800 ms guard), or selects and
+  advances focus to the next question on multi-question forms without
+  auto-submitting the last question. On multi-choice Questions, `1..=n` toggles
+  without submitting. Digit `n + 1` (when `n < 9`) focuses `custom-{key}`. On a
+  focused choice card, `Shift+Enter` selects or toggles without submitting,
+  while bare `Enter` advances to the next question or submits on the last/only
+  question only when every question field has an answer (otherwise focusing the
+  first unanswered field without submitting `{}` or partial answers). Focused
+  buttons and disclosures (`Cancel`, `Submit`, collapse toggle, navigation)
+  keep their own `Enter` activation (with `Submit` preserving deliberate
+  optional submission after the arrival guard or on pointer click), `Mod+Enter`
+  supports both `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while
+  rejecting standalone `logo`, and non-Question Forms keep their own
+  `Mod+Enter` and `Escape` shortcuts.
 
 Witnesses in
 [`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs).
