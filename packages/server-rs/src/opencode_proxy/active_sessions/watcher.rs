@@ -61,6 +61,28 @@ impl Drop for WatcherLease {
     }
 }
 
+// Tokio may discard a blocking task before it starts during runtime shutdown.
+// The queued closure must already own both the path release and its completion.
+struct PendingUnwatch {
+    registry: Arc<CheckoutWatcherRegistry>,
+    keys: Vec<WatchKey>,
+}
+
+impl Drop for PendingUnwatch {
+    fn drop(&mut self) {
+        struct Done<'a>(&'a CheckoutWatcherRegistry);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                if self.0.pending_unwatches.fetch_sub(1, Ordering::AcqRel) == 1 {
+                    self.0.unwatch_done.notify_waiters();
+                }
+            }
+        }
+        let _done = Done(&self.registry);
+        self.registry.release_blocking(&self.keys);
+    }
+}
+
 impl CheckoutWatcherRegistry {
     pub(crate) fn new() -> Self {
         Self {
@@ -170,20 +192,9 @@ impl CheckoutWatcherRegistry {
         }
         // Offload blocking `watcher.unwatch` / `watcher_op` lock off Tokio async worker threads.
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let registry = Arc::clone(self);
-            registry.pending_unwatches.fetch_add(1, Ordering::AcqRel);
-            handle.spawn_blocking(move || {
-                struct DoneGuard(Arc<CheckoutWatcherRegistry>);
-                impl Drop for DoneGuard {
-                    fn drop(&mut self) {
-                        if self.0.pending_unwatches.fetch_sub(1, Ordering::AcqRel) == 1 {
-                            self.0.unwatch_done.notify_waiters();
-                        }
-                    }
-                }
-                let _done = DoneGuard(Arc::clone(&registry));
-                registry.release_blocking(&watch_keys);
-            });
+            self.pending_unwatches.fetch_add(1, Ordering::AcqRel);
+            let pending = PendingUnwatch { registry: Arc::clone(self), keys: watch_keys };
+            handle.spawn_blocking(move || drop(pending));
         } else {
             self.release_blocking(&watch_keys);
         }

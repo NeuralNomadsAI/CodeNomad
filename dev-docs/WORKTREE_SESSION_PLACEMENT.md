@@ -133,6 +133,16 @@ and using per-ID lookups for the rest), and `CancelWrite` continues checking
 live proofs and placements while a write stalls; strict unpaginated cleanup
 requires complete verification.
 
+In the [concurrent response fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_perf.rs),
+16 responses share a watch on a linked checkout. Consuming 14 leaves two
+references. Removing the checkout's `.git` file revokes both remaining
+responses. The [registry](../packages/server-rs/src/opencode_proxy/active_sessions/watcher.rs)
+detaches each subscriber immediately and releases the OS watch on the last
+reference. `PendingUnwatch` owns that release from the time it is queued.
+The [shutdown fixture](../packages/server-rs/src/opencode_proxy/active_sessions/watcher/tests.rs)
+drops the last lease after Tokio's blocking pool closes and checks that
+the registry has zero subscribers, pending releases and watched paths.
+
 Non-root strict media reads that reach inventory admission scan fresh
 against the captured native endpoint. The server checks that endpoint and
 workspace before and after the private directory proof. An inventory

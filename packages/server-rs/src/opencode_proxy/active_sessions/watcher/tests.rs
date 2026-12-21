@@ -27,6 +27,27 @@ async fn wait_revoked(lease: &WatcherLease) {
     .expect("subscriber must receive checkout revocation");
 }
 
+#[test]
+fn last_lease_releases_its_path_even_when_the_runtime_refuses_cleanup() {
+    let registry = Arc::new(CheckoutWatcherRegistry::new());
+    let dir = crate::shared::test_dir("watch-shutdown");
+    let lease = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+    assert_eq!(registry.path_refcount(&dir), 1);
+
+    // Keep a current handle but close its blocking pool before returning the lease.
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let handle = runtime.handle().clone();
+    drop(runtime);
+    {
+        let _entered = handle.enter();
+        drop(lease);
+    }
+    assert_eq!(registry.subscriber_count(), 0);
+    assert_eq!(registry.pending_unwatches.load(Ordering::Acquire), 0);
+    assert_eq!(registry.watched_path_count(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn registry_multiplexes_one_watcher_with_raii_cleanup_and_targeted_delivery() {
     let registry = Arc::new(CheckoutWatcherRegistry::new());
