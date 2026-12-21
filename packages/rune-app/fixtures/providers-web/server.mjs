@@ -13,6 +13,7 @@ import {
   deviceId,
   directory,
   directOrigin,
+  fixtureEnvSecret,
   fixtureSearchKey,
   project,
   proof,
@@ -250,7 +251,7 @@ export function createFixtureServer(ctx) {
         if (ctx.configFiles) {
           if (req.method === 'PATCH') {
             const patch = await readJson(req)
-            assert.deepEqual(patch,{environmentVariables:{CN_FIXTURE:'fixture'},secureEnvVarsMask:{CN_FIXTURE:true}})
+            assert.deepEqual(patch,{environmentVariables:{CN_FIXTURE:fixtureEnvSecret},secureEnvVarsMask:{CN_FIXTURE:true}})
             ctx.environmentVariables = {...ctx.environmentVariables,...patch.environmentVariables}
             for (const [name,masked] of Object.entries(patch.secureEnvVarsMask ?? {})) {
               ctx.secureEnvVars = ctx.secureEnvVars.filter(k => k.toLowerCase() !== name.toLowerCase())

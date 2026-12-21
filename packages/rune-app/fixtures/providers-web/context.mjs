@@ -11,6 +11,7 @@ export const usageRoute = `/api/workspaces/${project.id}/service-usage`
 export const proof = {owner:'fixture-owner',identity:'fixture-root',connection:'fixture-live'}
 export const searchConnect = `${base}integration/tavily/connect/key`
 export const fixtureSearchKey = 'tavily-fixture-only'
+export const fixtureEnvSecret = 'cn-env-secret-sentinel-only'
 export const configPath = '/api/config-files'
 export const configFile = `${configPath}/opencode-global-config-jsonc/content`
 export const configOther = `${configPath}/opencode-global-config/content`
