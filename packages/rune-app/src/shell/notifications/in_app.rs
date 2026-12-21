@@ -9,7 +9,7 @@ use rune_theme_codenomad::layout;
 use rune_theme_codenomad::shell::notices as theme;
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 pub(super) use view::invoke_update;
-pub(crate) use view::{direct_entry, entry, layers, open_history, sync_touch, unread_badge};
+pub(crate) use view::{direct_entry, entry, layers, open_history, sync_touch};
 
 const HISTORY: usize = 50;
 const BUBBLES: usize = theme::VISIBLE_TOASTS;

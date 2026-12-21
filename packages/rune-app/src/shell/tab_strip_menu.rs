@@ -20,6 +20,45 @@ pub(crate) fn is_collapsed(s: &State) -> bool {
     breakpoints::tab_strip_actions_collapsed(s.shell.width())
 }
 
+pub(crate) fn anchor_or(s: &State, default: &'static str) -> &'static str {
+    if s.workspace.is_some() && is_collapsed(s) {
+        TRIGGER
+    } else {
+        default
+    }
+}
+
+pub(crate) fn unread_label(count: usize, label_key: &'static str) -> String {
+    t(label_key).replace("{count}", &count.to_string())
+}
+
+pub(crate) fn unread_badge(count: usize, label_key: &'static str) -> Option<(String, String)> {
+    (count > 0).then(|| {
+        let badge = if count > 9 {
+            "9+".into()
+        } else {
+            count.to_string()
+        };
+        (badge, unread_label(count, label_key))
+    })
+}
+
+pub(crate) fn exact_unread_badge(
+    count: usize,
+    label_key: &'static str,
+) -> Option<(String, String)> {
+    (count > 0).then(|| (count.to_string(), unread_label(count, label_key)))
+}
+
+fn labeled_with_unread(title_key: &'static str, count: usize, unread_key: &'static str) -> String {
+    let title = t(title_key);
+    if count > 0 {
+        format!("{title} · {}", unread_label(count, unread_key))
+    } else {
+        title.to_owned()
+    }
+}
+
 pub(crate) fn close(s: &mut State) {
     s.shell.tab_strip_menu_open = false;
 }
@@ -33,31 +72,15 @@ fn last_item_key(s: &State) -> &'static str {
 }
 
 fn combined_unread_badge(s: &State) -> Option<(String, String)> {
-    let notif = notifications::unread_badge(s);
+    let notif = notifications::unread_count(s);
     let direct_count = direct::unread_count(s);
-    match (notif, direct_count) {
-        (None, 0) => None,
-        (Some(badge), 0) => Some(badge),
-        (None, count) => Some((
-            if count > 9 {
-                "9+".into()
-            } else {
-                count.to_string()
-            },
-            t("direct.unread").replace("{count}", &count.to_string()),
-        )),
-        (Some(_), direct_unread) => {
-            let total = notifications::unread_count(s).saturating_add(direct_unread);
-            Some((
-                if total > 9 {
-                    "9+".into()
-                } else {
-                    total.to_string()
-                },
-                t("toastHistory.unread").replace("{count}", &total.to_string()),
-            ))
-        }
-    }
+    let total = notif.saturating_add(direct_count);
+    let key = if notif > 0 {
+        "toastHistory.unread"
+    } else {
+        "direct.unread"
+    };
+    unread_badge(total, key)
 }
 
 pub(crate) fn trigger(s: &State, touch: bool, skip_tab: bool) -> El {
@@ -126,10 +149,10 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         }),
     ));
 
-    let bell_title = t("toastHistory.title");
-    let bell_label = notifications::unread_badge(s).map_or_else(
-        || bell_title.to_owned(),
-        |(_, count)| format!("{bell_title} · {count}"),
+    let bell_label = labeled_with_unread(
+        "toastHistory.title",
+        notifications::unread_count(s),
+        "toastHistory.unread",
     );
     items.push(menu_item(
         ITEM_NOTIFICATIONS,
@@ -142,11 +165,8 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         }),
     ));
 
-    let direct_title = t("direct.title");
-    let direct_label = direct::unread_badge(s).map_or_else(
-        || direct_title.to_owned(),
-        |(_, count)| format!("{direct_title} · {count}"),
-    );
+    let direct_label =
+        labeled_with_unread("direct.title", direct::unread_count(s), "direct.unread");
     items.push(menu_item(
         ITEM_DIRECT,
         &CONVERSATION,

@@ -20,54 +20,26 @@ pub(crate) fn sync_touch(s: &State, touch: bool) {
     s.notifications.in_app.touch.set(touch);
 }
 
-pub(crate) fn unread_badge(s: &State) -> Option<(String, String)> {
-    let unread = s.notifications.in_app.unread();
-    (unread > 0).then(|| {
-        (
-            if unread > 9 {
-                "9+".into()
-            } else {
-                unread.to_string()
-            },
-            t("toastHistory.unread").replace("{count}", &unread.to_string()),
-        )
-    })
-}
-
 fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
     let inbox = &s.notifications.in_app;
     sync_touch(s, touch);
-    let count = unread_badge(s);
-    let on_press = |s: &mut State, tx: &mut Tx| {
-        crate::shell::Panels::dismiss_outside(s, tx);
-        if s.notifications.in_app.opened {
-            close(s, tx);
-        } else {
-            s.notifications.in_app.pause_bubbles(tx.clock());
-            s.notifications.in_app.sync_wake(tx);
-            tx.focus_when_shown("notification-history-close", tx.focus_visible());
-            tx.instant();
-        }
-    };
-    if compact {
-        theme::compact_bell(
-            t("toastHistory.title"),
-            count,
-            inbox.opened,
-            touch,
-            skip_tab,
-            on_press,
-        )
-    } else {
-        theme::bell(
-            t("toastHistory.title"),
-            count,
-            inbox.opened,
-            touch,
-            skip_tab,
-            on_press,
-        )
-    }
+    let count = crate::shell::tab_strip_menu::unread_badge(inbox.unread(), "toastHistory.unread");
+    theme::bell(
+        t("toastHistory.title"),
+        count,
+        inbox.opened,
+        touch,
+        skip_tab,
+        compact,
+        |s: &mut State, tx: &mut Tx| {
+            crate::shell::Panels::dismiss_outside(s, tx);
+            if s.notifications.in_app.opened {
+                close(s, tx);
+            } else {
+                open_history(s, tx);
+            }
+        },
+    )
 }
 
 pub(crate) fn open_history(s: &mut State, tx: &mut Tx) {
@@ -82,11 +54,7 @@ pub(crate) fn open_history(s: &mut State, tx: &mut Tx) {
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
     s.notifications.in_app.resume_bubbles(tx.clock());
     s.notifications.in_app.sync_wake(tx);
-    let anchor = if s.workspace.is_some() && crate::shell::tab_strip_menu::is_collapsed(s) {
-        crate::shell::TAB_STRIP_MENU_TRIGGER
-    } else {
-        theme::ANCHOR
-    };
+    let anchor = crate::shell::tab_strip_menu::anchor_or(s, theme::ANCHOR);
     tx.return_focus(anchor, tx.focus_visible());
     tx.instant();
 }
@@ -117,12 +85,8 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     if inbox.opened {
         let unread = inbox.unread();
         let has_items = !inbox.history.is_empty();
-        let unread_badge = (unread > 0).then(|| {
-            (
-                unread.to_string(),
-                t("toastHistory.unread").replace("{count}", &unread.to_string()),
-            )
-        });
+        let unread_badge =
+            crate::shell::tab_strip_menu::exact_unread_badge(unread, "toastHistory.unread");
         let actions_toolbar = Some(theme::actions_toolbar(
             has_items,
             unread > 0,

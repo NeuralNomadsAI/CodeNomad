@@ -20,50 +20,25 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
     entry_with(s, touch, skip_tab, true)
 }
 
-pub(crate) fn unread_badge(s: &State) -> Option<(String, String)> {
-    let unread = unread_count(s);
-    (unread > 0).then(|| {
-        (
-            if unread > 9 {
-                "9+".into()
-            } else {
-                unread.to_string()
-            },
-            t("direct.unread").replace("{count}", &unread.to_string()),
-        )
-    })
-}
-
 fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
-    let count = unread_badge(s);
+    let count = crate::shell::tab_strip_menu::unread_badge(unread_count(s), "direct.unread");
     let open_now = s.shell.direct.opened;
-    let on_press = |s: &mut State, tx: &mut Tx| {
-        crate::shell::Panels::dismiss_outside(s, tx);
-        if s.shell.direct.opened {
-            close(s, tx);
-        } else {
-            open_inbox(s, tx);
-        }
-    };
-    if compact {
-        theme::compact_trigger(
-            t("direct.title"),
-            count,
-            open_now,
-            touch,
-            skip_tab,
-            on_press,
-        )
-    } else {
-        theme::trigger(
-            t("direct.title"),
-            count,
-            open_now,
-            touch,
-            skip_tab,
-            on_press,
-        )
-    }
+    theme::trigger(
+        t("direct.title"),
+        count,
+        open_now,
+        touch,
+        skip_tab,
+        compact,
+        |s: &mut State, tx: &mut Tx| {
+            crate::shell::Panels::dismiss_outside(s, tx);
+            if s.shell.direct.opened {
+                close(s, tx);
+            } else {
+                open_inbox(s, tx);
+            }
+        },
+    )
 }
 
 pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
@@ -96,11 +71,7 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
 }
 
 fn anchor_key(s: &State) -> &'static str {
-    if s.workspace.is_some() && crate::shell::tab_strip_menu::is_collapsed(s) {
-        crate::shell::TAB_STRIP_MENU_TRIGGER
-    } else {
-        theme::ANCHOR
-    }
+    crate::shell::tab_strip_menu::anchor_or(s, theme::ANCHOR)
 }
 
 pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
@@ -117,13 +88,8 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
 
 fn render_inbox(s: &State, scope: &std::rc::Rc<()>, anchor: &'static str, output: &mut Vec<El>) {
     s.shell.direct.rendered_last_message.borrow_mut().take();
-    let unread = unread_count(s);
-    let unread_chip = (unread > 0).then(|| {
-        (
-            unread.to_string(),
-            t("direct.unread").replace("{count}", &unread.to_string()),
-        )
-    });
+    let unread_chip =
+        crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
     let labels = [
         (theme::Filter::All, t("direct.filter.all")),
         (theme::Filter::NeedsReply, t("direct.filter.needsReply")),
@@ -192,7 +158,10 @@ fn render_inbox(s: &State, scope: &std::rc::Rc<()>, anchor: &'static str, output
                     .unwrap_or("");
                 let time = format_hhmm(thread.updated_at);
                 let unread_aria = (thread.unread_count > 0).then(|| {
-                    t("direct.unread").replace("{count}", &thread.unread_count.to_string())
+                    crate::shell::tab_strip_menu::unread_label(
+                        thread.unread_count as usize,
+                        "direct.unread",
+                    )
                 });
                 let scope = scope.clone();
                 theme::thread_row(

@@ -7,7 +7,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{Align, Color, El, ScrollSpec, Side, TextStyle, Tx, col, icon, row, text};
+use rune::{Align, El, ScrollSpec, Side, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 pub const ANCHOR: &str = "direct-inbox-toggle";
@@ -52,29 +52,7 @@ pub fn is_mobile_viewport(width: f32) -> bool {
 }
 
 pub fn trigger<S: 'static>(
-    label: &'static str,
-    unread: Option<(String, String)>,
-    open: bool,
-    touch: bool,
-    skip_tab: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    trigger_button(label, unread, open, touch, skip_tab, false, invoke)
-}
-
-pub fn compact_trigger<S: 'static>(
-    label: &'static str,
-    unread: Option<(String, String)>,
-    open: bool,
-    touch: bool,
-    skip_tab: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    trigger_button(label, unread, open, touch, skip_tab, true, invoke)
-}
-
-fn trigger_button<S: 'static>(
-    label: &'static str,
+    label: &str,
     unread: Option<(String, String)>,
     open: bool,
     touch: bool,
@@ -82,43 +60,18 @@ fn trigger_button<S: 'static>(
     compact: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let name = unread
-        .as_ref()
-        .map_or_else(|| label.into(), |(_, count)| format!("{label} · {count}"));
-    let button = if compact {
-        crate::tabs::bar_action_button_compact(
-            &super::icons::CONVERSATION,
-            &name,
-            label,
-            touch,
-            open,
-            invoke,
-        )
-    } else {
-        crate::tabs::bar_action_button(
-            &super::icons::CONVERSATION,
-            &name,
-            label,
-            touch,
-            open,
-            invoke,
-        )
-    }
-    .tab_index(if skip_tab { -1 } else { 0 })
-    .key(ANCHOR);
-    row()
-        .center_y()
-        .child(button)
-        .children(unread.map(|(count, _)| {
-            text(count)
-                .key(BADGE_KEY)
-                .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
-                .color(t.color("accent-primary"))
-                .pin(None, Some(2.0), Some(2.0), None)
-                .inert()
-                .a11y_hidden()
-        }))
+    crate::tabs::badged_bar_action(
+        &super::icons::CONVERSATION,
+        label,
+        ANCHOR,
+        BADGE_KEY,
+        unread,
+        open,
+        touch,
+        skip_tab,
+        compact,
+        invoke,
+    )
 }
 
 pub struct PanelChrome<'a> {
@@ -282,78 +235,16 @@ pub fn filter_bar<S: 'static>(
     labels: [(Filter, &str); 2],
     select: impl Fn(&mut S, Filter, &mut Tx) + Clone + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let xxs = t.space(Space::Xxs).px();
-    let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
-    let md = t.space(Space::Md).px();
-    let control_h = t.length(Length::Control).px();
-    let btn_h = t.length(Length::ControlSmall).px();
-    let filter_font = t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium");
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-
-    let container = row()
-        .key("direct-filter-bar")
-        .full_width()
-        .min_h(control_h)
-        .px(md)
-        .py(xs)
-        .center_y()
-        .gap(xs)
-        .fill(t.color("surface-subtle"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
-
-    let filters = labels.map(|(f, _)| f);
-    let selected = filters.iter().position(|&filter| filter == active);
-    let items = labels.into_iter().map(|(filter, label)| {
-        let is_active = filter == active;
-        let key = format!("direct-filter-{}", filter.key_suffix());
-        let chip = row()
-            .min_h(btn_h)
-            .px((xs + xxs).min(sm))
-            .center()
-            .fill(if is_active {
-                t.color("selection-neutral-strong-bg")
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover(if is_active {
-                t.color("selection-neutral-strong-bg")
-            } else {
-                t.color("surface-interactive-hover")
-            })
-            .border(
-                1.0,
-                t.color(if is_active {
-                    "border-divider"
-                } else {
-                    "border-base"
-                }),
-            )
-            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-            .child(
-                text(label)
-                    .font(filter_font.clone())
-                    .color(t.color(if is_active {
-                        "text-primary"
-                    } else {
-                        "text-secondary"
-                    }))
-                    .a11y_hidden(),
-            );
-        crate::segmented::CustomSegment::new(key, label, chip)
-    });
-    crate::segmented::CustomSegmented::new("direct-filter-bar", group_label)
-        .selected(selected)
-        .container(container)
-        .items(items)
-        .on_select_tx(move |s: &mut S, index, tx| {
-            if let Some(&filter) = filters.get(index) {
-                select(s, filter, tx);
-            }
-        })
-        .build()
+    crate::segmented::filter_bar(
+        "direct-filter-bar",
+        "direct-filter-",
+        group_label,
+        active,
+        labels,
+        Filter::key_suffix,
+        false,
+        select,
+    )
 }
 
 pub struct ThreadRow<'a> {
