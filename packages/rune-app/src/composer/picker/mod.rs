@@ -415,7 +415,7 @@ impl Picker {
             if !matches!(self.reveal.get(), Reveal::Manual) {
                 self.reveal.set(Reveal::FollowKeyboard);
             }
-            rune_theme_codenomad::layout::announce_polite(tx, &item.display_label());
+            rune_theme_codenomad::layout::announce_polite(tx, item.display_label());
             // Reveal every arrow in its input frame, even under continuous key repeat.
             self.reveal_selection(tx);
         }
