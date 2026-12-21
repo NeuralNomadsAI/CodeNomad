@@ -119,9 +119,36 @@ Settings section entries carry `settings.title` as search context and their sect
 - **Session and file targets on non-empty valid queries**: `targets::visible_entries` prepares the query once, scores each command and each borrowed `LoadedSessionCandidate` once, keeps all matching commands intact, retains up to `MAX_SESSION_RESULTS` (100) highest-ranked sessions across the window in a bounded heap (preserving exact matches and canonical active-tab-first tie order) under `commandPalette.category.sessions`, and appends live validated matches from `files::FileSearch` under `Group::Files` (`commandPalette.category.files`) at the end in exact server order. Queries containing a `ses_…` token (or exact session ID) promote the session ID to `FieldRole::Primary` and show the ID in the row detail; visible homonyms are detected in one pass and append the ID alongside the disambiguated project/server label.
 - **Category grouping during search**: matching command and session groups are ordered by their highest-ranked result (ties preserve canonical order), matches within each group are ordered by rank, and `Group::Files` always trails at the end in server order so every matching heading appears once and keyboard navigation follows the exact displayed order.
 - **Unicode matching**: contiguous matching delegates to Rune Kit's `Fold::for_language(locale)`, `FoldSearcher::find_into` and reusable `FoldScratch` (re-exported from `crates/rune-theme-codenomad/src/shell/command_palette.rs`), providing Unicode full case folding, Turkic dotted/dotless `I`, NFC/NFD equivalence, asymmetric accent folding, ligatures and width normalization with exact source byte ranges.
-- **Multi-word matching**: splits on whitespace (AND across tokens, in any order), prefers contiguous matches over fuzzy subsequences (including contiguous label/alias plus description/context combinations ahead of fuzzy primary/alias subsequences), and boosts contiguous matches of the whitespace-collapsed full query while using full-query subsequence scores only as a non-negative order tie-breaker.
-- **Ranking order**: prioritizes `Exact` > `Prefix` > `WordPrefix` > `Substring` > `Subsequence`, and `Primary` (label) > `Alias` (keywords) > `Secondary` (description) > `Context` (category, project/server and Settings parent context). Subsequence matching runs only on `Primary` and `Alias` fields and delegates directly to Rune Kit's `score_combobox_match`.
+- **Matching**: every word must match a field, in any order. `single_bucket` weighs field role and match kind together. An exact alias outranks a label prefix, while a label prefix outranks an exact description. Only labels and aliases allow subsequences, through Rune Kit's `score_combobox_match`.
 - **Bounds and stability**: raw queries over `MAX_RAW_QUERY_BYTES` (512, checked before trimming), trimmed queries over `MAX_QUERY_BYTES` (256), `MAX_QUERY_CHARS` (128) or `MAX_QUERY_TOKENS` (12), or non-empty queries with no match (including lone combining marks) return empty so activation stays inert. Fields are bounded to `MAX_FIELD_BYTES` (512) on UTF-8 boundaries, and subsequence queries are capped at 64 characters. Ties preserve canonical input order.
+
+### Why does “stats parametres” select Stats?
+
+In the [French search cases](../packages/rune-app/src/shell/command_palette/search_tests.rs),
+both `stats parametres` and `paramètres stats` rank `settings-stats`
+first among commands. Check three decisions separately:
+
+1. **Is the command present?** An empty query omits search-only sections.
+   For a valid search, [command collection](../packages/rune-app/src/shell/command_palette/commands.rs)
+   requires a workspace or bound backend. With an attested backend, check
+   [`supported_in_state`](../packages/rune-app/src/settings/stats.rs):
+   the captured target takes precedence over the Preferences backend.
+   The fixture with only `history-prefetch` omits Stats. The one with
+   `service-usage` includes it.
+2. **Which fields match?** The [French catalogue](../crates/rune-theme-codenomad/assets/catalogues/fr.json)
+   supplies `Stats` as the label and `Paramètres` as the settings context.
+   For a multi-word query, [`best_field_match`](../packages/rune-app/src/shell/command_palette/search.rs)
+   prefers a contiguous match for each word, even when a label also
+   matches that word as a subsequence. Compare `stats alpha`: `Stats report`
+   with context `Alpha` ranks above `Alpha status updates`, where `stats`
+   skips the `u` in `status`. Reversing the words gives the same order.
+   A contiguous match for the whole phrase can raise the rank further.
+3. **Can the selection open?** In the English click fixture, typing
+   `settings stats` leaves Preferences closed. Clicking the row calls
+   [`open_palette_section`](../packages/rune-app/src/settings/window.rs),
+   which checks support again. On desktop the supported case requests
+   the `stats` pane. Directly executing the same command against the
+   `history-prefetch`-only backend leaves Preferences closed.
 
 ## Keyboard, shortcuts and accessibility
 
