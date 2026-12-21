@@ -275,12 +275,34 @@ The ownership, projection and event code is in
 
 ## Saved project permission rules (read-only)
 
-`GET /api/workspaces/:id/permission/saved[?directory=…]`
-(`packages/server-rs/src/sessions/saved_permissions/mod.rs`) reads the
-project's saved `"always"` rules without requiring an active session or
-exposing `/api/permission/saved` through the generic proxy allowlist.
+`GET /api/workspaces/:id/permission/saved[?directory=…]` reads the OpenCode
+project's saved **Always Allow** rules even with no conversation selected.
+The [server](../packages/server-rs/src/sessions/saved_permissions/mod.rs)
+uses a dedicated route outside the generic proxy allowlist.
 The route is admitted for remote `GET` requests in
 `packages/server-rs/src/auth_types/catalog.rs` and returns `Cache-Control: no-store`.
+
+### Does an empty list mean the project has no saved rules?
+
+Check `projectId` alongside `items`. In the [server tests](../packages/server-rs/src/sessions/saved_permissions/tests.rs),
+the first read returns `psv_1` for `edit` on `src/*`. The next read returns
+`{"projectId":"proj_alpha","items":[]}`. Both reads identify the same
+[native project](WORKTREE_SESSION_PLACEMENT.md#shared-model-explicit-user-choice),
+which independent clones can share. An empty list describes that project.
+
+Compare three outcomes before interpreting the result:
+
+| What the server observed | Response | Client outcome |
+|---|---|---|
+| An ordinary folder without Git resolves to `dir_a1b2c3d4e5f6` in the fixture | `200`, including the `notes.md` rule | `SavedPermissions` with that `project_id` |
+| The workspace closes during the read | `404` with `Workspace not found` | `WorkspaceUnavailable` |
+| The native saved-rules endpoint returns `404`, `405` or `501` | `501` with `unsupported` | `Unavailable` |
+
+The [client tests](../crates/codenomad-client/src/agent_api/tests/saved_permissions_tests.rs)
+also cover a missing CodeNomad route: a plain `404 Not Found` maps to
+`Unavailable`. Keep these errors distinct from a successful empty read.
+
+### Checking the scope of a read
 
 - Strict query parsing rejects empty `&` segments, malformed `%` escapes,
   invalid UTF-8, unknown/duplicate keys, or control characters (`400`), and
@@ -295,11 +317,10 @@ The route is admitted for remote `GET` requests in
   directory ownership whenever `project.directory` or `project.canonical`
   differs from the admitted checkout, plus Git project-ID consistency on linked
   worktrees), and passes that explicit `projectID` to `GET /api/permission/saved`
-  (avoiding OpenCode's unfiltered listing when `projectID` is empty). Non-VCS
-  folders receive their own per-directory `project.id` from OpenCode and are
-  admitted normally; scope is never inferred from the absence of `.git`. Only a
-  literal `"global"` `project.id` is refused with `403`
-  (`code: "global_scope_not_allowed"`) rather than simulating an empty list.
+  (avoiding OpenCode's unfiltered listing when `projectID` is empty).
+  An empty native ID fails with `502`. A literal `"global"` ID on an
+  otherwise valid root returns `403` (`global_scope_not_allowed`). Both
+  fixtures record zero requests to the saved-rules endpoint.
 - Every returned row is validated against the resolved `project.id`; mixed or
   malformed rows fail the full request (`502`). Responses are capped at 2 MiB
   and 2,000 items (`413`, `code: "too_large"`), with no silent truncation.
@@ -308,13 +329,9 @@ The route is admitted for remote `GET` requests in
   Post-I/O TOCTOU checks revalidate principal, native endpoint, workspace record,
   directory ownership proof, and any shared Git checkout ancestry before
   returning `{ projectId, items }`.
-- `crates/codenomad-client/src/agent_api/saved_permissions.rs` exposes
-  `Backend::saved_permissions(directory: Option<&str>) -> Result<SavedPermissions>`
-  and re-exports `SavedPermissions`, `SavedPermission`, `SavedPermissionsError`,
-  and `MAX_SAVED_PERMISSIONS_ITEMS` from `agent_api`, preserving distinct
-  `Unavailable`, `Unauthorized`, `WorkspaceUnavailable`, `Forbidden`,
-  `TooLarge`, `InvalidRequest`, `TemporaryUnavailable`, `UnexpectedResponse`,
-  and `Transport` errors.
+- [`Backend::saved_permissions`](../crates/codenomad-client/src/agent_api/saved_permissions.rs)
+  accepts an optional directory. Inspect `classify_status` for HTTP failures
+  and `decode_saved_permissions` for malformed successful responses.
 
 The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) cover
 permission routes, child and fork copies, and native events
