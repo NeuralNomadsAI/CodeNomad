@@ -1,6 +1,7 @@
 //! State polling and reply reconciliation for Settings -> Remote Access.
 use super::{Action, ErrorText, Mutation, MutationOutcome, Remote, Reply};
 use crate::settings::{Preferences, opencode::remote::ServersSupport};
+use codenomad_client::TryRecvError;
 use rune::Waker;
 
 impl Remote {
@@ -134,7 +135,7 @@ impl Remote {
         };
         let result = match flight.try_recv() {
             Ok(result) => result,
-            Err(_) if flight.is_closed() => {
+            Err(TryRecvError::Closed) => {
                 self.flight = None;
                 self.start_pairing = None;
                 if is_start {
@@ -148,7 +149,7 @@ impl Remote {
                 self.sync_status_poll(wake);
                 return true;
             }
-            Err(_) => return changed,
+            Err(TryRecvError::Empty) => return changed,
         };
         let flight_stamp = flight_stamp.clone();
         if is_start {
