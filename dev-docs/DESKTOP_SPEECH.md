@@ -98,8 +98,7 @@ the [Classic test](../packages/rune-app/src/composer/live_voice_tests/classic_an
 | `plain_1` arrives with ordinary prose. | The client marks it as seen and skips synthesis. |
 | `new_1` arrives while paused. | Only `Ready for review.` enters the queue. `Full details.` stays in the transcript. |
 
-In [chat playback](../packages/rune-app/src/chat/speech.rs), `spoken_ids`
-tracks the last 512 IDs marked as seen, including silent replies.
+In [chat playback](../packages/rune-app/src/chat/speech.rs),
 `extract_conversation_spoken_text` accepts a leading fenced block after
 whitespace. An empty block ends at its closing fence, even when detailed
 prose and a code sample follow. Switching sessions clears the queue and
@@ -110,6 +109,21 @@ The [Classic controls](../packages/rune-app/src/composer/live_voice/view.rs)
 distinguish **Pause** from **Stop playback**. Pause cancels active synthesis
 or playback and keeps waiting summaries queued. Resume takes the next one.
 Stop playback also clears the queue and leaves Classic enabled.
+
+### A long conversation repeats an old summary
+
+Each poll scans all loaded messages. `observe_completed` marks completed
+assistant replies as seen by ID, including silent replies. When `spoken_ids`
+needs trimming, it keeps IDs still loaded or queued. Dropping the oldest ID
+by age alone would make a loaded reply look new on the next poll.
+
+Follow `classic_keeps_resident_history_silent_as_the_window_changes` in
+[the playback tests](../packages/rune-app/src/chat/speech.rs). Pause dispatch,
+start with 513 completed replies and page up to the
+[history limit](../crates/codenomad-client/src/history.rs). The queue stays
+empty. Replace the last reply while keeping the first loaded. Two polls
+queue just the replacement. After **Stop playback**, the first poll drops
+the displaced ID. The next poll still leaves the queue empty.
 
 ## A read-aloud request finishes without sound
 
