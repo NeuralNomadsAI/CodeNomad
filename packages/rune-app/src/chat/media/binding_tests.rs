@@ -14,7 +14,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use codenomad_client::{Sender, bounded, runtime::until_closed, transport::WorkspaceEvent};
-use rune::{Env, Runtime};
+use rune::{Cx, El, Env, Runtime};
 use serde_json::json;
 use std::{
     sync::{Arc, Mutex},
@@ -193,6 +193,27 @@ fn has_both_visible_enlarge_buttons(rt: &Runtime<State>) -> bool {
             .any(|key| key.starts_with("m_visible-file-1-image-"))
 }
 
+fn has_any_enlarge_button(rt: &Runtime<State>) -> bool {
+    rt.elements()
+        .into_iter()
+        .filter_map(|el| el.key)
+        .any(|key| key.ends_with("-enlarge"))
+}
+
+fn has_both_mounted_chips(rt: &Runtime<State>) -> bool {
+    let keys: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.key)
+        .filter(|key| !key.ends_with("-enlarge"))
+        .collect();
+    keys.iter()
+        .any(|key| key.starts_with("m_visible-file-0-image-"))
+        && keys
+            .iter()
+            .any(|key| key.starts_with("m_visible-file-1-image-"))
+}
+
 async fn drive_until_both_enlarge(rt: &mut Runtime<State>) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -322,50 +343,51 @@ fn pending_selection_suppresses_attachment_reads_even_when_chips_are_mounted() {
 
         let mut s = init();
         s.screen = Screen::Chat {
-            launcher: Some(Box::new(Launcher::new(s.wake.clone()))),
+            launcher: Some(Box::new(Launcher::fixture())),
         };
         s.phase = Phase::Ready;
         s.transcript_display.pictures.bind(target);
         fixture_pending_selection(&mut s, "ses_next", "Next conversation");
         assert!(crate::launcher::pending_selection(&s).is_some());
 
-        let src_a = PictureSource::Attachment(Reference {
-            message: "m_visible".into(),
-            ordinal: 0,
-            sha256: sha_a,
-        });
-        let src_b = PictureSource::Attachment(Reference {
-            message: "m_visible".into(),
-            ordinal: 1,
-            sha256: sha_b,
-        });
+        fn render_pending_selection_chips(s: &State, _: &mut Cx<State>) -> El {
+            let src_a = PictureSource::Attachment(Reference {
+                message: "m_visible".into(),
+                ordinal: 0,
+                sha256: sha('a'),
+            });
+            let src_b = PictureSource::Attachment(Reference {
+                message: "m_visible".into(),
+                ordinal: 1,
+                sha256: sha('b'),
+            });
+            crate::strings::with_locale("en", || {
+                rune::row()
+                    .child(attachment_chip(
+                        s,
+                        "m_visible-file-0-image".into(),
+                        "m_visible-file-0",
+                        None,
+                        &src_a,
+                        "alpha.png",
+                        "image/png",
+                        None,
+                    ))
+                    .child(attachment_chip(
+                        s,
+                        "m_visible-file-1-image".into(),
+                        "m_visible-file-1",
+                        None,
+                        &src_b,
+                        "beta.png",
+                        "image/png",
+                        None,
+                    ))
+            })
+        }
         let mut rt = Runtime::new(
             s,
-            move |s, _| {
-                crate::strings::with_locale("en", || {
-                    rune::row()
-                        .child(attachment_chip(
-                            s,
-                            "m_visible-file-0-image".into(),
-                            "m_visible-file-0",
-                            None,
-                            &src_a,
-                            "alpha.png",
-                            "image/png",
-                            None,
-                        ))
-                        .child(attachment_chip(
-                            s,
-                            "m_visible-file-1-image".into(),
-                            "m_visible-file-1",
-                            None,
-                            &src_b,
-                            "beta.png",
-                            "image/png",
-                            None,
-                        ))
-                })
-            },
+            render_pending_selection_chips,
             (640.0, 240.0),
             Env::new(false, 1.0),
         );
@@ -377,12 +399,21 @@ fn pending_selection_suppresses_attachment_reads_even_when_chips_are_mounted() {
         tokio::time::sleep(Duration::from_millis(80)).await;
 
         assert!(
+            has_both_mounted_chips(&rt),
+            "both attachment chips must be mounted during pending_selection"
+        );
+        assert_eq!(
+            rt.state.transcript_display.pictures.image_count(),
+            0,
+            "pending_selection must not register picture decode slots"
+        );
+        assert!(
             server.reads.lock().unwrap().is_empty(),
             "pending_selection must suppress all session-attachment reads: {:?}",
             server.reads.lock().unwrap()
         );
         assert!(
-            !has_both_visible_enlarge_buttons(&rt),
+            !has_any_enlarge_button(&rt),
             "pending_selection must not mount -enlarge buttons"
         );
     });
@@ -562,7 +593,7 @@ fn dead_cached_workspace_blocks_reads_on_return_until_rebound() {
             server.reads.lock().unwrap()
         );
         assert!(
-            !has_both_visible_enlarge_buttons(&rt),
+            !has_any_enlarge_button(&rt),
             "dead cached workspace must not keep enlarged triggers before rebind"
         );
 
@@ -710,7 +741,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
                 "cached server A tab {tab} must not issue reads after hidden auth expiry: {:?}",
                 server_a.reads.lock().unwrap()
             );
-            assert!(!has_both_visible_enlarge_buttons(&rt));
+            assert!(!has_any_enlarge_button(&rt));
         }
 
         // Returning to cached tab 2 (server B) must preserve its live connection and reload cleanly.
@@ -762,7 +793,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
             "parked active tab on expired server A must not issue reads: {:?}",
             server_a.reads.lock().unwrap()
         );
-        assert!(!has_both_visible_enlarge_buttons(&rt));
+        assert!(!has_any_enlarge_button(&rt));
 
         // Rebind tab 0 on server A, stash it again, then renew server A's connection (new Http client):
         // renew_connection sets rebind_after_send and must unbind cached old-connection reads until rebound.
@@ -905,7 +936,7 @@ fn catalogue_stopped_unbinds_active_tab_only_for_exact_workspace_and_connection(
             "catalogue Stopped on active workspace must not rearm reads: {:?}",
             server_a.reads.lock().unwrap()
         );
-        assert!(!has_both_visible_enlarge_buttons(&rt));
+        assert!(!has_any_enlarge_button(&rt));
 
         events_tx.try_send(Event::Connected(target)).unwrap();
         drive_until_both_enlarge(&mut rt).await;
