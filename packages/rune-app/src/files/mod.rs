@@ -21,6 +21,26 @@ pub(crate) fn has_preview(s: &crate::State) -> bool {
     s.files.as_ref().is_some_and(Ui::has_preview)
 }
 
+/// Closes a clean, idle, docked file preview to reveal the active conversation while leaving
+/// detached reader windows, unsaved/pending edits, IME composition and open confirmations intact.
+pub(crate) fn close_clean_docked_preview(s: &mut crate::State) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if s.document_window.pending.is_some() {
+        return;
+    }
+    if let Some(files) = &mut s.files
+        && files.has_preview()
+        && !files.document.has_unsaved_edits()
+        && !files.document.dirty()
+        && !files.document.pending()
+        && !files.document.writing()
+        && !files.document.edit().is_composing()
+        && files.document.confirmation().is_none()
+    {
+        files.close_reader();
+    }
+}
+
 pub(crate) fn is_local(s: &crate::State) -> bool {
     s.files.as_ref().is_some_and(|ui| ui.local)
 }

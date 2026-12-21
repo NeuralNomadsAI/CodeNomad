@@ -78,6 +78,16 @@ impl Ui {
         !self.detached && self.reader.target().is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_detached(&self) -> bool {
+        self.detached
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_set_detached(&mut self, detached: bool) {
+        self.detached = detached;
+    }
+
     pub(crate) fn retained_bytes(
         &self,
         seen_file_drafts: &mut std::collections::HashSet<usize>,

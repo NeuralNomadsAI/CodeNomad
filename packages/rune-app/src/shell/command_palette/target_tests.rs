@@ -770,3 +770,63 @@ fn async_changes_under_pinned_default_selection_never_redirect_enter() {
     assert!(super::is_open(&rt.state));
     assert_eq!(rt.state.notifications.navigation_ticket(), ticket_empty);
 }
+
+#[test]
+fn duplicate_child_row_emits_once_so_keyboard_navigation_never_stalls() {
+    use codenomad_client::http::ChildSession;
+
+    let (mut s, conn) = connected_palette_state();
+    conn.client.record_session_children(
+        "proj-alpha",
+        vec![ChildSession {
+            id: "ses_alpha_child_dup".into(),
+            title: "Dup Thread Child".into(),
+            parent_id: "ses_alpha_9001".into(),
+            updated: 50,
+        }],
+    );
+    if let Some(l) = s.screen.launcher_mut() {
+        l.sessions = vec![
+            Session {
+                id: "ses_alpha_9001".into(),
+                title: "Dup Thread Root".into(),
+            },
+            // Child also appears in sessions list; must still emit once.
+            Session {
+                id: "ses_alpha_child_dup".into(),
+                title: "Dup Thread Child".into(),
+            },
+        ];
+    }
+
+    let mut rt = runtime(s);
+    rt.update(super::open);
+    settle(&mut rt);
+    rt.paste("Dup Thread");
+    settle(&mut rt);
+
+    let entries = strings::with_locale("en", || visible_entries(&rt.state));
+    assert_eq!(entries.len(), 2);
+    let first_sid = rt
+        .state
+        .command_palette
+        .selected_session_target()
+        .map(|t| t.session_id().to_owned())
+        .expect("first session pinned");
+    send_key(&mut rt, Key::Down, Mods::default());
+    let second_sid = rt
+        .state
+        .command_palette
+        .selected_session_target()
+        .map(|t| t.session_id().to_owned())
+        .expect("second session selected");
+    assert_ne!(first_sid, second_sid);
+    send_key(&mut rt, Key::Down, Mods::default());
+    let wrapped_sid = rt
+        .state
+        .command_palette
+        .selected_session_target()
+        .map(|t| t.session_id().to_owned())
+        .expect("wrapped to first session");
+    assert_eq!(wrapped_sid, first_sid);
+}

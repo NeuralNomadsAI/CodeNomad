@@ -71,6 +71,7 @@ fn is_saved_server_profile(saved: &Workspace) -> bool {
 }
 
 pub(super) fn global_auth_blocked(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
         return true;
     }

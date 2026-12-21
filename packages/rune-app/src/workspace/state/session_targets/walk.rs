@@ -24,6 +24,17 @@ fn is_deleting_session(s: &State, entry: &Entry, project_id: &str, session_id: &
 }
 
 impl AuthorizedTab<'_> {
+    fn known_parent_id(&self, session_id: &str) -> Option<String> {
+        self.backend
+            .session_parent_id(self.project, session_id)
+            .or_else(|| {
+                self.entry
+                    .idle_markers
+                    .parent_id(session_id)
+                    .map(str::to_owned)
+            })
+    }
+
     fn session_directory_key(&self, session_id: &str) -> Option<(bool, String)> {
         self.backend
             .cached_session_directory(self.project, session_id)
@@ -41,6 +52,11 @@ impl AuthorizedTab<'_> {
         self.nested_open_tabs
             .iter()
             .any(|nested| path_within_or_equal(dir, nested))
+    }
+
+    fn session_in_nested_tab(&self, session_id: &str) -> bool {
+        self.session_directory_key(session_id)
+            .is_some_and(|dir| self.dir_in_nested_tab(&dir))
     }
 
     fn dir_matches_exact(&self, dir: &(bool, String)) -> bool {
@@ -79,11 +95,13 @@ impl AuthorizedTab<'_> {
                 {
                     continue;
                 }
-                if let Some(dir) = self.session_directory_key(&child.id)
-                    && !self.dir_in_nested_tab(&dir)
-                    && self.dir_matches_exact(&dir)
-                {
-                    return true;
+                if let Some(dir) = self.session_directory_key(&child.id) {
+                    if self.dir_in_nested_tab(&dir) {
+                        continue;
+                    }
+                    if self.dir_matches_exact(&dir) {
+                        return true;
+                    }
                 }
                 stack.push((child.id, depth + 1));
             }
@@ -117,29 +135,36 @@ impl AuthorizedTab<'_> {
         self.dir_is_served(&dir)
     }
 
-    fn ancestor_blocked(&self, session_id: &str) -> bool {
+    /// Validates a child session's full ancestor chain up to a loaded, placed, unarchived,
+    /// non-deleting root in this tab. Refuses conservatively if any ancestor is blocked, cyclic,
+    /// deeper than `MAX_TREE_DEPTH`, owned by a nested open tab, or missing from loaded roots.
+    fn child_chain_admitted(
+        &self,
+        s: &State,
+        session_id: &str,
+        loaded_roots: &HashSet<&str>,
+    ) -> bool {
         let mut cur = session_id.to_owned();
         let mut seen = HashSet::new();
         seen.insert(cur.clone());
-        for _ in 0..MAX_TREE_DEPTH {
-            let parent = self
-                .backend
-                .session_parent_id(self.project, &cur)
-                .or_else(|| self.entry.idle_markers.parent_id(&cur).map(str::to_owned));
-            let Some(parent_id) = parent else {
-                return false;
+        let mut steps = 0;
+        loop {
+            let Some(parent_id) = self.known_parent_id(&cur) else {
+                break;
             };
-            if !is_navigable_session_id(&parent_id)
+            steps += 1;
+            if steps > MAX_TREE_DEPTH
+                || !is_navigable_session_id(&parent_id)
+                || is_deleting_session(s, self.entry, &self.project.id, &parent_id)
                 || self.backend.is_session_archived(self.project, &parent_id)
+                || self.session_in_nested_tab(&parent_id)
+                || !seen.insert(parent_id.clone())
             {
-                return true;
-            }
-            if !seen.insert(parent_id.clone()) {
                 return false;
             }
             cur = parent_id;
         }
-        false
+        steps > 0 && loaded_roots.contains(cur.as_str()) && self.root_placed(s, &cur)
     }
 
     fn walk_admitted_sessions(
@@ -147,19 +172,43 @@ impl AuthorizedTab<'_> {
         s: &State,
         mut on_session: impl FnMut(&str, &str) -> ControlFlow<()>,
     ) {
-        let mut seen_roots: HashSet<&str> = HashSet::new();
-        let mut seen_children: HashSet<String> = HashSet::new();
+        let mut loaded_roots: HashSet<&str> = HashSet::new();
         for row in self.sessions.iter().chain(self.linked_rows.iter()) {
             let id = row.id.as_str();
-            if !is_navigable_session_id(id) || !seen_roots.insert(id) {
-                continue;
+            if is_navigable_session_id(id) && self.known_parent_id(id).is_none() {
+                loaded_roots.insert(id);
             }
-            if is_deleting_session(s, self.entry, &self.project.id, id)
+        }
+
+        let mut emitted: HashSet<String> = HashSet::new();
+        let mut walked_roots: HashSet<&str> = HashSet::new();
+        let mut walked_children: HashSet<String> = HashSet::new();
+
+        for row in self.sessions.iter().chain(self.linked_rows.iter()) {
+            let id = row.id.as_str();
+            if !is_navigable_session_id(id)
+                || is_deleting_session(s, self.entry, &self.project.id, id)
                 || self.backend.is_session_archived(self.project, id)
             {
                 continue;
             }
-            if self.root_placed(s, id) && on_session(id, &row.title).is_break() {
+
+            if self.known_parent_id(id).is_some() {
+                if !emitted.contains(id)
+                    && self.child_chain_admitted(s, id, &loaded_roots)
+                    && self.child_placed(id)
+                    && emitted.insert(id.to_owned())
+                    && on_session(id, &row.title).is_break()
+                {
+                    return;
+                }
+                continue;
+            }
+
+            if !walked_roots.insert(id) || !self.root_placed(s, id) {
+                continue;
+            }
+            if emitted.insert(id.to_owned()) && on_session(id, &row.title).is_break() {
                 return;
             }
             if self.backend.has_session_children(self.project, id) {
@@ -172,15 +221,17 @@ impl AuthorizedTab<'_> {
                     }
                     for child in self.backend.session_children(self.project, &parent_id) {
                         if !is_navigable_session_id(&child.id)
+                            || child.id == parent_id
                             || child.parent_id.starts_with("ses_cn_schedule_")
-                            || seen_roots.contains(child.id.as_str())
-                            || !seen_children.insert(child.id.clone())
+                            || !walked_children.insert(child.id.clone())
                             || is_deleting_session(s, self.entry, &self.project.id, &child.id)
                             || self.backend.is_session_archived(self.project, &child.id)
+                            || self.session_in_nested_tab(&child.id)
                         {
                             continue;
                         }
                         if self.child_placed(&child.id)
+                            && emitted.insert(child.id.clone())
                             && on_session(&child.id, &child.title).is_break()
                         {
                             return;
@@ -193,8 +244,7 @@ impl AuthorizedTab<'_> {
 
         if let Some(active_id) = self.active_session_id
             && is_navigable_session_id(active_id)
-            && !seen_roots.contains(active_id)
-            && !seen_children.contains(active_id)
+            && !emitted.contains(active_id)
             && self
                 .entry
                 .binding
@@ -202,19 +252,14 @@ impl AuthorizedTab<'_> {
                 .is_none_or(|binding| binding.session.is_empty() || binding.session == active_id)
             && !is_deleting_session(s, self.entry, &self.project.id, active_id)
             && !self.backend.is_session_archived(self.project, active_id)
-            && !self.ancestor_blocked(active_id)
         {
-            let is_child = self
-                .backend
-                .session_parent_id(self.project, active_id)
-                .is_some()
-                || self.entry.idle_markers.parent_id(active_id).is_some();
-            let placed = if is_child {
-                self.child_placed(active_id)
+            let admitted = if self.known_parent_id(active_id).is_some() {
+                self.child_chain_admitted(s, active_id, &loaded_roots)
+                    && self.child_placed(active_id)
             } else {
                 self.root_placed(s, active_id)
             };
-            if placed {
+            if admitted && emitted.insert(active_id.to_owned()) {
                 let _ = on_session(active_id, self.active_chat_title.unwrap_or(""));
             }
         }

@@ -400,19 +400,27 @@ fn duplicate_occurrences_preserve_tab_identity_drafts_unsaved_files_and_ticket()
     assert_eq!(s.draft.text, "unsent draft on tab-0");
     assert!(s.files.as_ref().unwrap().document.has_unsaved_edits());
 
-    // Filling pending_drafts to MAX_DRAFTS with an active unconfirmed lock blocks changing sessions on tab-0.
+    // Filling MAX_DRAFTS real unconfirmed live_drafts locks blocks changing sessions on tab-0.
+    let mut lock_backend = conn.clone();
+    lock_backend.workspace = "proj-occ-0".into();
+    for i in 0..crate::workspace::MAX_DRAFTS {
+        lock_backend.session = format!("ses_lock_{i}");
+        let _ = bound(&mut s, &lock_backend);
+        s.draft = TextEdit::new("");
+        s.composer
+            .restore_unconfirmed(crate::composer::UnconfirmedPrompt::locked(format!(
+                "msg_lock_{i}"
+            )));
+        capture(&mut s);
+    }
+    lock_backend.session = "ses_dup_01".into();
+    let _ = bound(&mut s, &lock_backend);
+    s.draft = TextEdit::new("unsent draft on tab-0");
     s.composer
         .restore_unconfirmed(crate::composer::UnconfirmedPrompt::locked(
-            "msg_lock".into(),
+            "msg_lock_active".into(),
         ));
-    {
-        let ui = s.workspace.as_mut().unwrap();
-        for i in 0..crate::workspace::MAX_DRAFTS {
-            ui.entries[0]
-                .pending_drafts
-                .insert(format!("ses_other_{i}"));
-        }
-    }
+    assert!(unconfirmed_drafts_full(&s));
     if let Some(l) = s.screen.launcher_mut() {
         l.sessions.push(Session {
             id: "ses_other_target".into(),
@@ -656,4 +664,232 @@ fn distinct_servers_isolate_reused_session_ids_and_revoked_attestation() {
     stop.store(true, Ordering::SeqCst);
     let _ = std::net::TcpStream::connect(addr);
     let _ = thread.join();
+}
+
+#[test]
+fn deduplicates_child_listed_as_root_and_refuses_orphaned_or_blocked_ancestors() {
+    let mut s = draft_state();
+    let conn = s.screen.launcher().unwrap().connection.clone().unwrap();
+    let parent_project = Project {
+        id: "proj-parent".into(),
+        path: "/repo".into(),
+        temporary: false,
+    };
+    let sub_project = Project {
+        id: "proj-sub".into(),
+        path: "/repo/sub".into(),
+        temporary: false,
+    };
+
+    conn.client.record_session_meta(
+        &parent_project.id,
+        vec![
+            ("ses_root_ok".into(), "/repo".into(), 10),
+            ("ses_child_dup".into(), "/repo".into(), 11),
+            ("ses_nested_root".into(), "/repo/sub".into(), 12),
+            ("ses_nested_child".into(), "/repo".into(), 13),
+            ("ses_foreign_root".into(), "/elsewhere".into(), 14),
+            ("ses_foreign_child".into(), "/elsewhere".into(), 15),
+            ("ses_archived_parent".into(), "/repo".into(), 16),
+            ("ses_child_of_archived".into(), "/repo".into(), 17),
+            ("ses_deleting_parent".into(), "/repo".into(), 18),
+            ("ses_child_of_deleting".into(), "/repo".into(), 19),
+            ("ses_child_of_schedule".into(), "/repo".into(), 20),
+            ("ses_child_of_missing_root".into(), "/repo".into(), 21),
+        ],
+    );
+    conn.client.record_session_children(
+        &parent_project.id,
+        vec![
+            ChildSession {
+                id: "ses_child_dup".into(),
+                title: "Duplicate Child".into(),
+                parent_id: "ses_root_ok".into(),
+                updated: 11,
+            },
+            ChildSession {
+                id: "ses_nested_child".into(),
+                title: "Child Of Nested Root".into(),
+                parent_id: "ses_nested_root".into(),
+                updated: 13,
+            },
+            ChildSession {
+                id: "ses_foreign_child".into(),
+                title: "Child Of Foreign Root".into(),
+                parent_id: "ses_foreign_root".into(),
+                updated: 15,
+            },
+            ChildSession {
+                id: "ses_child_of_archived".into(),
+                title: "Child Of Archived".into(),
+                parent_id: "ses_archived_parent".into(),
+                updated: 17,
+            },
+            ChildSession {
+                id: "ses_child_of_deleting".into(),
+                title: "Child Of Deleting".into(),
+                parent_id: "ses_deleting_parent".into(),
+                updated: 19,
+            },
+            ChildSession {
+                id: "ses_child_of_schedule".into(),
+                title: "Child Of Schedule".into(),
+                parent_id: "ses_cn_schedule_77".into(),
+                updated: 20,
+            },
+            ChildSession {
+                id: "ses_child_of_missing_root".into(),
+                title: "Child Of Missing Root".into(),
+                parent_id: "ses_unloaded_root".into(),
+                updated: 21,
+            },
+        ],
+    );
+    conn.client
+        .set_session_archived_flag(&parent_project.id, "ses_archived_parent", true);
+
+    setup_connected_tab(
+        &mut s,
+        &conn,
+        parent_project.clone(),
+        vec![
+            // Listed BEFORE its root to verify parent detection and single emission.
+            Session {
+                id: "ses_child_dup".into(),
+                title: "Duplicate Child".into(),
+            },
+            Session {
+                id: "ses_root_ok".into(),
+                title: "Root Ok".into(),
+            },
+            Session {
+                id: "ses_nested_root".into(),
+                title: "Nested Root".into(),
+            },
+            Session {
+                id: "ses_foreign_root".into(),
+                title: "Foreign Root".into(),
+            },
+            Session {
+                id: "ses_archived_parent".into(),
+                title: "Archived Parent".into(),
+            },
+            Session {
+                id: "ses_deleting_parent".into(),
+                title: "Deleting Parent".into(),
+            },
+        ],
+        "ses_root_ok",
+    );
+    if let Some(l) = s.screen.launcher_mut() {
+        l.linked.rows = vec![
+            // Preserved child rows that must either deduplicate or be refused.
+            Session {
+                id: "ses_child_dup".into(),
+                title: "Duplicate Child".into(),
+            },
+            Session {
+                id: "ses_nested_child".into(),
+                title: "Child Of Nested Root".into(),
+            },
+            Session {
+                id: "ses_child_of_archived".into(),
+                title: "Child Of Archived".into(),
+            },
+            Session {
+                id: "ses_child_of_deleting".into(),
+                title: "Child Of Deleting".into(),
+            },
+            Session {
+                id: "ses_child_of_schedule".into(),
+                title: "Child Of Schedule".into(),
+            },
+            Session {
+                id: "ses_child_of_missing_root".into(),
+                title: "Child Of Missing Root".into(),
+            },
+        ];
+    }
+
+    let mut tx = Tx::default();
+    tabs::new_tab(&mut s, &mut tx);
+    setup_connected_tab(
+        &mut s,
+        &conn,
+        sub_project.clone(),
+        vec![Session {
+            id: "ses_sub_ok".into(),
+            title: "Sub Ok".into(),
+        }],
+        "ses_sub_ok",
+    );
+    tabs::select(&mut s, "tab-0", &mut tx);
+
+    let ui = s.workspace.as_mut().unwrap();
+    ui.entries[0]
+        .pending_deleted
+        .insert("ses_deleting_parent".into());
+    ui.entries[0].owned_directories = Some((
+        parent_project.id.clone(),
+        HashSet::from([catalogue::families::exact_key("/repo").unwrap()]),
+    ));
+    ui.entries[1].owned_directories = Some((
+        sub_project.id.clone(),
+        HashSet::from([catalogue::families::exact_key("/repo/sub").unwrap()]),
+    ));
+
+    let found = collect_targets(&s);
+    let pairs: Vec<(&str, &str)> = found
+        .iter()
+        .map(|(id, _, _, _, _, target)| (target.tab_key(), id.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("tab-0", "ses_child_dup"),
+            ("tab-0", "ses_root_ok"),
+            ("tab-1", "ses_sub_ok"),
+        ]
+    );
+}
+
+#[test]
+fn detached_clean_file_window_survives_active_session_reveal_and_clean_docked_closes() {
+    let (mut s, conn) = two_tab_state();
+    let active_target = collect_targets(&s)
+        .into_iter()
+        .find(|(id, ..)| id == "ses_alpha_01")
+        .unwrap()
+        .5;
+
+    let mut b = conn.clone();
+    b.workspace = "proj-a".into();
+    b.session = "ses_alpha_01".into();
+
+    // 1. Clean detached file window must stay detached and open when revealing the active session.
+    let mut detached_ui =
+        crate::files::Ui::new(b.clone(), "/repo-a".into(), s.reads.clone(), s.wake.clone());
+    detached_ui.activate(true);
+    detached_ui.online(true);
+    detached_ui.reader.open("/repo-a".into(), "clean.rs".into());
+    detached_ui.fixture_set_detached(true);
+    s.files = Some(detached_ui);
+
+    let mut tx = Tx::default();
+    assert!(open_session_target(&mut s, &active_target, &mut tx));
+    let files = s.files.as_ref().unwrap();
+    assert!(files.is_detached());
+    assert!(files.reader.target().is_some());
+
+    // 2. Clean docked preview closes cleanly when revealing the active session.
+    let mut docked_ui = crate::files::Ui::new(b, "/repo-a".into(), s.reads.clone(), s.wake.clone());
+    docked_ui.activate(true);
+    docked_ui.online(true);
+    docked_ui.reader.open("/repo-a".into(), "clean.rs".into());
+    assert!(docked_ui.has_preview());
+    s.files = Some(docked_ui);
+
+    assert!(open_session_target(&mut s, &active_target, &mut tx));
+    assert!(!s.files.as_ref().unwrap().has_preview());
+    assert!(s.files.as_ref().unwrap().reader.target().is_none());
 }

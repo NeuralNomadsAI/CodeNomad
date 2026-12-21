@@ -159,13 +159,7 @@ pub(super) fn can_open_session_target(s: &State, target: &SessionTarget) -> bool
 
 fn reveal_active_session_safely(s: &mut State, tx: &mut Tx) {
     crate::git::close_preview(s);
-    if let Some(files) = &mut s.files
-        && files.has_preview()
-        && !files.document.has_unsaved_edits()
-        && files.document.confirmation().is_none()
-    {
-        files.close_reader();
-    }
+    crate::files::close_clean_docked_preview(s);
     close_mission_reader(s);
     crate::preview::show_chat(s, tx);
     crate::chat::reading::restore_position(s, tx);
