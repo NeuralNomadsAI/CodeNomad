@@ -87,9 +87,12 @@ fn remote_catalog_admits_only_post_with_a_full_amend_head() {
 fn remote_catalog_admits_raw_file_content_routes() {
     assert!(admitted("GET", "/api/filesystem/files/content"));
     assert!(admitted("GET", "/api/workspaces/ws-1/files/content"));
+    assert!(admitted("GET", "/api/workspaces/ws-1/files/content-search"));
     assert!(admitted("PUT", "/api/workspaces/ws-1/files/content"));
     assert!(!admitted("POST", "/api/filesystem/files/content"));
+    assert!(!admitted("POST", "/api/workspaces/ws-1/files/content-search"));
     assert!(!admitted("DELETE", "/api/workspaces/ws-1/files/content"));
+    assert!(!admitted("DELETE", "/api/workspaces/ws-1/files/content-search"));
 }
 
 #[tokio::test]

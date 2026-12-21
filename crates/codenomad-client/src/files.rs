@@ -1,10 +1,14 @@
 //! Scoped workspace files; directory ownership and physical paths stay with the server.
+mod content_search;
 pub mod images;
 use crate::{
     backend::{Backend, read_json, read_json_limited},
     history::{Result, valid_id},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub use content_search::{
+    ContentMatch, ContentSearchResult, MAX_CONTENT_SEARCH_LIMIT, MAX_CONTENT_SEARCH_QUERY_BYTES,
+};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -276,7 +280,7 @@ impl Backend {
     }
 }
 
-async fn classify_http_error(response: reqwest::Response, listing: bool) -> crate::history::Error {
+async fn read_error_message(response: reqwest::Response) -> (reqwest::StatusCode, Option<String>) {
     let status = response.status();
     let message = read_json_limited(response, 4096)
         .await
@@ -288,6 +292,11 @@ async fn classify_http_error(response: reqwest::Response, listing: bool) -> crat
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty())
         });
+    (status, message)
+}
+
+async fn classify_http_error(response: reqwest::Response, listing: bool) -> crate::history::Error {
+    let (status, message) = read_error_message(response).await;
     if listing
         && status == reqwest::StatusCode::BAD_REQUEST
         && message.as_deref() == Some("Directory listing too large")

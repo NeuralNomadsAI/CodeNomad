@@ -2,6 +2,7 @@
 //! the global file browser and its watches.
 pub mod browse;
 pub mod content;
+mod content_search;
 mod list;
 mod preview;
 mod put;
@@ -29,6 +30,7 @@ pub fn routes() -> axum::Router<Shared> {
     axum::Router::new()
         .route("/api/workspaces/{id}/files", routing::get(list))
         .route("/api/workspaces/{id}/files/preview", routing::get(preview))
+        .route("/api/workspaces/{id}/files/content-search", routing::get(content_search::route))
         .route(
             "/api/workspaces/{id}/files/content",
             routing::get(content::workspace_content).put(put).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),

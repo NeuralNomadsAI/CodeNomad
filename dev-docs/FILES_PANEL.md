@@ -395,6 +395,31 @@ that path
 - A successful save invalidates cached and in-flight file searches covering
   the logical path or resolved target, including searches through links from
   other workspaces (`packages/server-rs/src/search/cache.rs`).
+- `GET /api/workspaces/:id/files/content-search` (`directory`, optional
+  `worktree`, required single-line Unicode literal `q` with significant spaces
+  up to 512 bytes, `case_sensitive` default `false`, `limit` 1..200 default
+  100) searches preview-readable UTF-8 text files (up to 5 MiB, NUL-free) in
+  the selected workspace or owned worktree without requiring a session. Unlike
+  `files/search`, traversal stays physically confined to the canonical checkout
+  root: symlinks and Windows reparse points resolving outside the root or into
+  protected names (`.git`, reserved names) are skipped, and canonical directory
+  identities prevent loop or duplicate traversal. VCS directories (`.git`,
+  `.hg`, `.svn`), default ignored build/dependency directories, `.ignore`
+  rules, and project `.gitignore` rules (when `respectGitignore` is enabled)
+  are excluded. Explicit ceilings cap concurrency (4 in-flight searches,
+  returning 503 with `Retry-After: 1` when saturated), scanned files (10,000),
+  scanned bytes (64 MiB), visited directories (5,000), duration (5 s), response
+  size (512 KiB), excerpt length (400 bytes, expanded to cover a longer match),
+  and submatches per line (32), with drop cancellation and `truncated: true`
+  when exploration or results stop at any ceiling. Each match returns a
+  preview-valid relative `path`, 1-based `line` (initial UTF-8 BOM stripped;
+  `\r\n`, `\n` and `\r` each count as one line break), a terminator-free UTF-8
+  `text` excerpt, and sorted disjoint non-empty UTF-8 byte ranges `submatches`
+  relative to `text` (`packages/server-rs/src/files/content_search/`,
+  `crates/codenomad-client/src/files/content_search.rs`). `Backend::search_file_contents`
+  validates the response bounds and maps missing routes (non-workspace 404) or
+  503/501 to `FileError::Unavailable` while preserving
+  `FileError::WorkspaceUnavailable` and access errors.
 - Staging passes exact, NUL-delimited names to `git update-index` with the
   host's clean filters and newline normalization. Staging accepts directories
   only as indexed gitlinks. If a directory replaces a selected file, staging
