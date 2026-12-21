@@ -69,7 +69,7 @@ Utilisez **+** et **−** pour zoomer. Sélectionnez le pourcentage pour ajuster
 | Mention d’agent | Joint la référence de l’agent sélectionné plutôt que de modifier les messages passés |
 | Compétence | Recherche les compétences de la Location par nom/description et joint une sélection de compétence retirable |
 
-Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 5 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
+Les fichiers de l’appareil doivent être lisibles et respecter le budget de pièces jointes : au maximum 20 Mio chacun, 10 fichiers et 20 Mio au total. Un fichier refusé n’est pas joint ; lisez l’avis au lieu de supposer que toute la sélection a réussi.
 
 Choisir une compétence retire le jeton `@query` et ajoute une étiquette. L’envoi efface cette sélection de la zone de saisie, pas les instructions déjà enregistrées par OpenCode avec le message envoyé. Les messages historiques conservent les étiquettes de compétences.
 
