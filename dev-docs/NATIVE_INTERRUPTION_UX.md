@@ -240,9 +240,9 @@ closed choices).
   guard or falling through until the window elapses or the user interacts in the
   dock (pointer selection, arrow/Tab navigation, `Space` on choices,
   `Shift+Enter`, or editing the custom input including `Mod+V`/`X`/`Z`).
-  Deliberate pointer clicks on a painted `answer-question` stay immediate. Keys
-  during `forms_locked()`, on repeat (`tx.key_repeat()`), during IME
-  composition, behind a modal/overlay or inside a text input are blocked.
+  Deliberate pointer clicks on a painted `answer-question` stay immediate.
+  Keyboard submission requires an unlocked form, a fresh key press and
+  no active IME composition or blocking overlay.
 - **Digits `1–9`, `Enter` and `Mod+Enter`.** Dock dispatch in
   [`dock_keys.rs`](../packages/rune-app/src/agent/dock_keys.rs) reuses focus
   helpers in [`focus.rs`](../packages/rune-app/src/agent/focus.rs) and choice
@@ -252,8 +252,7 @@ closed choices).
   `'1'..='9'`: it targets the focused field (or the sole field), submitting a
   single-choice sole question after the guard, advancing multi-question radios,
   toggling multiselects, and focusing `custom-{key}` on `n + 1` when `custom` is
-  enabled. Bare `Enter` acts only on focused choice cards (`focused_form_choice`)
-  and the `Submit` button: on a choice card, `Shift+Enter` selects or toggles
+  enabled. On a focused choice card (`focused_form_choice`), `Shift+Enter` selects or toggles
   without submitting, while bare `Enter` advances or submits on the last/only
   question only when every field has an answer (otherwise focusing the first
   unanswered field). Dock disclosures (`pending-toggle`,
@@ -261,24 +260,41 @@ closed choices).
   activation, `Submit` keeps deliberate optional submission, `Mod+Enter` accepts
   `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while rejecting standalone
   `logo` on Questions and Forms, and permission shortcuts stay unchanged.
-- **Multiline scalar Question custom editor.** When `is_question_form(form)` is
-  true, [`form_view/scalar.rs`](../packages/rune-app/src/agent/form_view/scalar.rs)
-  renders a scalar choice field's custom input through
-  [`form_controls::question_custom_textarea`](../crates/rune-theme-codenomad/src/form_controls/text_edit.rs)
-  using `toolCall.question.custom.label` and
-  `toolCall.question.custom.placeholder`: it starts at one line, auto-grows up
-  to six lines before scrolling internally with caret tracking, preserves typed
-  and pasted line breaks and commas verbatim within `MAX_FORM_EDITOR_UTF16`,
-  inserts a new line on `Enter` / `Shift+Enter`, keeps `Tab` in form focus
-  order, and submits through the dock's `Mod+Enter` handler (subject to the
-  same 800 ms arrival and IME guards). Multiselect custom inputs, ordinary or
-  unmarked Forms, and permissions keep their existing single-line / compact
-  controls.
 
-Witnesses in
-[`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs)
-and
-[`question_guards.rs`](../packages/rune-app/src/agent/shortcut_tests/question_guards.rs).
+### Does Enter add a line or submit the answer?
+
+Follow `q-custom` in the [keyboard fixture](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs).
+This verified Question has two choices and allows a custom answer.
+
+1. Focus the `fast` choice and press **3**. `DigitPlan::JumpCustom`
+   records an interaction and focuses **Mode · Custom answer**. Inside
+   the editor, digits are text.
+2. Type `alpha, beta`, press **Enter**, type `line 2`, then press
+   **Shift+Enter**. Paste lines 3 through 8. The draft keeps the comma
+   and normalizes the pasted CRLF between lines 3 and 4 to LF.
+   The reply queue is still empty.
+3. The [scalar field](../packages/rune-app/src/agent/form_view/scalar.rs)
+   uses [`question_custom_textarea`](../crates/rune-theme-codenomad/src/form_controls/text_edit.rs).
+   It grows from one to six lines, then scrolls internally to keep the
+   caret on line 8 in view. **Tab** moves focus. The input budget is
+   [20,480 UTF-16 units](../crates/rune-theme-codenomad/src/form_controls/clamp.rs).
+4. Press **Ctrl+Enter**. `handle_preview_key` checks the submit shortcut
+   before handing ordinary Enter to the editor. The fixture receives
+   `Action::Answer` for `q-custom` with all eight lines in one `q0`
+   string and `Some(FormKind::Question)`.
+
+Compare the other inputs in that fixture:
+
+| Request | Action | Result |
+|---|---|---|
+| `q-early` | Focus the prefilled editor and immediately press **Ctrl+Enter**. | The 800 ms guard consumes the shortcut. The text stays `prefilled` and the queue stays empty. |
+| `q-early` | After the guard expires, start IME composition and press **Enter**, then **Ctrl+Enter**. | The draft and reply queue remain unchanged. |
+| `q-multi` | Paste `one` and `two` on separate lines into **Targets · Other values**. | The [single-line field](../packages/rune-app/src/agent/form_view/multiselect.rs) holds `one two`. Use commas to separate values. |
+| `f-plain` | Paste `a` and `b` on separate lines into the same scalar field shape with `kind: None`. | **Mode · Other values** holds `a b`. |
+
+If the request changes while the editor is open, check the
+[replacement and focus cases](../packages/rune-app/src/agent/shortcut_tests/question_guards.rs)
+and [the final Form check](#the-same-form-id-now-describes-a-different-request).
 
 ## Pending recovery
 
