@@ -85,6 +85,7 @@ pub(crate) struct Preferences {
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
     pub(super) direct_updates: Vec<(Backend, DirectUpdates)>,
+    pub(super) telegram_dirty: std::cell::Cell<bool>,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,

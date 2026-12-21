@@ -14,7 +14,8 @@ The native Telegram bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads b
   - `DELETE /api/telegram/chats/{chatId}`: unpairs a chat, revokes its `Principal` immediately, and clears its thread bindings and lookup rings.
   - `PUT /api/telegram/bindings/{threadId}` / `DELETE /api/telegram/bindings/{threadId}`: binds or unbinds an existing Direct thread to a paired `(chatId, optional messageThreadId)` topic.
 - `crates/codenomad-client/src/telegram.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
-- State mutations emit a minimal `telegram.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`).
+- State mutations emit a minimal `telegram.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::TelegramStatusUpdated` and `PreferencesWatch::take_telegram_status_updated` to refresh the host UI live.
+- **Settings UI** (`packages/rune-app/src/settings/remote/telegram.rs`, `telegram/sync.rs`, `telegram/view.rs`, `telegram/chats_view.rs`): renders a collapsed-by-default **Telegram** disclosure inside **Settings → Remote Access** on the local host (opening automatically when configured or enabled, and staying hidden without flashing on paired remote clients or backends without the endpoint when `/api/telegram/status` returns `404` or `403`). It verifies and saves bot tokens without keeping the secret in memory, displays only `@botUsername` and `maskedToken`, toggles `enabled` / `autoMirrorNewThreads` and `defaultChatId`, issues or cancels one-time `/pair <CODE>` challenges, and requires inline confirmation before unpairing a chat or removing the bot configuration.
 
 ## The bot stopped receiving messages
 

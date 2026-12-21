@@ -117,3 +117,19 @@ TLS endet im CodeNomad-Backend. Das Relay leitet Chiffretext weiter und kann Anw
 ## Administratorrichtlinie {#administrator-policy}
 
 Setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu, um den Tunnel sowie Kopplung und Zugriff gekoppelter Geräte über Tunnel und direktes HTTPS zu deaktivieren. Die Einstellungen zeigen **Vom Administrator deaktiviert**. Bereits gekoppelte Geräte bleiben zum Widerrufen aufgeführt. Eine nicht gesetzte oder leere Variable wendet keine Richtlinie an. Bei einem nicht leeren Wert entfernt das Backend führenden und nachgestellten Leerraum und vergleicht ohne Beachtung der Groß- und Kleinschreibung mit `disabled`. Jeder Wert, der dabei nicht übereinstimmt, auch reiner Leerraum, verhindert den Start des Backends.
+
+## Telegram-Bridge {#telegram-bridge}
+
+Die native Telegram-Bridge spiegelt Direct-Kanal-Threads bidirektional zwischen CodeNomad und gekoppelten Telegram-Chats.
+
+Verwenden Sie **einen dedizierten Telegram-Bot pro CodeNomad-Host**, getrennt von jedem anderen Telegram-Bot oder Relay: Telegram erlaubt nur einen aktiven `getUpdates`-Verbraucher pro Bot-Token, und ein eigener Bot für den Direct-Kanal verhindert Routing-Konflikte.
+
+1. Öffnen Sie auf dem lokalen Host **Einstellungen → Fernzugriff → Telegram**.
+2. Wählen Sie **Bot konfigurieren**, fügen Sie das Bot-Token von BotFather in **Bot-Token** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft das Token bei Telegram, speichert es mit reinen Eigentümerrechten und leert das Feld sofort.
+3. Aktivieren Sie **Telegram-Bridge aktivieren** und wählen Sie **Kopplungscode erstellen**.
+4. Senden Sie den erzeugten Befehl `/pair <CODE>` von einem persönlichen Telegram-Konto (Privatchat oder Forumsthema) an Ihren Bot. Jeder Code gilt **zehn Minuten**, erlaubt **zehn Versuche** und funktioniert **einmal**.
+5. Optional: Wählen Sie einen **Standard-Chat** und aktivieren Sie **Neue Direct-Threads automatisch spiegeln**, um neue Direct-Threads automatisch dorthin zu spiegeln.
+
+Die Verwaltung der Telegram-Bridge ist **nur auf dem lokalen Host** verfügbar (`/api/telegram/*` ist für gekoppelte Remote-Clients gesperrt). Jeder gekoppelte Chat akzeptiert Antworten nur von dem Telegram-Benutzer, der den Kopplungscode eingelöst hat. Direktantworten und Auswahl-Buttons werden an die zugehörige Sitzung geleitet; mehrdeutige Textnachrichten werden sicher abgewiesen, bis Sie auf eine bestimmte Nachricht antworten.
+
+Berechtigungen, native Formulare und Wayfinder-Prüfpunkte bleiben in CodeNomad und können nicht über Telegram freigegeben werden. Wählen Sie **Entkoppeln** bei einem Chat oder **Bot entfernen**, um den Zugriff sofort zu widerrufen.

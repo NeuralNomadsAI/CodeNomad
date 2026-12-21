@@ -259,6 +259,12 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
         {
             crate::settings::invalidate_device_requests(s, backend);
         }
+        if (reconnected_or_overflow
+            || other.contains(&codenomad_client::transport::WorkspaceEvent::TelegramStatusUpdated))
+            && let Some(backend) = s.screen.launcher().and_then(|l| l.connection.as_ref())
+        {
+            crate::settings::invalidate_telegram_status(s, backend);
+        }
         if let Some(backend) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
             if reconnected_or_overflow {
                 crate::settings::invalidate_direct_all(s, backend);

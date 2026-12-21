@@ -15,6 +15,7 @@ mod poll;
 mod qr;
 mod requests;
 mod server_target;
+mod telegram;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -82,6 +83,7 @@ pub(super) struct Remote {
     direct_origin_open: bool,
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
+    telegram: telegram::TelegramBridge,
     server: super::opencode::remote::State,
 }
 
@@ -193,6 +195,7 @@ impl Remote {
             || !self.detached_mutations.is_empty()
             || matches!(self.flight, Some((_, None, _)))
             || self.direct.has_unresolved_write()
+            || self.telegram.has_unresolved_write()
     }
 
     pub fn close(&mut self) {
@@ -207,11 +210,14 @@ impl Remote {
             || starting.is_some()
             || !self.detached_mutations.is_empty();
         self.direct.close();
+        self.telegram.close();
         let direct = std::mem::take(&mut self.direct);
+        let telegram = std::mem::take(&mut self.telegram);
         let mut server = std::mem::take(&mut self.server);
         server.dismiss_picker();
         *self = Self {
             direct,
+            telegram,
             server,
             starting,
             detached_mutations: std::mem::take(&mut self.detached_mutations),

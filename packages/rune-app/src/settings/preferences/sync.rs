@@ -17,6 +17,17 @@ impl Preferences {
         self.config.invalidate_authoritative();
     }
 
+    pub(in crate::settings) fn invalidate_telegram(&self) {
+        self.telegram_dirty.set(true);
+        for wake in [&self.window_wake, &self.main_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
+    pub(in crate::settings) fn take_telegram_dirty(&self) -> bool {
+        self.telegram_dirty.replace(false)
+    }
+
     fn apply_mission_effects(
         &mut self,
         effects: crate::settings::missions::ConfigEffects,
@@ -217,6 +228,9 @@ impl Preferences {
             }
             if stream.take_device_requests_changed() {
                 self.device_approval.invalidate();
+            }
+            if stream.take_telegram_status_updated() {
+                self.invalidate_telegram();
             }
             let (direct_full, direct_threads) = stream.take_direct_updates();
             let (sidecars_reconnect, sidecar_events) = stream.take_sidecars();

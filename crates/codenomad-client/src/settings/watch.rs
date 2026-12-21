@@ -366,12 +366,12 @@ impl PreferencesWatch {
                                         opened = true;
                                         connected_state.store(true, SeqCst);
                                         if e > 1 {
-                                            11 | 16 | 32 | 128 | 256 | 512
+                                            11 | 16 | 32 | 128 | 256 | 512 | 1024
                                         } else {
-                                            11 | 32 | 256 | 512
+                                            11 | 32 | 256 | 512 | 1024
                                         }
                                     }
-                                    Input::Hint(_, _, _) => 11 | 16 | 32 | 128 | 256 | 512,
+                                    Input::Hint(_, _, _) => 11 | 16 | 32 | 128 | 256 | 512 | 1024,
                                     Input::Preferences(Owner::Config) => 1,
                                     Input::Preferences(Owner::State) => 2,
                                     Input::Preferences(Owner::Server) => 32,
@@ -420,6 +420,10 @@ impl PreferencesWatch {
                                         _,
                                         crate::transport::WorkspaceEvent::DeviceRequestsChanged,
                                     ) => 256,
+                                    Input::Workspace(
+                                        _,
+                                        crate::transport::WorkspaceEvent::TelegramStatusUpdated,
+                                    ) => 1024,
                                     Input::Workspace(
                                         _,
                                         event @ (crate::transport::WorkspaceEvent::SidecarUpdated(_)
@@ -554,6 +558,10 @@ impl PreferencesWatch {
 
     pub fn take_device_requests_changed(&self) -> bool {
         self.dirty.fetch_and(!256, SeqCst) & 256 != 0
+    }
+
+    pub fn take_telegram_status_updated(&self) -> bool {
+        self.dirty.fetch_and(!1024, SeqCst) & 1024 != 0
     }
 
     pub fn take_direct_updates(&self) -> (bool, Vec<String>) {
@@ -696,6 +704,7 @@ fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
                             "data: {\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_b\"}\n\n",
                             "data: {\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_b\"}\n\n",
                             "data: {\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_c\"}\n\n",
+                            "data: {\"type\":\"telegram.statusUpdated\",\"configured\":true,\"enabled\":true,\"running\":true,\"pairedCount\":1}\n\n",
                         );
                         let _ = sock.write_all(events.as_bytes()).await;
                         let _ = sock.flush().await;
@@ -730,13 +739,19 @@ fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
                 connected_full,
                 "initial SSE connect must signal full direct invalidation"
             );
+            assert!(
+                watch.take_telegram_status_updated(),
+                "initial SSE connect must signal telegram refresh"
+            );
 
-            // 2. Emit targeted direct.thread.updated events and assert exact per-thread IDs
-            //    without flipping the full-invalidation bit.
+            // 2. Emit targeted direct.thread.updated and telegram.statusUpdated events.
             let _ = send_events_tx.try_send(());
             let mut seen_threads = Vec::new();
+            let mut seen_telegram = false;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-            while tokio::time::Instant::now() < deadline && seen_threads.len() < 2 {
+            while tokio::time::Instant::now() < deadline
+                && (seen_threads.len() < 2 || !seen_telegram)
+            {
                 let (full, threads) = watch.take_direct_updates();
                 assert!(
                     !full,
@@ -747,12 +762,16 @@ fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
                         seen_threads.push(tid);
                     }
                 }
-                if seen_threads.len() >= 2 {
+                if watch.take_telegram_status_updated() {
+                    seen_telegram = true;
+                }
+                if seen_threads.len() >= 2 && seen_telegram {
                     break;
                 }
                 let _ = tokio::time::timeout(Duration::from_millis(100), woke_rx.recv()).await;
             }
             assert_eq!(seen_threads, vec!["dth_b".to_string(), "dth_c".to_string()]);
+            assert!(seen_telegram, "telegram.statusUpdated SSE event must mark watch dirty");
 
             let _ = release_tx.try_send(());
             let closed = watch.stop();
