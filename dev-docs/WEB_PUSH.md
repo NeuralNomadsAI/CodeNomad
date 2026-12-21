@@ -52,5 +52,29 @@ Outbound delivery (`packages/server-rs/src/push/transport.rs`) resolves DNS with
 ## Browser and PWA client integration
 
 - `scripts/rune/bundle-web.mjs` packages a push-only Service Worker (`push-sw.js` from `scripts/rune/web-push-sw.mjs`), a PWA manifest (`manifest.webmanifest`, linked with `crossorigin="use-credentials"`), and `icon-192.png`/`icon-512.png`; `packages/server-rs/src/host/ui.rs` (`rune_asset_path`) serves these assets to paired browsers alongside the Rune bundle.
-- `scripts/rune/web-bootstrap.mjs` lists `./push-sw.js` in `OWN_SERVICE_WORKERS` so legacy 1.x `./sw.js` self-heal preserves the push worker. `push-sw.js` registers no `fetch` listener, renders only static localized alert labels from the embedded catalogue, and routes `notificationclick` either to an existing same-scope window via `postMessage` (`codenomad.push.open`) or to `./#push=<routeToken>` (URL fragment, never query string).
-- On `wasm32`, `packages/rune-app/src/platform/push_web.rs` and `packages/rune-app/src/settings/web/push.rs` expose the Web Push card in Settings -> Notifications (synchronous `Notification.requestPermission()` in the Enable click, VAPID key comparison/re-subscription, preference toggles without destructive browser unsubscribe on transient errors, disable/unsubscribe, iOS Home Screen prompt, `pushsubscriptionchange` re-sync even before Settings opens, and browser unsubscribe on pairing loss via `chat::events::on_pairing_lost`). `packages/rune-app/src/shell/direct/sync.rs` resolves incoming `#push=` / Service Worker route tokens via `GET /api/push/routes/{token}` once authenticated, dismisses open Settings/popups, and opens the target Direct thread (or Notification History).
+- `scripts/rune/web-bootstrap.mjs` lists `./push-sw.js` in `OWN_SERVICE_WORKERS` so legacy 1.x `./sw.js` self-heal preserves the push worker. `push-sw.js` registers no `fetch` listener and renders only static localized alert labels from the embedded catalogue.
+- On `wasm32`, `packages/rune-app/src/platform/push_web.rs` and `packages/rune-app/src/settings/web/push.rs` expose the Web Push card in Settings -> Notifications (synchronous `Notification.requestPermission()` in the Enable click, VAPID key comparison/re-subscription, preference toggles without destructive browser unsubscribe on transient errors, disable/unsubscribe, iOS Home Screen prompt, `pushsubscriptionchange` re-sync even before Settings opens, and browser unsubscribe on pairing loss via `chat::events::on_pairing_lost`).
+
+### Following a push alert into Direct
+
+Click an alert while the pairing page is the only window open. The
+[worker](../scripts/rune/web-push-sw.mjs) skips `remote-pair` and opens
+`./#push=<routeToken>`. The fragment stays out of the HTTP request.
+With an existing app window in scope, the [worker tests](../scripts/rune/web-push-sw.test.mjs)
+show the other path: focus that window and send `codenomad.push.open`
+by `postMessage`.
+
+The [browser bridge](../packages/rune-app/src/platform/push_web.rs) queues
+the token. Once authentication and pairing allow it, [Direct polling](../packages/rune-app/src/shell/direct/sync.rs)
+asks the server to [resolve the token](../crates/codenomad-client/src/push.rs).
+A 404 leaves the current view in place. Losing the pairing clears queued
+and in-flight routes.
+
+In the [navigation fixture](../packages/rune-app/src/shell/direct/push_tests.rs),
+`dth_uncached` starts both inbox and detail reads in the same poll.
+For a `SessionDone` alert without a thread ID,
+[`open_from_push`](../packages/rune-app/src/shell/direct.rs) closes Direct
+and opens Notification History. In both cases the request to close Settings
+passes through the [draft and save checks](../packages/rune-app/src/settings/web/close.rs).
+If a previous thread is still loading, follow
+[the change of thread](DIRECT_CHANNEL.md#switching-threads-during-a-read).
