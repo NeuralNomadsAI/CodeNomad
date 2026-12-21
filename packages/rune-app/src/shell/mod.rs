@@ -1,5 +1,6 @@
 pub(crate) mod blank_cleanup;
 pub(crate) mod command_palette;
+pub(crate) mod context_inspector;
 pub(crate) mod direct;
 pub(crate) mod directory_browser;
 pub(crate) mod new_instance_launcher;
@@ -11,6 +12,7 @@ mod retry;
 mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
+pub(crate) mod session_target;
 pub(crate) mod shortcuts;
 pub(crate) use shortcuts::occludes_preview;
 mod sidebar;
@@ -355,6 +357,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= directory_browser::poll(s, tx);
     changed |= new_instance_launcher::poll(s, tx);
     changed |= worktree_dialogs::poll(s, tx);
+    changed |= context_inspector::poll(s, tx);
     changed |= command_palette::poll(s, tx);
     changed
 }
@@ -510,6 +513,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || new_instance_launcher::handle_key(s, event, tx)
         || session_actions::handle_key(s, event, tx)
         || worktree_dialogs::handle_key(s, event, tx)
+        || context_inspector::handle_key(s, event, tx)
         || tab_rename::handle_key(s, event, tx)
         || command_palette::handle_key(s, event, tx)
     {

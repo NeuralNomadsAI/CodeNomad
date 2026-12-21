@@ -40,6 +40,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.extend(shell::tab_rename::overlay(s));
         layer.extend(shell::session_actions::overlay(s));
         layer.extend(shell::worktree_dialogs::overlay(s));
+        layer.extend(shell::context_inspector::overlay(s));
         layer.extend(crate::panel_scripts::worktree_overlay(s));
         layer.extend(shell::temporary::overlay(s));
         layer.extend(shell::blank_cleanup::overlay(s));
@@ -128,6 +129,7 @@ fn measure(s: &mut State, bounds @ [_, _, w, h]: [f32; 4], tx: &mut Tx) {
         | shell::tab_rename::measure(s, bounds, tx)
         | shell::session_actions::measure(s, bounds, tx)
         | shell::worktree_dialogs::measure(s, bounds, tx)
+        | shell::context_inspector::measure(s, bounds, tx)
         | shell::temporary::measure(s, bounds, tx)
         | shell::blank_cleanup::measure(s, bounds, tx)
         | shell::directory_browser::measure(s, bounds, tx)

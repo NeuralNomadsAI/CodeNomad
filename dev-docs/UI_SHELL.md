@@ -183,6 +183,24 @@ The signed `delta` is −4,750. Read the steps in the order received.
    (`SessionUnavailable`). Never substitute zero usage or fetch history
    to fill either gap.
 
+In the conversation header, [`context_meter`](../packages/rune-app/src/shell/panels/header.rs)
+keeps its gauge calculation and resting display while becoming a dialog trigger
+([`context_meter_button`](../crates/rune-theme-codenomad/src/shell/header_tabs/indicators.rs))
+when [`session_target`](../packages/rune-app/src/shell/session_target.rs) resolves
+an active ordinary session. Opening or refreshing
+[`context_inspector`](../packages/rune-app/src/shell/context_inspector/mod.rs)
+starts one visible cancellable read under `platform::reads::cancellable` with no
+background polling. Closing (`Escape`, close button, backdrop) or clicking
+**Cancel** aborts the in-flight request without retaining another target's state,
+and dismissing restores focus to `context-meter`. Switching sessions, backends,
+or input scopes dismisses the dialog and fences late replies by generation,
+connection, and session ID. The shared [dialog](../crates/rune-theme-codenomad/src/shell/context_inspector.rs)
+separates the measured last prompt (`limit == 0` shown as **Unknown** without a
+progress bar) from the estimated breakdown (preserving unknown bucket IDs in LTR),
+shows cache and compaction counts, renders recent prompt and signed-delta steps
+with Kit charts, distinguishes `Unavailable` from empty sessions, and maps all
+errors to localized `contextUsage.*` strings.
+
 ## Exporting a session as JSON
 
 Choose **Export conversation (JSON)** in the
@@ -298,6 +316,7 @@ session without accepting query parameters.
   Interrupted. For a whole branch, use [Mark as read](#marking-a-session-tree-as-read).
 - The conversation header offers Web Preview whenever a session is active (`packages/rune-app/src/shell/panels/header_menu.rs`). Opening it requests a backend preview when proxying is needed (`packages/rune-app/src/preview/mod.rs`).
 - Keep [context usage](#reading-a-sessions-context-usage), [JSON export](#exporting-a-session-as-json) and [session background jobs](#reading-a-sessions-background-jobs) on dedicated, on-demand GET routes in the [remote catalogue](../packages/server-rs/src/auth_types/catalog.rs). All use `Cache-Control: no-store`, cancel on caller revocation, endpoint retirement or workspace closure, and return `413 too_large` on overflow. Keep native response text out of errors.
+- Context usage and JSON export share [`session_target`](../packages/rune-app/src/shell/session_target.rs) to guard reads during placement, pending selection and revoked attestation.
 - Context usage: 12 s server / 15 s client, 2 MiB upstream, 64 buckets, 256 steps. OpenCode 2.6.6 retains up to 200 recent steps. Map a missing native route (generic 404, 405 or 501) to `501 unsupported`.
 - JSON export: 30 s server / 35 s client, 32 MiB for the unwrapped object (`MAX_SESSION_EXPORT_BYTES`). Preserve `RawValue` and distinct `SessionTransferError` cases.
 - The session sidebar header groups Back/Forward beside the leading fixed panel toggle, centres Sessions between navigation and trailing New session/Search, and maintains an in-memory per-tab visit history (at most 50 entries, distinct from Previous/Next session list cycling, skipping unavailable/deleted sessions; never add keyboard shortcuts or persistence to this history).
