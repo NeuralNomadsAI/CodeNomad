@@ -25,6 +25,17 @@ Workspace-Dateien mit `.mmd` öffnen sich als Diagramm. Mit **Quelltext anzeigen
 
 Workspace-Dateien mit `.html` oder `.htm` öffnen sich als gerenderte Vorschau. Mit **Quellcode anzeigen** bearbeiten Sie den Text, mit **HTML-Vorschau** sehen Sie den aktuellen Entwurf. Die Vorschau bleibt offline: Sie lädt keine externen oder benachbarten Dateien, und ihre Links verlassen die Seite nicht.
 
+## Text in Dateien suchen {#search-file-contents}
+
+1. Öffnen Sie **Dateien** und wählen Sie **Arbeitsbereich** für den Ordner oder das Worktree, das Sie durchsuchen möchten. Das funktioniert auch ohne aktive Sitzung.
+2. Geben Sie eine einzelne Zeile literalen Unicode-Texts in **In Dateien suchen…** ein (Leerzeichen bleiben erhalten, bis zu 512 Bytes) und schalten Sie bei Bedarf **Groß-/Kleinschreibung beachten** ein.
+3. Drücken Sie **Enter** oder wählen Sie **Suchen**, um die Suche zu starten. Wählen Sie während der Suche **Abbrechen**, um sie zu stoppen.
+4. Wählen Sie eine Ergebniszeile aus, um die Datei im Quelltext-Reader an der passenden 1-basierten Zeile zu öffnen.
+
+Die Ergebnisse zählen übereinstimmende Zeilen (bis zu 100 Zeilen pro Suche), nicht einzelne Vorkommen innerhalb einer Zeile. Jede Zeile hebt Treffer in einem auf 400 Bytes begrenzten Auszug hervor; ein Auszug kann auch dann gekürzt sein, wenn die Suche selbst nicht gekürzt wurde. Stoppt das Suchbudget oder das 100-Zeilen-Limit die Suche vorzeitig, zeigt CodeNomad einen Hinweis auf gekürzte Ergebnisse.
+
+Beim Öffnen eines Ergebnisses bleiben Ihr Nachrichtenentwurf, ungespeicherte Dateientwürfe, der Dateibaum in **Arbeitsbereich** und die Suchergebnisse erhalten, wenn Sie den Reader schließen. Verwenden Sie **Zurück zu Dateien**, um zum Dateibaum zurückzukehren und die Ergebnisse über **Ergebnisse anzeigen** griffbereit zu halten, oder **Suche leeren**, um Suchanfrage und Ergebnisse zu löschen. Unterstützt der verbundene Server keine Textsuche oder ist er ausgelastet, meldet CodeNomad die Nichtverfügbarkeit ohne lokalen Fallback. Die Suche innerhalb einer geöffneten Datei (**Strg/Cmd+F**) bleibt getrennt.
+
 ## Quelltext bearbeiten und sicher speichern {#edit-save}
 
 1. Öffnen Sie eine Textdatei im Arbeitsbereich mit ihrer Augenaktion.

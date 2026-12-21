@@ -1,3 +1,4 @@
+pub mod content_search;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod detached;
 pub mod document;

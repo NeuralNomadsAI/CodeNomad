@@ -25,6 +25,17 @@ Les fichiers `.mmd` du Workspace s’ouvrent en diagramme. **Afficher la source*
 
 Les fichiers `.html` et `.htm` du Workspace s’ouvrent en aperçu rendu. **Afficher la source** permet de modifier et **Aperçu HTML** affiche le brouillon en cours. L’aperçu reste hors ligne : il ne charge aucun fichier externe ou voisin, et ses liens ne quittent pas la page.
 
+## Rechercher du texte dans les fichiers {#search-file-contents}
+
+1. Ouvrez **Fichiers** et choisissez **Espace de travail** sur le dossier ou le worktree à analyser. Cette recherche fonctionne aussi sans session active.
+2. Saisissez une seule ligne de texte littéral Unicode dans **Rechercher dans les fichiers…** (les espaces sont conservés, jusqu'à 512 octets) et activez **Respecter la casse** si besoin.
+3. Appuyez sur **Entrée** ou choisissez **Rechercher** pour lancer la recherche. Choisissez **Annuler** pendant l'analyse pour l'interrompre.
+4. Sélectionnez un résultat pour ouvrir le fichier dans le lecteur source à la ligne correspondante (numérotée à partir de 1).
+
+Les résultats comptent les lignes correspondantes (jusqu'à 100 lignes par recherche) et non le nombre d'occurrences sur une même ligne. Chaque résultat surligne les correspondances dans un extrait borné à 400 octets ; un extrait peut être raccourci même lorsque la recherche n'est pas tronquée. Lorsque le budget d'analyse ou la limite de 100 lignes arrête la recherche plus tôt, CodeNomad affiche un avis de troncature.
+
+L'ouverture d'un résultat conserve votre brouillon de message, vos brouillons de fichiers non enregistrés, l'arborescence de **Espace de travail** et les résultats de recherche lorsque vous fermez le lecteur. Utilisez **Retour aux fichiers** pour revenir à l'arborescence tout en gardant vos résultats accessibles via **Afficher les résultats**, ou **Effacer la recherche** pour réinitialiser la requête et les résultats. Si le serveur connecté ne prend pas en charge la recherche de texte ou est saturé, CodeNomad indique que la recherche est indisponible sans repli vers une analyse locale. La recherche dans un fichier ouvert (**Ctrl/Cmd+F**) reste indépendante.
+
 ## Modifier le source et enregistrer sans risque {#edit-save}
 
 1. Ouvrez un fichier texte du Workspace avec son œil.

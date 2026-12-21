@@ -167,26 +167,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                     s.notifications.supersede_navigation();
                 }
                 match opened {
-                    Some(true) => {
-                        #[cfg(target_arch = "wasm32")]
-                        super::refresh_browser_file_wrap(s);
-                        if s.files.as_ref().is_some_and(|ui| ui.detached) {
-                            #[cfg(any(
-                                target_os = "windows",
-                                target_os = "macos",
-                                target_os = "linux"
-                            ))]
-                            crate::files::detached::focus(s);
-                        } else {
-                            crate::git::close_preview(s);
-                            if let Some(ui) = &mut s.workspace {
-                                ui.close_mission_reader();
-                            }
-                        }
-                        if s.screen.is_launcher() {
-                            tx.instant();
-                        }
-                    }
+                    Some(true) => finish_open_preview(s, tx),
                     Some(false) => {
                         if was_detached {
                             #[cfg(any(
@@ -378,7 +359,7 @@ fn owns(ui: &Ui, directory: &str, path: &str) -> bool {
         && ui.rows.iter().any(|row| row.entry.path == path)
 }
 
-fn can_preview(s: &State) -> bool {
+pub(super) fn can_preview(s: &State) -> bool {
     !s.launcher_replaces_project()
         && s.workspace
             .as_ref()
@@ -389,6 +370,24 @@ fn can_preview(s: &State) -> bool {
             .owner
             .as_ref()
             .is_some_and(|owner| owner.session_checkout_removed())
+}
+
+pub(super) fn finish_open_preview(s: &mut State, tx: &mut Tx) {
+    s.notifications.supersede_navigation();
+    #[cfg(target_arch = "wasm32")]
+    super::refresh_browser_file_wrap(s);
+    if s.files.as_ref().is_some_and(|ui| ui.detached) {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        crate::files::detached::focus(s);
+    } else {
+        crate::git::close_preview(s);
+        if let Some(ui) = &mut s.workspace {
+            ui.close_mission_reader();
+        }
+    }
+    if s.screen.is_launcher() {
+        tx.instant();
+    }
 }
 
 fn launch(s: &mut State, directory: &str, path: &str, slug: &str, target: Target) {

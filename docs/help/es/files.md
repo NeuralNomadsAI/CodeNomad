@@ -25,6 +25,17 @@ Los archivos `.mmd` del Workspace se abren como diagramas. Usa **Mostrar código
 
 Los archivos `.html` y `.htm` del Workspace se abren como vista previa renderizada. Usa **Mostrar fuente** para editar y **Vista previa HTML** para ver el borrador actual. La vista previa permanece sin conexión: no carga archivos externos ni hermanos, y sus enlaces no abandonan la página.
 
+## Buscar texto en archivos {#search-file-contents}
+
+1. Abre **Archivos** y elige **Espacio de trabajo** en la carpeta o worktree donde quieras buscar. Funciona incluso sin una sesión activa.
+2. Introduce una sola línea de texto literal Unicode en **Buscar en archivos…** (se conservan los espacios, hasta 512 bytes) y activa **Coincidir mayúsculas y minúsculas** cuando lo necesites.
+3. Pulsa **Intro** o elige **Buscar** para lanzar la búsqueda. Elige **Cancelar** durante la búsqueda para detenerla.
+4. Selecciona una fila de resultado para abrir el archivo en el lector de código fuente en la línea correspondiente (numerada desde 1).
+
+Los resultados cuentan las líneas coincidentes (hasta 100 líneas por búsqueda), no las apariciones individuales dentro de una misma línea. Cada fila resalta las coincidencias dentro de un extracto acotado a 400 bytes; un extracto puede acortarse incluso cuando la búsqueda en sí no está truncada. Si el presupuesto de análisis o el límite de 100 líneas detienen la búsqueda antes de terminar, CodeNomad muestra un aviso de truncamiento.
+
+Abrir un resultado conserva tu borrador del compositor, los borradores de archivos sin guardar, el árbol de **Espacio de trabajo** y los resultados de búsqueda al cerrar el lector. Usa **Volver a archivos** para regresar al árbol manteniendo tus resultados accesibles mediante **Mostrar resultados**, o **Limpiar búsqueda** para borrar la consulta y los resultados. Si el servidor conectado no admite búsqueda de texto o está ocupado, CodeNomad informa que no está disponible sin recurrir a un escaneo local. La búsqueda dentro del archivo abierto (**Ctrl/Cmd+F**) sigue siendo independiente.
+
 ## Editar código fuente y guardar con seguridad {#edit-save}
 
 1. Abre un archivo de texto de Espacio de trabajo con su acción del ojo.

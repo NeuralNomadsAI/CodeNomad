@@ -187,20 +187,35 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     if ui.tree.busy(".") {
         status.push(feedback::status_note(t("instanceInfo.loading")));
     }
-    let contents = workspace_tree::workspace_body(
-        workspace_tree::root(name, directory).key("file-tree-root"),
-        tree,
-        status,
-    );
-    let surface = rune::col()
-        .full_width()
-        .remaining()
-        .key("files-panel")
-        .child(
-            ui.tree_scroll
-                .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll")
-                .hover_scrollbar(),
+    let search_bar = super::content_search::bar(s, ui, touch, rtl);
+    let validation = super::content_search::validation_error(ui, rtl);
+    let surface = if ui.content_search.shows_results_pane() {
+        rune::col()
+            .full_width()
+            .remaining()
+            .key("files-panel")
+            .child(search_bar)
+            .children(validation)
+            .child(super::content_search::results_pane(s, ui, touch, rtl))
+    } else {
+        let contents = workspace_tree::workspace_body(
+            workspace_tree::root(name, directory).key("file-tree-root"),
+            tree,
+            status,
         );
+        rune::col()
+            .full_width()
+            .remaining()
+            .key("files-panel")
+            .child(search_bar)
+            .children(validation)
+            .children(super::content_search::saved_results_bar(s, ui, touch, rtl))
+            .child(
+                ui.tree_scroll
+                    .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll")
+                    .hover_scrollbar(),
+            )
+    };
     let surface = if ui.shell_managed {
         surface
     } else {
