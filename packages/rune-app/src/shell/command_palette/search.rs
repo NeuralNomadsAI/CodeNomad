@@ -9,10 +9,11 @@ use rune_theme_codenomad::shell::command_palette::{
 };
 use std::{cmp::Reverse, ops::Range};
 
+pub(super) const MAX_RAW_QUERY_BYTES: usize = 512;
 pub(super) const MAX_QUERY_BYTES: usize = 256;
 pub(super) const MAX_QUERY_CHARS: usize = 128;
 pub(super) const MAX_QUERY_TOKENS: usize = 12;
-const MAX_FIELD_BYTES: usize = 512;
+pub(super) const MAX_FIELD_BYTES: usize = 512;
 const MAX_SUBSEQUENCE_CHARS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +45,12 @@ pub(super) struct MatchRank {
     worst_token_kind: MatchKind,
     role_score: i32,
     quality: i32,
+}
+
+impl MatchRank {
+    pub(super) fn is_exact(self) -> bool {
+        self.bucket >= 11
+    }
 }
 
 #[derive(Default)]
@@ -85,6 +92,9 @@ enum QueryParse {
 
 impl PreparedQuery {
     fn parse(locale: &str, raw_query: &str) -> QueryParse {
+        if raw_query.len() > MAX_RAW_QUERY_BYTES {
+            return QueryParse::NoMatch;
+        }
         let trimmed = raw_query.trim();
         if trimmed.is_empty() {
             return QueryParse::Empty;
@@ -164,7 +174,7 @@ impl PreparedQuery {
             _ => 1,
         };
         let (full_bucket, full_quality) = match best_field_match(fields, full, scratch) {
-            Some((bucket, _, fm)) => (bucket, fm.quality),
+            Some((bucket, _, fm)) => (bucket, fm.quality.max(0)),
             None => (0, 0),
         };
         let avg_token_quality = token_quality / (self.tokens.len() as i32);
@@ -178,18 +188,18 @@ impl PreparedQuery {
     }
 }
 
-/// Returns indices of matching `items` in ranked order.
-/// Whitespace-only queries preserve original slice order; non-empty invalid or over-budget queries
-/// return empty so explicit activation stays inert.
-pub(super) fn rank_indices<T>(
+/// Scores and sorts matching `items` by `(Reverse(rank), index)`.
+/// Returns `None` for empty/whitespace-only queries (caller preserves original order) and
+/// `Some(Vec::new())` for non-empty unmatched, invalid or over-budget queries.
+pub(super) fn rank_scored<T>(
     locale: &str,
     query: &str,
     items: &[T],
     mut score_item: impl FnMut(&PreparedQuery, &mut SearchScratch, &T) -> Option<MatchRank>,
-) -> Vec<usize> {
+) -> Option<Vec<(usize, MatchRank)>> {
     match PreparedQuery::parse(locale, query) {
-        QueryParse::Empty => (0..items.len()).collect(),
-        QueryParse::NoMatch => Vec::new(),
+        QueryParse::Empty => None,
+        QueryParse::NoMatch => Some(Vec::new()),
         QueryParse::Ready(prepared) => {
             let mut scratch = SearchScratch::default();
             let mut ranked: Vec<(MatchRank, usize)> = items
@@ -200,8 +210,29 @@ pub(super) fn rank_indices<T>(
                 })
                 .collect();
             ranked.sort_by_key(|&(rank, index)| (Reverse(rank), index));
-            ranked.into_iter().map(|(_, index)| index).collect()
+            Some(
+                ranked
+                    .into_iter()
+                    .map(|(rank, index)| (index, rank))
+                    .collect(),
+            )
         }
+    }
+}
+
+/// Returns indices of matching `items` in ranked order.
+/// Whitespace-only queries preserve original slice order; non-empty invalid or over-budget queries
+/// return empty so explicit activation stays inert.
+#[cfg(test)]
+pub(super) fn rank_indices<T>(
+    locale: &str,
+    query: &str,
+    items: &[T],
+    score_item: impl FnMut(&PreparedQuery, &mut SearchScratch, &T) -> Option<MatchRank>,
+) -> Vec<usize> {
+    match rank_scored(locale, query, items, score_item) {
+        None => (0..items.len()).collect(),
+        Some(ranked) => ranked.into_iter().map(|(index, _)| index).collect(),
     }
 }
 

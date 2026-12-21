@@ -204,6 +204,9 @@ fn resolved_selection(
     {
         return Some(index);
     }
+    if items[0].disabled && items[0].exact_match {
+        return Some(0);
+    }
     items.iter().position(|item| !item.disabled).or(Some(0))
 }
 

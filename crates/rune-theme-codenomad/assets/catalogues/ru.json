@@ -162,7 +162,7 @@
   "commands.openNotificationSettings.keywords": "уведомления, оповещения, звуки, push, рабочий стол",
   "commands.openNotificationSettings.label": "Настройки уведомлений",
   "commands.openProviders.keywords": "провайдеры, аутентификация, api, ключ, учётные данные, модели",
-  "commands.openRemote.keywords": "удалённый, доступ, подключение, сопряжение, qr, туннель, мобильный",
+  "commands.openRemote.keywords": "удаленный, доступ, подключение, сопряжение, qr, туннель, мобильный",
   "commands.openSettings.keywords": "настройки, параметры, конфигурация",
   "commands.openSidecars.keywords": "sidecars, предпросмотр, прокси, порт",
   "commands.openSponsor.description": "Открыть страницу о спонсорстве CodeNomad и других способах помочь",

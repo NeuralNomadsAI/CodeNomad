@@ -67,6 +67,7 @@ pub(super) fn collect(s: &State) -> impl Iterator<Item = CommandItem> + '_ {
             category: Category::System,
             shortcut_id: Some(id),
             disabled: !enabled,
+            exact_match: false,
         }
     })
 }
