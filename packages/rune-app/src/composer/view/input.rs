@@ -61,10 +61,6 @@ fn sync_after_edit(s: &mut State, tx: &mut Tx, allow_open_picker: bool) {
         s.composer
             .picker
             .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
-    } else {
-        s.composer
-            .picker
-            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     }
     super::super::draft_changed(s, tx);
 }

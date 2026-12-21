@@ -651,9 +651,17 @@ fn isolates_shared_blob_duplicates_hijacked_tokens_partial_selection_and_selecti
     assert_eq!(edit.text, " [Image #1]");
 }
 
+fn click(rt: &mut Runtime<State>, key: &str) {
+    rt.frame(0.0);
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+}
+
 #[test]
-fn syncs_picker_across_clipboard_paste_queued_edit_chip_remove_and_closed_drop() {
-    // 1. `@` open then clipboard image paste closes the stale picker and unblocks Enter/send.
+fn syncs_picker_across_clipboard_paste_queued_edit_keep_text_chip_remove_and_closed_drop() {
+    // 1. `@` open + clipboard image paste closes the stale picker and unblocks Enter/send.
     #[cfg(not(target_arch = "wasm32"))]
     {
         use rune::clipboard::{ClipboardContent, ClipboardImage};
@@ -707,16 +715,23 @@ fn syncs_picker_across_clipboard_paste_queued_edit_chip_remove_and_closed_drop()
         drop(cmd_rx);
     }
 
-    // 2. Editing a queued/past prompt ending with the same `check @photo` clears stale media
-    //    without triggering a network file re-read; isolated add/remove syncs while open and
-    //    never wakes a closed `@` picker.
+    // 2. Queued/past edit with identical `check @photo`, `keep-draft-text`, real chip removal,
+    //    and closed-picker drop/remove all stay in sync without extra reads or waking closed `@`.
     let mut rt = runtime();
     let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     backend.workspace = "ws-sync".into();
     backend.session = "ses-sync".into();
     backend.session_directory = Some("/repo".into());
 
-    rt.update(|s, tx| {
+    let has_media = |s: &State| {
+        s.composer
+            .picker
+            .entries
+            .iter()
+            .any(|item| matches!(item, Item::Media(_)))
+    };
+
+    rt.update(|s, _| {
         s.composer.picker.bind(backend);
         s.composer.picker.set_attachments_supported(true);
         s.composer
@@ -727,38 +742,19 @@ fn syncs_picker_across_clipboard_paste_queued_edit_chip_remove_and_closed_drop()
         s.composer
             .picker
             .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
-        assert!(s.composer.picker.open());
-        assert!(
-            s.composer
-                .picker
-                .entries
-                .iter()
-                .any(|item| matches!(item, Item::Media(m) if m.name == "photo.png"))
-        );
-        // Simulate a settled file lookup for `"photo"`.
+        assert!(s.composer.picker.open() && has_media(s));
         s.composer.picker.mentions.file_read = None;
 
-        // Replacing draft with an empty queued/past prompt sharing the exact `check @photo` suffix.
+        // Replace draft with an empty queued/past prompt sharing the exact `check @photo` suffix.
         s.composer.draft = Default::default();
         s.draft.replace_text("check @photo");
         s.composer
             .picker
             .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
-        assert!(s.composer.picker.open());
-        assert!(
-            s.composer
-                .picker
-                .entries
-                .iter()
-                .all(|item| !matches!(item, Item::Media(_))),
-            "stale media from the replaced draft must not remain in the open picker"
-        );
-        assert!(
-            s.composer.picker.mentions.file_read.is_none(),
-            "clearing draft media with unchanged query must not trigger a network file search"
-        );
+        assert!(s.composer.picker.open() && !has_media(s));
+        assert!(s.composer.picker.mentions.file_read.is_none());
 
-        // Isolated attachment admission while `@photo` is open adds media with zero network read.
+        // Add media while `@photo` is open (isolated update -> zero network read).
         s.composer
             .draft
             .attachments
@@ -766,31 +762,39 @@ fn syncs_picker_across_clipboard_paste_queued_edit_chip_remove_and_closed_drop()
         s.composer
             .picker
             .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
-        assert!(
-            s.composer
-                .picker
-                .entries
-                .iter()
-                .any(|item| matches!(item, Item::Media(m) if m.name == "photo.png"))
-        );
-        assert!(s.composer.picker.mentions.file_read.is_none());
+        assert!(has_media(s) && s.composer.picker.mentions.file_read.is_none());
+    });
 
-        // Removing the attachment chip while `@photo` is open drops media with zero network read.
-        s.composer.draft.remove(&mut s.draft, 0);
-        crate::composer::view::attachment_removed(s, tx);
-        assert!(s.composer.picker.open());
-        assert!(
-            s.composer
-                .picker
-                .entries
-                .iter()
-                .all(|item| !matches!(item, Item::Media(_)))
-        );
-        assert!(s.composer.picker.mentions.file_read.is_none());
+    // Click the real chip remove button while `@photo` is open.
+    click(&mut rt, "remove-0");
+    assert!(rt.state.composer.draft.attachments.is_empty());
+    assert!(rt.state.composer.picker.open() && !has_media(&rt.state));
+    assert!(rt.state.composer.picker.mentions.file_read.is_none());
 
-        // When `@photo` is closed, isolated attachment addition and chip removal never wake it.
+    // Click real `keep-draft-text` with missing parts + intact `kept.png` while `@kept` is open.
+    rt.update(|s, _| {
+        s.composer.attachments_missing = true;
+        s.composer
+            .draft
+            .attachments
+            .push(media_device("kept.png", "image/png", b"KEPT", None));
+        s.draft.replace_text("@kept");
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
+        assert!(s.composer.picker.open() && has_media(s));
+        s.composer.picker.mentions.file_read = None;
+    });
+    click(&mut rt, "keep-draft-text");
+    assert!(!rt.state.composer.attachments_missing);
+    assert!(rt.state.composer.draft.attachments.is_empty());
+    assert!(rt.state.composer.picker.open() && !has_media(&rt.state));
+    assert!(rt.state.composer.picker.mentions.file_read.is_none());
+
+    // When `@photo` is closed, isolated attachment addition and real chip removal never wake it.
+    rt.update(|s, _| {
+        s.draft.replace_text("check @photo");
         s.composer.picker.reset();
-        assert!(!s.composer.picker.open());
         s.composer
             .draft
             .attachments
@@ -798,12 +802,10 @@ fn syncs_picker_across_clipboard_paste_queued_edit_chip_remove_and_closed_drop()
         s.composer
             .picker
             .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
-        assert!(!s.composer.picker.open());
-        assert!(s.composer.picker.mentions.file_read.is_none());
-
-        s.composer.draft.remove(&mut s.draft, 0);
-        crate::composer::view::attachment_removed(s, tx);
-        assert!(!s.composer.picker.open());
-        assert!(s.composer.picker.mentions.file_read.is_none());
+        assert!(!s.composer.picker.open() && s.composer.picker.mentions.file_read.is_none());
     });
+    click(&mut rt, "remove-0");
+    assert!(rt.state.composer.draft.attachments.is_empty());
+    assert!(!rt.state.composer.picker.open());
+    assert!(rt.state.composer.picker.mentions.file_read.is_none());
 }
