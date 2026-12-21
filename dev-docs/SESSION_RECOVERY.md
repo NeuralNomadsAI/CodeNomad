@@ -31,32 +31,6 @@ cover the distinction between empty and populated parts. On close or auth expiry
 admitted shell receipts and keeps current-epoch inbox evidence
 (`recovery/transport/tests.rs`).
 
-## A finished conversation still shows Working
-
-Check whether the sidebar requested `/api/session/active` after the last
-change of observer. In the [replacement test](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs),
-`ses_parent` and `ses_child` finish between two catalogue observers. A
-background subscriber keeps the shared event stream open. Both observers
-reach generation 1, but their [watch IDs](../crates/codenomad-client/src/stream/catalogue/watch.rs)
-differ. The second observer triggers a fresh read. Its empty result clears
-both Working badges.
-
-If the observer stayed in place, check for `ActivityOverflow`. The
-[catalogue test](../crates/codenomad-client/src/stream/catalogue/tests.rs)
-shows how `invalidate_all` produces this signal. The
-[workspace](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)
-requests fresh activity after an overflow, a new watch ID or a new generation.
-
-If a read arrived but the badge stayed, check two things:
-
-- [Which observer started it?](../packages/rune-app/src/workspace/state/idle_markers/poll/active.rs)
-  A result from the previous watch loses authority even if the generation matches.
-- [Was the snapshot complete?](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs)
-  A partial list containing only `ses_compact` keeps `ses_worker` marked
-  Working. A complete list with the same IDs clears it, provided
-  [newer activity](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
-  has not arrived since the read started.
-
 ## Display acknowledgement
 
 In the [restart fixture](../packages/rune-app/src/shell/sidebar/tests/status_badges.rs),
@@ -89,6 +63,32 @@ admission keep their own authority.
 
 Remote tab Retry preserves its saved descriptor and validates its backend again.
 See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
+
+## A finished conversation still shows Working
+
+Check whether the sidebar requested `/api/session/active` after the last
+change of observer. In the [replacement test](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs),
+`ses_parent` and `ses_child` finish between two catalogue observers. A
+background subscriber keeps the shared event stream open. Both observers
+reach generation 1, but their [watch IDs](../crates/codenomad-client/src/stream/catalogue/watch.rs)
+differ. The second observer triggers a fresh read. Its empty result clears
+both Working badges.
+
+If the observer stayed in place, check for `ActivityOverflow`. The
+[catalogue test](../crates/codenomad-client/src/stream/catalogue/tests.rs)
+shows how `invalidate_all` produces this signal. The
+[workspace](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)
+requests fresh activity after an overflow, a new watch ID or a new generation.
+
+If a read arrived but the badge stayed, check two things:
+
+- [Which observer started it?](../packages/rune-app/src/workspace/state/idle_markers/poll/active.rs)
+  A result from the previous watch loses authority even if the generation matches.
+- [Was the snapshot complete?](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs)
+  A partial list containing only `ses_compact` keeps `ses_worker` marked
+  Working. A complete list with the same IDs clears it, provided
+  [newer activity](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+  has not arrived since the read started.
 
 ## Pending-request recovery after reconnect
 
