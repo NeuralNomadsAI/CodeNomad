@@ -142,6 +142,14 @@ Ein Ziel gehört zu seiner Unterhaltung: Untersitzungen und Abzweigungen beginne
 
 Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann nicht rückgängig gemacht werden und macht bereits erledigte Arbeit nicht rückgängig. Ohne Automationen oder mit einem OpenCode-Dienst ohne Automations-API erscheint der Block nicht.
 
+## Hintergrundaufgaben der Sitzung verfolgen {#background-jobs}
+
+1. Öffnen Sie **Status** im rechten Panel während einer aktiven Unterhaltung und klappen Sie **Hintergrundaufgaben** aus, getrennt von den Worktree-gebundenen **Hintergrund-Shells**.
+2. Jede Zeile zeigt eine Hintergrundaufgabe ohne Shell (**Subagent**, **Bild**, **Video** oder **Code Mode**) mit ihrem Zustand (**Läuft**, **Abgeschlossen**, **Fehlgeschlagen** oder **Abgebrochen**), Titel, echtem Fortschrittsbalken sofern gemeldet, Phase oder Statusmeldung sowie geschätzter Restzeit während der Ausführung. Zeigen Sie auf eine Zeile, fokussieren Sie sie, drücken Sie `Eingabe` oder `Leertaste` oder tippen Sie darauf, um die vollständigen begrenzten Details zu lesen.
+3. Bei mehr als 32 Aufgaben blättern Sie über **Vorherige Seite** und **Nächste Seite** durch alle Einträge. Klappen Sie **Hintergrundaufgaben** ein, blenden Sie den Abschnitt aus oder ordnen Sie ihn über **Rechtes Panel anpassen** neu an.
+
+Dieser Abschnitt ist schreibgeschützt und bietet keine Stopp- oder Abbruchfunktionen. Er startet eingeklappt, lädt erst nach dem Ausklappen für die aktive Unterhaltung, klappt beim Wechsel der Unterhaltung wieder ein, aktualisiert sich im ausgeklappten Zustand bei Aufgaben-Ereignissen, zeigt **Keine Hintergrundaufgaben.** bei leerer Liste und **Erneut versuchen**, falls ein vorübergehender Lesefehler auftritt. Stellt ein OpenCode-Dienst diese Route nicht bereit, bleibt der Abschnitt ausgeblendet.
+
 ## Abzweigen, rückgängig machen und Fehler beheben {#fork-errors}
 
 Rückgängig setzt den ursprünglichen Text anstelle des Entwurfs ins Eingabefeld und stoppt zuvor eine laufende Antwort. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.

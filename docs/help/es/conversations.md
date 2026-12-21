@@ -142,6 +142,14 @@ Un objetivo pertenece a su conversación: las subsesiones y las bifurcaciones em
 
 Solo se muestran las automatizaciones de la conversación activa. Eliminar una automatización es irreversible y no deshace el trabajo ya realizado. Sin automatizaciones, o con un servicio de OpenCode sin API de automatizaciones, el bloque no aparece.
 
+## Seguir tareas en segundo plano de la sesión {#background-jobs}
+
+1. Abre **Estado** en el panel derecho con una conversación activa y despliega **Tareas en segundo plano**, separada de **Shells en segundo plano** del worktree.
+2. Cada fila muestra una tarea en segundo plano sin shell (**Subagente**, **Imagen**, **Vídeo** o **Modo Código**) con su estado (**En ejecución**, **Completada**, **Fallida** o **Cancelada**), título, barra de progreso real cuando se informa, fase o mensaje de estado y tiempo restante estimado mientras se ejecuta. Pasa el puntero por una fila, dale el foco, pulsa `Intro` o `Espacio`, o tócala para leer sus detalles completos acotados.
+3. Cuando hay más de 32 tareas, usa **Página anterior** y **Página siguiente** para recorrer toda la lista. Pliega **Tareas en segundo plano**, ocúltala o reordénala desde **Personalizar panel derecho**.
+
+Esta sección es de solo lectura y no incluye controles para detener ni cancelar tareas. Comienza plegada, carga solo al desplegarla para la conversación activa, se vuelve a plegar al cambiar de conversación, se actualiza con los eventos de actualización de tareas mientras está desplegada, muestra **No hay tareas en segundo plano.** cuando no hay ninguna y muestra **Reintentar** si falla una lectura temporal. Si un servicio de OpenCode no expone esta ruta, la sección permanece oculta.
+
 ## Bifurcar, deshacer y recuperar una ejecución fallida {#fork-errors}
 
 Deshacer vuelve a poner el texto original en el cuadro de redacción, en lugar del borrador, y antes detiene una respuesta en curso. Usa **Rehacer último mensaje** encima de la conversación para recuperar el historial. Deshacer y eliminar herramientas y razonamientos requieren compatibilidad del servidor.

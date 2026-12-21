@@ -2,8 +2,8 @@
 use super::super::persistence::load_persisted_with;
 use super::super::{
     CORE_STATUS_SECTION_IDS, CustomizationState, RightPanelCustomization, SECTION_AUTOMATIONS,
-    SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS,
-    SECTION_PROVIDER_USAGE, SECTION_TOKENS, current, model, mutate, reset, state,
+    SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_JOBS, SECTION_MCP, SECTION_PERMISSIONS,
+    SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS, current, model, mutate, reset, state,
 };
 use crate::workspace::RightPanelTab;
 use codenomad_client::panel_scripts::Package;
@@ -22,7 +22,8 @@ fn parses_legacy_yolo_mode_and_hides_mcp() {
             SECTION_PLUGINS,
             SECTION_GOAL,
             SECTION_AUTOMATIONS,
-            SECTION_BACKGROUND_PROCESSES
+            SECTION_BACKGROUND_PROCESSES,
+            SECTION_JOBS
         ]
     );
     let tabs = cfg.ordered_visible_tabs(&[
@@ -56,8 +57,9 @@ fn prevents_hiding_last_section_or_status_tab_and_reorders_neighbors() {
             SECTION_TOKENS,
             SECTION_PERMISSIONS,
             SECTION_PROVIDER_USAGE,
+            SECTION_BACKGROUND_PROCESSES,
             SECTION_PLUGINS,
-            SECTION_BACKGROUND_PROCESSES
+            SECTION_JOBS
         ]
     );
     for id in [
@@ -67,6 +69,7 @@ fn prevents_hiding_last_section_or_status_tab_and_reorders_neighbors() {
         SECTION_PERMISSIONS,
         SECTION_PLUGINS,
         SECTION_BACKGROUND_PROCESSES,
+        SECTION_JOBS,
     ] {
         assert!(cfg.set_section_hidden(&CORE_STATUS_SECTION_IDS, id, true));
     }
@@ -114,6 +117,7 @@ fn loads_solid_client_state_payload_and_respects_newer_mtime() {
             SECTION_BACKGROUND_PROCESSES,
             SECTION_GOAL,
             SECTION_AUTOMATIONS,
+            SECTION_JOBS,
         ]
     );
     assert!(parsed.is_section_hidden(SECTION_MCP));
@@ -141,6 +145,7 @@ fn loads_solid_client_state_payload_and_respects_newer_mtime() {
             SECTION_BACKGROUND_PROCESSES,
             SECTION_GOAL,
             SECTION_AUTOMATIONS,
+            SECTION_JOBS,
         ]
     );
 
@@ -219,6 +224,43 @@ fn order_tab_entries_and_move_tab_respect_bounds_and_unranked_tail() {
         cfg.tab_order,
         vec!["files", "ext.alpha", "status", "ext.beta"]
     );
+}
+
+#[test]
+fn parses_jobs_hidden_and_reordered_preferences_distinct_from_background_shells() {
+    let hidden = RightPanelCustomization::parse(
+        r#"{"statusSectionOrder":["background-processes","tokens"],"hiddenStatusSectionIds":["jobs"]}"#,
+    );
+    assert!(hidden.is_section_hidden(SECTION_JOBS));
+    assert!(!hidden.is_section_hidden(SECTION_BACKGROUND_PROCESSES));
+    let visible_hidden = hidden.ordered_visible_sections(&CORE_STATUS_SECTION_IDS);
+    assert!(!visible_hidden.contains(&SECTION_JOBS));
+    assert_eq!(visible_hidden.first(), Some(&SECTION_BACKGROUND_PROCESSES));
+
+    let reordered = RightPanelCustomization::parse(
+        r#"{"statusSectionOrder":["jobs","tokens","background-processes"],"hiddenStatusSectionIds":[]}"#,
+    );
+    assert!(!reordered.is_section_hidden(SECTION_JOBS));
+    let visible_reordered = reordered.ordered_visible_sections(&CORE_STATUS_SECTION_IDS);
+    assert_eq!(
+        &visible_reordered[..3],
+        &[SECTION_JOBS, SECTION_TOKENS, SECTION_BACKGROUND_PROCESSES]
+    );
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let payload = serde_json::json!({
+            "statusSectionOrder": ["jobs", "background-processes"],
+            "hiddenStatusSectionIds": ["jobs"]
+        });
+        let parsed =
+            RightPanelCustomization::from_layout_value(&payload).expect("jobs layout payload");
+        assert!(parsed.is_section_hidden(SECTION_JOBS));
+        assert_eq!(
+            parsed.status_section_order,
+            vec![SECTION_JOBS, SECTION_BACKGROUND_PROCESSES]
+        );
+    }
 }
 
 #[test]

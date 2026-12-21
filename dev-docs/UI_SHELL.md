@@ -294,6 +294,30 @@ session without accepting query parameters.
    `experimental.job.updated` events for non-shell jobs emit
    `WorkspaceEvent::SessionJobsChanged { workspace_id, session_id }` so UI
    consumers refresh on demand without permanent polling.
+4. In Rune, **Status → Background Jobs**
+   ([`status_jobs/`](../packages/rune-app/src/shell/status_jobs/mod.rs),
+   [`status_panel/jobs.rs`](../crates/rune-theme-codenomad/src/status_panel/jobs.rs))
+   renders a read-only section (`jobs`, separate from worktree `background-processes`)
+   that can be hidden and reordered like other Status sections. The section
+   starts collapsed (`expanded = false`) with its disclosure trigger (`trigger`
+   inside `status-section-header-jobs` under `status-jobs`) reachable even when
+   empty for any admitted active session, and resets to collapsed when switching
+   sessions, servers or checkouts. Reads acquire a cancellable visible permit
+   (`Reads::visible` + `cancellable`) strictly via `GET` only after explicit
+   expansion while visible, online, authenticated and settled via shared
+   [`session_target`](../packages/rune-app/src/shell/session_target.rs) (outside
+   `placement_pending`, `git::placement_unconfirmed`, pending selection or auth
+   blocks); hiding, collapsing, pending placement or auth loss cancels in-flight
+   reads. Identity is re-verified before displaying any cached row. Session,
+   server or location changes, `401 Unauthorized` (triggering sign-in recovery),
+   `403 Forbidden` and `501 Unavailable` clear cached rows immediately. Bursts
+   of `WorkspaceEvent::SessionJobsChanged` while expanded coalesce over 250 ms
+   into one trailing refresh. Up to 256 returned jobs render in bounded 32-row
+   pages with shared **Previous page** / **Next page** controls, bounded
+   titles/details (full bounded server-projection details open on hover,
+   keyboard focus/`Enter`/`Space` and touch tap via the panel overlay), real
+   determinate `rune_kit::Progress` bars (never fabricating `0%`), an empty
+   state after a successful empty read, and ETA only while running.
 
 ## Agent conventions
 
