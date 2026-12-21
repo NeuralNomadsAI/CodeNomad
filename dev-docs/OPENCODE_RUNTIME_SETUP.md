@@ -192,6 +192,31 @@ Settings → OpenCode → **Launch at startup** owns one OS artifact per account
 
 The POSIX artifact carries only the backend's `PATH` as an environment override. Profile environment overrides stay out of the login-start artifacts on both Windows and POSIX. Keep the executable's selected stable path and preserve foreign artifacts.
 
+### Checking Launch at startup after a disconnect
+
+The switch starts at `off`. Turn it on and reconnect while the POST is
+pending. In the [reconnect fixture](../packages/rune-app/src/settings/opencode/login_start/tests.rs),
+the late response says `on`, but the client still shows `off`.
+[`poll_target`](../packages/rune-app/src/settings/opencode/login_start.rs)
+waits for the write to finish, then sends a fresh GET. Its `on` response
+confirms the change. The client sends the POST only once.
+
+Check which request failed before retrying:
+
+- **POST returned 200.** The [client](../crates/codenomad-client/src/settings/opencode_actions.rs)
+  checks that the returned state matches the requested value. After an
+  uncertain write and a failed readback, the switch stays disabled until
+  a successful read.
+- **POST returned 422.** In the same fixture, the connection drops during
+  the read after `login-start-unsupported-binary`. The card keeps the
+  refusal and clears its busy state. Reconnecting reads `off` and clears
+  the error.
+- **A saved server returned 401.** In the [Buildbox fixture](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_auth.rs),
+  `login-start-human-required` leaves the server connected and the error
+  on the card. With `auth`, the server becomes unauthorized. **Retry**
+  obtains a new [relay proof](REMOTE_CONTROL.md#saved-profile-relay)
+  before refreshing status.
+
 ## Validation and release gates
 
 - Server admission/lifecycle and installation: `packages/server-rs/src/opencode/daemon_tests.rs`, `service_tests.rs`, `install/tests.rs`, and the tests in the login-start and logs modules.
