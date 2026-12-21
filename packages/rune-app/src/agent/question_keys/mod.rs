@@ -265,6 +265,10 @@ pub(super) fn handle_preview_key(
         return Some(true);
     }
 
+    if !a.allow_question_submit_key(form, tx.clock()) {
+        return Some(true);
+    }
+
     let field_idx = match &choice {
         FocusedChoice::Radio { field_idx, .. } | FocusedChoice::Checkbox { field_idx, .. } => {
             *field_idx
@@ -272,7 +276,6 @@ pub(super) fn handle_preview_key(
     };
     if field_idx + 1 < field_count {
         let next_focus = if let Some(a) = s.agent.as_mut() {
-            a.note_question_interaction_active();
             if let FocusedChoice::Radio {
                 field_key, value, ..
             } = choice
@@ -286,10 +289,6 @@ pub(super) fn handle_preview_key(
         if let Some(key) = next_focus {
             focus_and_reveal(key, tx);
         }
-        return Some(true);
-    }
-
-    if !a.allow_question_submit_key(form, tx.clock()) {
         return Some(true);
     }
 

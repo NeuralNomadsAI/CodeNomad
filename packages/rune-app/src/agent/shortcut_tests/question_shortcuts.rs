@@ -473,3 +473,102 @@ fn question_shortcuts_guard_text_input_ime_repeat_modifiers_buttons_and_non_ques
         "digit key must never approve or reject a permission"
     );
 }
+
+#[test]
+fn early_bare_enter_pair_on_multi_question_never_mutates_or_submits_while_shift_enter_stays_intentional()
+ {
+    let (mut rt, perm_rx, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form(
+                "q-early",
+                vec![single_choice_field("q0"), single_choice_field("q1")],
+            )];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-early".into();
+        },
+        view_en,
+    );
+    let q0_fast = crate::agent_forms::string_option_key("q0", "fast");
+    rt.update(|_, tx| tx.focus(q0_fast.clone(), true));
+    rt.frame(0.02);
+
+    // Two bare Enter presses inside 800 ms must neither mutate q0/q1, advance focus nor submit.
+    send_key(&mut rt, Key::Enter, Mods::default());
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
+        "two early bare Enter presses within 800 ms must not submit a multi-field Question"
+    );
+    assert!(
+        rt.state.agent.as_ref().unwrap().drafts[&("q-early".into(), "q0".into())]
+            .choice
+            .is_none(),
+        "guarded bare Enter on non-final field must not mutate q0"
+    );
+    assert!(
+        rt.state.agent.as_ref().unwrap().drafts[&("q-early".into(), "q1".into())]
+            .choice
+            .is_none(),
+        "guarded bare Enter pair must not mutate q1"
+    );
+    assert_eq!(focused_key(&mut rt).as_deref(), Some(q0_fast.as_str()));
+
+    // Intentional Shift+Enter within 800 ms still selects without submitting.
+    send_key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    assert!(perm_rx.try_recv().is_err() && form_rx.try_recv().is_err());
+    assert_eq!(
+        rt.state.agent.as_ref().unwrap().drafts[&("q-early".into(), "q0".into())]
+            .choice
+            .as_deref(),
+        Some("fast")
+    );
+}
+
+#[test]
+fn same_id_and_size_replacement_accepts_first_key_after_800ms_without_prior_key_or_poll() {
+    let (mut rt, perm_rx, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form(
+                "q-same-size",
+                vec![single_choice_field("q0")],
+            )];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-same-size".into();
+        },
+        view_en,
+    );
+    rt.frame(0.85);
+    let fast_key = crate::agent_forms::string_option_key("q0", "fast");
+    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
+    rt.frame(0.02);
+
+    // Replace with identical id, title, fields and options (unchanged layout height), changing only
+    // tool provenance; paint once without any prior key press or poll, wait > 800 ms, then send
+    // the very first key.
+    rt.update(|s, _| {
+        let a = s.agent.as_mut().unwrap();
+        let mut next = question_form("q-same-size", vec![single_choice_field("q0")]);
+        next.tool = Some(ToolSource {
+            message: "msg_q2".into(),
+            call: "call_q2".into(),
+        });
+        a.forms = vec![next];
+        crate::agent_forms::seed(&a.forms, &mut a.drafts);
+    });
+    rt.frame(0.02);
+    rt.frame(0.85);
+    send_key(&mut rt, Key::Text("1".into()), Mods::default());
+    assert!(perm_rx.try_recv().is_err());
+    assert!(matches!(
+        form_rx.try_recv(),
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
+            if id == "q-same-size" && answer == json!({"q0": "fast"})
+    ));
+}

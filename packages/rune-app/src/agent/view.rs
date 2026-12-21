@@ -524,9 +524,6 @@ pub fn view(
                     interruption::scroll_region()
                         .key(format!("pending-content-{}", a.selected))
                         .on_layout_tx(|s: &mut State, rect, tx| {
-                            if let Some(a) = s.agent.as_ref() {
-                                a.stamp_question_arrival(tx.clock());
-                            }
                             if !s.screen.is_launcher()
                                 && let Some(stack_scrolled) =
                                     s.tool_diff_preferences.record_pending_content_size(rect)
@@ -538,9 +535,6 @@ pub fn view(
                         })
                         .child(content.key("pending-fields").on_layout_tx(
                             |s: &mut State, rect, tx| {
-                                if let Some(a) = s.agent.as_ref() {
-                                    a.stamp_question_arrival(tx.clock());
-                                }
                                 if !s.screen.is_launcher()
                                     && let Some(stack_scrolled) =
                                         s.tool_diff_preferences.record_pending_fields_size(rect)
@@ -554,7 +548,20 @@ pub fn view(
                         .hover_scrollbar(),
                     crate::scroll_hover::HOVER_PENDING_FIELDS,
                 ))
-                .child(footer.key("pending-actions"));
+                .child(footer.key("pending-actions"))
+                .children(a.question_presentation_epoch().map(|epoch| {
+                    let mount_scope = scope.clone();
+                    layout::layout_probe(format!("question-arrival-{epoch}")).on_mount(
+                        move |s: &mut State, tx| {
+                            tx.live_only();
+                            if s.current_scope(&mount_scope)
+                                && let Some(a) = s.agent.as_ref()
+                            {
+                                a.stamp_question_arrival(epoch, tx.clock());
+                            }
+                        },
+                    )
+                }));
             body = body.child(inner);
         }
     }
@@ -577,7 +584,6 @@ pub fn view(
                 tx.live_only();
                 return;
             }
-            a.stamp_question_arrival(tx.clock());
             let was_mounted = a.panel_mounted.replace(true);
             if !was_mounted && !s.screen.is_launcher() && s.draft.focused {
                 s.revision += 1;

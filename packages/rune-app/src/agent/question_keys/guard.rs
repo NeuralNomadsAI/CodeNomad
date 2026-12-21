@@ -61,6 +61,7 @@ impl Default for RenderedRequest {
 pub(in crate::agent) struct QuestionKeyGuard {
     rendered: RenderedRequest,
     question_supported: bool,
+    presentation_epoch: u64,
     shown_at: Option<f64>,
     interacted: bool,
 }
@@ -90,6 +91,9 @@ impl QuestionKeyGuard {
         {
             if self.question_supported != question_supported {
                 self.question_supported = question_supported;
+                if question_supported {
+                    self.presentation_epoch = self.presentation_epoch.wrapping_add(1);
+                }
                 self.shown_at = None;
                 self.interacted = false;
             }
@@ -98,13 +102,24 @@ impl QuestionKeyGuard {
         let next = Rc::new(FormIdentity::from_form(form));
         self.rendered = RenderedRequest::Form(Rc::clone(&next));
         self.question_supported = question_supported;
+        if question_supported {
+            self.presentation_epoch = self.presentation_epoch.wrapping_add(1);
+        }
         self.shown_at = None;
         self.interacted = false;
         next
     }
 
-    fn stamp_clock(&mut self, now: f64) {
-        if self.question_supported && self.shown_at.is_none() && now.is_finite() {
+    fn presentation_epoch(&self) -> Option<u64> {
+        self.question_supported.then_some(self.presentation_epoch)
+    }
+
+    fn stamp_clock(&mut self, epoch: u64, now: f64) {
+        if self.question_supported
+            && self.presentation_epoch == epoch
+            && self.shown_at.is_none()
+            && now.is_finite()
+        {
             self.shown_at = Some(now);
         }
     }
@@ -208,8 +223,12 @@ impl Ui {
         self.question_guard.borrow_mut().clear();
     }
 
-    pub(in crate::agent) fn stamp_question_arrival(&self, now: f64) {
-        self.question_guard.borrow_mut().stamp_clock(now);
+    pub(in crate::agent) fn question_presentation_epoch(&self) -> Option<u64> {
+        self.question_guard.borrow().presentation_epoch()
+    }
+
+    pub(in crate::agent) fn stamp_question_arrival(&self, epoch: u64, now: f64) {
+        self.question_guard.borrow_mut().stamp_clock(epoch, now);
     }
 
     pub(in crate::agent) fn note_question_interaction(&self, form_id: &str) {
