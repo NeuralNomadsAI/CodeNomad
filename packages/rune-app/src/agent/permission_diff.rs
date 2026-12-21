@@ -410,7 +410,7 @@ pub(super) fn render_paged_frame(
     target_session: &str,
     paged: &PagedText,
     source: &str,
-    max_height: Option<f32>,
+    max_height: f32,
     spec: PagedFrameSpec<'_>,
 ) -> El {
     let mut controls = Vec::new();
@@ -557,7 +557,7 @@ pub(super) fn view(
         permission.target_session(agent.session_id()),
         paged,
         source,
-        Some(pane_max_h),
+        pane_max_h,
         PagedFrameSpec {
             slot: PagedSlot::Diff,
             heading,

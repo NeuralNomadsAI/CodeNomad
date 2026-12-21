@@ -148,7 +148,8 @@ pub fn view(
     }
     let scope = s.input_scope.clone();
     let collapsed = pending && a.dock_collapsed;
-    let mut body = interruption::panel(cx, false, pending, a.error, collapsed);
+    let (mut body, pane_max_h) =
+        interruption::panel_with_content_cap(cx, false, pending, a.error, collapsed);
     let error_row = a.error.then(|| {
         rune_theme_codenomad::layout::action_row()
             .key("agent-error-row")
@@ -448,7 +449,6 @@ pub fn view(
                             .key("permission-message"),
                     );
                 }
-                let pane_max_h = interruption::pending_content_max_height(cx, a.error);
                 if let Some(review) =
                     super::permission_diff::permission_review::view(a, &scope, p, pane_max_h)
                 {

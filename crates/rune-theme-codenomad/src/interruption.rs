@@ -12,5 +12,5 @@ pub use bounds::{
 };
 pub use dock::{
     DockCollapsedPill, DockExternalPreview, DockHeader, DockHeading, DockKind, DockOriginActions,
-    dock_body, dock_header, panel, panel_host, pending_content_max_height,
+    dock_body, dock_header, panel, panel_host, panel_with_content_cap,
 };

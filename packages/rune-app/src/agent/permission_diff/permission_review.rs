@@ -116,7 +116,7 @@ fn render_tools(tools: &[String], pane_max_h: f32) -> El {
     if tools.len() > INLINE_TOOLS_LIMIT {
         let content = tool_card::search_code(&joined, "", false, true, None);
         section = section.child(
-            tool_card::readable_tool_pane(content, false, label, Some(pane_max_h))
+            tool_card::readable_tool_pane(content, false, label, pane_max_h)
                 .key("permission-review-tools")
                 .hover_scrollbar(),
         );
@@ -195,7 +195,7 @@ fn render_automation(
         permission.target_session(agent.session_id()),
         paged,
         source,
-        Some(pane_max_h),
+        pane_max_h,
         PagedFrameSpec {
             slot: PagedSlot::Payload,
             heading,

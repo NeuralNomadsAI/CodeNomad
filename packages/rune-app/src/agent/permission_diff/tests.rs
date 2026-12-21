@@ -712,17 +712,18 @@ fn find_a11y<'a>(
         .find_map(|child| find_a11y(child, key))
 }
 
-fn scroll_y(rt: &Runtime<State>, key: &str) -> f32 {
-    let elements = rt.elements();
-    let vp_index = elements
-        .iter()
-        .position(|el| el.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("missing scroll region {key}"));
-    let vp_scrolled = elements[vp_index].scrolled[1];
-    elements
-        .iter()
-        .find(|el| el.parent == Some(vp_index))
-        .map_or(0.0, |el| el.scrolled[1] - vp_scrolled)
+fn a11y_scroll(rt: &Runtime<State>, key: &str) -> (f64, f64) {
+    let tree = rt.accessibility_json();
+    let node = find_a11y(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
+    let scroll = &node["scroll"];
+    (
+        scroll[1]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing scroll y for {key}: {scroll}")),
+        scroll[2]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing scroll max for {key}: {scroll}")),
+    )
 }
 
 #[test]
@@ -739,8 +740,22 @@ fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling()
             key,
             mods: Mods::default(),
         });
+        rt.settle_all();
         rt.frame(0.02);
-        rt.frame(0.02);
+    };
+    let assert_region = |rt: &Runtime<State>, key: &str, name: &str, pending_id: &str| {
+        let tree = rt.accessibility_json();
+        let node = find_a11y(&tree, key).unwrap_or_else(|| panic!("missing region {key}"));
+        assert_eq!(node["role"], "region");
+        assert_eq!(node["name"], name);
+        assert_eq!(
+            focused_control_key(&rt.state, Some(key)),
+            Some((key.into(), Some(format!("pending-content-{pending_id}"))))
+        );
+        let (y, max) = a11y_scroll(rt, key);
+        assert_eq!(y, 0.0);
+        assert!(max > 0.0);
+        max
     };
 
     let perm = loaded_auto(
@@ -760,23 +775,8 @@ fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling()
         ui.apply_permissions(Some(vec![perm]));
     });
 
-    let tree = rt.accessibility_json();
-    let tools_node = find_a11y(&tree, "permission-review-tools").expect("tools region");
-    assert_eq!(tools_node["role"], "region");
-    assert_eq!(tools_node["name"], "Tools");
-    let source_node = find_a11y(&tree, "permission-review-source-per_keys").expect("code region");
-    assert_eq!(source_node["role"], "region");
-    assert_eq!(source_node["name"], "Code");
-
-    for key in [
-        "permission-review-tools",
-        "permission-review-source-per_keys",
-    ] {
-        assert_eq!(
-            focused_control_key(&rt.state, Some(key)),
-            Some((key.into(), Some("pending-content-per_keys".into())))
-        );
-    }
+    let tools_max = assert_region(&rt, "permission-review-tools", "Tools", "per_keys");
+    let code_max = assert_region(&rt, "permission-review-source-per_keys", "Code", "per_keys");
 
     rt.update(|_, tx| tx.focus(FORM_FOCUS_ANCHOR, true));
     rt.frame(0.02);
@@ -785,51 +785,41 @@ fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling()
         focus_key(&mut rt).as_deref(),
         Some("permission-review-tools")
     );
-    assert_eq!(scroll_y(&rt, "permission-review-tools"), 0.0);
     press(&mut rt, Key::PageDown);
-    let tools_paged = scroll_y(&rt, "permission-review-tools");
+    let tools_paged = a11y_scroll(&rt, "permission-review-tools").0;
     assert!(tools_paged > 0.0);
     press(&mut rt, Key::End);
-    assert!(scroll_y(&rt, "permission-review-tools") >= tools_paged);
+    assert_eq!(a11y_scroll(&rt, "permission-review-tools").0, tools_max);
     press(&mut rt, Key::Home);
-    assert_eq!(scroll_y(&rt, "permission-review-tools"), 0.0);
+    assert_eq!(a11y_scroll(&rt, "permission-review-tools").0, 0.0);
 
-    press(&mut rt, Key::Tab);
-    assert_eq!(
-        focus_key(&mut rt).as_deref(),
-        Some("permission-review-copy")
-    );
-    press(&mut rt, Key::Tab);
-    assert_eq!(
-        focus_key(&mut rt).as_deref(),
-        Some("permission-review-next")
-    );
-    press(&mut rt, Key::Tab);
-    assert_eq!(
-        focus_key(&mut rt).as_deref(),
-        Some("permission-review-source-per_keys")
-    );
-
-    assert_eq!(scroll_y(&rt, "permission-review-source-per_keys"), 0.0);
+    for expected in [
+        "permission-review-copy",
+        "permission-review-next",
+        "permission-review-source-per_keys",
+    ] {
+        press(&mut rt, Key::Tab);
+        assert_eq!(focus_key(&mut rt).as_deref(), Some(expected));
+    }
     press(&mut rt, Key::PageDown);
-    let paged = scroll_y(&rt, "permission-review-source-per_keys");
+    let paged = a11y_scroll(&rt, "permission-review-source-per_keys").0;
     assert!(paged > 0.0);
     press(&mut rt, Key::Down);
-    let stepped = scroll_y(&rt, "permission-review-source-per_keys");
+    let stepped = a11y_scroll(&rt, "permission-review-source-per_keys").0;
     assert!(stepped > paged);
     press(&mut rt, Key::End);
-    let bottom = scroll_y(&rt, "permission-review-source-per_keys");
+    let bottom = a11y_scroll(&rt, "permission-review-source-per_keys").0;
+    assert_eq!(bottom, code_max);
     assert!(bottom > stepped);
     press(&mut rt, Key::PageUp);
-    assert!(scroll_y(&rt, "permission-review-source-per_keys") < bottom);
+    assert!(a11y_scroll(&rt, "permission-review-source-per_keys").0 < bottom);
     press(&mut rt, Key::Home);
-    assert_eq!(scroll_y(&rt, "permission-review-source-per_keys"), 0.0);
+    assert_eq!(a11y_scroll(&rt, "permission-review-source-per_keys").0, 0.0);
     assert!(perm_rx.try_recv().is_err());
 
     press(&mut rt, Key::Tab);
     assert!(rt.state.agent.as_ref().unwrap().reasons["per_keys"].focused);
 
-    // Ordinary paged diff shares the same focusable reading pane contract.
     let mut diff_perm = base_permission("diff_keys", "ses_own", "edit");
     diff_perm.diff = Some(PermissionDiff::Source {
         text: "-old\n+new\n".repeat(1_500).into(),
@@ -838,16 +828,11 @@ fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling()
     let (mut drt, diff_rx, _) = runtime_for_session("ses_own", |ui| {
         ui.apply_permissions(Some(vec![diff_perm]));
     });
-    let diff_tree = drt.accessibility_json();
-    let diff_node = find_a11y(&diff_tree, "permission-diff-source-diff_keys").expect("diff region");
-    assert_eq!(diff_node["role"], "region");
-    assert_eq!(diff_node["name"], "Requested diff · src/main.rs");
-    assert_eq!(
-        focused_control_key(&drt.state, Some("permission-diff-source-diff_keys")),
-        Some((
-            "permission-diff-source-diff_keys".into(),
-            Some("pending-content-diff_keys".into())
-        ))
+    let diff_max = assert_region(
+        &drt,
+        "permission-diff-source-diff_keys",
+        "Requested diff · src/main.rs",
+        "diff_keys",
     );
     drt.update(|_, tx| tx.focus("permission-diff-next", true));
     drt.frame(0.02);
@@ -857,9 +842,12 @@ fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling()
         Some("permission-diff-source-diff_keys")
     );
     press(&mut drt, Key::End);
-    assert!(scroll_y(&drt, "permission-diff-source-diff_keys") > 0.0);
+    assert_eq!(
+        a11y_scroll(&drt, "permission-diff-source-diff_keys").0,
+        diff_max
+    );
     press(&mut drt, Key::Home);
-    assert_eq!(scroll_y(&drt, "permission-diff-source-diff_keys"), 0.0);
+    assert_eq!(a11y_scroll(&drt, "permission-diff-source-diff_keys").0, 0.0);
     assert!(diff_rx.try_recv().is_err());
     press(&mut drt, Key::Tab);
     assert!(drt.state.agent.as_ref().unwrap().reasons["diff_keys"].focused);
