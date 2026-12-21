@@ -1,12 +1,13 @@
 use super::{
     CONCURRENT, Pictures,
     budget::{
-        DECODED_BUDGET, animated_within_budget, decoded_bytes, decoded_bytes_for,
-        encoded_frame_count, picture_cache, picture_limits,
+        DECODED_BUDGET, animated_within_budget, decoded_bytes, encoded_frame_count, picture_cache,
+        picture_limits,
     },
     entry_in_view,
+    gallery::{PreviewSession, validate_decoded},
 };
-use crate::{backend::Backend, chat::tools::duration::Clock, content::PictureSource};
+use crate::{State, backend::Backend, chat::tools::duration::Clock, content::PictureSource};
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::{Image, ImageCache};
 use rune_theme_codenomad::attachment;
@@ -15,6 +16,17 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
+    let reconciled = super::view::reconcile_child_preview(s);
+    reconciled
+        | s.transcript_display.pictures.poll_in_view(
+            &s.reads,
+            &s.wake,
+            &s.transcript_display.tool_clock,
+            s.tool_diff_preferences.history_bounds.get(),
+        )
+}
 
 pub(super) fn decode_full_res(
     cache: &mut Option<ImageCache>,
@@ -190,13 +202,11 @@ impl Pictures {
             }
             if !entry.settled && entry.image.as_ref().is_some_and(Image::is_ready) {
                 let decoded = entry.image.as_ref().and_then(attachment::decoded_size);
-                if decoded.is_some_and(|[width, height]| {
-                    !codenomad_client::files::images::transcript_dimensions(
-                        width as usize,
-                        height as usize,
-                    ) || (entry.frames > 1
-                        && decoded_bytes_for(width, height, entry.frames) > DECODED_BUDGET)
-                }) {
+                if entry
+                    .image
+                    .as_ref()
+                    .is_some_and(|image| !validate_decoded(image, entry.frames))
+                {
                     entry.image = None;
                     entry.last_size = None;
                 } else if let Some(size) = decoded {
@@ -205,6 +215,9 @@ impl Pictures {
                 entry.settled = true;
                 changed = true;
             }
+        }
+        if self.poll_preview_pending(reads, wake, view) {
+            changed = true;
         }
         if self.poll_full_res(reads, wake) {
             changed = true;
@@ -253,10 +266,7 @@ impl Pictures {
         view: Option<(&Clock, [f32; 4])>,
         budget: usize,
     ) -> bool {
-        let preview_key = self
-            .preview
-            .as_ref()
-            .and_then(|(anchor, _, _)| anchor.strip_suffix("-enlarge"));
+        let preview_key = self.preview.as_ref().map(PreviewSession::current_key);
         let hover_key = self.hover.as_ref().map(|(anchor, _)| anchor.as_str());
         let mut bytes_by_id = HashMap::new();
         let mut protected_ids = HashSet::new();
@@ -286,13 +296,24 @@ impl Pictures {
                     .or_insert_with(|| (entry.last_seen, vec![key.clone()]));
             }
         }
-        if let Some((_, _, image)) = &self.preview {
-            let id = image.id();
+        if let Some(preview) = &self.preview {
+            let id = preview.image.id();
             protected_ids.insert(id);
-            let bytes = decoded_bytes(image, 1);
+            let bytes = decoded_bytes(&preview.image, preview.frames);
             if bytes > 0 {
                 let slot = bytes_by_id.entry(id).or_insert(0usize);
                 *slot = (*slot).max(bytes);
+            }
+            if let Some(pending) = &preview.pending
+                && let Some(image) = pending.image.as_ref()
+            {
+                let id = image.id();
+                protected_ids.insert(id);
+                let bytes = decoded_bytes(image, pending.frames);
+                if bytes > 0 {
+                    let slot = bytes_by_id.entry(id).or_insert(0usize);
+                    *slot = (*slot).max(bytes);
+                }
             }
         }
         if let Some(slot) = &self.full_res

@@ -1,4 +1,9 @@
-use super::{THUMBNAIL_MAX_EDGE, source_key};
+use super::{
+    THUMBNAIL_MAX_EDGE,
+    full_res::StepOutcome,
+    gallery::{ChildOwnerCheck, Gallery, GalleryScope, PreviewItem, is_valid_ready_image},
+    source_key,
+};
 use crate::{
     State,
     chat::tools,
@@ -9,6 +14,96 @@ use crate::{
 use rune::El;
 use rune_theme_codenomad::{attachment, catalogue, layout};
 use std::rc::Rc;
+
+fn child_owner_valid(
+    s: &State,
+    check: &ChildOwnerCheck,
+    mime: &str,
+    media: &PictureSource,
+) -> bool {
+    tool_file_owner(s, &check.tool_key, check.index, mime, media)
+        .is_some_and(|owner| owner.epochs == check.epochs)
+}
+
+fn open_enlarged(s: &mut State, gallery: &Gallery, index: usize, anchor: &str) {
+    let items = gallery.borrow().clone();
+    let Some(item) = items.get(index) else {
+        return;
+    };
+    if let Some(check) = &item.child_owner
+        && !child_owner_valid(s, check, &item.mime, &item.media)
+    {
+        return;
+    }
+    if s.transcript_display
+        .pictures
+        .enlarge_items(items, index, anchor)
+    {
+        (s.wake)();
+    }
+}
+
+pub(super) fn reconcile_child_preview(s: &mut State) -> bool {
+    let invalid: Vec<usize> = {
+        let Some(preview) = s.transcript_display.pictures.preview.as_ref() else {
+            return false;
+        };
+        if !preview.has_child_items() {
+            return false;
+        }
+        preview
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let check = item.child_owner.as_ref()?;
+                if item.unavailable {
+                    return None;
+                }
+                (!child_owner_valid(s, check, &item.mime, &item.media)).then_some(index)
+            })
+            .collect()
+    };
+    if invalid.is_empty() {
+        return false;
+    }
+    s.transcript_display
+        .pictures
+        .invalidate_preview_items(&invalid)
+}
+
+fn handle_preview_key(s: &mut State, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    let bare = event.mods == rune::Mods::default();
+    let dir: isize = match &event.key {
+        rune::Key::Left if bare => -1,
+        rune::Key::Right if bare => 1,
+        _ => return false,
+    };
+    if !s.transcript_display.pictures.preview_open() {
+        return false;
+    }
+    if s.transcript_display.pictures.zoom.owns_escape() {
+        return true;
+    }
+    let _ = reconcile_child_preview(s);
+    if !s.transcript_display.pictures.preview_open() {
+        return true;
+    }
+    let outcome = s.transcript_display.pictures.step_preview(dir);
+    match outcome {
+        StepOutcome::Switched { wake } => {
+            tx.instant();
+            if wake {
+                tx.wake_after(std::time::Duration::ZERO);
+            }
+        }
+        StepOutcome::Pending => {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        StepOutcome::Unchanged => {}
+    }
+    true
+}
 
 pub(in crate::chat) struct ToolFileOwner<'a> {
     child: Option<&'a str>,
@@ -77,40 +172,56 @@ pub(in crate::chat) fn tool<'a>(
     key: &'a str,
     pictures: &'a [crate::content::Picture],
 ) -> impl Iterator<Item = El> + 'a {
+    let _gallery = GalleryScope::ensure();
     let mut image_number = 0usize;
-    pictures.iter().enumerate().map(move |(i, picture)| {
-        if !picture.is_image() {
-            return super::super::attachments::tool_file(s, key, i, picture);
-        }
-        image_number += 1;
-        let name = picture.name.clone().unwrap_or_else(|| {
-            catalogue::format(
-                locale(),
-                "toolCall.image.label",
-                &[("number", &image_number.to_string())],
-            )
-        });
-        let (source, child) = if matches!(picture.source, PictureSource::Deferred(_))
-            && key.contains("-task-steps-child:")
-        {
-            match tool_file_owner(s, key, i, &picture.mime, &picture.source) {
-                Some(owner) => (&picture.source, owner.child),
-                None => (&PictureSource::Unavailable, None),
+    let elements: Vec<El> = pictures
+        .iter()
+        .enumerate()
+        .map(|(i, picture)| {
+            if !picture.is_image() {
+                return super::super::attachments::tool_file(s, key, i, picture);
             }
-        } else {
-            (&picture.source, None)
-        };
-        view_on_platform(
-            s,
-            format!("{key}-image-{i}"),
-            source,
-            &name,
-            &picture.mime,
-            child,
-            false,
-            cfg!(target_arch = "wasm32"),
-        )
-    })
+            image_number += 1;
+            let name = picture.name.clone().unwrap_or_else(|| {
+                catalogue::format(
+                    locale(),
+                    "toolCall.image.label",
+                    &[("number", &image_number.to_string())],
+                )
+            });
+            let (source, child, child_owner) =
+                if matches!(picture.source, PictureSource::Deferred(_))
+                    && key.contains("-task-steps-child:")
+                {
+                    match tool_file_owner(s, key, i, &picture.mime, &picture.source) {
+                        Some(owner) => (
+                            &picture.source,
+                            owner.child,
+                            Some(ChildOwnerCheck {
+                                tool_key: key.to_owned(),
+                                index: i,
+                                epochs: owner.epochs,
+                            }),
+                        ),
+                        None => (&PictureSource::Unavailable, None, None),
+                    }
+                } else {
+                    (&picture.source, None, None)
+                };
+            view_on_platform_with_owner(
+                s,
+                format!("{key}-image-{i}"),
+                source,
+                &name,
+                &picture.mime,
+                child,
+                child_owner,
+                false,
+                cfg!(target_arch = "wasm32"),
+            )
+        })
+        .collect();
+    elements.into_iter()
 }
 
 /// Compact user-message image attachment chip matching Solid `message-item.tsx` `.attachment-chip`
@@ -147,25 +258,35 @@ pub fn attachment_chip(
                 )
             })
         });
-    let ready = image.filter(|image| image.is_ready() && image.error().is_none());
-    let leading = ready.and_then(|image| {
-        let (preview_name, anchor, lookup) =
-            (name.to_owned(), format!("{key}-enlarge"), key.clone());
-        attachment::chip_thumbnail(
-            image,
-            name,
-            t("messageItem.attachment.enlarge"),
-            anchor.clone(),
-            screen::action(&s.input_scope, move |s| {
-                if s.transcript_display
-                    .pictures
-                    .enlarge(&lookup, &anchor, &preview_name)
-                {
-                    (s.wake)();
-                }
-            }),
-        )
+    let unavailable = matches!(source, PictureSource::Unavailable)
+        || entry.is_some_and(|entry| {
+            entry.settled && image.is_none_or(|image| image.error().is_some())
+        });
+    let gallery_slot = (!preview && !unavailable).then(|| {
+        GalleryScope::register(PreviewItem::new(
+            key.clone(),
+            name.to_owned(),
+            source.clone(),
+            mime.to_owned(),
+            None,
+            None,
+        ))
     });
+    let ready = image.filter(|image| is_valid_ready_image(image));
+    let leading = ready
+        .zip(gallery_slot)
+        .and_then(|(image, (gallery, index))| {
+            let anchor = format!("{key}-enlarge");
+            attachment::chip_thumbnail(
+                image,
+                name,
+                t("messageItem.attachment.enlarge"),
+                anchor.clone(),
+                screen::action(&s.input_scope, move |s| {
+                    open_enlarged(s, &gallery, index, &anchor);
+                }),
+            )
+        });
     let mut chip = attachment::file_chip_with_leading(
         name,
         leading,
@@ -222,6 +343,7 @@ pub fn attachment_chip(
     })
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn view_on_platform(
     s: &State,
@@ -230,6 +352,21 @@ pub(super) fn view_on_platform(
     name: &str,
     mime: &str,
     child: Option<&str>,
+    attachment: bool,
+    web: bool,
+) -> El {
+    view_on_platform_with_owner(s, key, source, name, mime, child, None, attachment, web)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn view_on_platform_with_owner(
+    s: &State,
+    key: String,
+    source: &PictureSource,
+    name: &str,
+    mime: &str,
+    child: Option<&str>,
+    child_owner: Option<ChildOwnerCheck>,
     attachment: bool,
     web: bool,
 ) -> El {
@@ -261,18 +398,55 @@ pub(super) fn view_on_platform(
         || entry.is_some_and(|entry| {
             entry.settled && image.is_none_or(|image| image.error().is_some())
         });
+    let gallery_slot = (!preview && !unavailable).then(|| {
+        GalleryScope::register(PreviewItem::new(
+            key.clone(),
+            name.to_owned(),
+            source.clone(),
+            mime.to_owned(),
+            child.map(Rc::from),
+            child_owner,
+        ))
+    });
+    let ready = image.filter(|image| is_valid_ready_image(image));
     let placeholder_size = (!unavailable)
         .then(|| entry.and_then(|entry| entry.last_size))
         .flatten();
     let external = external_url(source, unavailable, web);
-    let mut content = attachment::picture_with_placeholder(
-        image,
-        placeholder_size,
-        name,
-        mime,
-        (unavailable && external.is_none()).then(|| t("toolCall.image.unavailable")),
-        attachment,
-    );
+    let error_text = (unavailable && external.is_none()).then(|| t("toolCall.image.unavailable"));
+    let mut content = if !attachment
+        && !preview
+        && ready.is_some()
+        && let Some((gallery, index)) = gallery_slot.as_ref()
+    {
+        let anchor = format!("{key}-enlarge");
+        let gallery = Rc::clone(gallery);
+        let index = *index;
+        attachment::picture_with_enlarge(
+            image,
+            placeholder_size,
+            name,
+            mime,
+            error_text,
+            false,
+            Some((
+                t("messageItem.attachment.enlarge"),
+                anchor.clone(),
+                screen::action(&s.input_scope, move |s| {
+                    open_enlarged(s, &gallery, index, &anchor);
+                }),
+            )),
+        )
+    } else {
+        attachment::picture_with_placeholder(
+            image,
+            placeholder_size,
+            name,
+            mime,
+            error_text,
+            attachment,
+        )
+    };
     if let Some(url) = external {
         let url = url.to_owned();
         content = content.child(
@@ -287,10 +461,10 @@ pub(super) fn view_on_platform(
     }
     if attachment
         && !preview
-        && image.is_some_and(|image| image.is_ready() && image.error().is_none())
+        && ready.is_some()
+        && let Some((gallery, index)) = gallery_slot
     {
-        let (preview_name, anchor, lookup) =
-            (name.to_owned(), format!("{key}-enlarge"), key.clone());
+        let anchor = format!("{key}-enlarge");
         content = content.child(
             layout::button(
                 t("messageItem.attachment.enlarge"),
@@ -298,12 +472,7 @@ pub(super) fn view_on_platform(
                 screen::action(&s.input_scope, {
                     let anchor = anchor.clone();
                     move |s| {
-                        if s.transcript_display
-                            .pictures
-                            .enlarge(&lookup, &anchor, &preview_name)
-                        {
-                            (s.wake)();
-                        }
+                        open_enlarged(s, &gallery, index, &anchor);
                     }
                 }),
             )
@@ -366,19 +535,26 @@ pub(super) fn external_url(source: &PictureSource, unavailable: bool, web: bool)
 
 pub(in crate::chat) fn preview(s: &State, reduced_motion: bool) -> Option<El> {
     let pictures = &s.transcript_display.pictures;
-    if let Some((anchor, name, image)) = &pictures.preview {
+    if let Some(session) = &pictures.preview {
         let close = screen::action(&s.input_scope, |s| {
             s.transcript_display.pictures.close_preview();
         });
+        let scope = s.input_scope.clone();
         return attachment::picture_preview(
-            image,
-            name,
+            &session.image,
+            session.current_name(),
             crate::strings::locale(),
-            anchor,
+            &session.return_focus,
             &pictures.zoom,
             |s: &mut State| &mut s.transcript_display.pictures.zoom,
             reduced_motion,
             move |s, _| close(s),
+            move |s, event, tx| {
+                if !s.current_scope(&scope) {
+                    return false;
+                }
+                handle_preview_key(s, event, tx)
+            },
         );
     }
     let (anchor, name) = pictures.hover.as_ref()?;
@@ -387,7 +563,7 @@ pub(in crate::chat) fn preview(s: &State, reduced_motion: bool) -> Option<El> {
         .as_ref()
         .filter(|slot| slot.key == *anchor)
         .and_then(|slot| slot.image.as_ref())
-        .filter(|image| image.is_ready() && image.error().is_none())
+        .filter(|image| is_valid_ready_image(image))
         .or_else(|| pictures.images.get(anchor)?.image.as_ref())?;
     attachment::picture_hover(image, name, anchor)
 }

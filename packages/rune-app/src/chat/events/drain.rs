@@ -276,12 +276,7 @@ pub(super) fn drain_chat(
     }
     changed |= poll_previews(s, visible);
     if chat::tools::children::Children::poll_and_promote(s)
-        | s.transcript_display.pictures.poll_in_view(
-            &s.reads,
-            &s.wake,
-            &s.transcript_display.tool_clock,
-            s.tool_diff_preferences.history_bounds.get(),
-        )
+        | chat::media::poll_in_view(s)
         | super::super::receipts::Receipts::poll(s, visible)
     {
         s.revision += 1;

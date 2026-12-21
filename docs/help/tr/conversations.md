@@ -61,8 +61,8 @@ Mesajdaki metni seçip seçime sağ tıklayın. Telefonda seçenekler otomatik o
 
 Başlangıçta geri yükleme açıksa masaüstü uygulaması, ek sınırları dahilinde kayıtlı taslaklardaki dosyaları ve yapıştırılan görselleri geri yükler.
 
-Ekli bir görseli önizlemek için üzerine gelin veya **Görseli büyüt** seçeneğini kullanın.
-Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullanın. Görseli pencereye sığdırmak için yüzdeye tıklayın. **Esc** önce yakınlaştırmayı sıfırlar, ardından önizlemeyi kapatır.
+Ekli bir görseli önizlemek için üzerine gelin veya ekli görselde ya da araç görselinde **Görseli büyüt** seçeneğini kullanın.
+Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullanın; görseli pencereye sığdırmak için yüzdeye tıklayın. Pencereye sığdırılmış ölçekte, aynı yanıttaki veya aynı ek grubundaki görseller arasında geçmek için **←** ve **→** tuşlarını kullanın. **Esc** önce yakınlaştırmayı sıfırlar, ardından önizlemeyi kapatır.
 
 1. Seçili konuşmada yazın. Konuşma değiştirmek taslağı göndermez, korur.
 2. Bu cihazdaki dosyalar için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Dosya ekle…** öğesini seçin ya da dosyaları bırakın veya yapıştırın; proje dosyalarını, aracıları veya becerileri seçmek için `@` yazın.

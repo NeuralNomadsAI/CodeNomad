@@ -25,17 +25,46 @@ pub fn picture_with_placeholder(
     error: Option<&str>,
     thumbnail: bool,
 ) -> El {
-    let preview = image
-        .and_then(|image| picture_pixels(image, label))
-        .or_else(|| placeholder_size.and_then(|size| picture_placeholder(size, label)))
-        .map(|view| {
-            if thumbnail {
-                let edge = tokens(layout::dark()).length(Length::Icon).px();
-                view.max_w(edge).max_h(edge)
-            } else {
-                view
-            }
-        });
+    picture_with_enlarge::<()>(
+        image,
+        placeholder_size,
+        label,
+        mime,
+        error,
+        thumbnail,
+        None::<(&str, String, fn(&mut ()))>,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn picture_with_enlarge<S: 'static>(
+    image: Option<&rune::Image>,
+    placeholder_size: Option<[u32; 2]>,
+    label: &str,
+    mime: &str,
+    error: Option<&str>,
+    thumbnail: bool,
+    enlarge: Option<(&str, String, impl Fn(&mut S) + 'static)>,
+) -> El {
+    let max_edge = thumbnail.then(|| tokens(layout::dark()).length(Length::Icon).px());
+    let preview = match (image, enlarge) {
+        (Some(image), Some((enlarge_label, enlarge_key, press))) => {
+            interactive_picture(image, label, max_edge, enlarge_label, enlarge_key, press)
+        }
+        (Some(image), None) => picture_pixels(image, label).map(|view| match max_edge {
+            Some(edge) => view.max_w(edge).max_h(edge),
+            None => view,
+        }),
+        (None, _) => None,
+    }
+    .or_else(|| {
+        placeholder_size
+            .and_then(|size| picture_placeholder(size, label))
+            .map(|view| match max_edge {
+                Some(edge) => view.max_w(edge).max_h(edge),
+                None => view,
+            })
+    });
     rune::col()
         .full_width()
         .separate(Space::Xs)
@@ -46,6 +75,57 @@ pub fn picture_with_placeholder(
                 .text_role(crate::TextRole::Label)
                 .wrap(),
         )
+}
+
+fn interactive_picture<S: 'static>(
+    image: &rune::Image,
+    label: &str,
+    max_edge: Option<f32>,
+    enlarge_label: &str,
+    enlarge_key: String,
+    press: impl Fn(&mut S) + 'static,
+) -> Option<El> {
+    let [width, height] = image.size()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let max_w = max_edge.map_or(width as f32, |edge| (width as f32).min(edge));
+    let max_h = max_edge.unwrap_or(512.0);
+    let frame = row()
+        .aspect_fit(width as f32 / height as f32)
+        .max_w(max_w)
+        .max_h(max_h);
+    Some(
+        enlarge_trigger(frame, enlarge_label, enlarge_key, press).child(
+            rune::el()
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                .w_full()
+                .h_full()
+                .role("img")
+                .label(label),
+        ),
+    )
+}
+
+fn enlarge_trigger<S: 'static>(
+    container: El,
+    enlarge_label: &str,
+    enlarge_key: String,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| press(s));
+    let on_press = action.clone();
+    container
+        .key(enlarge_key)
+        .role("button")
+        .label(enlarge_label)
+        .help(enlarge_label)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
+        .on_key(crate::primitives::enter_or_space_action(action))
 }
 
 fn picture_pixels(image: &rune::Image, label: &str) -> Option<El> {
@@ -119,6 +199,7 @@ pub(crate) fn zoom_labels(locale: &str) -> [&'static str; 4] {
     .map(|key| crate::catalogue::message(locale, key).expect("image control label"))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn picture_preview<S: 'static>(
     image: &rune::Image,
     label: &str,
@@ -128,6 +209,7 @@ pub fn picture_preview<S: 'static>(
     lens: impl for<'a> Fn(&'a mut S) -> &'a mut ImageZoom + 'static,
     reduced_motion: bool,
     close: impl Fn(&mut S, &mut rune::Tx) + 'static,
+    on_key: impl Fn(&mut S, &rune::KeyEvent, &mut rune::Tx) -> bool + 'static,
 ) -> Option<El> {
     let natural = image.intrinsic_size()?;
     let [out, fit, into, _] = zoom_labels(locale);
@@ -143,6 +225,7 @@ pub fn picture_preview<S: 'static>(
         .labels(out, fit, into, close_label)
         .focus_return(return_focus)
         .on_close(close)
+        .on_key(on_key)
         .build_auto(zoom, &k, reduced_motion);
     Some(
         rune::col()
@@ -189,29 +272,20 @@ pub fn chip_thumbnail<S: 'static>(
     if width == 0 || height == 0 {
         return None;
     }
-    let t = tokens(layout::dark());
-    let action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| press(s));
-    let on_press = action.clone();
     Some(
-        row()
-            .key(enlarge_key)
-            .size(20.0, 20.0)
-            .center()
-            .role("button")
-            .label(enlarge_label)
-            .help(enlarge_label)
-            .focusable(true)
-            .cursor(rune::Cursor::Pointer)
-            .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-            .on_key(crate::primitives::enter_or_space_action(action))
-            .child(
-                rune::el()
-                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
-                    .size(20.0, 20.0)
-                    .role("img")
-                    .label(label),
-            ),
+        enlarge_trigger(
+            row().size(20.0, 20.0).center(),
+            enlarge_label,
+            enlarge_key,
+            press,
+        )
+        .child(
+            rune::el()
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                .size(20.0, 20.0)
+                .role("img")
+                .label(label),
+        ),
     )
 }
 

@@ -16,11 +16,15 @@ use std::{
 
 mod budget;
 mod full_res;
+mod gallery;
 mod poll;
 mod view;
 mod visibility;
 
 use budget::{THUMBNAIL_MAX_EDGE, decoded_bytes};
+pub(in crate::chat) use gallery::GalleryScope;
+use gallery::PreviewSession;
+pub(in crate::chat) use poll::poll_in_view;
 pub use view::attachment_chip;
 pub(super) use view::{preview, tool, tool_file_owner};
 
@@ -43,7 +47,7 @@ pub(crate) struct Pictures {
     local_rects: RefCell<HashMap<String, Weak<DrawnRect>>>,
     images: HashMap<String, Entry>,
     waiting: VecDeque<String>,
-    preview: Option<(String, String, Image)>,
+    preview: Option<PreviewSession>,
     zoom: attachment::ImageZoom,
     hover: Option<(String, String)>,
     full_res: Option<FullResLoad>,
@@ -169,12 +173,21 @@ impl Pictures {
                 .saturating_add(entry.mime.len())
                 .saturating_add(source)
         });
-        if let Some((_, _, image)) = &self.preview {
-            let bytes = decoded_bytes(image, 1);
+        if let Some(preview) = &self.preview {
+            let bytes = decoded_bytes(&preview.image, preview.frames);
             decoded_by_id
-                .entry(image.id())
+                .entry(preview.image.id())
                 .and_modify(|existing: &mut usize| *existing = (*existing).max(bytes))
                 .or_insert(bytes);
+            if let Some(pending) = &preview.pending
+                && let Some(image) = pending.image.as_ref()
+            {
+                let bytes = decoded_bytes(image, pending.frames);
+                decoded_by_id
+                    .entry(image.id())
+                    .and_modify(|existing: &mut usize| *existing = (*existing).max(bytes))
+                    .or_insert(bytes);
+            }
         }
         if let Some(slot) = &self.full_res
             && let Some(image) = slot.image.as_ref()
@@ -207,5 +220,7 @@ fn source_key_with_origin(
     format!("{key}-{:x}", stamp.finish())
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod navigation_tests;
 #[cfg(test)]
 mod tests;

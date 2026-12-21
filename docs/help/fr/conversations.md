@@ -61,8 +61,8 @@ Sélectionnez du texte dans un message, puis faites un clic droit sur la sélect
 
 Si la restauration au démarrage est activée, l’application de bureau restaure les fichiers et les images collées des brouillons enregistrés, dans les limites de pièces jointes.
 
-Survolez une image jointe pour l’aperçu ou choisissez **Agrandir l’image**.
-Utilisez **+** et **−** pour zoomer. Sélectionnez le pourcentage pour ajuster l’image à la fenêtre. **Échap** réinitialise d’abord le zoom, puis ferme l’aperçu.
+Survolez une image jointe pour l’aperçu, ou choisissez **Agrandir l’image** sur une image jointe ou une image d’outil.
+Utilisez **+** et **−** pour zoomer, et sélectionnez le pourcentage pour ajuster l’image à la fenêtre. À l’échelle ajustée, utilisez **←** et **→** pour passer entre les images d’une même réponse ou d’un même groupe de pièces jointes. **Échap** réinitialise d’abord le zoom, puis ferme l’aperçu.
 
 1. Rédigez dans la conversation sélectionnée. Changer de conversation conserve son brouillon au lieu de l’envoyer.
 2. Choisissez **Joindre un fichier…** dans le menu **Plus d'actions** de la zone de saisie, ou déposez ou collez, pour des fichiers de cet appareil ; ou tapez `@` pour sélectionner des fichiers du projet, agents ou compétences.

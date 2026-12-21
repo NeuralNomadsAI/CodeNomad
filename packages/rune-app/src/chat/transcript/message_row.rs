@@ -197,7 +197,12 @@ pub(super) fn build_message_with_groups(
             ));
         }
         let mut attachments = Vec::new();
-        let flush_attachments = |view: El, attachments: &mut Vec<El>| -> El {
+        let mut gallery: Option<super::super::media::GalleryScope> = None;
+        let flush_attachments = |view: El,
+                                 attachments: &mut Vec<El>,
+                                 gallery: &mut Option<super::super::media::GalleryScope>|
+         -> El {
+            *gallery = None;
             if attachments.is_empty() {
                 view
             } else {
@@ -209,7 +214,7 @@ pub(super) fn build_message_with_groups(
         };
         for (index, part) in m.parts.iter().enumerate() {
             if index == head && head < tail {
-                view = flush_attachments(view, &mut attachments);
+                view = flush_attachments(view, &mut attachments, &mut gallery);
                 view = view.child(make_gap_row());
             }
             let visible = index < head || index >= tail;
@@ -218,7 +223,7 @@ pub(super) fn build_message_with_groups(
                     let key = format!("fragment-{}:{ordinal}", m.id);
                     ordinal += 1;
                     if visible && !body.text.trim().is_empty() {
-                        view = flush_attachments(view, &mut attachments);
+                        view = flush_attachments(view, &mut attachments, &mut gallery);
                         let passage = wrap_passage(
                             rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                                 document::prose_claimed(
@@ -246,6 +251,9 @@ pub(super) fn build_message_with_groups(
                     ));
                 }
                 Part::File(file) if visible => {
+                    if !preview && gallery.is_none() {
+                        gallery = Some(super::super::media::GalleryScope::enter());
+                    }
                     attachments.push(wrap_reveal(
                         render_file_chip(file),
                         index,
@@ -255,7 +263,7 @@ pub(super) fn build_message_with_groups(
                 _ => {}
             }
         }
-        view = flush_attachments(view, &mut attachments);
+        view = flush_attachments(view, &mut attachments, &mut gallery);
         return (view, true);
     }
 
@@ -263,6 +271,7 @@ pub(super) fn build_message_with_groups(
     // header + left border (agent/model meta on the first segment, "Assistant" on subsequent
     // segments), while reasoning and tool/group rows render directly in the stream block (and
     // fully filtered/empty messages emit no orphan header).
+    let _gallery = (!preview).then(super::super::media::GalleryScope::enter);
     let mut items: Vec<El> = Vec::new();
     let mut pending_content: Vec<El> = Vec::new();
     let mut content_segments: usize = 0;

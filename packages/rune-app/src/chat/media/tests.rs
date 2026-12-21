@@ -703,7 +703,14 @@ fn shared_decoded_image_deduplicates_accounting_and_eviction() {
     // Once `a` scrolls offscreen, an open preview still protects the shared allocation without
     // double-counting it; closing the preview makes both holders evictable together.
     pictures.images.get_mut("a").unwrap().visible = false;
-    pictures.preview = Some(("a-enlarge".into(), "shared.png".into(), shared.clone()));
+    pictures.preview = Some(PreviewSession::single(
+        "a-enlarge".into(),
+        "a".into(),
+        "shared.png".into(),
+        PictureSource::Unavailable,
+        "image/png".into(),
+        shared.clone(),
+    ));
     assert_eq!(pictures.retained_bytes(), 4 + shared_bytes);
     assert!(!pictures.evict_offscreen_decoded(None, 0));
     assert!(
@@ -829,7 +836,7 @@ fn scaled_chip_decodes_thumbnail_and_upgrades_to_full_res_only_during_preview() 
         pictures
             .preview
             .as_ref()
-            .and_then(|(_, _, image)| attachment::decoded_size(image)),
+            .and_then(|preview| attachment::decoded_size(&preview.image)),
         Some([64, 32])
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
@@ -838,7 +845,7 @@ fn scaled_chip_decodes_thumbnail_and_upgrades_to_full_res_only_during_preview() 
         pictures.poll(&reads, &wake);
         std::thread::yield_now();
     }
-    let preview_img = &pictures.preview.as_ref().unwrap().2;
+    let preview_img = &pictures.preview.as_ref().unwrap().image;
     assert_eq!(attachment::decoded_size(preview_img), Some([128, 64]));
     assert_ne!(preview_img.id(), chip_id);
     assert_eq!(
@@ -891,8 +898,14 @@ fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
             last_seen: 1,
         },
     );
-    s.transcript_display.pictures.preview =
-        Some(("pic-enlarge".into(), "pic.png".into(), image.clone()));
+    s.transcript_display.pictures.preview = Some(PreviewSession::single(
+        "pic-enlarge".into(),
+        "pic".into(),
+        "pic.png".into(),
+        source.clone(),
+        "image/png".into(),
+        image.clone(),
+    ));
     s.transcript_display.pictures.hover = Some(("pic".into(), "pic.png".into()));
     s.transcript_display.pictures.full_res = Some(FullResLoad {
         key: "pic".into(),
