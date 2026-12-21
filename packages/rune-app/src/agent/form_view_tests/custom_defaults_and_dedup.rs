@@ -12,6 +12,7 @@ fn empty_custom_default_blank_custom_empty_option_us_hyphen_date_and_single_pass
         // Typing then clearing the custom editor drops back to absent (matching Solid).
         let empty_custom_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r21-empty-custom".into(),
@@ -59,6 +60,7 @@ fn empty_custom_default_blank_custom_empty_option_us_hyphen_date_and_single_pass
         // ("None") never marks "None" checked and still lets the user toggle "None" on and off.
         let empty_opt_ms = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r21-blank-opt".into(),
@@ -115,6 +117,7 @@ fn empty_custom_default_blank_custom_empty_option_us_hyphen_date_and_single_pass
         // required hidden field and submits it verbatim.
         let us_dt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r21-us-dt".into(),
@@ -141,6 +144,7 @@ fn empty_custom_default_blank_custom_empty_option_us_hyphen_date_and_single_pass
             .collect();
         let big_paste_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r21-paste".into(),
@@ -185,6 +189,7 @@ fn checkbox_custom_dedup_unpadded_local_dt_normalization_literal_quotes_optional
         // Solid/OpenCode multiplicity (`["prod", "prod"]`), satisfying `minItems: 2`.
         let multi_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r22-dedup".into(),
@@ -246,6 +251,7 @@ fn checkbox_custom_dedup_unpadded_local_dt_normalization_literal_quotes_optional
         // 3. Literal quotes like `"prod"` entered into custom multiselect stay `"prod"` verbatim.
         let literal_quote_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r22-quotes".into(),
@@ -272,6 +278,7 @@ fn checkbox_custom_dedup_unpadded_local_dt_normalization_literal_quotes_optional
         // a sibling required field, while typing into the optional field still rejects the value.
         let opt_bad_pat_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r22-opt-pat".into(),
@@ -316,6 +323,7 @@ fn checkbox_custom_dedup_unpadded_local_dt_normalization_literal_quotes_optional
             .collect();
         let big_opt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r22-opt-desc".into(),

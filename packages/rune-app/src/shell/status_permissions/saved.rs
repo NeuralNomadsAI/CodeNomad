@@ -524,10 +524,10 @@ pub(super) fn inspect_for_poll(s: &State) -> PollPlan {
 
 fn saved_rule_key(s: &State, index: usize, key: &mut String) {
     use std::fmt::Write;
+    let _ = key.write_fmt(format_args!("permission-saved-rule-{index}"));
     if let Some(item) = s.status_permissions.saved.item(index) {
-        let _ = write!(key, "permission-saved-rule-{index}-{}", item.id);
-    } else {
-        let _ = write!(key, "permission-saved-rule-{index}");
+        key.push('-');
+        key.push_str(&item.id);
     }
 }
 

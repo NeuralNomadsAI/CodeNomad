@@ -143,6 +143,11 @@ fn codenomad_markdown_code(
             .code_block_font(code_block_font)
             .code_block_text(t.color("text-primary"))
             .plain_code_text(t.color("text-primary"))
+            .code_scroll_bar(crate::layout::with_appearance(
+                dark,
+                crate::layout::scroll_bar_style,
+            ))
+            .wide_fade(0.0)
             .inline_code_bg(t.color("surface-muted"))
             .inline_code_text(t.color("text-primary"))
             .inline_code_pad(2.5)

@@ -149,14 +149,26 @@ impl FormOwner {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormKind {
+    Question,
+}
+
 #[derive(Clone)]
 pub struct Form {
     pub id: String,
     pub title: String,
     pub fields: Vec<Value>,
     pub tool: Option<ToolSource>,
+    pub kind: Option<FormKind>,
     pub infer_websearch: bool,
     pub owner: FormOwner,
+}
+
+impl Form {
+    pub fn is_question(&self) -> bool {
+        self.kind == Some(FormKind::Question)
+    }
 }
 
 pub(super) fn encode_uri_component(input: &str) -> String {
@@ -348,7 +360,7 @@ pub enum Action {
         Option<PermissionDiff>,
         Option<String>,
     ),
-    Answer(String, Value, Vec<Value>, FormOwner),
+    Answer(String, Value, Vec<Value>, FormOwner, Option<FormKind>),
     Cancel(String, FormOwner),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

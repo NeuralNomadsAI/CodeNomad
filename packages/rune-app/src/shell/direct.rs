@@ -29,7 +29,7 @@ use sync::{
     latest_unanswered_agent_message, needs_read_up_to, now_epoch_ms, sort_summaries,
     summary_from_thread,
 };
-pub(crate) use view::{direct_entry, entry, layers, open_inbox, unread_badge};
+pub(crate) use view::{direct_entry, entry, layers, open_inbox};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum View {

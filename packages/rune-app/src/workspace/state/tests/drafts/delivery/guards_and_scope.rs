@@ -9,6 +9,7 @@ fn delivery_hidden_interruptions_keep_the_active_close_guard_and_button() {
             "form" => {
                 a.forms.push(crate::agent_api::Form {
                     tool: None,
+                    kind: None,
                     infer_websearch: false,
                     owner: Default::default(),
                     id: "request".into(),

@@ -1,14 +1,21 @@
+mod controls;
 pub(super) mod dates;
+mod state;
 #[cfg(test)]
 mod tests;
 mod view;
+#[cfg(test)]
+mod view_tests;
 use super::Preferences;
 use super::providers::Target;
 use crate::platform;
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
-    settings::stats::{self, Cached, Proof, Snapshot},
+    settings::stats::{self, Cached, Proof, Snapshot, StatsQuery, StatsScope, ToolMode},
 };
+use state::{Failure, FlightKind};
+#[cfg(test)]
+use state::{LIST_PAGE_SIZE, PageNav};
 use std::time::Duration;
 pub(super) use view::view;
 
@@ -27,7 +34,8 @@ pub(super) fn supported(prefs: &Preferences) -> bool {
 enum Reply {
     Owner(Option<Proof>),
     Cache(Option<Cached>),
-    Fresh(Option<Snapshot>),
+    DefaultFresh(Result<Snapshot, Failure>),
+    FilteredFresh(StatsQuery, Result<Snapshot, Failure>),
 }
 
 struct Flight {
@@ -37,6 +45,7 @@ struct Flight {
     fresh: bool,
     rejected: bool,
     proof: Proof,
+    kind: FlightKind,
 }
 
 #[derive(Default)]
@@ -46,6 +55,13 @@ pub(super) struct Dashboard {
     hints: [u64; 2],
     days: Option<u32>,
     explicit: Option<u32>,
+    filtered_days: Option<u32>,
+    scope_filter: StatsScope,
+    tools: ToolMode,
+    window_offset: u32,
+    window_anchor_to: Option<u64>,
+    models_page: usize,
+    tools_page: usize,
     snapshot: Option<Snapshot>,
     flight: Option<Flight>,
     invalidation: u64,
@@ -53,7 +69,7 @@ pub(super) struct Dashboard {
     activity_after: f64,
     visible: bool,
     busy: bool,
-    failed: bool,
+    failure: Option<Failure>,
     stale: bool,
     picker: bool,
     help: bool,
@@ -89,18 +105,6 @@ impl Dashboard {
         self.due = Some(self.due.map_or(due, |old| old.min(due)));
     }
 
-    fn select(&mut self, days: u32) {
-        if self.days != Some(days) {
-            self.stop();
-            self.snapshot = None;
-            self.explicit = Some(days);
-            self.days = Some(days);
-            self.restore = true;
-            self.invalidate(0.0);
-        }
-        self.picker = false;
-    }
-
     pub fn poll(
         &mut self,
         target: Option<&Target>,
@@ -120,8 +124,8 @@ impl Dashboard {
     }
 
     fn status(&self) -> Option<&'static str> {
-        if self.failed {
-            Some("settings.usage.error")
+        if let Some(failure) = self.failure {
+            Some(failure.message_key())
         } else if self.stale && self.snapshot.is_some() {
             Some("settings.usage.cached")
         } else if self.busy && self.snapshot.is_none() {
@@ -184,7 +188,10 @@ impl Dashboard {
                 self.stop();
                 self.visible = false;
                 self.due = None;
-                self.restore = true;
+                self.picker = false;
+                if self.is_default_view() {
+                    self.restore = true;
+                }
                 if self.snapshot.is_some() {
                     self.stale = true;
                 }
@@ -208,29 +215,37 @@ impl Dashboard {
         if changed {
             self.stop();
             self.transport = Some(transport);
-            self.restore = true;
+            if self.is_default_view() {
+                self.restore = true;
+            }
+            if self.failure == Some(Failure::Unauthorized) {
+                self.failure = None;
+            }
             self.invalidate(if new_scope { now } else { now + EVENT_DEBOUNCE });
         }
         let visible = self.visibility.visible(wake);
         if !visible || !online {
             let lost = self.visible || self.busy;
             self.visible = false;
+            self.picker = false;
             self.stop();
             self.due = None;
             self.stale = true;
             return new_scope || changed || lost;
         }
-        if !self.visible {
+        let became_visible = !self.visible;
+        if became_visible {
             self.visible = true;
             self.invalidate(now + EVENT_DEBOUNCE);
         }
         let previous = std::mem::replace(&mut self.hints, hints);
-        if previous[0] != hints[0] {
+        let blocks_passive = self.failure.is_some_and(Failure::blocks_passive_retry);
+        if previous[0] != hints[0] && !blocks_passive {
             self.invalidate(if self.busy { 0.0 } else { now + EVENT_DEBOUNCE });
-        } else if previous[1] != hints[1] {
+        } else if previous[1] != hints[1] && self.window_anchor_to.is_none() && !blocks_passive {
             self.invalidate((now + EVENT_DEBOUNCE).max(self.activity_after));
         }
-        let mut paint = new_scope || changed || previous != hints;
+        let mut paint = new_scope || changed || became_visible || previous != hints;
         paint |= self.drain_flight(now);
         if let Some(due) = self.due.filter(|_| !self.busy) {
             if due <= now {
@@ -257,7 +272,7 @@ impl Dashboard {
                     let missing_fresh = self.flight.as_ref().is_some_and(|flight| !flight.fresh);
                     self.stop();
                     if missing_fresh {
-                        self.failed = true;
+                        self.failure = Some(Failure::Refresh);
                         self.stale = true;
                         paint = true;
                     }
@@ -270,6 +285,20 @@ impl Dashboard {
     }
 
     fn start(&mut self, backend: &crate::backend::Backend, workspace: &str, wake: &rune::Waker) {
+        let zone = self.zone.get_or_insert_with(dates::timezone).clone();
+        let now_ms = dates::now();
+        let kind = if self.is_default_view() {
+            FlightKind::Default
+        } else if let Some(query) = self.build_filtered_query(now_ms) {
+            FlightKind::Filtered(query)
+        } else {
+            self.stop();
+            self.snapshot = None;
+            self.failure = Some(Failure::InvalidRequest);
+            self.stale = true;
+            self.due = None;
+            return;
+        };
         let (cancel, cancelled) = bounded(1);
         let (out, replies) = bounded(3);
         self.flight = Some(Flight {
@@ -279,13 +308,13 @@ impl Dashboard {
             fresh: false,
             rejected: false,
             proof: Proof::default(),
+            kind,
         });
         self.busy = true;
-        self.failed = false;
-        let zone = self.zone.get_or_insert_with(dates::timezone).clone();
-        let (days, explicit, to) = (self.days, self.explicit.take(), dates::now());
-        let restore = self.restore;
-        let restore_period = restore && explicit.is_none();
+        self.failure = None;
+        let restore = self.restore && matches!(kind, FlightKind::Default);
+        let days = self.days;
+        let explicit = self.explicit.take();
         for lane in 0..3 {
             if lane == 1 && !restore {
                 continue;
@@ -294,24 +323,30 @@ impl Dashboard {
             let (backend, workspace, zone) = (backend.clone(), workspace.to_owned(), zone.clone());
             platform::spawn(async move {
                 let reply = platform::reads::cancellable(&cancelled, async {
-                    match lane {
-                        0 => Reply::Owner(stats::owner(&backend, &workspace).await.ok()),
-                        1 => Reply::Cache(
+                    match (lane, kind) {
+                        (0, _) => Reply::Owner(stats::owner(&backend, &workspace).await.ok()),
+                        (1, _) => Reply::Cache(
                             stats::cached(&backend, &workspace, &zone, explicit)
                                 .await
                                 .ok(),
                         ),
-                        _ => Reply::Fresh(
+                        (_, FlightKind::Default) => Reply::DefaultFresh(
                             stats::fresh(
                                 &backend,
                                 &workspace,
                                 &zone,
                                 days.unwrap_or(7),
-                                to,
-                                restore_period || days.is_none(),
+                                now_ms,
+                                (restore && explicit.is_none()) || days.is_none(),
                             )
                             .await
-                            .ok(),
+                            .map_err(|err| state::classify_error(&err)),
+                        ),
+                        (_, FlightKind::Filtered(query)) => Reply::FilteredFresh(
+                            query,
+                            stats::fresh_filtered(&backend, &workspace, &zone, query)
+                                .await
+                                .map_err(|err| state::classify_error(&err)),
                         ),
                     }
                 })
@@ -325,64 +360,121 @@ impl Dashboard {
         }
     }
 
-    fn reject_snapshot(&mut self) {
+    fn reject_snapshot(&mut self, failure: Failure) {
         if let Some(flight) = &mut self.flight {
             flight.rejected = true;
         }
         self.snapshot = None;
-        self.failed = true;
+        self.failure = Some(failure);
         self.stale = true;
+        if failure.blocks_passive_retry() {
+            self.due = None;
+        }
+    }
+
+    fn apply_failure(&mut self, failure: Failure, now: f64) {
+        self.failure = Some(failure);
+        self.stale = true;
+        if failure.clears_snapshot() {
+            self.snapshot = None;
+        }
+        if failure.blocks_passive_retry() {
+            self.due = None;
+        } else if self.due.is_some_and(|due| due > 0.0) {
+            self.due = Some(now + ACTIVITY_COOLDOWN);
+        }
+    }
+
+    fn settle_fresh(
+        &mut self,
+        result: Result<Snapshot, Failure>,
+        expected: Option<StatsQuery>,
+        now: f64,
+    ) {
+        let Some((observed, proof)) = self.flight.as_mut().map(|flight| {
+            flight.fresh = true;
+            (flight.observed, flight.proof.clone())
+        }) else {
+            return;
+        };
+        self.busy = false;
+        self.activity_after = now + ACTIVITY_COOLDOWN;
+        match result {
+            Ok(mut fresh) => {
+                let valid = match expected {
+                    Some(query) => state::snapshot_matches_query(&fresh, query),
+                    None => state::snapshot_matches_default(&fresh),
+                };
+                if !valid || proof.different_owner(&fresh.proof) {
+                    self.reject_snapshot(Failure::UnexpectedResponse);
+                    return;
+                }
+                if self.due.is_some_and(|due| due > 0.0) {
+                    self.due = Some(self.activity_after);
+                }
+                fresh.proof.adopt_identity(&proof);
+                if expected.is_none() {
+                    self.days = Some(fresh.days());
+                }
+                self.snapshot = Some(fresh);
+                self.clamp_pages_to_snapshot();
+                self.failure = None;
+                self.stale = observed != self.invalidation;
+            }
+            Err(failure) => {
+                self.apply_failure(failure, now);
+            }
+        }
     }
 
     fn receive(&mut self, reply: Reply, now: f64) {
-        let Some(flight) = self.flight.as_mut() else {
+        let Some(flight_kind) = self.flight.as_ref().map(|flight| flight.kind) else {
             return;
         };
-        let (proof, cache) = match reply {
-            Reply::Owner(Some(proof)) => (proof, None),
-            Reply::Cache(cache) => {
+        let (proof, cache) = match (flight_kind, reply) {
+            (_, Reply::Owner(Some(proof))) => (proof, None),
+            (FlightKind::Default, Reply::Cache(cache)) if self.is_default_view() => {
                 self.restore = false;
                 let Some(cache) = cache else { return };
                 (cache.proof.clone(), Some(cache))
             }
-            Reply::Fresh(fresh) => {
-                flight.fresh = true;
-                self.busy = false;
-                self.activity_after = now + ACTIVITY_COOLDOWN;
-                if self.due.is_some_and(|due| due > 0.0) {
-                    self.due = Some(self.activity_after);
-                }
-                if let Some(mut fresh) = fresh {
-                    if flight.proof.different_owner(&fresh.proof) {
-                        self.reject_snapshot();
-                        return;
-                    }
-                    fresh.proof.adopt_identity(&flight.proof);
-                    self.days = Some(fresh.days());
-                    self.snapshot = Some(fresh);
-                    self.stale = flight.observed != self.invalidation;
-                } else {
-                    self.failed = true;
-                    self.stale = true;
-                }
+            (FlightKind::Default, Reply::DefaultFresh(result)) if self.is_default_view() => {
+                self.settle_fresh(result, None, now);
+                return;
+            }
+            (FlightKind::Filtered(expected), Reply::FilteredFresh(query, result))
+                if query == expected && self.matches_filtered_query(query) =>
+            {
+                self.settle_fresh(result, Some(expected), now);
                 return;
             }
             _ => return,
         };
-        if flight.rejected {
+        let Some((rejected, fresh, flight_proof)) = self
+            .flight
+            .as_ref()
+            .map(|flight| (flight.rejected, flight.fresh, flight.proof.clone()))
+        else {
+            return;
+        };
+        if rejected || (fresh && self.failure.is_some_and(Failure::clears_snapshot)) {
             return;
         }
-        if flight.fresh && !self.failed {
+        if fresh && self.failure.is_none() {
+            let conflict = self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| cache.is_none() && snapshot.proof.conflicts(&proof));
+            if conflict {
+                self.reject_snapshot(Failure::Refresh);
+                return;
+            }
             if let Some(snapshot) = self.snapshot.as_mut() {
-                if cache.is_none() && snapshot.proof.conflicts(&proof) {
-                    self.reject_snapshot();
-                    return;
-                }
                 snapshot.proof.adopt_identity(&proof);
             }
             return;
         }
-        if cache.is_some() && flight.proof.different_owner(&proof) {
+        if cache.is_some() && flight_proof.different_owner(&proof) {
             return;
         }
         if self
@@ -396,11 +488,14 @@ impl Dashboard {
             self.days = Some(cache.days);
             self.snapshot = cache
                 .snapshot
+                .filter(state::snapshot_matches_default)
                 .or_else(|| self.snapshot.take().filter(|s| s.days() == cache.days));
+            self.clamp_pages_to_snapshot();
         }
-        if flight.proof.conflicts(&proof)
-            || flight.proof.identity.is_none()
-            || proof.identity.is_some()
+        if let Some(flight) = self.flight.as_mut()
+            && (flight.proof.conflicts(&proof)
+                || flight.proof.identity.is_none()
+                || proof.identity.is_some())
         {
             flight.proof = proof;
         }

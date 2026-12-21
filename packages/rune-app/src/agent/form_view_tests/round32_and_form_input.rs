@@ -11,6 +11,7 @@ fn round32_optional_bad_pattern_zero_backref_reduced_iso_external_copy_key_cap_a
         // typing and deleting back to blank.
         let bad_pat_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r32-bad-pat".into(),
@@ -72,6 +73,7 @@ fn round32_optional_bad_pattern_zero_backref_reduced_iso_external_copy_key_cap_a
         // `^(?<a>x)\k<a>{0}$` matches `"x"`, and `^\k<missing>{0}(?<a>x)$` is invalid syntax.
         let k_zero_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r32-k-zero".into(),
@@ -139,6 +141,7 @@ fn round32_optional_bad_pattern_zero_backref_reduced_iso_external_copy_key_cap_a
         for valid in ["2026-11T14:30Z", "2026T14:30Z", "2026-11T14:30:00+01:00"] {
             let dt_form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-r32-iso".into(),
@@ -181,6 +184,7 @@ fn round32_optional_bad_pattern_zero_backref_reduced_iso_external_copy_key_cap_a
         let bracket_url = "https://example.com/auth?scopes[]=basic";
         let ext_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r32-ext".into(),
@@ -231,6 +235,7 @@ fn round32_optional_bad_pattern_zero_backref_reduced_iso_external_copy_key_cap_a
         // 6. Oversized multiline Key::Text is bounded in on_input_key before entering TextEdit.
         let cap_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r32-key-cap".into(),
@@ -276,6 +281,7 @@ fn round32_optional_bad_pattern_zero_backref_reduced_iso_external_copy_key_cap_a
         // option on refresh must retag the existing ordered entries in place and preserve count.
         let ms_v1 = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r32-ms-promo".into(),
@@ -328,6 +334,7 @@ fn single_field_form(field: Value) -> Form {
         title: "Input".into(),
         fields: vec![field],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
     }
@@ -407,7 +414,7 @@ fn form_input_invalid_optional_radio_can_be_omitted() {
         tap(&mut rt, &agent_forms::clear_option_key("choice"));
     }
     tap(&mut rt, "answer-question");
-    let super::super::PendingJob::Act(crate::agent_api::Action::Answer(_, answer, _, _), _) =
+    let super::super::PendingJob::Act(crate::agent_api::Action::Answer(_, answer, _, _, _), _) =
         rx.try_recv().unwrap()
     else {
         panic!("expected form submission");

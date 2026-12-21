@@ -95,7 +95,7 @@ fn question_fields_model_list_and_composer_remain_scroll_reachable() {
         let mut state = state();
         let ui = state.agent.as_mut().unwrap();
         ui.selected = "form-fixture".into();
-        ui.forms.push(Form { tool: None, infer_websearch: false, owner: Default::default(), id: ui.selected.clone(), title: "Synthetic question".into(), fields: (0..24).map(|i| json!({"key":format!("field{i}"),"type":"string","title":format!("Synthetic field {i}")})).collect() });
+        ui.forms.push(Form { tool: None, kind: None, infer_websearch: false, owner: Default::default(), id: ui.selected.clone(), title: "Synthetic question".into(), fields: (0..24).map(|i| json!({"key":format!("field{i}"),"type":"string","title":format!("Synthetic field {i}")})).collect() });
         agent_forms::seed(&ui.forms, &mut ui.drafts);
         let mut rt = runtime(state, size);
         reveal_element(&mut rt, "field-field23");
@@ -156,6 +156,7 @@ fn settlement_during_edit(permission: bool) {
     } else {
         ui.forms.push(Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: ui.selected.clone(),

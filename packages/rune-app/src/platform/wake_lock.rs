@@ -196,6 +196,7 @@ mod tests {
                 title: "Question".into(),
                 fields: vec![],
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
             });

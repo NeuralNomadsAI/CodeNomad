@@ -224,6 +224,7 @@ fn restored_edits_need_their_exact_directory_or_owner() {
         owner: FormOwner::Session,
         fields: vec![serde_json::json!({"key":"note","type":"string"})],
         tool: None,
+        kind: None,
         infer_websearch: false,
     }]);
     child.apply_permissions(Some(vec![Permission {

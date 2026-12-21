@@ -16,6 +16,7 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         let long_300 = format!("{} {tail_instruction}", "A".repeat(250));
         let reveal_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r23-reveal".into(),
@@ -124,6 +125,7 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         // Hidden required date-time default with JS rollover (`2026-04-31T08:00:00Z`) stays answerable.
         let hidden_rollover = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r34-rollover".into(),
@@ -149,6 +151,7 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         // enabled initially because Rune would submit `""`, and clicking Clear omits the field.
         let empty_default_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r23-empty-clear".into(),
@@ -196,6 +199,7 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         // control focused while the reply was pending, and must preserve editor text/selection.
         let focus_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r23-focus".into(),
@@ -425,6 +429,7 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         // surfaces a field-level error on server rejection until the user changes the value.
         let deferred_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r23-deferred".into(),

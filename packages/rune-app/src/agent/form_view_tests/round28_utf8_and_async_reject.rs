@@ -49,6 +49,7 @@ fn round28_utf8_date_empty_opts_deferred_clear_icase_async_reject_bounded_proven
         // local date-times to UTC like Solid's datetime-local fallback, while declared choices stay verbatim.
         let empty_opts_dt = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r28-empty-opts-dt".into(),
@@ -121,6 +122,7 @@ fn round28_utf8_date_empty_opts_deferred_clear_icase_async_reject_bounded_proven
         // instead of submitting `""` and locking the form.
         let deferred_opt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r28-deferred-opt".into(),
@@ -243,6 +245,7 @@ fn round28_utf8_date_empty_opts_deferred_clear_icase_async_reject_bounded_proven
         // follow-up `GET` finishes (`ActFormSnapshot`), while Answer/Cancel stay disabled until snapshot.
         let reject_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r28-async-reject".into(),
@@ -371,6 +374,7 @@ fn round28_utf8_date_empty_opts_deferred_clear_icase_async_reject_bounded_proven
                 .collect();
             let form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-r28-bounded".into(),
@@ -406,6 +410,7 @@ fn round28_utf8_date_empty_opts_deferred_clear_icase_async_reject_bounded_proven
         // Transition to StringFree: exhausted provenance fails closed and strips leaked default.
         let transitioned = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r28-bounded".into(),

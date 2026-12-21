@@ -70,6 +70,7 @@ fn edited_question(owner: FormOwner) -> Ui {
         title: "Note".into(),
         fields: vec![json!({"key": "note", "type": "string"})],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner,
     }]);
@@ -192,6 +193,7 @@ fn global_forms_never_clears_read_failed_when_session_forms_fails_before_or_afte
         title: "Global".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Global(Some(FormLocation {
             directory: "/repo/wt2".into(),
@@ -267,6 +269,7 @@ fn global_forms_never_clears_read_failed_when_session_forms_fails_before_or_afte
         title: "Global 2".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Global(None),
     };
@@ -320,6 +323,7 @@ fn targeted_owner_recovery_handles_missing_dirs_404_and_bounded_fallback() {
         title: "External without dir".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::OtherSession("ses_other".into()),
     };
@@ -442,6 +446,7 @@ fn external_form_validation_rejected_offline_reopen_and_workspace_stopped() {
         title: "Answer me".into(),
         fields: vec![json!({"key": "name", "type": "string", "required": true})],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::OtherSession("ses_child".into()),
     };
@@ -577,6 +582,7 @@ fn assert_external_draft_reconciled_after_renewal(
             owner: FormOwner::OtherSession("child".into()),
             fields: vec![json!({"key": "note", "type": "string"})],
             tool: None,
+            kind: None,
             infer_websearch: false,
         });
     }

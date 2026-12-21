@@ -97,6 +97,7 @@ pub(super) fn sample_speech_caps() -> SpeechCapabilities {
 pub(super) fn sample_question_form(id: &str) -> Form {
     Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Session,
         id: id.into(),

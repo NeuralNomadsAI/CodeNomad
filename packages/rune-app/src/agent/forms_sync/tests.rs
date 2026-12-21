@@ -9,6 +9,7 @@ fn edited_answer_survives_a_sweep_that_omits_its_worktree() {
         title: "Q".into(),
         fields: vec![serde_json::json!({"key":"note","type":"string"})],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Global(Some(crate::agent_api::FormLocation {
             directory: "/wt/sub".into(),
@@ -62,6 +63,7 @@ fn older_first_project_read_retries_once_for_all_unverified_rows() {
             title: id.into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
         });
         scan.external_item_directories
@@ -98,6 +100,7 @@ fn partial_read_dates_new_rows_without_renewing_retained_ones() {
         title: "Q".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
     }]);
     partial.global_complete = false;

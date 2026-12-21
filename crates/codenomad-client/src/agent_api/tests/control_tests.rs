@@ -498,6 +498,7 @@ fn pending_redirect_does_not_confirm_permission_form_or_interrupt() {
         json!({"ok": true}),
         vec![json!({"key":"ok","type":"boolean"})],
         FormOwner::Session,
+        None,
     );
     assert_eq!(
         (
@@ -635,6 +636,7 @@ fn form_reply_streams_at_most_16kib_on_400_and_treats_503_as_transient_failure()
         json!({"code": "abc"}),
         vec![json!({"key":"code","type":"string","required":true})],
         FormOwner::Session,
+        None,
     );
     let t0 = std::time::Instant::now();
     let outcome_400 = rt.block_on(backend.agent_form_action(&action));

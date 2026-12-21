@@ -11,6 +11,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         // tabs, and stays consistent with `Draft::is_dirty()`.
         let guard_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-guard".into(),
@@ -109,6 +110,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         // announced alongside the short header.
         let desc_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-desc".into(),
@@ -194,6 +196,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         // into the visible or accessible custom editor.
         let hidden_opaque_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-hidden-opaque".into(),
@@ -234,6 +237,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         // `when` rules compare integer/number answers numerically (`1` == `1.0`).
         let cascade_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-cascade".into(),
@@ -304,6 +308,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         // block Answer and surface inline field errors until valid; invalid regex fails closed.
         let constraint_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-constraints".into(),
@@ -400,6 +405,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         assert_eq!(pans["day"], json!("2024-02-29"));
         let bad_regex_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-bad-regex".into(),
@@ -419,6 +425,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         // the key when cleared.
         let empty_opt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-empty-opt".into(),
@@ -488,6 +495,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         // and unchecked, and keeps the exact `" "` answer value separate from its display label.
         let blank_custom_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r11-blank-custom".into(),

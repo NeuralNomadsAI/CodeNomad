@@ -165,6 +165,7 @@ fn inactive_session_rows_display_permission_input_descendant_and_retrying_countd
         title: "Question".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
     }]);
     s.agent = Some(agent);

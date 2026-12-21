@@ -173,7 +173,8 @@ impl Signals {
                 };
                 (owner, SessionActivityKind::FormResolved(id.to_owned()))
             }
-            Some("session.created" | "session.forked") => {
+            // A fork's event parentID identifies its source, not a session-tree parent.
+            Some("session.created") => {
                 if event["location"].get("workspaceID").is_some() {
                     return false;
                 }
