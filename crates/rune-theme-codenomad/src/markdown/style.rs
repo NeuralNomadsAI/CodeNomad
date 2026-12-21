@@ -133,6 +133,11 @@ fn codenomad_markdown_code(
     let code_block_font = rune::TextStyle::new(code_size, t.number("font-weight-regular").px())
         .lh(19.0)
         .mono();
+    let code_bar = if dark == crate::layout::dark() {
+        crate::layout::scroll_bar_style()
+    } else {
+        crate::layout::with_appearance(dark, crate::layout::scroll_bar_style)
+    };
     // Solid's inline <code> uses surface-muted. Keep the Rune padding span
     // smaller than the body font so it doesn't shift the list marker baseline.
     Box::new(
@@ -143,6 +148,8 @@ fn codenomad_markdown_code(
             .code_block_font(code_block_font)
             .code_block_text(t.color("text-primary"))
             .plain_code_text(t.color("text-primary"))
+            .code_scroll_bar(code_bar)
+            .wide_fade(0.0)
             .inline_code_bg(t.color("surface-muted"))
             .inline_code_text(t.color("text-primary"))
             .inline_code_pad(2.5)

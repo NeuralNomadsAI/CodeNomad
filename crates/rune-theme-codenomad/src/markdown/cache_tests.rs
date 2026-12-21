@@ -753,15 +753,22 @@ fn streaming_prose_preserves_code_scroll_across_growth_and_settlement() {
         rune::Env::new(true, 1.0),
     );
     rt.frame(0.0);
-    let viewport = rt
-        .elements()
+    let els_before = rt.elements();
+    assert!(
+        els_before
+            .iter()
+            .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-bar")),
+        "streaming unwrapped code fence must mount horizontal scroll-bar"
+    );
+    let viewport = els_before
         .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
-        .expect("code-viewport present");
+        .find(|el| !el.exiting && el.key.as_deref() == Some("scroll"))
+        .expect("code scroll viewport present");
+    assert_eq!(viewport.scroll_axes, [true, false]);
     let path_before = viewport.path.clone();
     rt.update(|_, tx| tx.scroll_to_x(&path_before, 140.0));
     rt.frame(1.0 / 60.0);
-    let scrolled_x = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    let scrolled_x = rt.scroll_offset_f64("scroll").expect("scrolled").0;
     assert!(
         scrolled_x > 120.0,
         "expected scrolled code fence, got {scrolled_x}"
@@ -769,14 +776,20 @@ fn streaming_prose_preserves_code_scroll_across_growth_and_settlement() {
 
     // Growing past the 32-block chunk boundary keeps both path and horizontal scroll offset.
     rt.update(|doc, _| doc.text.push_str("\n\nblock 33"));
-    rt.frame(1.0 / 60.0);
-    let after_growth = rt
-        .elements()
+    rt.frame(2.0 / 60.0);
+    let els_after_growth = rt.elements();
+    assert!(
+        els_after_growth
+            .iter()
+            .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-bar")),
+        "horizontal scroll-bar must stay mounted after chunk growth"
+    );
+    let after_growth = els_after_growth
         .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
-        .expect("code-viewport after growth");
+        .find(|el| !el.exiting && el.key.as_deref() == Some("scroll"))
+        .expect("code scroll viewport after growth");
     assert_eq!(after_growth.path, path_before);
-    let x_after_growth = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    let x_after_growth = rt.scroll_offset_f64("scroll").expect("scrolled").0;
     assert!(
         (x_after_growth - scrolled_x).abs() < 0.5,
         "lost code scroll on growth: {scrolled_x} -> {x_after_growth}"
@@ -784,16 +797,160 @@ fn streaming_prose_preserves_code_scroll_across_growth_and_settlement() {
 
     // Settling from streaming = true to streaming = false keeps path and horizontal scroll offset.
     rt.update(|doc, _| doc.streaming = false);
-    rt.frame(1.0 / 60.0);
-    let after_settle = rt
-        .elements()
+    rt.frame(3.0 / 60.0);
+    let els_after_settle = rt.elements();
+    assert!(
+        els_after_settle
+            .iter()
+            .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-bar")),
+        "horizontal scroll-bar must stay mounted after settlement"
+    );
+    let after_settle = els_after_settle
         .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
-        .expect("code-viewport after settlement");
+        .find(|el| !el.exiting && el.key.as_deref() == Some("scroll"))
+        .expect("code scroll viewport after settlement");
     assert_eq!(after_settle.path, path_before);
-    let x_after_settle = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    let x_after_settle = rt.scroll_offset_f64("scroll").expect("scrolled").0;
     assert!(
         (x_after_settle - scrolled_x).abs() < 0.5,
         "lost code scroll on settlement: {scrolled_x} -> {x_after_settle}"
     );
+}
+
+#[test]
+fn code_wrap_toggle_preserves_body_path_and_selection_with_code_scroll_bar() {
+    struct Doc {
+        text: String,
+        wrapped: bool,
+        document_mode: bool,
+    }
+    let long_line = "x".repeat(400);
+    let source = format!("```txt\n{long_line}\n```");
+
+    for document_mode in [false, true] {
+        let mut rt = rune::Runtime::new(
+            Doc {
+                text: source.clone(),
+                wrapped: false,
+                document_mode,
+            },
+            |s: &Doc, cx| {
+                let wrapped = s.wrapped;
+                crate::layout::render_with_dark(cx, true, |_| {
+                    let md = if s.document_mode {
+                        let style = *super::codenomad_markdown_style(
+                            &crate::kit(true),
+                            true,
+                            rune::Color::TRANSPARENT,
+                            false,
+                        );
+                        super::render_document_markdown(
+                            true,
+                            &s.text,
+                            style,
+                            "diagram",
+                            Rc::new(|_: &mut Doc, _: &str, _: &mut rune::Tx| {}),
+                            Rc::new(move |_: usize, _: &str| wrapped),
+                            Rc::new(|_: &rune_kit::CodeFrame<'_>| rune::el().key("hdr")),
+                            Rc::new(|_: &str| None),
+                        )
+                    } else {
+                        prose_with_images(
+                            &s.text,
+                            false,
+                            false,
+                            false,
+                            None,
+                            |_: &mut Doc, _, _| {},
+                            |_: &mut Doc, _, _, _| {},
+                            |_| None,
+                            move |_, _| wrapped,
+                            |card, _| {
+                                rune::col()
+                                    .w_full()
+                                    .child(rune::el().key("hdr"))
+                                    .child(card)
+                            },
+                            |card, _| card,
+                            &|_, _| None,
+                            &|_| ImageSearch::Inline,
+                            |_| None,
+                            |el, _, _| el,
+                        )
+                    };
+                    rune::col().w(300.0).child(md.key("md"))
+                })
+            },
+            (300.0, 400.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        let els0 = rt.elements();
+        assert!(
+            els0.iter()
+                .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-scroll-area"))
+        );
+        assert!(
+            els0.iter()
+                .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-bar"))
+        );
+        let scroll0 = els0
+            .iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some("scroll"))
+            .expect("unwrapped code scroll viewport");
+        assert_eq!(scroll0.scroll_axes, [true, false]);
+
+        rt.update(|_, tx| tx.select_all_text("md"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.selected_text().as_deref(), Some(long_line.as_str()));
+        let body_path0 = rt
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.text.as_deref() == Some(long_line.as_str()))
+            .expect("code body text")
+            .path;
+
+        // Toggling wrap on unmounts scroll-bar while keeping the wrapper, body path and selection.
+        rt.update(|doc, _| doc.wrapped = true);
+        rt.frame(2.0 / 60.0);
+        let els1 = rt.elements();
+        assert!(
+            els1.iter()
+                .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-scroll-area"))
+        );
+        assert!(
+            !els1
+                .iter()
+                .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-bar"))
+        );
+        let scroll1 = els1
+            .iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some("scroll"))
+            .expect("wrapped code viewport");
+        assert_eq!(scroll1.scroll_axes, [false, false]);
+        let body_path1 = els1
+            .into_iter()
+            .find(|el| !el.exiting && el.text.as_deref() == Some(long_line.as_str()))
+            .expect("wrapped code body text")
+            .path;
+        assert_eq!(body_path1, body_path0);
+        assert_eq!(rt.selected_text().as_deref(), Some(long_line.as_str()));
+
+        // Toggling wrap back off remounts scroll-bar without disturbing path or selection.
+        rt.update(|doc, _| doc.wrapped = false);
+        rt.frame(3.0 / 60.0);
+        let els2 = rt.elements();
+        assert!(
+            els2.iter()
+                .any(|el| !el.exiting && el.key.as_deref() == Some("scroll-bar"))
+        );
+        let body_path2 = els2
+            .into_iter()
+            .find(|el| !el.exiting && el.text.as_deref() == Some(long_line.as_str()))
+            .expect("re-unwrapped code body text")
+            .path;
+        assert_eq!(body_path2, body_path0);
+        assert_eq!(rt.selected_text().as_deref(), Some(long_line.as_str()));
+    }
 }
