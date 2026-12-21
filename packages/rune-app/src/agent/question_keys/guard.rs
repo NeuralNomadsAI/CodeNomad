@@ -99,6 +99,7 @@ impl Default for RenderedRequest {
 #[derive(Default)]
 pub(in crate::agent) struct QuestionKeyGuard {
     rendered: RenderedRequest,
+    rendered_scope: Option<Rc<()>>,
     question_supported: bool,
     presented: bool,
     presentation_epoch: u64,
@@ -109,10 +110,17 @@ pub(in crate::agent) struct QuestionKeyGuard {
 impl QuestionKeyGuard {
     fn clear(&mut self) {
         self.rendered = RenderedRequest::None;
+        self.rendered_scope = None;
         self.question_supported = false;
         self.presented = false;
         self.shown_at = None;
         self.interacted = false;
+    }
+
+    fn matches_scope(&self, scope: &Rc<()>) -> bool {
+        self.rendered_scope
+            .as_ref()
+            .is_some_and(|cur| Rc::ptr_eq(cur, scope))
     }
 
     fn observe_permission(
@@ -130,6 +138,7 @@ impl QuestionKeyGuard {
             active_session,
         ));
         self.rendered = RenderedRequest::Permission(Rc::clone(&next));
+        self.rendered_scope = None;
         self.question_supported = false;
         self.presentation_epoch = self.presentation_epoch.wrapping_add(1);
         self.presented = false;
@@ -145,6 +154,7 @@ impl QuestionKeyGuard {
         {
             if self.question_supported != question_supported {
                 self.question_supported = question_supported;
+                self.rendered_scope = None;
                 self.presentation_epoch = self.presentation_epoch.wrapping_add(1);
                 self.presented = false;
                 self.shown_at = None;
@@ -154,6 +164,7 @@ impl QuestionKeyGuard {
         }
         let next = Rc::new(FormIdentity::from_form(form));
         self.rendered = RenderedRequest::Form(Rc::clone(&next));
+        self.rendered_scope = None;
         self.question_supported = question_supported;
         self.presentation_epoch = self.presentation_epoch.wrapping_add(1);
         self.presented = false;
@@ -162,12 +173,32 @@ impl QuestionKeyGuard {
         next
     }
 
-    fn presentation_epoch(&self) -> Option<u64> {
-        (!matches!(self.rendered, RenderedRequest::None)).then_some(self.presentation_epoch)
+    fn bind_presentation_scope(&mut self, scope: &Rc<()>) -> Option<u64> {
+        if matches!(self.rendered, RenderedRequest::None) {
+            self.rendered_scope = None;
+            return None;
+        }
+        match &self.rendered_scope {
+            Some(cur) if Rc::ptr_eq(cur, scope) => {}
+            None => {
+                self.rendered_scope = Some(Rc::clone(scope));
+            }
+            Some(_) => {
+                self.rendered_scope = Some(Rc::clone(scope));
+                self.presentation_epoch = self.presentation_epoch.wrapping_add(1);
+                self.presented = false;
+                self.shown_at = None;
+                self.interacted = false;
+            }
+        }
+        Some(self.presentation_epoch)
     }
 
-    fn stamp_clock(&mut self, epoch: u64, now: f64) {
-        if !matches!(self.rendered, RenderedRequest::None) && self.presentation_epoch == epoch {
+    fn stamp_clock(&mut self, scope: &Rc<()>, epoch: u64, now: f64) {
+        if !matches!(self.rendered, RenderedRequest::None)
+            && self.presentation_epoch == epoch
+            && self.matches_scope(scope)
+        {
             self.presented = true;
             if self.question_supported && self.shown_at.is_none() && now.is_finite() {
                 self.shown_at = Some(now);
@@ -287,16 +318,33 @@ impl Ui {
             .observe_form(form, supported)
     }
 
-    pub(in crate::agent) fn clear_rendered_request(&self) {
+    pub(crate) fn clear_rendered_request(&self) {
         self.question_guard.borrow_mut().clear();
     }
 
-    pub(in crate::agent) fn question_presentation_epoch(&self) -> Option<u64> {
-        self.question_guard.borrow().presentation_epoch()
-    }
-
-    pub(in crate::agent) fn stamp_question_arrival(&self, epoch: u64, now: f64) {
-        self.question_guard.borrow_mut().stamp_clock(epoch, now);
+    pub(in crate::agent) fn presentation_probe(&self, scope: &Rc<()>) -> Option<rune::El> {
+        let epoch = self
+            .question_guard
+            .borrow_mut()
+            .bind_presentation_scope(scope)?;
+        let instance_id = self.instance_id;
+        let mount_scope = Rc::clone(scope);
+        Some(
+            rune_theme_codenomad::layout::layout_probe(format!(
+                "question-arrival-{instance_id}-{epoch}"
+            ))
+            .on_mount(move |s: &mut crate::State, tx| {
+                tx.live_only();
+                if s.current_scope(&mount_scope)
+                    && let Some(a) = s.agent.as_ref()
+                    && a.instance_id == instance_id
+                {
+                    a.question_guard
+                        .borrow_mut()
+                        .stamp_clock(&mount_scope, epoch, tx.clock());
+                }
+            }),
+        )
     }
 
     pub(in crate::agent) fn note_question_interaction(&self, form_id: &str) {
@@ -356,5 +404,10 @@ impl Ui {
 
     pub(in crate::agent) fn forget_rendered_request(&self, form: bool, id: &str) {
         self.question_guard.borrow_mut().forget(form, id);
+    }
+
+    #[cfg(test)]
+    pub(in crate::agent) fn has_rendered_request(&self) -> bool {
+        !matches!(self.question_guard.borrow().rendered, RenderedRequest::None)
     }
 }

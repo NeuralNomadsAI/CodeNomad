@@ -225,10 +225,16 @@ closed choices).
   `presentation_epoch`, `presented`, `shown_at` and `interacted` in
   `QuestionKeyGuard`. `forget_pending_request` clears any settled request's
   rendered identity. Every newly presented, replaced (including same-ID
-  changes) or re-expanded request bumps `presentation_epoch` and mounts a
-  zero-size `layout::layout_probe("question-arrival-{epoch}")` whose `on_mount`
-  marks the request `presented` (and stamps `tx.clock()` for Questions) once on
-  the presentation frame, after Rune's pre-key route commit. Before running any
+  changes), scope-renewed or re-expanded request bumps `presentation_epoch` and
+  mounts one zero-size
+  `layout::layout_probe("question-arrival-{instance_id}-{epoch}")` via
+  `Ui::presentation_probe` (keyed by active agent `instance_id` and monotonic
+  epoch so swapping agent instances without an empty frame always fires
+  `on_mount`, and `renew_scope` / `Cache::take` immediately call
+  `clear_rendered_request()` to drop any `PermissionReviewDetail` and re-arm
+  cached docks) whose `on_mount` marks the request `presented` (and stamps
+  `tx.clock()` for Questions) once on the presentation frame, after Rune's
+  pre-key route commit. Before running any
   dock keyboard decision, choice, cancel or submit shortcut, `dock_keys.rs`
   verifies that the currently selected request is `presented` and matches the
   observed identity (and fences composer focus), blocking stale keys and

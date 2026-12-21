@@ -305,3 +305,244 @@ fn question_to_permission_rescued_reject_and_cancel_question_requalification_blo
         ));
     }
 }
+
+fn agent_ui_with_channels(
+    setup: impl FnOnce(&mut Ui),
+) -> (Ui, Receiver<PendingJob>, Receiver<PendingJob>) {
+    let (jobs, _jobs_rx) = bounded(4);
+    let (permissions, perm_rx) = bounded(4);
+    let (forms, form_rx) = bounded(4);
+    let (catalog, _cat_rx) = bounded(4);
+    let (stop, _stop_rx) = bounded(4);
+    let (_results_tx, results) = bounded(4);
+    let mut ui = Ui::new(Handle {
+        connection: None,
+        workspace_id: None,
+        session_id: String::new(),
+        jobs,
+        permissions,
+        permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
+        forms,
+        catalog,
+        stop,
+        results,
+    });
+    ui.online = true;
+    ui.known = true;
+    ui.permissions_lane.known = true;
+    ui.permissions_lane.reading = false;
+    ui.forms_lane.known = true;
+    ui.forms_lane.reading = false;
+    while perm_rx.try_recv().is_ok() {}
+    while form_rx.try_recv().is_ok() {}
+    setup(&mut ui);
+    (ui, perm_rx, form_rx)
+}
+
+#[test]
+fn swapping_agent_instances_without_empty_frame_fences_pre_mount_and_mounts_fresh_instance() {
+    // Agent A mounts at epoch 1; swapping directly to a brand-new Agent B (also starting at
+    // epoch 1) without an empty frame must fence queued keys before paint and still fire on_mount
+    // for Agent B so deliberate shortcuts work immediately on the next frame.
+    let (mut rt, perm_a_rx, _) = runtime_with_channels(
+        |ui| {
+            ui.permissions = vec![permission("perm-a", true)];
+            ui.reasons.insert("perm-a".into(), TextEdit::new(""));
+            ui.selected = "perm-a".into();
+        },
+        view_en,
+    );
+    rt.update(|_, tx| tx.focus("allow_once", true));
+    rt.frame(0.02);
+
+    let (agent_b, perm_b_rx, _) = agent_ui_with_channels(|ui| {
+        ui.permissions = vec![permission("perm-b", true)];
+        ui.reasons.insert("perm-b".into(), TextEdit::new(""));
+        ui.selected = "perm-b".into();
+    });
+    rt.update(|s, _| {
+        s.agent = Some(agent_b);
+        s.renew_scope();
+    });
+    rt.key(KeyEvent {
+        key: Key::Text("y".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(
+        perm_a_rx.try_recv().is_err() && perm_b_rx.try_recv().is_err(),
+        "stale key across direct agent swap must not act before the new instance mounts"
+    );
+
+    // Deliberate shortcut works immediately once the swapped instance has mounted.
+    rt.update(|_, tx| tx.focus("allow_once", true));
+    rt.frame(0.02);
+    send_key(&mut rt, Key::Text("y".into()), Mods::default());
+    assert!(perm_a_rx.try_recv().is_err());
+    assert!(
+        matches!(
+            perm_b_rx.try_recv(),
+            Ok(PendingJob::Act(Action::Permission(id, decision, _, _, _), _))
+                if id == "perm-b" && decision == "once"
+        ),
+        "fresh agent instance must mount without NodeId collision and accept deliberate shortcut"
+    );
+}
+
+#[test]
+fn cached_agent_restore_and_scope_rotation_rearm_guard_and_drop_cached_review_detail() {
+    use crate::agent_api::{ArtifactPublishReview, ArtifactVisibility, PermissionReviewDetail};
+    use crate::workspace::Cache;
+
+    // 1. Restoring a cached agent (even one parked with presented=true, interacted=true) across
+    //    `s.renew_scope()` without an empty frame must fence stale keys and re-arm the Question
+    //    800 ms window.
+    let (mut rt, _, form_a_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form("q-tab-a", vec![single_choice_field("q0")])];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-tab-a".into();
+        },
+        view_en,
+    );
+    let fast_key = crate::agent_forms::string_option_key("q0", "fast");
+    rt.frame(0.85);
+    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
+    rt.frame(0.02);
+    send_key(&mut rt, Key::Down, Mods::default());
+
+    let mut parked_a = None;
+    let (agent_b, perm_b_rx, _) = agent_ui_with_channels(|ui| {
+        ui.permissions = vec![permission("perm-tab-b", true)];
+        ui.reasons.insert("perm-tab-b".into(), TextEdit::new(""));
+        ui.selected = "perm-tab-b".into();
+    });
+    rt.update(|s, _| {
+        parked_a = Some(Cache::park_for_test(s));
+        s.agent = Some(agent_b);
+        s.renew_scope();
+    });
+    rt.frame(0.02);
+
+    rt.update(|s, _| {
+        parked_a.take().unwrap().apply(s);
+        s.renew_scope();
+    });
+    rt.key(KeyEvent {
+        key: Key::Text("1".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(
+        perm_b_rx.try_recv().is_err() && form_a_rx.try_recv().is_err(),
+        "stale key on restored cached tab must not act before mount"
+    );
+
+    // Restored Question must also re-arm its 800 ms window despite prior interaction before park.
+    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
+    rt.frame(0.02);
+    send_key(&mut rt, Key::Text("1".into()), Mods::default());
+    assert!(
+        form_a_rx.try_recv().is_err(),
+        "restored cached Question must re-arm its 800 ms arrival guard"
+    );
+    rt.frame(0.85);
+    send_key(&mut rt, Key::Text("1".into()), Mods::default());
+    assert!(matches!(
+        form_a_rx.try_recv(),
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
+            if id == "q-tab-a" && answer == json!({"q0": "fast"})
+    ));
+
+    // 2. Direct input_scope rotation (without renew_scope) also rearms presentation via probe
+    //    binding, and Cache::take / renew_scope clear rendered permission identity immediately so
+    //    no PermissionReviewDetail lingers in the guard.
+    let mut guarded = permission("perm-detail", true);
+    guarded.review_v2 = true;
+    guarded.detail = Some(PermissionReviewDetail::ArtifactPublish(Box::new(
+        ArtifactPublishReview {
+            title: "Secret".into(),
+            provider: "gist".into(),
+            destination: "gist".into(),
+            visibility: ArtifactVisibility::Private,
+        },
+    )));
+    let (mut prt, perm_rx, _) = runtime_with_channels(
+        |ui| {
+            ui.permissions = vec![guarded.clone()];
+            ui.reasons.insert("perm-detail".into(), TextEdit::new(""));
+            ui.selected = "perm-detail".into();
+        },
+        view_en,
+    );
+    prt.update(|_, tx| tx.focus("reject", true));
+    prt.frame(0.02);
+    assert!(
+        prt.state
+            .agent
+            .as_ref()
+            .unwrap()
+            .rendered_permission_matches(&guarded)
+    );
+
+    prt.update(|s, _| {
+        s.input_scope = Rc::new(());
+    });
+    prt.key(KeyEvent {
+        key: Key::Text("n".into()),
+        mods: Mods::default(),
+    });
+    prt.frame(0.02);
+    assert!(
+        perm_rx.try_recv().is_err(),
+        "direct input_scope rotation must fence stale key before fresh probe mount"
+    );
+    assert!(
+        prt.state
+            .agent
+            .as_ref()
+            .unwrap()
+            .rendered_permission_matches(&guarded),
+        "fresh probe mount after direct input_scope rotation must restore presented state"
+    );
+
+    // renew_scope() drops rendered permission identity immediately (before any frame).
+    prt.update(|s, _| s.renew_scope());
+    assert!(
+        !prt.state.agent.as_ref().unwrap().has_rendered_request()
+            && !prt
+                .state
+                .agent
+                .as_ref()
+                .unwrap()
+                .rendered_permission_matches(&guarded),
+        "renew_scope must drop rendered permission identity and review detail immediately"
+    );
+    prt.frame(0.02);
+    assert!(
+        prt.state
+            .agent
+            .as_ref()
+            .unwrap()
+            .rendered_permission_matches(&guarded)
+    );
+
+    // Cache::take() drops rendered permission identity immediately so no review detail stays in cache.
+    let mut taken = None;
+    prt.update(|s, _| {
+        taken = Some(Cache::take(s));
+    });
+    let mut scratch = crate::init();
+    taken.unwrap().apply(&mut scratch);
+    assert!(
+        !scratch.agent.as_ref().unwrap().has_rendered_request()
+            && !scratch
+                .agent
+                .as_ref()
+                .unwrap()
+                .rendered_permission_matches(&guarded),
+        "Cache::take must drop rendered permission identity before caching"
+    );
+}

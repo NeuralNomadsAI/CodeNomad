@@ -552,19 +552,7 @@ pub fn view(
                     crate::scroll_hover::HOVER_PENDING_FIELDS,
                 ))
                 .child(footer.key("pending-actions"))
-                .children(a.question_presentation_epoch().map(|epoch| {
-                    let mount_scope = scope.clone();
-                    layout::layout_probe(format!("question-arrival-{epoch}")).on_mount(
-                        move |s: &mut State, tx| {
-                            tx.live_only();
-                            if s.current_scope(&mount_scope)
-                                && let Some(a) = s.agent.as_ref()
-                            {
-                                a.stamp_question_arrival(epoch, tx.clock());
-                            }
-                        },
-                    )
-                }));
+                .children(a.presentation_probe(&scope));
             body = body.child(inner);
         }
     }
