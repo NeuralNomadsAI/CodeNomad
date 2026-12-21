@@ -166,13 +166,48 @@ checks the server, scope, project context and `scopeKey`.
   [native Preferences](../packages/rune-app/src/settings/preferences/drain.rs)
   still counts the deletion as unconfirmed.
 
+### Did the Memory switch take effect?
+
+In the [switch test](../packages/rune-app/src/settings/preferences/tests/memory.rs),
+two invalidations during the first `GET /api/memory/settings` produce one
+follow-up read. Both return `enabled: false`. Turn Memory on and leave the
+section before the `PUT` returns 503.
+
+The [setting](../packages/rune-app/src/settings/memory.rs) finishes the
+pending change even while hidden. With the same verified server and valid
+authority, it reads the setting back once. `enabled: true` confirms the
+choice. A later invalidation waits until the section becomes visible again.
+
 ## Cleanup sessions from Preferences
 
 **Tidy up** captures the authorized project directory and selected scope, including for global memory, and asks for confirmation. Changing project or scope suspends the review, clears the confirmation and invalidates the cleanup token, revoking unsent consent. Cleanup requires enabled memory, a safe entry and a fresh `cleanupWritable` probe. The probe verifies the branch through Git, accepting loose and packed refs, creates and removes temporary files in required storage directories, and opens existing entries and the index for update while preserving bytes and history. Rune requires the fresh list's `cleanupDirectory` to match the captured directory before creating a session; recheck write authority again on actual mutations.
 
-`packages/rune-app/src/settings/memory/cleanup.rs` rechecks backend, project, preference and scope before one session-creation attempt. It verifies the returned Location before activating the conversation and sending the fixed prompt. The prompt asks the agent to verify claims and tidy the chosen scope, preserve external references and unverifiable claims, and report its changes. An uncertain attempt is marked failed; **Tidy up** stays unavailable for that scope during the current **General → Memory** visit on that backend. Switching away from General and back resets the attempt state within the same Preferences window. Check the project's conversation list before retrying.
+### Where did the cleanup conversation go?
 
-The cleanup prompt restricts edits to the selected scope, requires fresh revisions, and asks for created, modified, merged, deleted, unchanged and unverifiable entries in the result. A failed post-creation check leaves the new conversation in the project's inventory.
+The [confirmation handler](../packages/rune-app/src/settings/memory/review/actions.rs)
+consumes consent once. Follow the [cleanup request](../packages/rune-app/src/settings/memory/cleanup.rs)
+through three decisions:
+
+1. **Create a session?** The client rereads the setting and the selected
+   scope. In the [project change test](../packages/rune-app/src/settings/preferences/tests/memory.rs),
+   the directory stays `/repo` but `scopeKey` changes. The request stops
+   before the session creation POST.
+2. **Send the prompt?** The [client](../crates/codenomad-client/src/settings/memory.rs)
+   checks the returned session ID and Location. The app rechecks ownership
+   and consent before sending. If a check fails after creation, look for the
+   session in the project list. The prompt asks the agent to verify claims,
+   edit only the chosen scope using fresh revisions, preserve external
+   references and unverifiable claims, and report the results.
+3. **Open the session?** A current `Prompted` result can request navigation
+   even when delivery remains unconfirmed. [`choose_after`](../packages/rune-app/src/launcher/sessions/select.rs)
+   respects a newer navigation, a pending selection or a pending history
+   search destination. In the [navigation test](../packages/rune-app/src/launcher/session_switch_ux_tests/selection.rs),
+   a pending `ses-warm` wins over `ses-other`; a later `ses-a` opens when
+   the selection has settled and the navigation ticket still matches.
+
+An unconfirmed attempt leaves **Tidy up** unavailable for that scope during
+the current visit. Check the project's sessions before retrying. Leaving
+General and returning starts a fresh visit.
 
 ## Agent conventions
 
