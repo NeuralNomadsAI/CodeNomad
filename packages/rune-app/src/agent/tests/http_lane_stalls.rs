@@ -14,7 +14,8 @@ fn pending_requests_publish_and_accept_replies_while_session_read_stalls() {
         let mut ui = super::super::Ui::new(super::super::start(http.backend.clone(), wake));
         ui.online = true;
 
-        let perm_body = json!({"data":[{"id":"perm_1","sessionID":"session","action":"bash","resources":["git status"]}]});
+        let perm_row =
+            json!({"id":"perm_1","sessionID":"session","action":"bash","resources":["git status"]});
         let mut held_session = None;
         let (mut got_perm, mut got_form, mut got_global) = (false, false, false);
         while held_session.is_none() || !got_perm || !got_form || !got_global {
@@ -29,7 +30,7 @@ fn pending_requests_publish_and_accept_replies_while_session_read_stalls() {
                 .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
             {
                 got_perm = true;
-                req.reply(200, perm_body.clone()).await;
+                req.reply(200, json!({"data":[perm_row]})).await;
             } else if req
                 .header
                 .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
@@ -66,25 +67,8 @@ fn pending_requests_publish_and_accept_replies_while_session_read_stalls() {
 
         ui.reply_permission("perm_1".into(), "once");
         assert!(ui.permissions_lane.busy);
-        let check_perm = http.accept().await;
-        assert!(
-            check_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        check_perm.reply(200, perm_body).await;
-        let reply_perm = http.accept().await;
-        assert!(reply_perm.header.starts_with(
-            "POST /workspaces/owned/instance/api/session/session/permission/perm_1/reply "
-        ));
-        reply_perm.reply(200, json!({"ok":true})).await;
-        let refresh_perm = http.accept().await;
-        assert!(
-            refresh_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        refresh_perm.reply(200, json!({"data":[]})).await;
+        super::serve_v1_permission_approval(&http, "perm_1", "once", &perm_row, json!({"data":[]}))
+            .await;
         while ui.permissions_lane.busy {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
@@ -140,8 +124,10 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
         let mut ui = super::super::Ui::new(super::super::start(http.backend.clone(), wake));
         ui.online = true;
 
-        let perm_one = json!({"data":[{"id":"perm_1","sessionID":"session","action":"bash","resources":["git status"]}]});
-        let perm_two = json!({"data":[{"id":"perm_2","sessionID":"session","action":"bash","resources":["git diff"]}]});
+        let perm_one =
+            json!({"id":"perm_1","sessionID":"session","action":"bash","resources":["git status"]});
+        let perm_two =
+            json!({"id":"perm_2","sessionID":"session","action":"bash","resources":["git diff"]});
         let mut held_form = None;
         let mut held_global_worktrees = None;
         let (mut got_session, mut got_perm) = (false, false);
@@ -162,7 +148,7 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
                 .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
             {
                 got_perm = true;
-                req.reply(200, perm_one.clone()).await;
+                req.reply(200, json!({"data":[perm_one]})).await;
             } else if req
                 .header
                 .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
@@ -197,25 +183,14 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
         assert!(ui.forms_locked());
         ui.reply_permission("perm_1".into(), "once");
         assert!(ui.permissions_lane.busy);
-        let check_perm = http.accept().await;
-        assert!(
-            check_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        check_perm.reply(200, perm_one).await;
-        let reply_perm = http.accept().await;
-        assert!(reply_perm.header.starts_with(
-            "POST /workspaces/owned/instance/api/session/session/permission/perm_1/reply "
-        ));
-        reply_perm.reply(200, json!({"ok":true})).await;
-        let refresh_perm = http.accept().await;
-        assert!(
-            refresh_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        refresh_perm.reply(200, perm_two.clone()).await;
+        super::serve_v1_permission_approval(
+            &http,
+            "perm_1",
+            "once",
+            &perm_one,
+            json!({"data":[perm_two]}),
+        )
+        .await;
         while ui.permissions_lane.busy {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
@@ -251,25 +226,8 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
 
         ui.reply_permission("perm_2".into(), "once");
         assert!(ui.permissions_lane.busy);
-        let check_perm = http.accept().await;
-        assert!(
-            check_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        check_perm.reply(200, perm_two).await;
-        let reply_perm = http.accept().await;
-        assert!(reply_perm.header.starts_with(
-            "POST /workspaces/owned/instance/api/session/session/permission/perm_2/reply "
-        ));
-        reply_perm.reply(200, json!({"ok":true})).await;
-        let refresh_perm = http.accept().await;
-        assert!(
-            refresh_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        refresh_perm.reply(200, json!({"data":[]})).await;
+        super::serve_v1_permission_approval(&http, "perm_2", "once", &perm_two, json!({"data":[]}))
+            .await;
         while !ui.idle() {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();

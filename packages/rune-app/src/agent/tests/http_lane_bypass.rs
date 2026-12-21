@@ -187,7 +187,8 @@ fn permission_and_form_reply_bypass_blocked_catalogue_read() {
         let mut ui = super::super::Ui::new(super::super::start(http.backend.clone(), wake));
         ui.online = true;
 
-        let perm_body = json!({"data":[{"id":"perm_1","sessionID":"session","action":"bash","resources":["git status"]}]});
+        let perm_row =
+            json!({"id":"perm_1","sessionID":"session","action":"bash","resources":["git status"]});
         let form_body = json!({"data":[{"id":"form_1","sessionID":"session","title":"Confirm","fields":[{"type":"string","key":"value"}]}]});
 
         let (mut got_session, mut got_perm, mut got_form, mut got_global) =
@@ -209,7 +210,7 @@ fn permission_and_form_reply_bypass_blocked_catalogue_read() {
                 .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
             {
                 got_perm = true;
-                req.reply(200, perm_body.clone()).await;
+                req.reply(200, json!({"data":[perm_row]})).await;
             } else if req
                 .header
                 .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
@@ -266,26 +267,8 @@ fn permission_and_form_reply_bypass_blocked_catalogue_read() {
             ui.blocked(),
             "composer must stay blocked while a permission reply is in flight"
         );
-        let check_perm = http.accept().await;
-        assert!(
-            check_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        check_perm.reply(200, perm_body).await;
-        let reply_perm = http.accept().await;
-        assert!(reply_perm.header.starts_with(
-            "POST /workspaces/owned/instance/api/session/session/permission/perm_1/reply "
-        ));
-        assert_eq!(reply_perm.body, json!({"decision":"once","message":""}));
-        reply_perm.reply(200, json!({"ok":true})).await;
-        let refresh_perm = http.accept().await;
-        assert!(
-            refresh_perm
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/permission ")
-        );
-        refresh_perm.reply(200, json!({"data":[]})).await;
+        super::serve_v1_permission_approval(&http, "perm_1", "once", &perm_row, json!({"data":[]}))
+            .await;
         while ui.permissions_lane.busy {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
