@@ -64,3 +64,9 @@ and refreshes Supervised permissions if needed. It rechecks the caller, endpoint
 workspace, directory and permission state before recording the attempt and
 sending `POST /api/session/{sessionId}/prompt`. In the fixture, moving the
 session outside the owned project after the environment PUT stops that POST.
+
+## Rune shell UI
+
+- `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
+- The floating panel (bottom sheet on mobile viewports `<= 720 px`) integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry, and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
+- Live updates arrive via `WorkspaceEvent::DirectThreadUpdated` (`crates/codenomad-client/src/stream/routing.rs`, `settings/watch.rs`) and trigger coalesced single-flight refreshes fenced by backend generation.

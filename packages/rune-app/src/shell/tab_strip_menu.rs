@@ -1,9 +1,9 @@
-use super::{Panels, host_supports_remote_control, notifications};
+use super::{Panels, direct, host_supports_remote_control, notifications};
 use crate::{State, breakpoints, screen, settings, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
     action_menu::{self, Item, SurfaceOptions},
-    shell::icons::{BELL, REMOTE, SETTINGS},
+    shell::icons::{BELL, CONVERSATION, REMOTE, SETTINGS},
     tabs::overflow_trigger,
 };
 use std::rc::Rc;
@@ -13,6 +13,7 @@ const POPOVER: &str = "project-tabs-actions-popover";
 
 const ITEM_PREFERENCES: &str = "tab-strip-menu-preferences";
 const ITEM_NOTIFICATIONS: &str = "tab-strip-menu-notifications";
+const ITEM_DIRECT: &str = "tab-strip-menu-direct";
 const ITEM_REMOTE: &str = "tab-strip-menu-remote";
 
 pub(crate) fn is_collapsed(s: &State) -> bool {
@@ -27,7 +28,35 @@ fn last_item_key(s: &State) -> &'static str {
     if host_supports_remote_control(s) {
         ITEM_REMOTE
     } else {
-        ITEM_NOTIFICATIONS
+        ITEM_DIRECT
+    }
+}
+
+fn combined_unread_badge(s: &State) -> Option<(String, String)> {
+    let notif = notifications::unread_badge(s);
+    let direct_count = direct::unread_count(s);
+    match (notif, direct_count) {
+        (None, 0) => None,
+        (Some(badge), 0) => Some(badge),
+        (None, count) => Some((
+            if count > 9 {
+                "9+".into()
+            } else {
+                count.to_string()
+            },
+            t("direct.unread").replace("{count}", &count.to_string()),
+        )),
+        (Some(_), direct_unread) => {
+            let total = notifications::unread_count(s).saturating_add(direct_unread);
+            Some((
+                if total > 9 {
+                    "9+".into()
+                } else {
+                    total.to_string()
+                },
+                t("toastHistory.unread").replace("{count}", &total.to_string()),
+            ))
+        }
     }
 }
 
@@ -35,7 +64,7 @@ pub(crate) fn trigger(s: &State, touch: bool, skip_tab: bool) -> El {
     notifications::sync_touch(s, touch);
     let open_now = s.shell.tab_strip_menu_open;
     let label = t("messageItem.actions.more");
-    let unread = notifications::unread_badge(s);
+    let unread = combined_unread_badge(s);
     let last = last_item_key(s);
     let scope = s.input_scope.clone();
     overflow_trigger(
@@ -84,7 +113,7 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         return;
     }
     let scope = s.input_scope.clone();
-    let mut items = Vec::with_capacity(3);
+    let mut items = Vec::with_capacity(4);
 
     items.push(menu_item(
         ITEM_PREFERENCES,
@@ -110,6 +139,22 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         screen::action_tx(&scope, |s, tx| {
             Panels::dismiss_outside(s, tx);
             notifications::open_history(s, tx);
+        }),
+    ));
+
+    let direct_title = t("direct.title");
+    let direct_label = direct::unread_badge(s).map_or_else(
+        || direct_title.to_owned(),
+        |(_, count)| format!("{direct_title} · {count}"),
+    );
+    items.push(menu_item(
+        ITEM_DIRECT,
+        &CONVERSATION,
+        direct_label,
+        direct::is_open(s),
+        screen::action_tx(&scope, |s, tx| {
+            Panels::dismiss_outside(s, tx);
+            direct::open_inbox(s, tx);
         }),
     ));
 

@@ -49,6 +49,7 @@ pub(crate) struct Preferences {
     pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
+    pub(super) direct_changed: bool,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
@@ -317,6 +318,10 @@ impl Preferences {
         &mut self,
     ) -> Vec<(Backend, codenomad_client::transport::WorkspaceEvent)> {
         std::mem::take(&mut self.sidecar_preview_events)
+    }
+
+    pub(super) fn take_direct_changed(&mut self) -> bool {
+        std::mem::take(&mut self.direct_changed)
     }
 
     pub(super) fn authentication_required(&self) -> bool {

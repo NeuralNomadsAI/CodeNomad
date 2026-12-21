@@ -115,12 +115,12 @@ impl PreferencesWatch {
                                         opened = true;
                                         connected_state.store(true, SeqCst);
                                         if e > 1 {
-                                            11 | 16 | 32 | 128 | 256
+                                            11 | 16 | 32 | 128 | 256 | 512
                                         } else {
-                                            11 | 32 | 256
+                                            11 | 32 | 256 | 512
                                         }
                                     }
-                                    Input::Hint(_, _, _) => 11 | 16 | 32 | 128 | 256,
+                                    Input::Hint(_, _, _) => 11 | 16 | 32 | 128 | 256 | 512,
                                     Input::Preferences(Owner::Config) => 1,
                                     Input::Preferences(Owner::State) => 2,
                                     Input::Preferences(Owner::Server) => 32,
@@ -128,6 +128,12 @@ impl PreferencesWatch {
                                         _,
                                         crate::transport::WorkspaceEvent::MemoryChanged,
                                     ) => 8,
+                                    Input::Workspace(
+                                        _,
+                                        crate::transport::WorkspaceEvent::DirectThreadUpdated {
+                                            ..
+                                        },
+                                    ) => 512,
                                     Input::Workspace(
                                         _,
                                         crate::transport::WorkspaceEvent::DeviceRequestsChanged,
@@ -268,6 +274,10 @@ impl PreferencesWatch {
 
     pub fn take_device_requests_changed(&self) -> bool {
         self.dirty.fetch_and(!256, SeqCst) & 256 != 0
+    }
+
+    pub fn take_direct_changed(&self) -> bool {
+        self.dirty.fetch_and(!512, SeqCst) & 512 != 0
     }
 
     pub fn take_missions(&self) -> (bool, Vec<crate::transport::WorkspaceEvent>) {

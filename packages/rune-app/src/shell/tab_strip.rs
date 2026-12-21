@@ -27,6 +27,7 @@ pub(crate) fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
             .chain(std::iter::once(super::notifications::history_entry(
                 s, touch, skip_tab,
             )))
+            .chain(std::iter::once(super::direct::entry(s, touch, skip_tab)))
             .chain(super::remote_control_entry(s, touch, skip_tab))
             .collect()
     };

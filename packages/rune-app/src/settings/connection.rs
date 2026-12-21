@@ -331,6 +331,9 @@ pub(crate) fn connection_event(
         Event::Workspace(WorkspaceEvent::MemoryChanged) => {
             s.settings.shared.borrow_mut().memory.invalidate();
         }
+        Event::Workspace(WorkspaceEvent::DirectThreadUpdated { .. }) => {
+            s.settings.shared.borrow_mut().direct_changed = true;
+        }
         Event::Workspace(WorkspaceEvent::ProvidersChanged { workspace_id }) => {
             provider_changed(s, workspace_id)
         }
@@ -458,11 +461,14 @@ pub(crate) fn connection_event(
             if affects_preferences {
                 let mut prefs = s.settings.shared.borrow_mut();
                 prefs.device_approval.invalidate();
+                prefs.direct_changed = true;
                 prefs.revalidate_transport();
                 prefs.clear_native_stream_state();
                 prefs.memory.transport(true);
                 drop(prefs);
                 provider_transport(s, true);
+            } else {
+                s.settings.shared.borrow_mut().direct_changed = true;
             }
         }
         Event::Sync(_) | Event::ReaderSync { .. } | Event::GuardedReaderSync { .. }
