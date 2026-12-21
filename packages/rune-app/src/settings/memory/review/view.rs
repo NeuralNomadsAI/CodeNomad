@@ -117,6 +117,7 @@ impl Review {
             let retry = act.clone();
             panel = panel.child(
                 layout::action_row()
+                    .key("memory-review-error-actions")
                     .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                     .child(layout::button(
                         t("settings.memory.retry"),
