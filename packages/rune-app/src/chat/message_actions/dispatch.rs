@@ -245,7 +245,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let owner = &mut s.transcript_display.messages;
     if let Some((fence, read)) = &owner.read {
-        if let Ok(result) = read.try_recv() {
+        // A sender can queue the reply and close immediately after an empty poll.
+        let receipt = read.try_recv();
+        if let Ok(result) = receipt {
             let current = fence.is_current();
             owner.read = None;
             if !current && !owner.refresh_boundary && !owner.retried_boundary {
@@ -272,7 +274,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.revision += 1;
             }
             changed = true;
-        } else if read.is_closed() {
+        } else if let Err(codenomad_client::TryRecvError::Closed) = receipt {
             owner.read = None;
         }
     }

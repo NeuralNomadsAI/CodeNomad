@@ -215,7 +215,7 @@ fn audit_chat_failed_palette_redo_recovers_the_latest_window_after_same_boundary
                 )
                 .await;
             crate::files::test_http::wait(async {
-                while !s.transcript_display.messages.can_restore() {
+                while s.transcript_display.messages.read.is_some() {
                     poll(&mut s, &mut tx);
                     tokio::task::yield_now().await;
                 }
@@ -223,7 +223,8 @@ fn audit_chat_failed_palette_redo_recovers_the_latest_window_after_same_boundary
             .await;
             assert_eq!(
                 s.transcript_display.messages.confirmed_revert(),
-                Some(boundary)
+                Some(boundary),
+                "the completed read must restore the boundary (page_first={page_first})"
             );
             if !page_first {
                 install(&mut s);
