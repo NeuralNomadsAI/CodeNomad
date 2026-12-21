@@ -190,6 +190,13 @@ fn apply_detail(
     rt.frame(0.02);
 }
 
+fn poll_agent(rt: &mut Runtime<State>) {
+    rt.update(|s, _| {
+        s.agent.as_mut().unwrap().poll();
+    });
+    rt.frame(0.02);
+}
+
 fn load_target_for(ui: &Ui, id: &str) -> ReviewLoadTarget {
     let perm = ui.permissions.iter().find(|p| p.id == id).unwrap();
     ReviewLoadTarget {
@@ -211,7 +218,7 @@ fn deferred_guarded_detail_loads_only_on_explicit_demand_and_renders_typed_proje
     let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
         ui.apply_permissions(Some(vec![auto, plain_diff]));
     });
-    rt.update(|s, _| s.agent.as_mut().unwrap().poll());
+    poll_agent(&mut rt);
     assert!(
         perm_rx.try_recv().is_err(),
         "deferred guarded permission must not auto-fetch detail"
