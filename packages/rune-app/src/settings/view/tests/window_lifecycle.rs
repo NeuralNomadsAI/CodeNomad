@@ -122,9 +122,7 @@ fn native_preferences_guards_close_and_section_switch_for_memory_editor() {
         "section switch must be blocked during in-flight memory write"
     );
     assert!(
-        !runtime
-            .state
-            .apply_requested_section(Section::Conversation, None),
+        !runtime.state.apply_requested_section(Section::Conversation),
         "programmatic section switch must be refused during in-flight memory write"
     );
     assert!(
@@ -144,7 +142,7 @@ fn native_preferences_guards_close_and_section_switch_for_memory_editor() {
     unsaved.memory_editor.fixture_dirty();
     unsaved.select_nav_section(Section::Conversation.nav_key(), None);
     assert_eq!(unsaved.section, Section::General);
-    assert!(!unsaved.apply_requested_section(Section::Conversation, None));
+    assert!(!unsaved.apply_requested_section(Section::Conversation));
 
     // 3. Clean idle memory editor must close cleanly when switching away from General.
     let mut clean = Window::new(shared, Rc::new(Cell::new(false)));
