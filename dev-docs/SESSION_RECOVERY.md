@@ -31,6 +31,31 @@ cover the distinction between empty and populated parts. On close or auth expiry
 admitted shell receipts and keeps current-epoch inbox evidence
 (`recovery/transport/tests.rs`).
 
+## Why does Send wait after a model selection?
+
+An agent or model change can arrive while a local selection is in flight.
+The [transport](../crates/codenomad-client/src/recovery/transport/native_events.rs)
+routes both `session.agent.selected` and `session.model.selected` to
+`AgentLane::Session`. The [lane test](../crates/codenomad-client/src/recovery/transport/tests.rs)
+checks both names. [Chat](../packages/rune-app/src/chat/events/dispatch.rs)
+requests a session read with `refresh_session(false)`. If a read or action
+is already running, [the controls](../packages/rune-app/src/agent/poll.rs)
+coalesce requests into one follow-up read.
+
+Follow `previous` and `next` in the
+[selection test](../packages/rune-app/src/agent/tests/session_models.rs):
+
+1. **Rejected selection.** A session event arrives while the model change
+   is pending. The rejection leaves `previous` selected. The follow-up read
+   confirms that selection and releases Send. Recent models stays empty.
+2. **Accepted selection, newer activity.** The session becomes idle and
+   the model generation advances to 1. The generation 0 action reply still
+   says running. [`apply_session`](../packages/rune-app/src/agent/session.rs)
+   preserves the newer idle observation. Send waits for the generation 1
+   read, which confirms `next` and idle. Only then does
+   [the composer](../packages/rune-app/src/composer/recall/persistence.rs)
+   add `fixture/next` to recent models.
+
 ## Display acknowledgement
 
 In the [restart fixture](../packages/rune-app/src/shell/sidebar/tests/status_badges.rs),

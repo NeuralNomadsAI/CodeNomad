@@ -157,6 +157,30 @@ before the client applies a late result.
 
 ### Preparing Hex again after cancellation
 
+Why can **Resume Hex activation** show the full download size? The button
+records an interrupted attempt. The byte count comes from a fresh inspection.
+
+In the [Voice settings test](../packages/rune-app/src/settings/speech/device/tests.rs),
+cancel at 512 of 4,096 bytes and leave Voice before `Cancelled` arrives.
+[`close`](../packages/rune-app/src/settings/speech/device.rs) keeps the
+resume flag and discards the pending event receiver. On return, the
+[settings poll](../packages/rune-app/src/settings/speech/device/runtime.rs)
+loads a new plan. The fixture supplies 2,048 bytes remaining for the voice
+activity detector. The [button](../packages/rune-app/src/settings/speech/view/dictation.rs)
+starts preparation with that plan's ID when the user chooses Resume.
+
+For a missing artifact, compare two `.part` files:
+
+- The [partial download test](../packages/rune-app/src/platform/speech/hex/prepare/tests.rs)
+  leaves 4,096 bytes on disk. The plan ID changes and the remaining total
+  falls by 4,096 bytes.
+- The Voice settings test creates a partial file exactly as large as the
+  expected detector. [Inspection](../packages/rune-app/src/platform/speech/hex/prepare/inspect.rs)
+  budgets the entire artifact because preparation discards a full-size
+  partial. An exact-size file at the final path goes through verification.
+
+### When the cache stays busy
+
 The [preparation task](../packages/rune-app/src/platform/speech/hex/prepare/pipeline.rs)
 holds a loopback listener while it checks and installs artifacts. The
 [Rust lock](../packages/rune-app/src/platform/speech/hex/prepare/storage.rs)
