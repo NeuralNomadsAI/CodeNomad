@@ -98,6 +98,12 @@ protect different operations:
 
 [`delete_in_roots`](../packages/rune-app/src/platform/data_profiles/manage.rs) takes exclusive non-blocking `<scope>.windows.lock` (`presence::idle_windows(..., true)`, failing closed as `InUse`), checks `windows-live.lock`, and rechecks [`rune_lock_status`](../packages/rune-app/src/platform/data_profiles/inspect.rs) and `dir_in_use` before each removal.
 
+The [attachment guard](../packages/rune-app/src/platform/host/lease.rs)
+explicitly unlocks the deletion gate and successful presence probes before
+closing their descriptors. On Unix a child process can still hold a duplicate
+between fork and exec. The first-window test keeps that duplicate open while
+the next launch acquires the gate.
+
 Compare the [selection tests](../packages/rune-app/src/platform/data_profiles/selection/tests.rs),
 [presence test](../packages/rune-app/src/platform/data_profiles/presence.rs)
 and [backend lease test](../packages/rune-app/src/platform/host/tests/desktop_launch.rs):

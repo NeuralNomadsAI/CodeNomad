@@ -339,6 +339,9 @@ fn diagnosis_boot_resolve_delete_excludes_first_window_before_registry_creation(
     let delete = || delete_in_roots(&roots, None, &format!("scope:{name}"));
     // Pause deletion after its idle check, before removing the only shared scope.
     let guard = presence::idle_windows(&dir, true).unwrap();
+    // A fork can retain a duplicate until exec, even after the parent releases the gate.
+    #[cfg(unix)]
+    let _dup_before_exec = guard.as_ref().unwrap().clone_lock_for_test();
     assert!(
         Window::open(dir.clone(), Start::Ordinary)
             .unwrap()

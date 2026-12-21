@@ -50,7 +50,7 @@ pub(crate) fn opening_window(directory: &Path) -> io::Result<Option<crate::host:
     crate::host::hold_attached(&gate_path(directory)).map(Some)
 }
 
-fn deletion_guard(directory: &Path) -> Result<fs::File, ProfileStatus> {
+fn deletion_guard(directory: &Path) -> Result<crate::host::AttachHold, ProfileStatus> {
     use ProfileStatus::{InUse, Unknown};
     let root = directory.parent().ok_or(Unknown)?;
     for parent in [root.parent().ok_or(Unknown)?, root] {
@@ -65,23 +65,22 @@ fn deletion_guard(directory: &Path) -> Result<fs::File, ProfileStatus> {
         Ok(meta) if meta.is_file() && !linked(&meta) => false,
         _ => return Err(Unknown),
     };
-    let guard = OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create_new(create)
         .open(path)
         .map_err(|_| Unknown)?;
-    guard.try_lock().map_err(|error| match error {
+    crate::host::AttachHold::try_exclusive(file).map_err(|error| match error {
         fs::TryLockError::WouldBlock => InUse,
         fs::TryLockError::Error(_) => Unknown,
-    })?;
-    Ok(guard)
+    })
 }
 
 pub(super) fn idle_windows(
     directory: &Path,
     deleting: bool,
-) -> Result<Option<fs::File>, ProfileStatus> {
+) -> Result<Option<crate::host::AttachHold>, ProfileStatus> {
     use ProfileStatus::{Available, Unknown};
     let guard = deleting.then(|| deletion_guard(directory)).transpose()?;
     match fs::symlink_metadata(directory) {
