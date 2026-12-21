@@ -95,14 +95,8 @@ pub(crate) struct SharedSideCars {
 enum MutationOutcome {
     Saved(SideCar),
     Deleted(String),
-    Refused {
-        is_form: bool,
-        message: String,
-    },
-    Uncertain {
-        is_form: bool,
-        message: String,
-    },
+    Refused { is_form: bool, message: String },
+    Uncertain { is_form: bool, message: String },
 }
 
 enum ExpectedSideCarOp {
