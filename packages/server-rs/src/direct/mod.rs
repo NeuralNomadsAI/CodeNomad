@@ -5,9 +5,9 @@ mod delivery;
 mod guard_tests;
 pub mod model;
 mod routes;
-mod store;
+pub mod store;
 #[cfg(test)]
 mod tests;
 
-pub use routes::{bridge, routes};
+pub use routes::{bridge, routes, submit_user_reply};
 pub use store::DirectState;

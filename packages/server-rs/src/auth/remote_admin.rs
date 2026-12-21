@@ -43,6 +43,7 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
         "/sidecars/",
         "/previews/",
         "/api/push/",
+        "/api/telegram/",
     ];
     LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
 }
