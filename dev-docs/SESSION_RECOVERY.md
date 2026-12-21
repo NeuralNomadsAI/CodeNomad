@@ -396,6 +396,43 @@ restart, reconciling pending copies across matching open and stashed tabs
 returns undelivered bundles, and a delivered bundle follows the receiving
 occurrence.
 
+### When a temporary project closes
+
+After [Discard](PROJECTS.md#temporary-projects), the tab can disappear before
+the [server finishes deleting the project](architecture.md#discarding-a-temporary-project).
+[`stash_for_discard`](../packages/rune-app/src/workspace/state/temporary/lifecycle.rs)
+sets the tab aside. If active, it yields to a neighbor or a blank tab.
+[`snapshot_with_stashed`](../packages/rune-app/src/workspace/state/snapshot.rs)
+includes the stashed tab in the exit snapshot.
+
+If `workspace.stopped` arrives first,
+[`detach_stopped_temporary`](../packages/rune-app/src/workspace/state/temporary/reconcile.rs)
+takes `discarding` via `take_stopped`, so a late reply (including `500`) is
+ignored. A stop marked deleted without folder retention purges drafts.
+Otherwise the client keeps drafts. If file edits, device attachments,
+oversized drafts or Form answers need the live tab, it clears the dead
+binding and restores the tab.
+
+If the HTTP reply wins, [`poll`](../packages/rune-app/src/shell/temporary/poll.rs)
+checks the [structured error code](../crates/codenomad-client/src/temporary_workspaces.rs):
+
+- **`204`:** purges drafts (`finish_discarded`).
+- **`temporary_not_found` (`404` or registry `500`):** keeps sibling marks,
+  skips another `DELETE`, and restores in-memory work after `clear_dead_binding`
+  or detaches keeping drafts.
+- **`temporary_not_temporary`:** clears marks and restores in-memory work or
+  detaches keeping drafts and releasing the workspace.
+- **Other failures:** `restore_stashed` reinserts the tab. It reactivates a
+  previously active tab only if the neighbor is idle. A `401` requests
+  sign-in. After an ordinary refusal of `onlyIfEmpty`, a still-temporary
+  tab can offer **Keep / Discard / Cancel** if the neighbor is idle and the
+  dialog can open. Otherwise the client reports the error.
+
+Witnesses:
+[discard_recovery_and_sync.rs](../packages/rune-app/src/shell/temporary/tests/discard_recovery_and_sync.rs),
+[close_dialog_and_focus.rs](../packages/rune-app/src/shell/temporary/tests/close_dialog_and_focus.rs),
+[temporary/tests.rs](../packages/rune-app/src/workspace/state/temporary/tests.rs).
+
 ### Unconfirmed sends
 
 An unconfirmed prompt blocks further ordinary sends in that conversation.
