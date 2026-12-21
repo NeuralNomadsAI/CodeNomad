@@ -211,6 +211,9 @@ pub(super) fn handle_observed_running(s: &mut State, running: bool, version: u64
     if let Some(agent) = &mut s.agent {
         agent.observe_running(running);
     }
+    if !running && !s.phase.running() && !s.agent.as_ref().is_some_and(|a| a.running) {
+        s.composer.escape_abort_at = None;
+    }
 }
 
 pub(super) fn handle_preferences(s: &mut State, owner: codenomad_client::settings::Owner) {

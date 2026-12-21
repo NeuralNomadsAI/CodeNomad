@@ -76,6 +76,7 @@ pub(in crate::composer) fn start(s: &mut State, id: &str, tx: &mut Tx) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    crate::composer::shortcuts::clear_idle_escape_abort(s);
     let Some(pending) = &s.composer.draft_check.pending else {
         return false;
     };

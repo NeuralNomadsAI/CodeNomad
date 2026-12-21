@@ -134,8 +134,22 @@ fn m4_active_catalog_shortcuts_are_wired() {
     );
     assert!(rt.state.composer.escape_abort_at.is_none());
 
-    // Mod+Shift+L (switch-to-info) honors opencode-admin capability and opens OpenCode settings.
+    // Returning to idle clears an armed single-Escape debounce without waiting for another keypress.
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.composer.escape_abort_at.is_some());
     rt.state.phase = Phase::Ready;
+    if let Some(agent) = rt.state.agent.as_mut() {
+        agent.running = false;
+    }
+    rt.update(|s, tx| {
+        let _ = crate::composer::poll_draft_check(s, tx);
+    });
+    assert!(
+        rt.state.composer.escape_abort_at.is_none(),
+        "transition to idle must clear armed escape_abort_at"
+    );
+
+    // Mod+Shift+L (switch-to-info) honors opencode-admin capability and opens OpenCode settings.
     assert!(!settings::has_window(&rt.state));
     send_key(&mut rt, Key::Command('l'), primary_mods(true));
     assert!(

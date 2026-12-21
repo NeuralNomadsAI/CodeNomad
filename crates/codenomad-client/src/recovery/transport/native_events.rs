@@ -323,21 +323,22 @@ impl TransportLoop<'_> {
         }
         match kind {
             "session.retry.scheduled" => {
-                if let Some(msg) = Backend::extract_error_message(&native["data"]["error"]) {
-                    self.backend.set_session_retry(Some(msg));
+                if let Some(err) = Backend::extract_error(&native["data"]["error"]) {
+                    self.backend.set_session_retry_detail(Some(err));
                 }
             }
             "session.execution.failed" => {
                 self.backend.set_session_retry(None);
-                if let Some(msg) = Backend::extract_error_message(&native["data"]["error"]) {
+                if let Some(err) = Backend::extract_error(&native["data"]["error"]) {
                     if let Some(msg_id) = native["data"]["assistantMessageID"]
                         .as_str()
                         .or_else(|| native["id"].as_str())
                         .filter(|id| history::valid_id(id))
                     {
-                        self.backend.record_message_error(msg_id, msg.clone());
+                        self.backend
+                            .record_message_error_detail(msg_id, err.clone());
                     }
-                    self.backend.set_pending_execution_error(Some(msg));
+                    self.backend.set_pending_execution_error_detail(Some(err));
                 }
             }
             "session.execution.started"
