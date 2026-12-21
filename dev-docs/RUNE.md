@@ -305,6 +305,37 @@ For a reconnect, follow `terminal_ruptures_block_stale_reads_and_resume_after_re
 Clear the attachment log and close the incoming channel. The log stays
 empty until a fresh connection triggers both reads again.
 
+#### Which tabs lose access when a connection expires?
+
+In the [two-server fixture](../packages/rune-app/src/chat/media/binding_tests.rs),
+tabs 0 and 1 share a connection to `srv-a`. Tab 2 uses `srv-b`. Both
+servers call the workspace `owned` and the session `ses_short`. Clear
+both attachment logs and expire tab 0 while tab 2 is active.
+
+1. Compare the picture backend with the expired client using
+   [`same_connection`](../crates/codenomad-client/src/http/auth.rs).
+   [`authentication_required`](../packages/rune-app/src/settings/connection.rs)
+   requests revocation before comparing the expired client with the current
+   connection. Check that tab 2 keeps both enlargement buttons
+   without a fresh read. Revisit tabs 1 and 0: expect zero reads on A.
+2. Repeat with tab 1 active. [`poll_cached`](../packages/rune-app/src/workspace/state/observation.rs)
+   parks the active tab while processing tab 0. [Settings](../packages/rune-app/src/settings/mod.rs)
+   records the expired client during that interval. When the
+   [workspace poll](../packages/rune-app/src/workspace/state/polling.rs)
+   restores the workspace, `resume_workspace_picture_unbinds` repeats the
+   check across the active transcript, cached tabs and stashed temporary tab.
+   Inspect tab 1 for any remaining `-enlarge` buttons.
+3. Replace A's client while tab 0 is cached. In
+   [`renew_connection`](../packages/rune-app/src/workspace/state/lifecycle.rs),
+   follow `rebind_after_send` for the saved session. Expect zero reads on
+   the old connection and two visible attachments after the new binding.
+
+For a catalogue `Stopped` event, inspect
+[`unbind_stopped_pictures`](../packages/rune-app/src/workspace/state/panel_state/detached.rs).
+It matches the workspace ID and, when available, the catalogue connection.
+Check the picture binding directly: `deliver_detached_events` also reports
+events handled by Git, Files and status services.
+
 ### Switching images while a read is pending
 
 Open `First.png` with **Enter** in the [navigation tests](../packages/rune-app/src/chat/media/navigation_tests.rs).
