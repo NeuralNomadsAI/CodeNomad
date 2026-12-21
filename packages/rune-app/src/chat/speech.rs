@@ -499,6 +499,11 @@ mod tests {
         assert_eq!(queue[0].0, crate::history::MAX_ROWS.to_string());
         stop(&mut s);
         poll(&mut s);
+        let seen = &s.transcript_display.messages.speech.spoken_ids;
+        assert_eq!(seen.len(), crate::history::MAX_ROWS);
+        assert!(seen.contains("0"));
+        assert!(!seen.contains(&(crate::history::MAX_ROWS - 1).to_string()));
+        poll(&mut s);
         assert!(s.transcript_display.messages.speech.queue.is_empty());
     }
 

@@ -122,8 +122,8 @@ Follow `classic_keeps_resident_history_silent_as_the_window_changes` in
 start with 513 completed replies and page up to the
 [history limit](../crates/codenomad-client/src/history.rs). The queue stays
 empty. Replace the last reply while keeping the first loaded. Two polls
-queue just the replacement. After **Stop playback**, another poll leaves
-the queue empty.
+queue just the replacement. After **Stop playback**, the first poll drops
+the displaced ID. The next poll still leaves the queue empty.
 
 ## A read-aloud request finishes without sound
 
