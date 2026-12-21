@@ -138,8 +138,9 @@ closed choices).
   that the currently selected request matches what was painted, blocking stale
   keys across `Question -> Permission`, `Question -> Form`, `Form -> Permission`
   or `Permission -> Permission` replacements until the next frame paints; the
-  `answer-question` click handler checks the same `Rc<FormIdentity>` so reused
-  Form IDs cannot submit stale clicks. Each newly presented, replaced or
+  `answer-question` and `cancel-question` click handlers check the same
+  `Rc<FormIdentity>` (plus open dock, active selection and permission priority)
+  so stale clicks on reused or superseded Forms cannot act before paint. Each newly presented, replaced or
   re-expanded Question bumps `presentation_epoch` and mounts a zero-size
   `layout::layout_probe("question-arrival-{epoch}")` whose `on_mount` stamps
   `tx.clock()` once on the presentation frame (even when `id` and layout height

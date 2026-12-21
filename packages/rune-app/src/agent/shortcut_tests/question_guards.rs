@@ -871,46 +871,92 @@ fn question_replaced_by_permission_before_paint_never_approves_or_denies_permiss
 }
 
 #[test]
-fn stale_submit_click_on_reused_form_id_blocks_until_replacement_paints() {
-    let (mut rt, perm_rx, form_rx) = runtime_with_channels(
-        |ui| {
-            ui.forms = vec![question_form("q-reuse", vec![single_choice_field("q0")])];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-reuse".into();
-        },
-        view_en,
-    );
-    rt.frame(0.02);
-    let (bx, by) = rt
-        .find("answer-question")
-        .expect("mounted answer-question button");
-
-    // Replace q-reuse in place with a different Form (reused id, changed kind/prompt) before paint,
-    // queue ONE click on the old button, advance one frame, then verify both channels stayed empty.
+fn stale_form_action_clicks_block_on_reused_id_selection_collapse_and_homonymous_permission() {
     let mut replaced_field = single_choice_field("q0");
     replaced_field["description"] = json!("Approve production deploy?");
     let replaced = Form {
         kind: None,
         ..question_form("q-reuse", vec![replaced_field])
     };
-    rt.update(|s, _| {
-        let a = s.agent.as_mut().unwrap();
-        a.forms = vec![replaced.clone()];
-        crate::agent_forms::seed(&a.forms, &mut a.drafts);
-    });
-    rt.pointer_down(bx, by);
-    rt.pointer_up(bx, by);
-    rt.frame(0.02);
-    assert!(
-        perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
-        "stale pointer click on reused Form id must not submit when drained before replacement paints"
-    );
 
-    // After the replacement has painted, a deliberate click submits with expected_kind == None.
-    click(&mut rt, "answer-question");
-    assert!(perm_rx.try_recv().is_err());
-    assert!(matches!(
-        form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, _, _, _, None), _)) if id == "q-reuse"
-    ));
+    for button in ["answer-question", "cancel-question"] {
+        // 1. Reused Form ID with changed kind/prompt before paint: stale click blocks, then
+        //    deliberate click on the newly painted Form performs the expected action.
+        let (mut rt, perm_rx, form_rx) = runtime_with_channels(
+            |ui| {
+                ui.forms = vec![question_form("q-reuse", vec![single_choice_field("q0")])];
+                crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                ui.selected = "q-reuse".into();
+            },
+            view_en,
+        );
+        rt.frame(0.02);
+        let (bx, by) = rt
+            .find(button)
+            .unwrap_or_else(|| panic!("missing {button}"));
+        rt.update(|s, _| {
+            let a = s.agent.as_mut().unwrap();
+            a.forms = vec![replaced.clone()];
+            crate::agent_forms::seed(&a.forms, &mut a.drafts);
+        });
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.02);
+        assert!(
+            perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
+            "stale {button} click on reused Form id must block before replacement paints"
+        );
+        click(&mut rt, button);
+        assert!(perm_rx.try_recv().is_err());
+        match (button, form_rx.try_recv()) {
+            ("answer-question", Ok(PendingJob::Act(Action::Answer(id, _, _, _, None), _)))
+                if id == "q-reuse" => {}
+            ("cancel-question", Ok(PendingJob::Act(Action::Cancel(id, _), _)))
+                if id == "q-reuse" => {}
+            other => panic!(
+                "expected deliberate {button} action after paint, got {}",
+                other.1.is_ok()
+            ),
+        }
+
+        // 2. Old Form stays queued in a.forms, but active selection moved, dock collapsed, or a
+        //    homonymous Permission took priority before paint -> stale click must be ignored.
+        let mutations: [fn(&mut Ui); 3] = [
+            |a| {
+                a.forms
+                    .push(question_form("q-other", vec![single_choice_field("q0")]));
+                crate::agent_forms::seed(&a.forms, &mut a.drafts);
+                a.selected = "q-other".into();
+            },
+            |a| {
+                a.dock_collapsed = true;
+            },
+            |a| {
+                a.permissions.push(permission("q-reuse", true));
+                a.reasons.insert("q-reuse".into(), TextEdit::new(""));
+            },
+        ];
+        for mutate in mutations {
+            let (mut mrt, mperm_rx, mform_rx) = runtime_with_channels(
+                |ui| {
+                    ui.forms = vec![question_form("q-reuse", vec![single_choice_field("q0")])];
+                    crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                    ui.selected = "q-reuse".into();
+                },
+                view_en,
+            );
+            mrt.frame(0.02);
+            let (mx, my) = mrt
+                .find(button)
+                .unwrap_or_else(|| panic!("missing {button}"));
+            mrt.update(|s, _| mutate(s.agent.as_mut().unwrap()));
+            mrt.pointer_down(mx, my);
+            mrt.pointer_up(mx, my);
+            mrt.frame(0.02);
+            assert!(
+                mperm_rx.try_recv().is_err() && mform_rx.try_recv().is_err(),
+                "stale {button} click must block when selection, dock state or homonymous permission changed"
+            );
+        }
+    }
 }

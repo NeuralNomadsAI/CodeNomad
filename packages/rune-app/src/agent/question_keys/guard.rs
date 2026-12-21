@@ -251,7 +251,10 @@ impl Ui {
         &self,
         expected: &Rc<FormIdentity>,
     ) -> bool {
-        self.question_guard.borrow().matches_form_rc(expected)
+        !self.dock_collapsed
+            && self.selected == expected.id
+            && !self.permissions.iter().any(|p| p.id == expected.id)
+            && self.question_guard.borrow().matches_form_rc(expected)
             && self
                 .forms
                 .iter()

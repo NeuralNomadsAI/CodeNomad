@@ -208,7 +208,7 @@ fn actions_with_eval(
         return rune::el();
     };
     let scope = s.input_scope.clone();
-    let cancel = expected.id.clone();
+    let cancel_expected = Rc::clone(&expected);
     let submit_label = if a.forms_mutating() {
         t("formRequest.submitting")
     } else {
@@ -219,8 +219,10 @@ fn actions_with_eval(
             t("formRequest.cancel"),
             a.forms_locked(),
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                if let Some(a) = s.agent.as_mut() {
-                    a.cancel_form(cancel.clone());
+                if let Some(a) = s.agent.as_mut()
+                    && a.matches_rendered_form_identity(&cancel_expected)
+                {
+                    a.cancel_form(cancel_expected.id.clone());
                     tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),
