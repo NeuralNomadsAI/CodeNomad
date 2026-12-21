@@ -492,12 +492,47 @@ leaves the current draft and its notices alone.
 
 ### How does a draft media mention attach?
 
-Open the [draft media fixture](../packages/rune-app/src/composer/picker/tests/draft_media.rs).
-[`composer/draft_media.rs`](../packages/rune-app/src/composer/draft_media.rs) exposes only non-empty `image/*`, `audio/*` and `video/*` `Attachment::Device` entries already in the current draft (picked, pasted, dropped, restored or recalled), keeping `Weak<[u8]>` references so byte buffers are never cloned and `sole_owner_bytes` stays exact. Text snapshots, project files, external history and missing restored parts stay excluded.
+Start with two files named `photo.png` in the
+[draft media fixture](../packages/rune-app/src/composer/picker/tests/draft_media.rs).
+Type `@photo`. **Tab** completes `@photo.png` and leaves the picker open.
+Highlight `photo.png (#2)`, swap the two attachments, then press **Enter**.
+The bytes `SECOND_PNG` now occupy the first slot and receive `[Image #1]`.
+The row number distinguishes names. The marker number comes from the
+unused numbers for that media kind.
 
-Selecting an entry reuses its canonical unique marker (`[Image #N]`, `[Audio #N]` or `[Video #N]`) or allocates the next unused number in place without adding a second `Attachment::Device`. **Tab** completes without allocating a marker; **Shift+Enter** inserts the marker without creating `Attachment::Path`. Picker identity tracks name, MIME, canonical and raw token, pointer and occurrence so replacements or shared-`Arc` duplicates never redirect keyboard selection.
+[`DraftMedia::find_in_draft`](../packages/rune-app/src/composer/draft_media.rs)
+checks the buffer identity, length, occurrence, name, MIME, kind and raw
+token. The picker holds `Weak<[u8]>` references to non-empty image, audio
+and video device attachments in the current draft. Removing the selected
+file before activation leaves the typed query intact. Selecting an existing
+file reuses its unique canonical marker or allocates one in place.
+**Shift+Enter** inserts the marker without adding a path attachment.
 
-At send time, [`draft/submission.rs`](../packages/rune-app/src/composer/draft/submission.rs) matches each unique canonical token through [`tokens::mention_span`](../packages/rune-app/src/composer/tokens.rs) on the final projected text (after path resolution and long-paste expansion), skipping literal spans, expanded pastes and spans already claimed by an earlier file, and writes its UTF-16 `Prompt::File.mention`. Non-canonical or duplicated restored tokens never produce a mention or delete prose on chip removal; partial-selection `delete_mention` keeps a device attachment only when an intact occurrence survives outside the deleted span.
+#### Which occurrence reaches the prompt?
+
+In the `msg_media` case, inspect `prompt.text` after
+[`Draft::prepare`](../packages/rune-app/src/composer/draft/submission.rs)
+resolves paths and expands the long paste:
+
+```text
+See [Image #1] 🦀 decoy [Image #1] expanded ./src/main.rs [Image #1], [Audio #1] [Video #1] [Image #1]
+```
+
+The first marker is literal text. The second belongs to the expanded
+paste. [`mention_span`](../packages/rune-app/src/composer/tokens.rs) skips
+both and any range already claimed by another file. The third marker
+starts at UTF-8 byte 60. The image's `mention` uses UTF-16 code units:
+`start: 58`, `end: 68` (exclusive). The crab takes four UTF-8 bytes and
+two UTF-16 units. The last marker reuses the same image. The prompt has
+four files: image, audio, video and the project file.
+
+Compare `msg_safe`: two restored images claim `[Image #1]`, one claims
+`hello`, and another claims an audio marker. All four files have
+`mention: None`. Removing a contested or invalid marker's attachment
+leaves the prose intact. For a valid marker repeated twice,
+[`delete_mention`](../packages/rune-app/src/composer/draft.rs) keeps the
+attachment when only the first occurrence is deleted. Extending that
+selection into the second occurrence detaches it.
 
 ### Pasting into a changing draft
 
