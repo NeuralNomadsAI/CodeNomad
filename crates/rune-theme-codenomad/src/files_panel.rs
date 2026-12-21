@@ -5,7 +5,7 @@ use crate::{
     primitives::{ScrollBookmark, scroll},
     tokens,
 };
-use rune::{El, Key, ScrollSpec, Tx, col};
+use rune::{El, Key, Mods, ScrollSpec, Tx, col};
 
 pub const PANEL_KEY: &str = "git-panel";
 
@@ -30,8 +30,11 @@ fn list_min_height() -> f32 {
 
 /// Permanent native vertical scroller for the Files panel, active only when its chrome plus the
 /// bounded list floor overflows the available height.
-pub fn panel() -> El {
+pub fn panel(title: &str) -> El {
     col()
+        .key(PANEL_KEY)
+        .role("region")
+        .label(title)
         .full_width()
         .full_height()
         .min_h(0.0)
@@ -51,16 +54,6 @@ pub fn pane_column() -> El {
     col().full_width().grow(1.0)
 }
 
-/// Wraps a Workspace checkout surface: flows directly inside `git-panel` when hosted, or retains
-/// its own overlay root when rendered without an enclosing `git-panel`.
-pub fn checkout_container(surface: El, local_overlays: Vec<El>, hosted: bool) -> El {
-    if hosted {
-        pane_column().child(surface)
-    } else {
-        crate::workspace_tree::with_actions(surface, local_overlays)
-    }
-}
-
 fn reveal_viewport(tx: &mut Tx, key: &'static str) {
     tx.scroll_into_view_in(PANEL_KEY, key);
 }
@@ -74,15 +67,13 @@ pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) ->
         .on_focus_within_change_any(move |within, tx| {
             if within {
                 reveal_viewport(tx, key);
-                if let Some(path) = tx.focused_path() {
+                if let Some(path) = tx.focused_path().map(str::to_owned) {
                     tx.scroll_into_view_in(key, path);
                 }
             }
         })
         .on_key_preview(move |_: &mut S, ev, tx| {
-            if !ev.mods.ctrl
-                && !ev.mods.alt
-                && !ev.mods.meta
+            if matches!(ev.mods, Mods::NONE | Mods::SHIFT)
                 && matches!(
                     ev.key,
                     Key::Tab
@@ -106,7 +97,7 @@ pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) ->
 mod tests {
     use super::*;
     use crate::git_panel;
-    use rune::{Env, KeyEvent, Mods, Runtime};
+    use rune::{Env, KeyEvent, Runtime};
 
     #[test]
     fn nested_scrollers_keep_rows_and_bar_reachable_under_touch_and_soft_keyboard() {
@@ -162,11 +153,7 @@ mod tests {
                             .key(format!("row-{n}"))
                         }))
                         .hover_scrollbar();
-                    let root = panel()
-                        .key(PANEL_KEY)
-                        .child(top)
-                        .child(mode_bar)
-                        .child(list);
+                    let root = panel("Files").child(top).child(mode_bar).child(list);
                     layout::web_root(
                         git_panel::dock(with_overlays(root, Vec::new()), 340.0),
                         None,

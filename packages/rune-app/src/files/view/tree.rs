@@ -7,27 +7,29 @@ use rune_theme_codenomad::{
 };
 use std::borrow::Cow;
 
+/// Standalone Workspace tree wrapped in the shared scrollable Files panel and overlay root.
 pub(crate) fn tree(s: &State, width: f32, touch: bool) -> El {
-    layout::with_source_palette(|| tree_content(s, width, touch))
-}
-
-pub(crate) fn tree_overlay(s: &State, width: f32, touch: bool) -> Option<El> {
-    let ui = s.files.as_ref()?;
-    if !ui.shell_managed || ui.content_search.shows_results_pane() {
-        return None;
-    }
-    layout::with_source_palette(|| super::actions::open_overlay(s, ui, width, touch))
-}
-
-fn tree_content(s: &State, width: f32, touch: bool) -> El {
-    let Some(ui) = &s.files else {
+    if s.files.is_none() {
         return rune::el();
+    }
+    let (surface, overlays) = tree_with_overlays(s, width, touch);
+    let panel = files_panel::panel(t("instanceShell.rightPanel.tabs.files")).child(surface);
+    files_panel::with_overlays(panel, overlays)
+}
+
+/// Workspace tree surface and hoisted action overlays for composition inside `git::panel`.
+pub(crate) fn tree_with_overlays(s: &State, width: f32, touch: bool) -> (El, Vec<El>) {
+    layout::with_source_palette(|| tree_surface(s, width, touch))
+}
+
+fn tree_surface(s: &State, width: f32, touch: bool) -> (El, Vec<El>) {
+    let Some(ui) = &s.files else {
+        return (rune::el(), Vec::new());
     };
     let scope = s.input_scope.clone();
     let active_locale = crate::strings::locale();
     let rtl = rune_theme_codenomad::catalogue::direction(active_locale) == "rtl";
     let directory = ui.tree.directory();
-    let hosted = s.git.owner.is_some();
     let search_bar = super::content_search::bar(s, ui, touch, rtl);
     let validation = super::content_search::validation_error(ui, rtl);
     if ui.content_search.shows_results_pane() {
@@ -41,8 +43,12 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         } else {
             surface.reading_surface()
         };
-        return files_panel::checkout_container(surface, Vec::new(), hosted)
-            .key(format!("workspace-checkout-{directory}"));
+        return (
+            files_panel::pane_column()
+                .key(format!("workspace-checkout-{directory}"))
+                .child(surface),
+            Vec::new(),
+        );
     }
     let count = ui.rows.len();
     let rows_version = (
@@ -174,13 +180,12 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     .focus_group()
     .label(t("filesPanel.workspace"))
     .virtual_rows_version(rows_version);
-    let mut local_overlays = Vec::new();
-    if !hosted
-        && ui.shell_managed
-        && let Some(menu) = super::actions::open_overlay(s, ui, width, touch)
-    {
-        local_overlays.push(menu);
-    }
+    let overlays: Vec<El> = ui
+        .shell_managed
+        .then(|| super::actions::open_overlay(s, ui, width, touch))
+        .flatten()
+        .into_iter()
+        .collect();
     let mut status = Vec::new();
     if let Some((success, message)) = &ui.actions.notice {
         status.push(if *success {
@@ -233,6 +238,10 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     } else {
         surface.reading_surface()
     };
-    files_panel::checkout_container(surface, local_overlays, hosted)
-        .key(format!("workspace-checkout-{directory}"))
+    (
+        files_panel::pane_column()
+            .key(format!("workspace-checkout-{directory}"))
+            .child(surface),
+        overlays,
+    )
 }

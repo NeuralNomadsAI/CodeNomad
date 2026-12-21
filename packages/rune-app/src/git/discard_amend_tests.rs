@@ -73,7 +73,7 @@ pub(super) fn render_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) ->
     crate::strings::with_locale("en", || {
         crate::settings::render(s, cx, |_| {
             rune_theme_codenomad::layout::with_overlays(
-                panel(s, 420.0, rune::el()),
+                panel(s, 420.0, rune::el(), Vec::new()),
                 discard_overlay(s).into_iter().collect(),
             )
         })
@@ -84,7 +84,7 @@ fn render_compact_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> ru
     crate::strings::with_locale("en", || {
         crate::settings::render(s, cx, |_| {
             rune_theme_codenomad::layout::with_overlays(
-                panel(s, 260.0, rune::el()),
+                panel(s, 260.0, rune::el(), Vec::new()),
                 discard_overlay(s).into_iter().collect(),
             )
         })

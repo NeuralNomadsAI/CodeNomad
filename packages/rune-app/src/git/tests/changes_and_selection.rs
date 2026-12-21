@@ -181,7 +181,9 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
     let mut rt = Runtime::new(
         s,
         |s, _| {
-            crate::strings::with_locale("en", || super::super::view::panel(s, 360.0, rune::el()))
+            crate::strings::with_locale("en", || {
+                super::super::view::panel(s, 360.0, rune::el(), Vec::new())
+            })
         },
         (360.0, 480.0),
         Env::new(true, 1.0),
@@ -307,7 +309,7 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
         |s, cx| {
             rune_theme_codenomad::layout::render(cx, |_| {
                 crate::strings::with_locale("en", || {
-                    super::super::view::panel(s, 360.0, rune::el())
+                    super::super::view::panel(s, 360.0, rune::el(), Vec::new())
                 })
             })
         },

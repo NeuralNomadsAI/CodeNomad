@@ -20,7 +20,7 @@ pub(crate) use path_search::{
     workspace_path_target,
 };
 pub use ui::Ui;
-pub(crate) use view::{tree, tree_overlay};
+pub(crate) use view::{tree, tree_with_overlays};
 
 pub(crate) fn has_preview(s: &crate::State) -> bool {
     s.files.as_ref().is_some_and(Ui::has_preview)

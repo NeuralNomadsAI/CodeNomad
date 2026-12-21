@@ -402,7 +402,7 @@ fn stage_buttons_stay_enabled_during_background_refreshes_and_after_row_click() 
     s.git.owner = Some(owner);
 
     fn render_panel(s: &State, cx: &mut Cx<State>) -> El {
-        crate::settings::render(s, cx, |_| super::panel(s, 360.0, rune::el()))
+        crate::settings::render(s, cx, |_| super::panel(s, 360.0, rune::el(), Vec::new()))
     }
 
     let mut rt = Runtime::new(s, render_panel, (360.0, 640.0), Env::new(true, 1.0));

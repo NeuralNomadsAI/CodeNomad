@@ -40,9 +40,7 @@ pub(crate) use test_fixtures::{
     fixture_open_picker, fixture_open_placement_picker, fixture_open_preview,
     fixture_unstaged_change, fixture_worktrees,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use view::panel;
-pub(crate) use view::{discard_overlay, panel_with_overlays, reader, session_worktree};
+pub(crate) use view::{discard_overlay, panel, reader, session_worktree};
 
 pub(crate) struct ShellHooks {
     pub(crate) observe_git_inventory: fn(&mut crate::State, &mut rune::Tx),

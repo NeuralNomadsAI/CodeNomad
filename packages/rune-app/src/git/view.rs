@@ -28,17 +28,7 @@ const MODE_NAMES: [&str; 3] = [
     "filesPanel.commits",
 ];
 
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
-    panel_with_overlays(s, width, workspace, Vec::new())
-}
-
-pub(crate) fn panel_with_overlays(
-    s: &State,
-    width: f32,
-    workspace: El,
-    mut overlay: Vec<El>,
-) -> El {
+pub(crate) fn panel(s: &State, width: f32, workspace: El, mut overlay: Vec<El>) -> El {
     let Some(ui) = &s.git.owner else {
         return workspace;
     };
@@ -99,12 +89,7 @@ pub(crate) fn panel_with_overlays(
     if ui.mode == Mode::Changes && ui.changes.ready() {
         tools = tools.child(theme::count(file_count(ui.changes.count())).key("git-count"));
     }
-    let mut panel = files_panel::panel()
-        .key(files_panel::PANEL_KEY)
-        .role("region")
-        .label(title)
-        .child(context)
-        .child(tools);
+    let mut panel = files_panel::panel(title).child(context).child(tools);
     let mode_lanes: &[Lane] = if ui.repository() == Repository::Uninitialized {
         &[Lane::Worktrees]
     } else {
