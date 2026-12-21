@@ -366,6 +366,17 @@ fn settings_navigation_commands_are_localized_and_deduplicated() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn attested_workspace_state(server_id: &str, capabilities: &[&str]) -> crate::State {
+    let http = crate::files::test_http::Http::attested(server_id, capabilities);
+    let mut s = workspace_state(1);
+    if let Some(l) = s.screen.launcher_mut() {
+        l.connection = Some(http.backend.clone());
+    }
+    settings::fixture_backend(&mut s, http.backend);
+    s
+}
+
 #[test]
 fn settings_navigation_respects_workspace_and_remote_capability_guards() {
     let bare = init();
@@ -389,42 +400,7 @@ fn settings_navigation_respects_workspace_and_remote_capability_guards() {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use crate::State;
-        use std::{
-            io::{Read, Write},
-            net::TcpListener,
-            thread,
-        };
-
-        let attest_with = |capabilities_json: &'static str| -> State {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let base = format!("http://{}/", listener.local_addr().unwrap());
-            let body = format!(
-                r#"{{"apiContract":1,"serverId":"palette-cap","capabilities":{capabilities_json}}}"#
-            );
-            let handle = thread::spawn(move || {
-                if let Ok((mut stream, _)) = listener.accept() {
-                    let mut buf = [0u8; 2048];
-                    let _ = stream.read(&mut buf);
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = stream.write_all(resp.as_bytes());
-                }
-            });
-            let mut s = workspace_state(1);
-            let backend = Backend::unauthenticated(&base).unwrap();
-            let _ = crate::platform::block_on(backend.attest_server());
-            let _ = handle.join();
-            if let Some(l) = s.screen.launcher_mut() {
-                l.connection = Some(backend.clone());
-            }
-            settings::fixture_backend(&mut s, backend);
-            s
-        };
-
-        let mut without_remote = attest_with(r#"["history-prefetch"]"#);
+        let mut without_remote = attested_workspace_state("palette-cap", &["history-prefetch"]);
         strings::with_locale("en", || {
             let ids: Vec<&str> = commands::collect(&without_remote)
                 .into_iter()
@@ -439,7 +415,7 @@ fn settings_navigation_respects_workspace_and_remote_capability_guards() {
         commands::execute(&mut without_remote, "open-remote", &mut tx);
         assert!(!settings::has_window(&without_remote));
 
-        let with_remote = attest_with(r#"["remote-control"]"#);
+        let with_remote = attested_workspace_state("palette-cap", &["remote-control"]);
         strings::with_locale("en", || {
             let remote = commands::collect(&with_remote)
                 .into_iter()
@@ -483,11 +459,13 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
         Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
     );
     settings::fixture_transcript(&mut disabled_state, json!({}));
+    settings::fixture_state(&mut disabled_state, json!({}));
     if let Screen::Chat { launcher: Some(l) } = &mut disabled_state.screen {
         l.creation_uncertain = true;
     }
     let mut rt_disabled = runtime(disabled_state);
     send_key(&mut rt_disabled, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt_disabled.state));
     rt_disabled.paste("new session");
     settle(&mut rt_disabled);
     let matches = strings::with_locale("en", || visible_entries(&rt_disabled.state));
@@ -509,10 +487,17 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     );
     send_key(&mut rt_disabled, Key::Enter, Mods::default());
     assert!(is_open(&rt_disabled.state));
+    assert!(
+        strings::with_locale("en", || visible_entries(&rt_disabled.state))
+            .iter()
+            .any(|c| c.command_id() == Some("auto-cleanup-blank-sessions") && !c.disabled),
+        "Enter on a disabled exact match must not trigger the secondary enabled command"
+    );
 
     // 3. Notification Settings opens Notifications via Enter.
     let mut rt_notif = runtime(workspace_state(1));
     send_key(&mut rt_notif, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt_notif.state));
     rt_notif.paste("notification settings");
     settle(&mut rt_notif);
     assert_eq!(
@@ -531,6 +516,7 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     // 4. Voice settings opens Voice via Enter.
     let mut rt_voice = runtime(workspace_state(1));
     send_key(&mut rt_voice, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt_voice.state));
     rt_voice.paste("voice settings");
     settle(&mut rt_voice);
     assert_eq!(
@@ -549,6 +535,7 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     // 5. Providers opens Section::Providers via explicit pointer click.
     let mut rt_providers = runtime(workspace_state(1));
     send_key(&mut rt_providers, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt_providers.state));
     rt_providers.paste("providers");
     settle(&mut rt_providers);
     assert_eq!(
@@ -693,19 +680,7 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use crate::{State, files::test_http::Http};
-
-        let attest_with = |capabilities: &[&str]| -> State {
-            let http = Http::attested("palette-stats", capabilities);
-            let mut s = workspace_state(1);
-            if let Some(l) = s.screen.launcher_mut() {
-                l.connection = Some(http.backend.clone());
-            }
-            settings::fixture_backend(&mut s, http.backend);
-            s
-        };
-
-        let mut without_stats = attest_with(&["history-prefetch"]);
+        let mut without_stats = attested_workspace_state("palette-stats", &["history-prefetch"]);
         strings::with_locale("en", || {
             let ids: Vec<&str> =
                 commands::collect_search_settings_sections(&without_stats, "stats")
@@ -734,7 +709,7 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
             "unsupported Stats must stay inert on execute instead of opening General"
         );
 
-        let mut with_stats = attest_with(&["service-usage"]);
+        let mut with_stats = attested_workspace_state("palette-stats", &["service-usage"]);
         strings::with_locale("en", || {
             let ids: Vec<&str> = commands::collect_search_settings_sections(&with_stats, "stats")
                 .into_iter()
@@ -787,6 +762,7 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
 
     let mut rt_enter = runtime(workspace_state(1));
     send_key(&mut rt_enter, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt_enter.state));
     rt_enter.paste("missions");
     settle(&mut rt_enter);
     assert_eq!(
@@ -805,6 +781,7 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
 
     let mut rt_click = runtime(workspace_state(1));
     send_key(&mut rt_click, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt_click.state));
     rt_click.paste("settings stats");
     settle(&mut rt_click);
     assert!(!settings::has_window(&rt_click.state));
