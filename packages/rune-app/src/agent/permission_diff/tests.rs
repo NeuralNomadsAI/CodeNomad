@@ -137,41 +137,20 @@ fn runtime_for_session(
     (rt, perm_rx, results_tx)
 }
 
-#[track_caller]
 fn click(rt: &mut Runtime<State>, key: &str) {
+    let target = if key.starts_with("reason-") {
+        format!("{key}/scroll/input")
+    } else {
+        key.to_owned()
+    };
     rt.update(|_, tx| {
         tx.scroll_into_view(key.to_owned());
         tx.instant();
     });
-    for _ in 0..3 {
-        rt.frame(0.02);
-    }
-    let prefix = format!("/{key}/");
-    let node = rt
-        .elements()
-        .into_iter()
-        .find(|el| {
-            if key.starts_with("reason-") {
-                el.key.as_deref() == Some("input") && el.path.contains(&prefix)
-            } else {
-                el.key.as_deref() == Some(key)
-            }
-        })
-        .unwrap_or_else(|| panic!("missing {key}"));
-    assert!(
-        node.visible[2] > 0.0 && node.visible[3] > 0.0,
-        "{key} is not visible after scroll_into_view: rect={:?} visible={:?}",
-        node.rect,
-        node.visible
-    );
-    let x = node.visible[0] + node.visible[2] * 0.5;
-    let y = node.visible[1] + node.visible[3] * 0.5;
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
     rt.frame(0.02);
+    rt.click(&target);
 }
 
-#[track_caller]
 fn recv_detail(
     rx: &Receiver<PendingJob>,
     expected_session: Option<&str>,
@@ -187,23 +166,10 @@ fn recv_detail(
         }) if target_session.as_deref() == expected_session && id == expected_id => {
             (generation, request_id, cancelled)
         }
-        Ok(PendingJob::Read(generation)) => panic!(
-            "expected PermissionDetail for {expected_id}, got PendingJob::Read({generation})"
-        ),
-        Ok(PendingJob::ReadSession(session, generation)) => panic!(
-            "expected PermissionDetail for {expected_id}, got PendingJob::ReadSession({session}, {generation})"
-        ),
-        Ok(PendingJob::PermissionDetail {
-            target_session, id, ..
-        }) => panic!(
-            "expected PermissionDetail({expected_session:?}, {expected_id}), got ({target_session:?}, {id})"
-        ),
-        Ok(_) => panic!("expected PermissionDetail for {expected_id}, got other PendingJob"),
-        Err(_) => panic!("expected PermissionDetail for {expected_id}, channel was empty"),
+        _ => panic!("expected PermissionDetail({expected_session:?}, {expected_id})"),
     }
 }
 
-#[track_caller]
 fn complete_permissions_read(
     rt: &mut Runtime<State>,
     perm_rx: &Receiver<PendingJob>,
@@ -211,25 +177,20 @@ fn complete_permissions_read(
     rows: Vec<Permission>,
 ) {
     let expected_gen = rt.state.agent.as_ref().unwrap().permissions_lane.generation;
-    match perm_rx.try_recv() {
-        Ok(PendingJob::Read(generation)) if generation == expected_gen => {
-            assert!(
-                out.try_send(Result::PermissionRead(
-                    Some(crate::agent_api::PermissionList {
-                        rows,
-                        truncated: false,
-                    }),
-                    generation,
-                ))
-                .is_ok()
-            );
-        }
-        Ok(PendingJob::Read(generation)) => {
-            panic!("expected PendingJob::Read({expected_gen}), got Read({generation})")
-        }
-        Ok(_) => panic!("expected PendingJob::Read({expected_gen}), got other PendingJob"),
-        Err(_) => panic!("expected PendingJob::Read({expected_gen}), channel was empty"),
-    }
+    let Ok(PendingJob::Read(generation)) = perm_rx.try_recv() else {
+        panic!("expected PendingJob::Read({expected_gen})");
+    };
+    assert_eq!(generation, expected_gen);
+    assert!(
+        out.try_send(Result::PermissionRead(
+            Some(crate::agent_api::PermissionList {
+                rows,
+                truncated: false,
+            }),
+            generation,
+        ))
+        .is_ok()
+    );
     poll_agent(rt);
     assert!(perm_rx.try_recv().is_err());
 }
