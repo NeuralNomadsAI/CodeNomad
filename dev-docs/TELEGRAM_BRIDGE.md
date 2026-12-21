@@ -27,8 +27,8 @@ until configuration changes or the worker stops.
 
 In the [bot switch test](../packages/server-rs/src/telegram/bridge_tests.rs),
 the first bot receives a 401. Configuring a different bot wakes the worker
-and clears the pairings, thread bindings and default chat. The old worker's
-offset update is ignored. The new bot processes update 50 and reports
+and clears the pairings, thread bindings and default chat. The store ignores
+an offset from the old configuration. The new bot processes update 50 and reports
 `running: true`, but the sender needs to pair again before a prompt can
 reach the session.
 
