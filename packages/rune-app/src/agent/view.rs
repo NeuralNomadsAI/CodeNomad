@@ -448,11 +448,13 @@ pub fn view(
                             .key("permission-message"),
                     );
                 }
-                if let Some(review) = super::permission_diff::permission_review::view(a, &scope, p)
+                let pane_max_h = interruption::pending_content_max_height(cx, a.error);
+                if let Some(review) =
+                    super::permission_diff::permission_review::view(a, &scope, p, pane_max_h)
                 {
                     panel = panel.child(review);
                 }
-                if let Some(diff) = super::permission_diff::view(a, &scope, p) {
+                if let Some(diff) = super::permission_diff::view(a, &scope, p, pane_max_h) {
                     panel = panel.child(diff);
                 }
                 let id = p.id.clone();

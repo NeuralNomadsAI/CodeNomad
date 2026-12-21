@@ -297,6 +297,28 @@ pub fn tool_pane(content: El, large: bool) -> El {
         .child(content)
 }
 
+/// Keyboard-focusable bounded scrollable reading pane (`role="region"` with localized label, inset
+/// focus ring, and optional viewport height cap so keyboard paging stays inside an enclosing
+/// scroll region without skipping clipped lines).
+pub fn readable_tool_pane(content: El, large: bool, label: &str, max_height: Option<f32>) -> El {
+    let default_max = tool_lines(if large { 30 } else { 15 });
+    let max_h = max_height
+        .filter(|h| h.is_finite() && *h > 0.0)
+        .map_or(default_max, |h| default_max.min(h));
+    let pane = col()
+        .w_full()
+        .role("region")
+        .label(label)
+        .focusable(true)
+        .max_h(max_h)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(content);
+    crate::list_row::apply_focus_ring(pane, dark(), crate::list_row::RowFocusRing::Default)
+        .focus_ring_radius(0.0)
+}
+
 /// Shared thin small monospace code container used by both syntax-highlighted and ANSI tool output.
 pub(crate) fn code_body(body: El, wrap: bool) -> El {
     crate::card::Card::inset()
