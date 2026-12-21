@@ -229,6 +229,8 @@ fn workspace_content_search_works_without_session_opens_1_based_line_and_preserv
 
         assert!(!crate::files::has_preview(&rt.state));
         assert_eq!(rt.state.draft.text, "composer draft kept");
+        let tab = rt.state.workspace.as_ref().unwrap().active_key();
+        assert!(rt.state.documents.has_tab_edits(tab));
         let ui = rt.state.files.as_ref().unwrap();
         assert_eq!(
             ui.rows.len(),
@@ -244,12 +246,18 @@ fn workspace_content_search_works_without_session_opens_1_based_line_and_preserv
         assert!(rt.find("files-content-search-result-0").is_some());
 
         // Returning to the file tree keeps saved results reachable via Show results.
-        click(&mut rt, "files-content-search-back");
+        rt.update(|_, tx| tx.focus("files-content-search-back", true));
         settle_shell(&mut rt);
+        press(&mut rt, Key::Enter, Mods::default());
+        settle_shell(&mut rt);
+        assert!(inner_search_input_focused(&rt));
         assert!(rt.find("workspace-tree").is_some());
         assert!(rt.find("files-content-search-show-results").is_some());
-        click(&mut rt, "files-content-search-show-results");
+        rt.update(|_, tx| tx.focus("files-content-search-show-results", true));
         settle_shell(&mut rt);
+        press(&mut rt, Key::Enter, Mods::default());
+        settle_shell(&mut rt);
+        assert!(inner_search_input_focused(&rt));
         assert!(rt.find("files-content-search-result-0").is_some());
     });
 }

@@ -39,6 +39,40 @@ fn open_result(s: &mut State, result_id: u64, directory: &str, index: usize, tx:
     }
 }
 
+fn focus_result(s: &mut State, mut indices: impl Iterator<Item = usize>, tx: &mut Tx) -> bool {
+    if !super::actions::can_preview(s) {
+        return false;
+    }
+    let Some(ui) = s
+        .files
+        .as_mut()
+        .filter(|ui| ui.actions_ready() && ui.content_search.shows_results_pane())
+    else {
+        return false;
+    };
+    let Some(result) = ui.content_search.result() else {
+        return false;
+    };
+    let Some(index) = indices
+        .take_while(|&i| i < result.items.len())
+        .find(|&i| !ui.tree.is_protected_git_path(&result.items[i].path))
+    else {
+        return false;
+    };
+    ui.content_search.selected = Some(index);
+    let key = format!("files-content-search-result-{index}");
+    tx.focus_when_shown(&key, true);
+    tx.scroll_into_view_in(SCROLL_KEY, key);
+    true
+}
+
+fn return_to_input(tx: &mut Tx) {
+    if tx.by_keys() || tx.focus_visible() {
+        tx.focus(INPUT_KEY, true);
+    }
+    tx.instant();
+}
+
 pub(super) fn bar(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
     let scope = s.input_scope.clone();
     let edit_scope = scope.clone();
@@ -79,6 +113,9 @@ pub(super) fn bar(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
         if !s.current_scope(&key_scope) || event.mods != Mods::default() {
             return false;
         }
+        if event.key == Key::Down {
+            return focus_result(s, 0.., tx);
+        }
         let Some(ui) = &mut s.files else {
             return false;
         };
@@ -98,19 +135,6 @@ pub(super) fn bar(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
                 } else {
                     false
                 }
-            }
-            Key::Down
-                if ui.content_search.shows_results_pane()
-                    && ui
-                        .content_search
-                        .result()
-                        .is_some_and(|result| !result.items.is_empty()) =>
-            {
-                ui.content_search.selected = Some(0);
-                let first = "files-content-search-result-0";
-                tx.focus_when_shown(first, true);
-                tx.scroll_into_view_in(SCROLL_KEY, first);
-                true
             }
             _ => false,
         }
@@ -176,7 +200,7 @@ pub(super) fn saved_results_bar(s: &State, ui: &Ui, touch: bool, rtl: bool) -> O
             if let Some(ui) = &mut s.files {
                 ui.tree_scroll.retain_for_remount();
                 ui.content_search.show_results();
-                tx.instant();
+                return_to_input(tx);
             }
         }),
     ))
@@ -211,7 +235,7 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
             screen::action_tx(&scope, |s, tx| {
                 if let Some(ui) = &mut s.files {
                     ui.content_search.show_files();
-                    tx.instant();
+                    return_to_input(tx);
                 }
             }),
         )
@@ -306,48 +330,17 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
                                 true
                             }
                             Key::Down => {
-                                let next = (index + 1).min(total - 1);
-                                if let Some(ui) = &mut s.files {
-                                    ui.content_search.selected = Some(next);
-                                }
-                                let next_key = format!("files-content-search-result-{next}");
-                                tx.focus_when_shown(&next_key, true);
-                                tx.scroll_into_view_in(SCROLL_KEY, next_key);
+                                focus_result(s, index + 1..total, tx);
                                 true
                             }
                             Key::Up => {
-                                if index == 0 {
+                                if !focus_result(s, (0..index).rev(), tx) {
                                     tx.focus(INPUT_KEY, true);
-                                } else {
-                                    let prev = index - 1;
-                                    if let Some(ui) = &mut s.files {
-                                        ui.content_search.selected = Some(prev);
-                                    }
-                                    let prev_key = format!("files-content-search-result-{prev}");
-                                    tx.focus_when_shown(&prev_key, true);
-                                    tx.scroll_into_view_in(SCROLL_KEY, prev_key);
                                 }
                                 true
                             }
-                            Key::Home => {
-                                if let Some(ui) = &mut s.files {
-                                    ui.content_search.selected = Some(0);
-                                }
-                                let first = "files-content-search-result-0";
-                                tx.focus_when_shown(first, true);
-                                tx.scroll_into_view_in(SCROLL_KEY, first);
-                                true
-                            }
-                            Key::End => {
-                                let last = total - 1;
-                                if let Some(ui) = &mut s.files {
-                                    ui.content_search.selected = Some(last);
-                                }
-                                let last_key = format!("files-content-search-result-{last}");
-                                tx.focus_when_shown(last_key.as_str(), true);
-                                tx.scroll_into_view_in(SCROLL_KEY, last_key);
-                                true
-                            }
+                            Key::Home => focus_result(s, 0..total, tx),
+                            Key::End => focus_result(s, (0..total).rev(), tx),
                             Key::Escape => {
                                 tx.focus(INPUT_KEY, true);
                                 true
