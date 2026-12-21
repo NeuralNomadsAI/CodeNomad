@@ -1,7 +1,9 @@
 use super::{
     THUMBNAIL_MAX_EDGE,
     full_res::StepOutcome,
-    gallery::{ChildOwnerCheck, Gallery, GalleryScope, PreviewItem, is_valid_ready_image},
+    gallery::{
+        AuthorityStamp, Gallery, GalleryScope, PreviewItem, PreviewOrigin, is_valid_ready_image,
+    },
     source_key,
 };
 use crate::{
@@ -15,24 +17,68 @@ use rune::El;
 use rune_theme_codenomad::{attachment, catalogue, layout};
 use std::rc::Rc;
 
-pub(super) fn child_item_authorized(
+fn contains_queued_picture(
     rows: &[crate::history::Row],
+    queue: &[codenomad_client::inbox::QueuedPrompt],
+    history_detached: bool,
+    prompt_id: &str,
+    file_id: &str,
+    item: &PreviewItem,
+) -> bool {
+    if history_detached || rows.iter().any(|row| row.id == prompt_id) {
+        return false;
+    }
+    queue.iter().any(|prompt| {
+        prompt.id == prompt_id
+            && prompt.parts.iter().any(|part| {
+                matches!(part, Part::File(file)
+                if file.id == file_id
+                    && file.mime == item.mime
+                    && file.picture.as_ref() == Some(&item.media)
+                    && file.reference.is_none()
+                    && !matches!(
+                        item.media,
+                        PictureSource::Attachment(_) | PictureSource::Deferred(_)
+                    ))
+            })
+    })
+}
+
+pub(super) fn item_authorized(
+    rows: &[crate::history::Row],
+    queue: &[codenomad_client::inbox::QueuedPrompt],
+    history_detached: bool,
     children: &crate::chat::tools::children::Children,
     item: &PreviewItem,
 ) -> bool {
-    let Some(check) = item.child_owner.as_ref() else {
-        return true;
-    };
-    check.epochs_current(children)
-        && tool_file_owner_in(
-            rows,
-            children,
-            &check.tool_key,
-            check.index,
-            &item.mime,
-            &item.media,
-        )
-        .is_some_and(|owner| owner.chain == check.chain)
+    match &item.origin {
+        PreviewOrigin::MessageFile { file_id } => {
+            super::super::attachments::contains_file_picture(rows, file_id, &item.mime, &item.media)
+        }
+        PreviewOrigin::QueuedFile { prompt_id, file_id } => {
+            contains_queued_picture(rows, queue, history_detached, prompt_id, file_id, item)
+        }
+        PreviewOrigin::Tool {
+            tool_key,
+            index,
+            chain,
+        } => {
+            let require_completed = !chain.is_empty();
+            item.origin.epochs_current(children)
+                && tool_file_owner_in(
+                    rows,
+                    children,
+                    tool_key,
+                    *index,
+                    &item.mime,
+                    &item.media,
+                    require_completed,
+                )
+                .is_some_and(|owner| owner.chain == *chain)
+        }
+        #[cfg(test)]
+        PreviewOrigin::Standalone => true,
+    }
 }
 
 fn open_enlarged(s: &mut State, gallery: &Gallery, index: usize, anchor: &str) {
@@ -40,16 +86,22 @@ fn open_enlarged(s: &mut State, gallery: &Gallery, index: usize, anchor: &str) {
     let Some(item) = items.get(index) else {
         return;
     };
-    if !child_item_authorized(
-        super::super::anchors::visible_rows(s),
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    let queue = s.transcript_display.queue.items();
+    let history_detached = s.history_detached;
+    if !item_authorized(
+        rows,
+        queue,
+        history_detached,
         &s.transcript_display.children,
         item,
     ) {
         return;
     }
+    let stamp = AuthorityStamp::capture(s.revision, rows, queue, history_detached);
     if s.transcript_display
         .pictures
-        .enlarge_items(items, index, anchor, s.revision)
+        .enlarge_items(items, index, anchor, stamp)
     {
         (s.wake)();
     }
@@ -69,21 +121,24 @@ fn handle_preview_key(s: &mut State, event: &rune::KeyEvent, tx: &mut rune::Tx) 
         return true;
     }
     let rows = s.transcript_display.messages.visible(&s.messages);
+    let queue = s.transcript_display.queue.items();
     let children = &*s.transcript_display.children;
-    let revision = s.revision;
-    let mut verify = |item: &PreviewItem| child_item_authorized(rows, children, item);
-    let _ = s.transcript_display.pictures.reconcile_current_child(
-        revision,
-        |check| check.epochs_current(children),
+    let history_detached = s.history_detached;
+    let stamp = AuthorityStamp::capture(s.revision, rows, queue, history_detached);
+    let mut verify =
+        |item: &PreviewItem| item_authorized(rows, queue, history_detached, children, item);
+    if s.transcript_display.pictures.reconcile_current(
+        stamp,
+        |origin| origin.epochs_current(children),
         &mut verify,
-    );
-    if !s.transcript_display.pictures.preview_open() {
+    ) || !s.transcript_display.pictures.preview_open()
+    {
         return true;
     }
     let outcome = s
         .transcript_display
         .pictures
-        .step_preview(dir, revision, &mut verify);
+        .step_preview(dir, stamp, &mut verify);
     match outcome {
         StepOutcome::Switched { wake } => {
             tx.instant();
@@ -151,13 +206,16 @@ fn tool_file_owner_in<'a>(
     index: usize,
     mime: &str,
     source: &PictureSource,
+    require_completed: bool,
 ) -> Option<ToolFileOwner<'a>> {
     rows.iter().find_map(|row| {
         row.parts.iter().find_map(|part| {
             let Part::Tool(tool) = part else { return None };
             let (owner, tool) = find_tool(children, key, &[], &row.id, tool)?;
             let file = tool.pictures.get(index)?;
-            (tool.status == "completed" && file.mime == mime && file.source == *source)
+            ((!require_completed || tool.status == "completed")
+                && file.mime == mime
+                && file.source == *source)
                 .then_some(owner)
         })
     })
@@ -177,6 +235,7 @@ pub(in crate::chat) fn tool_file_owner<'a>(
         index,
         mime,
         source,
+        true,
     )
 }
 
@@ -185,7 +244,12 @@ pub(in crate::chat) fn tool<'a>(
     key: &'a str,
     pictures: &'a [crate::content::Picture],
 ) -> impl Iterator<Item = El> + 'a {
-    let scope = GalleryScope::ensure(&s.transcript_display.pictures);
+    let is_child = key.contains("-task-steps-child:");
+    let scope = if is_child {
+        Some(GalleryScope::enter(&s.transcript_display.pictures))
+    } else {
+        GalleryScope::ensure(&s.transcript_display.pictures)
+    };
     let mut image_number = 0usize;
     pictures.iter().enumerate().map(move |(i, picture)| {
         let _scope = &scope;
@@ -200,24 +264,39 @@ pub(in crate::chat) fn tool<'a>(
                 &[("number", &image_number.to_string())],
             )
         });
-        let (source, child, child_owner) = if key.contains("-task-steps-child:")
-            && !matches!(picture.source, PictureSource::Unavailable)
-        {
-            match tool_file_owner(s, key, i, &picture.mime, &picture.source) {
-                Some(owner) => (
+        let (source, child, origin) =
+            if is_child && !matches!(picture.source, PictureSource::Unavailable) {
+                match tool_file_owner(s, key, i, &picture.mime, &picture.source) {
+                    Some(owner) => (
+                        &picture.source,
+                        owner.child,
+                        PreviewOrigin::Tool {
+                            tool_key: key.to_owned(),
+                            index: i,
+                            chain: owner.chain,
+                        },
+                    ),
+                    None => (
+                        &PictureSource::Unavailable,
+                        None,
+                        PreviewOrigin::Tool {
+                            tool_key: key.to_owned(),
+                            index: i,
+                            chain: Vec::new(),
+                        },
+                    ),
+                }
+            } else {
+                (
                     &picture.source,
-                    owner.child,
-                    Some(ChildOwnerCheck {
+                    None,
+                    PreviewOrigin::Tool {
                         tool_key: key.to_owned(),
                         index: i,
-                        chain: owner.chain,
-                    }),
-                ),
-                None => (&PictureSource::Unavailable, None, None),
-            }
-        } else {
-            (&picture.source, None, None)
-        };
+                        chain: Vec::new(),
+                    },
+                )
+            };
         view_on_platform_with_owner(
             s,
             format!("{key}-image-{i}"),
@@ -225,7 +304,7 @@ pub(in crate::chat) fn tool<'a>(
             &name,
             &picture.mime,
             child,
-            child_owner,
+            origin,
             false,
             cfg!(target_arch = "wasm32"),
         )
@@ -234,9 +313,12 @@ pub(in crate::chat) fn tool<'a>(
 
 /// Compact user-message image attachment chip matching Solid `message-item.tsx` `.attachment-chip`
 /// (20×20 thumbnail, truncated filename, download icon, hover preview, and click-to-enlarge).
+#[allow(clippy::too_many_arguments)]
 pub fn attachment_chip(
     s: &State,
     key: String,
+    file_id: &str,
+    queued_prompt: Option<&str>,
     source: &PictureSource,
     name: &str,
     mime: &str,
@@ -271,6 +353,15 @@ pub fn attachment_chip(
             entry.settled && image.is_none_or(|image| image.error().is_some())
         });
     let gallery_slot = (!preview && !unavailable).then(|| {
+        let origin = match queued_prompt {
+            Some(prompt_id) => PreviewOrigin::QueuedFile {
+                prompt_id: prompt_id.to_owned(),
+                file_id: file_id.to_owned(),
+            },
+            None => PreviewOrigin::MessageFile {
+                file_id: file_id.to_owned(),
+            },
+        };
         s.transcript_display
             .pictures
             .register_gallery_item(PreviewItem::new(
@@ -279,7 +370,7 @@ pub fn attachment_chip(
                 source.clone(),
                 mime.to_owned(),
                 None,
-                None,
+                origin,
             ))
     });
     let ready = image.filter(|image| is_valid_ready_image(image));
@@ -365,7 +456,17 @@ pub(super) fn view_on_platform(
     attachment: bool,
     web: bool,
 ) -> El {
-    view_on_platform_with_owner(s, key, source, name, mime, child, None, attachment, web)
+    view_on_platform_with_owner(
+        s,
+        key,
+        source,
+        name,
+        mime,
+        child,
+        PreviewOrigin::Standalone,
+        attachment,
+        web,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -376,7 +477,7 @@ fn view_on_platform_with_owner(
     name: &str,
     mime: &str,
     child: Option<&str>,
-    child_owner: Option<ChildOwnerCheck>,
+    origin: PreviewOrigin,
     attachment: bool,
     web: bool,
 ) -> El {
@@ -417,7 +518,7 @@ fn view_on_platform_with_owner(
                 source.clone(),
                 mime.to_owned(),
                 child.map(Rc::from),
-                child_owner,
+                origin,
             ))
     });
     let ready = image.filter(|image| is_valid_ready_image(image));

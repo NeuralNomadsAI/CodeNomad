@@ -1,8 +1,8 @@
 use super::{
     Entry, FullResLoad, Pictures,
     gallery::{
-        ChildOwnerCheck, FetchPoll, PendingPreviewLoad, PictureFetch, PreviewItem, PreviewSession,
-        is_valid_ready_image,
+        AuthorityStamp, FetchPoll, PendingPreviewLoad, PictureFetch, PreviewItem, PreviewOrigin,
+        PreviewSession, is_valid_ready_image,
     },
 };
 use crate::content::PictureSource;
@@ -76,9 +76,9 @@ impl Pictures {
             entry.media.clone(),
             entry.mime.clone(),
             entry.child.clone(),
-            None,
+            PreviewOrigin::Standalone,
         );
-        self.enlarge_items(vec![item], 0, anchor, 0)
+        self.enlarge_items(vec![item], 0, anchor, AuthorityStamp::default())
     }
 
     pub(super) fn enlarge_items(
@@ -86,7 +86,7 @@ impl Pictures {
         items: Vec<PreviewItem>,
         current: usize,
         anchor: &str,
-        revision: u64,
+        stamp: AuthorityStamp,
     ) -> bool {
         self.hover = None;
         let Some(item) = items.get(current) else {
@@ -114,7 +114,7 @@ impl Pictures {
             frames,
             pending: None,
             generation,
-            verified_revision: revision,
+            verified_stamp: stamp,
         });
         let wake = if from_full_res {
             false
@@ -125,41 +125,41 @@ impl Pictures {
         wake
     }
 
-    pub(super) fn reconcile_current_child(
+    pub(super) fn reconcile_current(
         &mut self,
-        revision: u64,
-        epochs_ok: impl FnOnce(&ChildOwnerCheck) -> bool,
+        stamp: AuthorityStamp,
+        epochs_ok: impl FnOnce(&PreviewOrigin) -> bool,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
-        let Some(preview) = self.preview.as_mut() else {
-            return false;
+        let (stale_epochs, stamp_matches, authorized) = {
+            let Some(preview) = self.preview.as_ref() else {
+                return false;
+            };
+            let Some(item) = preview.current_item() else {
+                return false;
+            };
+            if !epochs_ok(&item.origin) {
+                (true, false, false)
+            } else if preview.verified_stamp == stamp {
+                (false, true, true)
+            } else {
+                (false, false, verify_item(item))
+            }
         };
-        let Some(item) = preview.items.get(preview.current) else {
-            return false;
-        };
-        let Some(check) = item.child_owner.as_ref() else {
-            return false;
-        };
-        if !epochs_ok(check) {
+        if stale_epochs || !authorized {
             self.close_preview();
             return true;
         }
-        if preview.verified_revision == revision {
-            return false;
+        if !stamp_matches && let Some(preview) = self.preview.as_mut() {
+            preview.verified_stamp = stamp;
         }
-        if verify_item(item) {
-            preview.verified_revision = revision;
-            false
-        } else {
-            self.close_preview();
-            true
-        }
+        false
     }
 
     pub(super) fn step_preview(
         &mut self,
         dir: isize,
-        revision: u64,
+        stamp: AuthorityStamp,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> StepOutcome {
         let Some(preview) = self.preview.as_mut() else {
@@ -186,7 +186,7 @@ impl Pictures {
             };
             if let Some((image, frames, from_full_res)) = ready {
                 let lookup = preview.items[idx].key.clone();
-                preview.promote(idx, image, frames, revision, &mut self.zoom);
+                preview.promote(idx, image, frames, stamp, &mut self.zoom);
                 let wake = if from_full_res {
                     false
                 } else {
@@ -269,7 +269,7 @@ impl Pictures {
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
         view: Option<(&crate::chat::tools::duration::Clock, [f32; 4])>,
-        revision: u64,
+        stamp: AuthorityStamp,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         let mut changed = false;
@@ -300,7 +300,7 @@ impl Pictures {
                 ) {
                     let target_index = pending.target_index;
                     let key = pending.item.key.clone();
-                    preview.promote(target_index, image, frames, revision, &mut self.zoom);
+                    preview.promote(target_index, image, frames, stamp, &mut self.zoom);
                     if !from_full_res {
                         ensure_upgrade = Some(key);
                     }
@@ -354,7 +354,7 @@ impl Pictures {
                     }
                     FetchPoll::Ready(image, frames) => {
                         let target_index = pending.target_index;
-                        preview.promote(target_index, image, frames, revision, &mut self.zoom);
+                        preview.promote(target_index, image, frames, stamp, &mut self.zoom);
                         drop_unused = true;
                         changed = true;
                         break;
@@ -421,8 +421,21 @@ impl Pictures {
         &mut self,
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
+        verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         self.drop_unused_full_res();
+        if let Some(slot) = self.full_res.as_ref()
+            && slot.fetch.waiting_to_start()
+            && self.preview.as_ref().is_some_and(|preview| {
+                preview.current_key() == slot.key.as_str()
+                    && preview
+                        .current_item()
+                        .is_some_and(|item| !verify_item(item))
+            })
+        {
+            self.close_preview();
+            return true;
+        }
         let Some(slot) = self.full_res.as_mut() else {
             return false;
         };
@@ -440,16 +453,29 @@ impl Pictures {
             FetchPoll::Ready(image, frames) => (true, Some((slot.key.clone(), image, frames))),
         };
         let mut changed = changed;
-        if let Some((key, image, frames)) = upgrade_preview
-            && let Some(preview) = self.preview.as_mut()
-            && preview.pending.is_none()
-            && preview.current_key() == key.as_str()
-            && preview.image.id() != image.id()
-        {
-            preview.image = image;
-            preview.frames = frames;
-            self.zoom.reset();
-            changed = true;
+        if let Some((key, image, frames)) = upgrade_preview {
+            let matches_current = self.preview.as_ref().is_some_and(|preview| {
+                preview.pending.is_none()
+                    && preview.current_key() == key.as_str()
+                    && preview.image.id() != image.id()
+            });
+            if matches_current {
+                let authorized = self
+                    .preview
+                    .as_ref()
+                    .and_then(PreviewSession::current_item)
+                    .is_some_and(verify_item);
+                if authorized {
+                    if let Some(preview) = self.preview.as_mut() {
+                        preview.image = image;
+                        preview.frames = frames;
+                    }
+                    self.zoom.reset();
+                } else {
+                    self.close_preview();
+                }
+                changed = true;
+            }
         }
         changed
     }

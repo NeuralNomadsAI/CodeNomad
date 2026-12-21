@@ -36,20 +36,64 @@ impl Drop for GalleryScope<'_> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ChildOwnerCheck {
-    pub(super) tool_key: String,
-    pub(super) index: usize,
-    pub(super) chain: Vec<(Option<Rc<str>>, Rc<str>, (u64, u64))>,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct AuthorityStamp {
+    pub(super) revision: u64,
+    pub(super) rows_ptr: usize,
+    pub(super) rows_len: usize,
+    pub(super) queue_ptr: usize,
+    pub(super) queue_len: usize,
+    pub(super) history_detached: bool,
 }
 
-impl ChildOwnerCheck {
+impl AuthorityStamp {
+    pub(super) fn capture(
+        revision: u64,
+        rows: &[crate::history::Row],
+        queue: &[codenomad_client::inbox::QueuedPrompt],
+        history_detached: bool,
+    ) -> Self {
+        Self {
+            revision,
+            rows_ptr: rows.as_ptr() as usize,
+            rows_len: rows.len(),
+            queue_ptr: queue.as_ptr() as usize,
+            queue_len: queue.len(),
+            history_detached,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PreviewOrigin {
+    MessageFile {
+        file_id: String,
+    },
+    QueuedFile {
+        prompt_id: String,
+        file_id: String,
+    },
+    Tool {
+        tool_key: String,
+        index: usize,
+        chain: Vec<(Option<Rc<str>>, Rc<str>, (u64, u64))>,
+    },
+    #[cfg(test)]
+    Standalone,
+}
+
+impl PreviewOrigin {
     pub(super) fn epochs_current(&self, children: &crate::chat::tools::children::Children) -> bool {
-        self.chain.iter().all(|(parent, id, epoch)| {
-            children
-                .verified_file_steps(parent.as_deref(), id)
-                .is_some_and(|(_, current)| current == *epoch)
-        })
+        match self {
+            Self::Tool { chain, .. } if !chain.is_empty() => {
+                chain.iter().all(|(parent, id, epoch)| {
+                    children
+                        .verified_file_steps(parent.as_deref(), id)
+                        .is_some_and(|(_, current)| current == *epoch)
+                })
+            }
+            _ => true,
+        }
     }
 }
 
@@ -60,7 +104,7 @@ pub(super) struct PreviewItem {
     pub(super) media: PictureSource,
     pub(super) mime: String,
     pub(super) child: Option<Rc<str>>,
-    pub(super) child_owner: Option<ChildOwnerCheck>,
+    pub(super) origin: PreviewOrigin,
     pub(super) unavailable: bool,
 }
 
@@ -71,7 +115,7 @@ impl PreviewItem {
         media: PictureSource,
         mime: String,
         child: Option<Rc<str>>,
-        child_owner: Option<ChildOwnerCheck>,
+        origin: PreviewOrigin,
     ) -> Self {
         Self {
             key,
@@ -79,7 +123,7 @@ impl PreviewItem {
             media,
             mime,
             child,
-            child_owner,
+            origin,
             unavailable: false,
         }
     }
@@ -215,7 +259,7 @@ pub(super) struct PreviewSession {
     pub(super) frames: usize,
     pub(super) pending: Option<PendingPreviewLoad>,
     pub(super) generation: u64,
-    pub(super) verified_revision: u64,
+    pub(super) verified_stamp: AuthorityStamp,
 }
 
 impl PreviewSession {
@@ -230,13 +274,20 @@ impl PreviewSession {
     ) -> Self {
         Self {
             return_focus,
-            items: vec![PreviewItem::new(key, name, media, mime, None, None)],
+            items: vec![PreviewItem::new(
+                key,
+                name,
+                media,
+                mime,
+                None,
+                PreviewOrigin::Standalone,
+            )],
             current: 0,
             image,
             frames: 1,
             pending: None,
             generation: 1,
-            verified_revision: 0,
+            verified_stamp: AuthorityStamp::default(),
         }
     }
 
@@ -268,7 +319,7 @@ impl PreviewSession {
         index: usize,
         image: Image,
         frames: usize,
-        revision: u64,
+        stamp: AuthorityStamp,
         zoom: &mut attachment::ImageZoom,
     ) {
         self.generation = self.generation.wrapping_add(1);
@@ -276,7 +327,7 @@ impl PreviewSession {
         self.current = index;
         self.image = image;
         self.frames = frames;
-        self.verified_revision = revision;
+        self.verified_stamp = stamp;
         zoom.reset();
     }
 }

@@ -5,7 +5,7 @@ use super::{
         picture_limits,
     },
     entry_in_view,
-    gallery::{PreviewItem, PreviewSession, validate_decoded},
+    gallery::{AuthorityStamp, PreviewItem, PreviewSession, validate_decoded},
 };
 use crate::{State, backend::Backend, chat::tools::duration::Clock, content::PictureSource};
 use codenomad_client::{Receiver, Sender, bounded};
@@ -19,12 +19,16 @@ use std::{
 
 pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
     let rows = s.transcript_display.messages.visible(&s.messages);
+    let queue = s.transcript_display.queue.items();
     let children = &*s.transcript_display.children;
-    let revision = s.revision;
-    let mut verify = |item: &PreviewItem| super::view::child_item_authorized(rows, children, item);
-    let reconciled = s.transcript_display.pictures.reconcile_current_child(
-        revision,
-        |check| check.epochs_current(children),
+    let history_detached = s.history_detached;
+    let stamp = AuthorityStamp::capture(s.revision, rows, queue, history_detached);
+    let mut verify = |item: &PreviewItem| {
+        super::view::item_authorized(rows, queue, history_detached, children, item)
+    };
+    let reconciled = s.transcript_display.pictures.reconcile_current(
+        stamp,
+        |origin| origin.epochs_current(children),
         &mut verify,
     );
     reconciled
@@ -35,7 +39,7 @@ pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
                 &s.transcript_display.tool_clock,
                 s.tool_diff_preferences.history_bounds.get(),
             )),
-            revision,
+            stamp,
             &mut verify,
         )
 }
@@ -144,7 +148,7 @@ impl Pictures {
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
     ) -> bool {
-        self.poll_with(reads, wake, None, 0, &mut |_| true)
+        self.poll_with(reads, wake, None, AuthorityStamp::default(), &mut |_| true)
     }
 
     pub(super) fn poll_with(
@@ -152,7 +156,7 @@ impl Pictures {
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
         view: Option<(&Clock, [f32; 4])>,
-        revision: u64,
+        stamp: AuthorityStamp,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         self.images
@@ -220,10 +224,10 @@ impl Pictures {
                 changed = true;
             }
         }
-        if self.poll_preview_pending(reads, wake, view, revision, verify_item) {
+        if self.poll_preview_pending(reads, wake, view, stamp, verify_item) {
             changed = true;
         }
-        if self.poll_full_res(reads, wake) {
+        if self.poll_full_res(reads, wake, verify_item) {
             changed = true;
         }
         if self.evict_offscreen_decoded(view, DECODED_BUDGET) {

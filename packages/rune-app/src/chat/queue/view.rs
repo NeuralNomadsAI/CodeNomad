@@ -71,7 +71,7 @@ pub(in crate::chat) fn message(s: &State, item: &QueuedPrompt, touch: bool) -> E
         for part in &item.parts {
             match part {
                 Part::Skill(skill) => view = view.child(attachments::skill_chip(skill)),
-                Part::File(file) => files.push(attachments::file_chip_static(s, file)),
+                Part::File(file) => files.push(attachments::queued_file_chip(s, id, file)),
                 _ => {}
             }
         }

@@ -1,8 +1,7 @@
 use super::{
     Pictures,
     full_res::StepOutcome,
-    gallery::{ChildOwnerCheck, PreviewItem},
-    poll_in_view,
+    gallery::{AuthorityStamp, PreviewItem, PreviewOrigin},
 };
 use crate::{Phase, State, chat::tools, content::PictureSource, history, init};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -11,7 +10,7 @@ use rune_theme_codenomad::attachment;
 use serde_json::json;
 use std::{rc::Rc, sync::Arc};
 
-fn tagged_png_bytes(tag: u8) -> Vec<u8> {
+pub(super) fn tagged_png_bytes(tag: u8) -> Vec<u8> {
     let base = STANDARD
         .decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC")
         .unwrap();
@@ -36,11 +35,11 @@ fn tagged_png_bytes(tag: u8) -> Vec<u8> {
     out
 }
 
-fn tagged_png_b64(tag: u8) -> String {
+pub(super) fn tagged_png_b64(tag: u8) -> String {
     STANDARD.encode(tagged_png_bytes(tag))
 }
 
-fn has_dialog_named(node: &Value, expected: &str) -> bool {
+pub(super) fn has_dialog_named(node: &Value, expected: &str) -> bool {
     if node["role"].as_str() == Some("dialog") && node["name"].as_str() == Some(expected) {
         return true;
     }
@@ -51,7 +50,7 @@ fn has_dialog_named(node: &Value, expected: &str) -> bool {
     })
 }
 
-fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+pub(super) fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });
     for _ in 0..4 {
         rt.update(|s, tx| {
@@ -63,7 +62,7 @@ fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     }
 }
 
-fn pump_until(rt: &mut Runtime<State>, mut done: impl FnMut(&Runtime<State>) -> bool) {
+pub(super) fn pump_until(rt: &mut Runtime<State>, mut done: impl FnMut(&Runtime<State>) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     loop {
         rt.update(|s, tx| {
@@ -84,7 +83,7 @@ fn pump_until(rt: &mut Runtime<State>, mut done: impl FnMut(&Runtime<State>) -> 
     }
 }
 
-fn focused_key(rt: &Runtime<State>) -> Option<String> {
+pub(super) fn focused_key(rt: &Runtime<State>) -> Option<String> {
     rt.elements()
         .into_iter()
         .find(|el| el.focused)
@@ -393,7 +392,7 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_a.clone(),
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
             PreviewItem::new(
                 "slow".into(),
@@ -401,7 +400,7 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_slow,
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
             PreviewItem::new(
                 "c".into(),
@@ -409,17 +408,17 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_c.clone(),
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
         ];
-        pictures.enlarge_items(items, 0, "a-enlarge", 0);
+        pictures.enlarge_items(items, 0, "a-enlarge", AuthorityStamp::default());
         pictures.poll(&reads, &wake);
         // Opening on A.png must not proactively fetch Slow.png.
         http.quiet().await;
 
         // Stepping right starts an on-demand fetch for Slow.png while keeping A.png displayed.
         assert!(matches!(
-            pictures.step_preview(1, 0, &mut |_| true),
+            pictures.step_preview(1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Pending
         ));
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "A.png");
@@ -429,7 +428,7 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
 
         // Reversing direction back to A.png cancels the in-flight request immediately.
         assert!(matches!(
-            pictures.step_preview(-1, 0, &mut |_| true),
+            pictures.step_preview(-1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Unchanged
         ));
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "A.png");
@@ -438,14 +437,14 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
 
         // Stepping right again starts a fresh fetch, then jumping to C.png cancels it and fences stale reads.
         assert!(matches!(
-            pictures.step_preview(1, 0, &mut |_| true),
+            pictures.step_preview(1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Pending
         ));
         pictures.poll(&reads, &wake);
         let slow_req = http.accept().await;
         assert!(slow_req.header.starts_with("GET /slow.png "));
         assert!(matches!(
-            pictures.step_preview(1, 0, &mut |_| true),
+            pictures.step_preview(1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Switched { .. }
         ));
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "C.png");
@@ -479,7 +478,7 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_a.clone(),
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
             PreviewItem::new(
                 "shared".into(),
@@ -487,12 +486,12 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_shared,
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
         ];
-        pictures.enlarge_items(shared_items, 0, "a-enlarge", 0);
+        pictures.enlarge_items(shared_items, 0, "a-enlarge", AuthorityStamp::default());
         assert!(matches!(
-            pictures.step_preview(1, 0, &mut |_| true),
+            pictures.step_preview(1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Pending
         ));
         pictures.poll(&reads, &wake);
@@ -526,7 +525,7 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_a,
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
             PreviewItem::new(
                 "fail".into(),
@@ -534,7 +533,7 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_fail,
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
             PreviewItem::new(
                 "c".into(),
@@ -542,12 +541,12 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 src_c,
                 "image/png".into(),
                 None,
-                None,
+                PreviewOrigin::Standalone,
             ),
         ];
-        pictures.enlarge_items(items, 0, "a-enlarge", 0);
+        pictures.enlarge_items(items, 0, "a-enlarge", AuthorityStamp::default());
         assert!(matches!(
-            pictures.step_preview(1, 0, &mut |_| true),
+            pictures.step_preview(1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Pending
         ));
         pictures.poll(&reads, &wake);
@@ -571,225 +570,10 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
         .await;
         assert!(pictures.preview.as_ref().unwrap().items[1].unavailable);
         assert!(matches!(
-            pictures.step_preview(-1, 0, &mut |_| true),
+            pictures.step_preview(-1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Switched { .. }
         ));
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "A.png");
         http.quiet().await;
-    });
-}
-
-#[test]
-fn unverified_and_revoked_child_images_are_never_fetched_and_tab_stash_cancels_pending() {
-    use crate::files::test_http::Http;
-
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let mut s = init();
-        s.phase = Phase::Ready;
-        s.transcript_display.pictures.bind(http.backend.clone());
-
-        let uri = format!(
-            "/api/workspaces/owned/session-media/child/msg/0/0/{}",
-            "b".repeat(64)
-        );
-        let parent_row = history::decode_message(&json!({
-            "id": "p1",
-            "type": "assistant",
-            "time": {"completed": 1},
-            "content": [{
-                "id": "task1",
-                "type": "tool",
-                "name": "task",
-                "state": {"status": "completed", "metadata": {"sessionId": "child"}}
-            }]
-        }))
-        .unwrap();
-        s.messages = vec![parent_row.into()];
-
-        let child_page = history::decode(json!({
-            "status": "window",
-            "latest": true,
-            "messages": [{
-                "id": "msg",
-                "type": "assistant",
-                "time": {"completed": 1},
-                "content": [{
-                    "type": "tool",
-                    "id": "read",
-                    "name": "read",
-                    "state": {
-                        "status": "completed",
-                        "content": [{"type": "file", "mime": "image/png", "uri": uri}]
-                    }
-                }]
-            }]
-        }))
-        .unwrap();
-        let _lease = s.transcript_display.children.install("child", child_page);
-        assert!(s.transcript_display.children.poll());
-
-        let parent_tool_key = tools::tool_key("p1", "task1");
-        let child_tool_key = tools::tool_key(
-            &format!("{parent_tool_key}-task-steps-child:child:msg"),
-            "read",
-        );
-        let (steps, _) = s
-            .transcript_display
-            .children
-            .verified_file_steps(None, "child")
-            .expect("verified child steps");
-        let child_source = match &steps[0].1.pictures[0].source {
-            source @ PictureSource::Deferred(_) => source.clone(),
-            other => panic!("expected deferred child source, got {other:?}"),
-        };
-        let owner = super::tool_file_owner(&s, &child_tool_key, 0, "image/png", &child_source)
-            .expect("verified child owner");
-        let chain = owner.chain;
-
-        // Ready parent inline image + failing remote image + verified child deferred image.
-        let src_parent = PictureSource::Inline(tagged_png_b64(1).into());
-        let base = http.backend.base.trim_end_matches('/');
-        let src_missing = PictureSource::Http(format!("{base}/child-skip-missing.png").into());
-        let lease_p = Rc::new(());
-        s.transcript_display.pictures.visibility(
-            "parent",
-            &src_parent,
-            "image/png",
-            None,
-            &lease_p,
-            true,
-        );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-        while !s.transcript_display.pictures.images["parent"].settled {
-            assert!(std::time::Instant::now() < deadline);
-            s.transcript_display.pictures.poll(&s.reads, &s.wake);
-            std::thread::yield_now();
-        }
-
-        let child_source_for_tool = child_source.clone();
-        let child_tool_key_for_tool = child_tool_key.clone();
-        let items = vec![
-            PreviewItem::new(
-                "parent".into(),
-                "Parent.png".into(),
-                src_parent,
-                "image/png".into(),
-                None,
-                None,
-            ),
-            PreviewItem::new(
-                "missing".into(),
-                "Missing.png".into(),
-                src_missing,
-                "image/png".into(),
-                None,
-                None,
-            ),
-            PreviewItem::new(
-                "child-img".into(),
-                "Child.png".into(),
-                child_source,
-                "image/png".into(),
-                Some(Rc::from("child")),
-                Some(ChildOwnerCheck {
-                    tool_key: child_tool_key,
-                    index: 0,
-                    chain,
-                }),
-            ),
-        ];
-        s.transcript_display
-            .pictures
-            .enlarge_items(items, 0, "parent-enlarge", s.revision);
-
-        // Step right onto Missing.png, then revoke child verification before Missing.png fails:
-        // advancing after failure must re-verify and skip the revoked child item without fetching it.
-        assert!(matches!(
-            s.transcript_display
-                .pictures
-                .step_preview(1, s.revision, &mut |_| true),
-            StepOutcome::Pending
-        ));
-        poll_in_view(&mut s);
-        let missing_req = http.accept().await;
-        assert!(
-            missing_req
-                .header
-                .starts_with("GET /child-skip-missing.png ")
-        );
-        s.transcript_display.children.clear();
-        missing_req
-            .send(
-                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                &[],
-            )
-            .await;
-        crate::files::test_http::wait(async {
-            loop {
-                poll_in_view(&mut s);
-                if s.transcript_display
-                    .pictures
-                    .preview
-                    .as_ref()
-                    .is_some_and(|p| p.pending.is_none())
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await;
-        let preview = s.transcript_display.pictures.preview.as_ref().unwrap();
-        assert_eq!(preview.current_name(), "Parent.png");
-        assert!(preview.items[1].unavailable);
-        assert!(preview.items[2].unavailable);
-        http.quiet().await;
-
-        // Rendering unverified child deferred, inline and HTTP images via `media::tool`
-        // keeps all three unavailable with no enlarge triggers and no requests.
-        let unverified = vec![
-            crate::content::Picture {
-                name: Some("UnverifiedDeferred.png".into()),
-                mime: "image/png".into(),
-                source: child_source_for_tool,
-            },
-            crate::content::Picture {
-                name: Some("UnverifiedInline.png".into()),
-                mime: "image/png".into(),
-                source: PictureSource::Inline(tagged_png_b64(2).into()),
-            },
-            crate::content::Picture {
-                name: Some("UnverifiedHttp.png".into()),
-                mime: "image/png".into(),
-                source: PictureSource::Http(format!("{base}/unverified-child.png").into()),
-            },
-        ];
-        let mut unverified_rt = Runtime::new(
-            (s, child_tool_key_for_tool, unverified),
-            |(s, key, pics), _| {
-                crate::strings::with_locale("en", || {
-                    rune::col().children(super::tool(s, key, pics))
-                })
-            },
-            (640.0, 240.0),
-            Env::new(false, 1.0),
-        );
-        unverified_rt.frame(0.0);
-        poll_in_view(&mut unverified_rt.state.0);
-        assert!(
-            !unverified_rt
-                .elements()
-                .into_iter()
-                .filter_map(|el| el.key)
-                .any(|key| key.ends_with("-enlarge"))
-        );
-        http.quiet().await;
-
-        // Stashing the tab releases the open preview and cancels any pending navigation state.
-        let mut s = unverified_rt.state.0;
-        let stashed = crate::workspace::Cache::take(&mut s);
-        stashed.apply(&mut s);
-        assert!(!s.transcript_display.pictures.preview_open());
     });
 }
