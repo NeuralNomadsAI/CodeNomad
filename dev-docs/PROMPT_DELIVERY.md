@@ -160,6 +160,32 @@ after the local POST settles, the user can request an exact message lookup and
 a fresh activity check. Only a matching missing-message result followed by an
 idle session releases the hold through this action. Never automatically replay the prompt.
 
+## Recalling a rejected prompt
+
+In the [recall fixture](../packages/rune-app/src/composer/recall/tests.rs),
+send `attempt` with `device.txt` attached. Type `next draft` before the
+rejection arrives. [Receipt handling](../packages/rune-app/src/composer/actions/reconcile.rs)
+removes the optimistic row and leaves `next draft` in the composer.
+
+1. Choose **Previous prompt** from the [menu](../packages/rune-app/src/composer/menu.rs).
+   It can start browsing with text in the editor. The
+   [keyboard shortcut](../packages/rune-app/src/composer/view/input.rs)
+   guards that first step so ordinary cursor movement preserves the draft.
+2. [`step`](../packages/rune-app/src/composer/recall.rs) saves the current
+   editor and attachments, then displays `attempt` with its file. Edit the
+   recalled text. `fresh` still returns `next draft`. Move forward past the
+   newest entry to restore it.
+3. Recall the original again and explicitly [send it](../packages/rune-app/src/composer/actions/send.rs).
+   The outgoing prompt carries `device.txt`. The composer returns to
+   `next draft` with its own attachments. A switch from A to B and back
+   invalidates the old recall through the picker's binding scope.
+
+For another conversation in the same project, inspect the resolved text and
+input kind. In the fixture, a custom command with a 40 KiB argument becomes
+`/inspect [pasted #1]`. An ordinary prompt of similar length starting with
+`/btw` becomes one literal `[pasted #1]`, keeping it on the prompt path.
+For entries read from storage, follow [project history](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
+
 ## Which compact command runs?
 
 In the [composer fixture](../packages/rune-app/src/composer/aside_and_focus_tests/builtin_slash.rs),
