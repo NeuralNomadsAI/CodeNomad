@@ -1,12 +1,12 @@
 use super::{
-    EntryId, FIELD, on_query_edited, open, palette_open, poll,
+    EntryId, FIELD, open, palette_open, poll,
     targets::{Group, file_item_key, visible_entries},
-    tests::{runtime, search_active_descendant, send_key, settle},
+    tests::{primary_mods, runtime, search_active_descendant, send_key, settle},
 };
 use crate::{Screen, State, catalog::Project, files::test_http as http, init, strings, workspace};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use codenomad_client::git::{Repository, Worktree, Worktrees};
-use rune::{Key, Mods, Runtime, TextEdit};
+use rune::{Key, Mods, Runtime};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -62,10 +62,26 @@ fn hidden_panel_worktree_state(http: &http::Http) -> State {
 }
 
 fn edit_palette_query(rt: &mut Runtime<State>, text: &str) {
-    rt.update(|s, tx| {
-        s.command_palette.query = TextEdit::new(text);
-        on_query_edited(s, "en", tx);
-    });
+    assert!(
+        field_focused(rt),
+        "palette search field must be focused before editing"
+    );
+    if !rt.state.command_palette.query.text.is_empty() {
+        send_key(rt, Key::Command('a'), primary_mods(false));
+    }
+    if text.is_empty() {
+        if !rt.state.command_palette.query.text.is_empty() {
+            send_key(rt, Key::Backspace, Mods::default());
+        }
+    } else {
+        rt.paste(text);
+        settle(rt);
+    }
+    assert_eq!(rt.state.command_palette.query.text, text);
+    assert!(
+        field_focused(rt),
+        "palette search field must stay focused after editing"
+    );
 }
 
 fn field_focused(rt: &Runtime<State>) -> bool {
@@ -130,7 +146,6 @@ fn file_search_awaits_display_before_enter_and_opens_worktree_path_without_sessi
         rt.update(open);
         settle(&mut rt);
         edit_palette_query(&mut rt, "sstrf");
-        settle(&mut rt);
         assert!(rt.state.command_palette.files.is_pending());
 
         // Enter pressed while search is pending stays inert with no replay.
@@ -239,20 +254,19 @@ fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
 
         rt.update(open);
         settle(&mut rt);
-        edit_palette_query(&mut rt, "foo");
-        settle(&mut rt);
+        edit_palette_query(&mut rt, "quux");
 
         let req_a = accept(&http).await;
         assert!(
             req_a
                 .header
                 .contains("directory=%2Frepo%2F.codenomad%2Fworktrees%2Fwt-a")
-                && req_a.header.contains("q=foo"),
+                && req_a.header.contains("q=quux"),
             "{}",
             req_a.header
         );
         req_a
-            .reply(200, json!([{"path": "foo.rs", "type": "file"}]))
+            .reply(200, json!([{"path": "quux.rs", "type": "file"}]))
             .await;
         poll_until_settled(&mut rt).await;
         settle(&mut rt);
@@ -263,7 +277,7 @@ fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
         let id_a = entries_a[0].id.clone();
         assert_eq!(
             rt.state.command_palette.selected_file_path(),
-            Some("foo.rs")
+            Some("quux.rs")
         );
 
         // Switch Workspace checkout from wt-a to wt-b without editing the query.
@@ -296,15 +310,16 @@ fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
             req_b
                 .header
                 .contains("directory=%2Frepo%2F.codenomad%2Fworktrees%2Fwt-b")
-                && req_b.header.contains("q=foo"),
+                && req_b.header.contains("q=quux"),
             "{}",
             req_b.header
         );
         req_b
-            .reply(200, json!([{"path": "foo.rs", "type": "file"}]))
+            .reply(200, json!([{"path": "quux.rs", "type": "file"}]))
             .await;
         poll_until_settled(&mut rt).await;
         settle(&mut rt);
+        assert!(field_focused(&rt));
 
         let entries_b = strings::with_locale("en", || visible_entries(&rt.state));
         assert_eq!(entries_b.len(), 1);
@@ -323,7 +338,7 @@ fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
         assert!(palette_open(&rt.state));
         assert!(!crate::files::has_preview(&rt.state));
 
-        // The palette remains operational: explicit navigation selects and opens wt-b's foo.rs.
+        // The palette remains operational: explicit navigation selects and opens wt-b's quux.rs.
         send_key(&mut rt, Key::End, Mods::default());
         assert_eq!(
             search_active_descendant(&rt).as_deref(),
@@ -340,12 +355,12 @@ fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
             .target()
             .expect("opened wt-b target");
         assert_eq!(opened.directory, "/repo/.codenomad/worktrees/wt-b");
-        assert_eq!(opened.path, "foo.rs");
+        assert_eq!(opened.path, "quux.rs");
         drain_open_preview(
             &mut rt,
             &http,
             "/repo/.codenomad/worktrees/wt-b",
-            "foo.rs",
+            "quux.rs",
             "fn b() {}\n",
         )
         .await;
@@ -362,7 +377,6 @@ fn pinned_command_selection_stays_unchanged_when_files_arrive_at_end() {
         rt.update(open);
         settle(&mut rt);
         edit_palette_query(&mut rt, "settings");
-        settle(&mut rt);
         let pinned_before = rt
             .state
             .command_palette
@@ -375,6 +389,7 @@ fn pinned_command_selection_stays_unchanged_when_files_arrive_at_end() {
             .await;
         poll_until_settled(&mut rt).await;
         settle(&mut rt);
+        assert!(field_focused(&rt));
 
         let entries = strings::with_locale("en", || visible_entries(&rt.state));
         assert_eq!(entries.last().map(|e| e.group), Some(Group::Files));
@@ -413,20 +428,26 @@ fn query_guards_debounce_invalidation_and_confirmation_refusal_restore_focus() {
                 "must not schedule read for {skipped:?}"
             );
         }
-        rt.update(|s, tx| {
-            s.command_palette.query = TextEdit::new("");
-            s.command_palette.query.ime(&rune::edit::Ime::Preedit(
-                "sstrf".into(),
-                None,
-                Vec::new(),
-            ));
-            on_query_edited(s, "en", tx);
-        });
+        edit_palette_query(&mut rt, "");
         assert!(!rt.state.command_palette.files.is_pending());
+        rt.ime(rune::edit::Ime::Preedit("sstrf".into(), None, Vec::new()));
+        settle(&mut rt);
+        assert!(rt.state.command_palette.query.is_composing());
+        assert!(!rt.state.command_palette.files.is_pending());
+        rt.ime(rune::edit::Ime::Preedit(String::new(), None, Vec::new()));
+        settle(&mut rt);
+        assert!(!rt.state.command_palette.query.is_composing());
+        assert!(field_focused(&rt));
 
         // Rapid edits cancel the first debounced request so only the latest query hits the server.
-        edit_palette_query(&mut rt, "sst");
-        edit_palette_query(&mut rt, "sstrf");
+        rt.paste("sst");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.command_palette.query.text, "sst");
+        assert!(rt.state.command_palette.files.is_pending());
+        rt.paste("rf");
+        settle(&mut rt);
+        assert_eq!(rt.state.command_palette.query.text, "sstrf");
+        assert!(field_focused(&rt));
         let req = accept(&http).await;
         assert!(
             req.header.contains("q=sstrf"),
@@ -503,6 +524,7 @@ fn query_guards_debounce_invalidation_and_confirmation_refusal_restore_focus() {
                 .await;
             poll_until_settled(&mut rt).await;
             settle(&mut rt);
+            assert!(field_focused(&rt));
 
             let second_id = strings::with_locale("en", || visible_entries(&rt.state))
                 .into_iter()
