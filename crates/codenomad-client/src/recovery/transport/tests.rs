@@ -288,3 +288,24 @@ fn reader_event_deferred_coalesces_when_space_available_and_wakes_on_backpressur
         assert!(wakes.load(SeqCst) >= 1);
     });
 }
+
+#[test]
+fn agent_control_lane_routes_session_model_and_agent_selection_events() {
+    use super::native_events::agent_control_lane;
+    use crate::transport::AgentLane;
+
+    assert_eq!(
+        agent_control_lane("session.model.selected"),
+        Some(AgentLane::Session)
+    );
+    assert_eq!(
+        agent_control_lane("session.agent.selected"),
+        Some(AgentLane::Session)
+    );
+    assert_eq!(
+        agent_control_lane("permission.asked"),
+        Some(AgentLane::Permissions)
+    );
+    assert_eq!(agent_control_lane("form.created"), Some(AgentLane::Forms));
+    assert_eq!(agent_control_lane("session.text.delta"), None);
+}
