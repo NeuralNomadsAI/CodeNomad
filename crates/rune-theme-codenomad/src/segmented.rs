@@ -42,7 +42,9 @@ pub(crate) enum SegmentedAvailability {
 }
 
 /// Builds a kit-styled [`SegmentedControl`] sized to fit its widest segment (equal columns).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn kit_fit<S: 'static>(
+    key: Option<&str>,
     label: &str,
     options: &[&str],
     selected: Option<usize>,
@@ -56,6 +58,12 @@ pub(crate) fn kit_fit<S: 'static>(
         .label(label)
         .fit()
         .on_pick(move |s: &mut S, index, tx: &mut Tx| choose(s, index, tx));
+    if let Some(key) = key {
+        control = control.key(key);
+        for index in 0..options.len() {
+            control = control.segment_key(index, format!("{key}-{index}"));
+        }
+    }
     if disabled {
         for index in 0..options.len() {
             control = control.segment_state(index, rune_kit::State::Disabled);
