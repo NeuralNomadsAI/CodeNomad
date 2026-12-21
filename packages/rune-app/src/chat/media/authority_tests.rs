@@ -165,7 +165,6 @@ fn mounted_child_tool_gallery_is_isolated_from_parent_and_closes_on_revocation()
         let mut s = init();
         s.phase = Phase::Ready;
         s.transcript_display.pictures.bind(http.backend.clone());
-        s.transcript_display.children.bind(http.backend.clone());
 
         let parent = history::decode_message(&json!({
             "id": "parent",
@@ -264,8 +263,11 @@ fn mounted_child_tool_gallery_is_isolated_from_parent_and_closes_on_revocation()
         // Re-open Child1.png, then revoke the child session: poll closes the preview cleanly.
         send_key(&mut rt, Key::Enter, Mods::default());
         assert!(has_dialog_named(&rt.accessibility_json(), "Child1.png"));
-        rt.state.transcript_display.children.clear();
-        assert!(poll_in_view(&mut rt.state));
+        rt.update(|s, tx| {
+            s.transcript_display.children.clear();
+            assert!(poll_in_view(s));
+            tx.instant();
+        });
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.transcript_display.pictures.preview_open());
         assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
@@ -326,7 +328,6 @@ fn revoking_pending_child_before_second_right_arrow_lands_on_next_item_without_d
         let mut s = init();
         s.phase = Phase::Ready;
         s.transcript_display.pictures.bind(http.backend.clone());
-        s.transcript_display.children.bind(http.backend.clone());
 
         s.messages = vec![parent_task_row("p1", "task1")];
         let _child_lease = s
