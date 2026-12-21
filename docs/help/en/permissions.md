@@ -25,6 +25,8 @@ Native questions, Forms and permission requests are answered in the interruption
 
 Outside text fields in an expanded native question, `1`–`9` picks an option: it submits a sole single-choice question immediately, toggles multiple-choice options, or focuses the custom field on the next number. `Shift+Enter` selects or toggles without submitting, and `Enter` advances or submits once every question is answered. Inside a single-choice question's custom field, `Enter` and `Shift+Enter` insert a new line, and `Ctrl+Enter` / `Cmd+Enter` submits from any field. Keyboard submission is ignored for 800 ms after a question arrives, is replaced, or is reopened, unless you interact in the dock earlier. Pointer controls, permissions and other Forms stay unchanged.
 
+Native question prompts render simple read-only Markdown (emphasis, lists, quotes, inline code, and plain code blocks) up to 10,000 characters, keeping text selectable for plain-text copy without interactive links, checkboxes, or external media. Prompts with links, images, tables, raw HTML, diagrams, or longer text display as full plain text; other Forms stay plain text.
+
 Partial answers and rejection drafts survive queue refreshes and conversation navigation within the running client. They are not a submitted decision or a guarantee of recovery after client data is cleared.
 
 Some Forms provide **Open external form** for a browser flow. Follow the request's instructions and return to its status rather than treating an opened page as a successful answer. Arbitrary provider/auth Forms are not necessarily conversation artifacts.

@@ -238,6 +238,20 @@ closed choices).
   same 800 ms arrival and IME guards). Multiselect custom inputs, ordinary or
   unmarked Forms, and permissions keep their existing single-line / compact
   controls.
+- **Passive Question prompt Markdown.** When `is_question_form(form)` is true,
+  [`form_view.rs`](../packages/rune-app/src/agent/form_view.rs) renders field
+  descriptions through
+  [`form_controls::question_prompt_markdown`](../crates/rune-theme-codenomad/src/form_controls/prompt_markdown.rs).
+  Plain or simply punctuated prompts skip parsing; other prompts up to 10,000
+  UTF-16 units run one bounded `pulldown_cmark` admission pass and render via
+  shared `markdown::prose_style` with selectable plain-text copy
+  (`copy_html(false)`), read-only tasks (`tasks_read_only`), no links or
+  external loading, and disabled diagram/math renderers. Links, images,
+  reference definitions, tables, raw HTML, math delimiters, special fences
+  (`mermaid`, `math`, `latex`, `tex`, `diff`, `patch`, or extra fence metadata),
+  deep nesting, or prompts over 10,000 UTF-16 units fall back to full selectable
+  plain text without truncation. Generic Forms stay plain text via
+  `form_controls::question_prompt`.
 
 Witnesses in
 [`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs)
