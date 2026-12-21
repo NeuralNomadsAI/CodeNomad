@@ -38,6 +38,7 @@ start at the last result you can confirm.
 - Switching conversations: trace [the sidebar click](UI_SHELL.md#selecting-a-session-from-the-sidebar), then compare [a cached return](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation) with [a cold load](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail).
 - [Message actions](RUNE.md#choosing-a-message-action): follow a fork, undo, redo or removal of technical parts from a transcript row.
 - [Streaming text](STREAMING.md): follow an assistant fragment from the event relay to the transcript when live updates overlap a history read.
+- Subagent results: trace [a live report into history](STREAMING.md#a-subagent-report-arrives-before-history) and [match it to a launch](RUNE.md#matching-a-report-to-a-subagent-launch) when the same child runs twice.
 - [History queries](SESSION_HISTORY_QUERIES.md): bounded search, counts and cleanup queries.
 - [History navigation](SESSION_HISTORY_NAVIGATION.md): structural indexes and anchor windows.
 - [Text display bounds](TEXT_DISPLAY_BOUNDS.md): rendering windows for long text and tool output.

@@ -242,6 +242,39 @@ the displayed target as well as the text in the editor.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
 
+### Matching a report to a subagent launch
+
+Open the first card in the [two-launch fixture](../packages/rune-app/src/chat/tools/task/tests.rs).
+Both launches use the same child session and call ID. The first card shows
+`Bounded prompt` and `First result`. The [transcript](../packages/rune-app/src/chat/transcript.rs)
+hides the synthetic rows that carry the reports.
+
+| Time | What arrives |
+|---|---|
+| 10 | First launch acknowledged |
+| 20 | `First result` |
+| 30 | Second launch acknowledged |
+| 40 | `Second result` |
+
+For a completed `task` or `subagent` tool whose metadata still says `running`,
+the [card renderer](../packages/rune-app/src/chat/tools/render/body.rs) takes
+two values from [`resolve_delivery`](../packages/rune-app/src/chat/tools/task/delivery.rs):
+
+- **Body.** Starting at the tool's start time (or message creation time),
+  find the first report for this child. The next launch strictly after that
+  report ends the interval. Use the latest report inside it, breaking ties
+  by row ID. Here the first card's interval ends at 30. Until a report is
+  available, the output stays empty.
+- **Status.** Look for the latest report at or after the child's newest
+  launch. Between 30 and 40, the first card can still show `First result`
+  while the child is running. A `completed` report settles the status;
+  `error` and `cancelled` both map to the error state.
+
+If a result disappears after a refresh, follow
+[the live report into history](STREAMING.md#a-subagent-report-arrives-before-history).
+For a nested card, inspect the parent child's retained steps and reports
+instead of the top-level message list.
+
 ### Reviewing a permission patch
 
 Start copying a long patch. While the clipboard operation is pending, replace
