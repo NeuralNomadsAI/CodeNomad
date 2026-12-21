@@ -25,6 +25,17 @@ Workspace `.mmd` files open as diagrams. Use **Show source** to edit and **Show 
 
 Workspace `.html` and `.htm` files open as a rendered preview. Use **Show source** to edit and **Preview HTML** to see the current draft. The preview stays offline: it loads no external or sibling files, and links inside it do not leave the page.
 
+## Search text in files {#search-file-contents}
+
+1. Open **Files** and choose **Workspace** on the folder or worktree you want to search. This works even without an active session.
+2. Enter a single line of literal Unicode text in **Search in files…** (spaces are preserved, up to 512 bytes) and toggle **Match case** when needed.
+3. Press **Enter** or choose **Search** to run the search. Choose **Cancel** while searching to stop it.
+4. Select a result row to open that file in the source reader at the matching 1-based line.
+
+Results count matching lines (up to 100 lines per search), rather than individual occurrences within a line. Each row highlights matched spans inside a 400-byte line excerpt budget (which can expand to fit a longer first match); an excerpt may still be shortened even when the search itself is not truncated. When the scan budget or the 100-line limit stops the search early, CodeNomad shows a truncation notice.
+
+Opening a result keeps your composer draft, unsaved file drafts, the Workspace file tree, and the search results intact when you close the reader. Use **Back to files** to return to the file tree while keeping your results available under **Show results**, or **Clear search** to clear the query and results. If the connected server does not support text search or is busy, CodeNomad reports that text search is unavailable without falling back to a local scan. In-file search (**Ctrl/Cmd+F** inside an open file) stays separate.
+
 ## Edit source and save safely {#edit-save}
 
 1. Open a Workspace text file with its eye action.

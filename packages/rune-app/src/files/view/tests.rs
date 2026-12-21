@@ -5,6 +5,7 @@ use codenomad_client::files::{Entry, EntryKind};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::time::{Duration, Instant};
 
+mod content_search;
 mod editor;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod floating;

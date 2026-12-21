@@ -22,3 +22,5 @@ pub static IMAGE: Icon = Icon { name: "lucide-image", view: 24.0, body: r#"<g fi
 pub static COPY: Icon = Icon { name: "lucide-copy", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>"# };
 #[rustfmt::skip]
 pub static EYE: Icon = Icon { name: "lucide-eye", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></g>"# };
+#[rustfmt::skip]
+pub static CASE_SENSITIVE: Icon = Icon { name: "lucide-case-sensitive", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 15 4-8 4 8"/><path d="M4 13h6"/><circle cx="18" cy="12" r="3"/><path d="M21 9v6"/></g>"# };

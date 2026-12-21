@@ -351,6 +351,33 @@ that partial match and returns `2..3` for the final `i`. The
 [client decoder](../crates/codenomad-client/src/files/content_search.rs)
 rejects ranges that split a UTF-8 character or overlap a previous match.
 
+### Workspace content search UI
+
+In **Files** -> **Workspace**, the search bar searches literal single-line
+Unicode text (significant spaces preserved, up to 512 UTF-8 bytes) across the
+active folder or worktree via `Backend::search_file_contents`, with an explicit
+**Match case** toggle and a 100-line limit (`packages/rune-app/src/files/content_search.rs`,
+`packages/rune-app/src/files/view/content_search.rs`,
+`crates/rune-theme-codenomad/src/workspace_tree_search.rs`). Searches run only
+on explicit submit (**Enter** or **Search**) on the visible cancellable read
+lane (`Reads::visible`), work without an active conversation, and show a
+visible loading row with **Cancel**. Editing the query text or toggling
+**Match case** cancels any in-flight search and clears stale results without
+launching a new request automatically. Hiding the panel (`Ui::show(false)`),
+deactivating the tab, or going offline cancels an in-flight read while keeping
+already-settled results intact on return; preview opening requires an online,
+visible panel and verifies the settled response identity. Counts report matching
+lines (`items.len()`), and `submatches` (up to 32 validated UTF-8 byte ranges
+per line) are used only for excerpt highlighting. Switching worktrees or
+backends, cancelling, or stopping the workspace drops the per-request receiver
+and cancellation token so late responses are discarded. Typed errors surface
+localized messages; `FileError::Unavailable` reports unavailability with no
+client fallback. Selecting a result opens the target file in the central source
+reader via `FileLineTarget` at its 1-based line while preserving composer
+drafts, unsaved file drafts, the Workspace file tree, and the search results
+across reader close and **Back to files** / **Show results**. Intra-file
+**Ctrl/Cmd+F** search remains independent.
+
 ## Backend boundaries
 
 - List, preview, search and Git requests use the occurrence's backend.

@@ -3,6 +3,8 @@ use crate::{Space, layout::Layout, tokens};
 use rune::{El, Icon, TextStyle, icon};
 #[path = "workspace_tree_icons.rs"]
 pub mod icons;
+#[path = "workspace_tree_search.rs"]
+pub mod search;
 
 pub use rune_kit::headless::tree::{TreeNavAction, TreeNodeState, decode_tree_key};
 
