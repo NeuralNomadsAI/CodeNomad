@@ -154,37 +154,21 @@ impl Pictures {
         self.bind_gen
     }
 
-    fn observation_key(
+    pub(in crate::chat) fn observation_key(
         &self,
-        key: &str,
-        source: &PictureSource,
-        mime: &str,
-        scope: &Rc<()>,
-        observing: bool,
-    ) -> String {
-        self.observation_key_with_origin(key, source, mime, None, scope, observing)
-    }
-
-    pub(in crate::chat) fn observation_key_with_origin(
-        &self,
-        key: &str,
-        source: &PictureSource,
-        mime: &str,
-        origin: Option<u64>,
+        storage_key: &str,
         scope: &Rc<()>,
         observing: bool,
     ) -> String {
         let mut stamp = DefaultHasher::new();
         (
-            source,
-            mime,
-            origin,
+            storage_key,
             self.bind_gen,
             Rc::as_ptr(scope) as usize,
             observing,
         )
             .hash(&mut stamp);
-        format!("{key}-{:x}", stamp.finish())
+        format!("{storage_key}-{:x}", stamp.finish())
     }
 
     #[cfg(test)]

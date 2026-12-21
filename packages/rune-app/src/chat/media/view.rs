@@ -388,12 +388,11 @@ pub fn attachment_chip(
     mime: &str,
     download_button: Option<El>,
 ) -> El {
-    let base_key = key;
-    let storage_key = source_key(&base_key, source, mime);
+    let storage_key = source_key(&key, source, mime);
     let pictures = &s.transcript_display.pictures;
     let observing = presentation_active(s) && pictures.can_observe(source);
     let bind_gen = pictures.bind_gen();
-    let obs_key = pictures.observation_key(&base_key, source, mime, &s.input_scope, observing);
+    let obs_key = pictures.observation_key(&storage_key, &s.input_scope, observing);
     let entry = observing
         .then(|| {
             pictures
@@ -560,12 +559,11 @@ fn view_on_platform_with_owner(
     attachment: bool,
     web: bool,
 ) -> El {
-    let base_key = key;
-    let storage_key = source_key(&base_key, source, mime);
+    let storage_key = source_key(&key, source, mime);
     let pictures = &s.transcript_display.pictures;
     let observing = presentation_active(s) && pictures.can_observe(source);
     let bind_gen = pictures.bind_gen();
-    let obs_key = pictures.observation_key(&base_key, source, mime, &s.input_scope, observing);
+    let obs_key = pictures.observation_key(&storage_key, &s.input_scope, observing);
     let entry = observing
         .then(|| {
             pictures

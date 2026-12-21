@@ -118,22 +118,17 @@ pub(in super::super) fn prepare(
             }),
             _ => None,
         };
-        let base_key = format!("{group}-local-image-{index}");
-        let observe = s.transcript_display.pictures.can_observe(&matched.source);
-        let obs_key = s.transcript_display.pictures.observation_key_with_origin(
-            &base_key,
-            &matched.source,
-            &matched.mime,
-            origin,
-            &s.input_scope,
-            observe,
-        );
         let (key, lease, drawn, state) = s.transcript_display.pictures.local_slot_for(
-            &base_key,
+            &format!("{group}-local-image-{index}"),
             &matched.source,
             &matched.mime,
             origin,
         );
+        let observe = s.transcript_display.pictures.can_observe(&matched.source);
+        let obs_key = s
+            .transcript_display
+            .pictures
+            .observation_key(&key, &s.input_scope, observe);
         match state {
             LocalImageState::Ready(image) => {
                 plan.stamp.push((
