@@ -13,7 +13,7 @@ The tab bar gear toggles Preferences. A second press requests the same guarded c
 
 Rune opens Preferences in a secondary native desktop window (`packages/rune-app/src/settings/window.rs`) and inline on web and mobile (`settings/web.rs`). `settings/responsive.rs` defines the section order. `settings/host_support.rs` and project-scoped sections use the attached backend's metadata ([route families](architecture.md#server-metadata-contract)). Preferences falls back to General when the selected section becomes unavailable. Config Files stays selected while its draft is dirty.
 
-`settings/preferences/` keeps Config, State and Server owner snapshots and their pending choices separate. A reattested matching server retains its queued choices; different or unverified authority clears the documents. Retry reads the owner before sending only unconfirmed choices. Failed custom palette writes require a new explicit gesture. Closing desktop Preferences drains each owner's pending writes within its own deadline and reports unconfirmed writes; dirty palette, Config Files or Memory drafts retain discard confirmation. Native window close defers through Preferences while these guards apply (`settings/view/lifecycle.rs`). See [cache refresh rules](CACHE_REFRESH_CONVENTIONS.md#common-rules).
+`settings/preferences/` keeps Config, State and Server owner snapshots and their pending choices separate. A reattested matching server retains its queued choices; different or unverified authority clears the documents. [Retry](#which-language-choice-survives-a-reconnect) reads the owner before sending only unconfirmed choices. Failed custom palette writes require a new explicit gesture. Closing desktop Preferences reports unconfirmed writes; dirty palette, Config Files or Memory drafts retain discard confirmation. Native window close defers through Preferences while these guards apply (`settings/view/lifecycle.rs`). See [cache refresh rules](CACHE_REFRESH_CONVENTIONS.md#common-rules).
 
 Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory and SideCar writes, defers it during a palette save, and asks before discarding dirty Config Files, palette or Memory drafts. Other shared preference writes can settle after the web view closes; native mobile waits for the bounded close drain.
 
@@ -104,6 +104,13 @@ refresh finds `en`. The selector keeps `he`, the saved value remains
 [`settle`](../packages/rune-app/src/settings/preferences/document/runtime/settle.rs)
 clears the failed choice if it finds `he`, or queues another patch if it
 finds `en`.
+
+**On desktop close**, [`flush`](../packages/rune-app/src/settings/preferences/drain.rs)
+shares the overall deadline and stall timeout across owners. In the
+[close fixture](../packages/rune-app/src/settings/preferences/tests/flush.rs),
+the language save and its confirmation read fail, yet State still saves
+dark mode. Check each owner's snapshot: `flush()` returns `false` even
+though the appearance change succeeded.
 
 ## When a SideCar disappears after Delete
 
