@@ -1,13 +1,13 @@
 use super::detail::{CancelToken, read_window};
 use crate::platform::{self, reads::Reads};
-#[cfg(test)]
-use codenomad_client::missions::Coverage;
 use codenomad_client::{
     Receiver, Wake,
     backend::Backend,
     bounded,
     history::Result,
-    missions::{Activity, ActorState, DirectoryChanged, MissionQuestion, RequestIdentity},
+    missions::{
+        Activity, ActorState, Coverage, DirectoryChanged, MissionQuestion, RequestIdentity,
+    },
     runtime::timeout,
 };
 use std::{
@@ -64,6 +64,8 @@ pub(super) struct Observation {
     settled_requests: VecDeque<RequestIdentity>,
     current_actors: Rc<HashSet<String>>,
     current_actor_states: Rc<HashMap<String, ActorState>>,
+    family_sessions: Option<HashSet<String>>,
+    live_observation: Option<bool>,
     current_end: Option<u64>,
     revision: Option<u64>,
     seen_revision: Option<u64>,
@@ -141,9 +143,27 @@ impl Observation {
     }
 
     pub fn questions_complete(&self) -> bool {
-        self.pages.iter().any(|page| {
-            self.current(page) && page.requests == codenomad_client::missions::Coverage::Observed
-        })
+        self.pages
+            .iter()
+            .any(|page| self.current(page) && page.requests == Coverage::Observed)
+    }
+
+    pub fn should_revalidate(
+        &self,
+        session: Option<&str>,
+        known_sessions: impl Fn(&str) -> bool,
+    ) -> bool {
+        if self.live_observation == Some(false)
+            || !self.has_current_page() && self.active.is_none() && self.failed.is_none()
+        {
+            return false;
+        }
+        match (session, &self.family_sessions) {
+            (Some(sid), Some(family)) => {
+                family.contains(sid) || self.includes_actor(sid) || known_sessions(sid)
+            }
+            _ => true,
+        }
     }
 
     pub fn reset(&mut self) {
@@ -170,7 +190,22 @@ impl Observation {
     fn rebuild_current_actors(&mut self) {
         let mut actors = HashSet::new();
         let mut states: HashMap<String, ActorState> = HashMap::new();
+        let mut current_pages = 0usize;
+        let mut has_live = false;
+        let mut family_complete = true;
+        let mut family_sessions = HashSet::new();
         for page in self.pages.iter().filter(|page| self.current(page)) {
+            current_pages += 1;
+            has_live |= page.coverage != Coverage::Unknown || page.requests != Coverage::Unknown;
+            match &page.family_sessions {
+                Some(family) if family_complete => {
+                    family_sessions.extend(family.iter().cloned());
+                }
+                _ => {
+                    family_complete = false;
+                    family_sessions.clear();
+                }
+            }
             let pending: HashSet<_> = page
                 .questions
                 .iter()
@@ -207,6 +242,10 @@ impl Observation {
         }
         self.current_actors = Rc::new(actors);
         self.current_actor_states = Rc::new(states);
+        if current_pages > 0 {
+            self.live_observation = Some(has_live);
+        }
+        self.family_sessions = (current_pages > 0 && family_complete).then_some(family_sessions);
     }
 
     pub fn row_activity(&self, coordinator_session_id: &str) -> Option<RowActivity> {
@@ -294,12 +333,7 @@ impl Observation {
         {
             self.active = None;
             self.settled_at = Some(now);
-            if let Some(due) = &mut self.due {
-                *due = (*due).max(now + 5.0);
-            }
-            if self.due.is_some() {
-                wake();
-            }
+            let mut adopted = false;
             self.failed = match result {
                 Ok(page) if Some(page.revision) >= self.revision.max(floor) => {
                     let revision = page.revision;
@@ -309,6 +343,7 @@ impl Observation {
                         .first()
                         .is_some_and(|old| old.window.order == page.window.order);
                     if self.adopt(offset, page) {
+                        adopted = true;
                         self.observe(revision);
                         self.seen_revision = self.seen_revision.max(Some(revision));
                         previous_failure.map(|failed| {
@@ -327,6 +362,13 @@ impl Observation {
                 _ => Some(offset),
             };
             self.rebuild_current_actors();
+            if adopted && self.live_observation == Some(false) {
+                self.due = None;
+            }
+            if let Some(due) = &mut self.due {
+                *due = (*due).max(now + 5.0);
+                wake();
+            }
             return true;
         }
         advanced
@@ -557,5 +599,84 @@ mod tests {
         send2.try_send(Err("network".into())).ok().unwrap();
         assert!(state.settle(Some(3), 2.0, &wake));
         assert!(!state.includes_actor("ses_worker"));
+    }
+
+    #[test]
+    fn should_revalidate_filters_unknown_backends_and_foreign_family_sessions() {
+        let mut state = Observation::default();
+        assert!(!state.should_revalidate(None, |_| true));
+        assert!(!state.should_revalidate(Some("ses_coord"), |_| true));
+
+        // Unknown coverage/requests (server-rs contract): session activity never changes it.
+        let mut unknown = page(1, 10.0, 0, 1);
+        unknown.coverage = Coverage::Unknown;
+        unknown.requests = Coverage::Unknown;
+        state.fixture_page(unknown);
+        assert!(!state.should_revalidate(None, |_| true));
+        assert!(!state.should_revalidate(Some("ses_coord"), |_| true));
+
+        // Live observation with a complete family narrows to family, actors, or known sessions.
+        let mut observed = page(2, 20.0, 0, 1);
+        observed.coverage = Coverage::Observed;
+        observed.requests = Coverage::Observed;
+        observed.family_sessions = Some(HashSet::from(["ses_coord".into()]));
+        state.reset();
+        state.fixture_page(observed);
+        assert!(!state.should_revalidate(Some("ses_foreign"), |_| false));
+        assert!(state.should_revalidate(Some("ses_coord"), |_| false));
+        assert!(state.should_revalidate(Some("ses_worker"), |id| id == "ses_worker"));
+        assert!(state.should_revalidate(None, |_| false));
+    }
+
+    #[test]
+    fn should_revalidate_preserves_trailing_reads_in_flight_and_clears_due_for_unknown() {
+        let wake: Wake = std::sync::Arc::new(|| {});
+
+        // 1. Live backend: event during first flight arms trailing read; settle preserves due.
+        let mut live = Observation::default();
+        let (send, inbox) = bounded(1);
+        live.active = Some((0, CancelToken::new().0, inbox));
+        assert!(live.should_revalidate(Some("ses_coord"), |_| false));
+        live.invalidate(1.0);
+        let mut observed = page(2, 10.0, 0, 1);
+        observed.coverage = Coverage::Observed;
+        observed.requests = Coverage::Observed;
+        observed.family_sessions = Some(HashSet::from(["ses_coord".into()]));
+        send.try_send(Ok(observed)).ok().unwrap();
+        assert!(live.settle(Some(2), 2.0, &wake));
+        assert_eq!(live.due, Some(7.0));
+
+        // 2. Live backend after observe(revision) / in-flight reload / offset-0 failure keeps live
+        // capability and accepts revalidation while no current page is loaded yet.
+        live.due = None;
+        live.observe(3);
+        let (_send_reload, inbox_reload) = bounded(1);
+        live.active = Some((0, CancelToken::new().0, inbox_reload));
+        assert!(live.should_revalidate(Some("ses_any"), |_| false));
+        let (send_err, inbox_err) = bounded(1);
+        live.active = Some((0, CancelToken::new().0, inbox_err));
+        send_err.try_send(Err("transient".into())).ok().unwrap();
+        assert!(live.settle(Some(3), 3.0, &wake));
+        assert_eq!(live.failed, Some(0));
+        assert!(live.should_revalidate(Some("ses_any"), |_| false));
+
+        // 3. Unknown (server-rs) backend: event during first flight clears due upon adoption,
+        // and subsequent flights after observe(revision) stay suppressed.
+        let mut unknown = Observation::default();
+        let (send_u, inbox_u) = bounded(1);
+        unknown.active = Some((0, CancelToken::new().0, inbox_u));
+        assert!(unknown.should_revalidate(Some("ses_foreign"), |_| false));
+        unknown.invalidate(1.0);
+        let mut page_u = page(2, 10.0, 0, 1);
+        page_u.coverage = Coverage::Unknown;
+        page_u.requests = Coverage::Unknown;
+        send_u.try_send(Ok(page_u)).ok().unwrap();
+        assert!(unknown.settle(Some(2), 2.0, &wake));
+        assert_eq!(unknown.due, None);
+        unknown.observe(3);
+        let (_send_u2, inbox_u2) = bounded(1);
+        unknown.active = Some((0, CancelToken::new().0, inbox_u2));
+        assert!(!unknown.should_revalidate(Some("ses_coord"), |_| true));
+        assert!(!unknown.should_revalidate(None, |_| true));
     }
 }

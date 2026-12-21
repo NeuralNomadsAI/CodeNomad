@@ -138,10 +138,13 @@ impl Subscriber {
             SubscriberScope::All => false,
             SubscriberScope::Preferences => true,
             SubscriberScope::Catalogue => route.is_streaming_delta,
-            SubscriberScope::Workspace(ws) => route
-                .workspace
-                .as_deref()
-                .is_some_and(|event_ws| event_ws != ws.as_str()),
+            SubscriberScope::Workspace(ws) => {
+                route.is_streaming_delta
+                    || route
+                        .workspace
+                        .as_deref()
+                        .is_some_and(|event_ws| event_ws != ws.as_str())
+            }
             SubscriberScope::Conversation { workspace, session } => {
                 if route
                     .workspace
