@@ -77,6 +77,34 @@ viewing `ses_same` on `srv-a` leaves one unseen completion on `srv-b`.
 Compare the [notification tests](../packages/rune-app/src/shell/notifications/tests.rs)
 for the sum: two waiting and one finished produce a count of three.
 
+## Which language choice survives a reconnect?
+
+Select French, then German while the French save is in flight. In the
+[reconnection fixture](../packages/rune-app/src/settings/preferences/tests/binding.rs),
+the client reconnects to the same address and both connections identify
+`fixture-profile`. The [language selector](../packages/rune-app/src/settings/general/view.rs)
+still shows German.
+
+1. [`bind`](../packages/rune-app/src/settings/preferences/mod.rs) checks the
+   address, matching server identities and the new client's attestation.
+   At the same address with `profile-b` in place of `profile-a`, the
+   [document resets](../packages/rune-app/src/settings/preferences/document/mod.rs)
+   and the unsent choice stays off the new server.
+2. With the same verified server, the French write holds up
+   [Config polling](../packages/rune-app/src/settings/preferences/document/runtime.rs).
+   State can refresh independently. Once the write finishes, a fresh
+   `GET /api/storage/config/ui` returns `fr`. The next patch sends `de`.
+
+**If the save result is unknown**, compare
+[`locale_display()` and `locale()`](../packages/rune-app/src/settings/preferences/appearance.rs).
+In the [Retry fixture](../packages/rune-app/src/settings/preferences/tests/reconciliation.rs),
+the patch for `he` and its confirmation read both return 503. A passive
+refresh finds `en`. The selector keeps `he`, the saved value remains
+`en` and the error stays visible. **Retry** reads again.
+[`settle`](../packages/rune-app/src/settings/preferences/document/runtime/settle.rs)
+clears the failed choice if it finds `he`, or queues another patch if it
+finds `en`.
+
 ## When a SideCar disappears after Delete
 
 The tool disappears from Settings, yet its tab stays open and further edits
