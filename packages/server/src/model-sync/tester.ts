@@ -119,6 +119,7 @@ export async function testModel(rawOptions: TestModelOptions): Promise<ModelTest
       case "nous":
       case "opencode-go":
       case "opencode":
+      case "longcat":
       case "openrouter-fallback":
       case "ornith":
       case "mlx":

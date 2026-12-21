@@ -18,6 +18,7 @@ export const PROVIDER_KEY_ENV: Record<string, string[]> = {
   nous: ["NOUS_API_KEY"],
   "opencode-go": ["OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"],
   opencode: ["OPENCODE_API_KEY"],
+  longcat: ["LONGCAT_API_KEY"],
 }
 
 type ProviderSettings = { apiKey?: string; baseURL?: string }
@@ -52,7 +53,7 @@ function expandEnvRef(value: unknown): string | undefined {
 /**
  * Per-provider API key and base URL from OpenCode's own files:
  *  - auth.json (where `opencode auth login` stores keys)
- *  - opencode.json provider.<id>.options.{apiKey, baseURL}
+ *  - opencode.json provider.<id>.options.{apiKey, baseURL} (or provider.<id>.apiKey)
  * Re-read only when either file changes.
  */
 function loadProviderSettings(): Map<string, ProviderSettings> {
@@ -73,7 +74,7 @@ function loadProviderSettings(): Map<string, ProviderSettings> {
     const opts = provider?.options ?? {}
     const current = byProvider.get(id) ?? {}
     byProvider.set(id, {
-      apiKey: current.apiKey ?? expandEnvRef(opts.apiKey),
+      apiKey: current.apiKey ?? expandEnvRef(opts.apiKey) ?? expandEnvRef(provider?.apiKey),
       baseURL: typeof opts.baseURL === "string" ? opts.baseURL : undefined,
     })
   }
@@ -176,6 +177,9 @@ function getBaseUrlForProvider(providerId: string): string {
       return "https://opencode.ai/inference/go/openai/v1"
     case "opencode":
       return "https://opencode.ai/inference/openai/v1"
+    case "longcat":
+      // OpenAI-compatible; matches provider.longcat.options.baseURL in opencode.json
+      return "https://api.longcat.chat/openai"
     case "openrouter-fallback":
       return "http://127.0.0.1:11436/v1"
     case "ornith":
