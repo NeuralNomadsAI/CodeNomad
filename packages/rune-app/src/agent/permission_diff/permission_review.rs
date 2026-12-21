@@ -260,12 +260,20 @@ fn load_button(
     disabled: bool,
     key: &'static str,
 ) -> El {
-    layout::button(
+    let focus_anchor = if target.summary.action.is_empty() {
+        "pending-toggle"
+    } else {
+        form_controls::FORM_FOCUS_ANCHOR
+    };
+    layout::button_tx(
         label,
         disabled,
-        crate::screen::action(scope, move |s| {
-            if let Some(agent) = &mut s.agent {
-                agent.request_permission_review_detail(&target);
+        crate::screen::action_tx(scope, move |s, tx| {
+            if let Some(agent) = &mut s.agent
+                && agent.request_permission_review_detail(&target)
+                && tx.focus_within(key)
+            {
+                tx.focus(focus_anchor, tx.focus_visible() || tx.by_keys());
             }
         }),
     )
