@@ -672,17 +672,30 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
             rt.state.host_support.pending(&rt.state.shared.borrow()),
             "expected HostSupport /api/meta probe to be in flight"
         );
+        let multi_backend = rt.state.shared.borrow().multi_backend();
         platform::block_on(async {
             let mut saw_meta = false;
-            while !saw_meta {
+            let mut saw_config = false;
+            let mut saw_state = false;
+            while !(saw_meta && saw_config && saw_state) {
                 let req = http.accept().await;
-                if req.header.starts_with("GET /api/meta ") {
+                if !saw_meta && req.header.starts_with("GET /api/meta ") {
                     saw_meta = true;
                     req.reply(status, body.clone()).await;
-                } else if req.header.starts_with("GET /api/storage/config/ui") {
-                    req.reply(200, serde_json::json!({"settings": {"locale": "en"}}))
-                        .await;
-                } else if req.header.starts_with("GET /api/storage/state/ui") {
+                } else if !saw_config && req.header.starts_with("GET /api/storage/config/ui") {
+                    saw_config = true;
+                    req.reply(
+                        200,
+                        serde_json::json!({
+                            "settings": {
+                                "locale": "en",
+                                "multiBackend": multi_backend
+                            }
+                        }),
+                    )
+                    .await;
+                } else if !saw_state && req.header.starts_with("GET /api/storage/state/ui") {
+                    saw_state = true;
                     req.reply(
                         200,
                         serde_json::json!({"appearancePreferences": {"mode": "dark"}}),
@@ -751,8 +764,9 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
     // 3. Unsupported HostSupport result on a warm window stays on the current section (no silent
     // jump to General) and invalidates deferred_open.
     let http_unsup = Http::attested("srv-home", &["config-files"]);
-    let (mut rt_unsup, ready_unsup) = setup_window(Section::Voice, http_unsup.backend.clone());
-    assert_eq!(rt_unsup.state.section, Section::Voice);
+    let (mut rt_unsup, ready_unsup) =
+        setup_window(Section::Conversation, http_unsup.backend.clone());
+    assert_eq!(rt_unsup.state.section, Section::Conversation);
     rt_unsup.state.shared.borrow_mut().open_section = Some(Section::Servers);
     settle_host_meta(
         &mut rt_unsup,
@@ -766,7 +780,7 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
             "capabilities": []
         }),
     );
-    assert_eq!(rt_unsup.state.section, Section::Voice);
+    assert_eq!(rt_unsup.state.section, Section::Conversation);
     assert!(rt_unsup.state.deferred_open.is_none());
     drop(rt_unsup);
 
@@ -777,19 +791,21 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
     let other = Http::attested("srv-other", &["config-files"]);
     let (mut rt_manual, _) = setup_window(Section::Servers, http_misc.backend.clone());
     assert!(rt_manual.state.deferred_open.is_some());
-    rt_manual.state.select_nav_section("settings-info", None);
+    rt_manual
+        .state
+        .select_nav_section(Section::Conversation.nav_key(), None);
     assert!(rt_manual.state.deferred_open.is_none());
-    assert_eq!(rt_manual.state.section, Section::Info);
+    assert_eq!(rt_manual.state.section, Section::Conversation);
 
     let (mut rt_replace, _) = setup_window(Section::Servers, http_misc.backend.clone());
     assert!(rt_replace.state.deferred_open.is_some());
     assert!(!rt_replace.state.shared.borrow().memory.visible);
-    rt_replace.state.shared.borrow_mut().open_section = Some(Section::Voice);
+    rt_replace.state.shared.borrow_mut().open_section = Some(Section::Conversation);
     rt_replace.update(|s, tx| {
         lifecycle::spec().poll.unwrap()(s, 0.0, tx);
     });
     assert!(rt_replace.state.deferred_open.is_none());
-    assert_eq!(rt_replace.state.section, Section::Voice);
+    assert_eq!(rt_replace.state.section, Section::Conversation);
     assert!(!rt_replace.state.shared.borrow().memory.visible);
 
     let http_multi_off = Http::attested("srv-home", &["config-files"]);
