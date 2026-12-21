@@ -2,6 +2,7 @@
 //! favorites and history navigation, each checked against the workspace's locations.
 pub mod automations;
 pub mod cleanup;
+pub mod context_usage;
 pub mod contracts;
 pub mod favorites;
 mod goal;
@@ -39,6 +40,7 @@ pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
         .route("/api/workspaces/{id}/session-favorites/{session}", put(favorites::update))
         .route("/api/workspaces/{id}/session-cleanup/{session}", post(cleanup::route))
         .route("/api/workspaces/{id}/sessions/{session}/goal", get(goal::read))
+        .route("/api/workspaces/{id}/sessions/{session}/context/usage", get(context_usage::read))
         .route("/api/workspaces/{id}/sessions/{session}/automations", get(automations::list))
         .route("/api/workspaces/{id}/sessions/{session}/automations/done", delete(automations::delete_done))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/pause", post(automations::pause))

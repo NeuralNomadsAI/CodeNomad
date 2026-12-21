@@ -98,6 +98,12 @@ fn remote_catalog_admits_raw_file_content_routes() {
     assert!(!admitted("PUT", "/api/workspaces/ws-1/permission/saved"));
     assert!(!admitted("PATCH", "/api/workspaces/ws-1/permission/saved"));
     assert!(!admitted("DELETE", "/api/workspaces/ws-1/permission/saved"));
+    assert!(admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
+    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
+    assert!(!admitted("PUT", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
+    assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
+    assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/context/usage"));
+    assert!(!admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/context/raw"));
 }
 
 #[tokio::test]
