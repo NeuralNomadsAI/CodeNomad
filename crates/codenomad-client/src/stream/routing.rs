@@ -270,6 +270,13 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
         "shell.exited" => Some(WorkspaceEvent::ShellExited {
             workspace_id: id.into(),
         }),
+        crate::session_jobs::UPDATED_EVENT => {
+            let sid = crate::session_jobs::invalidated_session_id(&value["event"])?;
+            Some(WorkspaceEvent::SessionJobsChanged {
+                workspace_id: id.into(),
+                session_id: sid.to_owned(),
+            })
+        }
         "mcp.status.changed"
         | "mcp.resources.changed"
         | "integration.updated"

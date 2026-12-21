@@ -163,6 +163,7 @@ impl CatalogueWatch {
                 | WorkspaceEvent::SessionMoved { workspace_id, .. }
                 | WorkspaceEvent::ServicesConfigChanged { workspace_id }
                 | WorkspaceEvent::ShellExited { workspace_id }
+                | WorkspaceEvent::SessionJobsChanged { workspace_id, .. }
                 | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
                 | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
                 | WorkspaceEvent::Stopped { workspace_id, .. } => {
