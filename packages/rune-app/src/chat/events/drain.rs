@@ -168,6 +168,7 @@ pub(super) fn drain_chat(
     limit: usize,
     visible: bool,
     affects_preferences: bool,
+    other_same_backend_healthy: bool,
     defer_reader_sync: bool,
     clock: Option<f64>,
 ) -> (bool, bool, bool) {
@@ -234,7 +235,12 @@ pub(super) fn drain_chat(
         }
         let stale_activity = matches!(&event, Event::ReaderSync { version, .. } | Event::GuardedReaderSync { version, .. }
             if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
-        settings::connection_event(s, &event, affects_preferences);
+        settings::connection_event_with_peer(
+            s,
+            &event,
+            affects_preferences,
+            other_same_backend_healthy,
+        );
         let step = dispatch::dispatch_event(
             s,
             event,

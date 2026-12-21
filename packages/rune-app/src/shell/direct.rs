@@ -3,6 +3,8 @@
 mod push_tests;
 mod sync;
 #[cfg(test)]
+mod sync_tests;
+#[cfg(test)]
 mod tests;
 mod view;
 
@@ -33,6 +35,19 @@ pub(crate) use view::{direct_entry, entry, layers, open_inbox, unread_badge};
 pub(super) enum View {
     Inbox,
     Thread(String),
+}
+
+pub(super) struct InFlightList {
+    pub(super) generation: u64,
+    pub(super) rx: Receiver<Result<Vec<DirectThreadSummary>, Error>>,
+    pub(super) _cancel: codenomad_client::Sender<()>,
+}
+
+pub(super) struct InFlightThread {
+    pub(super) generation: u64,
+    pub(super) thread_id: String,
+    pub(super) rx: Receiver<Result<DirectThread, Error>>,
+    pub(super) _cancel: codenomad_client::Sender<()>,
 }
 
 pub(super) struct InFlightSend {
@@ -69,10 +84,10 @@ pub(crate) struct Host {
     pub(super) list_dirty: bool,
     pub(super) list_loaded: bool,
     pub(super) list_error: bool,
-    pub(super) list_in_flight: Option<(u64, Receiver<Result<Vec<DirectThreadSummary>, Error>>)>,
+    pub(super) list_in_flight: Option<InFlightList>,
     pub(super) thread_dirty: Option<String>,
     pub(super) thread_error: Option<String>,
-    pub(super) thread_in_flight: Option<(u64, String, Receiver<Result<DirectThread, Error>>)>,
+    pub(super) thread_in_flight: Option<InFlightThread>,
     pub(super) send_in_flight: HashMap<String, InFlightSend>,
     pub(super) send_error: Option<(String, &'static str)>,
     pub(super) pending_retry_client_id: HashMap<String, (String, String)>,
@@ -366,6 +381,14 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
 }
 
 pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {
+    if s.shell
+        .direct
+        .thread_in_flight
+        .as_ref()
+        .is_some_and(|flight| flight.thread_id != thread_id)
+    {
+        s.shell.direct.thread_in_flight = None;
+    }
     s.shell.direct.view = View::Thread(thread_id.clone());
     s.shell.direct.thread_error = None;
     s.shell.direct.send_error = None;
@@ -384,6 +407,8 @@ pub(super) fn back_to_inbox(s: &mut State, tx: &mut Tx) {
         View::Thread(id) => Some(id),
         View::Inbox => None,
     };
+    s.shell.direct.thread_dirty = None;
+    s.shell.direct.thread_in_flight = None;
     s.shell.direct.thread_error = None;
     s.shell.direct.rendered_last_message.borrow_mut().take();
     s.shell.direct.read_wake_sent.borrow_mut().take();

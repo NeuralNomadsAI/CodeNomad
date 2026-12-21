@@ -20,6 +20,7 @@ pub struct PreferencesWatch {
     connected: Arc<std::sync::atomic::AtomicBool>,
     missions: Arc<Mutex<Vec<crate::transport::WorkspaceEvent>>>,
     sidecars: Arc<Mutex<Vec<crate::transport::WorkspaceEvent>>>,
+    direct_threads: Arc<Mutex<Vec<String>>>,
     client_id: String,
     project: Option<String>,
 }
@@ -40,6 +41,8 @@ impl PreferencesWatch {
         let mission_notices = missions.clone();
         let sidecars = Arc::new(Mutex::new(Vec::new()));
         let sidecar_notices = sidecars.clone();
+        let direct_threads = Arc::new(Mutex::new(Vec::new()));
+        let direct_notices = direct_threads.clone();
         let project = project.map(str::to_owned);
         backend.workspace = project.clone().unwrap_or_default();
         backend.session.clear();
@@ -131,9 +134,40 @@ impl PreferencesWatch {
                                     Input::Workspace(
                                         _,
                                         crate::transport::WorkspaceEvent::DirectThreadUpdated {
+                                            thread_id,
                                             ..
                                         },
-                                    ) => 512,
+                                    ) => {
+                                        if thread_id.is_empty() {
+                                            let mut batch = direct_notices.lock().unwrap();
+                                            let prev = notices.fetch_or(512, SeqCst);
+                                            batch.clear();
+                                            drop(batch);
+                                            if prev & 512 == 0 {
+                                                wake();
+                                            }
+                                            0
+                                        } else {
+                                            let mut batch = direct_notices.lock().unwrap();
+                                            let should_wake = if notices.load(SeqCst) & 512 != 0 {
+                                                false
+                                            } else if batch.iter().any(|id| id == &thread_id) {
+                                                false
+                                            } else if batch.len() == 128 {
+                                                let prev = notices.fetch_or(512, SeqCst);
+                                                batch.clear();
+                                                prev & 512 == 0
+                                            } else {
+                                                batch.push(thread_id);
+                                                true
+                                            };
+                                            drop(batch);
+                                            if should_wake {
+                                                wake();
+                                            }
+                                            0
+                                        }
+                                    }
                                     Input::Workspace(
                                         _,
                                         crate::transport::WorkspaceEvent::DeviceRequestsChanged,
@@ -244,6 +278,7 @@ impl PreferencesWatch {
                 connected,
                 missions,
                 sidecars,
+                direct_threads,
                 client_id,
                 project,
             },
@@ -276,8 +311,12 @@ impl PreferencesWatch {
         self.dirty.fetch_and(!256, SeqCst) & 256 != 0
     }
 
-    pub fn take_direct_changed(&self) -> bool {
-        self.dirty.fetch_and(!512, SeqCst) & 512 != 0
+    pub fn take_direct_updates(&self) -> (bool, Vec<String>) {
+        let mut batch = self.direct_threads.lock().unwrap();
+        let threads = std::mem::take(&mut *batch);
+        let full = self.dirty.fetch_and(!512, SeqCst) & 512 != 0;
+        drop(batch);
+        (full, if full { Vec::new() } else { threads })
     }
 
     pub fn take_missions(&self) -> (bool, Vec<crate::transport::WorkspaceEvent>) {
@@ -381,4 +420,196 @@ fn preferences_watch_backoff_progression_and_reset_after_opened() {
                 server.abort();
             });
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = format!("http://{}/", listener.local_addr().unwrap());
+            let (send_events_tx, send_events_rx) = crate::bounded::<()>(1);
+            let (release_tx, release_rx) = crate::bounded::<()>(1);
+            let (woke_tx, woke_rx) = crate::bounded::<()>(16);
+
+            let server = tokio::spawn(async move {
+                if let Ok((mut sock, _)) = listener.accept().await {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                        .await;
+                    let _ = sock.flush().await;
+                    if send_events_rx.recv().await.is_ok() {
+                        let events = concat!(
+                            "data: {\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_b\"}\n\n",
+                            "data: {\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_b\"}\n\n",
+                            "data: {\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_c\"}\n\n",
+                        );
+                        let _ = sock.write_all(events.as_bytes()).await;
+                        let _ = sock.flush().await;
+                    }
+                    let _ = release_rx.recv().await;
+                }
+            });
+
+            let backend = Backend::unauthenticated(&addr).unwrap();
+            let wake_out = woke_tx.clone();
+            let (watch, task) = PreferencesWatch::task(
+                backend,
+                None,
+                Arc::new(move || {
+                    let _ = wake_out.try_send(());
+                }),
+            );
+            let runner = tokio::spawn(task);
+
+            // 1. Wait for initial connect and consume its full-invalidation signal.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            let mut connected_full = false;
+            while tokio::time::Instant::now() < deadline && !connected_full {
+                let (full, _) = watch.take_direct_updates();
+                if full && watch.is_connected() {
+                    connected_full = true;
+                    break;
+                }
+                let _ = tokio::time::timeout(Duration::from_millis(100), woke_rx.recv()).await;
+            }
+            assert!(
+                connected_full,
+                "initial SSE connect must signal full direct invalidation"
+            );
+
+            // 2. Emit targeted direct.thread.updated events and assert exact per-thread IDs
+            //    without flipping the full-invalidation bit.
+            let _ = send_events_tx.try_send(());
+            let mut seen_threads = Vec::new();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            while tokio::time::Instant::now() < deadline && seen_threads.len() < 2 {
+                let (full, threads) = watch.take_direct_updates();
+                assert!(
+                    !full,
+                    "targeted direct.thread.updated must not set full invalidation"
+                );
+                for tid in threads {
+                    if !seen_threads.contains(&tid) {
+                        seen_threads.push(tid);
+                    }
+                }
+                if seen_threads.len() >= 2 {
+                    break;
+                }
+                let _ = tokio::time::timeout(Duration::from_millis(100), woke_rx.recv()).await;
+            }
+            assert_eq!(seen_threads, vec!["dth_b".to_string(), "dth_c".to_string()]);
+
+            let _ = release_tx.try_send(());
+            let closed = watch.stop();
+            let _ = tokio::time::timeout(Duration::from_secs(2), closed.recv()).await;
+            runner.abort();
+            server.abort();
+        });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn preferences_watch_overflows_direct_thread_batch_to_full_invalidation() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = format!("http://{}/", listener.local_addr().unwrap());
+            let (send_burst_tx, send_burst_rx) = crate::bounded::<()>(1);
+            let (release_tx, release_rx) = crate::bounded::<()>(1);
+            let (woke_tx, woke_rx) = crate::bounded::<()>(256);
+
+            let server = tokio::spawn(async move {
+                if let Ok((mut sock, _)) = listener.accept().await {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                        .await;
+                    let _ = sock.flush().await;
+                    if send_burst_rx.recv().await.is_ok() {
+                        let mut burst = String::new();
+                        for i in 0..130 {
+                            burst.push_str(&format!(
+                                "data: {{\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_{i}\"}}\n\n"
+                            ));
+                        }
+                        let _ = sock.write_all(burst.as_bytes()).await;
+                        let _ = sock.flush().await;
+                    }
+                    let _ = release_rx.recv().await;
+                }
+            });
+
+            let backend = Backend::unauthenticated(&addr).unwrap();
+            let wake_out = woke_tx.clone();
+            let (watch, task) = PreferencesWatch::task(
+                backend,
+                None,
+                Arc::new(move || {
+                    let _ = wake_out.try_send(());
+                }),
+            );
+            let runner = tokio::spawn(task);
+
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            let mut connected_full = false;
+            while tokio::time::Instant::now() < deadline && !connected_full {
+                let (full, _) = watch.take_direct_updates();
+                if full && watch.is_connected() {
+                    connected_full = true;
+                    break;
+                }
+                let _ = tokio::time::timeout(Duration::from_millis(100), woke_rx.recv()).await;
+            }
+            assert!(connected_full);
+
+            while woke_rx.try_recv().is_ok() {}
+            let _ = send_burst_tx.try_send(());
+            // Wait deterministically for all 129 wake transitions (128 buffered IDs + 1 overflow)
+            // before draining so the batch reliably crosses the cap without fixed sleeps.
+            let mut wakes = 0usize;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            while wakes < 129 && tokio::time::Instant::now() < deadline {
+                if tokio::time::timeout(Duration::from_millis(200), woke_rx.recv())
+                    .await
+                    .is_ok_and(|res| res.is_ok())
+                {
+                    wakes += 1;
+                }
+            }
+            assert_eq!(
+                wakes, 129,
+                "expected 129 wakes (128 buffered thread IDs + 1 overflow escalation)"
+            );
+            let (full, threads) = watch.take_direct_updates();
+            assert!(
+                full,
+                "exceeding 128 distinct direct thread updates must escalate to full invalidation"
+            );
+            assert!(
+                threads.is_empty(),
+                "full invalidation should drain thread list"
+            );
+
+            let _ = release_tx.try_send(());
+            let closed = watch.stop();
+            let _ = tokio::time::timeout(Duration::from_secs(2), closed.recv()).await;
+            runner.abort();
+            server.abort();
+        });
 }

@@ -33,6 +33,41 @@ use serde_json::json;
 use std::sync::{Arc, atomic::AtomicU64};
 
 #[derive(Default)]
+pub(crate) struct DirectUpdates {
+    pub(crate) full: bool,
+    pub(crate) threads: std::collections::HashSet<String>,
+}
+
+impl DirectUpdates {
+    pub(crate) fn invalidate_all(&mut self) {
+        self.full = true;
+        self.threads.clear();
+    }
+
+    pub(crate) fn invalidate_thread(&mut self, thread_id: &str) {
+        if self.full {
+            return;
+        }
+        if thread_id.is_empty() || (!self.threads.contains(thread_id) && self.threads.len() >= 128)
+        {
+            self.invalidate_all();
+            return;
+        }
+        self.threads.insert(thread_id.to_owned());
+    }
+
+    pub(crate) fn merge(&mut self, full: bool, threads: impl IntoIterator<Item = String>) {
+        if full {
+            self.invalidate_all();
+            return;
+        }
+        for id in threads {
+            self.invalidate_thread(&id);
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Preferences {
     pub(super) backend: Option<Backend>,
     pub(super) device_approval: super::remote::approval::Approval,
@@ -49,7 +84,7 @@ pub(crate) struct Preferences {
     pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
-    pub(super) direct_changed: bool,
+    pub(super) direct_updates: Vec<(Backend, DirectUpdates)>,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
@@ -153,6 +188,10 @@ impl Preferences {
                 self.local_locale = None;
             }
             self.parked_sidecar_writes.clear();
+            if let Some(previous) = &self.backend {
+                self.direct_updates
+                    .retain(|(owner, _)| !owner.client.same_connection(&previous.client));
+            }
             self.seen_drops.clear();
             self.closing_stream_client_id = None;
             self.binding_epoch = self.binding_epoch.wrapping_add(1);
@@ -320,8 +359,59 @@ impl Preferences {
         std::mem::take(&mut self.sidecar_preview_events)
     }
 
-    pub(super) fn take_direct_changed(&mut self) -> bool {
-        std::mem::take(&mut self.direct_changed)
+    fn direct_updates_slot(&mut self, source: &Backend) -> &mut DirectUpdates {
+        if let Some(idx) = self
+            .direct_updates
+            .iter()
+            .position(|(owner, _)| owner.client.same_connection(&source.client))
+        {
+            return &mut self.direct_updates[idx].1;
+        }
+        if self.direct_updates.len() >= 16 {
+            self.direct_updates.remove(0);
+        }
+        self.direct_updates
+            .push((source.clone(), DirectUpdates::default()));
+        &mut self.direct_updates.last_mut().unwrap().1
+    }
+
+    pub(super) fn invalidate_direct_all(&mut self, source: &Backend) {
+        self.direct_updates_slot(source).invalidate_all();
+    }
+
+    pub(super) fn invalidate_direct_thread(&mut self, source: &Backend, thread_id: &str) {
+        self.direct_updates_slot(source)
+            .invalidate_thread(thread_id);
+    }
+
+    pub(super) fn merge_direct_updates(
+        &mut self,
+        source: &Backend,
+        full: bool,
+        threads: impl IntoIterator<Item = String>,
+    ) {
+        let mut iter = threads.into_iter().peekable();
+        if !full && iter.peek().is_none() {
+            return;
+        }
+        self.direct_updates_slot(source).merge(full, iter);
+    }
+
+    pub(super) fn take_direct_updates(&mut self, target: Option<&Backend>) -> DirectUpdates {
+        let Some(target) = target else {
+            return DirectUpdates::default();
+        };
+        let mut merged = DirectUpdates::default();
+        let mut remaining = Vec::new();
+        for (source, updates) in std::mem::take(&mut self.direct_updates) {
+            if source.client.same_connection(&target.client) {
+                merged.merge(updates.full, updates.threads);
+            } else {
+                remaining.push((source, updates));
+            }
+        }
+        self.direct_updates = remaining;
+        merged
     }
 
     pub(super) fn authentication_required(&self) -> bool {

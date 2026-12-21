@@ -87,6 +87,7 @@ pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
 
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
     s.shell.direct.opened = false;
+    s.shell.direct.thread_in_flight = None;
     s.shell.direct.rendered_last_message.borrow_mut().take();
     s.shell.direct.read_wake_sent.borrow_mut().take();
     let anchor = anchor_key(s);

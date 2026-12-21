@@ -93,8 +93,10 @@ use appearance::render_with;
 pub(crate) use appearance::{app_dark, app_locale, render};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use connection::rebind_home_server;
+#[cfg(test)]
+pub(crate) use connection::connection_event;
 pub(crate) use connection::{
-    HostKind, authentication_required, bound_backend, connected, connection_event,
+    HostKind, authentication_required, bound_backend, connected, connection_event_with_peer,
     conversation_authentication, invalidate, notification_source, stop_before_conversation,
     tab_activated,
 };
@@ -165,12 +167,26 @@ pub(crate) use window::{
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use window::{settle_close, warn_save_failed};
 
-pub(crate) fn take_direct_changed(s: &mut State) -> bool {
-    s.settings.shared.borrow_mut().take_direct_changed()
+pub(crate) fn take_direct_updates(
+    s: &mut State,
+    target: Option<&crate::backend::Backend>,
+) -> preferences::DirectUpdates {
+    s.settings.shared.borrow_mut().take_direct_updates(target)
 }
 
-pub(crate) fn invalidate_direct(s: &State) {
-    s.settings.shared.borrow_mut().direct_changed = true;
+pub(crate) fn invalidate_direct_all(s: &State, source: &crate::backend::Backend) {
+    s.settings.shared.borrow_mut().invalidate_direct_all(source);
+}
+
+pub(crate) fn invalidate_direct_thread(
+    s: &State,
+    source: &crate::backend::Backend,
+    thread_id: &str,
+) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .invalidate_direct_thread(source, thread_id);
 }
 
 #[cfg(any(target_arch = "wasm32", mobile, test))]

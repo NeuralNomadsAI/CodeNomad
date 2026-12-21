@@ -1,5 +1,31 @@
 use super::{Cache, State, Tab, Tx, Ui, drafts, notification};
 
+fn other_same_backend_healthy_stream(
+    ui: &Ui,
+    active_has_healthy_stream: bool,
+    index: usize,
+) -> bool {
+    let Some(binding) = ui.entries[index].binding.as_ref() else {
+        return false;
+    };
+    let active_healthy = active_has_healthy_stream
+        && ui
+            .active_binding()
+            .is_some_and(|ab| ab.client.same_connection(&binding.client));
+    active_healthy
+        || ui.entries.iter().enumerate().any(|(other_index, other)| {
+            other_index != index
+                && other
+                    .cache
+                    .as_ref()
+                    .is_some_and(Cache::has_healthy_conversation_stream)
+                && other
+                    .binding
+                    .as_ref()
+                    .is_some_and(|ob| ob.client.same_connection(&binding.client))
+        })
+}
+
 pub(super) fn poll_cached(
     s: &mut State,
     ui: &mut Ui,
@@ -30,6 +56,8 @@ pub(super) fn poll_cached(
                             .as_ref()
                             .is_some_and(Cache::has_healthy_conversation_stream)
                 }));
+        let other_same_backend_healthy = ui.entries[index].cache.is_some()
+            && other_same_backend_healthy_stream(ui, active_has_healthy_stream, index);
         let item = &mut ui.entries[index];
         if index != ui.active {
             let checked = item.visits.poll_checks();
@@ -46,8 +74,12 @@ pub(super) fn poll_cached(
                 .composer
                 .settled_command()
                 .map(|(id, accepted)| (id.to_owned(), accepted));
-            let (hidden_changed, session_deleted) =
-                crate::chat::events::poll_hidden_chat(s, 8, other_healthy_stream);
+            let (hidden_changed, session_deleted) = crate::chat::events::poll_hidden_chat_with_peer(
+                s,
+                8,
+                other_healthy_stream,
+                other_same_backend_healthy,
+            );
             let input_changed = !session_deleted && crate::composer::poll_queued_input(s, tx);
             changed |= hidden_changed || input_changed;
             let mut capture_here = |item: &mut super::Entry, s: &State| {
@@ -163,7 +195,8 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         return false;
     }
     let active = Cache::park(s);
-    let other_healthy_stream = active.has_healthy_conversation_stream()
+    let active_has_healthy_stream = active.has_healthy_conversation_stream();
+    let other_healthy_stream = active_has_healthy_stream
         || ui.entries.iter().enumerate().any(|(other_index, other)| {
             other_index != index
                 && other
@@ -171,6 +204,8 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
                     .as_ref()
                     .is_some_and(Cache::has_healthy_conversation_stream)
         });
+    let other_same_backend_healthy =
+        other_same_backend_healthy_stream(&ui, active_has_healthy_stream, index);
     let mut session_deleted = false;
     let mut drafts_changed = false;
     let mut projection_sync: Vec<(super::ProjectScope, String)> = Vec::new();
@@ -180,7 +215,12 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         if let Some(cache) = item.cache.take() {
             cache.apply(s);
             let prev_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
-            let (_, deleted) = crate::chat::events::poll_hidden_chat(s, 1024, other_healthy_stream);
+            let (_, deleted) = crate::chat::events::poll_hidden_chat_with_peer(
+                s,
+                1024,
+                other_healthy_stream,
+                other_same_backend_healthy,
+            );
             session_deleted = deleted;
             let next_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
             if prev_unconfirmed != next_unconfirmed

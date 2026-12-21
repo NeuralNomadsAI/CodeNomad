@@ -1,5 +1,7 @@
 //! Direct channel background polling, response reconciliation, and read-receipt dispatch.
-use super::{InFlightRead, View, active_backend, invalidate, open_from_push};
+use super::{
+    InFlightList, InFlightRead, InFlightThread, View, active_backend, invalidate, open_from_push,
+};
 use crate::{State, platform};
 use codenomad_client::{
     TryRecvError, bounded,
@@ -23,11 +25,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.shell.direct.pending_push_route = Some(token);
         }
     }
-    if crate::settings::take_direct_changed(s) {
-        invalidate(s, None);
-    }
 
-    // 1. Track bound backend switches and reset stale state immediately.
+    // 1. Track bound backend switches and reset stale state before applying pending SSE updates.
     let current = active_backend(s);
     let same = match (&s.shell.direct.bound, &current) {
         (None, None) => true,
@@ -39,12 +38,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    let updates = crate::settings::take_direct_updates(s, current.as_ref());
+    if updates.full {
+        invalidate(s, None);
+    } else {
+        for tid in &updates.threads {
+            invalidate(s, Some(tid));
+        }
+    }
+
     let generation = s.shell.direct.generation;
 
     // 2. Drain completed list fetch.
-    if let Some((req_gen, rx)) = s.shell.direct.list_in_flight.take() {
-        match rx.try_recv() {
-            Ok(Ok(mut threads)) if req_gen == generation => {
+    if let Some(flight) = s.shell.direct.list_in_flight.take() {
+        match flight.rx.try_recv() {
+            Ok(Ok(mut threads)) if flight.generation == generation => {
                 sort_summaries(&mut threads);
                 s.shell.direct.threads = threads;
                 s.shell.direct.prune_to_live_threads();
@@ -52,7 +60,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.shell.direct.list_error = false;
                 changed = true;
             }
-            Ok(Err(err)) if req_gen == generation => {
+            Ok(Err(err)) if flight.generation == generation => {
                 if err == Error::Unauthorized
                     && let Some(backend) = current.as_ref()
                 {
@@ -62,7 +70,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Ok(_) => {}
-            Err(TryRecvError::Empty) => s.shell.direct.list_in_flight = Some((req_gen, rx)),
+            Err(TryRecvError::Empty) => s.shell.direct.list_in_flight = Some(flight),
             Err(TryRecvError::Closed) => {
                 s.shell.direct.list_error = true;
                 changed = true;
@@ -71,31 +79,31 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     // 3. Drain completed thread detail fetch.
-    if let Some((req_gen, tid, rx)) = s.shell.direct.thread_in_flight.take() {
-        match rx.try_recv() {
-            Ok(Ok(thread)) if req_gen == generation => {
+    if let Some(flight) = s.shell.direct.thread_in_flight.take() {
+        match flight.rx.try_recv() {
+            Ok(Ok(thread)) if flight.generation == generation => {
                 s.shell.direct.apply_thread(thread);
                 s.shell.direct.thread_error = None;
                 changed = true;
             }
-            Ok(Err(err)) if req_gen == generation => {
+            Ok(Err(err)) if flight.generation == generation => {
                 if err == Error::Unauthorized
                     && let Some(backend) = current.as_ref()
                 {
                     crate::shell::handle_unauthorized(s, backend);
                 }
                 if err == Error::NotFound {
-                    s.shell.direct.details.remove(&tid);
-                    s.shell.direct.threads.retain(|t| t.id != tid);
+                    s.shell.direct.details.remove(&flight.thread_id);
+                    s.shell.direct.threads.retain(|t| t.id != flight.thread_id);
                     s.shell.direct.list_dirty = true;
                 }
-                s.shell.direct.thread_error = Some(tid);
+                s.shell.direct.thread_error = Some(flight.thread_id);
                 changed = true;
             }
             Ok(_) => {}
-            Err(TryRecvError::Empty) => s.shell.direct.thread_in_flight = Some((req_gen, tid, rx)),
+            Err(TryRecvError::Empty) => s.shell.direct.thread_in_flight = Some(flight),
             Err(TryRecvError::Closed) => {
-                s.shell.direct.thread_error = Some(tid);
+                s.shell.direct.thread_error = Some(flight.thread_id);
                 changed = true;
             }
         }
@@ -287,34 +295,78 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    // 6. Start coalesced list fetch when dirty and idle.
+    // 6. Start coalesced list fetch when dirty and idle, routed through `platform::reads`.
     if s.shell.direct.list_dirty
         && s.shell.direct.list_in_flight.is_none()
         && let Some(backend) = current.clone()
     {
         s.shell.direct.list_dirty = false;
         let wake = s.wake.clone();
+        let reads = s.reads.clone();
+        let visible = s.shell.direct.opened;
         let (out, rx) = bounded(1);
-        s.shell.direct.list_in_flight = Some((generation, rx));
+        let (cancel_tx, cancel_rx) = bounded(1);
+        s.shell.direct.list_in_flight = Some(InFlightList {
+            generation,
+            rx,
+            _cancel: cancel_tx,
+        });
         platform::spawn(async move {
-            let res = direct::list_threads(&backend).await;
+            let Some(_permit) = (if visible {
+                reads.visible(&cancel_rx).await
+            } else {
+                reads.background(&cancel_rx).await
+            }) else {
+                return;
+            };
+            let Some(res) =
+                platform::reads::cancellable(&cancel_rx, direct::list_threads(&backend)).await
+            else {
+                return;
+            };
             let _ = out.send(res).await;
             wake();
         });
     }
 
-    // 7. Start coalesced thread detail fetch when open on a thread and dirty.
+    // 7. Start coalesced thread detail fetch when open on a thread and dirty, cancelling any
+    //    superseded in-flight fetch for another thread so B never waits behind A.
+    if s.shell.direct.opened
+        && let Some(ref dirty_tid) = s.shell.direct.thread_dirty
+        && s.shell
+            .direct
+            .thread_in_flight
+            .as_ref()
+            .is_some_and(|flight| &flight.thread_id != dirty_tid)
+    {
+        s.shell.direct.thread_in_flight = None;
+    }
     if s.shell.direct.opened
         && s.shell.direct.thread_in_flight.is_none()
-        && let Some(tid) = s.shell.direct.thread_dirty.take()
         && let Some(backend) = current.clone()
+        && let Some(tid) = s.shell.direct.thread_dirty.take()
     {
         let wake = s.wake.clone();
+        let reads = s.reads.clone();
         let (out, rx) = bounded(1);
+        let (cancel_tx, cancel_rx) = bounded(1);
         let req_tid = tid.clone();
-        s.shell.direct.thread_in_flight = Some((generation, tid, rx));
+        s.shell.direct.thread_in_flight = Some(InFlightThread {
+            generation,
+            thread_id: tid,
+            rx,
+            _cancel: cancel_tx,
+        });
         platform::spawn(async move {
-            let res = direct::get_thread(&backend, &req_tid).await;
+            let Some(_permit) = reads.visible(&cancel_rx).await else {
+                return;
+            };
+            let Some(res) =
+                platform::reads::cancellable(&cancel_rx, direct::get_thread(&backend, &req_tid))
+                    .await
+            else {
+                return;
+            };
             let _ = out.send(res).await;
             wake();
         });
