@@ -53,6 +53,7 @@ pub(super) struct TelegramBridge {
     pending_refresh: bool,
     read_flight: Option<(FlightStamp, Sender<()>, Receiver<Reply>)>,
     write_flight: Option<(FlightStamp, Receiver<Reply>)>,
+    detached_writes: Vec<Receiver<Reply>>,
     #[cfg(mobile)]
     unconfirmed: bool,
     error: Option<&'static str>,
@@ -99,7 +100,9 @@ impl TelegramBridge {
     }
 
     pub(super) fn matches_backend(&self, prefs: &Preferences, backend: &Backend) -> bool {
-        self.owner.as_deref() == Some(backend.client_id.as_str())
+        !prefs.transport_lost()
+            && super::super::ServerOwner::backend_verified(backend)
+            && self.owner.as_deref() == Some(backend.client_id.as_str())
             && self.owner_server.as_deref() == backend.client.server_identity()
             && self.owner_drop_gen == Some(backend.client.drop_generation())
             && self.owner_stream_drop_epoch == Some(backend.client.stream_drop_epoch())
@@ -122,14 +125,19 @@ impl TelegramBridge {
 
     #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
-        self.write_flight.is_some() || self.unconfirmed
+        self.write_flight.is_some() || !self.detached_writes.is_empty() || self.unconfirmed
     }
 
     pub fn close(&mut self) {
+        let mut detached_writes = std::mem::take(&mut self.detached_writes);
+        if let Some((_, rx)) = self.write_flight.take() {
+            detached_writes.push(rx);
+        }
         #[cfg(mobile)]
-        let unconfirmed = self.unconfirmed || self.write_flight.is_some();
+        let unconfirmed = self.unconfirmed || !detached_writes.is_empty();
         self.wipe_token_field();
         *self = Self {
+            detached_writes,
             #[cfg(mobile)]
             unconfirmed,
             ..Self::default()
@@ -146,14 +154,13 @@ impl TelegramBridge {
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.read_flight.is_some() || self.write_flight.is_some()
+        self.read_flight.is_some() || self.has_write_in_flight()
     }
 
     pub(super) fn has_write_in_flight(&self) -> bool {
-        self.write_flight.is_some()
+        self.write_flight.is_some() || !self.detached_writes.is_empty()
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub(super) fn dismiss_picker(&mut self) -> bool {
         std::mem::take(&mut self.default_chat_open)
     }
@@ -189,9 +196,10 @@ impl TelegramBridge {
     }
 }
 
-pub(super) fn error_key_for_config(err: telegram::Error) -> &'static str {
+pub(super) fn error_key_for_config(err: telegram::Error, had_token: bool) -> &'static str {
     match err {
-        telegram::Error::Invalid => "remoteControl.telegram.error.invalidToken",
+        telegram::Error::Invalid if had_token => "remoteControl.telegram.error.invalidToken",
+        telegram::Error::Invalid => "remoteControl.telegram.error.invalidRequest",
         telegram::Error::BadGateway => "remoteControl.telegram.error.verifyFailed",
         telegram::Error::Unauthorized | telegram::Error::Forbidden => {
             "remoteControl.telegram.error.hostOnly"

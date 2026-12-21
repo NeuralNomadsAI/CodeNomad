@@ -384,3 +384,185 @@ fn telegram_mutation_error_survives_trailing_refresh_and_clears_on_explicit_refr
         .await;
     });
 }
+
+#[test]
+fn telegram_not_found_hides_card_without_flashing() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, _body| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/status") => (
+                200,
+                "application/json",
+                json!({"manageable":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => {
+                (200, "application/json", json!({"devices":[]}).to_string())
+            }
+            ("GET", "/api/telegram/status") => (
+                404,
+                "application/json",
+                json!({"error":"Not found"}).to_string(),
+            ),
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        // Before the first status response arrives, the disclosure stays hidden.
+        rt.frame(0.02);
+        assert!(rt.find("remote-telegram-disclosure").is_none());
+
+        pump(&mut rt, "telegram hidden on 404", |s| {
+            s.remote.telegram.is_hidden()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-disclosure").is_none());
+    });
+}
+
+#[test]
+fn telegram_non_token_bad_request_reports_invalid_request_not_token() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, _body| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/status") => (
+                200,
+                "application/json",
+                json!({"manageable":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => {
+                (200, "application/json", json!({"devices":[]}).to_string())
+            }
+            ("GET", "/api/telegram/status") => (
+                200,
+                "application/json",
+                configured_telegram_status(true, false, None, None, json!([])).to_string(),
+            ),
+            ("PUT", "/api/telegram/config") => (
+                400,
+                "application/json",
+                json!({"error":"default chat is not paired"}).to_string(),
+            ),
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram initial", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        click(&mut rt, "remote-telegram-automirror-switch");
+        pump(&mut rt, "non-token 400 error", |s| {
+            s.remote.telegram.status_loaded() && s.remote.telegram.visible_error().is_some()
+        })
+        .await;
+        assert_eq!(
+            rt.state.remote.telegram.visible_error(),
+            Some("remoteControl.telegram.error.invalidRequest")
+        );
+    });
+}
+
+#[test]
+fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
+    platform::block_on(async {
+        let tg_state = Arc::new(Mutex::new(configured_telegram_status(
+            true,
+            false,
+            None,
+            None,
+            json!([]),
+        )));
+        let state_ref = tg_state.clone();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let release_rx = Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+        let release_ref = release_rx.clone();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let state_ref = state_ref.clone();
+                let release_ref = release_ref.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let mut first = req.lines().next().unwrap_or("").split_whitespace();
+                    let method = first.next().unwrap_or("");
+                    let path = first.next().unwrap_or("");
+                    let (status, body) = match (method, path) {
+                        ("GET", "/api/meta") => (
+                            200,
+                            json!({"listeningMode":"local","localRequest":true}).to_string(),
+                        ),
+                        ("GET", "/api/remote-control/status") => {
+                            (200, json!({"manageable":true}).to_string())
+                        }
+                        ("GET", "/api/remote-control/devices") => {
+                            (200, json!({"devices":[]}).to_string())
+                        }
+                        ("GET", "/api/telegram/status") => {
+                            (200, state_ref.lock().unwrap().clone().to_string())
+                        }
+                        ("PUT", "/api/telegram/config") => {
+                            if let Some(rx) = release_ref.lock().await.take() {
+                                let _ = rx.await;
+                            }
+                            let next =
+                                configured_telegram_status(true, true, None, None, json!([]));
+                            *state_ref.lock().unwrap() = next.clone();
+                            (200, next.to_string())
+                        }
+                        _ => (404, "{}".into()),
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let mut rt = new_runtime(&format!("http://127.0.0.1:{port}/"));
+        pump(&mut rt, "telegram initial", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        // Start a slow write, then close and reopen Settings before it returns.
+        click(&mut rt, "remote-telegram-automirror-switch");
+        assert!(rt.state.remote.telegram.has_write_in_flight());
+        rt.update(|s, _| s.remote.close());
+        rt.frame(0.02);
+        // Reopening while the detached write is still running must keep it busy.
+        rt.update(|s, _| {
+            let prefs = s.shared.borrow();
+            s.remote.poll(&prefs, &s.wake);
+        });
+        assert!(rt.state.remote.telegram.has_write_in_flight());
+        assert!(!rt.state.remote.telegram.status_loaded());
+
+        // Release the write and verify the trailing refresh settles with the post-write status.
+        let _ = release_tx.send(());
+        pump(&mut rt, "detached write settled and refreshed", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert!(!rt.state.remote.telegram.has_write_in_flight());
+    });
+}

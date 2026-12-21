@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "尚未配对任何 Telegram 聊天。",
   "remoteControl.telegram.chats.pairedBy": "已授权用户 ID {userId}",
   "remoteControl.telegram.chats.title": "已配对的 Telegram 聊天",
+  "remoteControl.telegram.chats.unnamed": "聊天 {chatId}",
   "remoteControl.telegram.chats.unpair": "取消配对",
   "remoteControl.telegram.chats.unpairConfirmBody": "立即撤销此聊天的访问权限，并清除其直连线程关联。",
   "remoteControl.telegram.chats.unpairConfirmTitle": "取消配对 {name}？",

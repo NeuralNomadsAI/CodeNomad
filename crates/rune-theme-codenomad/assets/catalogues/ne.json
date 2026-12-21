@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "अहिलेसम्म कुनै Telegram च्याट जोडिएको छैन।",
   "remoteControl.telegram.chats.pairedBy": "अधिकृत प्रयोगकर्ता ID {userId}",
   "remoteControl.telegram.chats.title": "जोडिएका Telegram च्याटहरू",
+  "remoteControl.telegram.chats.unnamed": "च्याट {chatId}",
   "remoteControl.telegram.chats.unpair": "जोडा हटाउनुहोस्",
   "remoteControl.telegram.chats.unpairConfirmBody": "यस च्याटको पहुँच तुरुन्त खारेज गर्छ र यसका प्रत्यक्ष थ्रेड लिङ्कहरू हटाउँछ।",
   "remoteControl.telegram.chats.unpairConfirmTitle": "{name} को जोडा हटाउने?",

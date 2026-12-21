@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "Es sind noch keine Telegram-Chats gekoppelt.",
   "remoteControl.telegram.chats.pairedBy": "Autorisierte Benutzer-ID {userId}",
   "remoteControl.telegram.chats.title": "Gekoppelte Telegram-Chats",
+  "remoteControl.telegram.chats.unnamed": "Chat {chatId}",
   "remoteControl.telegram.chats.unpair": "Entkoppeln",
   "remoteControl.telegram.chats.unpairConfirmBody": "Widerruft den Zugriff dieses Chats sofort und entfernt seine Direct-Thread-Verknüpfungen.",
   "remoteControl.telegram.chats.unpairConfirmTitle": "{name} entkoppeln?",

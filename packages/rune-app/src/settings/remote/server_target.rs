@@ -17,10 +17,16 @@ use rune_theme_codenomad::{Space, layout::Layout};
 use std::{cell::RefCell, rc::Rc};
 
 impl Remote {
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub fn dismiss_picker(&mut self) -> bool {
         let closed_telegram = self.telegram.dismiss_picker();
         self.server.dismiss_picker() || closed_telegram
+    }
+
+    pub(super) fn local_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        self.server
+            .is_local()
+            .then(|| self.active_backend(prefs))
+            .flatten()
     }
 
     pub(super) fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {

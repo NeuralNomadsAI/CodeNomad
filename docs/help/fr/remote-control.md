@@ -117,6 +117,7 @@ TLS se termine dans le backend CodeNomad. Le relais transfère du texte chiffré
 ## Politique de l’administrateur {#administrator-policy}
 
 Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, puis redémarrez CodeNomad pour désactiver le tunnel, l’appairage et l’accès des appareils appairés, aussi bien par le tunnel qu’en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils déjà appairés restent listés pour révocation. Une valeur absente ou vide n’applique aucune politique. Pour une valeur non vide, le serveur retire les espaces aux extrémités, puis compare le résultat à `disabled` sans tenir compte de la casse. Toute valeur qui échoue à cette comparaison, y compris une valeur composée uniquement de blancs, empêche le démarrage du serveur.
+
 ## Pont Telegram {#telegram-bridge}
 
 Le pont Telegram natif reflète de façon bidirectionnelle les fils directs entre CodeNomad et vos chats Telegram appairés.

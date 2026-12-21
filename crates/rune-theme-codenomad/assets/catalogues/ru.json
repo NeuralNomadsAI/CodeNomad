@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "Привязанных чатов Telegram пока нет.",
   "remoteControl.telegram.chats.pairedBy": "Авторизованный пользователь ID {userId}",
   "remoteControl.telegram.chats.title": "Привязанные чаты Telegram",
+  "remoteControl.telegram.chats.unnamed": "Чат {chatId}",
   "remoteControl.telegram.chats.unpair": "Отвязать",
   "remoteControl.telegram.chats.unpairConfirmBody": "Немедленно отзывает доступ этого чата и удаляет его привязки прямых тредов.",
   "remoteControl.telegram.chats.unpairConfirmTitle": "Отвязать {name}?",

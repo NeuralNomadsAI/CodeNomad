@@ -30,7 +30,7 @@ fn status_presentation(status: &TelegramStatus) -> (&'static str, &'static str, 
         ("stopped", "remoteControl.telegram.state.notConfigured")
     } else if !status.enabled {
         ("stopped", "remoteControl.telegram.state.paused")
-    } else if status.last_error.is_some() && !status.running {
+    } else if status.last_error.is_some() {
         ("error", "remoteControl.telegram.state.error")
     } else if status.running {
         ("connected", "remoteControl.telegram.state.connected")
@@ -76,7 +76,14 @@ impl TelegramBridge {
                             .telegram
                             .disclosure_override
                             .unwrap_or_else(|| state.telegram.is_configured_or_enabled());
-                        state.telegram.disclosure_override = Some(!currently_open);
+                        let next_open = !currently_open;
+                        state.telegram.disclosure_override = Some(next_open);
+                        if !next_open {
+                            state.telegram.token_form_open = false;
+                            state.telegram.wipe_token_field();
+                            state.telegram.confirm = None;
+                            state.telegram.default_chat_open = false;
+                        }
                     }
                 },
             )
@@ -101,10 +108,10 @@ impl TelegramBridge {
             move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = refresh_shared.borrow();
-                if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                if let Some(backend) = state.local_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
-                    state.telegram.explicit_refresh(&prefs, backend, wake);
+                    state.telegram.explicit_refresh(&prefs, &backend, wake);
                 }
             },
         )
@@ -212,13 +219,13 @@ impl TelegramBridge {
                     .confirm_danger(t("remoteControl.telegram.bot.remove"), move |s: &mut S| {
                         let Some(state) = access(s) else { return };
                         let prefs = delete_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        if let Some(backend) = state.local_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
                             state
                                 .telegram
-                                .start(&prefs, backend, wake, Action::DeleteConfig);
+                                .start(&prefs, &backend, wake, Action::DeleteConfig);
                         }
                     })
                     .confirm_key("remote-telegram-delete-apply")
@@ -268,10 +275,10 @@ impl TelegramBridge {
                 }
                 let Some(state) = access(s) else { return };
                 let prefs = submit_shared.borrow();
-                if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                if let Some(backend) = state.local_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
-                    state.telegram.submit_token(&prefs, backend, wake);
+                    state.telegram.submit_token(&prefs, &backend, wake);
                 }
             }),
         )
@@ -295,12 +302,11 @@ impl TelegramBridge {
                         move |s: &mut S| {
                             let Some(state) = access(s) else { return };
                             let prefs = save_shared.borrow();
-                            if let Some(backend) =
-                                prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                            if let Some(backend) = state.local_backend(&prefs).cloned()
                                 && let Some(wake) =
                                     prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                             {
-                                state.telegram.submit_token(&prefs, backend, wake);
+                                state.telegram.submit_token(&prefs, &backend, wake);
                             }
                         },
                     )
@@ -324,12 +330,12 @@ impl TelegramBridge {
             .on_toggle(move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = enable_shared.borrow();
-                if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                if let Some(backend) = state.local_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.telegram.start(
                         &prefs,
-                        backend,
+                        &backend,
                         wake,
                         Action::UpdateConfig(UpdateConfigRequest {
                             enabled: Some(next_enabled),
@@ -351,12 +357,12 @@ impl TelegramBridge {
         .on_toggle(move |s: &mut S| {
             let Some(state) = access(s) else { return };
             let prefs = auto_shared.borrow();
-            if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+            if let Some(backend) = state.local_backend(&prefs).cloned()
                 && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
             {
                 state.telegram.start(
                     &prefs,
-                    backend,
+                    &backend,
                     wake,
                     Action::UpdateConfig(UpdateConfigRequest {
                         auto_mirror_new_threads: Some(next_auto),
@@ -424,12 +430,12 @@ impl TelegramBridge {
                     return;
                 };
                 let prefs = pick_shared.borrow();
-                if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                if let Some(backend) = state.local_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.telegram.start(
                         &prefs,
-                        backend,
+                        &backend,
                         wake,
                         Action::UpdateConfig(UpdateConfigRequest {
                             default_chat_id: Some(*target_chat),

@@ -509,6 +509,7 @@ pub(crate) fn connection_event_with_peer(
             if affects_preferences {
                 let mut prefs = s.settings.shared.borrow_mut();
                 prefs.device_approval.invalidate();
+                prefs.invalidate_telegram();
                 if let Some(source) = direct_source.as_ref() {
                     let watch_healthy = prefs
                         .backend

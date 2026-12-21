@@ -117,6 +117,7 @@ TLS, CodeNomad arka ucunda sonlanır. Röle şifreli metni iletir ve uygulama i�
 ## Yönetici ilkesi {#administrator-policy}
 
 Tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Bu, tüneli kapatır ve hem tünel hem doğrudan HTTPS üzerinden eşleştirmeyi ve eşleştirilmiş cihaz erişimini devre dışı bırakır. Ayarlarda **Yönetici tarafından devre dışı** görünür. Önceden eşleştirilen cihazlar, erişimlerinin iptal edilebilmesi için listede kalır. Değer ayarlanmamışsa veya boşsa ilke uygulanmaz. Boş olmayan değerin başındaki ve sonundaki boşluklar atılır; sunucu değeri büyük/küçük harfe bakmadan `disabled` ile karşılaştırır. Yalnızca boşluk içeren değerler dahil, eşleşmeyen değerler sunucunun başlamasını engeller.
+
 ## Telegram köprüsü {#telegram-bridge}
 
 Yerleşik Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetleri arasında Doğrudan kanal ileti dizilerini çift yönlü yansıtır.

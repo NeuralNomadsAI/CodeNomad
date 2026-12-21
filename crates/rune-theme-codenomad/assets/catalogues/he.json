@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "עדיין אין צ'אטים משויכים של Telegram.",
   "remoteControl.telegram.chats.pairedBy": "מזהה משתמש מורשה {userId}",
   "remoteControl.telegram.chats.title": "צ'אטים משויכים של Telegram",
+  "remoteControl.telegram.chats.unnamed": "צ׳אט {chatId}",
   "remoteControl.telegram.chats.unpair": "ביטול שיוך",
   "remoteControl.telegram.chats.unpairConfirmBody": "מבטל מיד את הגישה של צ'אט זה ומנקה את קישורי השרשורים הישירים שלו.",
   "remoteControl.telegram.chats.unpairConfirmTitle": "לבטל את השיוך של {name}?",

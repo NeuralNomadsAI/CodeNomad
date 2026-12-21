@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "Aucun chat Telegram n'est encore appairé.",
   "remoteControl.telegram.chats.pairedBy": "Utilisateur autorisé ID {userId}",
   "remoteControl.telegram.chats.title": "Chats Telegram appairés",
+  "remoteControl.telegram.chats.unnamed": "Discussion {chatId}",
   "remoteControl.telegram.chats.unpair": "Désappairer",
   "remoteControl.telegram.chats.unpairConfirmBody": "Révoque immédiatement l'accès de ce chat et supprime ses liaisons de fils directs.",
   "remoteControl.telegram.chats.unpairConfirmTitle": "Désappairer {name} ?",

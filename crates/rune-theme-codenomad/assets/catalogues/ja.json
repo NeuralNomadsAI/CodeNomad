@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "ペアリング済みのTelegramチャットはまだありません。",
   "remoteControl.telegram.chats.pairedBy": "許可ユーザーID {userId}",
   "remoteControl.telegram.chats.title": "ペアリング済みTelegramチャット",
+  "remoteControl.telegram.chats.unnamed": "チャット {chatId}",
   "remoteControl.telegram.chats.unpair": "ペアリング解除",
   "remoteControl.telegram.chats.unpairConfirmBody": "このチャットのアクセスを直ちに無効化し、ダイレクトスレッドのリンクを解除します。",
   "remoteControl.telegram.chats.unpairConfirmTitle": "{name} のペアリングを解除しますか？",

@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "Todavía no hay chats de Telegram vinculados.",
   "remoteControl.telegram.chats.pairedBy": "ID de usuario autorizado {userId}",
   "remoteControl.telegram.chats.title": "Chats de Telegram vinculados",
+  "remoteControl.telegram.chats.unnamed": "Chat {chatId}",
   "remoteControl.telegram.chats.unpair": "Desvincular",
   "remoteControl.telegram.chats.unpairConfirmBody": "Revoca de inmediato el acceso de este chat y borra sus enlaces de hilos directos.",
   "remoteControl.telegram.chats.unpairConfirmTitle": "¿Desvincular {name}?",

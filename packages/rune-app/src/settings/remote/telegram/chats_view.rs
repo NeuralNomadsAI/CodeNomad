@@ -18,7 +18,7 @@ pub(super) fn chat_display_name(chat: &PairedChat) -> String {
     if let Some(username) = chat.username.as_deref().filter(|s| !s.trim().is_empty()) {
         return format!("@{username}");
     }
-    format!("Chat {}", chat.chat_id)
+    t("remoteControl.telegram.chats.unnamed").replace("{chatId}", &chat.chat_id.to_string())
 }
 
 pub(super) fn chat_picker_label(chat: &PairedChat) -> String {
@@ -72,12 +72,12 @@ impl TelegramBridge {
                 move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = pair_shared.borrow();
-                    if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                    if let Some(backend) = state.local_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
                         state
                             .telegram
-                            .start(&prefs, backend, wake, Action::CreatePairing);
+                            .start(&prefs, &backend, wake, Action::CreatePairing);
                     }
                 },
             )
@@ -92,13 +92,13 @@ impl TelegramBridge {
                     move |s: &mut S| {
                         let Some(state) = access(s) else { return };
                         let prefs = cancel_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        if let Some(backend) = state.local_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
                             state
                                 .telegram
-                                .start(&prefs, backend, wake, Action::CancelPairing);
+                                .start(&prefs, &backend, wake, Action::CancelPairing);
                         }
                     },
                 )
@@ -210,14 +210,13 @@ impl TelegramBridge {
                             move |s: &mut S| {
                                 let Some(state) = access(s) else { return };
                                 let prefs = unpair_shared.borrow();
-                                if let Some(backend) =
-                                    prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                if let Some(backend) = state.local_backend(&prefs).cloned()
                                     && let Some(wake) =
                                         prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                                 {
                                     state.telegram.start(
                                         &prefs,
-                                        backend,
+                                        &backend,
                                         wake,
                                         Action::UnpairChat(chat_id),
                                     );

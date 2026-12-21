@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "Henüz eşleştirilmiş Telegram sohbeti yok.",
   "remoteControl.telegram.chats.pairedBy": "Yetkili kullanıcı kimliği {userId}",
   "remoteControl.telegram.chats.title": "Eşleştirilmiş Telegram sohbetleri",
+  "remoteControl.telegram.chats.unnamed": "Sohbet {chatId}",
   "remoteControl.telegram.chats.unpair": "Eşleştirmeyi kaldır",
   "remoteControl.telegram.chats.unpairConfirmBody": "Bu sohbetin erişimini hemen iptal eder ve Doğrudan ileti dizisi bağlantılarını temizler.",
   "remoteControl.telegram.chats.unpairConfirmTitle": "{name} eşleştirmesi kaldırılsın mı?",

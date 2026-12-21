@@ -2185,6 +2185,7 @@
   "remoteControl.telegram.chats.empty": "No Telegram chats are paired yet.",
   "remoteControl.telegram.chats.pairedBy": "Authorized user ID {userId}",
   "remoteControl.telegram.chats.title": "Paired Telegram chats",
+  "remoteControl.telegram.chats.unnamed": "Chat {chatId}",
   "remoteControl.telegram.chats.unpair": "Unpair",
   "remoteControl.telegram.chats.unpairConfirmBody": "Immediately revokes this chat's access and clears its Direct thread links.",
   "remoteControl.telegram.chats.unpairConfirmTitle": "Unpair {name}?",

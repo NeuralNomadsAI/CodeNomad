@@ -1,16 +1,89 @@
 //! Async read/write reconciliation and SSE live refresh for the Telegram bridge card.
-use super::{Action, Reply, TelegramBridge, error_key_for_action, error_key_for_config};
+use super::{
+    Action, FlightStamp, Reply, TelegramBridge, error_key_for_action, error_key_for_config,
+};
 use crate::{backend::Backend, platform, settings::Preferences};
 use codenomad_client::{
     bounded,
     telegram::{self, TelegramStatus, UpdateConfigRequest},
 };
 use rune::Waker;
-use std::sync::atomic::Ordering;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+struct TelegramFlightGuard {
+    backend: Backend,
+    expected_server: Option<String>,
+    prepared_gen: u64,
+    prepared_stream_epoch: u64,
+    prefs_auth: Arc<AtomicU64>,
+    prefs_gen: u64,
+    #[cfg(mobile)]
+    marker_gen: u64,
+}
+
+impl TelegramFlightGuard {
+    fn new(prefs: &Preferences, backend: &Backend, stamp: &FlightStamp) -> Self {
+        Self {
+            backend: backend.clone(),
+            expected_server: stamp.1.clone(),
+            prepared_gen: stamp.2,
+            prepared_stream_epoch: stamp.3,
+            prefs_auth: prefs.authority_handle(),
+            prefs_gen: stamp.4,
+            #[cfg(mobile)]
+            marker_gen: crate::platform::storage::android_startup_generation(),
+        }
+    }
+
+    fn still_ok(&self) -> bool {
+        self.prefs_auth.load(Ordering::SeqCst) == self.prefs_gen
+            && self.backend.client.drop_generation() == self.prepared_gen
+            && self.backend.client.stream_drop_epoch() == self.prepared_stream_epoch
+            && crate::settings::ServerOwner::backend_verified(&self.backend)
+            && self
+                .expected_server
+                .as_deref()
+                .is_none_or(|id| self.backend.client.server_identity() == Some(id))
+    }
+
+    async fn attest(&self) -> bool {
+        self.still_ok()
+            && (!self.backend.client.tracks_server_attestation()
+                || self.backend.attest_server().await.is_ok())
+            && self.still_ok()
+    }
+
+    async fn prepare_write(&self) -> bool {
+        #[cfg(mobile)]
+        let marker_ok =
+            crate::platform::storage::persist_unconfirmed_preference_writes(self.marker_gen)
+                .await
+                .is_ok();
+        #[cfg(not(mobile))]
+        let marker_ok = true;
+        marker_ok && self.attest().await
+    }
+}
+
+#[cfg(mobile)]
+fn is_uncertain_write_reply(reply: &Reply) -> bool {
+    matches!(
+        reply,
+        Reply::Stale
+            | Reply::Updated(Err(telegram::Error::Unavailable), _)
+            | Reply::Deleted(Err(telegram::Error::Unavailable))
+            | Reply::Paired(Err(telegram::Error::Unavailable))
+            | Reply::PairingCancelled(Err(telegram::Error::Unavailable))
+            | Reply::Unpaired(Err(telegram::Error::Unavailable))
+    )
+}
 
 impl TelegramBridge {
     pub fn refresh(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
-        if self.read_flight.is_some() || self.write_flight.is_some() {
+        if self.read_flight.is_some() || self.has_write_in_flight() {
             self.pending_refresh = true;
             return;
         }
@@ -25,6 +98,14 @@ impl TelegramBridge {
     }
 
     pub(super) fn submit_token(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
+        if self.has_write_in_flight()
+            || self.read_flight.is_some()
+            || !self.status_verified
+            || self.needs_read
+            || !self.matches_backend(prefs, backend)
+        {
+            return;
+        }
         let token = self.token.text.trim().to_owned();
         if token.is_empty() {
             self.token_error = Some("remoteControl.telegram.error.invalidToken");
@@ -51,30 +132,33 @@ impl TelegramBridge {
     ) {
         let is_read = matches!(action, Action::Refresh);
         if is_read {
-            if self.read_flight.is_some() || self.write_flight.is_some() {
+            if self.read_flight.is_some() || self.has_write_in_flight() {
                 self.pending_refresh = true;
                 return;
             }
-        } else if self.write_flight.is_some() {
-            return;
         } else {
-            self.read_flight = None;
+            if self.has_write_in_flight()
+                || self.read_flight.is_some()
+                || !self.status_verified
+                || self.needs_read
+                || !self.matches_backend(prefs, backend)
+            {
+                return;
+            }
             self.confirm = None;
             self.default_chat_open = false;
             self.error = None;
         }
         let stamp = Self::current_stamp(prefs, backend);
-        self.owner = Some(stamp.0.clone());
-        self.owner_server = stamp.1.clone();
-        self.owner_drop_gen = Some(stamp.2);
-        self.owner_stream_drop_epoch = Some(stamp.3);
-        self.owner_auth_gen = stamp.4;
+        if is_read {
+            self.owner = Some(stamp.0.clone());
+            self.owner_server = stamp.1.clone();
+            self.owner_drop_gen = Some(stamp.2);
+            self.owner_stream_drop_epoch = Some(stamp.3);
+            self.owner_auth_gen = stamp.4;
+        }
 
-        let expected_server = stamp.1.clone();
-        let prepared_gen = stamp.2;
-        let prepared_stream_epoch = stamp.3;
-        let prefs_auth = prefs.authority_handle();
-        let prefs_gen = stamp.4;
+        let guard = TelegramFlightGuard::new(prefs, backend, &stamp);
         let (out, rx) = bounded(1);
         let cancel_rx = if is_read {
             let (cancel, cancelled) = bounded(1);
@@ -84,55 +168,40 @@ impl TelegramBridge {
             self.write_flight = Some((stamp, rx));
             None
         };
-        let (backend, wake) = (backend.clone(), wake.clone());
+        let wake = wake.clone();
         platform::spawn(async move {
-            let still_ok = || {
-                prefs_auth.load(Ordering::SeqCst) == prefs_gen
-                    && backend.client.drop_generation() == prepared_gen
-                    && backend.client.stream_drop_epoch() == prepared_stream_epoch
-                    && crate::settings::ServerOwner::backend_verified(&backend)
-                    && expected_server
-                        .as_deref()
-                        .is_none_or(|id| backend.client.server_identity() == Some(id))
-            };
             let task = async {
-                let pre_ok = still_ok()
-                    && (!backend.client.tracks_server_attestation()
-                        || backend.attest_server().await.is_ok())
-                    && still_ok();
+                let pre_ok = if is_read {
+                    guard.attest().await
+                } else {
+                    guard.prepare_write().await
+                };
                 if !pre_ok {
-                    return match action {
-                        Action::Refresh => Reply::Status(Err(telegram::Error::Unavailable)),
-                        Action::UpdateConfig(req) => Reply::Updated(
-                            Err(telegram::Error::Unavailable),
-                            req.bot_token.is_some(),
-                        ),
-                        Action::DeleteConfig => Reply::Deleted(Err(telegram::Error::Unavailable)),
-                        Action::CreatePairing => Reply::Paired(Err(telegram::Error::Unavailable)),
-                        Action::CancelPairing => {
-                            Reply::PairingCancelled(Err(telegram::Error::Unavailable))
-                        }
-                        Action::UnpairChat(_) => Reply::Unpaired(Err(telegram::Error::Unavailable)),
-                    };
+                    return Reply::Stale;
                 }
                 let raw = match action {
-                    Action::Refresh => Reply::Status(telegram::status(&backend).await),
+                    Action::Refresh => Reply::Status(telegram::status(&guard.backend).await),
                     Action::UpdateConfig(req) => {
                         let had_token = req.bot_token.is_some();
-                        Reply::Updated(telegram::update_config(&backend, &req).await, had_token)
+                        Reply::Updated(
+                            telegram::update_config(&guard.backend, &req).await,
+                            had_token,
+                        )
                     }
-                    Action::DeleteConfig => Reply::Deleted(telegram::delete_config(&backend).await),
+                    Action::DeleteConfig => {
+                        Reply::Deleted(telegram::delete_config(&guard.backend).await)
+                    }
                     Action::CreatePairing => {
-                        Reply::Paired(telegram::create_pairing(&backend).await)
+                        Reply::Paired(telegram::create_pairing(&guard.backend).await)
                     }
                     Action::CancelPairing => {
-                        Reply::PairingCancelled(telegram::cancel_pairing(&backend).await)
+                        Reply::PairingCancelled(telegram::cancel_pairing(&guard.backend).await)
                     }
                     Action::UnpairChat(id) => {
-                        Reply::Unpaired(telegram::unpair_chat(&backend, id).await)
+                        Reply::Unpaired(telegram::unpair_chat(&guard.backend, id).await)
                     }
                 };
-                if !still_ok() {
+                if !guard.attest().await {
                     return Reply::Stale;
                 }
                 raw
@@ -151,9 +220,44 @@ impl TelegramBridge {
         });
     }
 
+    fn drain_detached_writes(&mut self) -> bool {
+        if self.detached_writes.is_empty() {
+            return false;
+        }
+        let mut remaining = Vec::with_capacity(self.detached_writes.len());
+        let mut settled = false;
+        for rx in std::mem::take(&mut self.detached_writes) {
+            match rx.try_recv() {
+                Ok(reply) => {
+                    settled = true;
+                    #[cfg(mobile)]
+                    if is_uncertain_write_reply(&reply) {
+                        self.unconfirmed = true;
+                    }
+                    let _ = reply;
+                }
+                Err(codenomad_client::TryRecvError::Empty) => remaining.push(rx),
+                Err(codenomad_client::TryRecvError::Closed) => {
+                    settled = true;
+                    #[cfg(mobile)]
+                    {
+                        self.unconfirmed = true;
+                    }
+                }
+            }
+        }
+        self.detached_writes = remaining;
+        if settled {
+            self.pending_refresh = true;
+        }
+        settled
+    }
+
     pub fn poll(&mut self, prefs: &Preferences, backend: Option<&Backend>, wake: &Waker) -> bool {
+        let mut changed = self.drain_detached_writes();
         let owner = backend.map(|b| b.client_id.as_str());
         if self.owner.as_deref() != owner {
+            let _ = prefs.take_telegram_dirty();
             self.close();
             self.owner = owner.map(str::to_owned);
             if let Some(backend) = backend {
@@ -161,7 +265,7 @@ impl TelegramBridge {
             }
             return true;
         }
-        let mut changed = self.copy.poll();
+        changed |= self.copy.poll();
         if let Some(backend) = backend
             && (self.status_verified || self.hidden_unavailable)
             && !self.matches_backend(prefs, backend)
@@ -181,8 +285,16 @@ impl TelegramBridge {
                     self.write_flight = None;
                     let valid = backend.is_some_and(|b| Self::stamp_matches(prefs, b, &stamp));
                     if valid {
+                        #[cfg(mobile)]
+                        if is_uncertain_write_reply(&reply) {
+                            self.unconfirmed = true;
+                        }
                         self.apply_reply(reply, prefs, backend, wake);
                     } else {
+                        #[cfg(mobile)]
+                        {
+                            self.unconfirmed = true;
+                        }
                         self.on_unverified();
                         self.pending_refresh = true;
                     }
@@ -191,6 +303,10 @@ impl TelegramBridge {
                 Err(codenomad_client::TryRecvError::Empty) => {}
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.write_flight = None;
+                    #[cfg(mobile)]
+                    {
+                        self.unconfirmed = true;
+                    }
                     self.error = Some("remoteControl.telegram.error.actionFailed");
                     self.pending_refresh = true;
                     changed = true;
@@ -255,7 +371,7 @@ impl TelegramBridge {
             self.error = None;
         }
         #[cfg(mobile)]
-        {
+        if !self.has_write_in_flight() {
             self.unconfirmed = false;
         }
     }
@@ -291,7 +407,7 @@ impl TelegramBridge {
                 self.apply_status(status, true);
             }
             Reply::Updated(Err(err), had_token) => {
-                let key = error_key_for_config(err);
+                let key = error_key_for_config(err, had_token);
                 if had_token {
                     self.token_error = Some(key);
                 } else {
@@ -327,6 +443,9 @@ impl TelegramBridge {
             }
             Reply::PairingCancelled(Ok(())) => {
                 self.pairing_code = None;
+                if let Some(status) = &mut self.status {
+                    status.active_pairing = None;
+                }
                 self.error = None;
                 self.read_error = None;
                 if let Some(backend) = backend {
