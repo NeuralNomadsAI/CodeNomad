@@ -1,7 +1,7 @@
 use super::{
-    targets::{EntryId, Group, resolve_selection, visible_entries},
+    commands,
+    targets::{EntryId, Group, MAX_SESSION_RESULTS, resolve_selection, visible_entries},
     tests::{click, runtime, search_active_descendant, send_key, settle},
-    visible_commands,
 };
 use crate::{
     Phase, State,
@@ -92,7 +92,8 @@ fn empty_query_keeps_commands_only_and_non_empty_query_adds_localized_sessions_g
     strings::with_locale("en", || {
         s.command_palette.query_for_test("");
         let empty_entries = visible_entries(&s);
-        let empty_commands = visible_commands(&s);
+        let mut expected_commands = commands::collect(&s);
+        expected_commands.sort_by_key(|item| item.category);
         assert!(
             empty_entries
                 .iter()
@@ -101,12 +102,9 @@ fn empty_query_keeps_commands_only_and_non_empty_query_adds_localized_sessions_g
         assert_eq!(
             empty_entries
                 .iter()
-                .map(|item| match item.id {
-                    EntryId::Command(id) => id,
-                    EntryId::Session(_) => unreachable!(),
-                })
+                .filter_map(|item| item.command_id())
                 .collect::<Vec<_>>(),
-            empty_commands
+            expected_commands
                 .iter()
                 .map(|item| item.id)
                 .collect::<Vec<_>>()
@@ -261,7 +259,7 @@ fn disappeared_explicit_selection_stays_inert_without_fallback() {
             .any(|e| e.id == EntryId::Command("toggle-right-panel"))
     );
     assert_eq!(
-        resolve_selection(&remaining, rt.state.command_palette.selected.as_ref()),
+        resolve_selection(&remaining, &rt.state.command_palette.selected),
         None
     );
 
@@ -549,7 +547,7 @@ fn reused_session_id_across_two_servers_disambiguates_and_revocation_hides_targe
     let after_revoke = strings::with_locale("en", || visible_entries(&rt.state));
     assert_eq!(after_revoke.len(), 1);
     assert_eq!(
-        resolve_selection(&after_revoke, rt.state.command_palette.selected.as_ref()),
+        resolve_selection(&after_revoke, &rt.state.command_palette.selected),
         None
     );
 
@@ -562,4 +560,213 @@ fn reused_session_id_across_two_servers_disambiguates_and_revocation_hides_targe
     stop.store(true, Ordering::SeqCst);
     let _ = std::net::TcpStream::connect(addr);
     let _ = thread.join();
+}
+
+#[test]
+fn session_results_cap_at_100_preserve_exact_matches_ties_and_all_commands() {
+    let (mut s, conn) = connected_palette_state();
+    // Populate 65 matching sessions on tab-0 and 65 on tab-1 (130 total), with an exact match last.
+    if let Some(l) = s.screen.launcher_mut() {
+        l.sessions = (0..65)
+            .map(|i| Session {
+                id: format!("ses_cap_a_{i:03}"),
+                title: format!("Settings Sync A{i:03}"),
+            })
+            .collect();
+    }
+    let mut tx = Tx::default();
+    workspace::select(&mut s, "tab-1", &mut tx);
+    if let Some(l) = s.screen.launcher_mut() {
+        let mut rows: Vec<Session> = (0..64)
+            .map(|i| Session {
+                id: format!("ses_cap_b_{i:03}"),
+                title: format!("Settings Sync B{i:03}"),
+            })
+            .collect();
+        rows.push(Session {
+            id: "ses_cap_exact_last".into(),
+            title: "Settings".into(),
+        });
+        l.sessions = rows;
+    }
+    let _ = conn;
+    workspace::select(&mut s, "tab-0", &mut tx);
+
+    strings::with_locale("en", || {
+        s.command_palette.query_for_test("Settings");
+        let entries = visible_entries(&s);
+        let session_rows: Vec<_> = entries
+            .iter()
+            .filter(|e| e.group == Group::Sessions)
+            .collect();
+        let command_rows: Vec<_> = entries
+            .iter()
+            .filter(|e| matches!(e.id, EntryId::Command(_)))
+            .collect();
+
+        assert_eq!(session_rows.len(), MAX_SESSION_RESULTS);
+        // Exact match from the very end of tab-1 ranks #1 in Sessions despite 129 earlier matches.
+        assert!(matches!(
+            &session_rows[0].id,
+            EntryId::Session(t) if t.tab_key() == "tab-1" && t.session_id() == "ses_cap_exact_last"
+        ));
+        // Equal-rank prefix matches preserve canonical order (active tab-0 before tab-1).
+        assert!(matches!(
+            &session_rows[1].id,
+            EntryId::Session(t) if t.tab_key() == "tab-0" && t.session_id() == "ses_cap_a_000"
+        ));
+        assert!(matches!(
+            &session_rows[65].id,
+            EntryId::Session(t) if t.tab_key() == "tab-0" && t.session_id() == "ses_cap_a_064"
+        ));
+        assert!(matches!(
+            &session_rows[66].id,
+            EntryId::Session(t) if t.tab_key() == "tab-1" && t.session_id() == "ses_cap_b_000"
+        ));
+        // Commands are never truncated by the session cap.
+        assert!(
+            command_rows
+                .iter()
+                .any(|c| c.command_id() == Some("open-settings"))
+        );
+        assert!(
+            command_rows
+                .iter()
+                .any(|c| c.command_id() == Some("open-notification-settings"))
+        );
+    });
+}
+
+#[test]
+fn homonym_sessions_append_id_while_unique_sessions_omit_id() {
+    let (mut s, _) = connected_palette_state();
+    if let Some(l) = s.screen.launcher_mut() {
+        l.sessions = vec![
+            Session {
+                id: "ses_hom_01".into(),
+                title: "Audit Review".into(),
+            },
+            Session {
+                id: "ses_hom_02".into(),
+                title: "Audit Review".into(),
+            },
+            Session {
+                id: "ses_unique_03".into(),
+                title: "Audit Unique".into(),
+            },
+        ];
+    }
+    strings::with_locale("en", || {
+        s.command_palette.query_for_test("Audit");
+        let entries = visible_entries(&s);
+        assert_eq!(entries.len(), 3);
+        let hom1 = entries
+            .iter()
+            .find(|e| matches!(&e.id, EntryId::Session(t) if t.session_id() == "ses_hom_01"))
+            .unwrap();
+        let hom2 = entries
+            .iter()
+            .find(|e| matches!(&e.id, EntryId::Session(t) if t.session_id() == "ses_hom_02"))
+            .unwrap();
+        let uniq = entries
+            .iter()
+            .find(|e| matches!(&e.id, EntryId::Session(t) if t.session_id() == "ses_unique_03"))
+            .unwrap();
+        assert_eq!(hom1.description.as_deref(), Some("alpha · ses_hom_01"));
+        assert_eq!(hom2.description.as_deref(), Some("alpha · ses_hom_02"));
+        assert_eq!(uniq.description.as_deref(), Some("alpha"));
+    });
+}
+
+#[test]
+fn async_changes_under_pinned_default_selection_never_redirect_enter() {
+    let (mut s, conn) = connected_palette_state();
+    if let Some(l) = s.screen.launcher_mut() {
+        l.sessions = vec![
+            Session {
+                id: "ses_alpha_9001".into(),
+                title: "Deploy Alpha".into(),
+            },
+            Session {
+                id: "ses_alpha_9002".into(),
+                title: "Deploy Gamma".into(),
+            },
+        ];
+    }
+    let mut rt = runtime(s);
+    rt.update(super::open);
+    settle(&mut rt);
+
+    // 1. Typing pins default selection to the top visible match without arrow navigation.
+    rt.paste("Deploy");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state
+            .command_palette
+            .selected_session_target()
+            .map(workspace::SessionTarget::session_id),
+        Some("ses_alpha_9001")
+    );
+
+    // Archiving the pinned default match while other "Deploy" rows remain keeps Enter inert.
+    conn.client
+        .set_session_archived_flag("proj-alpha", "ses_alpha_9001", true);
+    settle(&mut rt);
+    let ticket = rt.state.notifications.navigation_ticket();
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(super::is_open(&rt.state));
+    assert_eq!(rt.state.notifications.navigation_ticket(), ticket);
+
+    // 2. Unarchive and re-type: pinning ses_alpha_9001 then inserting an exact "Deploy" match
+    //    above it must keep Enter pinned to ses_alpha_9001 rather than hijacking to the new row.
+    conn.client
+        .set_session_archived_flag("proj-alpha", "ses_alpha_9001", false);
+    rt.update(super::close);
+    rt.update(super::open);
+    settle(&mut rt);
+    rt.paste("Deploy");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state
+            .command_palette
+            .selected_session_target()
+            .map(workspace::SessionTarget::session_id),
+        Some("ses_alpha_9001")
+    );
+    if let Some(l) = rt.state.screen.launcher_mut() {
+        l.sessions.push(Session {
+            id: "ses_alpha_exact".into(),
+            title: "Deploy".into(),
+        });
+    }
+    settle(&mut rt);
+    let entries = strings::with_locale("en", || visible_entries(&rt.state));
+    assert!(matches!(
+        &entries[0].id,
+        EntryId::Session(t) if t.session_id() == "ses_alpha_exact"
+    ));
+    let pinned_idx = resolve_selection(&entries, &rt.state.command_palette.selected);
+    assert!(pinned_idx.is_some_and(|i| matches!(
+        &entries[i].id,
+        EntryId::Session(t) if t.session_id() == "ses_alpha_9001"
+    )));
+
+    // 3. An empty search result stays inert if an async session arrives matching the query.
+    rt.update(super::close);
+    rt.update(super::open);
+    settle(&mut rt);
+    rt.paste("AsyncArrival");
+    settle(&mut rt);
+    assert_eq!(search_active_descendant(&rt), None);
+    if let Some(l) = rt.state.screen.launcher_mut() {
+        l.sessions.push(Session {
+            id: "ses_async_01".into(),
+            title: "AsyncArrival".into(),
+        });
+    }
+    settle(&mut rt);
+    let ticket_empty = rt.state.notifications.navigation_ticket();
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(super::is_open(&rt.state));
+    assert_eq!(rt.state.notifications.navigation_ticket(), ticket_empty);
 }

@@ -1,8 +1,8 @@
 use super::{
     CLOSE_KEY, FIELD, actions, blocked_by_higher_modal, close, execute_by_entry, handle_key,
-    palette_open, prune_confirm_open,
-    targets::{Group, resolve_selection},
-    toggle, visible_entries,
+    palette_open, pin_default_selection, prune_confirm_open,
+    targets::{Group, Selection, resolve_selection, visible_entries},
+    toggle,
 };
 use crate::{
     State, screen, settings,
@@ -47,7 +47,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     let render_locale = locale();
     let title = t("commandPalette.title");
     let items = visible_entries(s);
-    let selected = resolve_selection(&items, palette.selected.as_ref());
+    let selected = resolve_selection(&items, &palette.selected);
     let active_descendant = selected.map(|index| items[index].row_key());
     let search_field = layout::hinted_field(&palette.query, t("commandPalette.searchPlaceholder"))
         .label(t("commandPalette.searchPlaceholder"))
@@ -64,8 +64,8 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 }
             }
         })
-        .on_change(screen::action_tx(&scope, |s, tx| {
-            s.command_palette.selected = None;
+        .on_change(screen::action_tx(&scope, move |s, tx| {
+            with_locale(render_locale, || pin_default_selection(s));
             s.command_palette.ignore_pointer_hover = true;
             tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
         }))
@@ -119,7 +119,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                         && s.current_scope(&hover_scope)
                         && !s.command_palette.ignore_pointer_hover
                     {
-                        s.command_palette.selected = Some(hover_id.clone());
+                        s.command_palette.selected = Selection::Pinned(hover_id.clone());
                     }
                 },
                 move |s: &mut State, tx| {
@@ -141,7 +141,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                     if s.command_palette.last_pointer_pos != Some(pos) {
                         s.command_palette.last_pointer_pos = Some(pos);
                         s.command_palette.ignore_pointer_hover = false;
-                        s.command_palette.selected = Some(move_id.clone());
+                        s.command_palette.selected = Selection::Pinned(move_id.clone());
                     }
                 });
             }
@@ -156,9 +156,9 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         search_field,
         FIELD,
         clear_label,
-        screen::action_tx(&scope, |s, tx| {
+        screen::action_tx(&scope, move |s, tx| {
             s.command_palette.query = rune::TextEdit::new("");
-            s.command_palette.selected = None;
+            with_locale(render_locale, || pin_default_selection(s));
             s.command_palette.ignore_pointer_hover = true;
             tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
             tx.focus(FIELD, tx.focus_visible());

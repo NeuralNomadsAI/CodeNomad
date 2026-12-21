@@ -209,9 +209,9 @@ fn keyboard_navigation_wraps_and_executes_real_commands_with_guards() {
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt.state));
     let ids: Vec<&'static str> = strings::with_locale("en", || {
-        visible_commands(&rt.state)
+        visible_entries(&rt.state)
             .into_iter()
-            .map(|c| c.id)
+            .filter_map(|c| c.command_id())
             .collect()
     });
     assert!(ids.len() >= 5);
@@ -437,11 +437,11 @@ fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_saf
     assert_eq!(rt.state.composer.draft.attachments.len(), 1);
     // Attachment-only draft keeps Clear Input disabled.
     strings::with_locale("en", || {
-        let items = visible_commands(&rt.state);
+        let items = visible_entries(&rt.state);
         assert!(
             items
                 .iter()
-                .find(|c| c.id == "clear-input")
+                .find(|c| c.command_id() == Some("clear-input"))
                 .unwrap()
                 .disabled
         );
@@ -463,11 +463,11 @@ fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_saf
         l.creation_uncertain = true;
     }
     strings::with_locale("en", || {
-        let items = visible_commands(&rt.state);
+        let items = visible_entries(&rt.state);
         assert!(
             items
                 .iter()
-                .find(|c| c.id == "new-session")
+                .find(|c| c.command_id() == Some("new-session"))
                 .unwrap()
                 .disabled
         );
@@ -542,14 +542,14 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt.state));
-    let items = strings::with_locale("en", || visible_commands(&rt.state));
+    let items = strings::with_locale("en", || visible_entries(&rt.state));
     assert!(
         items.len() >= 8,
         "expected enough palette commands to overflow a compact viewport"
     );
-    let first_id = items[0].id;
-    let second_id = items[1].id;
-    let last_id = items.last().unwrap().id;
+    let first_id = items[0].command_id().unwrap();
+    let second_id = items[1].command_id().unwrap();
+    let last_id = items.last().unwrap().command_id().unwrap();
     let first_key = item_key(first_id);
     let second_key = item_key(second_id);
     let last_key = item_key(last_id);
@@ -683,7 +683,7 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
     assert!(!is_open(&rt.state));
 
     // 2. Executing a command from the palette with no prior focus falls back to theme::TRIGGER
-    //    both via Enter (execute_selected) and via row click (execute_by_id).
+    //    both via Enter (execute_selected) and via row click (execute_by_entry).
     let mut rt_enter = runtime(workspace_state(2));
     assert_eq!(focused_key(&rt_enter), None);
     send_key(&mut rt_enter, Key::Command('p'), primary_mods(true));
@@ -723,13 +723,13 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
 
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt.state));
-    let items = strings::with_locale("en", || visible_commands(&rt.state));
+    let items = strings::with_locale("en", || visible_entries(&rt.state));
     assert!(items.len() >= 8);
     let enabled: Vec<_> = items.iter().filter(|item| !item.disabled).collect();
     assert!(enabled.len() >= 4);
-    let first_id = items[0].id;
-    let second_id = enabled[1].id;
-    let last_id = items.last().unwrap().id;
+    let first_id = items[0].command_id().unwrap();
+    let second_id = enabled[1].command_id().unwrap();
+    let last_id = items.last().unwrap().command_id().unwrap();
     let first_key = item_key(first_id);
     let second_key = item_key(second_id);
     let last_key = item_key(last_id);
@@ -779,20 +779,22 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
         .iter()
         .rev()
         .find(|item| {
-            item.id != last_id
-                && item.id != second_id
+            let cid = item.command_id().unwrap();
+            cid != last_id
+                && cid != second_id
                 && rt.elements().into_iter().any(|el| {
-                    el.key.as_deref() == Some(item_key(item.id).as_str()) && el.visible[3] > 4.0
+                    el.key.as_deref() == Some(item_key(cid).as_str()) && el.visible[3] > 4.0
                 })
         })
         .expect("another enabled row visible after End");
-    let scrolled_key = item_key(scrolled_enabled.id);
+    let scrolled_id = scrolled_enabled.command_id().unwrap();
+    let scrolled_key = item_key(scrolled_id);
     let (mx, my) = rt.find(&scrolled_key).expect("scrolled enabled row center");
     rt.pointer_move(mx, my);
     settle(&mut rt);
     assert_eq!(
         rt.state.command_palette.selected_command_id(),
-        Some(scrolled_enabled.id),
+        Some(scrolled_id),
         "moving the pointer after scrolling to End must select the row under the moved cursor"
     );
     assert_eq!(

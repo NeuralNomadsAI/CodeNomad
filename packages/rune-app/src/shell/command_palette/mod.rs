@@ -20,6 +20,7 @@ use super::blocked_by_higher_modal;
 use crate::{State, settings, workspace};
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{floating_window::FloatingWindow, shell::command_palette as theme};
+use targets::{EntryId, Selection, default_selection, resolve_selection, visible_entries};
 
 pub(crate) use actions::{run_compact, run_redo, run_remove_technical_parts, run_undo};
 pub(crate) use view::{overlay, trigger};
@@ -37,7 +38,7 @@ pub(crate) struct Palette {
     open: bool,
     scope: Option<std::rc::Rc<()>>,
     query: TextEdit,
-    selected: Option<targets::EntryId>,
+    selected: Selection,
     ignore_pointer_hover: bool,
     last_pointer_pos: Option<(f32, f32)>,
     return_focus: Option<String>,
@@ -52,7 +53,7 @@ impl Palette {
         self.open = false;
         self.scope = None;
         self.query = TextEdit::new("");
-        self.selected = None;
+        self.selected = Selection::Pending;
         self.ignore_pointer_hover = false;
         self.last_pointer_pos = None;
         self.return_focus = None;
@@ -64,21 +65,21 @@ impl Palette {
     #[cfg(test)]
     pub(in crate::shell) fn query_for_test(&mut self, text: &str) {
         self.query = TextEdit::new(text);
-        self.selected = None;
+        self.selected = Selection::Pending;
     }
 
     #[cfg(test)]
     pub(super) fn selected_command_id(&self) -> Option<&'static str> {
-        match self.selected.as_ref() {
-            Some(targets::EntryId::Command(id)) => Some(id),
+        match &self.selected {
+            Selection::Pinned(EntryId::Command(id)) => Some(id),
             _ => None,
         }
     }
 
     #[cfg(test)]
     pub(super) fn selected_session_target(&self) -> Option<&workspace::SessionTarget> {
-        match self.selected.as_ref() {
-            Some(targets::EntryId::Session(target)) => Some(target),
+        match &self.selected {
+            Selection::Pinned(EntryId::Session(target)) => Some(target),
             _ => None,
         }
     }
@@ -155,13 +156,21 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     palette.scope = Some(scope);
     palette.query = TextEdit::new("");
     palette.query.focused = true;
-    palette.selected = None;
     palette.ignore_pointer_hover = true;
     palette.last_pointer_pos = None;
     palette.return_focus = return_focus;
+    pin_default_selection(s);
     tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
     tx.focus_when_shown(FOCUS, true);
     tx.instant();
+}
+
+pub(super) fn pin_default_selection(s: &mut State) {
+    let items = visible_entries(s);
+    s.command_palette.selected = match default_selection(&items) {
+        Some(index) => Selection::Pinned(items[index].id.clone()),
+        None => Selection::Empty,
+    };
 }
 
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
@@ -199,30 +208,21 @@ fn restore_focus(target: Option<String>, tx: &mut Tx) {
     tx.return_focus(focus_target, tx.focus_visible() || tx.by_keys());
 }
 
-fn visible_entries(s: &State) -> Vec<targets::PaletteEntry> {
-    targets::visible_entries(s)
-}
-
-#[cfg(test)]
-fn visible_commands(s: &State) -> Vec<commands::CommandItem> {
-    commands::filter(&s.command_palette.query.text, commands::collect(s))
-}
-
 #[cfg(test)]
 pub(in crate::shell) fn item_disabled(s: &State, id: &str) -> Option<bool> {
-    visible_commands(s)
+    visible_entries(s)
         .into_iter()
-        .find(|item| item.id == id)
+        .find(|item| item.command_id() == Some(id))
         .map(|item| item.disabled)
 }
 
 fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
     let items = visible_entries(s);
     if items.is_empty() {
-        s.command_palette.selected = None;
+        s.command_palette.selected = Selection::Empty;
         return;
     }
-    let next = match targets::resolve_selection(&items, s.command_palette.selected.as_ref()) {
+    let next = match resolve_selection(&items, &s.command_palette.selected) {
         Some(current) => {
             let len = items.len();
             if delta >= 0 {
@@ -241,7 +241,7 @@ fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
         }
     };
     let row_key = items[next].row_key();
-    s.command_palette.selected = Some(items[next].id.clone());
+    s.command_palette.selected = Selection::Pinned(items[next].id.clone());
     s.command_palette.ignore_pointer_hover = true;
     if next == 0 {
         tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
@@ -252,7 +252,10 @@ fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
 fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
     let items = visible_entries(s);
     let target = if end { items.last() } else { items.first() };
-    s.command_palette.selected = target.map(|item| item.id.clone());
+    s.command_palette.selected = match target {
+        Some(item) => Selection::Pinned(item.id.clone()),
+        None => Selection::Empty,
+    };
     s.command_palette.ignore_pointer_hover = true;
     if let Some(item) = target {
         if !end {
@@ -262,12 +265,14 @@ fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
     }
 }
 
-fn dispatch_entry(s: &mut State, id: targets::EntryId, target: Option<String>, tx: &mut Tx) {
+fn dispatch_entry(s: &mut State, id: EntryId, target: Option<String>, tx: &mut Tx) {
     match id {
-        targets::EntryId::Command(command_id) => dispatch_item(s, command_id, target, tx),
-        targets::EntryId::Session(session_target) => {
+        EntryId::Command(command_id) => dispatch_item(s, command_id, target, tx),
+        EntryId::Session(session_target) => {
             restore_focus(target, tx);
-            let _ = workspace::open_session_target(s, &session_target, tx);
+            if workspace::open_session_target(s, &session_target, tx) {
+                crate::timeline::search::cancel_destination(s);
+            }
             tx.instant();
         }
     }
@@ -327,7 +332,7 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
     tx.instant();
 }
 
-pub(super) fn execute_by_entry(s: &mut State, id: &targets::EntryId, tx: &mut Tx) -> bool {
+pub(super) fn execute_by_entry(s: &mut State, id: &EntryId, tx: &mut Tx) -> bool {
     let items = visible_entries(s);
     let Some(item) = items.into_iter().find(|item| &item.id == id) else {
         return false;
@@ -342,8 +347,7 @@ pub(super) fn execute_by_entry(s: &mut State, id: &targets::EntryId, tx: &mut Tx
 
 fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
     let items = visible_entries(s);
-    let Some(index) = targets::resolve_selection(&items, s.command_palette.selected.as_ref())
-    else {
+    let Some(index) = resolve_selection(&items, &s.command_palette.selected) else {
         return false;
     };
     let item = &items[index];

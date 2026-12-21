@@ -1,16 +1,22 @@
-//! Unified Command Palette entries combining static commands with loaded-session
-//! targets (and extensible to future file targets) over `search::rank_scored`.
+//! Unified Command Palette ranking and grouping for commands and loaded-session
+//! targets (with the `Group` / `EntryId` seam ready for future file targets).
 use super::{
     commands::{self, Category, CommandItem},
     item_key,
-    search::{self, FieldRole, MatchRank, PreparedQuery, QueryParse, SearchScratch},
+    search::{FieldRole, MatchRank, PreparedQuery, QueryParse, SearchScratch},
 };
 use crate::{
     State, settings,
     strings::{locale, t},
     workspace::{self, SessionTarget},
 };
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    cmp::{Ordering, Reverse},
+    collections::{BinaryHeap, HashMap},
+};
+
+pub(super) const MAX_SESSION_RESULTS: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Group {
@@ -31,6 +37,17 @@ impl Group {
 pub(super) enum EntryId {
     Command(&'static str),
     Session(SessionTarget),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum Selection {
+    /// Default selection not yet pinned for the current query (e.g. `query_for_test`).
+    #[default]
+    Pending,
+    /// Pinned to a specific rendered or navigated target; never falls back if missing.
+    Pinned(EntryId),
+    /// Current query matched nothing when evaluated; async arrivals never hijack Enter.
+    Empty,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +77,14 @@ impl PaletteEntry {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn command_id(&self) -> Option<&'static str> {
+        match self.id {
+            EntryId::Command(id) => Some(id),
+            EntryId::Session(_) => None,
+        }
+    }
+
     pub(super) fn shortcut(&self, s: &State) -> Option<String> {
         let id = self.shortcut_id?;
         let label = settings::shortcut_label(s, id);
@@ -79,25 +104,39 @@ impl PaletteEntry {
     }
 }
 
-struct MatchedSession {
+struct RankedSession {
+    rank: MatchRank,
+    ordinal: usize,
     target: SessionTarget,
     label: String,
-    project_label: String,
-    server_label: Option<String>,
+    tab_detail_idx: usize,
     disabled: bool,
 }
 
-enum Candidate {
-    Command(CommandItem),
-    Session(MatchedSession),
+impl RankedSession {
+    /// Worst-first key for the bounded max-heap: lowest rank, then largest ordinal.
+    fn eviction_key(&self) -> (Reverse<MatchRank>, usize) {
+        (Reverse(self.rank), self.ordinal)
+    }
 }
 
-impl Candidate {
-    fn group(&self) -> Group {
-        match self {
-            Self::Command(item) => Group::Command(item.category),
-            Self::Session(_) => Group::Sessions,
-        }
+impl PartialEq for RankedSession {
+    fn eq(&self, other: &Self) -> bool {
+        self.eviction_key() == other.eviction_key()
+    }
+}
+
+impl Eq for RankedSession {}
+
+impl PartialOrd for RankedSession {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RankedSession {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.eviction_key().cmp(&other.eviction_key())
     }
 }
 
@@ -109,6 +148,7 @@ fn query_targets_session_id(trimmed_query: &str) -> bool {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn score_session_fields(
     prepared: &PreparedQuery,
     scratch: &mut SearchScratch,
@@ -125,15 +165,18 @@ fn score_session_fields(
     } else {
         FieldRole::Secondary
     };
-    let mut fields = Vec::with_capacity(5);
-    fields.push((FieldRole::Primary, title));
-    fields.push((id_role, session_id));
-    fields.push((FieldRole::Context, project_label));
+    let mut fields = [(FieldRole::Primary, ""); 5];
+    fields[0] = (FieldRole::Primary, title);
+    fields[1] = (id_role, session_id);
+    fields[2] = (FieldRole::Context, project_label);
+    let mut len = 3;
     if let Some(server) = server_label.filter(|s| !s.is_empty()) {
-        fields.push((FieldRole::Context, server));
+        fields[len] = (FieldRole::Context, server);
+        len += 1;
     }
-    fields.push((FieldRole::Context, sessions_group_label));
-    prepared.score_fields(&fields, scratch)
+    fields[len] = (FieldRole::Context, sessions_group_label);
+    len += 1;
+    prepared.score_fields(&fields[..len], scratch)
 }
 
 fn base_project_detail(project_label: &str, server_label: Option<&str>) -> String {
@@ -144,7 +187,10 @@ fn base_project_detail(project_label: &str, server_label: Option<&str>) -> Strin
 }
 
 pub(super) fn visible_entries(s: &State) -> Vec<PaletteEntry> {
-    let query = &s.command_palette.query.text;
+    visible_entries_for_query(s, &s.command_palette.query.text)
+}
+
+pub(super) fn visible_entries_for_query(s: &State, query: &str) -> Vec<PaletteEntry> {
     let lang = locale();
     let mut command_items = commands::collect(s);
     command_items.sort_by_key(|item| item.category);
@@ -160,22 +206,29 @@ pub(super) fn visible_entries(s: &State) -> Vec<PaletteEntry> {
         QueryParse::Ready(prepared) => prepared,
     };
 
+    let mut scratch = SearchScratch::default();
+    let scored_commands =
+        prepared.rank_scored(&command_items, &mut scratch, |p, sc, cmd| cmd.rank(p, sc));
+
     let trimmed_query = query.trim();
     let id_query = query_targets_session_id(trimmed_query);
     let untitled = t("sessionList.session.untitled");
     let sessions_group_label = Group::Sessions.label();
 
-    let mut candidates: Vec<Candidate> =
-        command_items.into_iter().map(Candidate::Command).collect();
-    let mut scratch = SearchScratch::default();
+    let mut session_heap: BinaryHeap<RankedSession> = BinaryHeap::new();
+    let mut tab_details: Vec<Option<String>> = Vec::new();
+    let mut ordinal: usize = 0;
+
     workspace::visit_loaded_session_targets(s, |candidate| {
+        let current_ordinal = ordinal;
+        ordinal += 1;
         let trimmed_title = candidate.title.trim();
         let display_title = if trimmed_title.is_empty() {
             untitled
         } else {
             trimmed_title
         };
-        if score_session_fields(
+        let Some(rank) = score_session_fields(
             &prepared,
             &mut scratch,
             trimmed_query,
@@ -185,106 +238,119 @@ pub(super) fn visible_entries(s: &State) -> Vec<PaletteEntry> {
             candidate.session_id,
             candidate.project_label,
             candidate.server_label,
-        )
-        .is_some()
-        {
-            candidates.push(Candidate::Session(MatchedSession {
-                target: candidate.target(),
-                label: display_title.to_owned(),
-                project_label: candidate.project_label.to_owned(),
-                server_label: candidate.server_label.map(str::to_owned),
-                disabled: !candidate.can_open,
-            }));
+        ) else {
+            return;
+        };
+        let incoming_key = (Reverse(rank), current_ordinal);
+        if session_heap.len() >= MAX_SESSION_RESULTS {
+            if session_heap
+                .peek()
+                .is_some_and(|worst| incoming_key >= worst.eviction_key())
+            {
+                return;
+            }
+            session_heap.pop();
         }
-    });
-
-    let Some(scored) =
-        search::rank_scored(
-            lang,
-            query,
-            &candidates,
-            |prepared, scratch, item| match item {
-                Candidate::Command(cmd) => cmd.rank(prepared, scratch),
-                Candidate::Session(session) => score_session_fields(
-                    prepared,
-                    scratch,
-                    trimmed_query,
-                    id_query,
-                    sessions_group_label,
-                    &session.label,
-                    session.target.session_id(),
-                    &session.project_label,
-                    session.server_label.as_deref(),
-                ),
-            },
-        )
-    else {
-        return Vec::new();
-    };
-
-    let mut session_details: Vec<(String, String)> = Vec::new();
-    for &(index, _) in &scored {
-        if let Candidate::Session(session) = &candidates[index] {
-            session_details.push((
-                session.label.clone(),
-                base_project_detail(&session.project_label, session.server_label.as_deref()),
+        let tab_idx = candidate.tab_index();
+        if tab_details.len() <= tab_idx {
+            tab_details.resize_with(tab_idx + 1, || None);
+        }
+        if tab_details[tab_idx].is_none() {
+            tab_details[tab_idx] = Some(base_project_detail(
+                candidate.project_label,
+                candidate.server_label,
             ));
         }
-    }
+        session_heap.push(RankedSession {
+            rank,
+            ordinal: current_ordinal,
+            target: candidate.target(),
+            label: display_title.to_owned(),
+            tab_detail_idx: tab_idx,
+            disabled: !candidate.can_open,
+        });
+    });
 
-    let mut group_order = Vec::with_capacity(6);
-    for &(index, _) in &scored {
-        let group = candidates[index].group();
-        if !group_order.contains(&group) {
-            group_order.push(group);
+    let mut top_sessions = session_heap.into_vec();
+    top_sessions.sort_unstable_by_key(|session| (Reverse(session.rank), session.ordinal));
+
+    let mut group_order: Vec<(Reverse<MatchRank>, Group)> = Vec::with_capacity(6);
+    for &(index, rank) in &scored_commands {
+        let group = Group::Command(command_items[index].category);
+        if !group_order.iter().any(|&(_, g)| g == group) {
+            group_order.push((Reverse(rank), group));
         }
     }
+    if let Some(best_session) = top_sessions.first() {
+        group_order.push((Reverse(best_session.rank), Group::Sessions));
+    }
+    group_order.sort_by_key(|&(rank_key, group)| (rank_key, group));
 
-    let mut slots: Vec<Option<Candidate>> = candidates.into_iter().map(Some).collect();
-    let mut ordered = Vec::with_capacity(scored.len());
-    for group in group_order {
-        for &(index, rank) in &scored {
-            if slots[index]
-                .as_ref()
-                .is_some_and(|item| item.group() == group)
-                && let Some(candidate) = slots[index].take()
-            {
-                let exact = rank.is_exact();
-                match candidate {
-                    Candidate::Command(item) => {
-                        ordered.push(PaletteEntry::from_command(item, exact));
+    let duplicate_flags: Vec<bool> = {
+        let mut counts: HashMap<(&str, &str), usize> = HashMap::with_capacity(top_sessions.len());
+        for session in &top_sessions {
+            let detail = tab_details[session.tab_detail_idx].as_deref().unwrap_or("");
+            *counts.entry((session.label.as_str(), detail)).or_insert(0) += 1;
+        }
+        top_sessions
+            .iter()
+            .map(|session| {
+                let detail = tab_details[session.tab_detail_idx].as_deref().unwrap_or("");
+                counts
+                    .get(&(session.label.as_str(), detail))
+                    .copied()
+                    .unwrap_or(0)
+                    > 1
+            })
+            .collect()
+    };
+
+    let mut command_slots: Vec<Option<CommandItem>> = command_items.into_iter().map(Some).collect();
+    let mut session_entries: Option<Vec<PaletteEntry>> = Some(
+        top_sessions
+            .into_iter()
+            .zip(duplicate_flags)
+            .map(|(session, duplicate_visible)| {
+                let base_detail = tab_details[session.tab_detail_idx].as_deref().unwrap_or("");
+                let sid = session.target.session_id();
+                let show_id =
+                    duplicate_visible || id_query || sid.eq_ignore_ascii_case(trimmed_query);
+                let description = if show_id {
+                    format!("{base_detail} · {sid}")
+                } else {
+                    base_detail.to_owned()
+                };
+                PaletteEntry {
+                    id: EntryId::Session(session.target),
+                    label: Cow::Owned(session.label),
+                    description: Some(Cow::Owned(description)),
+                    group: Group::Sessions,
+                    shortcut_id: None,
+                    disabled: session.disabled,
+                    exact_match: session.rank.is_exact(),
+                }
+            })
+            .collect(),
+    );
+
+    let session_count = session_entries.as_ref().map_or(0, Vec::len);
+    let mut ordered = Vec::with_capacity(scored_commands.len() + session_count);
+    for (_, group) in group_order {
+        match group {
+            Group::Command(category) => {
+                for &(index, rank) in &scored_commands {
+                    if command_slots[index]
+                        .as_ref()
+                        .is_some_and(|item| item.category == category)
+                        && let Some(item) = command_slots[index].take()
+                    {
+                        ordered.push(PaletteEntry::from_command(item, rank.is_exact()));
                     }
-                    Candidate::Session(session) => {
-                        let base_detail = base_project_detail(
-                            &session.project_label,
-                            session.server_label.as_deref(),
-                        );
-                        let duplicate_visible = session_details
-                            .iter()
-                            .filter(|(label, detail)| {
-                                *label == session.label && *detail == base_detail
-                            })
-                            .count()
-                            > 1;
-                        let sid = session.target.session_id();
-                        let show_id = duplicate_visible
-                            || id_query
-                            || sid.eq_ignore_ascii_case(trimmed_query);
-                        let description = if show_id {
-                            format!("{base_detail} · {sid}")
-                        } else {
-                            base_detail
-                        };
-                        ordered.push(PaletteEntry {
-                            id: EntryId::Session(session.target),
-                            label: Cow::Owned(session.label),
-                            description: Some(Cow::Owned(description)),
-                            group: Group::Sessions,
-                            shortcut_id: None,
-                            disabled: session.disabled,
-                            exact_match: exact,
-                        });
-                    }
+                }
+            }
+            Group::Sessions => {
+                if let Some(entries) = session_entries.take() {
+                    ordered.extend(entries);
                 }
             }
         }
@@ -292,21 +358,25 @@ pub(super) fn visible_entries(s: &State) -> Vec<PaletteEntry> {
     ordered
 }
 
-/// Resolves the active row index. An explicit selection (`Some(id)`) never falls back to a
-/// different item if that target disappeared; only default selection (`None`) picks the first
-/// enabled row (or a disabled exact top match).
-pub(super) fn resolve_selection(
-    items: &[PaletteEntry],
-    current: Option<&EntryId>,
-) -> Option<usize> {
+pub(super) fn default_selection(items: &[PaletteEntry]) -> Option<usize> {
     if items.is_empty() {
         return None;
-    }
-    if let Some(id) = current {
-        return items.iter().position(|item| &item.id == id);
     }
     if items[0].disabled && items[0].exact_match {
         return Some(0);
     }
     items.iter().position(|item| !item.disabled).or(Some(0))
+}
+
+/// Resolves the active row index. A pinned selection (`Selection::Pinned`) never falls back to a
+/// different item if that target disappeared, and `Selection::Empty` stays inert on async arrivals.
+pub(super) fn resolve_selection(items: &[PaletteEntry], current: &Selection) -> Option<usize> {
+    if items.is_empty() {
+        return None;
+    }
+    match current {
+        Selection::Pinned(id) => items.iter().position(|item| &item.id == id),
+        Selection::Empty => None,
+        Selection::Pending => default_selection(items),
+    }
 }

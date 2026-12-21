@@ -57,9 +57,9 @@ pub(crate) use state::sidecar_tab_active;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use state::toggle_file_wrap;
 pub(crate) use state::{
-    Activation, LoadedSessionCandidate, NotificationTarget, SessionRowStatus, SessionStatus,
-    SessionTarget, StashedTemporary, TemporaryTabInfo, Ui, active_has_clearable_badges,
-    active_project_title, active_session, active_sidecar_tab_key, active_temporary_workspace,
+    Activation, NotificationTarget, SessionRowStatus, SessionStatus, SessionTarget,
+    StashedTemporary, TemporaryTabInfo, Ui, active_has_clearable_badges, active_project_title,
+    active_session, active_sidecar_tab_key, active_temporary_workspace,
     attachment_draft_admissible, auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
     auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session,
     bound_with_adopt_and_checkout, can_close_active, can_new, can_switch_for_notification,
@@ -206,6 +206,7 @@ const MAX_DRAFT: usize = 32 * 1024;
 const MAX_STRINGS: usize = 96 * 1024;
 pub(super) const MAX_PROJECT_NAME: usize = 4096;
 pub(crate) const MAX_SEEN_INTERRUPTIONS: usize = 512;
+pub(crate) const MAX_SESSION_TREE_DEPTH: usize = 10;
 const MAX_EXPANDED_SESSIONS: usize = 256;
 
 /// Keep the newest `MAX_SEEN_INTERRUPTIONS` entries by `(boundary, id)` so clearing many
