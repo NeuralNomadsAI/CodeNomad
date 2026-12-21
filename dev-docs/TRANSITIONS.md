@@ -34,7 +34,7 @@ Start with the closest case below. Each row links to a developer guide and a reg
 
 ## Follow a result across layers
 
-- **An attachment disappears after switching tabs.** [Trace the first thumbnail reads](RUNE.md#when-attachment-names-appear-before-their-thumbnails), then [expire one connection](RUNE.md#which-tabs-lose-access-when-a-connection-expires) while another tab is active. Compare the two servers' attachment logs in the [binding tests](../packages/rune-app/src/chat/media/binding_tests.rs).
+- **An attachment disappears after switching tabs.** [Trace the first thumbnail reads](RUNE.md#when-attachment-names-appear-before-their-thumbnails), then [expire one connection](RUNE.md#which-tabs-lose-access-when-a-connection-expires) while another tab is active. Compare the attachment logs in the [two-server fixture](../packages/rune-app/src/chat/media/binding_tests/connections.rs).
 - **A prompt may have arrived.** [Trace the attempted message ID](PROMPT_DELIVERY.md) through the command channel, proxy, HTTP response and native history. Compare the two arrival orders before deciding whether the user can send again.
 - **A draft changes during a save.** [Trace a desktop draft through restart](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart). First supersede a save in one window, then compare preference repair and an explicit clear in a second window.
 - **A calendar write succeeds but the page order expires.** [Trace the continuation requests](MISSIONS.md#a-calendar-write-succeeds-but-the-page-order-expires) for 50 and 51 calendars. Count the mutation once across all attempts.

@@ -307,7 +307,7 @@ empty until a fresh connection triggers both reads again.
 
 #### Which tabs lose access when a connection expires?
 
-In the [two-server fixture](../packages/rune-app/src/chat/media/binding_tests.rs),
+In the [two-server fixture](../packages/rune-app/src/chat/media/binding_tests/connections.rs),
 tabs 0 and 1 share a connection to `srv-a`. Tab 2 uses `srv-b`. Both
 servers call the workspace `owned` and the session `ses_short`. Clear
 both attachment logs and expire tab 0 while tab 2 is active.
@@ -324,7 +324,9 @@ both attachment logs and expire tab 0 while tab 2 is active.
    [workspace poll](../packages/rune-app/src/workspace/state/polling.rs)
    restores the workspace, `resume_workspace_picture_unbinds` repeats the
    check across the active transcript, cached tabs and stashed temporary tab.
-   Inspect tab 1 for any remaining `-enlarge` buttons.
+   On tab 1, `assert_pictures_unbound` expects no backend, zero decode
+   slots and zero live `-enlarge` buttons. The [shared helper](../packages/rune-app/src/chat/media/binding_tests.rs)
+   `live_media_keys` skips elements marked `exiting`.
 3. Replace A's client while tab 0 is cached. In
    [`renew_connection`](../packages/rune-app/src/workspace/state/lifecycle.rs),
    follow `rebind_after_send` for the saved session. Expect zero reads on
