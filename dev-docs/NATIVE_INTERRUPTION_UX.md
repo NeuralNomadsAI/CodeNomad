@@ -108,6 +108,46 @@ Witnesses in
 For permission requests, trace [review of the exact patch](RUNE.md#reviewing-a-permission-patch)
 before following the [decision receipt](#transcript-history).
 
+## Question choice keyboard shortcuts
+
+[`question_keys`](../packages/rune-app/src/agent/question_keys/mod.rs) and its
+[arrival guard](../packages/rune-app/src/agent/question_keys/guard.rs) add dock-local
+keyboard shortcuts for OpenCode `question` tool Forms while leaving permissions,
+Web Search provider Forms, global Forms and generic Forms on their own controls.
+Because [`Form`](../crates/codenomad-client/src/agent_api/types.rs) preserves
+`infer_websearch` and `tool` rather than raw `metadata.kind`, Rune identifies
+Questions by OpenCode's exact `question` tool shape (`!infer_websearch`,
+non-global owner, `tool.is_some()`, `title == "Questions"`, sequential `q0..qN`
+`string`/`multiselect` fields with `options` array, `custom: true`, and no
+`hidden` or `when`).
+
+- **Arrival guard (800 ms) and rendered fence.** `view()` records the expanded
+  Question's `(id, fingerprint)` and `on_layout_tx` / `poll_forms_followup`
+  stamp `tx.clock()` into `QuestionKeyGuard`. For 800 ms after arrival,
+  replacement or re-expansion, submit keys (`Enter`, `Ctrl+Enter`/`Cmd+Enter`,
+  and single-question single-choice `1–9`) are consumed without mutating or
+  submitting until the window elapses or the user interacts inside the dock
+  (pointer selection, arrow/Tab navigation, `Space`, `Shift+Enter`, or editing
+  the custom input). Keys arriving for an unrendered/replaced Form, during
+  `forms_locked()`, on held-key repeat (`tx.key_repeat()`), during IME
+  composition, behind a modal/overlay, or inside a text input are blocked.
+- **Digits `1–9`, `Enter` and `Shift+Enter`.** Outside text inputs and with no
+  `Ctrl`/`Cmd`/`Alt`/`Logo` modifier, `1–9` targets the focused question field
+  (or the sole question when only one exists; multi-question forms ignore
+  ambiguous dock-header focus). On single-choice Questions, `1..=n` selects and
+  submits when it is the sole question (after the 800 ms guard), or selects and
+  advances focus to the next question on multi-question forms without
+  auto-submitting the last question. On multi-choice Questions, `1..=n` toggles
+  without submitting. Digit `n + 1` (when `n < 9`) focuses `custom-{key}`. On a
+  focused choice card, `Shift+Enter` selects or toggles without submitting,
+  while bare `Enter` advances to the next question or submits on the last/only
+  question (requiring a non-empty answer on a sole question). Focused buttons
+  and disclosures (`Cancel`, `Submit`, collapse toggle, navigation) keep their
+  own `Enter` activation.
+
+Witnesses in
+[`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs).
+
 ## Pending recovery
 
 `GET /api/workspaces/:id/pending-requests` uses

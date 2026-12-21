@@ -58,6 +58,7 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
             checkbox_invalid,
             crate::screen::action(ctx.scope, move |s: &mut State| {
                 if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
+                    a.note_question_interaction(&id.0);
                     if let Some(d) = a.drafts.get_mut(&id)
                         && (d.custom.focused || d.custom_was_focused)
                     {
@@ -97,6 +98,7 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
                 checkbox_invalid,
                 crate::screen::action(ctx.scope, move |s: &mut State| {
                     if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
+                        a.note_question_interaction(&id.0);
                         if let Some(d) = a.drafts.get_mut(&id)
                             && (d.custom.focused || d.custom_was_focused)
                         {

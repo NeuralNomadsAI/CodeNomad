@@ -115,13 +115,11 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
                     true,
                     (index + 1, total),
                     crate::screen::action(ctx.scope, move |s: &mut State| {
-                        if let Some(d) = s
-                            .agent
-                            .as_mut()
-                            .filter(|a| !a.forms_mutating())
-                            .and_then(|a| a.drafts.get_mut(&id))
-                        {
-                            d.choose_option(&value)
+                        if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
+                            a.note_question_interaction(&id.0);
+                            if let Some(d) = a.drafts.get_mut(&id) {
+                                d.choose_option(&value);
+                            }
                         }
                     }),
                 )
@@ -183,17 +181,15 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             &clear_accessible,
             ctx.locked,
             crate::screen::action_tx(ctx.scope, move |s: &mut State, tx| {
-                if let Some(d) = s
-                    .agent
-                    .as_mut()
-                    .filter(|a| !a.forms_mutating())
-                    .and_then(|a| a.drafts.get_mut(&id))
-                {
-                    d.clear_choice();
-                    if clear_empty {
-                        d.clear_server_rejected();
+                if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
+                    a.note_question_interaction(&id.0);
+                    if let Some(d) = a.drafts.get_mut(&id) {
+                        d.clear_choice();
+                        if clear_empty {
+                            d.clear_server_rejected();
+                        }
+                        tx.focus(focus_key.clone(), tx.focus_visible());
                     }
-                    tx.focus(focus_key.clone(), tx.focus_visible());
                 }
             }),
         ));

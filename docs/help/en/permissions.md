@@ -23,6 +23,8 @@ Native questions, Forms and permission requests are answered in the interruption
 2. When a choice field allows custom answers, an additional text field is shown: type your own answer there instead of an offered choice (or add custom values for a multiple-choice field). Answer every required question.
 3. Choose **Submit**; use **Cancel** for a question or Form only when you intend that native cancellation.
 
+When focus is in an expanded native question outside text fields, keys `1`–`9` pick an offered choice (toggling options on multiple-choice questions, jumping to the custom answer input on the next number, or submitting a single-question single choice), `Shift+Enter` selects or toggles the focused choice without submitting, and `Enter` advances to the next question or submits on the final question (with `Ctrl+Enter` / `Cmd+Enter` also available from text inputs). Newly arrived or replaced questions ignore keyboard submission for 800 ms unless you first interact inside the dock; pointer controls remain available, and permissions and provider Forms are unaffected.
+
 Partial answers and rejection drafts survive queue refreshes and conversation navigation within the running client. They are not a submitted decision or a guarantee of recovery after client data is cleared.
 
 Some Forms provide **Open external form** for a browser flow. Follow the request's instructions and return to its status rather than treating an opened page as a successful answer. Arbitrary provider/auth Forms are not necessarily conversation artifacts.

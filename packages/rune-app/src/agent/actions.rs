@@ -405,6 +405,7 @@ impl Ui {
         }
         let mut removed_any = false;
         if form {
+            self.forget_question_guard(id);
             let before = self.forms.len();
             self.forms.retain(|f| f.id != id);
             removed_any |= self.forms.len() != before;

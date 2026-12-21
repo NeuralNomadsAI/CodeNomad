@@ -104,6 +104,7 @@ impl Ui {
     }
 
     pub(crate) fn poll_forms_followup(&mut self, now: f64, tx: &mut rune::Tx) {
+        self.stamp_question_arrival(now);
         const MAX_GLOBAL_FORMS_FOLLOWUPS: u16 = 256;
         const MAX_GLOBAL_FORMS_STALLS: u8 = 4;
         const PROGRESS_DELAY_SECS: f64 = 0.5;

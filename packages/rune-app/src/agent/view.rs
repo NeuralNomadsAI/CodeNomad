@@ -126,7 +126,12 @@ pub(crate) fn any_agent_composing(s: &State) -> bool {
 
 fn in_text_field(s: &State, tx: &Tx) -> bool {
     let focused = tx.focused();
-    if matches!(focused, Some("input" | "file-editor")) || super::focused_field_key(s).is_some() {
+    if matches!(focused, Some("input" | "file-editor"))
+        || focused.is_some_and(|key| {
+            key.starts_with("field-") || key.starts_with("custom-") || key.starts_with("reason-")
+        })
+        || super::focused_field_key(s).is_some()
+    {
         return true;
     }
     #[cfg(target_arch = "wasm32")]
@@ -166,11 +171,20 @@ fn handle_dock_preview_key(
     event: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
-    if tx.key_repeat()
-        || !s.current_scope(scope)
+    if !s.current_scope(scope)
         || s.screen.is_launcher()
-        || any_agent_composing(s)
+        || crate::shell::shortcuts::modal_open(s)
+        || crate::shell::shortcuts::overlay_open(s)
+        || crate::shell::shortcuts::any_editor_composing(s)
     {
+        return false;
+    }
+    if let Some(handled) =
+        super::question_keys::handle_preview_key(s, event, in_text_field(s, tx), tx)
+    {
+        return handled;
+    }
+    if tx.key_repeat() {
         return false;
     }
     let Some(a) = s.agent.as_ref() else {
@@ -242,11 +256,18 @@ fn handle_dock_preview_key(
 }
 
 fn handle_dock_key(s: &mut State, scope: &std::rc::Rc<()>, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if tx.key_repeat()
-        || !s.current_scope(scope)
+    if !s.current_scope(scope)
         || s.screen.is_launcher()
-        || any_agent_composing(s)
+        || crate::shell::shortcuts::modal_open(s)
+        || crate::shell::shortcuts::overlay_open(s)
+        || crate::shell::shortcuts::any_editor_composing(s)
     {
+        return false;
+    }
+    if super::question_keys::handle_key(s, event, in_text_field(s, tx), tx) {
+        return true;
+    }
+    if tx.key_repeat() {
         return false;
     }
     let Some(a) = s.agent.as_ref() else {
@@ -337,6 +358,7 @@ pub fn view(
     let pending = !ids.is_empty();
     if !pending && !a.error {
         a.panel_mounted.set(false);
+        a.clear_rendered_question();
         return rune::el();
     }
     let scope = s.input_scope.clone();
@@ -364,6 +386,7 @@ pub fn view(
             )
     });
     if !pending {
+        a.clear_rendered_question();
         if let Some(row) = error_row {
             body = body.child(row);
         }
@@ -598,10 +621,12 @@ pub fn view(
             external_preview,
         }));
         if collapsed {
+            a.clear_rendered_question();
             if let Some(row) = error_row {
                 body = body.child(interruption::dock_body().child(row));
             }
         } else {
+            a.observe_rendered_question(selected_form);
             let (content, footer) = if let Some(p) = selected_permission {
                 let header = if p.action.is_empty() {
                     form_controls::form_title(t("permissionApproval.kind.permission"))
@@ -713,6 +738,9 @@ pub fn view(
                     interruption::scroll_region()
                         .key(format!("pending-content-{}", a.selected))
                         .on_layout_tx(|s: &mut State, rect, tx| {
+                            if let Some(a) = s.agent.as_ref() {
+                                a.stamp_question_arrival(tx.clock());
+                            }
                             if !s.screen.is_launcher()
                                 && let Some(stack_scrolled) =
                                     s.tool_diff_preferences.record_pending_content_size(rect)
@@ -724,6 +752,9 @@ pub fn view(
                         })
                         .child(content.key("pending-fields").on_layout_tx(
                             |s: &mut State, rect, tx| {
+                                if let Some(a) = s.agent.as_ref() {
+                                    a.stamp_question_arrival(tx.clock());
+                                }
                                 if !s.screen.is_launcher()
                                     && let Some(stack_scrolled) =
                                         s.tool_diff_preferences.record_pending_fields_size(rect)
@@ -758,6 +789,7 @@ pub fn view(
                 tx.live_only();
                 return;
             }
+            a.stamp_question_arrival(tx.clock());
             let was_mounted = a.panel_mounted.replace(true);
             if !was_mounted && !s.screen.is_launcher() && s.draft.focused {
                 s.revision += 1;
