@@ -183,9 +183,67 @@ The signed `delta` is −4,750. Read the steps in the order received.
    (`SessionUnavailable`). Never substitute zero usage or fetch history
    to fill either gap.
 
+In the conversation header, [`context_meter`](../packages/rune-app/src/shell/panels/header.rs)
+keeps its gauge calculation and resting display while becoming a dialog trigger
+([`context_meter_button`](../crates/rune-theme-codenomad/src/shell/header_tabs/indicators.rs))
+when [`session_target`](../packages/rune-app/src/shell/session_target.rs) resolves
+an active ordinary session. Opening or refreshing
+[`context_inspector`](../packages/rune-app/src/shell/context_inspector/mod.rs)
+starts one visible cancellable read under `platform::reads::cancellable` with no
+background polling. Closing (`Escape`, close button, backdrop) or clicking
+**Cancel** aborts the in-flight request without retaining another target's state,
+and dismissing restores focus to `context-meter`. Switching sessions, backends,
+or input scopes dismisses the dialog and fences late replies by generation,
+connection, and session ID. The shared [dialog](../crates/rune-theme-codenomad/src/shell/context_inspector.rs)
+separates the measured last prompt (`limit == 0` shown as **Unknown** without a
+progress bar) from the estimated breakdown (preserving unknown bucket IDs in LTR),
+shows cache and compaction counts, renders recent prompt and signed-delta steps
+with Kit charts, distinguishes `Unavailable` from empty sessions, and maps all
+errors to localized `contextUsage.*` strings.
+
+For a late response, compare the two cases in the
+[inspector fixture](../packages/rune-app/src/shell/context_inspector/tests.rs).
+With generation 2 open, `poll` discards a buffered result from generation 1
+even for the same session. A generation 2 request bound to `other-session`
+also fails the target check. Both leave `data` empty.
+
 ## Exporting a session as JSON
 
-In the [export fixture](../packages/server-rs/src/sessions/export/tests.rs),
+Choose **Export conversation (JSON)** in the
+[Command Palette](../packages/rune-app/src/shell/command_palette/mod.rs).
+The [dialog](../packages/rune-app/src/shell/command_palette/export.rs)
+captures the current input scope and session backend. Each opening starts
+with **Partially redact sensitive data** checked. **Export** starts the
+request with the chosen `sanitize` value.
+
+Follow the [palette fixture](../packages/rune-app/src/shell/command_palette/p0_tests/session_export.rs)
+through two exports of `ses-1`:
+
+1. Clear the checkbox, choose **Export**, then cancel the native file
+   picker. The server has already received `sanitize=false`. Cancelling
+   at this point skips the file write.
+2. Open the command again and accept the default. The request sends
+   `sanitize=true`. The saved bytes include the message `outside-window`
+   and the extra field in `info`. The file comes from the response,
+   independent of the history loaded on screen.
+
+**If the picker answers late**, check `pick_file` before tracing disk I/O.
+The callback must match the pending picker token and the
+[input scope](../packages/rune-app/src/screen.rs). The dialog and the
+context inspector share [`matches_active_session_read_target`](../packages/rune-app/src/shell/session_target.rs):
+the base URL, workspace, session and connection must still match.
+The fixture renews the scope while the picker is open. Returning `stale.json`
+leaves its original bytes intact. This check precedes the asynchronous
+[file write](../packages/rune-app/src/platform/mod.rs).
+
+On the web, a successful read leaves the bytes in `Phase::Ready`.
+**Download JSON** starts the [browser download](../packages/rune-app/src/platform/web_attachment.rs)
+from a user gesture and reuses those bytes. A `502` on a redacted read
+keeps the dialog open with an error before either save path starts.
+
+### Checking the server response
+
+In the [server fixture](../packages/server-rs/src/sessions/export/tests.rs),
 `ses_ok` belongs to `proj_alpha`. The caller omits `sanitize` from
 `GET /api/workspaces/{id}/sessions/ses_ok/export`. The
 [server](../packages/server-rs/src/sessions/export/mod.rs) sends
@@ -214,6 +272,29 @@ that list. The [control classifier](../packages/server-rs/src/opencode/controls.
 returns `None` and [`guarded`](../packages/server-rs/src/opencode_proxy/guards.rs)
 returns `false`, so the relay stops at `unavailable()` before dispatch.
 
+## Reading a session's background jobs
+
+`GET /api/workspaces/{id}/sessions/{session}/jobs` ([server](../packages/server-rs/src/sessions/jobs/mod.rs),
+[client](../crates/codenomad-client/src/session_jobs.rs)) lists non-shell
+background jobs (`subagent`, `image`, `video`, `codemode`) for the active
+session without accepting query parameters.
+
+1. Before calling OpenCode, the server validates the session ID, rejects
+   schedule carriers, verifies the ordinary session and its directory against
+   the workspace, and requests `/api/experimental/job?sessionID={session}&descendants=false`.
+2. The [projection](../packages/server-rs/src/sessions/jobs/parse.rs) verifies
+   every row's `sessionID`, excludes `shell` jobs, drops previews, paths,
+   commands, prompts, descriptions, agent/model metadata and child session IDs,
+   and keeps only `{ id, sessionId, kind, status, title?, startedMs, completedMs?, progress? }`
+   with finite optional progress fields and bounded strings (`2 MiB`, `256` jobs).
+3. Post-I/O checks revalidate caller, endpoint, workspace, session placement and
+   directory ownership. A missing native route maps to `501 unsupported`
+   (`SessionJobsError::Unavailable`) and a matching `SessionNotFoundError` maps
+   to `404 Session not found` (`SessionUnavailable`). Native
+   `experimental.job.updated` events for non-shell jobs emit
+   `WorkspaceEvent::SessionJobsChanged { workspace_id, session_id }` so UI
+   consumers refresh on demand without permanent polling.
+
 ## Agent conventions
 
 - The application shell lives in `packages/rune-app/src/shell/`: `render.rs` assembles views, `panels.rs` owns docking, `sidebar/` owns session rows, and `right_panel.rs` and `right_panel_customize/` own the right panel. `packages/rune-app/src/workspace/` owns tab state and persistence. Native title bars and menus live in `packages/rune-app/src/platform/titlebar.rs` and `platform/titlebar/`.
@@ -241,7 +322,8 @@ returns `false`, so the relay stops at `unavailable()` before dispatch.
   each session row. Clicking or sweeping clears Idle and acknowledges
   Interrupted. For a whole branch, use [Mark as read](#marking-a-session-tree-as-read).
 - The conversation header offers Web Preview whenever a session is active (`packages/rune-app/src/shell/panels/header_menu.rs`). Opening it requests a backend preview when proxying is needed (`packages/rune-app/src/preview/mod.rs`).
-- Keep [context usage](#reading-a-sessions-context-usage) and [JSON export](#exporting-a-session-as-json) on dedicated, on-demand GET routes in the [remote catalogue](../packages/server-rs/src/auth_types/catalog.rs). Both use `Cache-Control: no-store`, cancel on caller revocation, endpoint retirement or workspace closure, and return `413 too_large` on overflow. Keep native response text out of errors.
+- Keep [context usage](#reading-a-sessions-context-usage), [JSON export](#exporting-a-session-as-json) and [session background jobs](#reading-a-sessions-background-jobs) on dedicated, on-demand GET routes in the [remote catalogue](../packages/server-rs/src/auth_types/catalog.rs). All use `Cache-Control: no-store`, cancel on caller revocation, endpoint retirement or workspace closure, and return `413 too_large` on overflow. Keep native response text out of errors.
+- Context usage and JSON export share [`session_target`](../packages/rune-app/src/shell/session_target.rs) to guard reads during placement, pending selection and revoked attestation.
 - Context usage: 12 s server / 15 s client, 2 MiB upstream, 64 buckets, 256 steps. OpenCode 2.6.6 retains up to 200 recent steps. Map a missing native route (generic 404, 405 or 501) to `501 unsupported`.
 - JSON export: 30 s server / 35 s client, 32 MiB for the unwrapped object (`MAX_SESSION_EXPORT_BYTES`). Preserve `RawValue` and distinct `SessionTransferError` cases.
 - The session sidebar header groups Back/Forward beside the leading fixed panel toggle, centres Sessions between navigation and trailing New session/Search, and maintains an in-memory per-tab visit history (at most 50 entries, distinct from Previous/Next session list cycling, skipping unavailable/deleted sessions; never add keyboard shortcuts or persistence to this history).

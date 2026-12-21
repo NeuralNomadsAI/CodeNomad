@@ -389,7 +389,7 @@ impl Snapshot {
         ((self.stats.range.to - self.stats.range.from) / DAY) as u32
     }
 
-    fn validate_default(self, max_activity_days: usize) -> Result<Self> {
+    fn validate_default(self, max_activity_days: usize) -> std::result::Result<Self, StatsError> {
         let period = self.stats.range.to.checked_sub(self.stats.range.from);
         if self.scope != StatsScope::Service
             || self.project_id.is_some()
@@ -399,10 +399,9 @@ impl Snapshot {
                 .any(|&days| period == Some(u64::from(days) * DAY))
             || !matches!(self.stats.tools, None | Some(Tools::None))
         {
-            return Err("Invalid service statistics".into());
+            return Err(StatsError::UnexpectedResponse);
         }
-        validate_common_stats(&self.stats, max_activity_days)
-            .map_err(|_| "Invalid service statistics")?;
+        validate_common_stats(&self.stats, max_activity_days)?;
         Ok(self)
     }
 
@@ -499,9 +498,15 @@ pub async fn fresh(
     to: u64,
     restore: bool,
 ) -> Result<Snapshot> {
+    if !valid_id(workspace) {
+        return Err(StatsError::InvalidRequest("Invalid statistics workspace".into()).into());
+    }
+    if !valid_zone(zone) {
+        return Err(StatsError::InvalidRequest("Invalid statistics timezone".into()).into());
+    }
     let from = to
         .checked_sub(u64::from(days) * DAY)
-        .ok_or("Invalid statistics range")?;
+        .ok_or_else(|| StatsError::InvalidRequest("Invalid statistics range".into()))?;
     let mut query = vec![
         ("timezone", zone.to_owned()),
         ("from", from.to_string()),
@@ -510,10 +515,11 @@ pub async fn fresh(
     if restore {
         query.push(("restorePeriod", "true".into()));
     }
-    let result: Snapshot = get(backend, workspace, "", &query, READ_TIMEOUT).await?;
-    let result = result.validate_default(MAX_LIVE_ACTIVITY_DAYS)?;
+    let result = fetch_snapshot(backend, workspace, &query)
+        .await?
+        .validate_default(MAX_LIVE_ACTIVITY_DAYS)?;
     if result.stats.range.to != to || !restore && result.stats.range.from != from {
-        return Err("Foreign statistics range".into());
+        return Err(StatsError::UnexpectedResponse.into());
     }
     Ok(result)
 }
@@ -541,13 +547,22 @@ pub async fn fresh_filtered(
         ("scope", query.scope.as_str().to_owned()),
         ("tools", query.tools.as_str().to_owned()),
     ];
+    let snapshot = fetch_snapshot(backend, workspace, &params).await?;
+    Ok(snapshot.validate_filtered(query)?)
+}
+
+async fn fetch_snapshot(
+    backend: &Backend,
+    workspace: &str,
+    params: &[(&str, String)],
+) -> std::result::Result<Snapshot, StatsError> {
     let request = backend
         .client
         .get(format!(
             "{}api/workspaces/{workspace}/service-usage",
             backend.base
         ))
-        .query(&params)
+        .query(params)
         .timeout(READ_TIMEOUT);
     #[cfg(target_arch = "wasm32")]
     let request = request.fetch_cache_no_store();
@@ -562,7 +577,7 @@ pub async fn fresh_filtered(
         } else {
             None
         };
-        return Err(classify_status(status, code.as_deref()).into());
+        return Err(classify_status(status, code.as_deref()));
     }
     let value = read_json_limited(response, MAX_STATS_BYTES + STATS_HEADROOM_BYTES)
         .await
@@ -575,9 +590,7 @@ pub async fn fresh_filtered(
                 StatsError::UnexpectedResponse
             }
         })?;
-    let snapshot: Snapshot =
-        serde_json::from_value(value).map_err(|_| StatsError::UnexpectedResponse)?;
-    Ok(snapshot.validate_filtered(query)?)
+    serde_json::from_value(value).map_err(|_| StatsError::UnexpectedResponse)
 }
 
 async fn read_error_code(response: reqwest::Response) -> Option<String> {

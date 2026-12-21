@@ -72,6 +72,14 @@ Una bifurcación copia las reglas de su conversación de origen y tiene su propi
 
 Si el modo está sin confirmar, selecciona **Volver a cargar los permisos**. Para elegir el modo inicial, consulta [Permisos autónomos para conversaciones nuevas](settings.md#new-conversation-permissions).
 
+## Consultar las reglas de Permitir siempre guardadas {#saved-rules}
+
+Abre **Estado → Permisos** y despliega **Reglas de Permitir siempre** para consultar en modo de solo lectura las aprobaciones **Permitir siempre** guardadas del proyecto. Esta vista funciona en cualquier proyecto abierto, incluso sin ninguna conversación seleccionada.
+
+- La lista solo se carga al desplegar **Reglas de Permitir siempre**. Plegarla cancela cualquier lectura en curso. Usa **Volver a cargar las reglas guardadas** (o **Reintentar** tras un error) para actualizarla.
+- Cuando una conversación está en un worktree vinculado, CodeNomad lee las reglas guardadas de ese worktree exacto en lugar de recurrir al checkout principal.
+- **No hay reglas guardadas para este proyecto.** solo aparece tras una respuesta vacía confirmada. El acceso denegado, los fallos de autenticación, la falta de compatibilidad del servidor, un proyecto cerrado, una lista demasiado grande y los errores de lectura muestran estados distintos y borran cualquier regla mostrada antes.
+
 ## Recuperar solicitudes ausentes u obsoletas {#request-recovery}
 
 1. Comprueba el indicador de conexión y reconecta al mismo backend/proyecto.

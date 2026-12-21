@@ -11,8 +11,8 @@ use serde_json::json;
 use crate::backend::Backend;
 use crate::http::{authentication_expired, is_unauthorized};
 use crate::settings::stats::{
-    DAY, MAX_LIVE_TOOLS, MAX_SPAN_DAYS, StatsError, StatsQuery, StatsScope, ToolMode, ToolTotals,
-    Tools, fresh_filtered,
+    DAY, MAX_LIVE_MODELS, MAX_LIVE_TOOLS, MAX_SPAN_DAYS, MAX_STATS_BYTES, StatsError, StatsQuery,
+    StatsScope, ToolMode, ToolTotals, Tools, fresh, fresh_filtered,
 };
 
 fn test_rt() -> tokio::runtime::Runtime {
@@ -373,4 +373,166 @@ fn fresh_filtered_validates_inputs_bounds_and_error_mappings() {
             Some(&StatsError::TooLarge)
         );
     });
+}
+
+#[test]
+fn fresh_maps_typed_errors_and_streaming_too_large() {
+    let to = 1_800_000_000_000u64;
+    let from = to - 7 * DAY;
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_srv = seen.clone();
+
+    let server = MiniServer::spawn(move |path| {
+        seen_srv.lock().unwrap().push(path.clone());
+        if path.contains("ws-unauth") {
+            (
+                "401 Unauthorized",
+                json!({"error": "unauthorized"}).to_string(),
+            )
+        } else if path.contains("ws-forbidden") {
+            (
+                "403 Forbidden",
+                json!({"error": "Workspace connection changed"}).to_string(),
+            )
+        } else if path.contains("ws-missing") {
+            (
+                "404 Not Found",
+                json!({"error": "Workspace not found"}).to_string(),
+            )
+        } else if path.contains("ws-413") {
+            (
+                "413 Payload Too Large",
+                json!({"error": "too large", "code": "too_large"}).to_string(),
+            )
+        } else if path.contains("ws-501") {
+            (
+                "501 Not Implemented",
+                json!({"error": "unsupported", "code": "unsupported"}).to_string(),
+            )
+        } else if path.contains("ws-503") {
+            (
+                "503 Service Unavailable",
+                json!({"error": "unavailable"}).to_string(),
+            )
+        } else if path.contains("ws-stream-oversize") {
+            ("200 OK", " ".repeat(MAX_STATS_BYTES + 8192))
+        } else if path.contains("ws-many-models") {
+            let tokens =
+                json!({"input": 1, "output": 1, "reasoning": 0, "cache": {"read": 0, "write": 0}});
+            let models: Vec<_> = (0..=MAX_LIVE_MODELS)
+                .map(|i| {
+                    json!({
+                        "model": {"providerID": "p", "id": format!("m-{i}")},
+                        "steps": 1,
+                        "tokens": tokens,
+                        "cost": 0.0
+                    })
+                })
+                .collect();
+            let mut stats = sample_stats(from, to, json!({"mode": "none"}));
+            stats["models"] = json!(models);
+            let body = json!({
+                "scope": "service",
+                "owner": "o",
+                "connection": "c",
+                "stats": stats
+            });
+            ("200 OK", body.to_string())
+        } else if path.contains("ws-bad-range") {
+            let body = json!({
+                "scope": "service",
+                "owner": "o",
+                "connection": "c",
+                "stats": sample_stats(from + 1, to + 1, json!({"mode": "none"}))
+            });
+            ("200 OK", body.to_string())
+        } else {
+            let body = json!({
+                "scope": "service",
+                "owner": "o",
+                "connection": "c",
+                "stats": sample_stats(from, to, json!({"mode": "none"}))
+            });
+            ("200 OK", body.to_string())
+        }
+    });
+
+    test_rt().block_on(async {
+        let backend = Backend::unauthenticated(&server.base()).unwrap();
+
+        let ok = fresh(&backend, "ws-ok", "UTC", 7, to, true).await.unwrap();
+        assert_eq!(ok.scope, StatsScope::Service);
+        assert_eq!(ok.days(), 7);
+
+        let unauth = fresh(&backend, "ws-unauth", "UTC", 7, to, false)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            unauth.downcast_ref::<StatsError>(),
+            Some(&StatsError::Unauthorized)
+        );
+        assert!(is_unauthorized(&unauth));
+        assert!(authentication_expired(&unauth));
+
+        assert!(matches!(
+            fresh(&backend, "ws-forbidden", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(StatsError::Forbidden(_))
+        ));
+        assert_eq!(
+            fresh(&backend, "ws-missing", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(&StatsError::WorkspaceUnavailable)
+        );
+        assert_eq!(
+            fresh(&backend, "ws-413", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(&StatsError::TooLarge)
+        );
+        assert_eq!(
+            fresh(&backend, "ws-501", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(&StatsError::Unavailable)
+        );
+        assert_eq!(
+            fresh(&backend, "ws-503", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(&StatsError::TemporaryUnavailable)
+        );
+        assert_eq!(
+            fresh(&backend, "ws-stream-oversize", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(&StatsError::TooLarge)
+        );
+        assert_eq!(
+            fresh(&backend, "ws-many-models", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(&StatsError::TooLarge)
+        );
+        assert_eq!(
+            fresh(&backend, "ws-bad-range", "UTC", 7, to, false)
+                .await
+                .unwrap_err()
+                .downcast_ref::<StatsError>(),
+            Some(&StatsError::UnexpectedResponse)
+        );
+    });
+
+    let paths = seen.lock().unwrap();
+    assert!(paths[0].contains("restorePeriod=true"));
+    assert!(!paths[0].contains("scope=") && !paths[0].contains("tools="));
 }

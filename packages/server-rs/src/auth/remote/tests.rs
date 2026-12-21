@@ -110,6 +110,12 @@ fn remote_catalog_admits_raw_file_content_routes() {
     assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/export"));
     assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/export"));
     assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/import"));
+    assert!(admitted("GET", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
+    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
+    assert!(!admitted("PUT", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
+    assert!(!admitted("PATCH", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
+    assert!(!admitted("DELETE", "/api/workspaces/ws-1/sessions/ses_1/jobs"));
+    assert!(!admitted("POST", "/api/workspaces/ws-1/sessions/ses_1/jobs/job_1/cancel"));
 }
 
 #[tokio::test]

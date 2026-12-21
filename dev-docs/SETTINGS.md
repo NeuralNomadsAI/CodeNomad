@@ -52,6 +52,39 @@ Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the local
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
 
+## Reading project Stats without changing the saved period
+
+The [server fixture](../packages/server-rs/src/usage/tests.rs) requests
+seven days of tool detail for a folder outside Git. It gets three calls:
+two successful reads and one failed edit. The project's totals come back
+with `projectId: "dir_non_vcs_hash_123"` and the fixture's `ui.serviceUsage`
+stays empty.
+
+1. **Choose the read.** For `GET /api/workspaces/{id}/service-usage`,
+   [`fresh_filtered`](../crates/codenomad-client/src/settings/stats.rs)
+   sends a half-open interval `[from, to)` in epoch milliseconds, a time
+   zone, `scope` and `tools`. The [query parser](../packages/server-rs/src/usage/query.rs)
+   treats either explicit filter as a filtered read, even `scope=service`
+   or `tools=none`. Combining a filter with `restorePeriod=true` returns
+   `400`. Compare the [Stats panel](../packages/rune-app/src/settings/stats.rs)
+   calls to `cached` and `fresh` during [period restoration](CACHE_REFRESH_CONVENTIONS.md#stats-restoration-and-native-cost).
+2. **Check the project.** With `scope=project&tools=detail`,
+   [`resolve_root_project`](../packages/server-rs/src/usage/project.rs)
+   verifies the workspace root and reads its OpenCode Location. The
+   [handler](../packages/server-rs/src/usage/mod.rs) sends the resulting
+   `project.id` as `project` to `/api/experimental/session/stats`.
+   Count requests in the fixture: one Location lookup and one Stats read.
+   A caller-supplied `projectID` fails before either call. A Location
+   returning the literal ID `global` stops after the lookup with
+   `403 global_scope_not_allowed`. Never substitute service totals.
+3. **Interpret the result.** The [validator](../packages/server-rs/src/usage/validate.rs)
+   checks the exact range and requested tool mode. The server rechecks
+   workspace and directory ownership before publishing. `Tools::None`
+   has no totals. In the [client fixture](../crates/codenomad-client/src/settings/stats_tests.rs),
+   `Summary` reports zero calls. Only `Detail` supplies per-tool rows.
+   The failed edit counts even though its median duration is absent.
+   The server fixture returns `413 too_large` for 2,001 tool rows.
+
 ## Why is Subagent depth disabled in the global configuration directory?
 
 In **Missions → Subagent depth**, a displayed limit can come from OpenCode

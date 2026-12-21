@@ -332,6 +332,28 @@ also cover a missing CodeNomad route: a plain `404 Not Found` maps to
 - [`Backend::saved_permissions`](../crates/codenomad-client/src/agent_api/saved_permissions.rs)
   accepts an optional directory. Inspect `classify_status` for HTTP failures
   and `decode_saved_permissions` for malformed successful responses.
+- In Rune, **Status → Permissions** hosts the read-only **Always Allow rules**
+  disclosure (`packages/rune-app/src/shell/status_permissions/saved.rs`,
+  `crates/rune-theme-codenomad/src/status_panel/saved_permissions.rs`). It stays
+  collapsed until explicitly expanded (skipping target resolution while folded
+  and idle), works without a selected conversation through
+  `Launcher::project_backend`, and targets strictly the active conversation's
+  checkout (`crate::git::session_checkout`, requiring matching server,
+  connection, workspace, session and directory plus `session_checkout_removed`)
+  or the Launcher project root without falling back to root when placement or
+  selection is pending, attestation is revoked, the Git owner is misaligned, or
+  the checkout is removed. Reads use the
+  visible cancellable budget (`Reads::visible` + `platform::reads::cancellable`)
+  with a dedicated per-request channel dropped on cancel or target change, and
+  rendering checks target identity so a stale snapshot never paints before the
+  next poll. Any refusal or error clears displayed rules, routes `401` through
+  `shell::handle_unauthorized` while preserving the auth message when needed,
+  maps `Forbidden(_)` to a generic access-denied message without inferring
+  global scope, keeps unavailable, workspace-unavailable, auth, too-large and
+  general errors distinct from a confirmed empty list, and offers Retry/Reload.
+  Lists up to 2,000 rules render in a bounded scrollable virtualized viewport
+  with keyboard, touch-target and RTL support, independent of conversation
+  permission mode writes and `settling()`.
 
 The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) cover
 permission routes, child and fork copies, and native events

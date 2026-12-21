@@ -3,6 +3,7 @@ pub(crate) mod behavior;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod behavior_tests;
 mod commands;
+mod export;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod p0_tests;
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub(crate) struct Palette {
     viewport: (f32, f32),
     floating: FloatingWindow,
     actions: actions::Host,
+    export: Option<Box<export::Dialog>>,
 }
 
 impl Palette {
@@ -50,6 +52,7 @@ impl Palette {
         self.return_focus = None;
         self.floating.reset();
         self.actions.dismiss_confirm();
+        self.export = None;
     }
 
     #[cfg(test)]
@@ -76,7 +79,7 @@ pub(super) fn prune_confirm_open(s: &State) -> bool {
 }
 
 pub(crate) fn is_open(s: &State) -> bool {
-    palette_open(s) || prune_confirm_open(s)
+    palette_open(s) || prune_confirm_open(s) || s.command_palette.export.is_some()
 }
 
 pub(crate) fn is_composing(s: &State) -> bool {
@@ -84,7 +87,7 @@ pub(crate) fn is_composing(s: &State) -> bool {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    actions::poll(s, tx)
+    actions::poll(s, tx) | export::poll(s, tx)
 }
 
 pub(crate) fn measure(s: &mut State, bounds: [f32; 4], tx: &mut Tx) -> bool {
@@ -255,6 +258,8 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
         {
             restore_focus(target, tx);
         }
+    } else if id == "export-session" {
+        export::open(s, target, tx);
     } else if id == "remove-session-tools-and-reasoning" {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
         actions::run_remove_technical_parts(s, return_target, tx);
@@ -328,6 +333,9 @@ fn is_plain_text_key(event: &KeyEvent) -> bool {
 pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !is_open(s) || is_composing(s) || blocked_by_higher_modal(s) {
         return false;
+    }
+    if s.command_palette.export.is_some() {
+        return export::handle_key(s, event, tx);
     }
     if prune_confirm_open(s) {
         if event.key == Key::Escape && event.mods == Mods::default() {

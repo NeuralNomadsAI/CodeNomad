@@ -48,6 +48,20 @@ La búsqueda despliega el resultado seleccionado. Si está oculto, muestra su ti
 
 En **Grupos de herramientas**, desactiva el ojo para mostrar cada llamada por separado o usa la flecha para abrir los grupos de forma predeterminada. Cada tipo de herramienta conserva su propio ajuste de visibilidad. **Todo** abre los grupos de forma predeterminada; los demás preajustes los dejan colapsados.
 
+## Inspeccionar el uso del contexto {#context-usage}
+
+1. Selecciona una conversación activa y luego selecciona el medidor de contexto en el encabezado para abrir **Uso del contexto**.
+2. Usa **Actualizar** para leer una nueva instantánea bajo demanda, o **Cancelar** para detener una lectura en curso. Pulsa **Esc** o selecciona **Cerrar uso del contexto** para cerrar el diálogo y devolver el foco al medidor.
+
+CodeNomad solo consulta el uso del contexto cuando abres o actualizas **Uso del contexto**; no realiza lecturas en segundo plano mientras el diálogo está cerrado.
+
+- **Ventana** muestra el **Último prompt medido** del turno más reciente del modelo, los tokens de salida y razonamiento, y cualquier umbral de compactación o reserva. Cuando el modelo no informa un límite, **Límite de contexto** muestra **Desconocido**.
+- **Desglose estimado** agrupa los tokens aproximados por categoría y muestra el total estimado. Los tokens medidos y el desglose estimado se calculan por separado y pueden diferir.
+- **Caché y compactación** resume lecturas y escrituras de caché, entrada sin caché, fallos y estado de compactación.
+- **Pasos recientes** grafica la evolución acotada del tamaño del prompt y el delta con signo de cada paso, incluidas las caídas negativas tras compactar o recortar.
+
+Esta vista no carga texto de prompts, rutas de archivos ni salidas de herramientas. Cuando el entorno de OpenCode o el servidor conectado no admite esta capacidad, **Uso del contexto** la distingue de una sesión vacía.
+
 ## Compactar una sesión {#compact-session}
 
 1. Selecciona la conversación deseada.

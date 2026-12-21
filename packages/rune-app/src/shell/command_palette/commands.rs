@@ -352,6 +352,15 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             disabled: !actions::can_compact(s),
         });
         items.push(static_item(
+            "export-session",
+            t("commands.exportSession.label"),
+            None,
+            t("commands.exportSession.keywords"),
+            Category::Session,
+            None,
+            !super::export::available(s),
+        ));
+        items.push(static_item(
             "remove-session-tools-and-reasoning",
             t("commands.removeSessionTechnicalParts.label"),
             Some(t("commands.removeSessionTechnicalParts.description")),

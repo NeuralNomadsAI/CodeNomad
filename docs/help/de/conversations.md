@@ -33,6 +33,12 @@ Wählen Sie in der Sitzungssuche **Nur Favoriten**. **… ausgeblendete Treffer 
 
 Fenster am selben CodeNomad-Backend teilen die Favoriten für denselben geöffneten Ordner. Die Sitzungsbereinigung behält Favoriten und ihre übergeordneten Sitzungen; explizites Löschen bleibt möglich.
 
+## Unterhaltung exportieren {#export-conversation}
+
+Öffne die Unterhaltung und wähle in der **Befehlspalette** den Befehl **Unterhaltung exportieren (JSON)**. **Vertrauliche Daten teilweise ausblenden** ist standardmäßig aktiviert. IDs, Teilpfade und Berechtigungen können sichtbar bleiben. Prüfe die Datei vor der Weitergabe. Wenn du die Option deaktivierst, kann die Datei private Nachrichten, Befehle und geheime Zugangsdaten enthalten.
+
+Wähle **Exportieren** und dann einen Speicherort oder im Web **JSON herunterladen**. Die Datei enthält auch Nachrichten, die außerhalb des sichtbaren Verlaufs liegen. OpenCode lässt laufende Antworten, Shell-Befehle und Komprimierungen aus. Exporte über 32 MiB werden abgelehnt.
+
 ## Archivieren und wiederherstellen {#archive}
 
 Wählen Sie **Sitzung archivieren** in den Zeilenaktionen, um den Verlauf zu behalten und den inaktiven Zweig aus der normalen Ansicht auszublenden. Die ausgewählte Unterhaltung sowie laufende Arbeit und offene Fragen bleiben erreichbar. Archivieren beendet keine Arbeit, löscht keine Nachrichten und ändert nicht die eigenen Archivkennzeichen der Untersitzungen.

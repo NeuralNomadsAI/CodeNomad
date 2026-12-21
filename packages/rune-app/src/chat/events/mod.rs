@@ -77,6 +77,13 @@ pub(crate) struct ChatPoll {
     pub(crate) has_more: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct HiddenChatPoll {
+    pub(crate) changed: bool,
+    pub(crate) deleted: bool,
+    pub(crate) has_more: bool,
+}
+
 fn note_session_deleted(s: &mut State) {
     let f = s.workspace_hooks.chat().note_session_deleted;
     f(s);
@@ -96,7 +103,8 @@ pub(crate) fn poll_hidden_chat(
     limit: usize,
     active_has_stream: bool,
 ) -> (bool, bool) {
-    poll_hidden_chat_with_peer(s, limit, active_has_stream, false)
+    let poll = poll_hidden_chat_with_peer(s, limit, active_has_stream, false);
+    (poll.changed, poll.deleted)
 }
 
 pub(crate) fn poll_hidden_chat_with_peer(
@@ -104,8 +112,8 @@ pub(crate) fn poll_hidden_chat_with_peer(
     limit: usize,
     active_has_stream: bool,
     other_same_backend_healthy: bool,
-) -> (bool, bool) {
-    let (changed, deleted, _) = drain::drain_chat(
+) -> HiddenChatPoll {
+    let (changed, deleted, has_more) = drain::drain_chat(
         s,
         limit,
         false,
@@ -114,7 +122,11 @@ pub(crate) fn poll_hidden_chat_with_peer(
         false,
         None,
     );
-    (changed, deleted)
+    HiddenChatPoll {
+        changed,
+        deleted,
+        has_more,
+    }
 }
 
 pub(crate) fn poll_chat_for_window(
