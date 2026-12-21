@@ -58,7 +58,7 @@ returns two running shells in `/repo`. Only `sh_live` appears.
    read. **Copy** takes the [retained buffer](../packages/rune-app/src/shell/status_background_shells/label.rs)
    of up to 4 MiB. The view follows new output while the reader stays at
    the bottom.
-3. **Stop the shell.** While it runs, **Stop & Remove** in the output
+3. **Stop the shell.** While it runs, **Stop and remove** in the output
    window sends `DELETE /api/shell/sh_live` through the same proxy. A
    successful removal clears the row, closes its output window and marks
    the inventory for refresh.
@@ -85,9 +85,10 @@ and starts a check for the new Location.
 - Workspace tabs and mounted surfaces (conversation, web preview, file viewer/editor, Mission reader) are owned by `packages/rune-app/src/workspace/state/`. Browser targets bind to a native session (`packages/rune-app/src/preview/`); file targets retain their worktree/project lifetime and Workspace file previews, along with schedule and playbook readers, can open without a conversation. Duplicate project tabs can show different surfaces or the same conversation with independent transcript positions.
 - Right-panel tab selection, widths and layout live in `packages/rune-app/src/shell/panels.rs`, `right_panel.rs`, `right_panel_customize/`, and `packages/rune-app/src/panel_layout.rs`. Status is the first right-panel tab by default; saved tab orders take precedence. In right-panel customization, Status's always-available row carries a chevron folding only the customization's section checkboxes, preserving visibility and order. Multi-toggle selection and customization checkboxes use `crates/rune-theme-codenomad/src/toggle_sweep.rs` (`Sweep`, `Timing::Live` / `Timing::OnRelease`).
 - **Status → Goal and Automations** (`packages/rune-app/src/shell/status_goal.rs`, `status_automations/`): Goal shows the session's active, paused or complete goal. Automations shows entries including completed ones, or a load error on its own. Controls expose their disabled state while commands run and retain keyboard focus across row reordering.
-- [Background Shells](#following-a-background-shell) refreshes the visible
-  list on shell lifecycle, tool completion and reconnect. A conversation going
-  idle triggers a check even while hidden. While any shell in the mounted
+- [Background Shells](#following-a-background-shell) marks its list stale on
+  [`shell.exited` for the bound workspace](../packages/rune-app/src/shell/status_services.rs).
+  Reconnection and the transition to idle each trigger a check even while
+  the panel is hidden. While any shell in the mounted
   Location runs, refresh the inventory every 10 s. A running shell or a
   pending idle check can [keep the host awake](../packages/rune-app/src/platform/wake_lock.rs).
   After three consecutive failed reads the panel drops that claim. Watch
