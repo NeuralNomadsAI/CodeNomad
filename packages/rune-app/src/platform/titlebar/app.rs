@@ -39,10 +39,17 @@ fn native_notification_delivery() -> Option<crate::platform::notifications::Deli
     }
 }
 
-pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
+pub fn run(
+    spec: AppSpec<State>,
+    closing: fn(&mut State, &mut Tx),
+    on_rest: fn(&mut State, &mut Tx) -> bool,
+    on_memory_warning: fn(&mut State, &mut Tx) -> bool,
+) {
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
-    let app = shell::app(spec, native_close_request, closing, available(), locale());
+    let app = shell::app(spec, native_close_request, closing, available(), locale())
+        .on_rest(on_rest)
+        .on_memory_warning(on_memory_warning);
     #[cfg(not(target_arch = "wasm32"))]
     let app = if let Some(placement) = crate::platform::window_placement::saved_placement() {
         shell::placed_app(app, placement)

@@ -868,3 +868,33 @@ fn code_wrap_toggle_preserves_selection() {
         }
     }
 }
+
+#[test]
+fn rest_and_memory_pressure_trim_markdown_thread_local_caches() {
+    clear_prefix_cache();
+    clear_syntax_cache();
+
+    let doc = "Paragraph one.\n\nParagraph two.\n\nStreaming tail";
+    let _ = literal_breaks_with_images(doc, false, &|_, _| None);
+    let _ = cached_syntax_spans(true, "rust", "fn main() { println!(\"hi\"); }");
+
+    assert!(prefix_cache_stats().entries > 0);
+    assert!(syntax_cache_stats().entries > 0);
+
+    super::trim_rest_caches();
+    assert_eq!(prefix_cache_stats().entries, 0);
+    assert_eq!(prefix_cache_stats().total_bytes, 0);
+    assert!(
+        syntax_cache_stats().entries > 0,
+        "rest trim should keep warm syntax highlight spans until memory pressure"
+    );
+
+    let _ = literal_breaks_with_images(doc, false, &|_, _| None);
+    assert!(prefix_cache_stats().entries > 0);
+
+    super::trim_memory_pressure_caches();
+    assert_eq!(prefix_cache_stats().entries, 0);
+    assert_eq!(prefix_cache_stats().total_bytes, 0);
+    assert_eq!(syntax_cache_stats().entries, 0);
+    assert_eq!(syntax_cache_stats().total_bytes, 0);
+}
