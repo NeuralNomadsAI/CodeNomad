@@ -22,10 +22,14 @@ pub(super) struct ProgressView {
     pub(super) text: Option<String>,
 }
 
+pub(super) fn is_valid_session_ids(workspace: &str, session: &str) -> bool {
+    valid_id(workspace) && valid_id(session) && !session.starts_with("ses_cn_schedule_")
+}
+
 pub(super) fn is_valid_session_scope(backend: &Backend) -> bool {
-    valid_id(&backend.workspace)
-        && valid_id(&backend.session)
-        && !backend.session.starts_with("ses_cn_schedule_")
+    is_valid_session_ids(&backend.workspace, &backend.session)
+        && !backend.client.attestation_revoked()
+        && !backend.client.server_identity_mismatch()
 }
 
 fn status_rank(status: SessionJobStatus) -> u8 {
@@ -271,7 +275,7 @@ pub(super) fn format_tooltip_detail(
     lines.join("\n")
 }
 
-pub(super) fn collapsed_summary(jobs: &[&SessionJob], loc: &str) -> Option<String> {
+pub(super) fn collapsed_summary(jobs: &[SessionJob], loc: &str) -> Option<String> {
     if jobs.is_empty() {
         return None;
     }

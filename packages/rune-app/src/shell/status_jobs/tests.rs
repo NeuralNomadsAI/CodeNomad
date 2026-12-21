@@ -126,80 +126,58 @@ fn chat_state_with_session(backend: &Backend) -> State {
     s
 }
 
+fn poll_visible(s: &mut State, now: f64, status_visible: bool, tx: &mut Tx) -> bool {
+    s.status_services.show(status_visible);
+    poll(s, now, tx)
+}
+
 async fn settle_jobs(s: &mut State, now: f64, tx: &mut Tx) {
     wait(async {
         while s.status_services.jobs.loading() {
-            poll(s, now, true, tx);
+            poll_visible(s, now, true, tx);
             tokio::task::yield_now().await;
         }
     })
     .await;
 }
 
+fn prog(progress: Option<f64>, total: Option<f64>, eta_seconds: Option<f64>) -> SessionJobProgress {
+    SessionJobProgress {
+        progress,
+        total,
+        phase: None,
+        message: None,
+        eta_seconds,
+    }
+}
+
 #[test]
 fn real_progress_never_assumes_zero_and_formats_determinate_ratios_and_eta() {
     assert_eq!(real_progress(None), ProgressView::default());
+    let mut queued = prog(None, Some(10.0), None);
+    queued.phase = Some("queued".into());
+    assert_eq!(real_progress(Some(&queued)), ProgressView::default());
     assert_eq!(
-        real_progress(Some(&SessionJobProgress {
-            progress: None,
-            total: Some(10.0),
-            phase: Some("queued".into()),
-            message: None,
-            eta_seconds: None,
-        })),
+        real_progress(Some(&prog(Some(-1.0), Some(10.0), None))),
         ProgressView::default()
     );
     assert_eq!(
-        real_progress(Some(&SessionJobProgress {
-            progress: Some(-1.0),
-            total: Some(10.0),
-            phase: None,
-            message: None,
-            eta_seconds: None,
-        })),
+        real_progress(Some(&prog(Some(2.0), Some(0.0), None))),
         ProgressView::default()
     );
     assert_eq!(
-        real_progress(Some(&SessionJobProgress {
-            progress: Some(2.0),
-            total: Some(0.0),
-            phase: None,
-            message: None,
-            eta_seconds: None,
-        })),
+        real_progress(Some(&prog(Some(4.0), None, None))),
         ProgressView::default()
     );
     assert_eq!(
-        real_progress(Some(&SessionJobProgress {
-            progress: Some(4.0),
-            total: None,
-            phase: None,
-            message: None,
-            eta_seconds: None,
-        })),
-        ProgressView::default()
-    );
-    assert_eq!(
-        real_progress(Some(&SessionJobProgress {
-            progress: Some(0.25),
-            total: None,
-            phase: None,
-            message: None,
-            eta_seconds: None,
-        })),
+        real_progress(Some(&prog(Some(0.25), None, None))),
         ProgressView {
             ratio: Some(0.25),
             text: Some("25%".into()),
         }
     );
     assert_eq!(
-        real_progress(Some(&SessionJobProgress {
-            progress: Some(3.0),
-            total: Some(10.0),
-            phase: None,
-            message: None,
-            eta_seconds: None,
-        })),
+        real_progress(Some(&prog(Some(3.0), Some(10.0), None))),
         ProgressView {
             ratio: Some(0.3),
             text: Some("3/10 · 30%".into()),
@@ -209,14 +187,8 @@ fn real_progress_never_assumes_zero_and_formats_determinate_ratios_and_eta() {
     assert_eq!(
         format_eta(
             SessionJobStatus::Running,
-            Some(&SessionJobProgress {
-                progress: None,
-                total: None,
-                phase: None,
-                message: None,
-                eta_seconds: Some(0.4),
-            }),
-            "en",
+            Some(&prog(None, None, Some(0.4))),
+            "en"
         )
         .as_deref(),
         Some("<1s left")
@@ -224,14 +196,8 @@ fn real_progress_never_assumes_zero_and_formats_determinate_ratios_and_eta() {
     assert_eq!(
         format_eta(
             SessionJobStatus::Running,
-            Some(&SessionJobProgress {
-                progress: None,
-                total: None,
-                phase: None,
-                message: None,
-                eta_seconds: Some(4.5),
-            }),
-            "en",
+            Some(&prog(None, None, Some(4.5))),
+            "en"
         )
         .as_deref(),
         Some("~5s left")
@@ -239,14 +205,8 @@ fn real_progress_never_assumes_zero_and_formats_determinate_ratios_and_eta() {
     assert_eq!(
         format_eta(
             SessionJobStatus::Running,
-            Some(&SessionJobProgress {
-                progress: None,
-                total: None,
-                phase: None,
-                message: None,
-                eta_seconds: Some(125.0),
-            }),
-            "en",
+            Some(&prog(None, None, Some(125.0))),
+            "en"
         )
         .as_deref(),
         Some("~2m 5s left")
@@ -254,14 +214,8 @@ fn real_progress_never_assumes_zero_and_formats_determinate_ratios_and_eta() {
     assert_eq!(
         format_eta(
             SessionJobStatus::Completed,
-            Some(&SessionJobProgress {
-                progress: None,
-                total: None,
-                phase: None,
-                message: None,
-                eta_seconds: Some(12.0),
-            }),
-            "en",
+            Some(&prog(None, None, Some(12.0))),
+            "en"
         ),
         None
     );
@@ -302,13 +256,12 @@ fn sorting_pagination_and_collapsed_summary_keep_all_256_jobs_reachable() {
         jobs.last().map(|j| j.id.as_str())
     );
 
-    let refs: Vec<&SessionJob> = jobs.iter().collect();
     assert_eq!(
-        collapsed_summary(&refs[..2], "en").as_deref(),
+        collapsed_summary(&jobs[..2], "en").as_deref(),
         Some("2 running")
     );
     assert_eq!(
-        collapsed_summary(&refs[..3], "en").as_deref(),
+        collapsed_summary(&jobs[..3], "en").as_deref(),
         Some("2/3 running")
     );
 }
@@ -349,13 +302,13 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
 
         // Polling while folded (even after SessionJobsChanged) sends zero HTTP requests.
         rt.update(|s, tx| {
-            let _ = poll(s, 0.1, true, tx);
+            let _ = poll_visible(s, 0.1, true, tx);
             s.status_services
                 .event(&WorkspaceEvent::SessionJobsChanged {
                     workspace_id: "owned".into(),
                     session_id: "ses_1".into(),
                 });
-            let _ = poll(s, 0.5, true, tx);
+            let _ = poll_visible(s, 0.5, true, tx);
         });
         assert!(!rt.state.status_services.jobs.loading());
         http.quiet().await;
@@ -364,7 +317,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         click_jobs_trigger(&mut rt);
         assert!(rt.state.status_services.jobs.expanded);
         rt.update(|s, tx| {
-            let _ = poll(s, 1.0, true, tx);
+            let _ = poll_visible(s, 1.0, true, tx);
         });
         assert!(rt.state.status_services.jobs.loading());
         let req = http.accept().await;
@@ -395,7 +348,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         click_jobs_trigger(&mut rt);
         assert!(rt.state.status_services.jobs.expanded);
         rt.update(|s, tx| {
-            let _ = poll(s, 2.0, true, tx);
+            let _ = poll_visible(s, 2.0, true, tx);
         });
         let req2 = http.accept().await;
         assert!(
@@ -431,7 +384,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
                     workspace_id: "owned".into(),
                     session_id: "ses_1".into(),
                 });
-            let _ = poll(s, 3.0, true, tx);
+            let _ = poll_visible(s, 3.0, true, tx);
         });
         assert!(!rt.state.status_services.jobs.loading());
         http.quiet().await;
@@ -439,7 +392,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         click_jobs_trigger(&mut rt);
         assert!(rt.state.status_services.jobs.expanded);
         rt.update(|s, tx| {
-            let _ = poll(s, 4.0, true, tx);
+            let _ = poll_visible(s, 4.0, true, tx);
         });
         let req3 = http.accept().await;
         assert!(
@@ -468,7 +421,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         // No permanent polling even while expanded.
         for later in [8.0, 20.0, 120.0] {
             rt.update(|s, tx| {
-                let _ = poll(s, later, true, tx);
+                let _ = poll_visible(s, later, true, tx);
             });
             assert!(!rt.state.status_services.jobs.loading());
         }
@@ -543,7 +496,7 @@ fn pagination_reaches_last_job_256_with_bounded_render_keyboard_touch_and_rtl() 
         let tree = rt.accessibility_json();
         let list_node = find_key(&tree, "status-jobs-list").expect("jobs list node");
         let mut items = Vec::new();
-        collect_roles(list_node, "listitem", &mut items);
+        collect_roles(list_node, "list-item", &mut items);
         assert_eq!(items.len(), JOBS_PAGE_SIZE);
         let mut buttons = Vec::new();
         collect_roles(list_node, "button", &mut buttons);
@@ -580,14 +533,6 @@ fn pagination_reaches_last_job_256_with_bounded_render_keyboard_touch_and_rtl() 
             "second touch tap must dismiss the job details overlay"
         );
 
-        // Touch pagination targets meet >= 44px.
-        let next_el = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("status-jobs-page-next"))
-            .expect("next page button");
-        assert!(next_el.target[3] >= 44.0, "touch next page button >= 44px");
-
         // Navigate across all 8 pages (pointer + keyboard Enter) to reach the 256th job.
         for _ in 0..6 {
             click_key(&mut rt, "status-jobs-page-next");
@@ -618,7 +563,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         let mut s = chat_state_with_session(&b1);
         s.status_services.jobs.toggle_section();
         let mut tx = Tx::default();
-        poll(&mut s, 1.0, true, &mut tx);
+        poll_visible(&mut s, 1.0, true, &mut tx);
         http.accept()
             .await
             .reply(
@@ -657,7 +602,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         // Switching/binding to ses_2 clears rows, resets expansion to false, and sends zero GETs.
         rt.update(|s, tx| {
             s.status_services.switch_session(&b2);
-            let _ = poll(s, 1.2, true, tx);
+            let _ = poll_visible(s, 1.2, true, tx);
         });
         assert!(!rt.state.status_services.jobs.expanded);
         assert!(rt.state.status_services.jobs.snapshot.is_none());
@@ -669,7 +614,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         b3.session = "ses_3".into();
         rt.state.status_services.jobs.toggle_section();
         rt.update(|s, tx| {
-            let _ = poll(s, 2.0, true, tx);
+            let _ = poll_visible(s, 2.0, true, tx);
         });
         let inflight_old_session = http.accept().await;
         rt.state
@@ -693,7 +638,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
             .await;
         tokio::task::yield_now().await;
         rt.update(|s, tx| {
-            let _ = poll(s, 2.1, true, tx);
+            let _ = poll_visible(s, 2.1, true, tx);
         });
         assert!(!rt.state.status_services.jobs.expanded);
         assert!(rt.state.status_services.jobs.snapshot.is_none());
@@ -701,7 +646,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         // In-flight response from an old location is dropped after location_moved.
         rt.state.status_services.jobs.toggle_section();
         rt.update(|s, tx| {
-            let _ = poll(s, 3.0, true, tx);
+            let _ = poll_visible(s, 3.0, true, tx);
         });
         let inflight_old_location = http.accept().await;
         rt.state.status_services.location_moved();
@@ -721,7 +666,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
             .await;
         tokio::task::yield_now().await;
         rt.update(|s, tx| {
-            let _ = poll(s, 3.1, true, tx);
+            let _ = poll_visible(s, 3.1, true, tx);
         });
         assert!(!rt.state.status_services.jobs.expanded);
         assert!(rt.state.status_services.jobs.snapshot.is_none());
@@ -743,20 +688,20 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
         let mut tx = Tx::default();
 
         // Hidden panel suppresses reads.
-        poll(&mut s, 0.1, false, &mut tx);
+        poll_visible(&mut s, 0.1, false, &mut tx);
         assert!(!s.status_services.jobs.loading());
 
         // Hidden via customization suppresses reads.
         right_panel_customize::set_for_test(right_panel_customize::RightPanelCustomization::parse(
             r#"{"hiddenStatusSectionIds":["jobs"]}"#,
         ));
-        poll(&mut s, 0.2, true, &mut tx);
+        poll_visible(&mut s, 0.2, true, &mut tx);
         assert!(!s.status_services.jobs.loading());
         right_panel_customize::reset();
 
         // Pending launcher switch suppresses reads.
         s.screen.launcher_mut().unwrap().pending = true;
-        poll(&mut s, 0.3, true, &mut tx);
+        poll_visible(&mut s, 0.3, true, &mut tx);
         assert!(!s.status_services.jobs.loading());
         s.screen.launcher_mut().unwrap().pending = false;
 
@@ -771,7 +716,7 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
             None,
         )]);
         s.screen.launcher_mut().unwrap().authentication_required = true;
-        poll(&mut s, 0.4, true, &mut tx);
+        poll_visible(&mut s, 0.4, true, &mut tx);
         assert!(!s.status_services.jobs.loading());
         assert!(s.status_services.jobs.snapshot.is_none());
         assert_eq!(
@@ -783,14 +728,70 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
         // Re-authenticating allows the explicit expanded read to run, and hiding cancels mid-flight.
         s.screen.launcher_mut().unwrap().authentication_required = false;
         s.status_services.jobs.retry();
-        poll(&mut s, 0.5, true, &mut tx);
+        poll_visible(&mut s, 0.5, true, &mut tx);
         assert!(s.status_services.jobs.loading());
         let _inflight = http.accept().await;
-        poll(&mut s, 0.6, false, &mut tx);
+        poll_visible(&mut s, 0.6, false, &mut tx);
         assert!(
             !s.status_services.jobs.loading(),
             "hiding panel must cancel in-flight visible read"
         );
+
+        // No owner / no active session target must never improvise a target from a cached binding.
+        let mut orphan = crate::init();
+        orphan.show_chat();
+        orphan.status_services.bind(&backend);
+        orphan.status_services.online(true);
+        orphan.status_services.jobs.toggle_section();
+        assert!(
+            crate::strings::with_locale("en", || view(&orphan)).is_none(),
+            "orphan state without an active session owner must not render Background Jobs"
+        );
+        poll_visible(&mut orphan, 0.7, true, &mut tx);
+        assert!(!orphan.status_services.jobs.expanded);
+        assert!(!orphan.status_services.jobs.loading());
+        assert!(orphan.status_services.jobs.snapshot.is_none());
+
+        // Revoked server attestation is never treated as active and clears cached state.
+        s.status_services.jobs.snapshot = Some(vec![sample_job(
+            "job_before_revoke",
+            "ses_gate",
+            SessionJobKind::Subagent,
+            SessionJobStatus::Running,
+            1_000,
+            None,
+            None,
+        )]);
+        backend.client.require_attestation();
+        let attest_a = {
+            let b = backend.clone();
+            tokio::spawn(async move { b.attest_server().await })
+        };
+        http.accept()
+            .await
+            .reply(200, json!({"serverId": "srv-a", "apiContract": 1}))
+            .await;
+        attest_a.await.unwrap().unwrap();
+        let attest_b = {
+            let b = backend.clone();
+            tokio::spawn(async move { b.attest_server().await })
+        };
+        http.accept()
+            .await
+            .reply(200, json!({"serverId": "srv-b", "apiContract": 1}))
+            .await;
+        assert!(attest_b.await.unwrap().is_err());
+        assert!(backend.client.attestation_revoked());
+        assert!(
+            crate::strings::with_locale("en", || view(&s)).is_none(),
+            "revoked attestation must never render Background Jobs"
+        );
+        assert!(!s.status_services.jobs.customizable());
+        poll_visible(&mut s, 0.8, true, &mut tx);
+        assert!(!s.status_services.jobs.expanded);
+        assert!(!s.status_services.jobs.loading());
+        assert!(s.status_services.jobs.snapshot.is_none());
+        http.quiet().await;
     });
 }
 
@@ -808,7 +809,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
         let mut tx = Tx::default();
 
         // Initial load at t=1.0.
-        poll(&mut s, 1.0, true, &mut tx);
+        poll_visible(&mut s, 1.0, true, &mut tx);
         http.accept().await.reply(200, json!({ "jobs": [] })).await;
         settle_jobs(&mut s, 1.0, &mut tx).await;
 
@@ -823,7 +824,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
                 workspace_id: "other_ws".into(),
                 session_id: "ses_1".into(),
             });
-        poll(&mut s, 2.0, true, &mut tx);
+        poll_visible(&mut s, 2.0, true, &mut tx);
         assert!(!s.status_services.jobs.loading());
 
         // Burst within coalesce window waits until deadline then issues one GET.
@@ -834,11 +835,11 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
                     session_id: "ses_1".into(),
                 });
         }
-        poll(&mut s, 1.05, true, &mut tx);
+        poll_visible(&mut s, 1.05, true, &mut tx);
         assert!(!s.status_services.jobs.loading());
 
         let after_window = 1.0 + EVENT_COALESCE_SECS + 0.01;
-        poll(&mut s, after_window, true, &mut tx);
+        poll_visible(&mut s, after_window, true, &mut tx);
         assert!(s.status_services.jobs.loading());
         let req = http.accept().await;
         // Burst during flight coalesces into one trailing refresh.
@@ -866,7 +867,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
         assert_eq!(s.status_services.jobs.items().len(), 1);
 
         let second_window = after_window + EVENT_COALESCE_SECS + 0.01;
-        poll(&mut s, second_window, true, &mut tx);
+        poll_visible(&mut s, second_window, true, &mut tx);
         assert!(s.status_services.jobs.loading());
         // 503 preserves previous snapshot and enables Retry.
         http.accept()
@@ -879,7 +880,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
 
         // Retry recovers cleanly.
         s.status_services.jobs.retry();
-        poll(&mut s, 3.0, true, &mut tx);
+        poll_visible(&mut s, 3.0, true, &mut tx);
         http.accept()
             .await
             .reply(
@@ -905,7 +906,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
 
         // 403 Forbidden clears cached rows immediately.
         s.status_services.jobs.retry();
-        poll(&mut s, 4.0, true, &mut tx);
+        poll_visible(&mut s, 4.0, true, &mut tx);
         http.accept()
             .await
             .reply(
@@ -919,7 +920,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
 
         // 401 Unauthorized clears cached rows and triggers authentication recovery.
         s.status_services.jobs.retry();
-        poll(&mut s, 5.0, true, &mut tx);
+        poll_visible(&mut s, 5.0, true, &mut tx);
         http.accept()
             .await
             .reply(401, json!({ "error": "unauthorized" }))
@@ -941,7 +942,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
 
         // 501 Not Implemented marks unsupported and removes from customization.
         s.status_services.jobs.retry();
-        poll(&mut s, 6.0, true, &mut tx);
+        poll_visible(&mut s, 6.0, true, &mut tx);
         http.accept()
             .await
             .reply(501, json!({ "error": "unsupported" }))

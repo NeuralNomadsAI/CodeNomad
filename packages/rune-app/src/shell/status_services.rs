@@ -385,7 +385,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         &s.wake,
         tx,
     );
-    let jobs_changed = super::status_jobs::poll(s, now, status_visible, tx);
+    let jobs_changed = super::status_jobs::poll(s, now, tx);
     customization_closed
         || mcp_changed
         || plugins_changed

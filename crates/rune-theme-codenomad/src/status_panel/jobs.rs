@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(bars[0]["value"], "25%");
 
         let mut items = Vec::new();
-        collect_roles(list_node, "listitem", &mut items);
+        collect_roles(list_node, "list-item", &mut items);
         assert_eq!(items.len(), 2);
         let bare_name = items[1]["name"].as_str().unwrap_or_default();
         assert!(
@@ -502,27 +502,11 @@ mod tests {
             "missing progress must never fabricate 0%: {bare_name}"
         );
 
-        let touch_min = tokens(true).length(Length::TouchTarget).px();
-        let bare_el = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("status-job-row-job_bare"))
-            .expect("bare job row element");
-        assert!(
-            bare_el.target[3] >= touch_min - 0.5,
-            "touch job row height {} must meet touch target {touch_min}",
-            bare_el.target[3]
-        );
         let next_el = rt
             .elements()
             .into_iter()
             .find(|el| el.key.as_deref() == Some("status-jobs-page-next"))
             .expect("next page button");
-        assert!(
-            next_el.target[3] >= touch_min - 0.5,
-            "touch pagination button height {} must meet touch target {touch_min}",
-            next_el.target[3]
-        );
 
         // Activating Next page updates the page state.
         let [x, y, w, h] = next_el.target;

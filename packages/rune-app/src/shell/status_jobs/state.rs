@@ -5,8 +5,8 @@
 //! while visible, online, authenticated and settled outside pending placement, and never
 //! carries expansion across session, server or checkout changes.
 
-use super::model::{is_valid_session_scope, sort_jobs, total_pages};
-use crate::{State, backend::Backend, platform};
+use super::model::{is_valid_session_ids, is_valid_session_scope, sort_jobs, total_pages};
+use crate::{State, backend::Backend, platform, shell::session_target::TargetRef};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
     session_jobs::{SessionJob, SessionJobsError},
@@ -27,11 +27,19 @@ pub(crate) enum JobsErrorKind {
     Failed,
 }
 
-pub(super) enum JobsTarget {
+pub(super) enum JobsTarget<'a> {
     None,
     AuthBlocked,
     Pending,
-    Ready(Backend),
+    Ready(TargetRef<'a>),
+}
+
+enum TargetAction {
+    ClearScope,
+    AuthBlocked,
+    Pending,
+    SameScope,
+    ChangeScope(Backend),
 }
 
 type ReadFlight = (
@@ -64,7 +72,7 @@ impl JobsPanel {
     }
 
     pub(in crate::shell) fn customizable(&self) -> bool {
-        self.backend.is_some() && !self.is_unsupported()
+        self.backend.as_ref().is_some_and(is_valid_session_scope) && !self.is_unsupported()
     }
 
     pub(crate) fn loading(&self) -> bool {
@@ -79,17 +87,27 @@ impl JobsPanel {
         self.snapshot.as_deref().unwrap_or(&[])
     }
 
-    pub(super) fn matches_target(&self, target: &Backend) -> bool {
-        self.same_scope(target)
+    pub(super) fn matches_target_ref(&self, target: TargetRef<'_>) -> bool {
+        self.backend.as_ref().is_some_and(|prev| {
+            target.matches(prev)
+                && is_valid_session_scope(prev)
+                && !target.connection().client.attestation_revoked()
+                && !target.connection().client.server_identity_mismatch()
+                && (prev.session_directory.is_none()
+                    || target.connection().session_directory.is_none()
+                    || prev.session_directory == target.connection().session_directory)
+        })
     }
 
     fn same_scope(&self, next: &Backend) -> bool {
-        self.backend.as_ref().is_some_and(|prev| {
-            prev.same_session_scope(next)
-                && (prev.session_directory.is_none()
-                    || next.session_directory.is_none()
-                    || prev.session_directory == next.session_directory)
-        })
+        is_valid_session_scope(next)
+            && self.backend.as_ref().is_some_and(|prev| {
+                is_valid_session_scope(prev)
+                    && prev.same_session_scope(next)
+                    && (prev.session_directory.is_none()
+                        || next.session_directory.is_none()
+                        || prev.session_directory == next.session_directory)
+            })
     }
 
     fn reset_scope(&mut self, backend: Option<Backend>, online: bool) {
@@ -251,23 +269,18 @@ impl JobsPanel {
         }
     }
 
-    pub(super) fn apply_poll(
+    fn apply_poll(
         &mut self,
         now: f64,
-        visible: bool,
-        target: JobsTarget,
+        action: TargetAction,
         reads: &platform::reads::Reads,
         wake: &rune::Waker,
         tx: &mut Tx,
     ) -> (bool, Option<Backend>) {
         let mut changed = false;
-        if self.visible != visible {
-            self.show(visible);
-            changed = true;
-        }
 
-        let target_backend = match target {
-            JobsTarget::None => {
+        match action {
+            TargetAction::ClearScope => {
                 if self.backend.is_some()
                     || self.expanded
                     || self.read.is_some()
@@ -279,7 +292,7 @@ impl JobsPanel {
                 }
                 return (changed, None);
             }
-            JobsTarget::AuthBlocked => {
+            TargetAction::AuthBlocked => {
                 changed |= self.cancel_read_preserving_dirty();
                 if self.snapshot.take().is_some() {
                     self.page = 0;
@@ -293,20 +306,20 @@ impl JobsPanel {
                 self.pending_event_coalesce = false;
                 return (changed, None);
             }
-            JobsTarget::Pending => {
+            TargetAction::Pending => {
                 changed |= self.cancel_read_preserving_dirty();
                 self.scheduled_wake = None;
                 return (changed, None);
             }
-            JobsTarget::Ready(backend) => backend,
-        };
-
-        if self.backend.is_none() {
-            self.backend = Some(target_backend.clone());
-            changed = true;
-        } else if !self.same_scope(&target_backend) {
-            self.reset_scope(Some(target_backend.clone()), self.online);
-            changed = true;
+            TargetAction::SameScope => {}
+            TargetAction::ChangeScope(next_backend) => {
+                if self.backend.is_none() {
+                    self.backend = Some(next_backend);
+                } else {
+                    self.reset_scope(Some(next_backend), self.online);
+                }
+                changed = true;
+            }
         }
 
         let mut unauthorized = None;
@@ -319,13 +332,13 @@ impl JobsPanel {
                     let still_current = flight_gen == self.generation
                         && self.visible
                         && self.expanded
-                        && self.same_scope(&flight_backend)
-                        && target_backend.same_session_scope(&flight_backend);
+                        && self.same_scope(&flight_backend);
                     if still_current {
                         self.last_completed_at = Some(now);
                         match outcome {
                             Ok(mut jobs) => {
-                                jobs.retain(|job| job.session_id == target_backend.session);
+                                let expected_session = flight_backend.session.as_str();
+                                jobs.retain(|job| job.session_id == expected_session);
                                 sort_jobs(&mut jobs);
                                 let pages = total_pages(jobs.len());
                                 self.page = if pages == 0 {
@@ -382,7 +395,7 @@ impl JobsPanel {
         if self.dirty
             && !self.is_unsupported()
             && self.read.is_none()
-            && is_valid_session_scope(&target_backend)
+            && self.backend.as_ref().is_some_and(is_valid_session_scope)
         {
             if self.pending_event_coalesce
                 && let Some(last) = self.last_completed_at
@@ -397,6 +410,9 @@ impl JobsPanel {
                 return (changed, unauthorized);
             }
 
+            let Some(target_backend) = self.backend.clone() else {
+                return (changed, unauthorized);
+            };
             self.dirty = false;
             self.pending_event_coalesce = false;
             self.scheduled_wake = None;
@@ -431,8 +447,9 @@ impl JobsPanel {
 }
 
 /// Resolves and verifies the active session read target before polling or displaying rows,
-/// reusing `shell::session_target` and blocking reads on unconfirmed placement or auth.
-pub(super) fn resolve_target(s: &State) -> JobsTarget {
+/// reusing `shell::session_target` without cloning and blocking reads on unconfirmed
+/// placement, revoked attestation, server identity mismatch or auth gates.
+pub(super) fn resolve_target(s: &State) -> JobsTarget<'_> {
     if crate::shell::shortcuts::authentication_required(s)
         || crate::shell::blocked_by_higher_modal(s)
     {
@@ -448,45 +465,35 @@ pub(super) fn resolve_target(s: &State) -> JobsTarget {
     {
         return JobsTarget::Pending;
     }
-    if let Some(target) = crate::shell::session_target::active_session_read_target(s) {
-        if is_valid_session_scope(&target)
-            && !target.client.attestation_revoked()
-            && !target.client.server_identity_mismatch()
+    match crate::shell::session_target::active_session_read_target_ref(s) {
+        Some(target)
+            if is_valid_session_ids(target.workspace(), target.session())
+                && !target.connection().client.attestation_revoked()
+                && !target.connection().client.server_identity_mismatch() =>
         {
-            return JobsTarget::Ready(target);
-        }
-        return JobsTarget::None;
-    }
-    let has_authoritative_source = s.screen.launcher().is_some()
-        || s.workspace.is_some()
-        || s.transcript_display.messages.backend().is_some()
-        || s.composer.picker.backend().is_some();
-    if has_authoritative_source {
-        return JobsTarget::None;
-    }
-    match s.status_services.jobs.backend.as_ref() {
-        Some(bound)
-            if is_valid_session_scope(bound)
-                && !bound.client.attestation_revoked()
-                && !bound.client.server_identity_mismatch() =>
-        {
-            JobsTarget::Ready(bound.clone())
+            JobsTarget::Ready(target)
         }
         _ => JobsTarget::None,
     }
 }
 
-pub(in crate::shell) fn poll(s: &mut State, now: f64, status_visible: bool, tx: &mut Tx) -> bool {
-    let visible = status_visible
-        && !super::super::right_panel_customize::current()
-            .is_section_hidden(super::super::right_panel_customize::SECTION_JOBS);
-    let target = resolve_target(s);
-    let reads = s.reads.clone();
-    let wake = s.wake.clone();
+pub(in crate::shell) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let action = match resolve_target(s) {
+        JobsTarget::None => TargetAction::ClearScope,
+        JobsTarget::AuthBlocked => TargetAction::AuthBlocked,
+        JobsTarget::Pending => TargetAction::Pending,
+        JobsTarget::Ready(target) => {
+            if s.status_services.jobs.matches_target_ref(target) {
+                TargetAction::SameScope
+            } else {
+                TargetAction::ChangeScope(target.to_backend())
+            }
+        }
+    };
     let (changed, unauthorized) = s
         .status_services
         .jobs
-        .apply_poll(now, visible, target, &reads, &wake, tx);
+        .apply_poll(now, action, &s.reads, &s.wake, tx);
     if let Some(backend) = unauthorized {
         super::super::handle_unauthorized(s, &backend);
     }

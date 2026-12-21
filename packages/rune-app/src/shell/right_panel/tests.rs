@@ -333,6 +333,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
 
         let mut empty = crate::init();
         empty.show_chat();
+        empty.transcript_display.messages.seed_backend(b.clone());
         empty.status_services.customize.popover_open = true;
         empty.status_services.bind(&b);
         empty.status_services.online(true);
@@ -417,6 +418,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
         // its summary.
         let mut pop = crate::init();
         pop.show_chat();
+        pop.transcript_display.messages.seed_backend(b.clone());
         let (mut reader, _lane) = crate::chat::reader::Reader::open();
         reader.install(false);
         pop.reader = Some(reader);

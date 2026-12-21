@@ -100,11 +100,11 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
             }
             None
         }
-        JobsTarget::Ready(backend) => {
-            if panel.matches_target(&backend) && panel.is_unsupported() {
+        JobsTarget::Ready(target) => {
+            if panel.matches_target_ref(target) && panel.is_unsupported() {
                 return None;
             }
-            Some(backend)
+            Some(target)
         }
     };
 
@@ -118,27 +118,17 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
         t("jobStatus.tooltip"),
     );
 
-    let verified_items: Option<Vec<&SessionJob>> = target.as_ref().and_then(|backend| {
-        panel.matches_target(backend).then(|| {
-            panel.snapshot.as_ref().map(|rows| {
-                rows.iter()
-                    .filter(|job| job.session_id == backend.session)
-                    .collect::<Vec<_>>()
-            })
-        })?
-    });
+    let verified_items: Option<&[SessionJob]> = target
+        .filter(|target| panel.matches_target_ref(*target))
+        .and_then(|_| panel.snapshot.as_deref());
 
     let summary = (!panel.expanded)
-        .then(|| {
-            verified_items
-                .as_deref()
-                .and_then(|rows| collapsed_summary(rows, loc))
-        })
+        .then(|| verified_items.and_then(|rows| collapsed_summary(rows, loc)))
         .flatten();
 
     let body = if panel.expanded {
         let mut content = col().full_width().separate(Space::Xs);
-        match target.as_ref() {
+        match target {
             None => {
                 // AuthBlocked while expanded: never display stale rows or offer a retry read.
                 content = content.child(status_panel::jobs_error_row::<State>(
@@ -146,7 +136,7 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
                     None::<(&str, bool, fn(&mut State, &mut Tx))>,
                 ));
             }
-            Some(backend) if !panel.matches_target(backend) => {
+            Some(target) if !panel.matches_target_ref(target) => {
                 content = content.child(status_panel::jobs_loading(t("jobStatus.loading")));
             }
             Some(_) => {
@@ -170,7 +160,7 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
                         content.child(status_panel::jobs_error_row(t(error_key(err_kind)), retry));
                 }
 
-                if let Some(rows) = &verified_items {
+                if let Some(rows) = verified_items {
                     if rows.is_empty() {
                         if panel.error.is_none() {
                             content = content.child(status_panel::jobs_empty(t("jobStatus.empty")));
