@@ -274,7 +274,8 @@ stays empty.
 2. For a resident message, `locate` checks part visibility and accounts for
    any extra reveal steps. [`collapsed_group_target_at`](../packages/rune-app/src/chat/anchors.rs)
    asks the [group projection](../packages/rune-app/src/chat/tool_groups.rs)
-   for the header's message and key. An expanded tool keeps its own target.
+   for the header's message and key. A tool in an expanded group keeps
+   its own target, even when its individual card is collapsed.
 3. If one tool still needs permission, check the
    [five-call fixture](../packages/rune-app/src/chat/tool_groups/tests.rs).
    The pending call between `a, b` and `c, d` stays separate. The two
@@ -349,8 +350,8 @@ If the excerpt is missing, follow these decisions:
    reads the batch in one transaction. In the [concurrent write fixture](../packages/opencode-plugins/src/opencode/session-pruning/navigation-projections.test.ts),
    both excerpts still say `old` after a writer replaces both rows between reads.
 4. The cache treats both excerpts and missing entries from a successful
-   response as fresh for 30 seconds. An absence recorded at 10 seconds is fresh at 20 and
-   eligible again on demand at 41.
+   response as fresh for 30 seconds. An absence recorded at 10 seconds
+   is fresh at 20 and eligible again on demand at 41.
    Tabs share a 512-entry budget within one window. A changed request list
    cancels the previous read; a failed read keeps earlier excerpts.
 
