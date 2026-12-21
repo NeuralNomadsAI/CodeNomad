@@ -344,7 +344,7 @@ export async function checkProviders(page, ui, ctx) {
   assert.equal((await failedEverything).status(),503)
   await settingsDialog.getByText('Could not save the preference.',{exact:true}).waitFor({state:'attached'})
   await settingsDialog.getByRole('button',{name:'Retry',exact:true}).waitFor({state:'attached'})
-  await page.locator('[aria-atomic="true"][aria-live="polite"]').filter({hasText:'Could not save the preference.'}).waitFor({state:'attached'})
+  await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:'Could not save the preference.'}).waitFor({state:'attached'})
   await afterPaint()
   const retriedEverything = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
   await settingsDialog.getByRole('button',{name:'Retry',exact:true}).press('Enter')
