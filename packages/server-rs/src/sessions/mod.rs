@@ -13,6 +13,7 @@ pub mod pending;
 pub mod permission_mode;
 pub mod pruning;
 pub mod receipts;
+pub mod saved_permissions;
 pub(crate) mod user_files;
 
 use axum::{
@@ -33,6 +34,7 @@ async fn api_not_found() -> Response {
 pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
     Router::new()
         .route("/api/workspaces/{id}/pending-requests", get(pending::snapshot).layer(Extension(shutdown)))
+        .route("/api/workspaces/{id}/permission/saved", get(saved_permissions::list))
         .route("/api/workspaces/{id}/session-favorites", get(favorites::list))
         .route("/api/workspaces/{id}/session-favorites/{session}", put(favorites::update))
         .route("/api/workspaces/{id}/session-cleanup/{session}", post(cleanup::route))

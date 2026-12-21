@@ -386,7 +386,7 @@ pub(in crate::worktrees) async fn strict_non_git_canonical(dir: &Path) -> bool {
     .unwrap_or(false)
 }
 
-pub(super) async fn shares_common_directory_strict(left: &Path, right: &Path) -> Result<bool, ()> {
+pub(crate) async fn shares_common_directory_strict(left: &Path, right: &Path) -> Result<bool, ()> {
     let (left, right) = (left.to_path_buf(), right.to_path_buf());
     tokio::task::spawn_blocking(move || {
         let a = strict_discover_common_directory(&left)?;

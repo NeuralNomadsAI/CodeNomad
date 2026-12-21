@@ -273,6 +273,49 @@ copied rules.
 The ownership, projection and event code is in
 `packages/server-rs/src/sessions/permission_mode/`.
 
+## Saved project permission rules (read-only)
+
+`GET /api/workspaces/:id/permission/saved[?directory=…]`
+(`packages/server-rs/src/sessions/saved_permissions/mod.rs`) reads the
+project's saved `"always"` rules without requiring an active session or
+exposing `/api/permission/saved` through the generic proxy allowlist.
+The route is admitted for remote `GET` requests in
+`packages/server-rs/src/auth_types/catalog.rs` and returns `Cache-Control: no-store`.
+
+- Strict query parsing rejects empty `&` segments, malformed `%` escapes,
+  invalid UTF-8, unknown/duplicate keys, or control characters (`400`), and
+  rejects any `projectID`, `project`, or workspace override (`403`). Omitting
+  `directory` targets the workspace root; supplying `directory` requires live
+  ownership proof (`worktrees::owns_proof`) bounded by the 12 s route budget,
+  principal cancellation, and workspace closure, and never falls back to the
+  root on refusal.
+- The server resolves the non-empty `project.id` from native `GET /api/location`
+  for the admitted directory, verifies scoped canonical identity for `directory`,
+  `project.directory`, and `project.canonical` (requiring shared Git common
+  directory ownership whenever `project.directory` or `project.canonical`
+  differs from the admitted checkout, plus Git project-ID consistency on linked
+  worktrees), and passes that explicit `projectID` to `GET /api/permission/saved`
+  (avoiding OpenCode's unfiltered listing when `projectID` is empty). Non-VCS
+  folders receive their own per-directory `project.id` from OpenCode and are
+  admitted normally; scope is never inferred from the absence of `.git`. Only a
+  literal `"global"` `project.id` is refused with `403`
+  (`code: "global_scope_not_allowed"`) rather than simulating an empty list.
+- Every returned row is validated against the resolved `project.id`; mixed or
+  malformed rows fail the full request (`502`). Responses are capped at 2 MiB
+  and 2,000 items (`413`, `code: "too_large"`), with no silent truncation.
+  Upstream `404`/`405`/`501` maps to `501` (`code: "unsupported"`), distinct
+  from `503` temporary unavailability and `404` `"Workspace not found"`.
+  Post-I/O TOCTOU checks revalidate principal, native endpoint, workspace record,
+  directory ownership proof, and any shared Git checkout ancestry before
+  returning `{ projectId, items }`.
+- `crates/codenomad-client/src/agent_api/saved_permissions.rs` exposes
+  `Backend::saved_permissions(directory: Option<&str>) -> Result<SavedPermissions>`
+  and re-exports `SavedPermissions`, `SavedPermission`, `SavedPermissionsError`,
+  and `MAX_SAVED_PERMISSIONS_ITEMS` from `agent_api`, preserving distinct
+  `Unavailable`, `Unauthorized`, `WorkspaceUnavailable`, `Forbidden`,
+  `TooLarge`, `InvalidRequest`, `TemporaryUnavailable`, `UnexpectedResponse`,
+  and `Transport` errors.
+
 The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) cover
 permission routes, child and fork copies, and native events
 (`test:native:session-permission-mode`), and receipt recovery at initial
