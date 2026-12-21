@@ -203,7 +203,7 @@ export class MissionGoalBridge {
       }
       if (live === "unavailable" || this.signal?.aborted) return { mission, armed: false, changed: false }
       if (live?.status === "active") return { ...await this.observeActivation(mission, live), observedGoalID: live.id }
-      if (prefetchedLive === undefined && inheritedPause(mission, live)) return { mission, armed: false, changed: false }
+      if (inheritedPause(mission, live)) return { mission, armed: false, changed: false }
       return this.dispatchGoal(mission, sessionID, live, recovery)
     })
     return settled ? { ...result, mission: settled } : result
@@ -348,6 +348,9 @@ export class MissionGoalBridge {
   ) {
     const { action } = control
     if (!mission.sessionID || live === undefined) return mission.goal
+    // Pausing the Mission must not bind a Goal excluded at admission.
+    if (action === "pause" && mission.goal?.armingAt === undefined && live?.status !== "active"
+      && beforeArming(mission, live)) return mission.goal
     const settled = (goal: Goal.State | null) => !goal || goal.status === "complete"
       || (action === "pause" ? goal.status === "paused" : goal.id !== live?.id || !this.canClear(mission, goal))
     if (settled(live)) return goalSnapshot(mission, live, this.now(), action === "stop" ? "cleanup" : undefined)
