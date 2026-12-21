@@ -256,8 +256,9 @@ with the Chromium fixture:
   announced once. The history-only entry brings the unread count to three.
 - Two separate `Same error` records produce two assertive announcements.
   Checking the same records again produces zero.
-- In Chromium, the two-second **Fixture toast** expires while the bell
-  still reports one unread item. The next error brings the count to two.
+- In the 390 px Chromium fixture, the two-second **Fixture toast** expires
+  while **More actions** still reports `1 unread`. The next error brings
+  the count to `2 unread`.
 
 For a failed save, trace `settings.preferenceSaveFailed` from the
 [settings poll](../packages/rune-app/src/settings/poll.rs) through
