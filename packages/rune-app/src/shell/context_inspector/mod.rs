@@ -9,8 +9,7 @@ use crate::{
     State,
     backend::Backend,
     platform,
-    shell::{blocked_by_higher_modal, handle_unauthorized, launcher_replaces_project},
-    workspace,
+    shell::{blocked_by_higher_modal, handle_unauthorized, session_target},
 };
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
@@ -71,54 +70,30 @@ impl Host {
     }
 }
 
-pub(crate) fn active_session_backend(s: &State) -> Option<Backend> {
-    if s.screen.is_launcher()
-        || launcher_replaces_project(s)
-        || crate::launcher::pending_selection(s).is_some()
-        || s.screen
-            .launcher()
-            .is_some_and(|l| l.authentication_required)
-    {
-        return None;
-    }
-    let active_sid = workspace::active_session(s);
-    if let Some(backend) = s.transcript_display.messages.backend().cloned()
-        && !backend.workspace.is_empty()
-        && !backend.session.is_empty()
-        && !backend.session.starts_with("ses_cn_schedule_")
-        && active_sid.is_none_or(|sid| sid == backend.session)
-    {
-        return Some(backend);
-    }
-    let launcher = s.screen.launcher()?;
-    let project = launcher.project.as_ref()?;
-    let sid = active_sid?;
-    if project.id.is_empty() || sid.is_empty() || sid.starts_with("ses_cn_schedule_") {
-        return None;
-    }
-    let mut backend = launcher.connection.clone()?;
-    backend.workspace = project.id.clone();
-    backend.session = sid.to_owned();
-    Some(backend)
-}
-
 pub(crate) fn can_open(s: &State) -> bool {
-    !blocked_by_higher_modal(s) && active_session_backend(s).is_some()
+    session_target::has_active_session_read_target(s)
 }
 
 pub(crate) fn is_open(s: &State) -> bool {
-    s.shell.context_inspector.open
-        && s.shell
-            .context_inspector
+    let host = &s.shell.context_inspector;
+    host.open
+        && host
             .scope
             .as_ref()
             .is_some_and(|scope| s.current_scope(scope))
+        && host
+            .bound
+            .as_ref()
+            .is_some_and(|bound| session_target::matches_active_session_read_target(s, bound))
 }
 
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     if is_open(s) {
         close(s, tx);
     } else {
+        if s.shell.context_inspector.open {
+            s.shell.context_inspector.dismiss();
+        }
         open(s, tx);
     }
 }
@@ -127,27 +102,16 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     if crate::shell::shortcuts::modal_open(s) || blocked_by_higher_modal(s) {
         return;
     }
-    let Some(backend) = active_session_backend(s) else {
+    let Some(backend) = session_target::active_session_read_target(s) else {
         return;
     };
     crate::shell::Panels::dismiss_outside(s, tx);
     let scope = s.input_scope.clone();
     let host = &mut s.shell.context_inspector;
-    if host
-        .bound
-        .as_ref()
-        .is_none_or(|prev| !prev.same_session_scope(&backend))
-    {
-        host.data = None;
-        host.error = None;
-        host.hovered_prompt = None;
-        host.hovered_delta = None;
-    }
+    host.dismiss();
     host.open = true;
     host.scope = Some(scope);
     host.bound = Some(backend.clone());
-    host.cancelled = false;
-    host.info_open = false;
     host.return_focus = Some(CONTEXT_METER_KEY.to_owned());
     start_read(s, backend);
     tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
@@ -155,10 +119,12 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn refresh(s: &mut State, tx: &mut Tx) {
-    if !is_open(s) || blocked_by_higher_modal(s) {
+    if !is_open(s) {
+        s.shell.context_inspector.dismiss();
+        tx.instant();
         return;
     }
-    let Some(backend) = active_session_backend(s) else {
+    let Some(backend) = session_target::active_session_read_target(s) else {
         s.shell.context_inspector.dismiss();
         tx.instant();
         return;
@@ -169,11 +135,9 @@ pub(crate) fn refresh(s: &mut State, tx: &mut Tx) {
         .as_ref()
         .is_none_or(|prev| !prev.same_session_scope(&backend))
     {
-        host.data = None;
-        host.error = None;
-        host.hovered_prompt = None;
-        host.hovered_delta = None;
-        host.bound = Some(backend.clone());
+        host.dismiss();
+        tx.instant();
+        return;
     }
     host.cancelled = false;
     start_read(s, backend);
@@ -181,22 +145,34 @@ pub(crate) fn refresh(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn cancel_read(s: &mut State, tx: &mut Tx) {
-    if s.shell.context_inspector.in_flight.is_some() {
-        s.shell.context_inspector.cancel_flight();
-        s.shell.context_inspector.cancelled = true;
+    if !is_open(s) {
+        s.shell.context_inspector.dismiss();
+        tx.instant();
+        return;
+    }
+    let host = &mut s.shell.context_inspector;
+    if host.in_flight.is_some() {
+        host.cancel_flight();
+        if host.data.is_none() {
+            host.error = None;
+        }
+        host.cancelled = true;
         tx.instant();
     }
 }
 
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
-    let return_focus = s
-        .shell
-        .context_inspector
-        .return_focus
-        .take()
-        .unwrap_or_else(|| CONTEXT_METER_KEY.to_owned());
+    let return_focus = is_open(s).then(|| {
+        s.shell
+            .context_inspector
+            .return_focus
+            .take()
+            .unwrap_or_else(|| CONTEXT_METER_KEY.to_owned())
+    });
     s.shell.context_inspector.dismiss();
-    tx.return_focus(&return_focus, tx.focus_visible());
+    if let Some(key) = return_focus {
+        tx.return_focus(&key, tx.focus_visible());
+    }
     tx.instant();
 }
 
@@ -253,29 +229,18 @@ pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut T
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !s.shell.context_inspector.open {
-        if s.shell.context_inspector.in_flight.is_some() {
-            s.shell.context_inspector.cancel_flight();
+        if s.shell.context_inspector.in_flight.is_some()
+            || s.shell.context_inspector.bound.is_some()
+            || s.shell.context_inspector.data.is_some()
+            || s.shell.context_inspector.error.is_some()
+        {
+            s.shell.context_inspector.dismiss();
             return true;
         }
         return false;
     }
 
-    let scope_matches = s
-        .shell
-        .context_inspector
-        .scope
-        .as_ref()
-        .is_some_and(|scope| s.current_scope(scope));
-    let current = active_session_backend(s);
-    let same_target = scope_matches
-        && current.as_ref().is_some_and(|cur| {
-            s.shell
-                .context_inspector
-                .bound
-                .as_ref()
-                .is_some_and(|bound| bound.same_session_scope(cur))
-        });
-    if !same_target {
+    if !is_open(s) {
         s.shell.context_inspector.dismiss();
         tx.instant();
         return true;
@@ -287,9 +252,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     match flight.rx.try_recv() {
         Ok(result) => {
             let matches_flight = flight.generation == s.shell.context_inspector.generation
-                && current
-                    .as_ref()
-                    .is_some_and(|cur| flight.backend.same_session_scope(cur));
+                && session_target::matches_active_session_read_target(s, &flight.backend);
             if !matches_flight {
                 return false;
             }

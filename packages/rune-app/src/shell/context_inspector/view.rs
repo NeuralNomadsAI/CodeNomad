@@ -21,7 +21,12 @@ use rune_theme_codenomad::{
 const MAX_CHART_STEPS: usize = 48;
 
 pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !is_open(s) || blocked_by_higher_modal(s) {
+    if !s.shell.context_inspector.open || blocked_by_higher_modal(s) {
+        return false;
+    }
+    if !is_open(s) {
+        s.shell.context_inspector.dismiss();
+        tx.instant();
         return false;
     }
     if event.mods == Mods::default() && event.key == Key::Escape {
@@ -365,7 +370,7 @@ fn project_steps(
 }
 
 pub(crate) fn overlay(s: &State) -> Option<El> {
-    if !is_open(s) || blocked_by_higher_modal(s) {
+    if !is_open(s) {
         return None;
     }
     let render_locale = locale();
@@ -373,8 +378,13 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     let loading = host.is_loading();
     let scope = s.input_scope.clone();
     let focus_return = host.return_focus.as_deref().unwrap_or(CONTEXT_METER_KEY);
+    let data = host.data.as_ref().filter(|usage| {
+        host.bound
+            .as_ref()
+            .is_some_and(|bound| usage.session_id == bound.session)
+    });
 
-    let body = if let Some(usage) = host.data.as_ref() {
+    let body = if let Some(usage) = data {
         if is_empty_usage(usage) && host.error.is_none() {
             if loading {
                 InspectorBody::Loading {

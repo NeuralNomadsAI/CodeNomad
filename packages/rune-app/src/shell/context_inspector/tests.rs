@@ -358,6 +358,39 @@ fn rtl_and_narrow_mobile_layout_stay_bounded_and_accessible() {
     });
 }
 
+fn sample_usage_struct(session_id: &str) -> SessionContextUsage {
+    SessionContextUsage {
+        session_id: session_id.into(),
+        through_seq: 1,
+        compacted: false,
+        compaction_count: 0,
+        estimated_total: 999,
+        window: codenomad_client::context_usage::ContextWindow {
+            measured: 999,
+            limit: 1000,
+            compaction_trigger: None,
+            reserve: None,
+            last_output: 10,
+            last_reasoning: 0,
+        },
+        cache: codenomad_client::context_usage::ContextCache {
+            last: codenomad_client::context_usage::CacheTokens {
+                input: 0,
+                cache_read: 0,
+                cache_write: 0,
+            },
+            session: codenomad_client::context_usage::CacheTokens {
+                input: 0,
+                cache_read: 0,
+                cache_write: 0,
+            },
+            misses: 0,
+        },
+        buckets: vec![],
+        steps: vec![],
+    }
+}
+
 #[test]
 fn late_buffered_reply_from_stale_session_or_generation_is_discarded() {
     platform::block_on(async {
@@ -375,36 +408,7 @@ fn late_buffered_reply_from_stale_session_or_generation_is_discarded() {
         // Inject an already-buffered late reply from an older generation (1).
         let (cancel, _cancel_rx) = bounded(1);
         let (out_tx, rx) = bounded(1);
-        let stale_usage: SessionContextUsage = SessionContextUsage {
-            session_id: "session".into(),
-            through_seq: 1,
-            compacted: false,
-            compaction_count: 0,
-            estimated_total: 999,
-            window: codenomad_client::context_usage::ContextWindow {
-                measured: 999,
-                limit: 1000,
-                compaction_trigger: None,
-                reserve: None,
-                last_output: 10,
-                last_reasoning: 0,
-            },
-            cache: codenomad_client::context_usage::ContextCache {
-                last: codenomad_client::context_usage::CacheTokens {
-                    input: 0,
-                    cache_read: 0,
-                    cache_write: 0,
-                },
-                session: codenomad_client::context_usage::CacheTokens {
-                    input: 0,
-                    cache_read: 0,
-                    cache_write: 0,
-                },
-                misses: 0,
-            },
-            buckets: vec![],
-            steps: vec![],
-        };
+        let stale_usage = sample_usage_struct("session");
         out_tx.try_send(Ok(stale_usage.clone())).unwrap();
         s.shell.context_inspector.in_flight = Some(Flight {
             generation: 1,
@@ -429,5 +433,64 @@ fn late_buffered_reply_from_stale_session_or_generation_is_discarded() {
         });
         assert!(!poll(&mut s, &mut tx));
         assert!(s.shell.context_inspector.data.is_none());
+    });
+}
+
+#[test]
+fn cancel_and_escape_never_retain_state_across_target_changes_or_guards() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, _notify) = wake_signal();
+        let mut s = chat_state(http.backend.clone(), wake);
+        let mut tx = Tx::default();
+
+        // Open on `session` with populated data, then switch active target before Cancel runs.
+        open(&mut s, &mut tx);
+        let req1 = http.accept().await;
+        s.shell.context_inspector.data = Some(sample_usage_struct("session"));
+        let mut other = http.backend.clone();
+        other.session = "session-other".into();
+        s.transcript_display.messages.seed_backend(other);
+
+        // Stale target is hidden immediately and Cancel wipes every field without keeping old data.
+        assert!(!is_open(&s));
+        assert!(overlay(&s).is_none());
+        cancel_read(&mut s, &mut tx);
+        req1.disconnected().await;
+        assert!(!s.shell.context_inspector.open);
+        assert!(s.shell.context_inspector.bound.is_none());
+        assert!(s.shell.context_inspector.data.is_none());
+        assert!(s.shell.context_inspector.error.is_none());
+        assert!(!s.shell.context_inspector.cancelled);
+        assert!(s.shell.context_inspector.return_focus.is_none());
+
+        // Reopen on `session-other`, then simulate Escape after target drift: wipes all state.
+        open(&mut s, &mut tx);
+        let req2 = http.accept().await;
+        s.shell.context_inspector.data = Some(sample_usage_struct("session-other"));
+        s.shell.context_inspector.info_open = true;
+        s.transcript_display
+            .messages
+            .seed_backend(http.backend.clone());
+        assert!(!handle_key(
+            &mut s,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+            &mut tx,
+        ));
+        req2.disconnected().await;
+        assert!(!s.shell.context_inspector.open);
+        assert!(s.shell.context_inspector.bound.is_none());
+        assert!(s.shell.context_inspector.data.is_none());
+        assert!(!s.shell.context_inspector.info_open);
+        assert!(s.shell.context_inspector.return_focus.is_none());
+
+        // Schedule sessions are never admitted as active ordinary read targets.
+        let mut schedule = http.backend.clone();
+        schedule.session = "ses_cn_schedule_daily".into();
+        s.transcript_display.messages.seed_backend(schedule);
+        assert!(!can_open(&s));
     });
 }

@@ -12,6 +12,7 @@ mod retry;
 mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
+pub(crate) mod session_target;
 pub(crate) mod shortcuts;
 pub(crate) use shortcuts::occludes_preview;
 mod sidebar;
