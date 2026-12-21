@@ -185,7 +185,40 @@ The signed `delta` is −4,750. Read the steps in the order received.
 
 ## Exporting a session as JSON
 
-In the [export fixture](../packages/server-rs/src/sessions/export/tests.rs),
+Choose **Export conversation (JSON)** in the
+[Command Palette](../packages/rune-app/src/shell/command_palette/mod.rs).
+The [dialog](../packages/rune-app/src/shell/command_palette/export.rs)
+captures the current input scope and session backend. Each opening starts
+with **Partially redact sensitive data** checked. **Export** starts the
+request with the chosen `sanitize` value.
+
+Follow the [palette fixture](../packages/rune-app/src/shell/command_palette/p0_tests/session_export.rs)
+through two exports of `ses-1`:
+
+1. Clear the checkbox, choose **Export**, then cancel the native file
+   picker. The server has already received `sanitize=false`. Cancelling
+   at this point skips the file write.
+2. Open the command again and accept the default. The request sends
+   `sanitize=true`. The saved bytes include the message `outside-window`
+   and the extra field in `info`. The file comes from the response,
+   independent of the history loaded on screen.
+
+**If the picker answers late**, check `pick_file` before tracing disk I/O.
+The callback must match the pending picker token, the
+[input scope](../packages/rune-app/src/screen.rs) and the
+[backend, workspace, session and connection](../crates/codenomad-client/src/backend.rs).
+The fixture renews the scope while the picker is open. Returning `stale.json`
+leaves its original bytes intact. This check precedes the asynchronous
+[file write](../packages/rune-app/src/platform/mod.rs).
+
+On the web, a successful read leaves the bytes in `Phase::Ready`.
+**Download JSON** starts the [browser download](../packages/rune-app/src/platform/web_attachment.rs)
+from a user gesture and reuses those bytes. A `502` on a redacted read
+keeps the dialog open with an error before either save path starts.
+
+### Checking the server response
+
+In the [server fixture](../packages/server-rs/src/sessions/export/tests.rs),
 `ses_ok` belongs to `proj_alpha`. The caller omits `sanitize` from
 `GET /api/workspaces/{id}/sessions/ses_ok/export`. The
 [server](../packages/server-rs/src/sessions/export/mod.rs) sends
