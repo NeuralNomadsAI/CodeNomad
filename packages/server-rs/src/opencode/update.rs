@@ -616,9 +616,8 @@ mod tests {
         };
 
         // 1. Discovery failure (unreachable daemon) reports service_check_failed while keeping latestVersion.
-        let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_addr = closed_listener.local_addr().unwrap();
-        drop(closed_listener);
+        let stopped = crate::opencode::connection_tests::non_listening_socket();
+        let closed_addr = stopped.local_addr().unwrap();
         let app_err = make_app(&cli, closed_addr, "cfg-err.yaml");
         let status =
             status_value_with(&app_err, install::plan::Plan::default(), || async { Some("2.6.0".into()) }).await;
