@@ -105,6 +105,30 @@ checks `needs_settlement()` and schedules a refresh. The next `around` read
 returns the tool as `completed`. Compare the tool call ID across these two
 responses. Execution and tool retries use [their own backoff](../crates/codenomad-client/src/recovery/reader/reconcile.rs).
 
+## A subagent report arrives before history
+
+Suppose the same child returns `Done` twice with state `completed`. How
+does the reader know whether history already contains the second result?
+
+1. For `session.synthetic`, [`decode_native`](../crates/codenomad-client/src/wire.rs)
+   takes `data.messageID` or falls back to the event ID. It limits text to
+   256 KiB and [decodes the report](../crates/codenomad-client/src/content/subagent.rs).
+2. Before inserting a new live row, the [reader](../crates/codenomad-client/src/recovery/transport/native_events.rs)
+   counts resident reports with the same child, state and body. Here
+   `prior_matches` is one. `owed_synthetics` tracks up to 16 pending rows
+   when the filter allows tasks.
+3. On a [live-tail refresh](../crates/codenomad-client/src/recovery/reader/sync.rs),
+   an exact ID match settles the entry. For IDs outside the `msg_` prefix,
+   [reconciliation](../crates/codenomad-client/src/recovery/reader/dedup.rs)
+   also accepts a match count above `prior_matches`. Here one identical
+   report is insufficient; two suffice.
+
+The [reader fixture](../crates/codenomad-client/src/recovery/reader/tests.rs)
+shows how a missing pending row can survive a refresh within page limits.
+The [retry schedule](../crates/codenomad-client/src/recovery/reader/reconcile.rs)
+bounds that tracking. For the visible result, follow
+[the launch and its card](RUNE.md#matching-a-report-to-a-subagent-launch).
+
 ## If the fragment never reached the reader
 
 Start with the scope of the gap. If one subscriber fell behind while its sibling
