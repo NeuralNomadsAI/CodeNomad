@@ -420,9 +420,9 @@ pub(crate) fn mode(s: &State) -> Mode {
     s.git.owner.as_ref().map_or(Mode::Workspace, Ui::mode)
 }
 
-pub(crate) enum SessionCheckout {
+pub(crate) enum SessionCheckout<'a> {
     Root,
-    Directory(String),
+    Directory(&'a str),
     Pending,
     Removed,
 }
@@ -430,7 +430,7 @@ pub(crate) enum SessionCheckout {
 /// Resolves the exact checkout for `backend` only when the Git owner matches the same server,
 /// connection, workspace, session, and session directory. Never falls back to root when the owner
 /// is absent, misaligned, stopped, removed, or has a non-root slug without a confirmed directory.
-pub(crate) fn session_checkout(s: &State, backend: &Backend) -> SessionCheckout {
+pub(crate) fn session_checkout<'a>(s: &'a State, backend: &Backend) -> SessionCheckout<'a> {
     let Some(owner) = s.git.owner.as_ref() else {
         return SessionCheckout::Pending;
     };
@@ -481,7 +481,7 @@ pub(crate) fn session_checkout(s: &State, backend: &Backend) -> SessionCheckout 
         return if tree.missing {
             SessionCheckout::Removed
         } else {
-            SessionCheckout::Directory(tree.directory.clone())
+            SessionCheckout::Directory(&tree.directory)
         };
     }
     match owner
@@ -493,7 +493,7 @@ pub(crate) fn session_checkout(s: &State, backend: &Backend) -> SessionCheckout 
         Some(dir)
             if !project_root.is_some_and(|root| codenomad_client::same_server_path(dir, root)) =>
         {
-            SessionCheckout::Directory(dir.to_owned())
+            SessionCheckout::Directory(dir)
         }
         _ => SessionCheckout::Pending,
     }

@@ -11,7 +11,6 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     status_panel,
 };
-use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SavedFailure {
@@ -63,7 +62,7 @@ impl BoundTarget {
         self.backend.base == target.base
             && self.backend.workspace == target.workspace
             && self.backend.client.same_connection(target.client)
-            && self.directory.as_deref() == target.directory.as_deref()
+            && self.directory.as_deref() == target.directory
     }
 }
 
@@ -85,7 +84,7 @@ struct BorrowedTarget<'a> {
     base: &'a str,
     workspace: &'a str,
     client: &'a Http,
-    directory: Option<Cow<'a, str>>,
+    directory: Option<&'a str>,
     online: bool,
     source: TargetSource<'a>,
 }
@@ -498,7 +497,7 @@ fn resolve_target_ref(s: &State) -> TargetState<'_> {
 
     let directory = match crate::git::session_checkout(s, backend) {
         crate::git::SessionCheckout::Root => None,
-        crate::git::SessionCheckout::Directory(dir) => Some(Cow::Owned(dir)),
+        crate::git::SessionCheckout::Directory(dir) => Some(dir),
         crate::git::SessionCheckout::Pending => return TargetState::Pending,
         crate::git::SessionCheckout::Removed => return TargetState::Removed,
     };
@@ -533,7 +532,7 @@ pub(super) fn inspect_for_poll(s: &State) -> PollPlan {
                 };
                 Some(BoundTarget {
                     backend,
-                    directory: target.directory.map(Cow::into_owned),
+                    directory: target.directory.map(str::to_owned),
                 })
             };
             PollPlan::Ready {
