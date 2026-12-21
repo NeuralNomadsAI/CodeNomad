@@ -93,10 +93,9 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         );
     } else {
         let shortcut_budget = theme::shortcut_width_budget(palette.viewport.0);
-        let show_categories = palette.query.text.trim().is_empty();
         let mut active_category: Option<Category> = None;
         for (index, item) in items.iter().enumerate() {
-            if show_categories && active_category != Some(item.category) {
+            if active_category != Some(item.category) {
                 active_category = Some(item.category);
                 rows.push(theme::category_heading(item.category.label()));
             }

@@ -21,14 +21,13 @@ Settings section entries carry `settings.title` as search context and their sect
 
 ## Search and ranking
 
-`packages/rune-app/src/shell/command_palette/search.rs` implements bounded ranking over `(FieldRole, &str)` fields (`Primary`, `Alias`, `Secondary`, `Context`):
+`packages/rune-app/src/shell/command_palette/search.rs` implements bounded ranking over `(FieldRole, &str)` fields (`Primary`, `Alias`, `Secondary`, `Context`) via `PreparedQuery`, `SearchScratch` and `rank_indices`:
 
-- **Empty query**: whitespace-only input returns items in canonical `Category::ORDER` grouping, with category headings shown in `view.rs`.
-- **Normalization**: folds case, fullwidth ASCII, common ligatures and diacritics (both precomposed forms and combining marks), and tracks word starts across separators, camelCase and digit transitions.
-- **Multi-word matching**: splits on whitespace (AND across tokens, in any order) and also scores the collapsed full query so exact phrases outrank split matches.
-- **Ranking order**: prioritizes `Exact` > `Prefix` > `WordPrefix` > `Substring` > `Subsequence`, and `Primary` (label) > `Alias` (keywords) > `Secondary` (description) > `Context` (category and Settings parent context). Subsequence matching runs only on `Primary` and `Alias` fields and delegates directly to `rune_kit::headless::score_combobox_match` via `rune_theme_codenomad::shell::command_palette::score_subsequence`.
-- **Bounds and stability**: queries over `MAX_QUERY_CHARS` (160) or `MAX_QUERY_TOKENS` (12) return empty; fields are folded up to `MAX_FIELD_CHARS` (256); subsequence input is capped at 64 characters. Ties preserve canonical input order.
-- **Local provider reuse**: `PreparedQuery` and `rank_indices` score arbitrary local items (such as sessions) by mapping their fields to `FieldRole`. Workspace file path ranking stays on the server's dedicated path ranker.
+- **Empty query**: whitespace-only input returns items in canonical category order with category headings.
+- **Unicode matching**: contiguous matching delegates to Rune Kit's `Fold::for_language(locale)`, `FoldSearcher::find_into` and reusable `FoldScratch` (re-exported from `crates/rune-theme-codenomad/src/shell/command_palette.rs`), providing Unicode full case folding, Turkic dotted/dotless `I`, NFC/NFD equivalence, asymmetric accent folding, ligatures and width normalization with exact source byte ranges.
+- **Multi-word matching**: splits on whitespace (AND across tokens, in any order) and also scores the whitespace-collapsed full query so exact phrases outrank split matches.
+- **Ranking order**: prioritizes `Exact` > `Prefix` > `WordPrefix` > `Substring` > `Subsequence`, and `Primary` (label) > `Alias` (keywords) > `Secondary` (description) > `Context` (category and Settings parent context). Subsequence matching runs only on `Primary` and `Alias` fields and delegates directly to Rune Kit's `score_combobox_match`.
+- **Bounds and stability**: raw queries over `MAX_QUERY_BYTES` (256), `MAX_QUERY_CHARS` (128) or `MAX_QUERY_TOKENS` (12), or non-empty queries with no match (including lone combining marks), return empty so activation stays inert. Fields are bounded to `MAX_FIELD_BYTES` (512) on UTF-8 boundaries, and subsequence queries are capped at 64 characters. Ties preserve canonical input order.
 
 ## Keyboard, shortcuts and accessibility
 

@@ -1,102 +1,21 @@
 use super::{
     commands, is_open, item_key,
-    search::{self, FieldRole, MAX_QUERY_CHARS, MAX_QUERY_TOKENS},
+    search::{self, FieldRole, MAX_QUERY_BYTES, MAX_QUERY_CHARS, MAX_QUERY_TOKENS},
+    tests::{
+        click, primary_mods, runtime, search_active_descendant, send_key, settle, workspace_state,
+    },
     visible_commands,
 };
-use crate::{State, backend::Backend, gallery::shell::fixture, init, settings, strings, workspace};
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
+use crate::{init, settings, strings};
+use rune::{Key, Mods};
 use rune_theme_codenomad::catalogue::SUPPORTED_LOCALES;
 use serde_json::json;
 use std::collections::HashSet;
 
-fn english(s: &State, cx: &mut Cx<State>) -> El {
-    strings::with_locale("en", || crate::view(s, cx))
-}
-
-fn settle(rt: &mut Runtime<State>) {
-    for _ in 0..8 {
-        rt.frame(1.0 / 60.0);
-    }
-}
-
-fn primary_mods(shift: bool) -> Mods {
-    Mods {
-        ctrl: !cfg!(target_os = "macos"),
-        cmd: true,
-        logo: cfg!(target_os = "macos"),
-        shift,
-        alt: false,
-    }
-}
-
-fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
-    let event = KeyEvent { key, mods };
-    rt.key(event.clone());
-    settle(rt);
-    rt.key_up(event);
-}
-
-fn click(rt: &mut Runtime<State>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing key: {key}"));
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    settle(rt);
-}
-
-fn find_a11y_by_name<'a>(
-    node: &'a rune::rune_json::Value,
-    name: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node.get("name").and_then(|v| v.as_str()) == Some(name) {
-        return Some(node);
-    }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y_by_name(child, name))
-}
-
-fn search_active_descendant(rt: &Runtime<State>) -> Option<String> {
-    let tree = rt.accessibility_json();
-    let placeholder = strings::with_locale("en", || strings::t("commandPalette.searchPlaceholder"));
-    let input =
-        find_a11y_by_name(&tree, placeholder).expect("palette search input in accessibility tree");
-    input
-        .get("activeDescendant")
-        .and_then(|v| v.as_str())
-        .map(str::to_owned)
-}
-
-fn workspace_state() -> State {
-    let mut s = init();
-    fixture(&mut s);
-    let mut ui = workspace::Ui::new();
-    ui.fixture_ready();
-    s.workspace = Some(ui);
-    let project = s.screen.launcher().unwrap().project.clone().unwrap();
-    workspace::opened(&mut s, &project);
-    let bound = Backend {
-        workspace: project.id.clone(),
-        session: "session".into(),
-        ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
-    };
-    workspace::bound(&mut s, &bound);
-    s
-}
-
-fn runtime(s: State) -> Runtime<State> {
-    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(false, 1.0));
-    rt.on_key =
-        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
-    settle(&mut rt);
-    rt
-}
-
 #[test]
-fn search_preserves_empty_order_and_ranks_exact_prefix_multiword_fuzzy_and_accents() {
-    let s = workspace_state();
+fn search_preserves_empty_order_and_ranks_exact_prefix_multiword_fuzzy_and_unicode() {
+    let s = workspace_state(1);
 
-    // Empty and whitespace queries preserve the canonical category order.
     let empty_ids: Vec<&str> = strings::with_locale("en", || {
         commands::filter("", commands::collect(&s))
             .into_iter()
@@ -125,11 +44,13 @@ fn search_preserves_empty_order_and_ranks_exact_prefix_multiword_fuzzy_and_accen
     assert_eq!(settings_hits.first().copied(), Some("open-settings"));
     assert!(settings_hits.contains(&"open-notification-settings"));
     assert!(settings_hits.contains(&"open-providers"));
+    assert_eq!(ranked("en", "set").first().copied(), Some("open-settings"));
 
-    let set_prefix = ranked("en", "set");
-    assert_eq!(set_prefix.first().copied(), Some("open-settings"));
-
-    // Multi-word matching: reversed order and cross-field (context + label/alias).
+    // Multi-word matching: exact phrase priority, reversed order, and cross-field context.
+    assert_eq!(
+        ranked("en", "new   tab").first().copied(),
+        Some("new-instance")
+    );
     assert_eq!(
         ranked("en", "tab new").first().copied(),
         Some("new-instance")
@@ -175,22 +96,18 @@ fn search_preserves_empty_order_and_ranks_exact_prefix_multiword_fuzzy_and_accen
         Some("open-notifications")
     );
 
-    // Fuzzy subsequence via Rune Kit's combobox scorer ranks acronyms and tight runs cleanly.
+    // Fuzzy subsequence via Rune Kit's score_combobox_match.
     let nt_hits = ranked("en", "nt");
     let new_tab_pos = nt_hits.iter().position(|&id| id == "new-instance").unwrap();
     let notif_hist_pos = nt_hits
         .iter()
         .position(|&id| id == "open-notifications")
         .unwrap();
-    assert!(
-        new_tab_pos < notif_hist_pos,
-        "expected New tab before Notification History for `nt`: {nt_hits:?}"
-    );
+    assert!(new_tab_pos < notif_hist_pos, "got {nt_hits:?}");
     assert_eq!(ranked("en", "rmac").first().copied(), Some("open-remote"));
-    let prv_hits = ranked("en", "prv");
-    assert_eq!(prv_hits.first().copied(), Some("open-providers"));
+    assert_eq!(ranked("en", "prv").first().copied(), Some("open-providers"));
 
-    // Accent and diacritic folding across locales (including NFD combining marks).
+    // Unicode folding via Rune Kit Fold (French NFC/NFD, Spanish, Russian, Turkish dotted/dotless I).
     assert_eq!(
         ranked("fr", "parametres").first().copied(),
         Some("open-settings")
@@ -215,55 +132,65 @@ fn search_preserves_empty_order_and_ranks_exact_prefix_multiword_fuzzy_and_accen
     );
     assert!(ranked("tr", "onizleme").contains(&"open-sidecars"));
     assert!(ranked("tr", "bildirim").contains(&"open-notification-settings"));
+    assert!(ranked("tr", "BİLDİRİM").contains(&"open-notification-settings"));
 
-    // Descriptions do not produce noisy fuzzy subsequence false positives.
+    // Descriptions do not produce noisy fuzzy subsequence matches.
     assert_eq!(ranked("en", "clear input"), vec!["clear-input"]);
 
-    // Bounded query length and token count fail safely with empty results.
-    let oversized_chars = "a".repeat(MAX_QUERY_CHARS + 1);
-    assert!(ranked("en", &oversized_chars).is_empty());
-    let oversized_tokens = vec!["a"; MAX_QUERY_TOKENS + 1].join(" ");
-    assert!(ranked("en", &oversized_tokens).is_empty());
+    // Non-empty unmatched queries (combining marks or oversized pastes) never fall back to all items.
+    assert!(ranked("en", "\u{0301}").is_empty());
+    assert!(ranked("en", &"\u{0301}".repeat(MAX_QUERY_BYTES + 1)).is_empty());
+    assert!(ranked("en", &"a".repeat(MAX_QUERY_CHARS + 1)).is_empty());
+    assert!(ranked("en", &vec!["a"; MAX_QUERY_TOKENS + 1].join(" ")).is_empty());
 }
 
 #[test]
-fn search_engine_breaks_ties_stably_and_reuses_for_session_items() {
+fn search_engine_breaks_ties_stably_and_reuses_for_loaded_sessions() {
     let entries = [
         ("ses-1", "Refactor palette", "main"),
         ("ses-2", "Refactor palette", "feat/search"),
         ("ses-3", "Palette follow-up", "main"),
     ];
-    let exact = search::rank_indices("refactor palette", &entries, |q, item| {
-        q.score_fields(&[
-            (FieldRole::Primary, item.1),
-            (FieldRole::Alias, item.0),
-            (FieldRole::Context, item.2),
-        ])
+    let exact = search::rank_indices("en", "refactor palette", &entries, |q, scratch, item| {
+        q.score_fields(
+            &[
+                (FieldRole::Primary, item.1),
+                (FieldRole::Alias, item.0),
+                (FieldRole::Context, item.2),
+            ],
+            scratch,
+        )
     });
     assert_eq!(exact, vec![0, 1]);
 
-    let fuzzy = search::rank_indices("rfp", &entries, |q, item| {
-        q.score_fields(&[
-            (FieldRole::Primary, item.1),
-            (FieldRole::Alias, item.0),
-            (FieldRole::Context, item.2),
-        ])
+    let fuzzy = search::rank_indices("en", "rfp", &entries, |q, scratch, item| {
+        q.score_fields(
+            &[
+                (FieldRole::Primary, item.1),
+                (FieldRole::Alias, item.0),
+                (FieldRole::Context, item.2),
+            ],
+            scratch,
+        )
     });
     assert_eq!(fuzzy, vec![0, 1]);
 
-    let cross = search::rank_indices("palette feat", &entries, |q, item| {
-        q.score_fields(&[
-            (FieldRole::Primary, item.1),
-            (FieldRole::Alias, item.0),
-            (FieldRole::Context, item.2),
-        ])
+    let cross = search::rank_indices("en", "palette feat", &entries, |q, scratch, item| {
+        q.score_fields(
+            &[
+                (FieldRole::Primary, item.1),
+                (FieldRole::Alias, item.0),
+                (FieldRole::Context, item.2),
+            ],
+            scratch,
+        )
     });
     assert_eq!(cross, vec![1]);
 }
 
 #[test]
 fn settings_navigation_commands_are_localized_and_deduplicated() {
-    let s = workspace_state();
+    let s = workspace_state(1);
     let expected_settings_ids = [
         "open-settings",
         "open-notification-settings",
@@ -350,6 +277,7 @@ fn settings_navigation_respects_workspace_and_remote_capability_guards() {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::{State, backend::Backend};
         use std::{
             io::{Read, Write},
             net::TcpListener,
@@ -373,7 +301,7 @@ fn settings_navigation_respects_workspace_and_remote_capability_guards() {
                     let _ = stream.write_all(resp.as_bytes());
                 }
             });
-            let mut s = workspace_state();
+            let mut s = workspace_state(1);
             let backend = Backend::unauthenticated(&base).unwrap();
             let _ = crate::platform::block_on(backend.attest_server());
             let _ = handle.join();
@@ -411,20 +339,25 @@ fn settings_navigation_respects_workspace_and_remote_capability_guards() {
 
 #[test]
 fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
-    // 1. Typing highlights the top match in AT without opening Preferences until Enter.
-    let mut rt = runtime(workspace_state());
+    // 1. Typing highlights the top match in AT without opening Preferences until Enter;
+    //    unmatched non-empty input keeps activeDescendant cleared and Enter inert.
+    let mut rt = runtime(workspace_state(1));
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt.state));
-    rt.paste("remote access");
+    rt.paste("\u{0301}");
+    settle(&mut rt);
+    assert_eq!(search_active_descendant(&rt), None);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(is_open(&rt.state));
+    assert!(!settings::has_window(&rt.state));
+
+    rt.update(|s, _| s.command_palette.query_for_test("remote access"));
     settle(&mut rt);
     assert_eq!(
         search_active_descendant(&rt).as_deref(),
         Some(item_key("open-remote").as_str())
     );
-    assert!(
-        !settings::has_window(&rt.state),
-        "typing a query must never activate a command implicitly"
-    );
+    assert!(!settings::has_window(&rt.state));
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(!is_open(&rt.state));
     assert!(settings::has_window(&rt.state));
@@ -432,7 +365,7 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     assert_eq!(settings::preferences_requested(&rt.state), Some("remote"));
 
     // 2. Notification Settings opens Notifications via Enter.
-    let mut rt_notif = runtime(workspace_state());
+    let mut rt_notif = runtime(workspace_state(1));
     send_key(&mut rt_notif, Key::Command('p'), primary_mods(true));
     rt_notif.paste("notification settings");
     settle(&mut rt_notif);
@@ -450,7 +383,7 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     );
 
     // 3. Voice settings opens Voice via Enter.
-    let mut rt_voice = runtime(workspace_state());
+    let mut rt_voice = runtime(workspace_state(1));
     send_key(&mut rt_voice, Key::Command('p'), primary_mods(true));
     rt_voice.paste("voice settings");
     settle(&mut rt_voice);
@@ -468,7 +401,7 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     );
 
     // 4. Providers opens Preferences via explicit pointer click.
-    let mut rt_providers = runtime(workspace_state());
+    let mut rt_providers = runtime(workspace_state(1));
     send_key(&mut rt_providers, Key::Command('p'), primary_mods(true));
     rt_providers.paste("providers");
     settle(&mut rt_providers);
@@ -484,7 +417,7 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     assert!(settings::has_window(&rt_providers.state));
 
     // 5. Effective custom shortcuts on existing settings commands update live.
-    let mut rt_shortcut = runtime(workspace_state());
+    let mut rt_shortcut = runtime(workspace_state(1));
     settings::fixture_shortcuts(
         &rt_shortcut.state,
         json!({ "open-about": [{ "key": "F7" }] }),

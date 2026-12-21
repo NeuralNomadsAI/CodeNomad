@@ -1,6 +1,6 @@
 use super::{
     actions,
-    search::{self, FieldRole, MatchRank, PreparedQuery},
+    search::{self, FieldRole, MatchRank, PreparedQuery, SearchScratch},
 };
 use crate::{
     State, launcher,
@@ -27,14 +27,6 @@ pub(super) enum Category {
 }
 
 impl Category {
-    pub(super) const ORDER: [Self; 5] = [
-        Self::Instance,
-        Self::Session,
-        Self::AgentModel,
-        Self::InputFocus,
-        Self::System,
-    ];
-
     pub(super) fn label(self) -> &'static str {
         t(match self {
             Self::Instance => "commandPalette.category.instance",
@@ -65,7 +57,7 @@ impl CommandItem {
         (!label.is_empty()).then_some(label)
     }
 
-    fn rank(&self, query: &PreparedQuery) -> Option<MatchRank> {
+    fn rank(&self, query: &PreparedQuery, scratch: &mut SearchScratch) -> Option<MatchRank> {
         let mut fields = Vec::with_capacity(8);
         fields.push((FieldRole::Primary, self.label.as_ref()));
         for kw in self
@@ -83,7 +75,7 @@ impl CommandItem {
         if let Some(context) = self.context.filter(|c| !c.is_empty()) {
             fields.push((FieldRole::Context, context));
         }
-        query.score_fields(&fields)
+        query.score_fields(&fields, scratch)
     }
 }
 
@@ -653,21 +645,15 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
     items
 }
 
-pub(super) fn filter(query: &str, items: Vec<CommandItem>) -> Vec<CommandItem> {
-    let mut canonical = Vec::with_capacity(items.len());
-    for category in Category::ORDER {
-        canonical.extend(
-            items
-                .iter()
-                .filter(|item| item.category == category)
-                .cloned(),
-        );
-    }
+pub(super) fn filter(query: &str, mut items: Vec<CommandItem>) -> Vec<CommandItem> {
+    items.sort_by_key(|item| item.category);
     if query.trim().is_empty() {
-        return canonical;
+        return items;
     }
-    let indices = search::rank_indices(query, &canonical, |prepared, item| item.rank(prepared));
-    let mut slots: Vec<Option<CommandItem>> = canonical.into_iter().map(Some).collect();
+    let indices = search::rank_indices(locale(), query, &items, |prepared, scratch, item| {
+        item.rank(prepared, scratch)
+    });
+    let mut slots: Vec<Option<CommandItem>> = items.into_iter().map(Some).collect();
     indices
         .into_iter()
         .filter_map(|index| slots.get_mut(index).and_then(Option::take))

@@ -13,13 +13,13 @@ fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))
 }
 
-fn settle(rt: &mut Runtime<State>) {
+pub(super) fn settle(rt: &mut Runtime<State>) {
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);
     }
 }
 
-fn primary_mods(shift: bool) -> Mods {
+pub(super) fn primary_mods(shift: bool) -> Mods {
     Mods {
         ctrl: !cfg!(target_os = "macos"),
         cmd: true,
@@ -29,14 +29,14 @@ fn primary_mods(shift: bool) -> Mods {
     }
 }
 
-fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+pub(super) fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     let event = KeyEvent { key, mods };
     rt.key(event.clone());
     settle(rt);
     rt.key_up(event);
 }
 
-fn click(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn click(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing key: {key}"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -56,7 +56,7 @@ fn focused_path_contains(rt: &Runtime<State>, fragment: &str) -> bool {
         .any(|el| el.focused && el.path.contains(fragment))
 }
 
-fn workspace_state(tabs: usize) -> State {
+pub(super) fn workspace_state(tabs: usize) -> State {
     let mut s = init();
     fixture(&mut s);
     let mut ui = workspace::Ui::new();
@@ -101,7 +101,7 @@ fn workspace_state(tabs: usize) -> State {
     rt.state
 }
 
-fn runtime(s: State) -> Runtime<State> {
+pub(super) fn runtime(s: State) -> Runtime<State> {
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(false, 1.0));
     rt.on_key =
         Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
@@ -509,7 +509,7 @@ fn find_a11y_by_name<'a>(
         .find_map(|child| find_a11y_by_name(child, name))
 }
 
-fn search_active_descendant(rt: &Runtime<State>) -> Option<String> {
+pub(super) fn search_active_descendant(rt: &Runtime<State>) -> Option<String> {
     let tree = rt.accessibility_json();
     let placeholder = strings::with_locale("en", || strings::t("commandPalette.searchPlaceholder"));
     let input =
