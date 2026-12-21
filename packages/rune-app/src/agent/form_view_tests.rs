@@ -47,7 +47,10 @@ fn state_with_form(form: Form) -> (State, codenomad_client::Receiver<crate::agen
 
 fn render_form(s: &State, cx: &mut Cx<State>) -> El {
     layout::render(cx, |_| {
-        let Some(form) = s.agent.as_ref().and_then(|a| a.forms.first()) else {
+        let Some(a) = s.agent.as_ref() else {
+            return col();
+        };
+        let Some(form) = a.forms.first() else {
             return col();
         };
         col()
@@ -55,6 +58,7 @@ fn render_form(s: &State, cx: &mut Cx<State>) -> El {
             .full_height()
             .child(fields(s, form))
             .child(actions(s, form))
+            .children(a.presentation_probe(&s.input_scope))
     })
 }
 

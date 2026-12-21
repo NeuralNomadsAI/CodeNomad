@@ -412,7 +412,7 @@ pub fn view(
             }
         } else {
             let (content, footer) = if let Some(p) = selected_permission {
-                a.observe_rendered_permission(&p.id);
+                let expected = a.observe_rendered_permission(p);
                 let header = if p.action.is_empty() {
                     form_controls::form_title(t("permissionApproval.kind.permission"))
                         .key("form-eyebrow")
@@ -462,15 +462,16 @@ pub fn view(
                     PERMISSION_REJECT_REASON_MAX_LENGTH,
                     crate::screen::edit(&scope, crate::screen::Editor::Reason(id)),
                 ));
-                let deny_id = p.id.clone();
-                let once_id = p.id.clone();
+                let deny_expected = Rc::clone(&expected);
+                let once_expected = Rc::clone(&expected);
                 let mut buttons = vec![
                     layout::button_tx(
                         t("permissionApproval.actions.deny"),
                         !a.can_reply_permission(p, "reject"),
                         crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                             if let Some(a) = s.agent.as_mut()
-                                && a.reply_permission(deny_id.clone(), "reject")
+                                && a.matches_rendered_permission_identity(&deny_expected)
+                                && a.reply_permission(deny_expected.id.clone(), "reject")
                             {
                                 tx.focus("pending-toggle", tx.focus_visible());
                             }
@@ -479,14 +480,15 @@ pub fn view(
                     .key("reject"),
                 ];
                 if p.can_save {
-                    let always_id = p.id.clone();
+                    let always_expected = Rc::clone(&expected);
                     buttons.push(
                         layout::button_tx(
                             t("permissionApproval.actions.alwaysAllow"),
                             !a.can_reply_permission(p, "always"),
                             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                                 if let Some(a) = s.agent.as_mut()
-                                    && a.reply_permission(always_id.clone(), "always")
+                                    && a.matches_rendered_permission_identity(&always_expected)
+                                    && a.reply_permission(always_expected.id.clone(), "always")
                                 {
                                     tx.focus("pending-toggle", tx.focus_visible());
                                 }
@@ -501,7 +503,8 @@ pub fn view(
                     !a.can_reply_permission(p, "once"),
                     crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                         if let Some(a) = s.agent.as_mut()
-                            && a.reply_permission(once_id.clone(), "once")
+                            && a.matches_rendered_permission_identity(&once_expected)
+                            && a.reply_permission(once_expected.id.clone(), "once")
                         {
                             tx.focus("pending-toggle", tx.focus_visible());
                         }
@@ -549,19 +552,7 @@ pub fn view(
                     crate::scroll_hover::HOVER_PENDING_FIELDS,
                 ))
                 .child(footer.key("pending-actions"))
-                .children(a.question_presentation_epoch().map(|epoch| {
-                    let mount_scope = scope.clone();
-                    layout::layout_probe(format!("question-arrival-{epoch}")).on_mount(
-                        move |s: &mut State, tx| {
-                            tx.live_only();
-                            if s.current_scope(&mount_scope)
-                                && let Some(a) = s.agent.as_ref()
-                            {
-                                a.stamp_question_arrival(epoch, tx.clock());
-                            }
-                        },
-                    )
-                }));
+                .children(a.presentation_probe(&scope));
             body = body.child(inner);
         }
     }

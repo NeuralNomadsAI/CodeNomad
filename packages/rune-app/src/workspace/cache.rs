@@ -670,6 +670,9 @@ impl Cache {
         s.panel_scripts.forget_pending();
         s.panel_scripts.close_detached();
         s.transcript_display.pictures.release_decoded();
+        if let Some(a) = s.agent.as_ref() {
+            a.clear_rendered_request();
+        }
         Self::park(s)
     }
     pub(super) fn park(s: &mut State) -> Self {

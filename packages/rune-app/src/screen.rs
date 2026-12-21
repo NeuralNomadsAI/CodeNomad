@@ -96,6 +96,7 @@ impl State {
         self.composer.device.cancel_pending_input();
         if let Some(a) = self.agent.as_mut() {
             a.close_picker();
+            a.clear_rendered_request();
         }
         if let Some(l) = self.screen.launcher_mut() {
             l.recent_menu = Default::default();
