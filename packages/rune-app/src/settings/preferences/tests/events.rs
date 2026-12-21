@@ -209,6 +209,8 @@ fn settings_sse_refreshes_only_the_invalidated_owner() {
             (true, true),
             "opening revalidates both owners"
         );
+        // Consume other opening flags before their wakes can be mistaken for read completions.
+        prefs.take_invalidations();
         prefs.main_wake = Some(wake);
         stream.socket.write_all(b"data: {\"type\":\"storage.configChanged\",\"owner\":\"*\",\"value\":{\"ui\":{\"settings\":{\"locale\":\"he\"}}}}\n\n").await.unwrap();
         timeout(Duration::from_secs(3), receiver.recv())

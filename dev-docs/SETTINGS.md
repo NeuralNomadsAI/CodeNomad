@@ -156,6 +156,22 @@ viewing `ses_same` on `srv-a` leaves one unseen completion on `srv-b`.
 Compare the [notification tests](../packages/rune-app/src/shell/notifications/tests.rs)
 for the sum: two waiting and one finished produce a count of three.
 
+## Which settings changed on the event stream?
+
+The [event fixture](../packages/rune-app/src/settings/preferences/tests/events.rs)
+starts with English and system appearance. Opening the
+[stream](../crates/codenomad-client/src/settings/watch.rs) marks both Config
+and State for refresh. `take()` consumes those two flags. The fixture
+drains the other opening notifications before attaching the main window
+waker: a Telegram status refresh can also wake that window.
+
+With Server settings inactive, follow the two subsequent events through
+[`Preferences::poll`](../packages/rune-app/src/settings/preferences/sync.rs).
+`storage.configChanged` triggers one authoritative read of `config/ui`
+and the locale becomes `he`. `storage.stateChanged` reads `state/ui`
+and the appearance becomes `dark`. Check the request path and the value
+after each response.
+
 ## Which language choice survives a reconnect?
 
 Select French, then German while the French save is in flight. In the
