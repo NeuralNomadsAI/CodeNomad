@@ -32,6 +32,60 @@ impl Launcher {
         }
     }
 
+    pub(crate) fn allows_saved_servers(&self, multi_backend: bool) -> bool {
+        multi_backend
+            && !self
+                .host_version_meta()
+                .is_some_and(|meta| !meta.allows_servers())
+    }
+
+    pub(crate) fn saved_server_host_valid(&self, backend: &crate::backend::Backend) -> bool {
+        self.host().is_none_or(|host| {
+            !host.client.attestation_revoked()
+                && !host.client.server_identity_mismatch()
+                && backend.host_base() == host.base
+        })
+    }
+
+    pub(crate) fn authorizes_active_backend(
+        &self,
+        saved: &crate::workspace::Workspace,
+        backend: &crate::backend::Backend,
+        multi_backend: bool,
+    ) -> bool {
+        if self.authentication_required
+            || self.password_required
+            || !self.matches_saved_backend(saved)
+            || backend.client.attestation_revoked()
+            || backend.client.server_identity_mismatch()
+        {
+            return false;
+        }
+        let is_saved_server = saved
+            .backend_id
+            .as_deref()
+            .is_some_and(|id| !matches!(id, "web" | "external"));
+        if is_saved_server {
+            let Some(selected) = self.saved_server.as_ref() else {
+                return false;
+            };
+            self.allows_saved_servers(multi_backend)
+                && backend.client.relayed()
+                && saved.backend_id.as_deref() == Some(selected.profile.id.as_str())
+                && saved.server_id.is_some()
+                && backend.client.server_identity() == saved.server_id.as_deref()
+                && self.saved_server_host_valid(backend)
+        } else {
+            !backend.client.relayed()
+                && self.saved_server.is_none()
+                && saved
+                    .server_id
+                    .as_deref()
+                    .zip(backend.client.server_identity())
+                    .is_none_or(|(expected, actual)| actual == expected)
+        }
+    }
+
     pub(crate) fn cancel_pending_restore(&mut self, intent: &str) -> bool {
         if !self.pending || self.pending_restore_intent.as_deref() != Some(intent) {
             return false;

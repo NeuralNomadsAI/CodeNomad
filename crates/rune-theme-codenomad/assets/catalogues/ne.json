@@ -60,6 +60,7 @@
   "codeBlockInline.actions.copy": "प्रतिलिपि गर्नुहोस्",
   "commandPalette.category.agentModel": "एजेन्ट र मोडेल",
   "commandPalette.category.customCommands": "अनुकूल कमाण्डहरू (Custom Commands)",
+  "commandPalette.category.files": "फाइलहरू",
   "commandPalette.category.inputFocus": "इनपुट र फोकस",
   "commandPalette.category.instance": "उदाहरण (Instance)",
   "commandPalette.category.other": "अन्य",

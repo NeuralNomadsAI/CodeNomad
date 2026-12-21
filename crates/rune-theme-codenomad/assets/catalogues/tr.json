@@ -60,6 +60,7 @@
   "codeBlockInline.actions.copy": "Kopyala",
   "commandPalette.category.agentModel": "Ajan & Model",
   "commandPalette.category.customCommands": "Özel Komutlar",
+  "commandPalette.category.files": "Dosyalar",
   "commandPalette.category.inputFocus": "Girdi & Odak",
   "commandPalette.category.instance": "Örnek",
   "commandPalette.category.other": "Diğer",

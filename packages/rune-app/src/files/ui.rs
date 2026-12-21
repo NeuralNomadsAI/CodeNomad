@@ -74,6 +74,10 @@ impl Ui {
         self.online
     }
 
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+
     pub(crate) fn has_preview(&self) -> bool {
         !self.detached && self.reader.target().is_some()
     }
@@ -261,6 +265,7 @@ impl Ui {
     pub fn detach_session(&mut self) {
         self.close_reader();
         self.backend.session.clear();
+        self.backend.session_directory = None;
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
         let renewed = !self.uses_connection(backend);

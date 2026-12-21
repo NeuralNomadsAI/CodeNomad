@@ -60,6 +60,7 @@
   "codeBlockInline.actions.copy": "Copiar",
   "commandPalette.category.agentModel": "Agente y modelo",
   "commandPalette.category.customCommands": "Comandos personalizados",
+  "commandPalette.category.files": "Archivos",
   "commandPalette.category.inputFocus": "Entrada y foco",
   "commandPalette.category.instance": "Instancia",
   "commandPalette.category.other": "Otro",

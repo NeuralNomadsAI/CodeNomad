@@ -124,16 +124,11 @@ pub(super) fn authorized_tab<'a>(
         return None;
     }
     let is_saved_server = is_saved_server_profile(saved);
-    if is_saved_server {
-        if entry.server_restore_cancelled || !crate::settings::multi_backend(s) {
-            return None;
-        }
-        if launcher
-            .host_version_meta()
-            .is_some_and(|meta| !meta.allows_servers())
-        {
-            return None;
-        }
+    let multi_backend = crate::settings::multi_backend(s);
+    if is_saved_server
+        && (entry.server_restore_cancelled || !launcher.allows_saved_servers(multi_backend))
+    {
+        return None;
     }
 
     let (
@@ -145,12 +140,6 @@ pub(super) fn authorized_tab<'a>(
         active_chat_title,
         selected_server,
     ) = if is_active {
-        if launcher.authentication_required
-            || launcher.password_required
-            || !launcher.matches_saved_backend(saved)
-        {
-            return None;
-        }
         let project = launcher.project.as_ref()?;
         if entry.project.as_ref().is_some_and(|p| p.id != project.id)
             || saved
@@ -162,40 +151,13 @@ pub(super) fn authorized_tab<'a>(
             return None;
         }
         let conn = launcher.connection.as_ref()?;
-        if conn.client.attestation_revoked() || conn.client.server_identity_mismatch() {
+        if !launcher.authorizes_active_backend(saved, conn, multi_backend) {
             return None;
         }
         if let Some(binding) = entry.binding.as_ref()
             && !same_host_binding(binding, conn)
         {
             return None;
-        }
-        if is_saved_server {
-            let selected = launcher.saved_server.as_ref()?;
-            if !conn.client.relayed()
-                || saved.backend_id.as_deref() != Some(selected.profile.id.as_str())
-                || saved.server_id.is_none()
-                || conn.client.server_identity() != saved.server_id.as_deref()
-            {
-                return None;
-            }
-            if let Some(host) = launcher.host()
-                && (host.client.attestation_revoked()
-                    || host.client.server_identity_mismatch()
-                    || conn.host_base() != host.base)
-            {
-                return None;
-            }
-        } else {
-            if conn.client.relayed() || launcher.saved_server.is_some() {
-                return None;
-            }
-            if let (Some(expected), Some(actual)) =
-                (saved.server_id.as_deref(), conn.client.server_identity())
-                && actual != expected
-            {
-                return None;
-            }
         }
         let in_chat = !s.screen.is_launcher() && s.phase != crate::Phase::Failed;
         let active_sid = in_chat
@@ -269,11 +231,7 @@ pub(super) fn authorized_tab<'a>(
             if !reusable_active && !has_captured_conn {
                 return None;
             }
-            if let Some(host) = launcher.host()
-                && (host.client.attestation_revoked()
-                    || host.client.server_identity_mismatch()
-                    || binding.host_base() != host.base)
-            {
+            if !launcher.saved_server_host_valid(binding) {
                 return None;
             }
         } else {

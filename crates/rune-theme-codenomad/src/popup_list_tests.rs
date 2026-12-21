@@ -105,6 +105,7 @@ fn scrollable_listbox_exposes_aria_states_and_keeps_focus_in_external_input() {
                             label.to_owned(),
                             label.to_owned(),
                             false,
+                            false,
                             s.active == idx,
                             disabled,
                             move |s: &mut State, hovered, _| {

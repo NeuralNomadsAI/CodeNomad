@@ -60,6 +60,7 @@
   "codeBlockInline.actions.copy": "Копировать",
   "commandPalette.category.agentModel": "Агент и модель",
   "commandPalette.category.customCommands": "Пользовательские команды",
+  "commandPalette.category.files": "Файлы",
   "commandPalette.category.inputFocus": "Ввод и фокус",
   "commandPalette.category.instance": "Экземпляр",
   "commandPalette.category.other": "Другое",

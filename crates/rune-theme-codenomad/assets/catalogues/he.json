@@ -60,6 +60,7 @@
   "codeBlockInline.actions.copy": "העתק",
   "commandPalette.category.agentModel": "סוכן ומודל",
   "commandPalette.category.customCommands": "פקודות מותאמות אישית",
+  "commandPalette.category.files": "קבצים",
   "commandPalette.category.inputFocus": "קלט ופוקוס",
   "commandPalette.category.instance": "מופע",
   "commandPalette.category.other": "אחר",

@@ -7,6 +7,7 @@ pub(crate) mod html_preview;
 mod layout;
 mod links;
 mod markdown_images;
+mod path_search;
 mod presentation;
 pub mod reader;
 pub mod request;
@@ -14,6 +15,10 @@ pub mod search;
 pub mod state;
 mod ui;
 pub(crate) mod view;
+pub(crate) use path_search::{
+    WorkspacePathTarget, open_workspace_path, path_search_query, workspace_path_matches,
+    workspace_path_target,
+};
 pub use ui::Ui;
 pub(crate) use view::tree;
 
@@ -21,21 +26,38 @@ pub(crate) fn has_preview(s: &crate::State) -> bool {
     s.files.as_ref().is_some_and(Ui::has_preview)
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn reader_detach_pending(s: &crate::State) -> bool {
+    s.document_window.pending.is_some()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub(super) fn reader_detach_pending(_s: &crate::State) -> bool {
+    false
+}
+
+/// Returns whether the active file reader cannot be closed or replaced right now
+/// (detach/redock in flight, pending save/check, reader IME composition, or an open confirmation).
+pub(super) fn reader_transition_blocked(s: &crate::State) -> bool {
+    reader_detach_pending(s)
+        || s.files.as_ref().is_some_and(|files| {
+            files.document.pending()
+                || files.document.edit().is_composing()
+                || files.document.confirmation().is_some()
+        })
+}
+
 /// Closes a clean, idle, docked file preview to reveal the active conversation while leaving
 /// detached reader windows, unsaved/pending edits, IME composition and open confirmations intact.
 pub(crate) fn close_clean_docked_preview(s: &mut crate::State) {
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if s.document_window.pending.is_some() {
+    if reader_transition_blocked(s) {
         return;
     }
     if let Some(files) = &mut s.files
         && files.has_preview()
         && !files.document.has_unsaved_edits()
         && !files.document.dirty()
-        && !files.document.pending()
         && !files.document.writing()
-        && !files.document.edit().is_composing()
-        && files.document.confirmation().is_none()
     {
         files.close_reader();
     }
@@ -187,6 +209,7 @@ pub(crate) fn detach_session(s: &mut crate::State) -> bool {
         let mut backend = launcher.connection.clone()?;
         backend.workspace.clone_from(&launcher.project.as_ref()?.id);
         backend.session.clear();
+        backend.session_directory = None;
         Some(backend)
     });
     let is_online = s.screen.launcher().is_some_and(|launcher| {
