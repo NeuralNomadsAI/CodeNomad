@@ -172,7 +172,7 @@ fn opening_history_pauses_screen_only_bubbles() {
     assert_eq!(inbox.unread(), 0);
 }
 
-fn take_inbox_announcements(inbox: &Inbox) -> Vec<(String, rune::LiveRegion)> {
+fn take_inbox_announcements(inbox: &Inbox) -> Vec<(String, theme::LiveRegion)> {
     fn empty_view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
         rune::el()
     }
@@ -191,16 +191,17 @@ fn screen_toasts_use_their_own_deadline_and_announce_once_in_order() {
         history: true,
         system: false,
     };
+    let history_only = Route {
+        screen: false,
+        ..route
+    };
     inbox.push("Info", "First", None, &route, BubbleOptions::Default);
     inbox.push("Info", "Second", None, &route, BubbleOptions::Toast(1_800));
     inbox.push(
         "Info",
         "History only",
         None,
-        &Route {
-            screen: false,
-            ..route
-        },
+        &history_only,
         BubbleOptions::Default,
     );
     assert!(take_inbox_announcements(&inbox).is_empty());
@@ -209,188 +210,102 @@ fn screen_toasts_use_their_own_deadline_and_announce_once_in_order() {
     assert_eq!(
         take_inbox_announcements(&inbox),
         vec![
-            ("Info\nFirst".to_owned(), rune::LiveRegion::Polite),
-            ("Info\nSecond".to_owned(), rune::LiveRegion::Polite),
+            ("Info\nFirst".to_owned(), theme::LiveRegion::Polite),
+            ("Info\nSecond".to_owned(), theme::LiveRegion::Polite),
         ]
     );
     assert!(take_inbox_announcements(&inbox).is_empty());
     assert_eq!(inbox.unread(), 3);
-}
 
-#[test]
-fn web_announcements_route_error_assertive_preserve_order_and_repeat_identical() {
-    fn empty_view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
-        rune::el()
-    }
-    let mut rt = rune::Runtime::new((), empty_view, (320.0, 200.0), rune::Env::new(false, 1.0));
-    let mut inbox = Inbox::default();
-    let screen_route = Route {
-        screen: true,
-        history: true,
-        system: false,
-    };
-    let history_only = Route {
-        screen: false,
-        history: true,
-        system: false,
-    };
-    let mut drain = |inbox: &Inbox| {
-        rt.update(|_, tx| inbox.announce_pending(tx));
-        rt.take_announcements()
-    };
-
-    // Mixed priority in one batch: Error routes assertively ahead of polite variants in FIFO order.
-    inbox.push_variant_with_action(
-        "Info",
-        "First polite",
-        theme::Variant::Info,
-        None,
-        false,
-        None,
-        &screen_route,
-        BubbleOptions::Default,
-    );
-    inbox.push_variant_with_action(
-        "Error",
-        "Urgent error",
-        theme::Variant::Error,
-        None,
-        false,
-        None,
-        &screen_route,
-        BubbleOptions::Default,
-    );
-    inbox.push_variant_with_action(
-        "Warning",
-        "Second polite",
-        theme::Variant::Warning,
-        None,
-        false,
-        None,
-        &screen_route,
-        BubbleOptions::Default,
-    );
-    assert_eq!(
-        drain(&inbox),
-        vec![
-            ("Error\nUrgent error".to_owned(), rune::LiveRegion::Assertive),
-            ("Info\nFirst polite".to_owned(), rune::LiveRegion::Polite),
-            ("Warning\nSecond polite".to_owned(), rune::LiveRegion::Polite),
-        ]
-    );
-    assert!(drain(&inbox).is_empty());
-
-    // Multiple assertive errors preserve FIFO order alongside polite Success.
-    inbox.push_variant_with_action(
-        "Success",
-        "Done",
-        theme::Variant::Success,
-        None,
-        false,
-        None,
-        &screen_route,
-        BubbleOptions::Default,
-    );
-    inbox.push_variant_with_action(
-        "Error",
-        "First error",
-        theme::Variant::Error,
-        None,
-        false,
-        None,
-        &screen_route,
-        BubbleOptions::Default,
-    );
-    inbox.push_variant_with_action(
-        "Error",
-        "Second error",
-        theme::Variant::Error,
-        None,
-        false,
-        None,
-        &screen_route,
-        BubbleOptions::Default,
-    );
-    assert_eq!(
-        drain(&inbox),
-        vec![
-            ("Error\nFirst error".to_owned(), rune::LiveRegion::Assertive),
-            ("Error\nSecond error".to_owned(), rune::LiveRegion::Assertive),
-            ("Success\nDone".to_owned(), rune::LiveRegion::Polite),
-        ]
-    );
-    assert!(drain(&inbox).is_empty());
-
-    // Two identical new messages announce once each in the same update and across updates.
-    inbox.push("Saved", "Same text", None, &screen_route, BubbleOptions::Default);
-    inbox.push("Saved", "Same text", None, &screen_route, BubbleOptions::Default);
-    assert_eq!(
-        drain(&inbox),
-        vec![
-            ("Saved\nSame text".to_owned(), rune::LiveRegion::Polite),
-            ("Saved\nSame text".to_owned(), rune::LiveRegion::Polite),
-        ]
-    );
-    assert!(drain(&inbox).is_empty());
-
-    inbox.push("Saved", "Same text", None, &screen_route, BubbleOptions::Default);
-    assert_eq!(
-        drain(&inbox),
-        vec![("Saved\nSame text".to_owned(), rune::LiveRegion::Polite)]
-    );
-    assert!(drain(&inbox).is_empty());
-
-    // Identical errors repeat across updates as assertive, and blank titles omit empty lines.
-    for _ in 0..2 {
+    // Mixed variants: Error is assertive, others polite, preserving order and identical repeats.
+    fn push_variant(
+        inbox: &mut Inbox,
+        variant: theme::Variant,
+        title: &str,
+        body: &str,
+        route: &Route,
+    ) {
         inbox.push_variant_with_action(
-            "   ",
-            "Disk full",
-            theme::Variant::Error,
+            title,
+            body,
+            variant,
             None,
             false,
             None,
-            &screen_route,
+            route,
             BubbleOptions::Default,
         );
-        assert_eq!(
-            drain(&inbox),
-            vec![("Disk full".to_owned(), rune::LiveRegion::Assertive)]
-        );
-        assert!(drain(&inbox).is_empty());
     }
-
-    // History-only errors and hidden-screen errors remain silent until visible on screen.
-    inbox.push_variant_with_action(
-        "History error",
-        "Silent in history",
-        theme::Variant::Error,
-        None,
-        false,
-        None,
-        &history_only,
-        BubbleOptions::Default,
-    );
-    assert!(drain(&inbox).is_empty());
-
-    inbox.pause_bubbles(10.0);
-    inbox.push_variant_with_action(
-        "Hidden error",
-        "Waits for screen",
-        theme::Variant::Error,
-        None,
-        false,
-        None,
-        &screen_route,
-        BubbleOptions::Default,
-    );
-    assert!(drain(&inbox).is_empty());
-
-    inbox.resume_bubbles(10.0);
+    for (variant, title, body) in [
+        (theme::Variant::Info, "Info", "First polite"),
+        (theme::Variant::Error, "Error", "Urgent error"),
+        (theme::Variant::Warning, "Warning", "Second polite"),
+    ] {
+        push_variant(&mut inbox, variant, title, body, &route);
+    }
     assert_eq!(
-        drain(&inbox),
-        vec![("Hidden error\nWaits for screen".to_owned(), rune::LiveRegion::Assertive)]
+        take_inbox_announcements(&inbox),
+        vec![
+            (
+                "Error\nUrgent error".to_owned(),
+                theme::LiveRegion::Assertive
+            ),
+            ("Info\nFirst polite".to_owned(), theme::LiveRegion::Polite),
+            (
+                "Warning\nSecond polite".to_owned(),
+                theme::LiveRegion::Polite
+            ),
+        ]
     );
-    assert!(drain(&inbox).is_empty());
+    for (variant, title, body) in [
+        (theme::Variant::Success, "Success", "Done"),
+        (theme::Variant::Error, "Error", "Same error"),
+        (theme::Variant::Error, "Error", "Same error"),
+    ] {
+        push_variant(&mut inbox, variant, title, body, &route);
+    }
+    assert_eq!(
+        take_inbox_announcements(&inbox),
+        vec![
+            ("Error\nSame error".to_owned(), theme::LiveRegion::Assertive),
+            ("Error\nSame error".to_owned(), theme::LiveRegion::Assertive),
+            ("Success\nDone".to_owned(), theme::LiveRegion::Polite),
+        ]
+    );
+    assert!(take_inbox_announcements(&inbox).is_empty());
+
+    // Identical repeat across updates, blank title, history-only and hidden-screen errors.
+    push_variant(
+        &mut inbox,
+        theme::Variant::Error,
+        "Error",
+        "Same error",
+        &route,
+    );
+    push_variant(&mut inbox, theme::Variant::Info, "   ", "Body only", &route);
+    assert_eq!(
+        take_inbox_announcements(&inbox),
+        vec![
+            ("Error\nSame error".to_owned(), theme::LiveRegion::Assertive),
+            ("Body only".to_owned(), theme::LiveRegion::Polite),
+        ]
+    );
+    push_variant(
+        &mut inbox,
+        theme::Variant::Error,
+        "History",
+        "Silent",
+        &history_only,
+    );
+    inbox.pause_bubbles(start);
+    push_variant(&mut inbox, theme::Variant::Error, "Hidden", "Wait", &route);
+    assert!(take_inbox_announcements(&inbox).is_empty());
+    inbox.resume_bubbles(start);
+    assert_eq!(
+        take_inbox_announcements(&inbox),
+        vec![("Hidden\nWait".to_owned(), theme::LiveRegion::Assertive)]
+    );
+    assert!(take_inbox_announcements(&inbox).is_empty());
 }
 
 #[test]

@@ -273,7 +273,13 @@ impl Inbox {
         }
         for entry in self.toasts.entries() {
             if !entry.options.announced.replace(true) {
-                theme::announce(tx, entry.options.variant, announcement_text(&entry.options));
+                let record = &entry.options;
+                let text = if record.title.trim().is_empty() {
+                    record.body.clone()
+                } else {
+                    format!("{}\n{}", record.title, record.body)
+                };
+                tx.announce(text, record.variant.live_region());
             }
         }
     }
@@ -510,17 +516,6 @@ fn maybe_load_fixture(s: &State, inbox: &mut Inbox) -> bool {
         inbox.push_history_entry(title, body, variant, created_at_ms, read, target);
     }
     true
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
-fn announcement_text(record: &Record) -> String {
-    let title = record.title.trim();
-    let body = record.body.trim();
-    match (title.is_empty(), body.is_empty()) {
-        (true, _) => record.body.clone(),
-        (false, true) => record.title.clone(),
-        (false, false) => format!("{}\n{}", record.title, record.body),
-    }
 }
 
 pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
