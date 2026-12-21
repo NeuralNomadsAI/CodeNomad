@@ -492,10 +492,12 @@ it("delivery: a completion queued ahead of the opening wait write wins", async (
       Object.assign(h.ctx.session, { context: () => visible })
       // Hold the peer's ownership check under the project lock while the
       // first observation returns to the reader and queues its write.
+      // findOwnerBySessionID reuses the warm _epoch snapshot (0 scans),
+      // so assertCoordinator is the first scan.
       Object.assign(h.ctx.storage, { scan: (...args: Parameters<typeof scan>) =>
-        ++scans === 2 ? Effect.promise(() => gate).pipe(Effect.andThen(scan(...args))) : scan(...args) })
+        ++scans === 1 ? Effect.promise(() => gate).pipe(Effect.andThen(scan(...args))) : scan(...args) })
       completion = peer.handleSessionIdle(sid, 0)
-      await waitUntil(() => scans === 2)
+      await waitUntil(() => scans === 1)
       void nextTurn().then(release)
     }).pipe(Effect.andThen(visible)) })
     await resume()

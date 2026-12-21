@@ -181,7 +181,8 @@ export class MissionStoreV3 {
     return (await this.findOwnerBySessionID(sessionID))?.mission
   }
 
-  async findOwnerBySessionID(sessionID: string, replay = false): Promise<SessionOwner | undefined> {
+  async findOwnerBySessionID(sessionID: string, replay = false, direct = false): Promise<SessionOwner | undefined> {
+    if (direct) return findOwnerInDocs(await this.lock(() => this.listUnlocked(false, replay)), sessionID)
     return snapshotOwner(await this.readSnapshot(replay), sessionID)
   }
 

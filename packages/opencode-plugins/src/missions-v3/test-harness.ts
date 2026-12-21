@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import type { Plugin, Tool } from "@opencode/plugin/effect"
 import type { Goal } from "@opencode/schema/goal"
 import { type DateTime, Deferred, Effect, Exit, Queue, Schema, Scope, Stream } from "effect"
@@ -96,7 +97,9 @@ function trackStorageMap(map: Map<string, Schema.Json>): Map<string, Schema.Json
     set: {
       value(this: Map<string, Schema.Json>, key: string, value: Schema.Json) {
         const epochKey = epochKeyForDoc(key)
-        if (epochKey) Map.prototype.delete.call(this, epochKey)
+        if (epochKey && Map.prototype.has.call(this, epochKey)) {
+          Map.prototype.set.call(this, epochKey, randomUUID())
+        }
         return Map.prototype.set.call(this, key, value)
       },
       writable: true,
@@ -106,7 +109,9 @@ function trackStorageMap(map: Map<string, Schema.Json>): Map<string, Schema.Json
     delete: {
       value(this: Map<string, Schema.Json>, key: string) {
         const epochKey = epochKeyForDoc(key)
-        if (epochKey) Map.prototype.delete.call(this, epochKey)
+        if (epochKey && Map.prototype.has.call(this, epochKey)) {
+          Map.prototype.set.call(this, epochKey, randomUUID())
+        }
         return Map.prototype.delete.call(this, key)
       },
       writable: true,
