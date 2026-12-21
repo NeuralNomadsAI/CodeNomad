@@ -427,4 +427,393 @@ describe("continuity between launches", () => {
       } finally { await h.dispose() }
     })
   }
+
+  it("cleans up the unclaimed replacement session when coordinator move fails before any removal", async () => {
+    const now = Date.UTC(2026, 11, 12, 14)
+    const { h, store } = await fixture({ now: () => now })
+    try {
+      const parent = await h.callRpc("create", { title: "Parent", objective: "Check", start: false })
+      const child: MissionDocV3 = await h.callRpc("create", { ...input, parentID: parent.id, schedules: [daily] })
+      const oldSessionID = child.sessionID!
+      const oldAutomationID = child.schedules[0]!.automationID!
+      h.sessions.get(oldSessionID)!.parentID = parent.sessionID
+      const initialSessionCount = h.sessions.size
+      const api = h.ctx.experimental.automation, list = api.list
+      let listCalls = 0
+      Object.assign(api, {
+        list: () => {
+          listCalls++
+          // Call 1 is requireScheduleInventory before session creation; call 2 is refresh() after session creation.
+          return listCalls === 2 ? Effect.fail(new Error("Inventory unavailable")) : list()
+        },
+      })
+      await assert.rejects(
+        () => h.callRpc("control", { missionID: child.id, action: "start" }),
+        /Could not verify native schedules/i,
+      )
+      assert.equal(h.removedSessions.length, 1)
+      assert.notEqual(h.removedSessions[0], oldSessionID)
+      assert.equal(h.sessions.size, initialSessionCount)
+      assert.equal(h.sessions.has(h.removedSessions[0]!), false)
+      assert.deepEqual(h.deletedAutomations, [])
+      const saved = (await store.get(child.id))!
+      assert.equal(saved.sessionID, oldSessionID)
+      assert.equal(saved.status, "idle")
+      assert.equal(saved.revision, child.revision)
+      assert.equal(saved.schedules[0]?.automationID, oldAutomationID)
+      assert.ok(h.automations.has(oldAutomationID))
+    } finally { await h.dispose() }
+  })
+
+  for (const mode of ["refused delete", "lost delete ack"] as const) {
+    it(`restores withdrawn rules and pins relative one-shot deadlines on mid-removal failure (${mode})`, async () => {
+      let now = Date.UTC(2026, 11, 12, 14)
+      const due1 = now + 121_234
+      const due2 = now + 182_345
+      const { h, store, tick } = await fixture({ now: () => now })
+      try {
+        const parent = await h.callRpc("create", { title: "Parent", objective: "Check", start: false })
+        const first: MissionScheduleV3 = { ...daily, id: "first", name: "First", trigger: { type: "at", at: "in 2 minutes", tz: "UTC" } }
+        const second: MissionScheduleV3 = { ...daily, id: "second", name: "Second", trigger: { type: "at", at: "in 3 minutes", tz: "UTC" } }
+        const created: MissionDocV3 = await h.callRpc("create", { ...input, parentID: parent.id, schedules: [first, second] })
+        const oldSessionID = created.sessionID!
+        const aut1 = created.schedules[0]!.automationID!
+        const aut2 = created.schedules[1]!.automationID!
+        h.sessions.get(oldSessionID)!.parentID = parent.sessionID
+        Object.assign(h.automations.get(aut1)!, { nextDueAt: DateTime.makeUnsafe(due1) })
+        Object.assign(h.automations.get(aut2)!, { nextDueAt: DateTime.makeUnsafe(due2) })
+        // Clear stored oneShotDueAt so rollback must pin the deadlines captured from native inventory.
+        const child = await store.update(created.id, undefined, cur => ({
+          ...cur,
+          schedules: cur.schedules.map(s => ({ ...s, oneShotDueAt: undefined })),
+        }))
+        const initialSessionCount = h.sessions.size
+        const api = h.ctx.experimental.automation, { delete: remove, list } = api
+        let failConfirmReads = 0
+        Object.assign(api, {
+          delete: (args: Parameters<typeof remove>[0]) => {
+            if (args.automationID !== aut2) return remove(args)
+            if (mode === "lost delete ack") {
+              failConfirmReads = 2
+              return remove(args).pipe(Effect.andThen(Effect.fail(new Error("Lost delete ack"))))
+            }
+            return Effect.fail(new Error("Delete refused"))
+          },
+          list: () => {
+            if (failConfirmReads > 0) {
+              failConfirmReads--
+              return Effect.fail(new Error("Confirm inventory unavailable"))
+            }
+            return list()
+          },
+        })
+
+        await assert.rejects(
+          () => h.callRpc("control", { missionID: child.id, action: "start" }),
+          /Mission calendar changed/i,
+        )
+        Object.assign(api, { delete: remove, list })
+
+        assert.equal(h.removedSessions.length, 1)
+        assert.notEqual(h.removedSessions[0], oldSessionID)
+        assert.equal(h.sessions.size, initialSessionCount)
+
+        const saved = (await store.get(child.id))!
+        assert.equal(saved.sessionID, oldSessionID)
+        assert.equal(saved.status, "idle")
+        const s1 = saved.schedules.find(s => s.id === first.id)!
+        const s2 = saved.schedules.find(s => s.id === second.id)!
+        assert.equal(s1.oneShotDueAt, due1)
+        assert.ok(s1.automationID && s1.automationID !== aut1)
+        assert.ok((s1.generation ?? 0) > 0)
+        assert.equal(h.automations.get(s1.automationID!)?.sessionID, oldSessionID)
+        assert.deepEqual(h.automations.get(s1.automationID!)?.trigger, { ...first.trigger, at: new Date(due1).toISOString() })
+
+        if (mode === "refused delete") {
+          assert.equal(s2.automationID, aut2)
+          assert.ok(h.automations.has(aut2))
+        } else {
+          assert.equal(s2.oneShotDueAt, due2)
+          assert.ok(s2.automationID && s2.automationID !== aut2)
+          assert.ok((s2.generation ?? 0) > 0)
+          assert.equal(h.automations.get(s2.automationID!)?.sessionID, oldSessionID)
+          assert.deepEqual(h.automations.get(s2.automationID!)?.trigger, { ...second.trigger, at: new Date(due2).toISOString() })
+        }
+        assert.equal(h.automations.size, 2)
+
+        // The restored one-shot fires at its exact original deadline, never earlier and never under the withdrawn ID.
+        now = due1 - 1
+        assert.equal((await tick(saved, first.id, s1.automationID)).outcome, "skipped")
+        now = due1
+        assert.equal((await tick(saved, first.id, aut1)).outcome, "skipped")
+        assert.equal((await tick(saved, first.id, s1.automationID)).outcome, "fired")
+        const moved = (await store.get(child.id))!
+        assert.notEqual(moved.sessionID, oldSessionID)
+        assert.equal(moved.schedules.find(s => s.id === second.id)?.oneShotDueAt, due2)
+      } finally { await h.dispose() }
+    })
+  }
+
+  it("restores withdrawn rules and preserves fallback one-shot deadlines when the moving store update fails", async () => {
+    const now = Date.UTC(2026, 11, 12, 14)
+    const fallbackDue = now + 120_000
+    const { h, store } = await fixture({ now: () => now })
+    let entered!: () => void, release!: () => void
+    const started = new Promise<void>(resolve => { entered = resolve })
+    const wait = new Promise<void>(resolve => { release = resolve })
+    try {
+      const parent = await h.callRpc("create", { title: "Parent", objective: "Check", start: false })
+      const later: MissionScheduleV3 = { ...daily, id: "later", name: "Later", trigger: { type: "at", at: "in 2 minutes" } }
+      const created: MissionDocV3 = await h.callRpc("create", { ...input, parentID: parent.id, schedules: [later, daily] })
+      const oldSessionID = created.sessionID!
+      h.sessions.get(oldSessionID)!.parentID = parent.sessionID
+      h.automations.clear()
+      const pending = await store.update(created.id, undefined, cur => ({ ...cur, schedules: [later, daily] }))
+      const api = h.ctx.experimental.automation, { create, delete: remove } = api
+      let last = "", calls = 0
+      Object.assign(api, {
+        create: (args: Parameters<typeof create>[0]) => create(args).pipe(Effect.flatMap(row => {
+          if (++calls !== 2) return Effect.succeed(row)
+          Object.assign(api, { create })
+          last = row.id
+          entered()
+          return Effect.promise(() => wait).pipe(Effect.andThen(Effect.fail(new Error("Lost receipt"))))
+        })),
+      })
+      const batch = new MissionNativeBridge(h.ctx, store, () => now).syncAutomations(pending, [])
+      await started
+      Object.assign(api, {
+        delete: (args: Parameters<typeof remove>[0]) => remove(args).pipe(Effect.tap(() =>
+          args.automationID === last ? Effect.promise(async () => { release(); await batch }) : Effect.void)),
+      })
+      const { set } = h.ctx.storage
+      const initialSessionCount = h.sessions.size
+      const rpcCountBefore = h.rpcEvents.length
+      let blockedMoveWrites = 0
+      Object.assign(h.ctx.storage, {
+        set: (key: string, value: Parameters<typeof set>[1]) => {
+          const doc = value && typeof value === "object" ? value as Partial<MissionDocV3> : undefined
+          if (doc?.id === created.id && doc.sessionID && doc.sessionID !== oldSessionID) {
+            blockedMoveWrites++
+            return Effect.fail(new Error("Moving write failed"))
+          }
+          return set(key, value)
+        },
+      })
+
+      await assert.rejects(
+        () => h.callRpc("control", { missionID: created.id, action: "start" }),
+        /Moving write failed/i,
+      )
+      Object.assign(h.ctx.storage, { set })
+      Object.assign(api, { delete: remove })
+
+      // policy="retry" attempts the moving write twice before failing.
+      assert.equal(blockedMoveWrites, 2)
+      assert.equal(h.removedSessions.length, 1)
+      assert.notEqual(h.removedSessions[0], oldSessionID)
+      assert.equal(h.sessions.size, initialSessionCount)
+
+      const saved = (await store.get(created.id))!
+      assert.equal(saved.sessionID, oldSessionID)
+      assert.equal(saved.status, "idle")
+      const restoredLater = saved.schedules.find(s => s.id === later.id)!
+      const restoredDaily = saved.schedules.find(s => s.id === daily.id)!
+      assert.equal(restoredLater.oneShotDueAt, fallbackDue)
+      assert.ok(restoredLater.automationID && h.automations.has(restoredLater.automationID))
+      assert.equal(h.automations.get(restoredLater.automationID!)?.sessionID, oldSessionID)
+      assert.deepEqual(h.automations.get(restoredLater.automationID!)?.trigger, { type: "at", at: new Date(fallbackDue).toISOString() })
+      assert.ok(restoredDaily.automationID && h.automations.has(restoredDaily.automationID))
+      assert.equal(h.automations.get(restoredDaily.automationID!)?.sessionID, oldSessionID)
+      assert.equal(h.automations.size, 2)
+      assert.ok(h.rpcEvents.slice(rpcCountBefore).some(e => e.name === "changed"
+        && (e.data as { missionID?: string; revision?: number } | undefined)?.missionID === created.id
+        && (e.data as { missionID?: string; revision?: number } | undefined)?.revision === saved.revision))
+    } finally { release(); await h.dispose() }
+  })
+
+  it("isolates coordinator move rollback errors and still cleans up the unclaimed replacement session", async () => {
+    const { h, store } = await fixture()
+    try {
+      const parent = await h.callRpc("create", { title: "Parent", objective: "Check", start: false })
+      const child: MissionDocV3 = await h.callRpc("create", { ...input, parentID: parent.id, schedules: [daily] })
+      const oldSessionID = child.sessionID!
+      h.sessions.get(oldSessionID)!.parentID = parent.sessionID
+      const initialSessionCount = h.sessions.size
+      const { set } = h.ctx.storage
+      Object.assign(h.ctx.storage, {
+        set: (key: string, value: Parameters<typeof set>[1]) => {
+          const doc = value && typeof value === "object" ? value as Partial<MissionDocV3> : undefined
+          if (doc?.id === child.id) {
+            return Effect.fail(new Error(doc.sessionID !== oldSessionID ? "Original move write failed" : "Rollback restore write failed"))
+          }
+          return set(key, value)
+        },
+      })
+      await assert.rejects(
+        () => h.callRpc("control", { missionID: child.id, action: "start" }),
+        /Original move write failed/i,
+      )
+      Object.assign(h.ctx.storage, { set })
+      assert.equal(h.removedSessions.length, 1)
+      assert.notEqual(h.removedSessions[0], oldSessionID)
+      assert.equal(h.sessions.size, initialSessionCount)
+      assert.equal((await store.get(child.id))?.sessionID, oldSessionID)
+    } finally { await h.dispose() }
+  })
+
+  for (const mode of ["lost write ack", "second store update", "syncAutomations"] as const) {
+    it(`preserves the claimed replacement session when failure happens after commit (${mode})`, async () => {
+      const now = Date.UTC(2026, 11, 12, 14)
+      const { h, store } = await fixture({ now: () => now })
+      let entered!: () => void, release!: () => void
+      const started = new Promise<void>(resolve => { entered = resolve })
+      const gate = new Promise<void>(resolve => { release = resolve })
+      try {
+        const parent = await h.callRpc("create", { title: "Parent", objective: "Check", start: false })
+        const later: MissionScheduleV3 = { ...daily, id: "later", name: "Later", trigger: { type: "at", at: "in 2 minutes" } }
+        const schedules = mode === "second store update" ? [daily, later] : [daily]
+        const created: MissionDocV3 = await h.callRpc("create", { ...input, parentID: parent.id, schedules })
+        const oldSessionID = created.sessionID!
+        h.sessions.get(oldSessionID)!.parentID = parent.sessionID
+        let batch: Promise<MissionDocV3> | undefined
+        if (mode === "second store update") {
+          h.automations.clear()
+          const pending = await store.update(created.id, undefined, cur => ({ ...cur, schedules }))
+          const api = h.ctx.experimental.automation, create = api.create
+          const due = now + 181_234
+          Object.assign(api, {
+            create: (args: Parameters<typeof create>[0]) => create(args).pipe(Effect.tap(row => {
+              if (row.sessionID !== oldSessionID) return Effect.void
+              if (row.trigger.type === "at") {
+                Object.assign(row, { nextDueAt: DateTime.makeUnsafe(due) })
+                return Effect.promise(() => setImmediate())
+              }
+              entered()
+              return Effect.promise(() => gate)
+            })),
+          })
+          batch = new MissionNativeBridge(h.ctx, store, () => now).syncAutomations(pending, [])
+          await started
+          const old = [...h.automations.keys()][0]!
+          const kv = h.ctx.storage, scan = kv.scan
+          let released = false
+          Object.assign(kv, {
+            scan: (args: Parameters<typeof scan>[0]) => scan(args).pipe(Effect.tap(() => {
+              if (released || !h.deletedAutomations.includes(old)) return Effect.void
+              released = true
+              release()
+              return Effect.promise(() => setImmediate())
+            })),
+          })
+        }
+
+        const initialSessionCount = h.sessions.size
+        const { get, set } = h.ctx.storage
+        let failConfirmGets = 0
+        let lostAckTriggered = false
+        Object.assign(h.ctx.storage, {
+          get: (key: Parameters<typeof get>[0]) => {
+            if (failConfirmGets > 0 && key.endsWith(`/${created.id}`)) {
+              failConfirmGets--
+              return Effect.fail(new Error("Confirm read failed"))
+            }
+            return get(key)
+          },
+          set: (key: string, value: Parameters<typeof set>[1]) => {
+            const doc = value && typeof value === "object" ? value as Partial<MissionDocV3> : undefined
+            if (doc?.id === created.id && doc.sessionID && doc.sessionID !== oldSessionID) {
+              if (mode === "lost write ack" && !lostAckTriggered) {
+                lostAckTriggered = true
+                failConfirmGets = 2
+                return set(key, value).pipe(Effect.andThen(Effect.fail(new Error("Lost write ack"))))
+              }
+              if (mode === "second store update" && doc.schedules?.some(s => s.id === later.id && s.oneShotDueAt !== undefined)) {
+                return Effect.fail(new Error("Second update failed"))
+              }
+              if (mode === "syncAutomations" && doc.schedules?.some(s => s.automationID !== undefined)) {
+                return Effect.fail(new Error("Sync automations write failed"))
+              }
+            }
+            return set(key, value)
+          },
+        })
+
+        const expectedError = mode === "lost write ack" ? /Confirm read failed|Lost write ack/i
+          : mode === "second store update" ? /Second update failed/i
+          : /Sync automations write failed/i
+        await assert.rejects(
+          () => h.callRpc("control", { missionID: created.id, action: "start" }),
+          expectedError,
+        )
+        release()
+        if (batch) await batch
+        Object.assign(h.ctx.storage, { get, set })
+
+        const saved = (await store.get(created.id))!
+        assert.notEqual(saved.sessionID, oldSessionID)
+        assert.equal(h.removedSessions.length, 0)
+        assert.equal(h.sessions.has(saved.sessionID!), true)
+        assert.equal(h.sessions.size, initialSessionCount + 1)
+        assert.ok([...h.automations.values()].every(r => r.sessionID !== oldSessionID))
+      } finally { release(); await h.dispose() }
+    })
+  }
+
+  for (const staleStatus of ["paused", "done"] as const) {
+    it(`replaces a ${staleStatus} registration retired during rollback without touching an unwithdrawn sibling`, async () => {
+      const { h, store } = await fixture()
+      try {
+        const parent = await h.callRpc("create", { title: "Parent", objective: "Check", start: false })
+        const first: MissionScheduleV3 = { ...daily, id: "first", name: "First", trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }
+        const sibling: MissionScheduleV3 = { ...daily, id: "sibling", name: "Sibling", trigger: { type: "every", every: "15 minutes" } }
+        const child: MissionDocV3 = await h.callRpc("create", { ...input, parentID: parent.id, schedules: [first, sibling] })
+        const oldSessionID = child.sessionID!
+        const aut1 = child.schedules[0]!.automationID!
+        const aut2 = child.schedules[1]!.automationID!
+        h.sessions.get(oldSessionID)!.parentID = parent.sessionID
+        h.automations.get(aut1)!.status = staleStatus
+        const initialSessionCount = h.sessions.size
+        const api = h.ctx.experimental.automation, remove = api.delete
+        let aut1DeleteCalls = 0
+        Object.assign(api, {
+          delete: (args: Parameters<typeof remove>[0]) => {
+            if (args.automationID !== aut1) return remove(args)
+            aut1DeleteCalls++
+            // Fail both attempts inside removeOwned during the move, then allow rollback to retire aut1.
+            return aut1DeleteCalls <= 2 ? Effect.fail(new Error("Delete refused during move")) : remove(args)
+          },
+        })
+
+        await assert.rejects(
+          () => h.callRpc("control", { missionID: child.id, action: "start" }),
+          /Mission calendar changed/i,
+        )
+        Object.assign(api, { delete: remove })
+
+        assert.equal(aut1DeleteCalls, 3)
+        assert.equal(h.removedSessions.length, 1)
+        assert.notEqual(h.removedSessions[0], oldSessionID)
+        assert.equal(h.sessions.size, initialSessionCount)
+
+        const saved = (await store.get(child.id))!
+        assert.equal(saved.sessionID, oldSessionID)
+        assert.equal(saved.status, "idle")
+        const s1 = saved.schedules.find(s => s.id === first.id)!
+        const s2 = saved.schedules.find(s => s.id === sibling.id)!
+        assert.ok(s1.automationID && s1.automationID !== aut1)
+        assert.ok((s1.generation ?? 0) > 0)
+        assert.equal(h.automations.has(aut1), false)
+        const restoredRule = h.automations.get(s1.automationID!)
+        assert.ok(restoredRule)
+        assert.equal(restoredRule.sessionID, oldSessionID)
+        assert.notEqual(restoredRule.status, "paused")
+        assert.notEqual(restoredRule.status, "done")
+        assert.deepEqual(restoredRule.trigger, first.trigger)
+        assert.equal(s2.automationID, aut2)
+        assert.ok(h.automations.has(aut2))
+        assert.equal(h.automations.size, 2)
+      } finally { await h.dispose() }
+    })
+  }
 })

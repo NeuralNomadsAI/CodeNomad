@@ -292,6 +292,40 @@ export class MissionScheduleSync {
     }
   }
 
+  cleanupUnclaimedSession(sessionID: string): Promise<void> {
+    return this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
+  }
+
+  async restoreWithdrawnSchedules(params: {
+    previous: MissionDocV3
+    current: MissionDocV3
+    sessionID: string
+    withdrawals: EditWithdrawals
+    deadlines: ReadonlyMap<string, PinnedDeadline>
+    repaired?: (doc: MissionDocV3) => Promise<void>
+    matchSchedule?: (old: MissionScheduleV3, cur: MissionScheduleV3, receipt: PinnedDeadline) => boolean
+    onlyWithdrawn?: boolean
+  }): Promise<MissionDocV3> {
+    const { previous, current, sessionID, withdrawals, deadlines, repaired, matchSchedule, onlyWithdrawn } = params
+    if (!withdrawals.size || current.sessionID !== sessionID) return current
+    const matches = matchSchedule ?? ((old: MissionScheduleV3, cur: MissionScheduleV3) => isDeepStrictEqual(old, cur))
+    const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
+      if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
+      const schedules = cur.schedules.map(s => {
+        const receipt = deadlines.get(s.id)
+        if (!receipt || !withdrawals.has(receipt.automationID)
+          || !previous.schedules.some(old => matches(old, s, receipt))) return s
+        const automationID = schedulesActive(cur) ? receipt.automationID : s.automationID
+        if (s.oneShotDueAt === receipt.oneShotDueAt && s.automationID === automationID) return s
+        return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID }
+      })
+      return schedules.every((s, i) => s === cur.schedules[i]) ? cur : { ...cur, schedules }
+    }, "retry") : current
+    const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals, onlyWithdrawn })
+    if (restored.revision !== current.revision && repaired) await repaired(restored)
+    return restored
+  }
+
   private async rollbackScheduleEdit(params: {
     previous: MissionDocV3
     next: MissionDocV3
@@ -313,21 +347,10 @@ export class MissionScheduleSync {
       if (withdrawals.size && current.sessionID === sessionID) {
         // Staged cleanup can await a child report. Bind compensation
         // to the withdrawn rule under the lock, not the earlier revision.
-        const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
-          if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
-          const schedules = cur.schedules.map(s => {
-            const receipt = deadlines.get(s.id)
-            if (!receipt || !withdrawals.has(receipt.automationID)
-              || !previous.schedules.some(old => isDeepStrictEqual(old, s))) return s
-            return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID: schedulesActive(cur) ? receipt.automationID : s.automationID }
-          })
-          return { ...cur, schedules }
-        }, "retry") : current
-        const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals })
-        if (restored.revision !== current.revision) await repaired(restored)
+        await this.restoreWithdrawnSchedules({ previous, current, sessionID, withdrawals, deadlines, repaired })
       }
       if (current.sessionID !== sessionID && previous.sessionID !== sessionID) {
-        await this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
+        await this.cleanupUnclaimedSession(sessionID)
       }
     } catch (error) {
       console.warn("Mission schedule edit rollback failed", error)
@@ -480,11 +503,12 @@ export class MissionScheduleSync {
   }
 
   private async registerCalendar(
-    mission: MissionDocV3, { live, previous, receiptPolicy, withdrawals }: {
+    mission: MissionDocV3, { live, previous, receiptPolicy, withdrawals, onlyWithdrawn }: {
       live?: readonly Automation.Info[]
       previous?: MissionDocV3
       receiptPolicy?: "retry"
       withdrawals?: EditWithdrawals
+      onlyWithdrawn?: boolean
     },
   ): Promise<MissionDocV3> {
     const { sessionID } = mission
@@ -493,7 +517,7 @@ export class MissionScheduleSync {
       const inventory = live ?? await (receiptPolicy === "retry" ? this.confirmInventory(sessionID) : this.listAutomations(sessionID))
       const current = requireRevision(mission.id, await this.store.get(mission.id, true))
       if (batch.transfer || !sameCalendar(current, mission)) return current
-      if (inventory || withdrawals) return this.syncBatch(batch, current, inventory, previous, receiptPolicy, withdrawals)
+      if (inventory || withdrawals) return this.syncBatch(batch, current, inventory, previous, receiptPolicy, withdrawals, onlyWithdrawn)
       if (!previous) return current
       throw new MissionStoreError("conflict", "Could not verify native schedules; retry the update")
     })
@@ -509,6 +533,7 @@ export class MissionScheduleSync {
     desired: ReadonlyMap<string, MissionScheduleV3>,
     initialLive: readonly Automation.Info[] | undefined,
     previous?: MissionDocV3,
+    onlySchedules?: ReadonlySet<string>,
   ): Promise<
     | { aborted: true; doc: MissionDocV3 }
     | {
@@ -525,12 +550,14 @@ export class MissionScheduleSync {
     const pausedDeadlines = new Map<string, number>()
     const obsoleteReceipts = new Set<string>()
     const uncertain = new Set<string>()
+    const retired = new Set<string>()
     for (let pass = 0; live && pass < 2; pass++) {
       kept.clear()
       uncertain.clear()
+      retired.clear()
       for (const rule of [...live].sort(registrationOrder)) {
         const id = ownedScheduleID(mission, rule)
-        if (id === undefined) continue
+        if (id === undefined || (onlySchedules && !onlySchedules.has(id))) continue
         const schedule = desired.get(id)
         // An interrupted edit can still point at its previous cadence.
         // A different ID or generation cannot disprove a historical countdown.
@@ -559,7 +586,10 @@ export class MissionScheduleSync {
         const removed = previous
           ? await withScheduleActivity(this.store.projectToken, mission.id, id, "remove", () => this.removeOwned(mission, rule.id))
           : await this.retireRegistration(mission.id, id, rule.id)
-        if (removed) continue
+        if (removed) {
+          retired.add(rule.id)
+          continue
+        }
         if (previous) throw new MissionStoreError("conflict", `Could not remove schedule ${id}; retry the update`)
         uncertain.add(id)
       }
@@ -569,6 +599,7 @@ export class MissionScheduleSync {
       if (!check) break
       live = check
     }
+    if (live && retired.size) live = live.filter(rule => !retired.has(rule.id))
     return { aborted: false, live, kept, pausedDeadlines, obsoleteReceipts, uncertain }
   }
 
@@ -648,7 +679,7 @@ export class MissionScheduleSync {
 
   private async syncBatch(
     batch: RegistrationBatch, mission: MissionDocV3, initialLive: readonly Automation.Info[] | undefined,
-    previous?: MissionDocV3, receiptPolicy?: "retry", withdrawals?: EditWithdrawals,
+    previous?: MissionDocV3, receiptPolicy?: "retry", withdrawals?: EditWithdrawals, onlyWithdrawn?: boolean,
   ): Promise<MissionDocV3> {
     const sessionID = mission.sessionID
     if (!sessionID) return mission
@@ -667,7 +698,12 @@ export class MissionScheduleSync {
       return true
     }
 
-    const reconciled = await this.reconcileLiveInventory(mission, sessionID, allowActive, desired, initialLive, previous)
+    const onlySchedules = onlyWithdrawn ? new Set(
+      [...(withdrawals?.values() ?? [])]
+        .map(({ rule }) => ownedScheduleID(mission, rule))
+        .filter((id): id is string => id !== undefined),
+    ) : undefined
+    const reconciled = await this.reconcileLiveInventory(mission, sessionID, allowActive, desired, initialLive, previous, onlySchedules)
     if (reconciled.aborted) return reconciled.doc
     const { live, kept, pausedDeadlines, obsoleteReceipts, uncertain } = reconciled
     const withdrawn = collectWithdrawnSchedules(mission, desired, withdrawals, live)
@@ -675,6 +711,7 @@ export class MissionScheduleSync {
     for (const schedule of mission.schedules) {
       if (batch.transfer) return batch.transfer.moved
       if (this.signal?.aborted) return mission
+      if (onlyWithdrawn && !withdrawn.has(schedule.id)) continue
       if (moving(schedule)) continue
       await this.syncScheduleEntry({
         batch, mission, sessionID, schedule, allowActive, live, kept, pausedDeadlines,

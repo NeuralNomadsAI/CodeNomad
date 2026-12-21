@@ -11,7 +11,6 @@ import { MissionGoalBridge, type ArmGoalResult } from "./goal-bridge"
 import { clearLiveBackground, preserveInherited } from "./opening-ack"
 import type { OpeningBrief } from "./opening-brief"
 import { MissionOpeningTracker } from "./opening-tracker"
-import { type Withdrawals } from "./registration-batches"
 import { buildOpeningPrompt } from "./runtime-format"
 import { MissionInstructionDriver, type PromptMissionOutcome } from "./runtime-instruction"
 import {
@@ -224,10 +223,11 @@ export class MissionNativeBridge {
   }
 
   moveCoordinator(
-    mission: MissionDocV3, sessionID: string, inventory: readonly Automation.Info[], withdrawals: Withdrawals,
+    mission: MissionDocV3, sessionID: string, inventory: readonly Automation.Info[],
     caller?: { scheduleID: string; origin?: string },
+    repaired?: (doc: MissionDocV3) => Promise<void>,
   ): Promise<MissionDocV3> {
-    return moveCoordinatorSession(this.store, this.scheduleSync, mission, sessionID, inventory, withdrawals, caller)
+    return moveCoordinatorSession(this.store, this.scheduleSync, mission, sessionID, inventory, caller, repaired)
   }
 
   pendingGoalClear(doc: MissionDocV3, replay?: TreeReplay): MissionDocV3["pendingGoalClear"] {

@@ -11,7 +11,7 @@ import type { EventEvaluatorDeps } from "./events"
 import { beforeArming, resetGoalForNextPass } from "./goal-observation"
 import { IdlePublication } from "./idle-publication"
 import { cleanupManagedSessions } from "./managed-sessions"
-import { movingCalendar, withRegistrationMove } from "./registration-batches"
+import { movingCalendar } from "./registration-batches"
 import {
   MissionCrudHandler, ownsParentPublication,
   type CreateMissionInput, type ReportMissionInput, type TaskManageInput, type UpdateMissionInput,
@@ -248,8 +248,9 @@ export class MissionRuntimeV3 {
    * at OpenCode's default depth. Between launches (idle or draft) one gets a root conversation; a running or paused
    * one keeps its conversation, and is upgraded before its next start or launch. Callers hold the lifecycle lock.
    * Ticks must run in the coordinator session, so the Automations move with it: they are deleted first, then the new
-   * session and the cleared IDs land in one write. A restart in between leaves either the old child session (upgraded
-   * again) or no Automation IDs (recreated by `syncAutomations`).
+   * session and the cleared IDs land in one write. On a partial failure before commit, rollback re-reads storage,
+   * restores any withdrawn schedules on the old coordinator (pinning observed one-shot deadlines), and cleans up the
+   * unclaimed replacement session. A restart after commit recreates the cleared IDs via `syncAutomations`.
    */
   private async ensureRootCoordinator(
     doc: MissionDocV3, caller?: { scheduleID: string; origin?: string; pending?: DueCaller }, native = this.native,
@@ -263,8 +264,9 @@ export class MissionRuntimeV3 {
     // The replacement keeps the old conversation's checkout, whichever worktree runs this reconciliation.
     const sessionID = await this.createMissionSession(
       doc.id, doc.rootID, doc.parentID, doc.title, info.location?.directory, doc.profiles?.coordinator)
-    const switched = await withRegistrationMove(this.store.projectToken, doc, withdrawals =>
-      native.moveCoordinator(doc, sessionID, inventory, withdrawals, caller))
+    const switched = await native.moveCoordinator(doc, sessionID, inventory, caller, async restored => {
+      this.emit(await this.reconcileCalendarLink(doc, restored))
+    })
     // The verified tick moves with its coordinator, without a new native ID.
     // Keep the parent waiting through publication and condition evaluation.
     if (caller?.pending) {
