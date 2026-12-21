@@ -19,17 +19,23 @@ fn same_catalogue(entry: &Entry, scope: &Option<(String, Option<String>)>) -> bo
     }
 }
 
+fn unbind_stopped_pictures(
+    pictures: &mut crate::chat::Pictures,
+    workspace_id: &str,
+    connection: Option<&codenomad_client::http::Http>,
+) -> bool {
+    pictures.unbind_if(|bound| {
+        bound.workspace == workspace_id
+            && connection.is_none_or(|conn| bound.client.same_connection(conn))
+    })
+}
+
 pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) -> bool {
     if events.is_empty() {
         return false;
     }
     let mut delivered = false;
     let active_detached = s.screen.is_launcher() && s.incoming.is_none();
-    let catalogue_connection = s
-        .screen
-        .launcher()
-        .and_then(|l| l.connection.as_ref())
-        .map(|b| b.client.clone());
     for event in events {
         if matches!(event, WorkspaceEvent::IntegrationCatalogChanged { .. }) {
             if active_detached {
@@ -120,9 +126,13 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
                 delivered = true;
             }
             if matches!(event, WorkspaceEvent::Stopped { .. }) {
-                s.transcript_display
-                    .pictures
-                    .unbind_workspace(target, catalogue_connection.as_ref());
+                let connection = s
+                    .screen
+                    .launcher()
+                    .and_then(|l| l.connection.as_ref())
+                    .map(|b| &b.client);
+                delivered |=
+                    unbind_stopped_pictures(&mut s.transcript_display.pictures, target, connection);
                 if let Some(agent) = &mut s.agent {
                     delivered |= agent.workspace_stopped(target);
                 }
@@ -130,6 +140,11 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
         }
     }
     let scope = catalogue_scope(s);
+    let catalogue_connection = s
+        .screen
+        .launcher()
+        .and_then(|l| l.connection.as_ref())
+        .map(|b| &b.client);
     if let Some(ui) = &mut s.workspace {
         for (index, entry) in ui.entries.iter_mut().enumerate() {
             if index == ui.active || !same_catalogue(entry, &scope) {
@@ -138,9 +153,10 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
             if let Some(cache) = entry.cache.as_mut() {
                 for event in events {
                     if let WorkspaceEvent::Stopped { workspace_id, .. } = event {
-                        cache.unbind_pictures_for_workspace(
+                        delivered |= unbind_stopped_pictures(
+                            cache.pictures_mut(),
                             workspace_id,
-                            catalogue_connection.as_ref(),
+                            catalogue_connection,
                         );
                     }
                     delivered |= cache.deliver_detached_event(event);
@@ -169,7 +185,11 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
     {
         for event in events {
             if let WorkspaceEvent::Stopped { workspace_id, .. } = event {
-                cache.unbind_pictures_for_workspace(workspace_id, catalogue_connection.as_ref());
+                delivered |= unbind_stopped_pictures(
+                    cache.pictures_mut(),
+                    workspace_id,
+                    catalogue_connection,
+                );
             }
         }
     }

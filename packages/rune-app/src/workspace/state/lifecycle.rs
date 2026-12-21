@@ -414,20 +414,32 @@ pub(crate) fn profile_policy_changed(
     }
 }
 
-pub(crate) fn unbind_pictures_for_connection(s: &mut State, client: &codenomad_client::http::Http) {
-    s.transcript_display.pictures.unbind_connection(client);
+fn same_renew_server(backend: &Backend, current: &Backend, browsing: bool) -> bool {
+    backend.base == current.base
+        && backend.client.server_identity().is_some()
+        && backend.client.server_identity() == current.client.server_identity()
+        && !(browsing && backend.client.same_relay_generation(&current.client))
+}
+
+pub(crate) fn unbind_pictures_for_connection(
+    s: &mut State,
+    client: &codenomad_client::http::Http,
+) -> bool {
+    let matches = |bound: &Backend| bound.client.same_connection(client);
+    let mut unbound = s.transcript_display.pictures.unbind_if(matches);
     if let Some(ui) = &mut s.workspace {
         for entry in &mut ui.entries {
             if let Some(cache) = entry.cache.as_mut() {
-                cache.unbind_pictures_for_connection(client);
+                unbound |= cache.pictures_mut().unbind_if(matches);
             }
         }
     }
     if let Some(stashed) = s.temporary.stashed_for_snapshot_mut()
         && let Some(cache) = stashed.entry.cache.as_mut()
     {
-        cache.unbind_pictures_for_connection(client);
+        unbound |= cache.pictures_mut().unbind_if(matches);
     }
+    unbound
 }
 
 pub(crate) fn renew_connection(s: &mut State) {
@@ -439,16 +451,16 @@ pub(crate) fn renew_connection(s: &mut State) {
     };
     let browsing = launcher.project.is_none();
     let renew = |backend: &mut Backend| {
-        if backend.base != current.base
-            || backend.client.server_identity().is_none()
-            || backend.client.server_identity() != current.client.server_identity()
-            || (browsing && backend.client.same_relay_generation(&current.client))
-        {
+        if !same_renew_server(backend, current, browsing) {
             return false;
         }
         backend.client = current.client.clone();
         backend.client_id.clone_from(&current.client_id);
         true
+    };
+    let replaced = |bound: &Backend| {
+        same_renew_server(bound, current, browsing)
+            && !bound.client.same_connection(&current.client)
     };
     if let Some(ui) = &mut s.workspace {
         let stashed = s
@@ -467,12 +479,12 @@ pub(crate) fn renew_connection(s: &mut State) {
             if current.client.relayed() {
                 item.selected_server = launcher.capture_saved_server();
             }
-            if index == ui.active {
-                s.transcript_display
-                    .pictures
-                    .unbind_replaced_connection(current);
-            } else if let Some(cache) = item.cache.as_mut() {
-                cache.unbind_pictures_unless_connection(&current.client);
+            if index != ui.active
+                && let Some(cache) = item.cache.as_mut()
+            {
+                cache
+                    .pictures_mut()
+                    .unbind_if(|bound| !bound.client.same_connection(&current.client));
                 if let Tab::Workspace(w) = &item.saved
                     && let Some(id) = &w.active_session_id
                 {
@@ -490,10 +502,11 @@ pub(crate) fn renew_connection(s: &mut State) {
             });
         }
     }
+    s.transcript_display.pictures.unbind_if(replaced);
     if let Some(stashed) = s.temporary.stashed_for_snapshot_mut()
         && let Some(cache) = stashed.entry.cache.as_mut()
     {
-        cache.unbind_pictures_replaced_connection(current);
+        cache.pictures_mut().unbind_if(replaced);
     }
 }
 

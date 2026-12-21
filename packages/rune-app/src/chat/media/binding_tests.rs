@@ -666,7 +666,14 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
         server_a.reads.lock().unwrap().clear();
         server_b.reads.lock().unwrap().clear();
         rt.update(|s, _| {
-            crate::workspace::unbind_pictures_for_connection(s, &backend_a.client);
+            assert!(crate::workspace::unbind_pictures_for_connection(
+                s,
+                &backend_a.client
+            ));
+            assert!(!crate::workspace::unbind_pictures_for_connection(
+                s,
+                &backend_a.client
+            ));
         });
 
         // Returning to cached tab 0 (server A) must issue zero reads without authentication_required.
@@ -773,14 +780,14 @@ fn catalogue_stopped_unbinds_active_tab_only_for_exact_workspace_and_connection(
 
         // Different workspace on the same server must not disturb active workspace media.
         rt.update(|s, _| {
-            crate::workspace::deliver_detached_events(
+            assert!(!crate::workspace::deliver_detached_events(
                 s,
                 &[WorkspaceEvent::Stopped {
                     workspace_id: "other-workspace".into(),
                     deleted: false,
                     temporary_retained: false,
                 }],
-            );
+            ));
         });
         settle_quiet(&mut rt).await;
         assert!(has_both_visible_enlarge_buttons(&rt));
@@ -791,14 +798,14 @@ fn catalogue_stopped_unbinds_active_tab_only_for_exact_workspace_and_connection(
             if let Some(l) = s.screen.launcher_mut() {
                 l.connection = Some(server_b.backend.clone());
             }
-            crate::workspace::deliver_detached_events(
+            assert!(!crate::workspace::deliver_detached_events(
                 s,
                 &[WorkspaceEvent::Stopped {
                     workspace_id: "owned".into(),
                     deleted: false,
                     temporary_retained: false,
                 }],
-            );
+            ));
         });
         settle_quiet(&mut rt).await;
         assert!(has_both_visible_enlarge_buttons(&rt));
@@ -809,14 +816,14 @@ fn catalogue_stopped_unbinds_active_tab_only_for_exact_workspace_and_connection(
             if let Some(l) = s.screen.launcher_mut() {
                 l.connection = Some(target.clone());
             }
-            crate::workspace::deliver_detached_events(
+            assert!(crate::workspace::deliver_detached_events(
                 s,
                 &[WorkspaceEvent::Stopped {
                     workspace_id: "owned".into(),
                     deleted: false,
                     temporary_retained: false,
                 }],
-            );
+            ));
         });
         settle_quiet(&mut rt).await;
         assert!(

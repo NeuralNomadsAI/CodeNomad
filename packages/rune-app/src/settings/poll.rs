@@ -51,6 +51,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let expired_backend = shared.observe_authentication_backend();
     let expired_sidecar_owner = expired_backend.as_ref().map(|b| b.client_id.clone());
     let mut expired = false;
+    let mut pictures_unbound = false;
     let mut renewing = false;
     #[cfg(not(target_arch = "wasm32"))]
     let mut direct_auth_expired: Option<Backend> = None;
@@ -99,7 +100,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
         }
         if unbind_expired {
-            crate::workspace::unbind_pictures_for_connection(s, &expired_client);
+            pictures_unbound = crate::workspace::unbind_pictures_for_connection(s, &expired_client);
         }
         if expired {
             s.phase = if renewing {
@@ -467,6 +468,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | changed
         | startup_changed
         | expired
+        | pictures_unbound
         | filters_changed
         | transcript_changed
         | diff_changed
