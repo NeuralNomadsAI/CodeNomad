@@ -1,6 +1,6 @@
 //! Client-handled native slash commands (`/btw`, `/compact`, `/undo`, `/redo`).
 use crate::{Phase, State, platform, strings::t};
-use codenomad_client::{Receiver, Sender, bounded, prompt_catalogue::Named};
+use codenomad_client::{Receiver, Sender, TryRecvError, bounded, prompt_catalogue::Named};
 use rune::Tx;
 use rune_theme_codenomad::{catalogue, layout};
 use std::rc::{Rc, Weak};
@@ -261,7 +261,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     if let Some(pending) = &s.composer.builtin_slash.pending {
-        if let Ok(result) = pending.replies.try_recv() {
+        let reply = pending.replies.try_recv();
+        if let Ok(result) = reply {
             let valid = pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
                 && current.as_ref() == Some(&pending.session);
             s.composer.builtin_slash.pending = None;
@@ -303,7 +304,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
             changed = true;
-        } else if pending.replies.is_closed() {
+        } else if let Err(TryRecvError::Closed) = reply {
             s.composer.builtin_slash.pending = None;
             changed = true;
         }

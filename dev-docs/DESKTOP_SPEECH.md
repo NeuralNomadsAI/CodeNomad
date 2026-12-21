@@ -52,6 +52,16 @@ in recovery. In the [cold switch fixture](../packages/rune-app/src/chat/cross_lo
 switching checkouts twice, A's [Send command](PROMPT_DELIVERY.md) carries
 `draft A edited` and one file. The late result reaches neither draft.
 
+### Releasing the microphone before the recording is ready
+
+The [deferred capture fixture](../packages/rune-app/src/composer/speech_tests.rs)
+releases the microphone and enters Shell mode while the recorder finishes.
+The [capture loop](../packages/rune-app/src/composer/speech/dictation.rs)
+keeps listening after `Empty`. The recorder queues `Finished` and exits.
+The queued audio reaches transcription once, and `preserved during finalization`
+appears in recovery. Cancelling before `Finished` leaves the transcription
+endpoint untouched.
+
 ## Native audio capture and limits
 
 - `packages/rune-app/src/platform/speech/wav.rs` defines `MAX_RECORDING_SECONDS = 120` and `MAX_WAV_BYTES = 44 + PCM_RATE * 2 * MAX_RECORDING_SECONDS`.
@@ -69,6 +79,19 @@ switching checkouts twice, A's [Send command](PROMPT_DELIVERY.md) carries
 
 - A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
 - Browser clients use the server's manual API dictation path.
+
+## A read-aloud request finishes without sound
+
+Check the two receivers in [chat playback](../packages/rune-app/src/chat/speech.rs).
+The first returns audio or a synthesis error. In the
+[message action fixture](../packages/rune-app/src/chat/message_actions/tests/dialogs_and_speech.rs),
+the speech endpoint returns 501 and the message action opens an error dialog.
+If playback starts, [`PlaybackHandle::done`](../packages/rune-app/src/platform/speech/playback.rs)
+reports `Finished` or `Failed`. A failure here also opens an error dialog.
+
+Both stages [keep the receiver after an empty poll](PROMPT_DELIVERY.md#a-reply-arrives-between-polls).
+Returning to the launcher or changing the input scope stops playback
+before the client applies a late result.
 
 ## Live voice conversation
 

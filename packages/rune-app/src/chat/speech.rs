@@ -7,7 +7,7 @@ use std::{
 
 #[cfg(test)]
 use codenomad_client::{Receiver, bounded};
-use codenomad_client::{Sender, speech::SpeechApiError};
+use codenomad_client::{Sender, TryRecvError, speech::SpeechApiError};
 
 use super::message_actions::ReturnFocus;
 use crate::{
@@ -328,7 +328,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
             s.transcript_display.messages.speech.stop();
             return true;
         }
-        if let Ok(result) = pending.replies.try_recv() {
+        let reply = pending.replies.try_recv();
+        if let Ok(result) = reply {
             let pending = s
                 .transcript_display
                 .messages
@@ -365,7 +366,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 }
             }
             changed = true;
-        } else if pending.replies.is_closed() {
+        } else if let Err(TryRecvError::Closed) = reply {
             s.transcript_display.messages.speech.synthesizing = None;
             changed = true;
         }
@@ -376,7 +377,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
             s.transcript_display.messages.speech.stop();
             return true;
         }
-        if let Ok(outcome) = active.handle.done.try_recv() {
+        let reply = active.handle.done.try_recv();
+        if let Ok(outcome) = reply {
             let return_focus = active.return_focus.clone();
             s.transcript_display.messages.speech.playing = None;
             if outcome == PlaybackOutcome::Failed {
@@ -389,7 +391,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 );
             }
             changed = true;
-        } else if active.handle.done.is_closed() {
+        } else if let Err(TryRecvError::Closed) = reply {
             s.transcript_display.messages.speech.playing = None;
             changed = true;
         }
