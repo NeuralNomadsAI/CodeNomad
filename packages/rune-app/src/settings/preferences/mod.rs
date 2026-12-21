@@ -188,7 +188,10 @@ impl Preferences {
                 self.local_locale = None;
             }
             self.parked_sidecar_writes.clear();
-            self.direct_updates.clear();
+            if let Some(previous) = &self.backend {
+                self.direct_updates
+                    .retain(|(owner, _)| !owner.client.same_connection(&previous.client));
+            }
             self.seen_drops.clear();
             self.closing_stream_client_id = None;
             self.binding_epoch = self.binding_epoch.wrapping_add(1);
@@ -364,6 +367,9 @@ impl Preferences {
         {
             return &mut self.direct_updates[idx].1;
         }
+        if self.direct_updates.len() >= 16 {
+            self.direct_updates.remove(0);
+        }
         self.direct_updates
             .push((source.clone(), DirectUpdates::default()));
         &mut self.direct_updates.last_mut().unwrap().1
@@ -392,16 +398,19 @@ impl Preferences {
     }
 
     pub(super) fn take_direct_updates(&mut self, target: Option<&Backend>) -> DirectUpdates {
-        let pending = std::mem::take(&mut self.direct_updates);
         let Some(target) = target else {
             return DirectUpdates::default();
         };
         let mut merged = DirectUpdates::default();
-        for (source, updates) in pending {
+        let mut remaining = Vec::new();
+        for (source, updates) in std::mem::take(&mut self.direct_updates) {
             if source.client.same_connection(&target.client) {
                 merged.merge(updates.full, updates.threads);
+            } else {
+                remaining.push((source, updates));
             }
         }
+        self.direct_updates = remaining;
         merged
     }
 

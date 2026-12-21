@@ -253,3 +253,86 @@ fn targeted_direct_update_preserves_other_thread_read_state_and_switching_cancel
     let _ = release_a_tx.send(());
     drop(server);
 }
+
+#[test]
+fn preferences_bind_preserves_other_backend_updates_and_agent_hint_respects_peer_health() {
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    let backend_a = Backend::unauthenticated("http://127.0.0.1:9001/").unwrap();
+    let backend_b = Backend::unauthenticated("http://127.0.0.1:9002/").unwrap();
+    let backend_c = Backend::unauthenticated("http://127.0.0.1:9003/").unwrap();
+
+    rt.update(|s, tx| {
+        // 1. Preferences::bind from A -> C drops A's queued Direct updates while preserving B's.
+        s.settings.shared.borrow_mut().bind(Some(backend_a.clone()));
+        crate::settings::invalidate_direct_thread(s, &backend_a, "dth_a");
+        crate::settings::invalidate_direct_thread(s, &backend_b, "dth_b");
+        s.settings.shared.borrow_mut().bind(Some(backend_c.clone()));
+        let a_updates = crate::settings::take_direct_updates(s, Some(&backend_a));
+        assert!(
+            !a_updates.full && a_updates.threads.is_empty(),
+            "rebinding away from A must drop A's pending Direct updates"
+        );
+        let b_updates = crate::settings::take_direct_updates(s, Some(&backend_b));
+        assert!(!b_updates.full);
+        assert_eq!(b_updates.threads.len(), 1);
+        assert!(b_updates.threads.contains("dth_b"));
+
+        // 2. AgentHint(true) from a hidden tab does not invalidate Direct when another tab on the
+        //    same backend is healthy, and does invalidate when no healthy stream exists.
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend_b.clone());
+        }
+        s.settings.shared.borrow_mut().bind(Some(backend_b.clone()));
+        let _ = crate::settings::take_direct_updates(s, Some(&backend_b));
+        crate::settings::connection_event_with_peer(
+            s,
+            &crate::transport::Event::AgentHint(true),
+            true,
+            true,
+        );
+        let suppressed = crate::settings::take_direct_updates(s, Some(&backend_b));
+        assert!(
+            !suppressed.full && suppressed.threads.is_empty(),
+            "healthy same-backend peer must suppress full Direct invalidation on AgentHint(true)"
+        );
+        crate::settings::connection_event_with_peer(
+            s,
+            &crate::transport::Event::AgentHint(true),
+            true,
+            false,
+        );
+        let hint_update = crate::settings::take_direct_updates(s, Some(&backend_b));
+        assert!(
+            hint_update.full,
+            "unhealthy backend must trigger full Direct invalidation on AgentHint(true)"
+        );
+
+        // 3. Targeted invalidation for the currently fetching thread keeps the in-flight read
+        //    running and leaves thread_dirty queued for a trailing refresh.
+        s.shell.direct.bound = Some(backend_b.clone());
+        s.shell.direct.opened = true;
+        s.shell.direct.view = View::Thread("dth_same".into());
+        let (cancel_tx, cancel_rx) = codenomad_client::bounded::<()>(1);
+        let (_out_tx, out_rx) = codenomad_client::bounded(1);
+        let generation = s.shell.direct.generation;
+        s.shell.direct.thread_in_flight = Some(super::InFlightThread {
+            generation,
+            thread_id: "dth_same".into(),
+            rx: out_rx,
+            _cancel: cancel_tx,
+        });
+        crate::settings::invalidate_direct_thread(s, &backend_b, "dth_same");
+        poll(s, tx);
+        assert!(
+            !cancel_rx.is_closed(),
+            "same-thread invalidation must not cancel the already in-flight read"
+        );
+        assert_eq!(
+            s.shell.direct.thread_dirty.as_deref(),
+            Some("dth_same"),
+            "same-thread invalidation must queue a trailing refresh"
+        );
+        s.shell.direct.thread_in_flight = None;
+        s.shell.direct.list_in_flight = None;
+    });
+}

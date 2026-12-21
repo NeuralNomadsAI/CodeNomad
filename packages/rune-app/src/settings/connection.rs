@@ -317,6 +317,15 @@ pub(crate) fn connection_event(
     event: &crate::transport::Event,
     affects_preferences: bool,
 ) {
+    connection_event_with_peer(s, event, affects_preferences, false);
+}
+
+pub(crate) fn connection_event_with_peer(
+    s: &State,
+    event: &crate::transport::Event,
+    affects_preferences: bool,
+    other_same_backend_healthy: bool,
+) {
     use codenomad_client::transport::{Event, WorkspaceEvent};
     match event {
         Event::Workspace(WorkspaceEvent::DeviceRequestsChanged) if affects_preferences => {
@@ -476,12 +485,22 @@ pub(crate) fn connection_event(
         }
         Event::AgentHint(true) => {
             let direct_source = direct_event_backend(s, affects_preferences);
-            let other_conv_healthy = direct_source.as_ref().is_some_and(|source| {
-                conversation_stream_clients_for(s, source)
-                    .iter()
-                    .any(|(id, healthy)| {
-                        *healthy && s.conversation_client_id.as_deref() != Some(id.as_str())
-                    })
+            let other_conv_healthy = other_same_backend_healthy
+                || direct_source.as_ref().is_some_and(|source| {
+                    conversation_stream_clients_for(s, source)
+                        .iter()
+                        .any(|(id, healthy)| {
+                            *healthy && s.conversation_client_id.as_deref() != Some(id.as_str())
+                        })
+                });
+            let catalogue_healthy = direct_source.as_ref().is_some_and(|source| {
+                s.screen.launcher().is_some_and(|l| {
+                    l.connection
+                        .as_ref()
+                        .is_some_and(|conn| conn.client.same_connection(&source.client))
+                        && l.workspace_stream_generation % 2 == 1
+                        && l.catalogue_watch.as_ref().is_some_and(|w| !w.is_offline())
+                })
             });
             if affects_preferences {
                 let mut prefs = s.settings.shared.borrow_mut();
@@ -492,7 +511,7 @@ pub(crate) fn connection_event(
                         .as_ref()
                         .is_some_and(|bound| bound.client.same_connection(&source.client))
                         && prefs.has_healthy_watch_stream();
-                    if !other_conv_healthy && !watch_healthy {
+                    if !other_conv_healthy && !watch_healthy && !catalogue_healthy {
                         prefs.invalidate_direct_all(source);
                     }
                 }
@@ -503,6 +522,7 @@ pub(crate) fn connection_event(
                 provider_transport(s, true);
             } else if let Some(source) = direct_source.as_ref()
                 && !other_conv_healthy
+                && !catalogue_healthy
             {
                 let mut prefs = s.settings.shared.borrow_mut();
                 let watch_healthy = prefs

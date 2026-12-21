@@ -578,23 +578,32 @@ fn preferences_watch_overflows_direct_thread_batch_to_full_invalidation() {
             }
             assert!(connected_full);
 
+            while woke_rx.try_recv().is_ok() {}
             let _ = send_burst_tx.try_send(());
-            // Allow the burst to fill past 128 without draining prematurely.
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            let mut overflow_full = false;
+            // Wait deterministically for all 129 wake transitions (128 buffered IDs + 1 overflow)
+            // before draining so the batch reliably crosses the cap without fixed sleeps.
+            let mut wakes = 0usize;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-            while tokio::time::Instant::now() < deadline && !overflow_full {
-                let (full, threads) = watch.take_direct_updates();
-                if full {
-                    assert!(threads.is_empty(), "full invalidation should drain thread list");
-                    overflow_full = true;
-                    break;
+            while wakes < 129 && tokio::time::Instant::now() < deadline {
+                if tokio::time::timeout(Duration::from_millis(200), woke_rx.recv())
+                    .await
+                    .is_ok_and(|res| res.is_ok())
+                {
+                    wakes += 1;
                 }
-                let _ = tokio::time::timeout(Duration::from_millis(100), woke_rx.recv()).await;
             }
+            assert_eq!(
+                wakes, 129,
+                "expected 129 wakes (128 buffered thread IDs + 1 overflow escalation)"
+            );
+            let (full, threads) = watch.take_direct_updates();
             assert!(
-                overflow_full,
+                full,
                 "exceeding 128 distinct direct thread updates must escalate to full invalidation"
+            );
+            assert!(
+                threads.is_empty(),
+                "full invalidation should drain thread list"
             );
 
             let _ = release_tx.try_send(());
