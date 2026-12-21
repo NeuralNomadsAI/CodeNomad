@@ -38,6 +38,8 @@ Solo una cuenta actual con la cuota agotada provoca el cambio; tener una alterna
 
 La selección automática actúa antes del envío y durante los reintentos por agotamiento de cuota con las credenciales guardadas aptas indicadas arriba. Cuando ninguna cuenta apta tiene cuota disponible, CodeNomad lee la hora de restablecimiento de la ventana agotada desde la lectura de uso del proveedor (tanto integrados como plugins) o desde la respuesta de error: si el restablecimiento ocurre en menos de 26 horas, programa el reintento nativo de OpenCode para esa hora (manteniendo el turno intacto hasta que lo detengas); de lo contrario detiene los reintentos repetidos. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
 
+Cuando se agota la cuota, la cabecera de la sesión muestra **Cuota agotada** y una cuenta atrás. Sobre el cuadro de texto aparecen la hora local del próximo reintento automático y el proveedor, si se conoce. El aviso desaparece al terminar la espera y no se guarda en el historial.
+
 ## Visibilidad de modelos, favoritos y Razonamiento {#models}
 
 1. Elige **Gestionar modelos** junto a un proveedor de modelos.

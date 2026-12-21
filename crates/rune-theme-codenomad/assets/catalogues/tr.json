@@ -2312,6 +2312,8 @@
   "sessionList.status.interrupted": "Kesildi",
   "sessionList.status.needsInput": "Girdi Gerekiyor",
   "sessionList.status.needsPermission": "İzin Gerekiyor",
+  "sessionList.status.quota": "Kota tükendi",
+  "sessionList.status.retryAt": "Otomatik yeniden deneme: {time}",
   "sessionList.status.retryToast": "{countdown}: {message} (Deneme {attempt})",
   "sessionList.status.retryTooltip": "{message} (Deneme {attempt})",
   "sessionList.status.retrying": "Yeniden deneniyor",

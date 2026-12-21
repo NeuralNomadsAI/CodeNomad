@@ -2312,6 +2312,8 @@
   "sessionList.status.interrupted": "अवरुद्ध",
   "sessionList.status.needsInput": "इनपुट आवश्यक छ",
   "sessionList.status.needsPermission": "अनुमति आवश्यक छ",
+  "sessionList.status.quota": "कोटा सकियो",
+  "sessionList.status.retryAt": "स्वचालित पुनः प्रयास: {time}",
   "sessionList.status.retryToast": "{countdown}: {message} (प्रयास {attempt})",
   "sessionList.status.retryTooltip": "{message} (प्रयास {attempt})",
   "sessionList.status.retrying": "पुन: प्रयास गर्दै",

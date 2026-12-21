@@ -38,6 +38,8 @@ Seul un compte courant au quota saturé déclenche un changement ; une alternati
 
 La sélection automatique s’applique avant l’envoi et lors des nouvelles tentatives après épuisement de quota pour les identifiants enregistrés admissibles ci-dessus. Lorsqu’aucun compte admissible n’a de quota disponible, CodeNomad lit l’heure de réinitialisation de la fenêtre saturée dans le lecteur d’utilisation du fournisseur (natif ou plugin) ou dans la réponse d’erreur : si la réinitialisation a lieu dans moins de 26 heures, il cale la nouvelle tentative native d’OpenCode sur cette heure (le tour reste en attente tant que vous ne l’interrompez pas) ; sinon il arrête les tentatives répétées. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
 
+Quand le quota est épuisé, l’en-tête de la session affiche **Quota épuisé** et un compte à rebours. Au-dessus de la zone de saisie, un avis indique l’heure locale de la prochaine tentative automatique et le fournisseur s’il est connu. Cet avis disparaît à la fin de l’attente et ne figure pas dans l’historique.
+
 ## Visibilité des modèles, favoris et Réflexion {#models}
 
 1. Choisissez **Gérer les modèles** à côté d’un fournisseur de modèles.

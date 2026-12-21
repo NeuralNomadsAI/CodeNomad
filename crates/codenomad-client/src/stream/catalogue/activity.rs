@@ -4,6 +4,58 @@ use super::{SessionActivityHint, SessionActivityKind, pending_observation};
 use crate::history::valid_id;
 use serde_json::Value;
 
+fn retry_is_quota(error: &Value, message: &str) -> bool {
+    // Keep typed limits aligned with provider_usage/quota_marks/parse.rs. A 429 alone
+    // can also mean short-term throttling. Never show the raw response body.
+    if matches!(
+        error["type"].as_str(),
+        Some(
+            "provider.quota"
+                | "provider.free-limit"
+                | "provider.go-limit"
+                | "provider.chatgpt-limit"
+                | "provider.chatgpt-workspace-limit"
+                | "provider.budget-limit"
+                | "provider.model-budget-limit"
+        )
+    ) {
+        return true;
+    }
+    if error["status"].as_u64() != Some(429) {
+        return false;
+    }
+    let quota = |text: &str| {
+        let lower = text.to_ascii_lowercase();
+        [
+            "quota",
+            "usage limit",
+            "usage_limit",
+            "out of credits",
+            "credit balance",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
+    };
+    quota(message)
+        || error["response"]["body"]
+            .as_str()
+            .is_some_and(|body| body.len() <= 16_384 && quota(body))
+}
+
+#[test]
+fn recognizes_usage_limits_without_treating_every_throttle_as_quota() {
+    use serde_json::json;
+    assert!(retry_is_quota(&json!({"type":"provider.go-limit"}), ""));
+    assert!(retry_is_quota(
+        &json!({"status":429,"response":{"body":"insufficient_quota"}}),
+        "Too many requests"
+    ));
+    assert!(!retry_is_quota(
+        &json!({"status":429}),
+        "Rate limit reached"
+    ));
+}
+
 impl Signals {
     pub(super) fn push_session_activity(
         &self,
@@ -56,18 +108,19 @@ impl Signals {
                     })
                     .unwrap_or(0);
                 let attempt = data["attempt"].as_u64().unwrap_or(1).min(u32::MAX as u64) as u32;
-                let message = Backend::extract_error_message(&data["error"])
-                    .unwrap_or_default()
-                    .chars()
-                    .take(512)
-                    .collect();
+                let message = Backend::extract_error_message(&data["error"]).unwrap_or_default();
+                let details = super::RetryDetails {
+                    next_ms,
+                    assistant_id: data["assistantMessageID"]
+                        .as_str()
+                        .filter(|id| valid_id(id))
+                        .map(str::to_owned),
+                    quota: retry_is_quota(&data["error"], &message),
+                    message,
+                };
                 (
                     data["sessionID"].as_str(),
-                    SessionActivityKind::Retrying {
-                        next_ms,
-                        attempt,
-                        message,
-                    },
+                    SessionActivityKind::Retrying { attempt, details },
                 )
             }
             Some("permission.asked") => {

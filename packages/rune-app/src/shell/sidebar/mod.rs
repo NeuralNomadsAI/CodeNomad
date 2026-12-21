@@ -1,5 +1,5 @@
 mod badges;
-pub(in crate::shell) use badges::format_retrying_in;
+pub(in crate::shell) use badges::{format_retrying_in, retry_duration};
 mod filter_bar;
 mod focus;
 mod menu;

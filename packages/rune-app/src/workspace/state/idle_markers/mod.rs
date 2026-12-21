@@ -39,7 +39,7 @@ pub(crate) enum SessionRowStatus {
     Retrying {
         seconds: u64,
         attempt: u32,
-        message: String,
+        details: codenomad_client::stream::RetryDetails,
     },
     Working,
     Compacting,
@@ -51,7 +51,7 @@ pub(crate) enum SessionRowStatus {
 struct RetryMarker {
     next_at: f64,
     attempt: u32,
-    message: String,
+    details: codenomad_client::stream::RetryDetails,
     last_seconds: u64,
     recovering: bool,
 }

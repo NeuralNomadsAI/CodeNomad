@@ -6,6 +6,7 @@ pub(crate) mod notifications;
 mod panels;
 pub(crate) use panels::HEADER_MENU_TRIGGER;
 pub(crate) mod render;
+mod retry;
 mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;

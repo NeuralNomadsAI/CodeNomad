@@ -363,6 +363,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                     layout,
                 )
             }))
+            .children(s.shell.retry_notice(s))
             .child(
                 agent_view::view(s, cx, chat::active_session(s), |id| {
                     (s.workspace_hooks.chat().session_parent_id)(s, id)

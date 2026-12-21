@@ -2312,6 +2312,8 @@
   "sessionList.status.interrupted": "הופסק",
   "sessionList.status.needsInput": "נדרש קלט",
   "sessionList.status.needsPermission": "נדרש אישור",
+  "sessionList.status.quota": "המכסה נוצלה",
+  "sessionList.status.retryAt": "ניסיון חוזר אוטומטי: {time}",
   "sessionList.status.retryToast": "{countdown}: {message} (ניסיון {attempt})",
   "sessionList.status.retryTooltip": "{message} (ניסיון {attempt})",
   "sessionList.status.retrying": "מנסה שוב",

@@ -155,7 +155,7 @@ impl Tracker {
         session_id: &str,
         next_at: f64,
         attempt: u32,
-        message: String,
+        details: codenomad_client::stream::RetryDetails,
         known_parent: Option<Option<&str>>,
         now: f64,
         keep_unseen_subagent_idle_status: bool,
@@ -173,7 +173,7 @@ impl Tracker {
         let retry_changed = entry.retry.as_ref().is_none_or(|prev| {
             prev.attempt != attempt
                 || prev.last_seconds != last_seconds
-                || prev.message != message
+                || prev.details != details
                 || prev.recovering
                 || prev.next_at.to_bits() != next_at.to_bits()
         });
@@ -190,7 +190,7 @@ impl Tracker {
         entry.retry = Some(RetryMarker {
             next_at,
             attempt,
-            message,
+            details,
             last_seconds,
             recovering: false,
         });
@@ -277,7 +277,7 @@ impl Tracker {
             return Some(SessionRowStatus::Retrying {
                 seconds,
                 attempt: retry.attempt,
-                message: retry.message.clone(),
+                details: retry.details.clone(),
             });
         }
         if marker.working {
