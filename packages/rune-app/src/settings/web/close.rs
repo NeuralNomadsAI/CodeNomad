@@ -31,6 +31,7 @@ pub(in crate::settings) fn finish_server_open(s: &mut State) {
 }
 
 pub(super) fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
+    panel.deferred_open = None;
     if panel.config_files.busy()
         || panel.memory_editor.busy()
         || panel.sidecars.busy()
@@ -175,7 +176,7 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.config_files = Default::default();
     if matches!(
         panel.section,
-        Section::OpenCode | Section::Remote | Section::ConfigFiles
+        Section::OpenCode | Section::Remote | Section::Servers | Section::ConfigFiles
     ) {
         panel.section = Section::General;
     }

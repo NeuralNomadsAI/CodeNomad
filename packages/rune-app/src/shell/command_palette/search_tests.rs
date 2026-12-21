@@ -603,6 +603,22 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     assert_eq!(about.shortcut(&rt_shortcut.state).as_deref(), Some("F7"));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn attested_host_workspace_state(
+    server_id: &str,
+    capabilities: &[&str],
+    allows_servers: bool,
+) -> crate::State {
+    let mut s = attested_workspace_state(server_id, capabilities);
+    if let Some(l) = s.screen.launcher_mut() {
+        l.server_id = Some(server_id.into());
+        l.version_meta = allows_servers.then(crate::launcher::VersionMeta::fixture_local_servers);
+    }
+    settings::fixture_config_doc(&mut s, json!({ "settings": { "multiBackend": true } }));
+    settings::fixture_state(&mut s, json!({}));
+    s
+}
+
 #[test]
 fn search_only_settings_sections_keep_empty_catalog_unchanged_and_localize_across_locales() {
     let mut s = workspace_state(1);
@@ -615,11 +631,20 @@ fn search_only_settings_sections_keep_empty_catalog_unchanged_and_localize_acros
         [
             "settings-conversation",
             "settings-hotkeys",
+            "settings-servers",
             "settings-missions",
             "settings-stats",
+            "settings-config-files",
             "settings-advanced",
         ]
     );
+    let cold_ids = [
+        "settings-conversation",
+        "settings-hotkeys",
+        "settings-missions",
+        "settings-stats",
+        "settings-advanced",
+    ];
 
     // Explicit query parameter is authoritative, never s.command_palette.query.text.
     s.command_palette.query_for_test("stats");
@@ -628,6 +653,10 @@ fn search_only_settings_sections_keep_empty_catalog_unchanged_and_localize_acros
         assert!(commands::collect_search_settings_sections(&s, "   \t  ").is_empty());
     });
     s.command_palette.query_for_test("");
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let host_capable =
+        attested_host_workspace_state("palette-host", &["service-usage", "config-files"], true);
 
     for locale in SUPPORTED_LOCALES {
         strings::with_locale(locale, || {
@@ -640,39 +669,52 @@ fn search_only_settings_sections_keep_empty_catalog_unchanged_and_localize_acros
                 );
             }
 
-            let sections = commands::collect_search_settings_sections(&s, "q");
-            let ids: Vec<&str> = sections.iter().map(|item| item.id).collect();
-            assert_eq!(ids, expected_ids);
+            let unattested_ids: Vec<&str> = commands::collect_search_settings_sections(&s, "q")
+                .into_iter()
+                .map(|item| item.id)
+                .collect();
+            assert_eq!(unattested_ids, cold_ids);
 
-            let settings_title = strings::t("settings.title");
-            let mut scratch = search::SearchScratch::default();
-            for (item, section) in sections.iter().zip(settings::PaletteSection::ALL) {
-                assert!(!base_ids.contains(item.id));
-                assert_eq!(item.label.as_ref(), section.label());
-                assert!(
-                    !item.label.is_empty()
-                        && !item.label.starts_with("settings.")
-                        && !item.label.starts_with("commands."),
-                    "unlocalized label for `{}` in {locale}: {:?}",
-                    item.id,
-                    item.label
-                );
-                assert_eq!(item.context, Some(settings_title));
-                assert_eq!(item.category, commands::Category::System);
-                assert_eq!(item.shortcut_id, None);
-                assert!(!item.disabled);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let host_base_ids: HashSet<&str> = commands::collect(&host_capable)
+                    .into_iter()
+                    .map(|item| item.id)
+                    .collect();
+                let sections = commands::collect_search_settings_sections(&host_capable, "q");
+                let ids: Vec<&str> = sections.iter().map(|item| item.id).collect();
+                assert_eq!(ids, expected_ids);
 
-                let combined = format!("{settings_title} {}", section.label());
-                let search::QueryParse::Ready(prepared) =
-                    search::PreparedQuery::parse(locale, &combined)
-                else {
-                    panic!("expected ready query for `{combined}` in {locale}");
-                };
-                assert!(
-                    item.rank(&prepared, &mut scratch).is_some(),
-                    "`{}` must match `{combined}` in {locale}",
-                    item.id
-                );
+                let settings_title = strings::t("settings.title");
+                let mut scratch = search::SearchScratch::default();
+                for (item, section) in sections.iter().zip(settings::PaletteSection::ALL) {
+                    assert!(!host_base_ids.contains(item.id));
+                    assert_eq!(item.label.as_ref(), section.label());
+                    assert!(
+                        !item.label.is_empty()
+                            && !item.label.starts_with("settings.")
+                            && !item.label.starts_with("commands."),
+                        "unlocalized label for `{}` in {locale}: {:?}",
+                        item.id,
+                        item.label
+                    );
+                    assert_eq!(item.context, Some(settings_title));
+                    assert_eq!(item.category, commands::Category::System);
+                    assert_eq!(item.shortcut_id, None);
+                    assert!(!item.disabled);
+
+                    let combined = format!("{settings_title} {}", section.label());
+                    let search::QueryParse::Ready(prepared) =
+                        search::PreparedQuery::parse(locale, &combined)
+                    else {
+                        panic!("expected ready query for `{combined}` in {locale}");
+                    };
+                    assert!(
+                        item.rank(&prepared, &mut scratch).is_some(),
+                        "`{}` must match `{combined}` in {locale}",
+                        item.id
+                    );
+                }
             }
         });
     }
@@ -711,6 +753,31 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
         let _ = pane;
         settings::close(&mut s);
     }
+
+    let activate_section = |state, query: &str, id: &str, pane: &str, use_click: bool| {
+        let mut rt = runtime(state);
+        send_key(&mut rt, Key::Command('p'), primary_mods(true));
+        assert!(is_open(&rt.state));
+        rt.paste(query);
+        settle(&mut rt);
+        assert!(!settings::has_window(&rt.state));
+        if use_click {
+            click(&mut rt, &item_key(id));
+        } else {
+            assert_eq!(
+                search_active_descendant(&rt).as_deref(),
+                Some(item_key(id).as_str())
+            );
+            send_key(&mut rt, Key::Enter, Mods::default());
+        }
+        assert!(!is_open(&rt.state));
+        assert!(settings::has_window(&rt.state));
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        assert_eq!(settings::preferences_requested(&rt.state), Some(pane));
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        let _ = pane;
+        settings::close(&mut rt.state);
+    };
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -761,6 +828,124 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         assert_eq!(settings::preferences_requested(&with_stats), Some("stats"));
         settings::close(&mut with_stats);
+
+        // Host-gated Servers and Config Files stay hidden and inert without established host
+        // support, including when only a relayed saved server advertises them, and open cleanly
+        // when attested on the real Preferences host.
+        for id in ["settings-servers", "settings-config-files"] {
+            let mut unattested = workspace_state(1);
+            commands::execute(&mut unattested, id, &mut tx);
+            assert!(!settings::has_window(&unattested));
+        }
+
+        let mut host_ready =
+            attested_host_workspace_state("palette-host-ready", &["config-files"], true);
+        strings::with_locale("en", || {
+            let empty = visible_entries_for_query(&host_ready, "");
+            for id in ["settings-servers", "settings-config-files"] {
+                assert!(!empty.iter().any(|entry| entry.command_id() == Some(id)));
+            }
+            for (query, expected_id) in [
+                ("settings servers", "settings-servers"),
+                ("settings config files", "settings-config-files"),
+            ] {
+                let matches = visible_entries_for_query(&host_ready, query);
+                assert_groups_contiguous(&matches);
+                assert_eq!(
+                    matches.first().and_then(PaletteEntry::command_id),
+                    Some(expected_id)
+                );
+            }
+        });
+        activate_section(
+            attested_host_workspace_state("palette-host-enter", &["config-files"], true),
+            "settings servers",
+            "settings-servers",
+            "servers",
+            false,
+        );
+        activate_section(
+            attested_host_workspace_state("palette-host-click", &["config-files"], false),
+            "settings config files",
+            "settings-config-files",
+            "config-files",
+            true,
+        );
+
+        settings::fixture_config_doc(
+            &mut host_ready,
+            json!({ "settings": { "multiBackend": false } }),
+        );
+        strings::with_locale("en", || {
+            let ids: Vec<&str> = commands::collect_search_settings_sections(&host_ready, "servers")
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+            assert!(!ids.contains(&"settings-servers") && ids.contains(&"settings-config-files"));
+        });
+        commands::execute(&mut host_ready, "settings-servers", &mut tx);
+        assert!(!settings::has_window(&host_ready));
+
+        // Relayed saved server with config-files + allows_servers must not unlock home host targets.
+        let bare_home = crate::files::test_http::Http::attested("palette-home-bare", &[]);
+        let profile = codenomad_client::settings::servers::RemoteServerProfile {
+            id: "relayed-capable".into(),
+            name: "Relayed".into(),
+            base_url: "https://relayed.example/".into(),
+            skip_tls_verify: false,
+            tls_pin: None,
+            ssh: None,
+            extra: Default::default(),
+        };
+        let (bare_home, relayed_backend) = crate::platform::block_on(async move {
+            let host = bare_home.backend.clone();
+            let reply = tokio::spawn(async move {
+                let body = br#"{"serverId":"relayed-srv","apiContract":1,"capabilities":["config-files"]}"#;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nX-CodeNomad-Backend-Authority: {}\r\nContent-Length: {}\r\n\r\n",
+                    "r".repeat(43),
+                    body.len()
+                );
+                bare_home.accept().await.send(&header, body).await;
+                bare_home
+            });
+            let remote = codenomad_client::settings::servers::admit_profile(&host, &profile)
+                .await
+                .unwrap();
+            (reply.await.unwrap(), (profile, remote))
+        });
+        let mut relayed_only = workspace_state(1);
+        settings::fixture_backend(&mut relayed_only, bare_home.backend.clone());
+        settings::fixture_config_doc(
+            &mut relayed_only,
+            json!({ "settings": { "multiBackend": true } }),
+        );
+        settings::fixture_state(&mut relayed_only, json!({}));
+        if let Some(l) = relayed_only.screen.launcher_mut() {
+            l.connection = Some(bare_home.backend);
+            l.server_id = Some("palette-home-bare".into());
+            l.version_meta = None;
+            crate::launcher::saved_server::activate(
+                l,
+                Some(crate::launcher::saved_server::Selection::fixture_connected(
+                    relayed_backend.0,
+                    relayed_backend.1,
+                    "relayed-srv".into(),
+                )),
+            );
+            l.version_meta = Some(crate::launcher::VersionMeta::fixture_local_servers());
+        }
+        strings::with_locale("en", || {
+            let ids: Vec<&str> = commands::collect_search_settings_sections(&relayed_only, "s")
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+            assert!(!ids.contains(&"settings-servers") && !ids.contains(&"settings-config-files"));
+        });
+        for id in ["settings-servers", "settings-config-files"] {
+            commands::execute(&mut relayed_only, id, &mut tx);
+            assert!(!settings::has_window(&relayed_only));
+        }
     }
 
     // End-to-end palette search: empty query omits search-only sections, non-empty search ranks
@@ -794,38 +979,10 @@ fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_
         }
     });
 
-    let mut rt_enter = runtime(workspace_state(1));
-    send_key(&mut rt_enter, Key::Command('p'), primary_mods(true));
-    assert!(is_open(&rt_enter.state));
-    rt_enter.paste("missions");
-    settle(&mut rt_enter);
-    assert_eq!(
-        search_active_descendant(&rt_enter).as_deref(),
-        Some(item_key("settings-missions").as_str())
-    );
-    send_key(&mut rt_enter, Key::Enter, Mods::default());
-    assert!(!is_open(&rt_enter.state));
-    assert!(settings::has_window(&rt_enter.state));
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    assert_eq!(
-        settings::preferences_requested(&rt_enter.state),
-        Some("missions")
-    );
-    settings::close(&mut rt_enter.state);
-
-    let mut rt_click = runtime(workspace_state(1));
-    send_key(&mut rt_click, Key::Command('p'), primary_mods(true));
-    assert!(is_open(&rt_click.state));
-    rt_click.paste("settings stats");
-    settle(&mut rt_click);
-    assert!(!settings::has_window(&rt_click.state));
-    click(&mut rt_click, &item_key("settings-stats"));
-    assert!(!is_open(&rt_click.state));
-    assert!(settings::has_window(&rt_click.state));
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    assert_eq!(
-        settings::preferences_requested(&rt_click.state),
-        Some("stats")
-    );
-    settings::close(&mut rt_click.state);
+    for (query, id, pane, use_click) in [
+        ("missions", "settings-missions", "missions", false),
+        ("settings stats", "settings-stats", "stats", true),
+    ] {
+        activate_section(workspace_state(1), query, id, pane, use_click);
+    }
 }

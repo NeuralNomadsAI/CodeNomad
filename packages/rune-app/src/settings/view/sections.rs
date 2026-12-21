@@ -301,6 +301,7 @@ pub(super) fn content(
                 |s: &mut Window| &mut *s.info,
                 Some(|s: &mut Window| {
                     if s.section == Section::Info && s.confirm_close.is_none() && !s.closing {
+                        s.deferred_open = None;
                         s.info.close();
                         s.section = Section::Remote;
                     }

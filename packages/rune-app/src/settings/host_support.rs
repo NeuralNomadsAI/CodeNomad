@@ -1,9 +1,62 @@
-use super::{Preferences, ServerOwner};
+use super::{Preferences, ServerOwner, responsive::Section};
 use crate::platform;
 use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
 use std::sync::atomic::Ordering;
 
 type Stamp = (u64, u64, u64);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DeferredOpen {
+    section: Section,
+    binding_epoch: u64,
+    owner: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DeferredOutcome {
+    Ready(Section),
+    Pending,
+    Invalid,
+}
+
+impl DeferredOpen {
+    pub fn new(prefs: &Preferences, section: Section) -> Option<Self> {
+        let owner = prefs.backend.as_ref()?.client_id.clone();
+        Some(Self {
+            section,
+            binding_epoch: prefs.binding_epoch(),
+            owner,
+        })
+    }
+
+    pub fn section(&self) -> Section {
+        self.section
+    }
+
+    pub fn resolve(
+        &self,
+        support: &HostSupport,
+        prefs: &Preferences,
+        can_open: bool,
+    ) -> DeferredOutcome {
+        if prefs.binding_epoch() != self.binding_epoch
+            || !prefs.can_retry()
+            || prefs.transport_lost()
+            || prefs.backend.as_ref().is_none_or(|backend| {
+                backend.client_id != self.owner || !ServerOwner::backend_verified(backend)
+            })
+        {
+            return DeferredOutcome::Invalid;
+        }
+        if can_open {
+            DeferredOutcome::Ready(self.section)
+        } else if support.can_defer(prefs, self.section) {
+            DeferredOutcome::Pending
+        } else {
+            DeferredOutcome::Invalid
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Capabilities {
@@ -157,9 +210,45 @@ impl HostSupport {
         self.current(prefs) && self.loaded && !self.capabilities.local
     }
 
+    pub fn failed(&self, prefs: &Preferences) -> bool {
+        self.current(prefs) && self.failed
+    }
+
+    pub fn resolved(&self, prefs: &Preferences) -> bool {
+        self.current(prefs) && (self.loaded || self.failed)
+    }
+
     #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn local_failed(&self, prefs: &Preferences) -> bool {
-        self.current(prefs) && self.failed
+        self.failed(prefs)
+    }
+
+    pub fn section_unsupported(&self, prefs: &Preferences, section: Section) -> bool {
+        match section {
+            #[cfg(any(target_arch = "wasm32", mobile, test))]
+            Section::Remote | Section::OpenCode => self.local_unsupported(prefs),
+            Section::Servers => !prefs.multi_backend() || self.servers_unsupported(prefs),
+            Section::ConfigFiles => self.config_files_unsupported(prefs),
+            _ => false,
+        }
+    }
+
+    pub fn can_defer(&self, prefs: &Preferences, section: Section) -> bool {
+        let deferrable = match section {
+            Section::Servers | Section::ConfigFiles => true,
+            #[cfg(any(target_arch = "wasm32", mobile, test))]
+            Section::Remote | Section::OpenCode => true,
+            _ => false,
+        };
+        deferrable
+            && prefs.can_retry()
+            && !prefs.transport_lost()
+            && prefs
+                .backend
+                .as_ref()
+                .is_some_and(ServerOwner::backend_verified)
+            && !self.resolved(prefs)
+            && !self.section_unsupported(prefs, section)
     }
 
     pub fn is_local(&self, prefs: &Preferences) -> bool {
@@ -179,7 +268,7 @@ impl HostSupport {
     }
 
     pub fn config_files_failed(&self, prefs: &Preferences) -> bool {
-        self.current(prefs) && self.failed
+        self.failed(prefs)
     }
 
     pub fn config_files_unsupported(&self, prefs: &Preferences) -> bool {

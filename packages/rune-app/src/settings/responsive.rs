@@ -136,11 +136,13 @@ impl Section {
 pub(crate) struct PaletteSection(Section);
 
 impl PaletteSection {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self(Section::Conversation),
         Self(Section::Shortcuts),
+        Self(Section::Servers),
         Self(Section::Missions),
         Self(Section::Stats),
+        Self(Section::ConfigFiles),
         Self(Section::Advanced),
     ];
 

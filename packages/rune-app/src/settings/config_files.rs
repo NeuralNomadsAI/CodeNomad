@@ -103,6 +103,10 @@ impl Editor {
         self.write.is_some()
     }
 
+    pub fn has_confirm(&self) -> bool {
+        self.confirm.is_some()
+    }
+
     #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn has_unconfirmed_write(&self) -> bool {
         self.busy() || !self.unconfirmed_writes.is_empty()

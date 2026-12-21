@@ -34,7 +34,7 @@ pub(super) struct Panel {
     pub(super) shown: bool,
     pub(super) section: Section,
     pub(super) narrow: NarrowState,
-    pub(super) deferred_open: Option<Section>,
+    pub(super) deferred_open: Option<super::host_support::DeferredOpen>,
     pub(super) pending_section: Option<Section>,
     after_palette_save: Option<(u64, AfterPaletteSave)>,
     pub(super) general: super::general::Controls,
@@ -129,7 +129,12 @@ impl Panel {
 
     #[cfg(any(target_arch = "wasm32", test))]
     pub(in crate::settings) fn on_pairing_lost(&mut self) {
+        self.deferred_open = None;
         self.push.on_disconnect();
+    }
+
+    pub(super) fn host_section_blocked(&self, prefs: &Preferences, section: Section) -> bool {
+        self.shown && (self.scope.section_unsupported(prefs, section) || self.scope.failed(prefs))
     }
 
     pub(super) fn sidecars_allowed(&self, prefs: &Preferences) -> bool {
