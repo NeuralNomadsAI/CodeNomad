@@ -150,7 +150,12 @@ In `both_1`, advance the command to `CMD_END`. The diff still shows
 separate `PagedText` values for the automation and **Requested diff**,
 using `Arc<str>` and pages of up to 10,000 UTF-16 units. NUL disables
 copy. `PagedIdentity` includes the target session so reusing a request
-ID in another session invalidates the old page and copy controls.
+ID in another session invalidates the old page and copy controls. Paged
+diff, command, and code panes plus overflowing tool lists use the shared
+focusable `tool_card::readable_tool_pane` (`role="region"` with a
+localized label) bounded by `interruption::panel`
+so keyboard `Tab`, `PageUp`/`PageDown`, `Home`/`End`, and arrows read
+the full text inside the dock without skipping clipped lines.
 
 ## Did a permission reply reach the server?
 

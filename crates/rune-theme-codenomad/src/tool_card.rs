@@ -286,15 +286,35 @@ pub fn rail_wrap_button<S: 'static>(
         .build()
 }
 
-/// Bounded scrollable tool output container (15 compact / 30 large lines at Solid's 1.4em unit).
-pub fn tool_pane(content: El, large: bool) -> El {
+fn bounded_tool_pane(content: El, large: bool, max_height: Option<f32>) -> El {
+    let default_max = tool_lines(if large { 30 } else { 15 });
+    let max_h = max_height
+        .filter(|h| h.is_finite() && *h > 0.0)
+        .map_or(default_max, |h| default_max.min(h));
     col()
         .w_full()
-        .max_h(tool_lines(if large { 30 } else { 15 }))
+        .max_h(max_h)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .child(content)
+}
+
+/// Bounded scrollable tool output container (15 compact / 30 large lines at Solid's 1.4em unit).
+pub fn tool_pane(content: El, large: bool) -> El {
+    bounded_tool_pane(content, large, None)
+}
+
+/// Keyboard-focusable bounded scrollable reading pane (`role="region"` with localized label, inset
+/// focus ring, and outer viewport height cap so keyboard paging stays inside an enclosing scroll
+/// region without skipping clipped lines).
+pub fn readable_tool_pane(content: El, large: bool, label: &str, max_height: f32) -> El {
+    let pane = bounded_tool_pane(content, large, Some(max_height))
+        .role("region")
+        .label(label)
+        .focusable(true);
+    crate::list_row::apply_focus_ring(pane, dark(), crate::list_row::RowFocusRing::Default)
+        .focus_ring_radius(0.0)
 }
 
 /// Shared thin small monospace code container used by both syntax-highlighted and ANSI tool output.
