@@ -5,7 +5,12 @@ Direct threads provide a short, human-facing messaging layer above raw session t
 ## Ownership and identity
 
 - Every thread (`dth_<hex>`) is persisted atomically under `<data>/direct-threads.json` (`packages/server-rs/src/direct/store.rs`) with owner-only permissions (`fs_util::private_io`) and bounded capacity (128 threads, 200 messages per thread, 4 MiB store ceiling with automatic byte-budget compaction preserving headroom for delivery and read updates).
-- Every thread binds server-side to an immutable canonical `target.sessionId` and its resolved workspace directory (`worktrees::ownership::resolve_session_directory`), plus optional `missionId` display metadata. Display `title` and `label` fields never control routing or authorization.
+- `target.sessionId` fixes the destination. A new agent publication updates
+  `target.directory` in the [store](../packages/server-rs/src/direct/store.rs).
+  Delivery reads the session's current location and uses
+  [`resolve_session_owner`](../packages/server-rs/src/worktrees/ownership/mod.rs)
+  to find the owning workspace and canonical directory. `missionId`, `title`
+  and `label` are display metadata.
 - Schedule carrier sessions (`opencode_wire::is_carrier_session`) and unowned locations are refused.
 - Agents act only through the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
 
@@ -23,7 +28,39 @@ All `/api/direct/*` responses carry `Cache-Control: no-store`. Mutations publish
 ## Idempotency, delivery, and authority boundaries
 
 - Agent `publish` accepts an optional `clientMessageId` and deduplicates retries within the thread.
-- Human replies require `clientMessageId`. The server serializes concurrent retries per `(threadId, clientMessageId)`, holds the owned lock inside the detached delivery task so mid-flight disconnects cannot overlap retries, and persists the reply as `Pending` with one ascending OpenCode `msg_...` ID before dispatching upstream.
-- Before retrying a previous unconfirmed attempt, `packages/server-rs/src/direct/delivery.rs` pins one daemon endpoint and inspects `GET /api/session/{sessionId}/message/{messageId}`: if the persisted `opencodeMessageId` is confirmed present (`type: "user"`), the reply settles as `Delivered` without a second `POST /api/session/{sessionId}/prompt`; it re-sends once with the same ID only on OpenCode's structured `MessageNotFoundError` matching `(sessionID, messageID)`, and fails closed on unmarked 404 or transport errors.
-- Before `POST /api/session/{sessionId}/prompt` (`delivery: "steer"`, separate from CodeNomad's composer prompt queue), `delivery.rs` synchronizes the profile environment (`PUT /api/session/{sessionId}/environment`, fail-closed), refreshes Supervised session permissions when needed (`sessions::permission_mode::refresh_before_send_with_budget`), and re-verifies caller principal liveness and endpoint identity. Each prompt carries explicit framing stating that a direct-thread message does not grant permission approval, answer a native form, or record a Wayfinder human gate.
+- Human replies require `clientMessageId`. Reuse it for retries of the same
+  reply. The [route](../packages/server-rs/src/direct/routes.rs) serializes
+  requests by `(threadId, clientMessageId)`. Its detached task holds the lock
+  through delivery and settlement even if the caller disconnects.
+- Direct replies use `delivery: "steer"` outside the [composer queue](PROMPT_DELIVERY.md).
+  The prompt framing reserves permission decisions, native Form answers and
+  Wayfinder gates for their dedicated controls.
 - Agent messages and human replies accept a typed `sourceRef` (`kind`, `id`, optional `version`) so downstream approval workflows can reference exact artifact versions without conflating conversational replies with formal approvals.
+
+### Did the reply reach the session?
+
+Check `message.delivery.status` even on HTTP 200. In the
+[reconnect fixture](../packages/server-rs/src/direct/tests.rs), the simulated
+service records the prompt for `clientMessageId: "drop-after-save"` before
+the delivery request fails. The reply returns `failed`
+and the question still needs an answer. Retrying resolves it with one native
+prompt POST across both requests.
+
+[`prepare_user_reply`](../packages/server-rs/src/direct/store.rs) persists a
+pending reply with a stable `opencodeMessageId` before dispatch. While the
+reply remains in the thread, the same client ID retrieves that stored reply.
+An already delivered reply returns immediately. After a recorded attempt,
+[`deliver_reply`](../packages/server-rs/src/direct/delivery.rs) checks
+`GET /api/session/{sessionId}/message/{messageId}` on the pinned endpoint:
+
+| Evidence | Decision |
+|---|---|
+| Matching user message ID and matching `sessionID` if supplied | Mark delivered and return `deduplicated: true`. |
+| 404 with `MessageNotFoundError` matching both IDs | Run the send checks again and reuse the OpenCode ID. |
+| Generic 404, malformed success or transport failure | Keep delivery failed and skip the POST. |
+
+For a fresh attempt, the server writes the [session environment](SESSION_ENVIRONMENT.md)
+and refreshes Supervised permissions if needed. It rechecks the caller, endpoint,
+workspace, directory and permission state before recording the attempt and
+sending `POST /api/session/{sessionId}/prompt`. In the fixture, moving the
+session outside the owned project after the environment PUT stops that POST.
