@@ -487,7 +487,7 @@ fn error_notice(name: &str, error: SnapshotError) -> String {
 
 fn set_error(s: &mut State, name: &str, error: SnapshotError, tx: &mut Tx) {
     let message = error_notice(name, error);
-    layout::announce_polite(tx, message.as_str());
+    layout::announce_polite(tx, &message);
     s.composer.device.set_notice(message);
 }
 
