@@ -178,9 +178,15 @@ fn context_meter_button_opens_dialog_and_escape_restores_focus() {
     );
     settle(&mut rt);
 
-    // Keyboard Enter on focused context meter opens the dialog.
+    // Keyboard Enter on focused context meter opens the dialog (focusable via cx.web_focus()).
     rt.update(|_, tx| tx.focus(CONTEXT_METER_KEY, true));
     settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some(CONTEXT_METER_KEY) && el.focused),
+        "context-meter must be keyboard-focusable under shared web_focus"
+    );
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods::default(),
@@ -231,4 +237,80 @@ fn context_meter_button_opens_dialog_and_escape_restores_focus() {
     settle(&mut rt);
     assert!(rt.find(STEPS_PROMPT_CHART_KEY).is_some());
     assert!(rt.find(STEPS_DELTA_CHART_KEY).is_some());
+}
+
+#[test]
+fn narrow_mobile_twelve_step_delta_chart_bounds_ticks_and_preserves_accessible_steps() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            let points: Vec<StepPointView> = (1..=12)
+                .map(|seq| StepPointView {
+                    label: format!("#{seq}"),
+                    prompt: 10_000.0 + seq as f32 * 1_000.0,
+                    delta: if seq % 4 == 0 { -4_000.0 } else { 2_500.0 },
+                })
+                .collect();
+            layout::render(cx, |_| {
+                let mut body = sample_body(false, None, None);
+                if let InspectorBody::Ready { steps, .. } = &mut body {
+                    steps.points = points;
+                }
+                let dlg = dialog(
+                    InspectorDialogProps {
+                        title: "Context usage",
+                        close_label: "Close context usage",
+                        refresh_label: "Refresh",
+                        cancel_label: "Cancel",
+                        loading: false,
+                        touch: true,
+                        viewport: (360.0, 640.0),
+                        focus_return: CONTEXT_METER_KEY,
+                        body,
+                    },
+                    InspectorActions {
+                        on_close: Box::new(|_: &mut (), _| {}),
+                        on_refresh: Box::new(|_: &mut (), _| {}),
+                        on_cancel: Box::new(|_: &mut (), _| {}),
+                        on_toggle_info: Box::new(|_: &mut ()| {}),
+                        on_hover_prompt: Box::new(|_: &mut (), _| {}),
+                        on_hover_delta: Box::new(|_: &mut (), _| {}),
+                        on_key: Box::new(|_: &mut (), _, _| false),
+                    },
+                );
+                layout::with_overlays(col().full_width().full_height(), [dlg])
+            })
+        },
+        (360.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.016);
+    rt.frame(0.016);
+    rt.frame(0.016);
+
+    let elements = rt.elements();
+    for idx in 0..12 {
+        let key = format!("context-inspector-steps-delta-band-{idx}");
+        let band = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key.as_str()))
+            .unwrap_or_else(|| panic!("missing accessible delta band {key}"));
+        let expected_seq = format!("#{}", idx + 1);
+        assert!(
+            band.label
+                .as_deref()
+                .is_some_and(|l| l.contains(&expected_seq)),
+            "delta band {idx} missing sequence label {expected_seq}: {:?}",
+            band.label
+        );
+    }
+    let neg = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-inspector-steps-delta-band-3"))
+        .expect("negative delta band 3");
+    assert!(
+        neg.label.as_deref().is_some_and(|l| l.contains("-4K")),
+        "negative delta missing from accessible label: {:?}",
+        neg.label
+    );
 }

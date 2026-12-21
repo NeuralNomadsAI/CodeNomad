@@ -81,7 +81,7 @@ fn resolve(s: &State) -> Option<TargetRef<'_>> {
         return None;
     }
     let launcher = s.screen.launcher();
-    if launcher.is_some_and(|l| l.project.is_none()) {
+    if launcher.is_some_and(|l| l.project.is_none() || l.connection.is_none()) {
         return None;
     }
     let active_sid = if s.workspace.is_some() {

@@ -283,8 +283,31 @@ fn distinguishes_unavailable_capability_from_empty_session_and_unknown_limit_and
         assert!(rt.find("context-inspector-empty").is_some());
         assert!(rt.find("context-inspector-unavailable").is_none());
 
-        // 3. Refresh returning limit == 0 -> unknown limit, no window progress bar.
+        // 2b. A failure after an empty snapshot shows the error state (never all-zero cards),
+        // and retrying clears the previous error immediately while loading.
         click_key(&mut rt, theme::REFRESH_KEY);
+        let req = http.accept().await;
+        req.reply(500, json!({ "error": "SECRET_EMPTY_FOLLOWUP" }))
+            .await;
+        settle_until(&notify, "error after empty settled", || {
+            let mut tx = Tx::default();
+            crate::shell::poll(&mut rt.state, &mut tx);
+            !rt.state.shell.context_inspector.is_loading()
+        })
+        .await;
+        settle(&mut rt);
+        assert!(rt.find("context-inspector-error").is_some());
+        assert!(rt.find("context-inspector-window-section").is_none());
+        assert!(
+            !rt.accessibility_json()
+                .to_string()
+                .contains("SECRET_EMPTY_FOLLOWUP")
+        );
+
+        // 3. Refresh returning limit == 0 -> clears previous error on relaunch, shows unknown limit.
+        click_key(&mut rt, theme::REFRESH_KEY);
+        assert!(rt.state.shell.context_inspector.error.is_none());
+        assert!(rt.find("context-inspector-error").is_none());
         let req = http.accept().await;
         req.reply(200, sample_usage("session", 0)).await;
         settle_until(&notify, "unknown limit settled", || {
@@ -492,5 +515,44 @@ fn cancel_and_escape_never_retain_state_across_target_changes_or_guards() {
         schedule.session = "ses_cn_schedule_daily".into();
         s.transcript_display.messages.seed_backend(schedule);
         assert!(!can_open(&s));
+
+        // When a workspace is mounted without an active session, reads stay blocked.
+        s.transcript_display
+            .messages
+            .seed_backend(http.backend.clone());
+        assert!(can_open(&s));
+        s.workspace = Some(crate::workspace::Ui::new());
+        assert!(!can_open(&s));
+        s.workspace = None;
+        assert!(can_open(&s));
+
+        // A higher modal (auth/pairing) blocks opening and prevents publishing a buffered reply.
+        crate::chat::authentication::expired(
+            &mut s,
+            codenomad_client::transport::Authentication {
+                backend: http.backend.clone(),
+                confirmed: true,
+            },
+        );
+        assert!(blocked_by_higher_modal(&s));
+        assert!(!can_open(&s));
+        let (cancel, _cancel_rx) = bounded(1);
+        let (out_tx, rx) = bounded(1);
+        out_tx.try_send(Ok(sample_usage_struct("session"))).unwrap();
+        s.shell.context_inspector.open = true;
+        s.shell.context_inspector.scope = Some(s.input_scope.clone());
+        s.shell.context_inspector.bound = Some(http.backend.clone());
+        s.shell.context_inspector.generation = 1;
+        s.shell.context_inspector.in_flight = Some(Flight {
+            generation: 1,
+            backend: http.backend.clone(),
+            cancel,
+            rx,
+        });
+        assert!(overlay(&s).is_none());
+        assert!(poll(&mut s, &mut tx));
+        assert!(!s.shell.context_inspector.open);
+        assert!(s.shell.context_inspector.data.is_none());
+        assert!(s.shell.context_inspector.error.is_none());
     });
 }

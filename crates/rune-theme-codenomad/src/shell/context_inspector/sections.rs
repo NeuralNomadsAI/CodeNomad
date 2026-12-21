@@ -285,21 +285,17 @@ pub(super) fn render_steps_section<S: 'static>(
                 .build_for(dark),
         );
     } else {
+        let max_x_labels = if narrow { 4 } else { 8 };
         let labels: Vec<String> = steps.points.iter().map(|p| p.label.clone()).collect();
         let prompt_values: Vec<f32> = steps.points.iter().map(|p| p.prompt).collect();
-        let delta_bars: Vec<(String, f32)> = steps
-            .points
-            .iter()
-            .map(|p| (p.label.clone(), p.delta))
-            .collect();
 
         let prompt_locale = steps.locale;
         let prompt_chart = LineChart::new(STEPS_PROMPT_CHART_KEY)
             .label(steps.prompt_series_label)
-            .labels(labels)
+            .labels(labels.clone())
             .series(steps.prompt_series_label, prompt_values)
             .height(PROMPT_CHART_HEIGHT)
-            .max_x_labels(if narrow { 4 } else { 8 })
+            .max_x_labels(max_x_labels)
             .format(move |v| format_chart_tokens(prompt_locale, v))
             .hovered(steps.hovered_prompt)
             .on_hover(move |s: &mut S, i| on_hover_prompt(s, i))
@@ -307,15 +303,35 @@ pub(super) fn render_steps_section<S: 'static>(
             .dir(Direction::Ltr);
 
         let delta_locale = steps.locale;
-        let delta_chart = BarChart::new(STEPS_DELTA_CHART_KEY)
-            .label(steps.delta_series_label)
-            .bars(delta_bars)
-            .height(DELTA_CHART_HEIGHT)
-            .format(move |v| format_chart_signed_delta(delta_locale, v))
-            .hovered(steps.hovered_delta)
-            .on_hover(move |s: &mut S, i| on_hover_delta(s, i))
-            .build(&k)
-            .dir(Direction::Ltr);
+        let delta_chart = if steps.points.len() <= max_x_labels {
+            let delta_bars: Vec<(String, f32)> = steps
+                .points
+                .iter()
+                .map(|p| (p.label.clone(), p.delta))
+                .collect();
+            BarChart::new(STEPS_DELTA_CHART_KEY)
+                .label(steps.delta_series_label)
+                .bars(delta_bars)
+                .height(DELTA_CHART_HEIGHT)
+                .format(move |v| format_chart_signed_delta(delta_locale, v))
+                .hovered(steps.hovered_delta)
+                .on_hover(move |s: &mut S, i| on_hover_delta(s, i))
+                .build(&k)
+                .dir(Direction::Ltr)
+        } else {
+            let delta_values: Vec<f32> = steps.points.iter().map(|p| p.delta).collect();
+            LineChart::new(STEPS_DELTA_CHART_KEY)
+                .label(steps.delta_series_label)
+                .labels(labels)
+                .series(steps.delta_series_label, delta_values)
+                .height(DELTA_CHART_HEIGHT)
+                .max_x_labels(max_x_labels)
+                .format(move |v| format_chart_signed_delta(delta_locale, v))
+                .hovered(steps.hovered_delta)
+                .on_hover(move |s: &mut S, i| on_hover_delta(s, i))
+                .build(&k)
+                .dir(Direction::Ltr)
+        };
 
         items.push(
             col()

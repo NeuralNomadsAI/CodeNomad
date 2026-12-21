@@ -70,6 +70,22 @@ impl Host {
     }
 }
 
+pub(super) fn is_empty_usage(usage: &SessionContextUsage) -> bool {
+    usage.window.measured == 0
+        && usage.estimated_total == 0
+        && !usage.compacted
+        && usage.compaction_count == 0
+        && usage.buckets.is_empty()
+        && usage.steps.is_empty()
+        && usage.cache.last.input == 0
+        && usage.cache.last.cache_read == 0
+        && usage.cache.last.cache_write == 0
+        && usage.cache.session.input == 0
+        && usage.cache.session.cache_read == 0
+        && usage.cache.session.cache_write == 0
+        && usage.cache.misses == 0
+}
+
 pub(crate) fn can_open(s: &State) -> bool {
     session_target::has_active_session_read_target(s)
 }
@@ -139,6 +155,7 @@ pub(crate) fn refresh(s: &mut State, tx: &mut Tx) {
         tx.instant();
         return;
     }
+    host.error = None;
     host.cancelled = false;
     start_read(s, backend);
     tx.instant();
@@ -280,7 +297,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             | ContextUsageError::WorkspaceUnavailable
                             | ContextUsageError::SessionUnavailable
                             | ContextUsageError::Forbidden(_)
-                    ) {
+                    ) || s
+                        .shell
+                        .context_inspector
+                        .data
+                        .as_ref()
+                        .is_some_and(is_empty_usage)
+                    {
                         s.shell.context_inspector.data = None;
                     }
                     s.shell.context_inspector.error = Some(err);

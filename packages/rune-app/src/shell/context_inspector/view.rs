@@ -1,4 +1,4 @@
-use super::{cancel_read, close, is_open, refresh};
+use super::{cancel_read, close, is_empty_usage, is_open, refresh};
 use crate::{
     State, screen,
     shell::blocked_by_higher_modal,
@@ -41,22 +41,6 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     false
-}
-
-fn is_empty_usage(usage: &SessionContextUsage) -> bool {
-    usage.window.measured == 0
-        && usage.estimated_total == 0
-        && !usage.compacted
-        && usage.compaction_count == 0
-        && usage.buckets.is_empty()
-        && usage.steps.is_empty()
-        && usage.cache.last.input == 0
-        && usage.cache.last.cache_read == 0
-        && usage.cache.last.cache_write == 0
-        && usage.cache.session.input == 0
-        && usage.cache.session.cache_read == 0
-        && usage.cache.session.cache_write == 0
-        && usage.cache.misses == 0
 }
 
 fn bucket_label(id: &str) -> (String, bool) {
@@ -383,36 +367,25 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             .as_ref()
             .is_some_and(|bound| usage.session_id == bound.session)
     });
+    let non_empty = data.filter(|usage| !is_empty_usage(usage));
 
-    let body = if let Some(usage) = data {
-        if is_empty_usage(usage) && host.error.is_none() {
-            if loading {
-                InspectorBody::Loading {
-                    message: t("contextUsage.loading"),
-                }
-            } else {
-                InspectorBody::Empty {
-                    message: t("contextUsage.empty"),
-                }
-            }
-        } else {
-            let error_banner = host.error.as_ref().map(|err| {
-                let (key, retryable) = error_copy(err);
-                (t(key), retryable.then(|| t("contextUsage.actions.retry")))
-            });
-            InspectorBody::Ready {
-                loading_banner: loading.then(|| t("contextUsage.loading")),
-                error_banner,
-                window: project_window(usage, render_locale),
-                breakdown: project_breakdown(usage, render_locale, host.info_open),
-                cache_compaction: project_cache_compaction(usage, render_locale),
-                steps: project_steps(
-                    usage,
-                    render_locale,
-                    host.hovered_prompt,
-                    host.hovered_delta,
-                ),
-            }
+    let body = if let Some(usage) = non_empty {
+        let error_banner = host.error.as_ref().map(|err| {
+            let (key, retryable) = error_copy(err);
+            (t(key), retryable.then(|| t("contextUsage.actions.retry")))
+        });
+        InspectorBody::Ready {
+            loading_banner: loading.then(|| t("contextUsage.loading")),
+            error_banner,
+            window: project_window(usage, render_locale),
+            breakdown: project_breakdown(usage, render_locale, host.info_open),
+            cache_compaction: project_cache_compaction(usage, render_locale),
+            steps: project_steps(
+                usage,
+                render_locale,
+                host.hovered_prompt,
+                host.hovered_delta,
+            ),
         }
     } else if loading {
         InspectorBody::Loading {
