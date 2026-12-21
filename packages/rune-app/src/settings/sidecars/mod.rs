@@ -98,14 +98,10 @@ enum MutationOutcome {
     Refused {
         is_form: bool,
         message: String,
-        #[cfg(target_arch = "wasm32")]
-        unauthorized: bool,
     },
     Uncertain {
         is_form: bool,
         message: String,
-        #[cfg(target_arch = "wasm32")]
-        unauthorized: bool,
     },
 }
 

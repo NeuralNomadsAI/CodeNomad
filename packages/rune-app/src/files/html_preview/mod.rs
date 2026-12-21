@@ -146,17 +146,13 @@ impl Host {
         format!("cn-html-{:x}", self.nonce_seq)
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     fn hide(&mut self) {
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if let Some(view) = &mut self.view
             && self.last_geometry != Some(DesktopGeometry::Hidden)
         {
             view.set_visible(false);
             self.last_geometry = Some(DesktopGeometry::Hidden);
-        }
-        #[cfg(target_arch = "wasm32")]
-        if let Some(frame) = &mut self.web {
-            frame.set_visible(false);
         }
     }
 
