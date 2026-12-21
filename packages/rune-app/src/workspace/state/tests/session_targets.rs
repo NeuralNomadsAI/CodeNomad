@@ -1,3 +1,4 @@
+use super::super::drafts::unconfirmed_drafts_full;
 use super::*;
 use crate::catalog::Session;
 use codenomad_client::http::ChildSession;
@@ -64,7 +65,7 @@ fn two_tab_state() -> (State, Backend) {
         "ses_alpha_01",
     );
     let mut tx = Tx::default();
-    tabs::new_tab(&mut s, &mut tx);
+    new_tab(&mut s, &mut tx);
     setup_connected_tab(
         &mut s,
         &conn,
@@ -79,7 +80,7 @@ fn two_tab_state() -> (State, Backend) {
         }],
         "ses_beta_01",
     );
-    tabs::select(&mut s, "tab-0", &mut tx);
+    select(&mut s, "tab-0", &mut tx);
     (s, conn)
 }
 
@@ -295,7 +296,7 @@ fn placement_excludes_nested_open_tab_and_unowned_directories() {
         "ses_root_ok",
     );
     let mut tx = Tx::default();
-    tabs::new_tab(&mut s, &mut tx);
+    new_tab(&mut s, &mut tx);
     setup_connected_tab(
         &mut s,
         &conn,
@@ -306,7 +307,7 @@ fn placement_excludes_nested_open_tab_and_unowned_directories() {
         }],
         "ses_sub_ok",
     );
-    tabs::select(&mut s, "tab-0", &mut tx);
+    select(&mut s, "tab-0", &mut tx);
 
     let ui = s.workspace.as_mut().unwrap();
     ui.entries[0].owned_directories = Some((
@@ -353,7 +354,7 @@ fn duplicate_occurrences_preserve_tab_identity_drafts_unsaved_files_and_ticket()
         "ses_dup_01",
     );
     let mut tx = Tx::default();
-    tabs::new_tab(&mut s, &mut tx);
+    new_tab(&mut s, &mut tx);
     setup_connected_tab(
         &mut s,
         &conn,
@@ -368,7 +369,7 @@ fn duplicate_occurrences_preserve_tab_identity_drafts_unsaved_files_and_ticket()
         }],
         "ses_dup_01",
     );
-    tabs::select(&mut s, "tab-0", &mut tx);
+    select(&mut s, "tab-0", &mut tx);
 
     // Put a composer draft and an unsaved file editor on tab-0.
     s.draft = TextEdit::new("unsent draft on tab-0");
@@ -396,7 +397,7 @@ fn duplicate_occurrences_preserve_tab_identity_drafts_unsaved_files_and_ticket()
     assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-1");
 
     // Switching back to tab-0 restores the draft and unsaved file intact.
-    tabs::select(&mut s, "tab-0", &mut tx);
+    select(&mut s, "tab-0", &mut tx);
     assert_eq!(s.draft.text, "unsent draft on tab-0");
     assert!(s.files.as_ref().unwrap().document.has_unsaved_edits());
 
@@ -592,7 +593,7 @@ fn distinct_servers_isolate_reused_session_ids_and_revoked_attestation() {
     );
 
     let mut tx = Tx::default();
-    tabs::new_tab(&mut s, &mut tx);
+    new_tab(&mut s, &mut tx);
     {
         let l = s.screen.launcher_mut().unwrap();
         crate::launcher::saved_server::activate(
@@ -618,7 +619,7 @@ fn distinct_servers_isolate_reused_session_ids_and_revoked_attestation() {
         }],
         "ses_shared_01",
     );
-    tabs::select(&mut s, "tab-0", &mut tx);
+    select(&mut s, "tab-0", &mut tx);
 
     let found = collect_targets(&s);
     assert_eq!(found.len(), 2);
@@ -638,7 +639,7 @@ fn distinct_servers_isolate_reused_session_ids_and_revoked_attestation() {
     let remote_target = remote_row.5.clone();
     assert!(open_session_target(&mut s, &remote_target, &mut tx));
     assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-1");
-    tabs::select(&mut s, "tab-0", &mut tx);
+    select(&mut s, "tab-0", &mut tx);
 
     // Disabling multiBackend hides the remote server's sessions and refuses its target.
     crate::settings::fixture_config_doc(
@@ -812,7 +813,7 @@ fn deduplicates_child_listed_as_root_and_refuses_orphaned_or_blocked_ancestors()
     }
 
     let mut tx = Tx::default();
-    tabs::new_tab(&mut s, &mut tx);
+    new_tab(&mut s, &mut tx);
     setup_connected_tab(
         &mut s,
         &conn,
@@ -823,7 +824,7 @@ fn deduplicates_child_listed_as_root_and_refuses_orphaned_or_blocked_ancestors()
         }],
         "ses_sub_ok",
     );
-    tabs::select(&mut s, "tab-0", &mut tx);
+    select(&mut s, "tab-0", &mut tx);
 
     let ui = s.workspace.as_mut().unwrap();
     ui.entries[0]
