@@ -76,6 +76,27 @@ Removing that entry clears the failed selection. When the list read also
 returns 503, **Retry** reads State again and sends just the removal.
 Removing an active custom path also queues a server reset to `opencode2`.
 
+#### What happens to open projects?
+
+In the [server fixture](../packages/server-rs/src/opencode/service_tests.rs),
+the first CLI finds PID 11. After the server saves a different CLI,
+the next acquisition finds PID 22. Both daemons stay running.
+
+The [settings route](../packages/server-rs/src/settings/routes.rs) starts
+adoption in a separate task after committing the change. Even if the
+caller disconnects, [`adopt_configured_binary`](../packages/server-rs/src/opencode/connection.rs)
+serializes updates and reads the latest selection under the lock.
+A changed executable invalidates the previous connection and pending
+discovery. Check `binaryId` and `binaryLabel` on the existing workspace in
+[`GET /api/workspaces`](../packages/server-rs/src/opencode/service_regression_tests.rs).
+A pinned backend keeps its configured executable.
+
+On the client, [changing to `/alt/opencode2`](../packages/rune-app/src/settings/opencode/tests.rs)
+while a service request is pending clears the queued restart and stale
+feedback. [Settings polling](../packages/rune-app/src/settings/opencode/poll.rs)
+requests fresh status. The previous request's 502 stays out of the new
+selection's status.
+
 ### Installation and updates
 
 `POST /api/opencode/update` is an explicit install/update on the selected backend's host. In-app installation requires the default host command selection and a writable npm installation plan; custom binaries and WSL selections are ineligible (`packages/server-rs/src/opencode/update.rs`, `packages/server-rs/src/opencode/install/mod.rs`). The Rust installer selects the registry from `@opencode:registry` or defaults to `https://registry.npmjs.org/`. It verifies registry SHA-512 integrity and extracts only the required manifest and executable into an npm-compatible layout. It probes the staged platform binary, swaps packages under `.codenomad-opencode-install.lock` and keeps the previous package for rollback. It uses a verified writable npm prefix on PATH, or an absolute `NPM_CONFIG_PREFIX`, `%APPDATA%/npm` on Windows or `~/.local` on POSIX. It runs without a Node or npm process.
@@ -101,6 +122,20 @@ Troubleshooting's **Restart OpenCode service** requires confirmation and can rep
 Reload is a separate, capability-checked native `POST /api/location/reload`. It rebuilds loaded Locations, cancels pending Forms and permissions, closes interactive PTY terminals and preserves session history. In OpenCode 2.4.5, background Shell commands owned by the persistent process daemon survive reload. Reload tears down Location-owned commands, including fallback spawns when that daemon is unavailable ([OpenCode `shell.ts` teardown](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L692-L721) and [spawn paths](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L947-L961)). Never use reload as an automatic watcher fallback or restart as part of a status check.
 
 The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A selected WSL executable can be launched at login by the separate [Windows login-start adapter](#start-opencode-at-login).
+
+#### Two reloads and a restart
+
+The [concurrent action fixture](../packages/server-rs/src/opencode/service_tests.rs)
+holds the first reload open. A second reload for the same executable joins
+it. A restart during that interval returns 502 `service_activation_failed`.
+Both reload callers receive `ready` from a single native reload.
+
+To diagnose a 502, check [`activate`](../packages/server-rs/src/opencode/service_action.rs)
+before assuming the daemon received a request. After checking reload support,
+the server discovers the service again. In the [replacement fixture](../packages/server-rs/src/opencode/service_regression_tests.rs)
+the PID changes at the same URL. The reload count stays at zero. If the
+service disappears, reload leaves it stopped. Restart validates the
+startup environment before issuing the stop command.
 
 ### Finding the Config Files directory
 
