@@ -22,13 +22,22 @@ pub(super) use view::view;
 const EVENT_DEBOUNCE: f64 = 0.05;
 const ACTIVITY_COOLDOWN: f64 = 5.0;
 
+fn backend_supported(backend: Option<&crate::backend::Backend>) -> bool {
+    backend.is_none_or(|backend| backend.client.supports_service_usage())
+}
+
 pub(super) fn supported(prefs: &Preferences) -> bool {
-    prefs
-        .provider_target
-        .as_ref()
-        .map(|target| target.stats_source().0)
-        .or(prefs.backend.as_ref())
-        .is_none_or(|backend| backend.client.supports_service_usage())
+    backend_supported(
+        prefs
+            .provider_target
+            .as_ref()
+            .map(|target| target.stats_source().0)
+            .or(prefs.backend.as_ref()),
+    )
+}
+
+pub(super) fn supported_in_state(s: &crate::State, prefs: &Preferences) -> bool {
+    backend_supported(Target::capture_backend(s, prefs).or(prefs.backend.as_ref()))
 }
 
 enum Reply {

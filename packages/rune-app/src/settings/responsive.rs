@@ -131,6 +131,38 @@ impl Section {
     }
 }
 
+/// Settings sections directly navigated from non-empty Command Palette search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PaletteSection(Section);
+
+impl PaletteSection {
+    pub(crate) const ALL: [Self; 5] = [
+        Self(Section::Conversation),
+        Self(Section::Shortcuts),
+        Self(Section::Missions),
+        Self(Section::Stats),
+        Self(Section::Advanced),
+    ];
+
+    pub(super) const fn section(self) -> Section {
+        self.0
+    }
+
+    pub(crate) fn nav_key(self) -> &'static str {
+        self.0.nav_key()
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        self.0.label()
+    }
+
+    pub(crate) fn from_nav_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|section| section.nav_key() == key)
+    }
+}
+
 /// Narrow (`< 600 pt`) viewport state for D12 compact bar: opens directly on the active section
 /// and tracks whether the compact section picker dropdown is open.
 #[derive(Default, Clone, Copy, Debug)]
@@ -278,6 +310,11 @@ mod tests {
             assert!(!section.pane_key().is_empty());
         }
         assert_eq!(Section::from_nav_key("settings-unknown"), None);
+        let palette_in_order: Vec<_> = Section::ORDER
+            .into_iter()
+            .filter_map(|section| PaletteSection::from_nav_key(section.nav_key()))
+            .collect();
+        assert_eq!(palette_in_order, PaletteSection::ALL);
         assert_eq!(
             resolve_requested_section(Section::Remote, true),
             Section::Remote

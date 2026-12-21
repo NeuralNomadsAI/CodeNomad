@@ -84,6 +84,28 @@ impl Http {
         backend.session = "session".into();
         Self { listener, backend }
     }
+    pub fn attested(server_id: &str, capabilities: &[&str]) -> Self {
+        let id = server_id.to_owned();
+        let caps: Vec<String> = capabilities.iter().map(|&cap| cap.to_owned()).collect();
+        crate::platform::block_on(async move {
+            let http = Self::new().await;
+            let backend = http.backend.clone();
+            let attest = tokio::spawn(async move { backend.attest_server().await.unwrap() });
+            http.accept()
+                .await
+                .reply(
+                    200,
+                    serde_json::json!({
+                        "apiContract": 1,
+                        "serverId": id,
+                        "capabilities": caps,
+                    }),
+                )
+                .await;
+            assert_eq!(wait(attest).await.unwrap(), id);
+            http
+        })
+    }
     pub fn ui(&self, store: Store, instance: &str) -> Ui {
         let mut ui = Ui::new(
             self.backend.clone(),

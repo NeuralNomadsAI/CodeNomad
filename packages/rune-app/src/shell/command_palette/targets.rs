@@ -242,6 +242,8 @@ pub(super) fn visible_entries_for_query(s: &State, query: &str) -> Vec<PaletteEn
         QueryParse::Ready(prepared) => prepared,
     };
 
+    command_items.extend(commands::collect_search_settings_sections(s, query));
+
     let mut scratch = SearchScratch::default();
     let scored_commands =
         prepared.rank_scored(&command_items, &mut scratch, |p, sc, cmd| cmd.rank(p, sc));

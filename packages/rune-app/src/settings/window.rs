@@ -1,4 +1,4 @@
-use super::responsive::Section;
+use super::responsive::{PaletteSection, Section};
 #[cfg(any(target_arch = "wasm32", mobile))]
 use super::web;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -43,6 +43,25 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
         rune_theme_codenomad::layout::action_row().children(entries(s, touch, skip_tab))
     } else {
         rune::el()
+    }
+}
+
+pub(crate) fn can_open_palette_section(s: &State, section: PaletteSection) -> bool {
+    #[cfg(any(target_arch = "wasm32", mobile))]
+    if s.settings.web.is_closing() || web::pairing_required(s) {
+        return false;
+    }
+    if section.section() == Section::Stats {
+        let prefs = s.settings.shared.borrow();
+        super::stats::supported_in_state(s, &prefs)
+    } else {
+        true
+    }
+}
+
+pub(crate) fn open_palette_section(s: &mut State, section: PaletteSection) {
+    if can_open_palette_section(s, section) {
+        open_section(s, section.section());
     }
 }
 
