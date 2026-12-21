@@ -44,7 +44,7 @@ On ordinary routes, browser mutations require the exact channel `Origin`. A supp
 
 On the tunnel and on the direct listener's own origins, the first admitted device pins the connection. The gate refuses a request from a different device on that connection, and principal cancellation closes it. Origins added as proxy aliases instead authenticate each request independently so a pooled TLS connection can serve different devices. Cancelling one device's principal ends its requests and response streams while other devices can keep using the connection (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/tls.rs`, `packages/server-rs/src/remote_control/ingress.rs`).
 
-The HTTPS gate keeps `/login`, `/auth/token`, `POST /api/auth/login` and `POST /api/auth/token` on the local listener, even for paired callers on either remote channel. Local password administration, the private automation bridge and global OpenCode log snapshots also stay local. `/api/meta` reports `localRequest: true` on local HTTP and `false` on both HTTPS channels, including when a reverse proxy connects over loopback. Rune disables the listening switch for remote requests and shows password change controls only for local requests (`packages/server-rs/src/meta.rs`, `packages/rune-app/src/settings/remote/direct.rs`).
+The HTTPS gate keeps `/login`, `/auth/token`, `POST /api/auth/login` and `POST /api/auth/token` on the local listener, even for paired callers on either remote channel. Local password administration and the private automation bridge also stay local. `/api/meta` reports `localRequest: true` on local HTTP and `false` on both HTTPS channels, including when a reverse proxy connects over loopback. Rune disables the listening switch for remote requests and shows password change controls only for local requests (`packages/server-rs/src/meta.rs`, `packages/rune-app/src/settings/remote/direct.rs`).
 
 For ordinary remote responses, a supplied matching channel `Origin` qualifies for credentialed CORS. The gate echoes it in `Access-Control-Allow-Origin` and adds `Access-Control-Allow-Credentials: true` (`packages/server-rs/src/auth/remote.rs`).
 
@@ -104,7 +104,14 @@ Metadata returns the proof after verifying the destination. Connect and relay lo
 
 For a current, non-legacy password profile, metadata can restore the session after a credential refusal. For a known direct destination it attests the installation identity before sending the saved password, then retries metadata after login. Connect can restore the saved password session after a negative auth-status result when called without fresh credentials or a pairing link (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
-The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource and the live voice WebSocket. `packages/server-rs/src/previews/backend/relay.rs` restricts destination method/path pairs to the closed catalog in `packages/server-rs/src/auth/remote.rs` plus the device approval snapshot and decision when the relay has a paired server credential. Nested `/api/backends/` relays, `/api/remote-servers/` management, destination pairing and password administration are outside the business relay.
+The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource and the live voice WebSocket.
+
+[`business`](../packages/server-rs/src/previews/backend/relay.rs) checks the
+destination method and path against the closed catalog. Device approval
+reads and decisions require a paired server credential. Local callers can
+also use the [server administration routes](../packages/server-rs/src/auth_types/mod.rs).
+Nested `/api/backends/` relays, `/api/remote-servers/` management and
+password administration are outside the business relay.
 
 For ordinary HTTP the relay forwards only allowlisted caller headers. Caller cookies, authorization, Origin, forwarding headers and relay proofs stay local. The relay attaches the destination's private cookie when present, sends the exact saved destination Origin for password-backed writes and uses the server-device header for device requests. It dispatches the request once and returns the upstream status, including credential refusals. Response headers are allowlisted; the relay sets `Cache-Control: no-store` (or `private, no-cache` with merged `Vary` including `X-CodeNomad-Backend-Authority` on unprojected OpenCode catalog `200`/`304` responses carrying a valid upstream `ETag` and `no-cache` without `no-store`), `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`.
 
@@ -115,6 +122,18 @@ A name-only rename preserves the proof. A successful reconnect reuses the live g
 A saved `ssh.host` selects an OpenSSH forward (`packages/server-rs/src/previews/ssh.rs`). The backend's HTTP client reaches the forward over a Unix socket or Windows named pipe. The listener accepts only the backend's own process ID, checked through OS peer credentials, and relays the connection over OpenSSH's standard I/O (`packages/server-rs/src/previews/ssh/pipe.rs`). The forward retains the destination HTTP Host and TLS identity and uses strict known-host checks and batch authentication.
 
 A replacement forward normally attests the same remote installation through an identity challenge or public metadata before sending credentials (`packages/server-rs/src/previews/backend/upstream.rs`). A key mismatch against the previous forward returns `ssh_host_key` before attestation and leaves the generation intact. The metadata check for a protected legacy peer uses only the existing session cookie bound to the expected installation, with the replacement's host key matching the recorded SSH host key. `verify_forward` retires the generation if the attestation step fails for a reason other than credential refusal. If attestation succeeds but the subsequent metadata has a missing, invalid or mismatched `serverId`, it retires the generation and attempts to erase the saved credential whose digest matches it. Connect and browse can report `ssh_unavailable`, `ssh_host_key` and `ssh_auth`; `GET /api/remote-servers/ssh-hosts` suggests concrete aliases from the backend user's SSH configuration.
+
+### OpenCode log access
+
+Select a paired server in [desktop Preferences](../packages/rune-app/src/settings/view/sections.rs)
+and open its [log snapshot](OPENCODE_RUNTIME_SETUP.md#global-log-snapshots).
+The [local relay](../packages/server-rs/src/previews/backend/relay_admin.rs)
+admits `GET /api/opencode/logs` for a local caller. The destination's
+[HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) requires an
+authenticated server request from a device paired as a CodeNomad server.
+In the [browser fixture](../packages/server-rs/src/auth/remote_admin.rs),
+a paired browser receives 404 even with the server request header.
+The relay also refuses to forward that request for a remote caller.
 
 ### Remote UI operation lifetime
 

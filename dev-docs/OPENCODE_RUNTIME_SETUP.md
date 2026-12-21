@@ -46,11 +46,35 @@ previous discovery fails late.
 
 ### Setup surfaces
 
-Rune Settings → OpenCode (`packages/rune-app/src/settings/opencode.rs` and `packages/rune-app/src/settings/opencode/`) shows the on-demand installation and daemon diagnostic, version details and explicit service actions. It uses `GET /api/opencode/update` (`packages/server-rs/src/opencode/update.rs`), with `recheck=1` for an explicit recheck. The local executable card validates a custom path through `POST /api/storage/binaries/validate` and keeps the selected binary in `server.opencodeBinary`. Saved paths live at `ui.opencodeBinaries` in `state.yaml` and are written through `PATCH /api/storage/state/ui`. Rune's saved-server OpenCode recovery and its target checks live in `packages/rune-app/src/settings/opencode/remote.rs`.
+Rune Settings → OpenCode (`packages/rune-app/src/settings/opencode.rs` and `packages/rune-app/src/settings/opencode/`) shows the on-demand installation and daemon diagnostic, version details and explicit service actions. It uses `GET /api/opencode/update` (`packages/server-rs/src/opencode/update.rs`), with `recheck=1` for an explicit recheck. Rune's saved-server OpenCode recovery and its target checks live in `packages/rune-app/src/settings/opencode/remote.rs`.
 
 Automatic discovery normally uses the first PATH command (`opencode2` before `opencode` within each directory). The managed binary in the user prefix takes precedence over a recognized OpenCode 1.x npm launcher or a foreign PATH command whose probe returns a definite failure or a comparable below-minimum version. A timeout is an unknown result and leaves the foreign command first. Discovery identifies the managed fallback by its npm manifest, launcher target and binary presence without running it. A recognized incomplete Windows npm shim in the user prefix selects the expected user binary path for repair. With no PATH command, discovery uses an existing user-prefix binary or the `opencode2` default (`packages/server-rs/src/opencode/install/plan.rs`). A saved custom command keeps precedence. The private CodeNomad OpenCode tree under `~/.local/share/codenomad/opencode` is excluded from automatic discovery, executable validation, saved custom selections and normal launches.
 
 On Windows, the launcher checks a selected `.cmd` or `.bat` for a forwarding pattern and launches the referenced `.exe` directly if it exists (`packages/server-rs/src/opencode/launch.rs`). The installation planner separately verifies npm package ownership by checking the manifest's package and command declaration and matching the resolved target to the prefix's binary.
+
+### Selecting and removing a local executable
+
+A custom path can appear in the saved list while `server.opencodeBinary`
+still reads `opencode2`. Start with the [executable picker](../packages/rune-app/src/settings/opencode/executable.rs).
+For a new path, [`POST /api/storage/binaries/validate`](../packages/server-rs/src/opencode/update.rs)
+checks `--version` and `service --help`. The picker accepts the result only
+for the current selection and connection. Picking a saved path cancels a
+pending custom submission.
+
+[`select_opencode_binary`](../packages/rune-app/src/settings/preferences/server.rs)
+can queue two writes. Check each response separately:
+
+- `PATCH /api/storage/config/server` changes `server.opencodeBinary`.
+- `PATCH /api/storage/state/ui` updates `ui.opencodeBinaries` in `state.yaml`.
+  The client reads the list again before [moving the path to the front](../packages/rune-app/src/settings/preferences/document/choice.rs).
+  In the [selection fixture](../packages/rune-app/src/settings/preferences/tests/opencode.rs),
+  another window's `Team build` entry survives below `/custom/opencode2`.
+
+In the same file, follow `Alpha`. The server patch returns 503 and a
+fresh read still shows `opencode2`. State successfully saves `/a/opencode2`.
+Removing that entry clears the failed selection. When the list read also
+returns 503, **Retry** reads State again and sends just the removal.
+Removing an active custom path also queues a server reset to `opencode2`.
 
 ### Installation and updates
 
@@ -101,7 +125,27 @@ after PID 112 takes over. The CLI's start log stays empty.
 
 **OpenCode Log Level** sets `OPENCODE_LOG_LEVEL` in CodeNomad's daemon-start environment, taking precedence over the same key in profile overrides. OpenCode then overlays its [saved service environment](SESSION_ENVIRONMENT.md#scope) when spawning the daemon (`packages/server-rs/src/opencode/launch.rs`).
 
-`GET /api/opencode/logs` (`packages/server-rs/src/opencode/logs.rs`) resolves the selected host CLI, runs `debug paths log`, and reads the fixed regular `opencode.log` file from the reported absolute directory. Only the local host may request it; callers can only request a snapshot of the selected executable's log. The response is `no-store`, contains at most the last 128 KiB of input (skipping the first partial line when possible) and flags truncation. After reading, the server compares the selected executable path strings and returns HTTP 409 `logs_source_changed` if the path changed. Rune opens the snapshot on demand in the log output window; Refresh obtains a new snapshot. The file may contain private data.
+Opening the [log window](../packages/rune-app/src/settings/opencode/logs.rs)
+or pressing **Refresh** requests `GET /api/opencode/logs`. The file may
+contain private data. The local host can read its own log or
+[request a paired server's log](REMOTE_CONTROL.md#opencode-log-access).
+The response uses `Cache-Control: no-store`.
+
+The [server](../packages/server-rs/src/opencode/logs.rs) runs `debug paths log`
+with the selected host CLI and reads the regular file `opencode.log` in the
+reported absolute directory. In `route_enforces_query_no_store_and_binary_change`,
+the selection changes to `/other/opencode2` during discovery. After reading
+the file, the server compares executable paths and returns 409
+`logs_source_changed`. On the client, [Settings polling](../packages/rune-app/src/settings/opencode/poll.rs)
+passes the selection to `poll_target`, which closes the log window and
+drops the pending read when the binary or backend client ID changes.
+
+For a truncated snapshot, compare the two tail tests in the server module.
+The server reads up to the last 128 KiB. When the cut leaves several lines,
+it skips through the first newline. If a single line fills the tail, even
+with a final newline, it skips only leading UTF-8 continuation bytes.
+The window also limits displayed text to 128 KiB and flags truncation at
+either stage.
 
 ## Start OpenCode at login
 
