@@ -22,7 +22,7 @@ impl Ui {
 
     pub(in crate::agent) fn is_loading_permission_review(&self, id: &str) -> bool {
         self.permission_detail_job
-            .as_ref()
+            .as_deref()
             .is_some_and(|job| job.target.id == id && job.kind == DetailKind::GuardedReview)
     }
 
@@ -32,7 +32,7 @@ impl Ui {
         mode: DetailPurge,
     ) {
         let guarded_only = mode == DetailPurge::Guarded;
-        if self.permission_detail_job.as_ref().is_some_and(|job| {
+        if self.permission_detail_job.as_deref().is_some_and(|job| {
             target_id.is_none_or(|id| job.target.id == id)
                 && (!guarded_only || job.kind == DetailKind::GuardedReview)
         }) {
@@ -144,7 +144,7 @@ impl Ui {
                 self.permission_detail_loaded = None;
             }
         }
-        let keep_job = self.permission_detail_job.as_ref().is_some_and(|job| {
+        let keep_job = self.permission_detail_job.as_deref().is_some_and(|job| {
             job.target.generation == self.permissions_lane.generation
                 && self
                     .permissions
@@ -201,13 +201,13 @@ impl Ui {
             })
             .is_ok()
         {
-            self.permission_detail_job = Some(DetailJob {
+            self.permission_detail_job = Some(Box::new(DetailJob {
                 target,
                 request_id,
                 kind,
                 scope_session,
                 _cancel: cancel,
-            });
+            }));
             true
         } else {
             false
@@ -280,7 +280,7 @@ impl Ui {
         request_id: u64,
         detail: Option<Permission>,
     ) {
-        let matches_active = self.permission_detail_job.as_ref().is_some_and(|job| {
+        let matches_active = self.permission_detail_job.as_deref().is_some_and(|job| {
             job.target.id == id
                 && job.target.generation == generation
                 && job.request_id == request_id

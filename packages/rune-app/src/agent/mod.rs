@@ -227,7 +227,7 @@ pub struct Ui {
     pub permissions: Vec<Permission>,
     permission_reviews: Box<std::collections::HashMap<String, permission_diff::Review>>,
     permission_detail_seq: u64,
-    permission_detail_job: Option<permission_diff::DetailJob>,
+    permission_detail_job: Option<Box<permission_diff::DetailJob>>,
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
     reconcile_permission_session: Option<PermissionRecovery>,

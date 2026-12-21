@@ -491,7 +491,7 @@ impl Ui {
             }
             if self
                 .permission_detail_job
-                .as_ref()
+                .as_deref()
                 .is_some_and(|job| job.target.id == id)
             {
                 self.permission_detail_job = None;

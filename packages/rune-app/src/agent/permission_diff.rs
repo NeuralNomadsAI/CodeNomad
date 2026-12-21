@@ -55,12 +55,17 @@ pub(in crate::agent) struct DetailJob {
     pub(super) _cancel: Sender<()>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LoadedDiff {
-    #[default]
     None,
     FromDeferred,
     FromAbsent,
+}
+
+impl Default for LoadedDiff {
+    fn default() -> Self {
+        Self::None
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

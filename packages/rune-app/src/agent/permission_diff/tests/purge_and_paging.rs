@@ -1,5 +1,11 @@
 use super::*;
-use crate::agent_api::PermissionList;
+use crate::{
+    agent::{PendingJob, Result},
+    agent_api::{
+        Action, ArtifactPublishReview, ArtifactVisibility, AutomationPayload, AutomationTrigger,
+        PermissionDiff, PermissionList, PermissionReviewDetail,
+    },
+};
 
 #[test]
 fn guarded_detail_requires_review_v2_exact_target_and_summary_and_blocks_diff_backdoor() {
