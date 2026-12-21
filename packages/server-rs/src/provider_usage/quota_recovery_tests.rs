@@ -330,6 +330,9 @@ fn google_eligibility_snapshot_reset_extraction_and_error_reset_parsing() {
     let cli_expired_with_refresh = google_entry("g1", "gemini-cli", true, None, true);
     let cli_cred = build_credential(spec, &cli_expired_with_refresh, now).unwrap();
     assert_eq!(cli_cred.quota_scope(Some("google/gemini-2.5-pro")), "gemini-2.5-pro");
+    assert_eq!(cli_cred.quota_scope(Some("google/gemini-helium")), "gemini-helium");
+    assert_eq!(cli_cred.quota_scope(Some("models/gemini-4-neon")), "gemini-4-neon");
+    assert_eq!(cli_cred.quota_scope(Some("claude-sonnet-5")), "");
 
     // Antigravity family filtering isolates Gemini from an exhausted Claude/GPT window.
     let mut windows = Fields::new();

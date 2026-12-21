@@ -231,12 +231,16 @@ pub(crate) fn resolve_targets(
             && !style.same(&root, project)
             && style.contains(&root, project)
     });
-    let project_target =
-        if inherited_layer { select(true, &pc[2..], &inspected[4..]) } else { select(true, &pc, &inspected[2..]) };
+    let global_location = style.same(global, project);
+    let project_target = if inherited_layer || global_location {
+        select(true, &pc[2..], &inspected[4..])
+    } else {
+        select(true, &pc, &inspected[2..])
+    };
     // Never expose two scopes backed by one file, nor a project write outside the location.
-    if style.same(global, project)
+    if (global_location && !project_target.exists)
         || io.same(&global_target.io, &project_target.io)
-        || inherited_layer && !io.contains(project, &project_target.io)
+        || (inherited_layer || global_location) && !io.contains(project, &project_target.io)
     {
         return Ok(vec![global_target]);
     }

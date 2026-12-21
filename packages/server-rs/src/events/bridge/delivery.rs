@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{
     lanes::{BytesLease, Job, JobWork, Lanes},
-    routes::{CachedLocation, Routes, form_id, pty_id, shell_id},
+    routes::{CachedLocation, Routes, event_session_id, form_id, pty_id, shell_id},
 };
 use crate::{App, Shared};
 
@@ -176,10 +176,7 @@ pub(super) async fn route_with_raw(
     lease: Arc<BytesLease>,
 ) {
     let kind = event["type"].as_str().unwrap_or_default();
-    let session = event["data"]["sessionID"]
-        .as_str()
-        .or_else(|| (kind == "form.created").then(|| event["data"]["form"]["sessionID"].as_str()).flatten())
-        .filter(|s| *s != "global" && crate::opencode::valid_id(s));
+    let session = event_session_id(kind, &event["data"]).filter(|s| *s != "global" && crate::opencode::valid_id(s));
     let form = form_id(kind, &event["data"]);
     let mut resolved = routes.location(generation, kind, session, &event);
     let mut unresolved_session = false;

@@ -118,6 +118,9 @@ pub(super) fn project_automation(raw: &Value) -> Option<Projected> {
                 if let Some(sub) = to.get("subagent").and_then(Value::as_str) {
                     target.insert("subagent".into(), json!(trim_chars(sub, 256)));
                 }
+                if let Some(model) = to.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    target.insert("model".into(), json!(trim_chars(model, 256)));
+                }
                 if !target.is_empty() {
                     obj.insert("target".into(), Value::Object(target));
                 }
@@ -160,6 +163,9 @@ pub(super) fn project_automation(raw: &Value) -> Option<Projected> {
     }
     if let Some(v) = epoch_millis(raw.get("expires")) {
         out.insert("expires".into(), json!(v));
+    }
+    if let Some(timeout) = raw["timeout"].as_str().filter(|s| !s.is_empty()) {
+        out.insert("timeout".into(), json!(trim_chars(timeout, 128)));
     }
     if raw["running"].as_bool() == Some(true) {
         out.insert("running".into(), json!(true));

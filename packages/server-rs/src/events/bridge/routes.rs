@@ -454,12 +454,18 @@ impl Routes {
     }
 }
 
+pub(super) fn event_session_id<'a>(kind: &str, data: &'a Value) -> Option<&'a str> {
+    data["sessionID"].as_str().or_else(|| match kind {
+        "form.created" => data["form"]["sessionID"].as_str(),
+        "experimental.job.updated" => data["info"]["sessionID"].as_str(),
+        _ => None,
+    })
+}
+
 /// FIFO key of a native event (TS `eventKey`): its session, PTY, shell or form, else its location.
 pub(super) fn lane(event: &Value) -> String {
     let (kind, data) = (event["type"].as_str().unwrap_or_default(), &event["data"]);
-    data["sessionID"]
-        .as_str()
-        .or(data["form"]["sessionID"].as_str().filter(|_| kind == "form.created"))
+    event_session_id(kind, data)
         .filter(|s| !s.is_empty() && *s != "global")
         .map(|s| format!("session:{s}"))
         .or_else(|| pty_id(kind, data).map(|id| format!("pty:{id}")))
