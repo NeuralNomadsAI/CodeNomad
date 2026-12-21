@@ -82,6 +82,7 @@ fn connected_palette_state() -> (State, Backend) {
             ..conn.clone()
         },
     );
+    s.show_chat();
     workspace::select(&mut s, "tab-0", &mut tx);
     (s, conn)
 }
@@ -182,7 +183,7 @@ fn folder_or_session_title_matching_command_never_runs_as_command() {
     rt.update(super::open);
     settle(&mut rt);
 
-    rt.state.command_palette.query_for_test("Right panel");
+    rt.paste("Right panel");
     settle(&mut rt);
 
     let entries = strings::with_locale("en", || visible_entries(&rt.state));
@@ -234,7 +235,7 @@ fn disappeared_explicit_selection_stays_inert_without_fallback() {
     rt.update(super::open);
     settle(&mut rt);
 
-    rt.state.command_palette.query_for_test("Right panel");
+    rt.paste("Right panel");
     settle(&mut rt);
 
     let entries = strings::with_locale("en", || visible_entries(&rt.state));
@@ -297,12 +298,15 @@ fn pointer_click_preserves_draft_and_unsaved_file_and_confirmation_blocks_activa
     rt.update(super::open);
     settle(&mut rt);
     assert!(super::is_open(&rt.state));
-    rt.state.command_palette.query_for_test("Deployment");
+    rt.paste("Deployment");
     settle(&mut rt);
 
     // Open a file discard confirmation while the palette is open -> row disables and Enter is inert.
-    let scope = rt.state.files.as_ref().unwrap().document.scope();
-    rt.state.files.as_mut().unwrap().refresh_document(scope);
+    rt.update(|s, _| {
+        let files = s.files.as_mut().unwrap();
+        let scope = files.document.scope();
+        files.refresh_document(scope);
+    });
     assert!(
         rt.state
             .files
@@ -332,12 +336,18 @@ fn pointer_click_preserves_draft_and_unsaved_file_and_confirmation_blocks_activa
         .confirmation()
         .unwrap()
         .id;
-    rt.state
-        .files
-        .as_mut()
-        .unwrap()
-        .confirm_document(confirm_id, false);
+    rt.update(|s, _| {
+        s.files
+            .as_mut()
+            .unwrap()
+            .confirm_document(confirm_id, false);
+    });
     settle(&mut rt);
+    assert!(
+        strings::with_locale("en", || visible_entries(&rt.state))
+            .first()
+            .is_some_and(|entry| !entry.disabled)
+    );
 
     let row_key = entries[0].row_key();
     click(&mut rt, &row_key);
@@ -345,7 +355,14 @@ fn pointer_click_preserves_draft_and_unsaved_file_and_confirmation_blocks_activa
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_key(), "tab-1");
 
     // Returning to tab-0 keeps both the composer draft and the unsaved file edits.
-    rt.update(|s, tx| workspace::select(s, "tab-0", tx));
+    rt.update(|s, tx| {
+        if let Some(l) = s.screen.launcher_mut() {
+            assert!(l.pending);
+            l.clear_pending_for_test();
+        }
+        workspace::select(s, "tab-0", tx);
+    });
+    assert_eq!(rt.state.workspace.as_ref().unwrap().active_key(), "tab-0");
     assert_eq!(rt.state.draft.text, "keep my draft");
     assert!(
         rt.state
@@ -502,12 +519,13 @@ fn reused_session_id_across_two_servers_disambiguates_and_revocation_hides_targe
             ..relayed.clone()
         },
     );
+    s.show_chat();
     workspace::select(&mut s, "tab-0", &mut tx);
 
     let mut rt = runtime(s);
     rt.update(super::open);
     settle(&mut rt);
-    rt.state.command_palette.query_for_test("ses_shared_42");
+    rt.paste("ses_shared_42");
     settle(&mut rt);
 
     let entries = strings::with_locale("en", || visible_entries(&rt.state));
