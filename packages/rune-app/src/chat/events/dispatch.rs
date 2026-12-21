@@ -215,8 +215,7 @@ pub(super) fn dispatch_event(
         }
         Event::SessionDeleted => {
             *session_deleted = true;
-            connection::handle_history_invalidated(s);
-            s.transcript_display.pictures.unbind();
+            connection::handle_session_deleted(s);
             Step::Applied
         }
         Event::WorkspaceMissing => {

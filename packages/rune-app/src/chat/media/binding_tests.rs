@@ -13,7 +13,7 @@ use crate::{
     view,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use codenomad_client::{Sender, bounded, runtime::until_closed};
+use codenomad_client::{Sender, bounded, runtime::until_closed, transport::WorkspaceEvent};
 use rune::{Env, Runtime};
 use serde_json::json;
 use std::{
@@ -369,6 +369,194 @@ fn pending_selection_suppresses_attachment_reads_even_when_chips_are_mounted() {
         assert!(
             !has_both_visible_enlarge_buttons(&rt),
             "pending_selection must not mount -enlarge buttons"
+        );
+    });
+}
+
+async fn settle_quiet(rt: &mut Runtime<State>) {
+    for _ in 0..6 {
+        rt.update_if(|s, _| poll_chat(s, 16));
+        rt.frame(1.0 / 60.0);
+    }
+    tokio::time::sleep(Duration::from_millis(60)).await;
+}
+
+fn install_connected_channel(rt: &mut Runtime<State>, target: Backend) -> Sender<Event> {
+    let (tx, rx) = bounded(16);
+    rt.update(|s, _| {
+        s.phase = Phase::Ready;
+        s.incoming = Some(rx);
+    });
+    tx.try_send(Event::Connected(target)).unwrap();
+    tx
+}
+
+#[test]
+fn terminal_ruptures_block_stale_reads_and_resume_after_real_bind() {
+    crate::platform::block_on(async {
+        let (sha_a, sha_b, sha_off) = (sha('a'), sha('b'), sha('c'));
+        let expected_a = attachment_path(SESSION_ACTIVE, "m_visible", 0, &sha_a);
+        let expected_b = attachment_path(SESSION_ACTIVE, "m_visible", 1, &sha_b);
+        let server = start_attachment_server(vec![expected_a.clone(), expected_b.clone()]).await;
+        let (mut rt, events_tx, target) = build_chat_runtime(
+            &server.backend,
+            None,
+            prehydrated_messages(&sha_a, &sha_b, &sha_off),
+        );
+
+        events_tx
+            .try_send(Event::Connected(target.clone()))
+            .unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // 1. Incoming channel closed (terminal rupture via suspend_preserving_page_retry):
+        // preserved history must not rearm reads against the dead session until rebound.
+        server.reads.lock().unwrap().clear();
+        drop(events_tx);
+        settle_quiet(&mut rt).await;
+        assert_eq!(rt.state.phase, Phase::Failed);
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "handle_incoming_closed must not rearm reads: {:?}",
+            server.reads.lock().unwrap()
+        );
+        let events_tx = install_connected_channel(&mut rt, target.clone());
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // 2. WorkspaceEvent::Stopped (terminal rupture via suspend_preserving_page_retry):
+        server.reads.lock().unwrap().clear();
+        events_tx
+            .try_send(Event::Workspace(WorkspaceEvent::Stopped {
+                workspace_id: "owned".into(),
+                deleted: false,
+                temporary_retained: false,
+            }))
+            .unwrap();
+        settle_quiet(&mut rt).await;
+        assert_eq!(rt.state.phase, Phase::Failed);
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "WorkspaceEvent::Stopped must not rearm reads: {:?}",
+            server.reads.lock().unwrap()
+        );
+        events_tx
+            .try_send(Event::Connected(target.clone()))
+            .unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // 3. WorkspaceEvent::SessionMoved: repopulated rows before real bind must stay silent.
+        server.reads.lock().unwrap().clear();
+        events_tx
+            .try_send(Event::Workspace(WorkspaceEvent::SessionMoved {
+                workspace_id: "owned".into(),
+                session_id: SESSION_ACTIVE.into(),
+            }))
+            .unwrap();
+        rt.update_if(|s, _| poll_chat(s, 16));
+        rt.update(|s, _| {
+            s.messages = prehydrated_messages(&sha_a, &sha_b, &sha_off);
+        });
+        settle_quiet(&mut rt).await;
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "SessionMoved must not issue reads before Event::Connected: {:?}",
+            server.reads.lock().unwrap()
+        );
+        events_tx
+            .try_send(Event::Connected(target.clone()))
+            .unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // 4. Pairing loss + renew_scope must never rearm reads under the revoked scope.
+        server.reads.lock().unwrap().clear();
+        rt.update(|s, _| {
+            crate::chat::events::connection::on_pairing_lost(s);
+            s.renew_scope();
+        });
+        settle_quiet(&mut rt).await;
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "on_pairing_lost + renew_scope must not rearm reads: {:?}",
+            server.reads.lock().unwrap()
+        );
+        events_tx.try_send(Event::Connected(target)).unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+    });
+}
+
+#[test]
+fn dead_cached_workspace_blocks_reads_on_return_until_rebound() {
+    crate::platform::block_on(async {
+        let (sha_a, sha_b, sha_off) = (sha('a'), sha('b'), sha('c'));
+        let expected_a = attachment_path(SESSION_ACTIVE, "m_visible", 0, &sha_a);
+        let expected_b = attachment_path(SESSION_ACTIVE, "m_visible", 1, &sha_b);
+        let server = start_attachment_server(vec![expected_a.clone(), expected_b.clone()]).await;
+        let (mut rt, events_tx, target) = build_chat_runtime(
+            &server.backend,
+            None,
+            prehydrated_messages(&sha_a, &sha_b, &sha_off),
+        );
+
+        events_tx
+            .try_send(Event::Connected(target.clone()))
+            .unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // Stash the tab, disconnect its dead workspace while stashed, and return to it:
+        // zero reads may fire against the dead backend until a real bind arrives.
+        server.reads.lock().unwrap().clear();
+        rt.update(|s, _| {
+            let mut cached = crate::workspace::Cache::take(s);
+            cached.disconnect_dead_workspace("owned");
+            cached.apply(s);
+        });
+        settle_quiet(&mut rt).await;
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "returning from a dead cached workspace must not issue reads: {:?}",
+            server.reads.lock().unwrap()
+        );
+        assert!(
+            !has_both_visible_enlarge_buttons(&rt),
+            "dead cached workspace must not keep enlarged triggers before rebind"
+        );
+
+        let _events_tx = install_connected_channel(&mut rt, target);
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
         );
     });
 }

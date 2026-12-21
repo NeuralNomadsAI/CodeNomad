@@ -94,6 +94,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
         }
         if expired {
+            s.transcript_display.pictures.unbind();
             s.phase = if renewing {
                 crate::Phase::Reconnecting
             } else {

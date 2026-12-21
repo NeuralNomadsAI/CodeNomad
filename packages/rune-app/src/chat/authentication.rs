@@ -79,6 +79,7 @@ pub(crate) fn expired(
     if expected_server.is_none() && crate::settings::bound_backend(s).is_some() {
         return;
     }
+    s.transcript_display.pictures.unbind();
     s.renew_scope();
     let pin_mismatch = expired.client.tls_pin_mismatch();
     s.direct_authentication = Box::new(Recovery {

@@ -83,7 +83,15 @@ pub(super) fn item_authorized(
 }
 
 pub(in crate::chat) fn presentation_active(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if crate::platform::pairing::required(s) {
+        return false;
+    }
     !s.screen.is_launcher()
+        && !s
+            .screen
+            .launcher()
+            .is_some_and(|launcher| launcher.authentication_required)
         && crate::launcher::pending_selection(s).is_none()
         && !s.launcher_replaces_project()
 }

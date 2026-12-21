@@ -138,8 +138,17 @@ impl Pictures {
     }
 
     pub(crate) fn unbind(&mut self) {
-        self.clear();
-        self.backend = None;
+        let had_backend = self.backend.take().is_some();
+        let has_state = !self.images.is_empty()
+            || !self.waiting.is_empty()
+            || !self.local_rects.borrow().is_empty()
+            || self.cache.is_some()
+            || self.preview.is_some()
+            || self.hover.is_some()
+            || self.full_res.is_some();
+        if had_backend || has_state {
+            self.clear();
+        }
     }
 
     pub(in crate::chat) fn can_observe(&self, source: &PictureSource) -> bool {
