@@ -38,6 +38,8 @@ Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; altern
 
 Otomatik seçim gönderimden önce ve kota tükenmesi yeniden denemeleri sırasında yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Hiçbir uygun hesapta kota kalmadığında CodeNomad, dolan pencerenin sıfırlama zamanını sağlayıcının kullanım bilgisinden (hem yerleşik hem de eklenti sağlayıcılar için) veya hata yanıtından okur: sıfırlama 26 saat içindeyse OpenCode'un yerel yeniden denemesini o zamana planlar (siz durdurana kadar mevcut tur korunur); aksi halde döngüsel yeniden denemeleri durdurur. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
 
+Kota tükendiğinde oturum başlığında **Kota tükendi** ve geri sayım görünür. İleti alanının üstünde bir sonraki otomatik denemenin yerel saati ve biliniyorsa sağlayıcının adı gösterilir. Bekleme bitince bildirim kaybolur ve konuşma geçmişine kaydedilmez.
+
 ## Model görünürlüğü, favoriler ve Düşünme {#models}
 
 1. Model sağlayıcının yanında **Modelleri yönet** öğesini seçin.

@@ -38,6 +38,8 @@ Only a full current account triggers switching; merely having a fuller alternati
 
 Automatic selection applies before dispatch and during quota retries for the eligible saved credentials above. When no eligible account has remaining quota, CodeNomad reads the reset time of the full window from the provider's Usage reading (for built-in and plugin providers alike) or the error response: if the reset is within 26 hours, it schedules OpenCode's native retry for that time (keeping the turn intact until you stop or resume); otherwise it stops looping retries. After a failure, check the session's state before resending a prompt, command or other action.
 
+When a quota runs out, the session header shows **Quota exhausted** and a countdown. A temporary notice above the composer shows the next automatic retry in local time and the provider when known. It disappears when the wait ends and stays out of the conversation history.
+
 ## Model visibility, favorites and Thinking {#models}
 
 1. Choose **Manage models** beside a model provider.

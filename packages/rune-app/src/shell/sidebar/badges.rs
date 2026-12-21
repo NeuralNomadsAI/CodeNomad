@@ -13,20 +13,26 @@ pub(in crate::shell) fn format_retrying_in(render_locale: &str, seconds: u64) ->
             &[("seconds", &seconds.to_string())],
         );
     }
+    catalogue::format(
+        render_locale,
+        "sessionList.status.retryingInDuration",
+        &[("duration", &retry_duration(seconds))],
+    )
+}
+
+pub(in crate::shell) fn retry_duration(seconds: u64) -> String {
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
     let hours = seconds / 3_600;
     let minutes = (seconds % 3_600) / 60;
-    let duration = if hours > 0 && minutes > 0 {
+    if hours > 0 && minutes > 0 {
         format!("{hours}h {minutes}m")
     } else if hours > 0 {
         format!("{hours}h")
     } else {
         format!("{minutes}m")
-    };
-    catalogue::format(
-        render_locale,
-        "sessionList.status.retryingInDuration",
-        &[("duration", &duration)],
-    )
+    }
 }
 
 fn format_retrying_badge(
@@ -101,11 +107,11 @@ pub(super) fn row_badge_info(
     if let Some(SessionRowStatus::Retrying {
         seconds,
         attempt,
-        ref message,
+        ref details,
     }) = row_status
     {
         let (label, tooltip) =
-            format_retrying_badge(render_locale, labels, seconds, attempt, message);
+            format_retrying_badge(render_locale, labels, seconds, attempt, &details.message);
         return Some((SessionBadgeKind::Retrying, label, tooltip, false));
     }
     if active_chat && s.phase.reconnecting() {

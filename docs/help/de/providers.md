@@ -38,6 +38,8 @@ Nur ein ausgeschöpftes aktuelles Konto löst einen Wechsel aus; eine bloß grö
 
 Die automatische Auswahl greift vor dem Senden sowie bei Wiederholungsversuchen nach Kontingentfehlern für die oben genannten geeigneten gespeicherten Zugangsdaten. Wenn kein geeignetes Konto mehr Kontingent hat, liest CodeNomad die Rücksetzzeit des ausgeschöpften Fensters aus der Nutzungsanzeige des Anbieters (sowohl für integrierte als auch für Plugin-Anbieter) oder aus der Fehlerantwort: Liegt die Rücksetzung innerhalb von 26 Stunden, plant es OpenCodes nativen Wiederholungsversuch für diesen Zeitpunkt (der laufende Zug bleibt erhalten, bis Sie ihn abbrechen); andernfalls beendet es wiederholte Versuche. Prüfen Sie nach einem Fehler den Sitzungszustand, bevor Sie einen Prompt, einen Befehl oder eine andere Aktion wiederholen.
 
+Bei ausgeschöpftem Kontingent zeigt der Sitzungskopf **Kontingent erschöpft** und einen Countdown. Über dem Eingabefeld stehen die Ortszeit des nächsten automatischen Versuchs und, falls bekannt, der Anbieter. Der Hinweis verschwindet nach der Wartezeit und wird nicht im Verlauf gespeichert.
+
 ## Modellsichtbarkeit, Favoriten und Denken {#models}
 
 1. Wählen Sie **Modelle verwalten** neben einem Modellanbieter.

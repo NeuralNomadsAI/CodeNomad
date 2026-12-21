@@ -668,7 +668,7 @@ fn session_activity_tracks_pending_permissions_forms_and_retry_schedule() {
         json!({"type": "form.created", "data": {"form": {"sessionID": "ses_f", "id": "form-1"}}}),
         json!({"type": "form.replied", "data": {"sessionID": "ses_f", "id": "form-1"}}),
         json!({"type": "form.cancelled", "data": {"sessionID": "ses_f", "id": "form-2"}}),
-        json!({"type": "session.retry.scheduled", "data": {"sessionID": "ses_r", "at": 1_800_000_000_000u64, "attempt": 3, "error": {"message": "Rate limited"}}}),
+        json!({"type": "session.retry.scheduled", "data": {"sessionID": "ses_r", "assistantMessageID":"msg_retry", "at": 1_800_000_000_000u64, "attempt": 3, "error": {"type":"provider.rate-limit","status":429,"message": "Rate limited"}}}),
     ] {
         watch.signals.observe(&json!({
             "type": "instance.event",
@@ -703,9 +703,13 @@ fn session_activity_tracks_pending_permissions_forms_and_retry_schedule() {
             (
                 "ses_r".into(),
                 SessionActivityKind::Retrying {
-                    next_ms: 1_800_000_000_000,
                     attempt: 3,
-                    message: "Rate limited".into(),
+                    details: super::RetryDetails {
+                        next_ms: 1_800_000_000_000,
+                        assistant_id: Some("msg_retry".into()),
+                        message: "Rate limited".into(),
+                        quota: false,
+                    },
                 },
             ),
         ]

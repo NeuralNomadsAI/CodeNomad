@@ -2312,6 +2312,8 @@
   "sessionList.status.interrupted": "已中断",
   "sessionList.status.needsInput": "需要输入",
   "sessionList.status.needsPermission": "需要权限",
+  "sessionList.status.quota": "配额已用尽",
+  "sessionList.status.retryAt": "自动重试时间：{time}",
   "sessionList.status.retryToast": "{countdown}: {message}（第 {attempt} 次尝试）",
   "sessionList.status.retryTooltip": "{message}（第 {attempt} 次尝试）",
   "sessionList.status.retrying": "重试中",

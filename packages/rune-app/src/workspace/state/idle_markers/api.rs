@@ -354,13 +354,13 @@ pub(crate) fn fixture_session_marker(
         SessionRowStatus::Retrying {
             seconds,
             attempt,
-            message,
+            details,
         } => {
             entry.idle_markers.observe_retrying(
                 session_id,
                 now + seconds as f64,
                 attempt,
-                message,
+                details,
                 Some(parent_id),
                 now,
                 keep,

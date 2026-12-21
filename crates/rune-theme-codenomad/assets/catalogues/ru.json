@@ -2312,6 +2312,8 @@
   "sessionList.status.interrupted": "Прервано",
   "sessionList.status.needsInput": "Требуется ввод",
   "sessionList.status.needsPermission": "Требуется разрешение",
+  "sessionList.status.quota": "Квота исчерпана",
+  "sessionList.status.retryAt": "Автоматический повтор: {time}",
   "sessionList.status.retryToast": "{countdown}: {message} (Попытка {attempt})",
   "sessionList.status.retryTooltip": "{message} (Попытка {attempt})",
   "sessionList.status.retrying": "Повтор",

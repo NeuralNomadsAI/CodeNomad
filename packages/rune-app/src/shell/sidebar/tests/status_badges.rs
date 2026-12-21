@@ -187,7 +187,10 @@ fn inactive_session_rows_display_permission_input_descendant_and_retrying_countd
         workspace::SessionRowStatus::Retrying {
             seconds: 12,
             attempt: 2,
-            message: "Rate limited".into(),
+            details: codenomad_client::stream::RetryDetails {
+                message: "Rate limited".into(),
+                ..Default::default()
+            },
         },
     );
     workspace::fixture_session_marker(

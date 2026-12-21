@@ -598,22 +598,16 @@ pub(super) fn apply_hints(
                         .idle_markers
                         .observe_form_resolved(&hint.session, form_id);
                 }
-                SessionActivityKind::Retrying {
-                    next_ms,
-                    attempt,
-                    message,
-                } => {
+                SessionActivityKind::Retrying { attempt, details } => {
                     let wall_now_ms = crate::workspace::now_epoch_ms();
-                    let remaining_secs = if *next_ms > wall_now_ms {
-                        ((*next_ms - wall_now_ms) as f64 / 1000.0).min(MAX_RETRY_REMAINING_SECS)
-                    } else {
-                        0.0
-                    };
+                    let remaining_secs = (details.next_ms.saturating_sub(wall_now_ms) as f64
+                        / 1000.0)
+                        .min(MAX_RETRY_REMAINING_SECS);
                     entry.idle_markers.observe_retrying(
                         &hint.session,
                         now + remaining_secs,
                         *attempt,
-                        message.clone(),
+                        details.clone(),
                         known_parent,
                         now,
                         keep_unseen,

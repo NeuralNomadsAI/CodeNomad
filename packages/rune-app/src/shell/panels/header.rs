@@ -32,7 +32,7 @@ pub(super) fn header_actions_collapsed_at(
         }
     };
     let row_budget = (center_width - inset_w(reserve_left) - inset_w(reserve_right)).max(0.0);
-    let threshold = if header_status_pill(s).is_some() {
+    let threshold = if header_status_pill(s, false).is_some() {
         460.0
     } else {
         380.0
@@ -52,7 +52,7 @@ impl super::Panels {
     }
 }
 
-fn header_status_pill(s: &State) -> Option<El> {
+fn header_status_pill(s: &State, wide: bool) -> Option<El> {
     if s.screen.is_launcher() {
         return None;
     }
@@ -86,7 +86,7 @@ fn header_status_pill(s: &State) -> Option<El> {
     } else if let Some(crate::workspace::SessionRowStatus::Retrying {
         seconds,
         attempt,
-        ref message,
+        ref details,
     }) = row_status
     {
         let text = if seconds > 0 {
@@ -94,6 +94,20 @@ fn header_status_pill(s: &State) -> Option<El> {
         } else {
             std::borrow::Cow::Borrowed(strings::t("sessionList.status.retrying"))
         };
+        let text = if details.quota && seconds > 0 {
+            let duration = if wide {
+                text.into_owned()
+            } else {
+                sidebar::retry_duration(seconds)
+            };
+            std::borrow::Cow::Owned(format!(
+                "{} · {duration}",
+                strings::t("sessionList.status.quota")
+            ))
+        } else {
+            text
+        };
+        let message = &details.message;
         let tip = (!message.is_empty() || attempt > 0).then(|| {
             catalogue::format(
                 render_locale,
@@ -218,7 +232,7 @@ pub(super) fn header(
             top_actions.push(context_meter(s, meter_density));
         }
         top_actions.push(shell::spacer().key("session-header-spacer-left"));
-        if let Some(pill) = header_status_pill(s) {
+        if let Some(pill) = header_status_pill(s, false) {
             top_actions.push(pill);
             top_actions.push(shell::spacer().key("session-header-spacer-right"));
         }
@@ -262,7 +276,7 @@ pub(super) fn header(
     let meter = (project || active_conversation).then(|| context_meter(s, meter_density));
     let show_center_title = !left_open && !title.is_empty();
     let title_row = show_center_title.then(|| shell::header_active_title(title).key("chat-title"));
-    let status_pill = header_status_pill(s);
+    let status_pill = header_status_pill(s, !crate::breakpoints::is_narrow_viewport(row_budget));
     let mut actions = Vec::with_capacity(10);
     if let Some(meter) = meter {
         actions.push(meter);

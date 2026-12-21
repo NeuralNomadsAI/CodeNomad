@@ -2312,6 +2312,8 @@
   "sessionList.status.interrupted": "Interrompu",
   "sessionList.status.needsInput": "Entrée requise",
   "sessionList.status.needsPermission": "Autorisation requise",
+  "sessionList.status.quota": "Quota épuisé",
+  "sessionList.status.retryAt": "Nouvelle tentative automatique : {time}",
   "sessionList.status.retryToast": "{countdown} : {message} (Tentative {attempt})",
   "sessionList.status.retryTooltip": "{message} (Tentative {attempt})",
   "sessionList.status.retrying": "Nouvelle tentative",

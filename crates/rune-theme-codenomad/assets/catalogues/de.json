@@ -2312,6 +2312,8 @@
   "sessionList.status.interrupted": "Unterbrochen",
   "sessionList.status.needsInput": "Eingabe erforderlich",
   "sessionList.status.needsPermission": "Berechtigung erforderlich",
+  "sessionList.status.quota": "Kontingent erschöpft",
+  "sessionList.status.retryAt": "Automatischer Neuversuch: {time}",
   "sessionList.status.retryToast": "{countdown}: {message} (Versuch {attempt})",
   "sessionList.status.retryTooltip": "{message} (Versuch {attempt})",
   "sessionList.status.retrying": "Wiederholung",
