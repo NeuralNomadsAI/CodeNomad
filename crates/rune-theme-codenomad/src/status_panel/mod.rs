@@ -14,6 +14,7 @@ mod goal;
 mod jobs;
 pub(crate) mod overlays;
 mod plugins;
+mod saved_permissions;
 mod section_drag;
 mod sections;
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub use plugins::{
     plugin_confirmation, plugin_control_row, plugin_dialog, plugins_header_row,
 };
 use plugins::{compact_ghost_button, compact_ghost_danger_button};
+pub use saved_permissions::{SavedRuleRow, saved_permissions_disclosure, saved_permissions_list};
 pub use section_drag::{STATUS_SECTIONS_SCROLL_KEY, SectionDragState, status_sections_viewport};
 pub use sections::{
     SectionDrag, mcp_server_card, mcp_status_note, permissions_toggle, status_section_header,

@@ -72,6 +72,14 @@ A fork gets a copy of its source’s rules and has its own mode. If CodeNomad ca
 
 If the mode is unconfirmed, choose **Reload permissions**. To set the starting mode, see [Autonomous permissions for new conversations](settings.md#new-conversation-permissions).
 
+## View saved Always Allow rules {#saved-rules}
+
+Open **Status → Permissions** and expand **Always Allow rules** to inspect the project’s saved **Always Allow** approvals in read-only mode. This view works for any open project, even when no conversation is selected.
+
+- The list loads only when you expand **Always Allow rules**. Folding it cancels an in-flight read. Use **Reload saved rules** (or **Retry** after an error) to refresh.
+- When a conversation is placed in a linked worktree, CodeNomad reads saved rules for that exact worktree rather than falling back to the main checkout.
+- **No saved rules for this project.** appears only after a confirmed empty response. Refused access, authentication failures, missing server support, closed projects, oversized lists and read errors show distinct states and clear any previously shown rules.
+
 ## Recover missing or stale requests {#request-recovery}
 
 1. Check the connection indicator and reconnect to the same backend/project.

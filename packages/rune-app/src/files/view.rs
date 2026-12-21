@@ -7,6 +7,7 @@ use rune_theme_codenomad::{
 
 mod actions;
 mod attach;
+mod content_search;
 mod editor;
 mod markdown;
 mod reader;

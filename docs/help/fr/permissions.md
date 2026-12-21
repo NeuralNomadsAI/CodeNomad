@@ -72,6 +72,14 @@ Une conversation bifurquée copie les règles de sa source et a son propre mode.
 
 Si le mode n’est pas confirmé, choisissez **Recharger les permissions**. Pour régler le mode initial, voir [Permissions autonomes des nouvelles conversations](settings.md#new-conversation-permissions).
 
+## Consulter les règles Toujours autoriser enregistrées {#saved-rules}
+
+Ouvrez **Statut → Permissions** et dépliez **Règles Toujours autoriser** pour consulter en lecture seule les accords **Toujours autoriser** enregistrés pour le projet. Cette vue fonctionne pour tout projet ouvert, même sans conversation sélectionnée.
+
+- La liste ne se charge que lorsque vous dépliez **Règles Toujours autoriser**. La replier annule une lecture en cours. Utilisez **Recharger les règles enregistrées** (ou **Réessayer** après une erreur) pour actualiser.
+- Lorsqu’une conversation est placée dans un worktree lié, CodeNomad lit les règles enregistrées de ce worktree exact au lieu de se rabattre sur le répertoire principal.
+- **Aucune règle enregistrée pour ce projet.** s’affiche uniquement après une réponse vide confirmée. Un accès refusé, une erreur d’authentification, une absence de prise en charge du serveur, un projet fermé, une liste trop volumineuse ou une erreur de lecture affichent des états distincts et effacent toute règle affichée précédemment.
+
 ## Récupérer les demandes manquantes ou périmées {#request-recovery}
 
 1. Vérifiez l’indicateur de connexion et reconnectez-vous au même backend/projet.

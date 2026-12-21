@@ -49,6 +49,7 @@ fn other_modal_open(s: &State) -> bool {
         || super::new_instance_launcher::is_open(s)
         || super::session_actions::is_open(s)
         || super::worktree_dialogs::is_open(s)
+        || super::context_inspector::is_open(s)
         || super::tab_rename::is_open(s)
         || super::command_palette::is_open(s)
         || notifications::history_open(s)

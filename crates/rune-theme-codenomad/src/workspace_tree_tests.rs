@@ -282,6 +282,157 @@ fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_label
 }
 
 #[test]
+fn content_search_submatch_ranges_enforce_utf8_boundaries_disjoint_order_and_cap() {
+    let text = "é alpha שלום βeta";
+    // 'é' occupies bytes 0..2; mid-char boundary 0..1 must be dropped.
+    let mut raw = vec![
+        0..1,   // invalid UTF-8 boundary
+        0..2,   // valid 'é'
+        1..4,   // overlaps previous
+        3..8,   // valid "alpha"
+        8..8,   // empty
+        9..17,  // valid "שלום" (4 Hebrew chars = 8 UTF-8 bytes)
+        18..23, // valid "βeta" (β = 2 bytes + "eta" = 3 bytes -> 5 bytes)
+        20..99, // out of bounds
+    ];
+    let kept = search::submatch_ranges(text, &raw);
+    assert_eq!(kept, vec![0..2, 3..8, 9..17, 18..23]);
+
+    // More than 32 submatches are capped at MAX_SUBMATCH_HIGHLIGHTS (32).
+    let wide = "a ".repeat(40);
+    raw = (0..40).map(|i| (i * 2)..(i * 2 + 1)).collect();
+    let capped = search::submatch_ranges(&wide, &raw);
+    assert_eq!(capped.len(), search::MAX_SUBMATCH_HIGHLIGHTS);
+    assert_eq!(capped.first(), Some(&(0..1)));
+    assert_eq!(capped.last(), Some(&(62..63)));
+}
+
+#[test]
+fn content_search_controls_preserve_roles_rtl_and_touch_geometry() {
+    #[derive(Default)]
+    struct SearchApp {
+        edit: rune::TextEdit,
+        case_sensitive: bool,
+        submits: usize,
+        cancels: usize,
+        opens: usize,
+        rtl: bool,
+        touch: bool,
+        loading: bool,
+    }
+    fn search_view(s: &SearchApp, cx: &mut Cx<SearchApp>) -> El {
+        cx.web_focus();
+        crate::layout::render(cx, |_| {
+            let input = crate::layout::hinted_field(&s.edit, "Search in files…")
+                .label("Search text in files")
+                .on_edit(|app: &mut SearchApp| &mut app.edit);
+            let bar = search::bar(
+                input,
+                search::BarSpec {
+                    aria_label: "Search text in files",
+                    clear_visible: !s.edit.text.is_empty(),
+                    clear_label: "Clear search",
+                    case_sensitive: s.case_sensitive,
+                    case_label: "Match case",
+                    case_disabled: false,
+                    submit_label: "Search",
+                    submit_disabled: s.edit.text.is_empty(),
+                    divider: true,
+                    touch: s.touch,
+                    rtl: s.rtl,
+                },
+                |app: &mut SearchApp, _| app.edit = rune::TextEdit::new(""),
+                |app: &mut SearchApp, _| app.case_sensitive = !app.case_sensitive,
+                |app: &mut SearchApp, _| app.submits += 1,
+            );
+            let body = if s.loading {
+                search::loading_bar(
+                    "Searching…",
+                    "Cancel",
+                    s.touch,
+                    s.rtl,
+                    |app: &mut SearchApp, _| app.cancels += 1,
+                )
+            } else {
+                search::results_list(
+                    vec![search::result_row(
+                        "files-content-search-result-0",
+                        search::ResultRow {
+                            path: "src/lib.rs",
+                            line: 12,
+                            text: "let café = 1;",
+                            submatches: &[4..9],
+                            aria_label: "src/lib.rs, line 12: let café = 1;",
+                            selected: true,
+                            disabled: false,
+                            touch: s.touch,
+                            rtl: s.rtl,
+                        },
+                        |app: &mut SearchApp, _| app.opens += 1,
+                    )],
+                    "File search results",
+                    s.rtl,
+                )
+            };
+            rune::col().w_full().h_full().child(bar).child(body)
+        })
+    }
+    for (dark, rtl, touch) in [(false, false, false), (true, true, true)] {
+        let mut rt = Runtime::new(
+            SearchApp {
+                edit: rune::TextEdit::new("café"),
+                case_sensitive: true,
+                rtl,
+                touch,
+                ..SearchApp::default()
+            },
+            search_view,
+            (320.0, 240.0),
+            Env::new(dark, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        fn by_key<'a>(
+            node: &'a rune::rune_json::Value,
+            key: &str,
+        ) -> Option<&'a rune::rune_json::Value> {
+            if node["key"] == key {
+                return Some(node);
+            }
+            node["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| by_key(child, key))
+        }
+        assert_eq!(
+            by_key(&tree, "files-content-search-bar").unwrap()["role"],
+            "search"
+        );
+        let case_node = by_key(&tree, "files-content-search-case").unwrap();
+        assert_eq!(case_node["role"], "button");
+        assert!(
+            case_node["states"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|st| st == "checked")
+        );
+        let result_node = by_key(&tree, "files-content-search-result-0").unwrap();
+        assert_eq!(result_node["role"], "button");
+        assert_eq!(result_node["name"], "src/lib.rs, line 12: let café = 1;");
+
+        rt.update(|app, _| app.loading = true);
+        rt.frame(0.0);
+        let loading_tree = rt.accessibility_json();
+        assert_eq!(
+            by_key(&loading_tree, "files-content-search-loading").unwrap()["role"],
+            "status"
+        );
+        assert!(by_key(&loading_tree, "files-content-search-cancel").is_some());
+    }
+}
+
+#[test]
 fn zero_depth_clamps_accessibility_level_to_one() {
     let mut rt = Runtime::new(
         (),

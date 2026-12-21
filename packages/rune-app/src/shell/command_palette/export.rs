@@ -1,7 +1,7 @@
 //! A transfer belongs to the conversation that opened the dialog, including while
 //! the native save picker is open. Dropping the read also cancels a queued permit.
-use super::{actions::active_session_backend, blocked_by_higher_modal, restore_focus};
-use crate::{State, backend::Backend, platform, screen, strings::t};
+use super::restore_focus;
+use crate::{State, backend::Backend, platform, screen, shell::session_target, strings::t};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded, history, session_transfer::SessionTransferError,
 };
@@ -43,23 +43,14 @@ pub(super) struct Dialog {
     phase: Phase,
 }
 
-fn target(s: &State) -> Option<Backend> {
-    let backend = active_session_backend(s)?;
-    (!blocked_by_higher_modal(s)
-        && !backend.client.attestation_revoked()
-        && (s.workspace.is_none()
-            || crate::workspace::active_session(s) == Some(backend.session.as_str())))
-    .then_some(backend)
-}
-
 pub(super) fn available(s: &State) -> bool {
     platform::attachment_export_available()
         && !s.command_palette.actions.busy_for(s)
-        && target(s).is_some()
+        && session_target::has_active_session_read_target(s)
 }
 
 pub(super) fn open(s: &mut State, return_focus: Option<String>, tx: &mut Tx) {
-    let Some(backend) = target(s) else {
+    let Some(backend) = session_target::active_session_read_target(s) else {
         restore_focus(return_focus, tx);
         return;
     };
@@ -76,7 +67,7 @@ pub(super) fn open(s: &mut State, return_focus: Option<String>, tx: &mut Tx) {
 impl Dialog {
     fn current(&self, s: &State) -> bool {
         s.current_scope(&self.scope)
-            && target(s).is_some_and(|b| self.backend.same_session_scope(&b))
+            && session_target::matches_active_session_read_target(s, &self.backend)
     }
 
     fn choosing(&self) -> bool {

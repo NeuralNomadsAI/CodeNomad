@@ -48,6 +48,20 @@ Arama, seçilen daraltılmış sonucu açar. Sonuç gizliyse **Mesaj içeriği**
 
 **Araç grupları** satırında her çağrıyı ayrı göstermek için göz düğmesini kapatın veya grupları varsayılan olarak açmak için ok düğmesini kullanın. Her araç türünün kendi görünürlük ayarı geçerliliğini korur. **Her şey** grupları varsayılan olarak açar; diğer hazır ayarlarda gruplar daraltılmış kalır.
 
+## Bağlam kullanımını inceleyin {#context-usage}
+
+1. Etkin bir konuşma seçin, ardından **Bağlam kullanımı** penceresini açmak için konuşma başlığındaki bağlam göstergesini seçin.
+2. İsteğe bağlı yeni bir anlık görüntü okumak için **Yenile**, devam eden okumayı durdurmak için **İptal** düğmesini kullanın. Pencereyi kapatıp odağı göstergeye döndürmek için **Esc** tuşuna basın veya **Bağlam kullanımını kapat** seçeneğini seçin.
+
+CodeNomad bağlam kullanımını yalnızca **Bağlam kullanımı** penceresini açtığınızda veya yenilediğinizde okur; pencere kapalıyken arka planda okuma yapmaz.
+
+- **Pencere**, son model turundan gelen **Ölçülen son istem** değerini, çıktı ve akıl yürütme tokenlarını, varsa sıkıştırma eşiğini ve rezervi gösterir. Model bir sınır bildirmediğinde **Bağlam sınırı** **Bilinmiyor** olarak görünür.
+- **Tahmini dağılım**, yaklaşık token paylarını kategorilere göre gruplar ve tahmini toplamı gösterir. Ölçülen istem tokenları ile tahmini kategori toplamları farklı hesaplanır ve farklılık gösterebilir.
+- **Önbellek ve sıkıştırma**, önbellek okuma, yazma, önbelleksiz girdi, ıska sayısı ve sıkıştırma durumunu özetler.
+- **Son adımlar**, sınırlı istem boyutu gelişimini ve sıkıştırma veya kırpma sonrası negatif düşüşler dahil işaretli adım değişimlerini çizer.
+
+Bu görünüm istem metni, dosya yolu veya araç gövdesi yüklemez. Bağlı OpenCode çalışma zamanı veya sunucu bu özelliği desteklemiyorsa **Bağlam kullanımı** bunu boş bir oturumdan ayrı olarak bildirir.
+
 ## Bir oturumu sıkıştırın {#compact-session}
 
 1. Amaçlanan konuşmayı seçin.

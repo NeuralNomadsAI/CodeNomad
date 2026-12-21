@@ -48,6 +48,20 @@ Die Suche klappt das gewählte Ergebnis auf. Ist es ausgeblendet, blende seinen 
 
 Unter **Werkzeuggruppen** schalten Sie das Auge aus, um jeden Aufruf einzeln anzuzeigen, oder verwenden den Pfeil, um Gruppen standardmäßig zu öffnen. Jeder Werkzeugtyp behält seine eigene Sichtbarkeitseinstellung. **Alles** öffnet Gruppen standardmäßig; bei den anderen Voreinstellungen bleiben sie eingeklappt.
 
+## Kontextnutzung prüfen {#context-usage}
+
+1. Wählen Sie eine aktive Unterhaltung aus und wählen Sie dann die Kontextanzeige in der Kopfzeile, um **Kontextnutzung** zu öffnen.
+2. Verwenden Sie **Aktualisieren**, um bei Bedarf einen neuen Stand abzurufen, oder **Abbrechen**, um einen laufenden Abruf zu stoppen. Drücken Sie **Esc** oder wählen Sie **Kontextnutzung schließen**, um den Dialog zu schließen und den Fokus zur Anzeige zurückzugeben.
+
+CodeNomad ruft die Kontextnutzung nur ab, wenn Sie **Kontextnutzung** öffnen oder aktualisieren; bei geschlossenem Dialog erfolgen keine Hintergrundabrufe.
+
+- **Fenster** zeigt den **Gemessener letzter Prompt** aus dem letzten Modellzug, Ausgabe- und Begründungstoken sowie eine mögliche Komprimierungsschwelle oder Reserve. Meldet das Modell kein Limit, zeigt **Kontextlimit** **Unbekannt**.
+- **Geschätzte Aufteilung** fasst geschätzte Tokenanteile nach Kategorie zusammen und zeigt die geschätzte Summe. Gemessene Prompt-Token und geschätzte Kategorie-Summen werden unterschiedlich berechnet und können voneinander abweichen.
+- **Cache und Komprimierung** fasst Cache-Lese- und Schreibzugriffe, ungecachte Eingaben, Fehltreffer und den Komprimierungsstatus zusammen.
+- **Letzte Schritte** zeigt die begrenzte Entwicklung der Prompt-Größe sowie vorzeichenbehaftete Schritt-Deltas einschließlich negativer Rückgänge nach Komprimierung oder Kürzung.
+
+Diese Ansicht lädt weder Prompt-Texte noch Dateipfade oder Tool-Inhalte. Unterstützt die verbundene OpenCode-Laufzeit oder der Server diese Funktion nicht, meldet **Kontextnutzung** dies klar getrennt von einer leeren Sitzung.
+
 ## Sitzung komprimieren {#compact-session}
 
 1. Wählen Sie die beabsichtigte Unterhaltung.

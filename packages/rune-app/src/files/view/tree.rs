@@ -18,6 +18,25 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let scope = s.input_scope.clone();
     let active_locale = crate::strings::locale();
     let rtl = rune_theme_codenomad::catalogue::direction(active_locale) == "rtl";
+    let directory = ui.tree.directory();
+    let search_bar = super::content_search::bar(s, ui, touch, rtl);
+    let validation = super::content_search::validation_error(ui, rtl);
+    if ui.content_search.shows_results_pane() {
+        let surface = rune::col()
+            .full_width()
+            .remaining()
+            .key("files-panel")
+            .child(search_bar)
+            .children(validation)
+            .child(super::content_search::results_pane(s, ui, touch, rtl));
+        let surface = if ui.shell_managed {
+            surface
+        } else {
+            surface.reading_surface()
+        };
+        return workspace_tree::with_actions(surface, Vec::new())
+            .key(format!("workspace-checkout-{directory}"));
+    }
     let count = ui.rows.len();
     let rows_version = (
         ui.rows_version,
@@ -162,7 +181,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
             feedback::error_note(message)
         });
     }
-    let directory = ui.tree.directory();
     let name = codenomad_client::server_path_basename(directory);
     for (path, error) in ui.listing_errors() {
         let message = super::super::errors::format_listing_error(path, name, error);
@@ -196,6 +214,9 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         .full_width()
         .remaining()
         .key("files-panel")
+        .child(search_bar)
+        .children(validation)
+        .children(super::content_search::saved_results_bar(s, ui, touch, rtl))
         .child(
             ui.tree_scroll
                 .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll")

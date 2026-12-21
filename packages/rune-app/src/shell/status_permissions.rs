@@ -11,6 +11,8 @@ use rune_theme_codenomad::{
 };
 use std::collections::HashMap;
 
+mod saved;
+
 const MODES: [Mode; 2] = [Mode::Autonomous, Mode::Supervised];
 
 fn label(mode: Mode) -> &'static str {
@@ -53,6 +55,7 @@ impl Suspended {
 
 pub(crate) struct Permissions {
     backend: Option<Backend>,
+    session_backend: Option<Backend>,
     online: bool,
     revalidating: bool,
     visible: bool,
@@ -70,14 +73,16 @@ pub(crate) struct Permissions {
     family_roots: HashMap<(String, String, String), String>,
     family_probe: bool,
     issue: Option<WriteIssue>,
+    saved: saved::SavedRules,
     #[cfg(any(test, target_arch = "wasm32"))]
-    announced_errors: [Option<&'static str>; 2],
+    announced_errors: [Option<&'static str>; 3],
 }
 
 impl Default for Permissions {
     fn default() -> Self {
         Self {
             backend: None,
+            session_backend: None,
             online: false,
             revalidating: false,
             visible: false,
@@ -94,8 +99,9 @@ impl Default for Permissions {
             family_roots: HashMap::new(),
             family_probe: false,
             issue: None,
+            saved: saved::SavedRules::default(),
             #[cfg(any(test, target_arch = "wasm32"))]
-            announced_errors: [None, None],
+            announced_errors: [None, None, None],
         }
     }
 }
@@ -113,12 +119,18 @@ impl Permissions {
     pub(crate) fn detach_workspace(&mut self, workspace_id: &str) {
         self.suspended
             .retain(|p| p.backend.workspace != workspace_id);
-        if self
+        let matches_mode = self
             .backend
             .as_ref()
-            .is_some_and(|backend| backend.workspace == workspace_id)
-        {
+            .is_some_and(|backend| backend.workspace == workspace_id);
+        let matches_session = self
+            .session_backend
+            .as_ref()
+            .is_some_and(|backend| backend.workspace == workspace_id);
+        if matches_mode || matches_session {
             self.detach();
+        } else {
+            self.saved.reset_for_workspace(workspace_id);
         }
     }
 
@@ -173,13 +185,11 @@ impl Permissions {
     }
 
     pub(crate) fn bind(&mut self, backend: &Backend) {
-        if self
-            .backend
-            .as_ref()
-            .is_none_or(|previous| !previous.same_session_scope(backend))
-        {
+        let previous = self.backend.as_ref().or(self.session_backend.as_ref());
+        if previous.is_none_or(|prev| !prev.same_session_scope(backend)) {
             self.attach(Some(backend));
         }
+        self.session_backend = (!backend.workspace.is_empty()).then(|| backend.clone());
         self.backend = (backend.session.starts_with("ses")
             && backend.session.len() > 3
             && !backend.session.starts_with("ses_cn_schedule_")
@@ -203,6 +213,9 @@ impl Permissions {
         if !online {
             self.revalidating = true;
             self.read = None;
+            self.saved.cancel_inflight();
+        } else if self.saved.open {
+            self.saved.dirty = true;
         }
     }
 
@@ -225,7 +238,7 @@ impl Permissions {
         }
     }
 
-    pub(crate) fn show(&mut self, visible: bool) {
+    fn show_mode(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
             self.dirty = true;
@@ -235,6 +248,13 @@ impl Permissions {
                     self.read = None;
                 }
             }
+        }
+    }
+
+    pub(crate) fn show(&mut self, visible: bool) {
+        self.show_mode(visible);
+        if !visible {
+            self.saved.suspend();
         }
     }
 
@@ -435,6 +455,9 @@ impl Permissions {
         let present = [
             self.issue_key(),
             (self.visible && self.failed).then_some("permissions.unconfirmed"),
+            (self.saved.visible && self.saved.open)
+                .then(|| self.saved.error_key())
+                .flatten(),
         ];
         let announced = std::mem::replace(&mut self.announced_errors, present);
         present.into_iter().zip(announced).filter_map(
@@ -456,7 +479,7 @@ fn arrived<T>(reply: &Receiver<T>, fallback: T) -> Option<T> {
     }
 }
 
-fn demand(s: &State) -> bool {
+fn section_visible(s: &State) -> bool {
     #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
         return false;
@@ -464,8 +487,7 @@ fn demand(s: &State) -> bool {
     if s.panel_scripts.covers_status() {
         return false;
     }
-    !s.screen.is_launcher()
-        && !super::launcher_replaces_project(s)
+    !super::launcher_replaces_project(s)
         && s.shell.visible(1)
         && !crate::preview::is_active_sidecar(s)
         && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status
@@ -473,13 +495,29 @@ fn demand(s: &State) -> bool {
             .is_section_hidden(super::right_panel_customize::SECTION_PERMISSIONS)
 }
 
+fn demand(s: &State) -> bool {
+    !s.screen.is_launcher() && section_visible(s)
+}
+
+pub(super) fn customizable_in_panel(s: &State) -> bool {
+    saved::has_section(s)
+}
+
 pub(crate) fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     let locale = crate::settings::locale(s);
-    let demanded = demand(s);
-    s.status_permissions.show(demanded);
+    let section_shown = section_visible(s);
+    let demanded = !s.screen.is_launcher() && section_shown;
+    let saved_demanded = section_shown && s.status_permissions.expanded;
+    let saved_plan = saved::inspect_for_poll(s);
+    s.status_permissions.show_mode(demanded);
     let owner = &mut s.status_permissions;
-    let changed = owner.poll(&s.reads, &s.wake);
+    let mut changed = owner.poll(&s.reads, &s.wake);
+    let (saved_changed, unauthorized) =
+        owner
+            .saved
+            .apply_poll(saved_demanded, saved_plan, &s.reads, &s.wake);
+    changed |= saved_changed;
     #[cfg(target_arch = "wasm32")]
     {
         let words = crate::strings::with_locale(locale, || {
@@ -488,6 +526,10 @@ pub(crate) fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
         if !words.is_empty() {
             layout::announce_polite(_tx, words);
         }
+    }
+    if let Some(expired) = unauthorized {
+        super::handle_unauthorized(s, &expired);
+        changed = true;
     }
     changed
 }
@@ -533,82 +575,109 @@ pub(super) fn view(s: &State) -> Option<El> {
 
 pub(super) fn view_in_panel(s: &State, _show_empty: bool) -> Option<El> {
     let owner = &s.status_permissions;
-    owner.backend.as_ref()?;
+    let has_mode = owner.backend.is_some();
+    if !owner.expanded && !has_mode && !saved::has_section(s) {
+        return None;
+    }
     let title = t("permissions.title");
-    let info = t("permissions.info.label");
-    let help = [
-        (label(Mode::Autonomous), t("permissions.info.autonomous")),
-        (label(Mode::Supervised), t("permissions.info.supervised")),
-        ("", t("permissions.info.scope")),
-    ];
-    let info_button = info_trigger::structured_tip(
-        info,
-        &help,
-        owner.info,
-        screen::action(&s.input_scope, |s| {
-            s.status_permissions.info = !s.status_permissions.info;
-        }),
-    )
-    .key("permission-mode-info");
-    let mode = owner.confirmed.as_ref().map(|snapshot| snapshot.mode);
-    let applying = owner.writing() || (owner.checking.is_some() && !owner.failed);
-    let status = if owner.unconfirmed() {
+    let info_button = has_mode.then(|| {
+        let info = t("permissions.info.label");
+        let help = [
+            (label(Mode::Autonomous), t("permissions.info.autonomous")),
+            (label(Mode::Supervised), t("permissions.info.supervised")),
+            ("", t("permissions.info.scope")),
+        ];
+        info_trigger::structured_tip(
+            info,
+            &help,
+            owner.info,
+            screen::action(&s.input_scope, |s| {
+                s.status_permissions.info = !s.status_permissions.info;
+            }),
+        )
+        .key("permission-mode-info")
+    });
+    let mode = has_mode
+        .then(|| owner.confirmed.as_ref().map(|snapshot| snapshot.mode))
+        .flatten();
+    let applying = has_mode && (owner.writing() || (owner.checking.is_some() && !owner.failed));
+    let status = if !has_mode {
+        None
+    } else if owner.unconfirmed() {
         Some(t("permissions.unconfirmed"))
     } else if applying {
         Some(t("permissions.applying"))
     } else {
         None
     };
-    let collapsed_summary = if owner.expanded {
+    let collapsed_summary = if owner.expanded || !has_mode {
         None
     } else {
         let parts: Vec<&str> = [mode.map(label), status].into_iter().flatten().collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     };
-    let mut body = col().full_width().separate(Space::Xs);
-    let mut has_body = false;
-    if mode.is_some() {
-        has_body = true;
-        body = body.child(
-            status_panel::permissions_toggle(
-                title,
-                MODES.map(label),
-                MODES.iter().position(|candidate| Some(*candidate) == mode),
-                !owner.available(),
-                crate::strings::locale(),
-                {
-                    let scope = s.input_scope.clone();
-                    move |s: &mut State, index| {
-                        if s.current_scope(&scope)
-                            && s.status_permissions.expanded
-                            && let Some(&mode) = MODES.get(index)
+    let body = if owner.expanded {
+        let mut body = col().full_width().separate(Space::Xs);
+        let mut has_body = false;
+        if has_mode {
+            if mode.is_some() {
+                has_body = true;
+                body = body.child(
+                    status_panel::permissions_toggle(
+                        title,
+                        MODES.map(label),
+                        MODES.iter().position(|candidate| Some(*candidate) == mode),
+                        !owner.available(),
+                        crate::strings::locale(),
                         {
-                            Permissions::change(s, mode);
-                        }
-                    }
-                },
-            )
-            .key("permission-mode"),
-        );
-    } else if owner.failed {
-        has_body = true;
-        body = body.child(layout::action_row().child(retry(s).key("permission-mode-retry")));
-    }
-    if let Some(status) = status {
-        has_body = true;
-        body = body
-            .child(rune_theme_codenomad::chip::status_badge(status).key("permission-mode-status"));
-    }
-    if owner.failed && mode.is_some() {
-        has_body = true;
-        body = body.child(retry(s).key("permission-mode-retry"));
-    }
-    if let Some(key) = owner.issue_key() {
-        has_body = true;
-        body = body.child(
-            rune_theme_codenomad::feedback::inline_error(t(key)).key("permission-mode-error"),
-        );
-    }
+                            let scope = s.input_scope.clone();
+                            move |s: &mut State, index| {
+                                if s.current_scope(&scope)
+                                    && s.status_permissions.expanded
+                                    && let Some(&mode) = MODES.get(index)
+                                {
+                                    Permissions::change(s, mode);
+                                }
+                            }
+                        },
+                    )
+                    .key("permission-mode"),
+                );
+            } else if owner.failed {
+                has_body = true;
+                body =
+                    body.child(layout::action_row().child(retry(s).key("permission-mode-retry")));
+            }
+            if let Some(status) = status {
+                has_body = true;
+                body = body.child(
+                    rune_theme_codenomad::chip::status_badge(status).key("permission-mode-status"),
+                );
+            }
+            if owner.failed && mode.is_some() {
+                has_body = true;
+                body = body.child(retry(s).key("permission-mode-retry"));
+            }
+            if let Some(key) = owner.issue_key() {
+                has_body = true;
+                body = body.child(
+                    rune_theme_codenomad::feedback::inline_error(t(key))
+                        .key("permission-mode-error"),
+                );
+            }
+        }
+        let saved_el = saved::view(s, has_body);
+        if !has_mode && saved_el.is_none() {
+            return None;
+        }
+        if let Some(saved_el) = saved_el {
+            has_body = true;
+            body = body.child(saved_el);
+        }
+        has_body.then_some(body)
+    } else {
+        None
+    };
     Some(super::right_panel::status_section_with_header(
         s,
         "status-permissions",
@@ -616,11 +685,16 @@ pub(super) fn view_in_panel(s: &State, _show_empty: bool) -> Option<El> {
         owner.expanded,
         None,
         collapsed_summary.as_deref(),
-        Some(info_button),
-        (owner.expanded && has_body).then_some(body),
+        info_button,
+        body,
         screen::action(&s.input_scope, |s| {
             s.status_permissions.expanded = !s.status_permissions.expanded;
             s.status_permissions.info = false;
+            if !s.status_permissions.expanded {
+                s.status_permissions.saved.suspend();
+            } else if s.status_permissions.saved.open {
+                s.status_permissions.saved.dirty = true;
+            }
         }),
     ))
 }

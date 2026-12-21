@@ -48,6 +48,20 @@ Search opens a collapsed result. If the result is hidden, show its type or tool 
 
 In **Tool groups**, turn off the eye to show each call on its own, or use the chevron to open groups by default. Each tool type still has its own visibility setting. **Everything** opens groups by default; the other presets keep them collapsed.
 
+## Inspect context usage {#context-usage}
+
+1. Select an active conversation, then select the context gauge in the conversation header to open **Context usage**.
+2. Use **Refresh** to read a new snapshot on demand, or **Cancel** to stop an in-flight read. Press **Escape** or select **Close context usage** to dismiss the dialog and return focus to the gauge.
+
+CodeNomad fetches context usage only when you open or refresh **Context usage**; it runs no background reads while the dialog is closed.
+
+- **Window** shows the **Measured last prompt** from the most recent model turn, output and reasoning tokens, and any compaction threshold or reserve. When the model does not report a context limit, **Context limit** displays **Unknown**.
+- **Estimated breakdown** groups approximate token shares by category and displays **Estimated total**. Measured prompt tokens and estimated category totals are calculated differently and may differ.
+- **Cache & compaction** summarizes prompt cache reads, writes, uncached input, misses, and compaction status.
+- **Recent steps** plots bounded prompt size and signed per-step token deltas, including negative drops after compaction or trimming.
+
+No prompt text, file paths, or tool bodies are loaded by this view. When the connected OpenCode runtime or server does not provide context usage, **Context usage** reports that the capability is unsupported separately from an empty session.
+
 ## Compact a session {#compact-session}
 
 1. Select the intended conversation.

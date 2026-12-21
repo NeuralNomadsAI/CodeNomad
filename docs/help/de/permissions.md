@@ -72,6 +72,14 @@ Eine verzweigte Unterhaltung übernimmt die Regeln ihrer Quelle und hat einen ei
 
 Ist der Modus nicht bestätigt, wählen Sie **Berechtigungen neu laden**. Zum Festlegen des Startmodus siehe [Autonome Berechtigungen für neue Unterhaltungen](settings.md#new-conversation-permissions).
 
+## Gespeicherte Regeln für „Immer erlauben“ anzeigen {#saved-rules}
+
+Öffnen Sie **Status → Berechtigungen** und klappen Sie **Regeln für „Immer erlauben“** auf, um die gespeicherten **Immer erlauben**-Genehmigungen des Projekts schreibgeschützt anzuzeigen. Diese Ansicht funktioniert für jedes geöffnete Projekt, auch ohne ausgewählte Unterhaltung.
+
+- Die Liste wird erst geladen, wenn Sie **Regeln für „Immer erlauben“** aufklappen. Durch das Einklappen wird ein laufender Lesevorgang abgebrochen. Verwenden Sie **Gespeicherte Regeln neu laden** (oder **Erneut versuchen** nach einem Fehler) zum Aktualisieren.
+- Ist eine Unterhaltung einem verknüpften Worktree zugeordnet, liest CodeNomad die gespeicherten Regeln genau dieses Worktrees statt auf den Haupt-Checkout zurückzufallen.
+- **Keine gespeicherten Regeln für dieses Projekt.** erscheint nur nach einer bestätigten leeren Antwort. Verweigerter Zugriff, Authentifizierungsfehler, fehlende Serverunterstützung, geschlossene Projekte, zu große Listen und Lesefehler zeigen jeweils eigene Zustände an und leeren zuvor angezeigte Regeln.
+
 ## Fehlende oder veraltete Anfragen wiederherstellen {#request-recovery}
 
 1. Prüfen Sie die Verbindungsanzeige und verbinden Sie sich erneut mit demselben Backend/Projekt.
