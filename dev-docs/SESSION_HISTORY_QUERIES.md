@@ -105,12 +105,31 @@ changing query/scope or leaving the session cancels obsolete UI work. Resident m
 
 Ranked rows keep broker order. Consecutive hits share a session header, with
 title and worktree from the catalogue or an owned placement read. Labels keep
-at most four reads in flight and follow the current result IDs. Selecting a
-match in another session displays its matched excerpt separately from the
-fetched message body, capped at 4,096 bytes and 32 blocks.
-**Open in session** resolves the
-destination placement and a bounded anchor window before selecting it,
-retaining highlights and respecting the message-content filters.
+at most four reads in flight and follow the current result IDs.
+
+### Opening a match in another conversation
+
+Select `old` in the current conversation, then `other` in `elsewhere`
+before the first jump finishes. The [selection fixture](../packages/rune-app/src/timeline/search/tests.rs)
+checks that the first anchor request is cancelled and its highlight cleared.
+To diagnose a visible preview that fails to open, separate the two reads:
+
+1. **Select the hit.** [`preview::start`](../packages/rune-app/src/timeline/search/preview.rs)
+   resolves the destination session and [reads one message](../crates/codenomad-client/src/search/mod.rs).
+   The preview puts the search hit's excerpt first. It adds up to 32 blocks
+   from the message within 4,096 bytes, skipping blocks identical to the
+   excerpt when rendering. The current conversation stays selected.
+2. **Open in session.** [`open_result`](../packages/rune-app/src/timeline/search/mod.rs)
+   checks visibility and cleanup, resolves placement again and requests
+   a bounded [window around the message](../crates/codenomad-client/src/timeline/anchor.rs).
+   `settle_destination_with` checks that switching is still allowed and
+   the hit can land under the current filters. A visible hit goes to
+   [`bind_search`](../packages/rune-app/src/launcher/sessions/bind.rs)
+   with its message ID and the search highlight is queued for restoration.
+
+In the [failure fixture](../packages/rune-app/src/timeline/search/tests/navigation.rs),
+dropping the preview sender sets `preview.failed`. Dropping the destination
+sender sets `open_error`. Check which operation ended before retrying.
 
 ### Workspace ranked broker and UI
 
