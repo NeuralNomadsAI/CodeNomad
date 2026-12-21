@@ -877,6 +877,10 @@ fn question_replaced_by_permission_before_paint_never_approves_or_denies_permiss
             perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
             "stale key addressed to Question must never approve or deny newly selected Permission"
         );
+        assert!(
+            !rt.state.agent.as_ref().unwrap().dock_collapsed,
+            "stale key on rescued dock focus must never collapse newly selected Permission"
+        );
 
         // Once the frame has painted perm-wait, a deliberate permission shortcut works normally.
         rt.update(|_, tx| tx.focus("allow_once", true));
