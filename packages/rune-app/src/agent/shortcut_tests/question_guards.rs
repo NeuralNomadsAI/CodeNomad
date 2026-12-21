@@ -243,9 +243,21 @@ fn question_keys_stay_scoped_to_dock_and_keep_other_forms_ctrl_enter() {
         view_en,
     );
     rt.frame(0.85);
-    rt.update(|_, tx| tx.focus("input", true));
+    rt.update(|_, tx| tx.focus("composer", true));
     rt.frame(0.02);
+    let mut in_composer = false;
+    rt.update(|_, tx| in_composer = tx.focus_within("composer"));
+    assert!(
+        in_composer,
+        "focus must land inside composer, not dock custom input"
+    );
     assert_eq!(focused_key(&mut rt).as_deref(), Some("input"));
+    assert!(rt.state.draft.focused);
+    assert!(
+        !rt.state.agent.as_ref().unwrap().drafts[&("q-scope".into(), "q0".into())]
+            .custom
+            .focused
+    );
     send_key(&mut rt, Key::Text("1".into()), Mods::default());
     send_key(&mut rt, Key::Enter, Mods::default());
     send_key(
@@ -264,6 +276,12 @@ fn question_keys_stay_scoped_to_dock_and_keep_other_forms_ctrl_enter() {
         rt.state.agent.as_ref().unwrap().drafts[&("q-scope".into(), "q0".into())]
             .choice
             .is_none()
+    );
+    assert!(
+        rt.state.agent.as_ref().unwrap().drafts[&("q-scope".into(), "q0".into())]
+            .custom
+            .text
+            .is_empty()
     );
 
     // Non-Question provider Form still supports Ctrl+Enter when valid while ignoring 1-9.

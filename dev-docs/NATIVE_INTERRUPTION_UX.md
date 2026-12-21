@@ -218,24 +218,28 @@ array, non-empty `key`, no `hidden` or `when`; `custom: false` is admitted for
 closed choices).
 
 - **Arrival guard (800 ms) and rendered fence.** `view()` and
-  `form_panel` record the painted expanded request (either the
-  rendered permission ID or an `Rc<FormIdentity>` covering `(id, owner, kind,
-  infer_websearch, tool, title, fields)`) alongside Question `presentation_epoch`,
-  `shown_at` and `interacted` in `QuestionKeyGuard`. `forget_pending_request`
-  clears any settled request's rendered identity. Before running any dock
-  keyboard decision, choice, cancel or submit shortcut, `dock_keys.rs` verifies
-  that the currently selected request matches what was painted, blocking stale
-  keys across `Question -> Permission`, `Question -> Form`, `Form -> Permission`
-  or `Permission -> Permission` replacements until the next frame paints; the
-  `answer-question` and `cancel-question` click handlers check the same
-  `Rc<FormIdentity>` (plus open dock, active selection and permission priority)
-  so stale clicks on reused or superseded Forms cannot act before paint. Each newly presented, replaced or
-  re-expanded Question bumps `presentation_epoch` and mounts a zero-size
-  `layout::layout_probe("question-arrival-{epoch}")` whose `on_mount` stamps
-  `tx.clock()` once on the presentation frame (even when `id` and layout height
-  are unchanged, without touching functional keys or remounting editors). For
-  800 ms after presentation, bare `Enter` (including on non-final Question
-  fields), `Mod+Enter`, `Enter`/`Space` on `answer-question` and sole
+  `form_panel` record the expanded request (either an `Rc<PermissionIdentity>`
+  covering `id`, effective target session, `message`, `supported`, `can_save`,
+  `tool` and `Permission::review()`, or an `Rc<FormIdentity>` covering `(id,
+  owner, kind, infer_websearch, tool, title, fields)`) alongside
+  `presentation_epoch`, `presented`, `shown_at` and `interacted` in
+  `QuestionKeyGuard`. `forget_pending_request` clears any settled request's
+  rendered identity. Every newly presented, replaced (including same-ID
+  changes) or re-expanded request bumps `presentation_epoch` and mounts a
+  zero-size `layout::layout_probe("question-arrival-{epoch}")` whose `on_mount`
+  marks the request `presented` (and stamps `tx.clock()` for Questions) once on
+  the presentation frame, after Rune's pre-key route commit. Before running any
+  dock keyboard decision, choice, cancel or submit shortcut, `dock_keys.rs`
+  verifies that the currently selected request is `presented` and matches the
+  observed identity (and fences composer focus), blocking stale keys and
+  rescued button focus across `Question -> Permission`, `Question -> Form`,
+  `Form -> Permission` or `Permission -> Permission` replacements until the
+  frame mounts; the `reject`, `allow_always`, `allow_once`, `answer-question`
+  and `cancel-question` action callbacks check the same `Rc` identity,
+  presentation flag, open dock, active selection and scope so stale clicks or
+  inherited activations cannot act before paint while deliberate shortcuts on
+  Permissions and ordinary Forms stay immediate upon mount. For 800 ms after
+  Question presentation, bare `Enter` (including on non-final Question fields), `Mod+Enter`, `Enter`/`Space` on `answer-question` and sole
   single-choice `1–9` are consumed without mutating, advancing, lifting the
   guard or falling through until the window elapses or the user interacts in the
   dock (pointer selection, arrow/Tab navigation, `Space` on choices,

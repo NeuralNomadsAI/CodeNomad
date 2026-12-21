@@ -47,14 +47,30 @@ fn state_with_form(form: Form) -> (State, codenomad_client::Receiver<crate::agen
 
 fn render_form(s: &State, cx: &mut Cx<State>) -> El {
     layout::render(cx, |_| {
-        let Some(form) = s.agent.as_ref().and_then(|a| a.forms.first()) else {
+        let Some(a) = s.agent.as_ref() else {
             return col();
         };
+        let Some(form) = a.forms.first() else {
+            return col();
+        };
+        let scope = s.input_scope.clone();
         col()
             .full_width()
             .full_height()
             .child(fields(s, form))
             .child(actions(s, form))
+            .children(a.question_presentation_epoch().map(|epoch| {
+                layout::layout_probe(format!("question-arrival-{epoch}")).on_mount(
+                    move |s: &mut State, tx| {
+                        tx.live_only();
+                        if s.current_scope(&scope)
+                            && let Some(a) = s.agent.as_ref()
+                        {
+                            a.stamp_question_arrival(epoch, tx.clock());
+                        }
+                    },
+                )
+            }))
     })
 }
 

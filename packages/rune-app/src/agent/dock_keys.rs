@@ -50,9 +50,10 @@ pub(super) fn primary_command_mods(mods: rune::Mods) -> bool {
     (mods.ctrl || mods.cmd) && !mods.alt && (!mods.logo || (mods.cmd && !mods.ctrl))
 }
 
-fn dock_keys_blocked(s: &State, scope: &Rc<()>) -> bool {
+fn dock_keys_blocked(s: &State, scope: &Rc<()>, tx: &Tx) -> bool {
     !s.current_scope(scope)
         || s.screen.is_launcher()
+        || tx.focus_within("composer")
         || crate::shell::shortcuts::modal_open(s)
         || crate::shell::shortcuts::overlay_open(s)
         || crate::shell::shortcuts::any_editor_composing(s)
@@ -60,7 +61,7 @@ fn dock_keys_blocked(s: &State, scope: &Rc<()>) -> bool {
 
 fn rendered_request_matches(a: &super::Ui) -> bool {
     if let Some(p) = a.permissions.iter().find(|p| p.id == a.selected) {
-        a.rendered_permission_matches(&p.id)
+        a.rendered_permission_matches(p)
     } else if let Some(f) = a.forms.iter().find(|f| f.id == a.selected) {
         a.rendered_form_matches(f)
     } else {
@@ -93,7 +94,7 @@ pub(super) fn handle_preview_key(
     event: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
-    if dock_keys_blocked(s, scope) {
+    if dock_keys_blocked(s, scope, tx) {
         return false;
     }
     let in_text = in_text_field(s, tx);
@@ -119,7 +120,13 @@ pub(super) fn handle_preview_key(
                     || (no_cmd
                         && matches!(
                             tx.focused(),
-                            Some("answer-question" | "allow_once" | "allow_always" | "reject")
+                            Some(
+                                "answer-question"
+                                    | "cancel-question"
+                                    | "allow_once"
+                                    | "allow_always"
+                                    | "reject"
+                            )
                         )
                         && (event.key == Key::Enter
                             || matches!(&event.key, Key::Text(ch) if ch == " ")))
@@ -194,7 +201,7 @@ pub(super) fn handle_preview_key(
 }
 
 pub(super) fn handle_key(s: &mut State, scope: &Rc<()>, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if dock_keys_blocked(s, scope) {
+    if dock_keys_blocked(s, scope, tx) {
         return false;
     }
     let in_text = in_text_field(s, tx);
