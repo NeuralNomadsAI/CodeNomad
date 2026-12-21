@@ -102,6 +102,30 @@ and press **Enter**.
    shows title, provider, destination and visibility instead. Both are
    read-only: **Deny** remains available and approvals stay blocked.
 
+### Where does focus go after Load details?
+
+Follow `per_code` in the [focus fixture](../packages/rune-app/src/agent/permission_diff/tests.rs).
+[`load_button`](../packages/rune-app/src/agent/permission_diff/permission_review.rs)
+moves focus only when the detail request starts and the button still
+holds focus. Compare these stops:
+
+1. With `permissions_lane.trailing` set, press **Enter** on **Load details**.
+   The [request handler](../packages/rune-app/src/agent/permission_diff/detail_sync.rs)
+   declines the read. The button keeps keyboard focus and the worker
+   queue stays empty.
+2. Clear the pending refresh and click **Load details**. Focus moves to
+   the [form header](../crates/rune-theme-codenomad/src/form_controls/fields.rs)
+   without a keyboard focus ring. Press **Enter**, **Space** and **Ctrl+Enter**
+   there. Each leaves the permission undecided.
+3. Fail the read and activate **Retry** with **Enter**. The header now
+   has visible keyboard focus and retains it when the code arrives.
+   In this fixture, **Tab** reaches `permission-review-copy`.
+
+Collapse and reopen the dock. Start another read, click the denial reason
+field and type `x` before the response arrives. After `apply_permission_detail`,
+check both `reasons["per_code"].focused` and the saved text: the field
+still has focus and contains `x`.
+
 ### Switch tabs during a read
 
 Follow `g1` in the [tab and paging fixtures](../packages/rune-app/src/agent/permission_diff/tests/purge_and_paging.rs).
