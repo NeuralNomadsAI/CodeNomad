@@ -259,6 +259,33 @@ automatic reveals until a transcript gesture. A conversation narrower than
 visibility on wider conversations; the optional scroll corner
 hosts First/Latest while the rail is shown.
 
+#### Landing on a collapsed group
+
+The [local jump fixture](../packages/rune-app/src/timeline/tests/anchors_and_paging.rs)
+addresses `step:Tool:1:false`, the second tool in a message containing
+`read` and `grep`. With the group collapsed, the header lands at the top
+of the transcript. The `grep` card stays hidden and the command channel
+stays empty.
+
+1. [Rail projection](../packages/rune-app/src/timeline/projection.rs) keeps
+   the group's first tool marker and maps later IDs to it in `folded_tools`.
+   [`rail_target`](../packages/rune-app/src/timeline/navigation/jump.rs)
+   follows that mapping before looking up the marker.
+2. For a resident message, `locate` checks part visibility and accounts for
+   any extra reveal steps. [`collapsed_group_target_at`](../packages/rune-app/src/chat/anchors.rs)
+   asks the [group projection](../packages/rune-app/src/chat/tool_groups.rs)
+   for the header's message and key. A tool in an expanded group keeps
+   its own target, even when its individual card is collapsed.
+3. If one tool still needs permission, check the
+   [five-call fixture](../packages/rune-app/src/chat/tool_groups/tests.rs).
+   The pending call between `a, b` and `c, d` stays separate. The two
+   collapsed groups start at `a` and `c`.
+
+For reflow, check [passage restoration](../packages/rune-app/src/chat/reading/navigation.rs).
+When a saved passage resolves to a collapsed header, offsets
+below `−24` reset to zero. The [reasoning fixture](../packages/rune-app/src/chat/reading/tests/user_navigation.rs)
+starts 300 units into `m2` and restores the shared header at `m1`.
+
 ### Transcript scroll ownership
 
 `packages/rune-app/src/chat/reading/` and `packages/rune-app/src/timeline/view.rs`
@@ -322,8 +349,9 @@ If the excerpt is missing, follow these decisions:
    duplicate or unexpected response IDs. The [plugin](../packages/opencode-plugins/src/opencode/session-pruning/outline-preview.ts)
    reads the batch in one transaction. In the [concurrent write fixture](../packages/opencode-plugins/src/opencode/session-pruning/navigation-projections.test.ts),
    both excerpts still say `old` after a writer replaces both rows between reads.
-4. A successful response caches even missing entries. An absence recorded
-   at 10 seconds is fresh at 20 and eligible again on demand at 41.
+4. The cache treats both excerpts and missing entries from a successful
+   response as fresh for 30 seconds. An absence recorded at 10 seconds
+   is fresh at 20 and eligible again on demand at 41.
    Tabs share a 512-entry budget within one window. A changed request list
    cancels the previous read; a failed read keeps earlier excerpts.
 
