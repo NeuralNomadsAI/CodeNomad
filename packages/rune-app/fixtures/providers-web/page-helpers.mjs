@@ -63,7 +63,7 @@ export function createPageHelpers(page) {
     : activateControl(page,controls.getByRole('button',{name,exact:true}),{timeout:15000})
   const afterPaint = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  const radio = name => page.getByRole('radio',{name,exact:true})
+  const radio = name => controls.getByRole('radio',{name,exact:true})
   const pick = async (label,name) => {
     await controls.getByRole('combobox',{name:label,exact:true,disabled:false}).press('Enter')
     await controls.getByRole('option',{name,exact:true}).press('Enter')
