@@ -39,10 +39,14 @@ pub(super) struct RowObservation {
 }
 
 impl RowObservation {
-    pub(super) fn record_session(&mut self, session: &str) {
+    pub(super) fn record_known_session(known: &mut HashSet<String>, session: &str) {
         if valid_coordinator_session_id(session) {
-            self.known_sessions.insert(session.to_owned());
+            known.insert(session.to_owned());
         }
+    }
+
+    pub(super) fn record_session(&mut self, session: &str) {
+        Self::record_known_session(&mut self.known_sessions, session);
     }
 
     pub(super) fn has_known_session(&self, session: &str) -> bool {

@@ -439,7 +439,7 @@ impl RowProbeJob {
         if let Some(marks) = &observation.marks {
             for task in &marks.tasks {
                 if let Some(sid) = task.actor_session_id.as_deref() {
-                    observation.record_session(sid);
+                    RowObservation::record_known_session(&mut observation.known_sessions, sid);
                 }
             }
         }
@@ -562,7 +562,7 @@ impl RowProbeJob {
             observation.record_session(&child.session_id);
         }
         for id in observation.native.links.values() {
-            observation.record_session(id);
+            RowObservation::record_known_session(&mut observation.known_sessions, id);
         }
         observation.actors = Some(actors);
     }
