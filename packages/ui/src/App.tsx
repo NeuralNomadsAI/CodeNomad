@@ -12,6 +12,7 @@ import InstanceShell from "./components/instance/instance-shell2"
 import { SettingsScreen } from "./components/settings-screen"
 import { SideCarPickerDialog } from "./components/sidecar-picker-dialog"
 import { SideCarView } from "./components/sidecar-view"
+import { ChannelMonitorPanel } from "./components/monitor/channel-monitor-panel"
 import { InstanceMetadataProvider } from "./lib/contexts/instance-metadata-context"
 import { showAlertDialog } from "./stores/alerts"
 import { initGithubStars } from "./stores/github-stars"
@@ -70,7 +71,9 @@ import {
   selectAppTab,
   selectInstanceTab,
   selectSidecarTab,
+  selectMonitorTab,
 } from "./stores/app-tabs"
+import { closeChannelMonitorTab } from "./stores/channel-monitor"
 
 const log = getLogger("actions")
 
@@ -433,6 +436,8 @@ const App: Component = () => {
 
     if (tab.kind === "instance") {
       await handleCloseInstance(tab.instance.id)
+    } else if (tab.kind === "monitor") {
+      closeChannelMonitorTab()
     } else {
       closeSidecarTab(tab.sidecarTab.token)
     }
@@ -603,6 +608,20 @@ const App: Component = () => {
               <For each={appTabs()}>
                 {(tab) => {
                   const isVisible = () => activeAppTabId() === tab.id && !showFolderSelection()
+                  if (tab.kind === "monitor") {
+                    return (
+                      <div
+                        class="flex-1 min-h-0 overflow-hidden"
+                        style={{ display: isVisible() ? "flex" : "none" }}
+                        data-tab-id={tab.id}
+                        data-tab-kind={tab.kind}
+                        data-tab-visible={isVisible() ? "true" : "false"}
+                      >
+                        <ChannelMonitorPanel />
+                      </div>
+                    )
+                  }
+
                   return tab.kind === "instance" ? (
                     <div
                       class="flex-1 min-h-0 overflow-hidden"

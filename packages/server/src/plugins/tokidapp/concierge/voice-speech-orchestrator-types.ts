@@ -5,6 +5,7 @@ import type { ResolvedUsage } from "../../../lib/ai-usage"
 // ── Engine Types ─────────────────────────────────────────────
 
 export type VoiceEngine =
+  | "ultron"
   | "openai"
   | "local"
   | "deepgram"

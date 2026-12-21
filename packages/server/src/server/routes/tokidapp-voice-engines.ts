@@ -1,5 +1,5 @@
 import { TERMINAL_VOICE_ENGINE, describeFallback, getNextFallbackEngine, getVoiceFallbackChain, isVoiceFallbackError, setActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
-import type { VoiceEngine } from "./tokidapp-shared"
+import { REALTIME_ENABLED, type VoiceEngine } from "./tokidapp-shared"
 import type { VoiceSessionEndReason } from "../../plugins/tokidapp/concierge/voice-session-end"
 import { buildAgentPersonaInstructions } from "../../plugins/tokidapp/concierge/agent-personas"
 import { buildVaultSessionContext } from "../../plugins/tokidapp/concierge/codebase-tools"
@@ -178,6 +178,39 @@ export function descendVoiceEngine(
     return true
   }
 
+  if (next === "ultron") {
+    void startUltronVoiceSession(sessionId, opts?.voice, socketRef, chatSessionId, {
+      fallbackFrom: from,
+      notice,
+      locale: opts?.locale,
+      interpret: opts?.interpret,
+    })
+    return true
+  }
+
+  if (next === "openai") {
+    if (REALTIME_ENABLED) {
+      startVoiceRealtimeSession(
+        sessionId,
+        opts?.voice,
+        socketRef,
+        chatSessionId,
+        undefined,
+        opts?.locale,
+      )
+    } else {
+      descendVoiceEngine(
+        sessionId,
+        "openai",
+        socketRef,
+        chatSessionId,
+        "OPENAI_API_KEY missing",
+        { voice: opts?.voice, locale: opts?.locale, interpret: opts?.interpret },
+      )
+    }
+    return true
+  }
+
   if (next === "deepgram") {
     void startDeepgramVoiceSession(sessionId, opts?.voice, socketRef, chatSessionId)
     return true
@@ -190,6 +223,112 @@ export function descendVoiceEngine(
     interpret: opts?.interpret,
   })
   return true
+}
+
+/**
+ * Ultron turn pipeline on loopback: STT → LLM (stream + tools) → TTS → PCM16 24 kHz.
+ */
+export async function startUltronVoiceSession(
+  sessionId: string,
+  requestedVoice: unknown,
+  socketRef: { send: (msg: string) => void },
+  chatSessionId?: string,
+  opts?: {
+    fallbackFrom?: VoiceEngine
+    notice?: string
+    locale?: "en" | "id" | "auto"
+    interpret?: boolean
+  },
+): Promise<void> {
+  try {
+    ensureSingleUserSession(sessionId)
+    endOrchestratorVoiceSession(sessionId)
+
+    const userId = sessionId.startsWith("voice_") ? sessionId.slice(6) : sessionId
+    const enrichedInstructions = await buildVoiceEnrichedInstructions(userId)
+    const voice = typeof requestedVoice === "string" && requestedVoice !== "ultron" ? requestedVoice : undefined
+
+    const session = await createAndRegisterVoiceSession({
+      engine: "ultron",
+      sessionId,
+      voice,
+      locale: opts?.locale || "en",
+      interpret: Boolean(opts?.interpret),
+      userId,
+      enrichedInstructions,
+      chatSessionId,
+      sendToClient: (msg: string) => socketRef.send(msg),
+    })
+
+    session.onTranscript = (text, isFinal) => {
+      if (isFinal) {
+        socketRef.send(JSON.stringify({ type: "user_transcript", content: text, engine: "ultron" }))
+      } else {
+        socketRef.send(
+          JSON.stringify({
+            type: "transcript_partial",
+            transcript: text,
+            content: text,
+            engine: "ultron",
+          }),
+        )
+      }
+    }
+    session.onResponse = (text) => {
+      socketRef.send(JSON.stringify({ type: "message", content: text, engine: "ultron" }))
+    }
+    session.onAudio = (base64Chunk) => {
+      socketRef.send(JSON.stringify({ type: "audio", data: base64Chunk, engine: "ultron" }))
+    }
+    session.onError = (error) => {
+      if (isVoiceFallbackError(error.message, "ultron")) {
+        descendVoiceEngine(sessionId, "ultron", socketRef, chatSessionId, error.message, {
+          voice: requestedVoice,
+          locale: opts?.locale,
+          interpret: opts?.interpret,
+        })
+        return
+      }
+      socketRef.send(JSON.stringify({ type: "error", content: error.message, engine: "ultron" }))
+    }
+    session.onStatus((status) => {
+      socketRef.send(JSON.stringify({ type: "voice_status", status, engine: "ultron" }))
+    })
+
+    socketRef.send(
+      JSON.stringify({
+        type: "voice_ready",
+        voice: voice || "ultron-default",
+        engine: "ultron",
+        sessionId,
+        locale: opts?.locale || "en",
+        interpret: Boolean(opts?.interpret),
+        ...(opts?.fallbackFrom ? { fallbackFrom: opts.fallbackFrom } : {}),
+        ...(opts?.notice ? { notice: opts.notice } : {}),
+      }),
+    )
+  } catch (err: any) {
+    console.error("[voice-ws] Failed to start Ultron voice session:", err?.message)
+    if (
+      descendVoiceEngine(
+        sessionId,
+        "ultron",
+        socketRef,
+        chatSessionId,
+        err?.message || "ultron voice session failed to start",
+        { voice: requestedVoice, locale: opts?.locale, interpret: opts?.interpret },
+      )
+    ) {
+      return
+    }
+    socketRef.send(
+      JSON.stringify({
+        type: "error",
+        content: `Failed to start Ultron voice session: ${err?.message}`,
+        engine: "ultron",
+      }),
+    )
+  }
 }
 
 /**

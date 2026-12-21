@@ -7,6 +7,7 @@ import { checkTaskStatus, createLinearChain, createTask, delegateToAgent, findRe
 import { formatParseSummary, parseInput, resolveActions } from "./commands-router"
 import { getTokidappSocket, getUserIdFromSessionId, tokidappSessionId } from "../../../server/ws-socket-registry"
 import { sessions } from "./deepgram-realtime-state"
+import { destructiveVoiceRefusal, isDestructiveVoiceTool } from "./voice-tool-guard"
 
 export const TOOL_TIMEOUT_MS = 30_000
 
@@ -24,6 +25,10 @@ export async function executeTool(
     sendFn?: (msg: string) => void
   },
 ): Promise<string> {
+  if (isDestructiveVoiceTool(name)) {
+    console.warn(`[deepgram-realtime-exec] ${destructiveVoiceRefusal(name)}`)
+    return destructiveVoiceRefusal(name)
+  }
   try {
     switch (name) {
       case "investigate_codebase": {

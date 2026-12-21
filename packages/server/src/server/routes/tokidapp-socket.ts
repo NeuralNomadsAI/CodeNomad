@@ -6,7 +6,7 @@ import type { WsSocketRef } from "../ws-socket-registry"
 import { askUserConfirm, askUserPickMany, askUserPickOne, askUserSlider, askUserText } from "../../plugins/tokidapp/concierge/interactive-tools"
 import { bridge } from "./nomadworks-bridge"
 import { clearAudioBuffer, commitAudioBuffer, getRealtimeSession, hasEnoughInputAudio, resetInputAudio, sendAudioChunk } from "../../plugins/tokidapp/concierge/openai-realtime"
-import { clearEngineAttempts, startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVoiceSession, startVoiceRealtimeSession, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
+import { clearEngineAttempts, startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVoiceSession, startUltronVoiceSession, startVoiceRealtimeSession, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
 import { createOrnithSession, getOrnithSession, handleOrnithMessage } from "../../plugins/tokidapp/concierge/ornith-realtime"
 import { preSessionAudio as deepgramPreSessionAudio, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import fs from "fs"
@@ -110,7 +110,20 @@ export function attachTokidappSocket(ws: WebSocket, token: string) {
             console.log("[tokidapp-ws] voice_start received, engine:", engine, "REALTIME_ENABLED:", REALTIME_ENABLED)
             setActiveVoiceEngine(sessionId, engine)
 
-            if (engine === "deepgram") {
+            if (engine === "ultron") {
+              await startUltronVoiceSession(
+                sessionId,
+                msg.voice,
+                socketRef,
+                typeof msg.tokidappSessionId === "string"
+                  ? msg.tokidappSessionId
+                  : dbSessionId ?? undefined,
+                {
+                  locale: parseVoiceLocale(msg.locale),
+                  interpret: Boolean(msg.interpret),
+                },
+              )
+            } else if (engine === "deepgram") {
               startDeepgramVoiceSession(
                 sessionId,
                 msg.voice,

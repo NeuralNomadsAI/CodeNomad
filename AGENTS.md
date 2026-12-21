@@ -85,3 +85,21 @@ Quick reference:
 - Server port env: `<SIDECAR>_PORT`
 - Tunnel hostname: `<sidecar>.tokenizin.com`
 - Verify: `curl -s http://localhost:<PORT>/health`
+
+## Learned User Preferences
+
+- Settings dialog opens at full viewport width on desktop, is draggable and resizable, and resets to full width each time it opens; at ≤640px it stays a fixed full-screen layout only.
+- OpenCode landing and empty-session page bodies should use the full page width, not a narrow centered column.
+- Ultron should be the default voice engine with legacy engines kept in the fallback chain; expose engine selection and live status in the voice UI.
+- Destructive actions triggered from voice (git push, deploy, etc.) require explicit approval through the shared voice-tool-guard on every entry point.
+- New voice, channel-monitor, and Ultron HUD surfaces should use Tokenizin `--sw-*` tokens (`tokens-starworld.css`, `STARWORLD_BRAND_GUIDE.md`): square corners on dense panels, rounded glass only for the voice orb and monitor cards.
+- Sync Google provider model catalogs from the live API and downgrade or remove entries that routinely hang or timeout on direct API keys.
+
+## Learned Workspace Facts
+
+- Ultron sidecar listens on port 9978; CodeNomad reads `ULTRON_API_BASE` (default `http://127.0.0.1:9978`) and `ULTRON_API_KEY` from `~/starworld/.env` and must call Ultron server-side on loopback (public hostname can return phone-not-paired).
+- Voice realtime uses WebSocket `/api/voice/session` in `tokidapp-voice-socket.ts` and `tokidapp-socket.ts`; target fallback chain is `ultron → openai → deepgram → local → browser`, overridable via `VOICE_FALLBACK_CHAIN` / `VOICE_DEFAULT_ENGINE`.
+- Ultron has no duplex realtime API; the `ultron` engine is a server-side turn pipeline (VAD, STT, streamed chat, TTS) over the existing WS protocol while CodeNomad executes guarded workspace tools locally.
+- Channel monitoring: collectors for Ultron (`/v1/ultron/monitor/*`) and `wa` (:9989), server routes under `/api/monitor/*`, workspace SSE `monitor.updated`, and notification category `channels`.
+- Worktrees must load during local-engine hydrate even when OpenCode is down; local-engine runs use `getWorktreeDirectoryForSession` as cwd and can persist `worktreeSlug` without OpenCode.
+- Co-developed Ultron stack lives in `openultron-voice` (monitor routes, HUD) and `openultron` (Kiri compose/deploy); brand source of truth is starworld `docs/product/STARWORLD_BRAND_GUIDE.md`.

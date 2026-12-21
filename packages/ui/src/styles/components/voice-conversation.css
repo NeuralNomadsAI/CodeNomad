@@ -81,6 +81,17 @@
   transform: scale(0.97);
 }
 
+.voice-conv-monitor-btn {
+  @apply flex items-center justify-center p-1.5 cursor-pointer transition-opacity;
+  color: var(--sw-gold-bright, var(--color-accent));
+  background: transparent;
+  border: 1px solid var(--sw-hairline-gold, rgba(212, 175, 55, 0.28));
+}
+
+.voice-conv-monitor-btn:hover {
+  opacity: 0.85;
+}
+
 .voice-conv-end-label {
   @apply text-sm font-medium;
 }

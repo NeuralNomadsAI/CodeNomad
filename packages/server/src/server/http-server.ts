@@ -62,6 +62,8 @@ import { registerUnderstandAnythingRoutes } from "./routes/understand-anything.j
 import { registerWikiLintRoutes } from "./routes/wiki-lint.js"
 import { registerWorkspaceRoutes } from "./routes/workspaces.js"
 import { registerWorktreeRoutes } from "./routes/worktrees.js"
+import { registerChannelMonitorRoutes } from "./routes/channel-monitor.js"
+import { ChannelMonitorService } from "../monitor/service.js"
 import replyFrom from "@fastify/reply-from"
 import { sendUnauthorized, wantsHtml } from "../auth/http-auth.js"
 import { tryBootstrapCloudflareAccessSession } from "../auth/auth-provider.js"
@@ -287,6 +289,13 @@ export function createHttpServer(deps: HttpServerDeps) {
   })
 
   const notifyRegistry = new NotifyRegistry()
+  const channelMonitor = new ChannelMonitorService({
+    eventBus: deps.eventBus,
+    notifyRegistry,
+    logger: deps.logger.child({ component: "channel-monitor" }),
+  })
+  channelMonitor.start()
+
   notifyRegistry.setBroadcast((envelope) => {
     // Broadcast to all connected tokidapp WS sockets
     for (const [, socket] of getAllTokidappSockets()) {
@@ -472,6 +481,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   })
   registerBackgroundProcessRoutes(app, { backgroundProcessManager })
   registerNotificationRoutes(app, { notifyRegistry })
+  registerChannelMonitorRoutes(app, { channelMonitor })
   registerChoiceRoutes(app, { eventBus: deps.eventBus })
   registerWikiLintRoutes(app)
   registerRefreshModelsRoutes(app)

@@ -44,6 +44,7 @@ import type {
   WorkspaceDescriptor,
   WorkspaceEventPayload,
   WorkspaceEventType,
+  MonitorSnapshotPayload,
   WorkspaceExecResponse,
   WorkspaceFileResponse,
   WorkspaceFileSearchResponse,
@@ -869,6 +870,18 @@ export const serverApi = {
       method: "POST",
       body: JSON.stringify({ keepCount: options?.keepCount ?? 20 }),
     })
+  },
+
+  fetchMonitorConversations(): Promise<MonitorSnapshotPayload> {
+    return request("/api/monitor/conversations")
+  },
+
+  fetchMonitorThread(conversationId: string): Promise<{
+    conversation: MonitorSnapshotPayload["conversations"][number]
+    messages: Array<{ id: string; role: string; content: string; at?: string | null }>
+  }> {
+    const query = new URLSearchParams({ id: conversationId })
+    return request(`/api/monitor/conversations/thread?${query.toString()}`)
   },
 
   connectEvents(

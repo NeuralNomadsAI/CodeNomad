@@ -16,6 +16,7 @@ import type { VoiceEngineId } from "./voice-session-end"
 
 /** Engine → the `provider` string recorded on the row. */
 const ENGINE_PROVIDER: Record<VoiceEngineId, string> = {
+  ultron: "ultron",
   openai: "openai",
   deepgram: "deepgram",
   ornith: "ollama",

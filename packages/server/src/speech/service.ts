@@ -9,6 +9,7 @@ import { LocalSpeechProvider } from "./providers/local"
 import { WhisperSpeechProvider } from "./providers/whisper"
 import { DeepgramSpeechProvider } from "./providers/deepgram"
 import { VoxCpmSpeechProvider, type NormalizedVoxCpmSettings } from "./providers/voxcpm"
+import { UltronSpeechProvider } from "./providers/ultron"
 import { VOXCPM_KEY_HINT, resolveVoxCpmConfig } from "../plugins/tokidapp/concierge/voxcpm-client"
 
 export interface VoxCpmStatus {
@@ -210,6 +211,10 @@ export class SpeechService {
 
     if (settings.provider === "voxcpm") {
       return new VoxCpmSpeechProvider({ settings, logger })
+    }
+
+    if (settings.provider === "ultron") {
+      return new UltronSpeechProvider({ settings, logger })
     }
 
     // Default to OpenAI-compatible provider

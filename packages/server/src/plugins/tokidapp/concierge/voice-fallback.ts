@@ -19,6 +19,7 @@
  */
 
 export type VoiceEngine =
+  | "ultron"
   | "openai"
   | "deepgram"
   | "local"
@@ -33,6 +34,7 @@ const NON_TIER_ENGINES: ReadonlySet<VoiceEngine> = new Set<VoiceEngine>([
 ])
 
 export const DEFAULT_VOICE_FALLBACK_CHAIN: VoiceEngine[] = [
+  "ultron",
   "openai",
   "deepgram",
   "local",
@@ -46,6 +48,7 @@ export const LOCAL_VOICE_FALLBACK_ENGINE: VoiceEngine = "local"
 export const TERMINAL_VOICE_ENGINE: VoiceEngine = "browser"
 
 const VALID_ENGINES: ReadonlySet<string> = new Set([
+  "ultron",
   "openai",
   "deepgram",
   "local",
@@ -192,6 +195,15 @@ export function isVoiceFallbackError(
       return matchesAny(m, OPENAI_FALLBACK_PATTERNS)
     case "deepgram":
       return matchesAny(m, DEEPGRAM_FALLBACK_PATTERNS)
+    case "ultron":
+      return matchesAny(m, [
+        "ultron",
+        "openjarvis",
+        "127.0.0.1:9978",
+        "speech/transcribe",
+        "speech/synthesize",
+        ...LOCAL_FALLBACK_PATTERNS,
+      ])
     case "local":
       return matchesAny(m, LOCAL_FALLBACK_PATTERNS)
     case "ornith":
@@ -212,6 +224,7 @@ export function isOpenAiVoiceFallbackError(message: string | null | undefined): 
 }
 
 const ENGINE_LABELS: Record<VoiceEngine, string> = {
+  ultron: "Ultron (Kiri STT + LLM + TTS)",
   openai: "OpenAI Realtime",
   deepgram: "Deepgram (Nova-3 + Aura-2)",
   local: "local Whisper + Piper + Ollama",
@@ -246,9 +259,16 @@ export function setActiveVoiceEngine(sessionId: string, engine: VoiceEngine): vo
   activeVoiceEngines.set(sessionId, engine)
 }
 
-/** Defaults to `openai`, the engine a session uses before any `voice_start`. */
+/** Defaults to the configured default engine before any `voice_start`. */
 export function getActiveVoiceEngine(sessionId: string): VoiceEngine {
-  return activeVoiceEngines.get(sessionId) ?? "openai"
+  return activeVoiceEngines.get(sessionId) ?? resolveDefaultVoiceEngine()
+}
+
+/** `VOICE_DEFAULT_ENGINE=openai` reverts takeover without redeploying chain logic. */
+export function resolveDefaultVoiceEngine(): VoiceEngine {
+  const raw = process.env.VOICE_DEFAULT_ENGINE?.trim().toLowerCase()
+  if (raw && isVoiceEngine(raw)) return raw
+  return "ultron"
 }
 
 export function clearActiveVoiceEngine(sessionId: string): void {

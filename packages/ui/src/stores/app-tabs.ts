@@ -2,6 +2,7 @@ import { createMemo, createSignal } from "solid-js"
 import type { Instance } from "../types/instance"
 import { activeInstanceId, instances, setActiveInstanceId } from "./instances"
 import { activeSidecarToken, setActiveSidecarToken, sidecarTabs, type SideCarTabRecord } from "./sidecars"
+import { MONITOR_TAB_ID, monitorTabOpen } from "./channel-monitor"
 
 export interface InstanceAppTab {
   id: string
@@ -15,7 +16,12 @@ export interface SideCarAppTab {
   sidecarTab: SideCarTabRecord
 }
 
-export type AppTabRecord = InstanceAppTab | SideCarAppTab
+export interface MonitorAppTab {
+  id: string
+  kind: "monitor"
+}
+
+export type AppTabRecord = InstanceAppTab | SideCarAppTab | MonitorAppTab
 
 function getInstanceAppTabId(instanceId: string): string {
   return `instance:${instanceId}`
@@ -33,6 +39,10 @@ function getAdjacentAppTabId(tabId: string): string | null {
 }
 
 function getPreferredTabId(): string | null {
+  if (monitorTabOpen() && activeAppTabId() === MONITOR_TAB_ID) {
+    return MONITOR_TAB_ID
+  }
+
   const sidecarToken = activeSidecarToken()
   if (sidecarToken) {
     return getSidecarAppTabId(sidecarToken)
@@ -65,6 +75,14 @@ const appTabs = createMemo<AppTabRecord[]>(() => {
       kind: "sidecar" as const,
       sidecarTab,
     })),
+    ...(monitorTabOpen()
+      ? [
+          {
+            id: MONITOR_TAB_ID,
+            kind: "monitor" as const,
+          },
+        ]
+      : []),
   ]
 
   const tabsById = new Map(currentTabs.map((tab) => [tab.id, tab]))
@@ -100,6 +118,12 @@ function selectAppTab(tabId: string | null) {
     return
   }
 
+  if (tab.kind === "monitor") {
+    setActiveInstanceId(null)
+    setActiveSidecarToken(null)
+    return
+  }
+
   setActiveInstanceId(null)
   setActiveSidecarToken(tab.sidecarTab.token)
 }
@@ -110,6 +134,10 @@ function selectInstanceTab(instanceId: string) {
 
 function selectSidecarTab(token: string) {
   selectAppTab(getSidecarAppTabId(token))
+}
+
+function selectMonitorTab() {
+  selectAppTab(MONITOR_TAB_ID)
 }
 
 function moveAppTab(tabId: string, targetTabId: string, placement: "before" | "after") {
@@ -185,4 +213,5 @@ export {
   selectNextAppTab,
   selectPreviousAppTab,
   selectSidecarTab,
+  selectMonitorTab,
 }

@@ -590,6 +590,41 @@ export type WorkspaceEventType =
   | "instance.dataChanged"
   | "instance.event"
   | "instance.eventStatus"
+  | "monitor.updated"
+
+export interface MonitorSnapshotPayload {
+  updatedAt: number
+  channels: Array<{
+    id: string
+    source: "ultron" | "wa"
+    label: string
+    health: "up" | "degraded" | "down" | "unknown"
+    detail?: string
+    lastMessageAt?: string | null
+    metadata?: Record<string, unknown>
+  }>
+  conversations: Array<{
+    id: string
+    source: "ultron" | "wa"
+    channel: string
+    peerId: string
+    title: string
+    preview?: string | null
+    status?: string | null
+    unreadCount?: number
+    lastMessageAt?: string | null
+    updatedAt?: string | null
+  }>
+  alerts: Array<{
+    id: string
+    severity: "info" | "warning" | "error" | "critical"
+    code: string
+    title: string
+    message: string
+    at: number
+    source?: "ultron" | "wa" | "codenomad"
+  }>
+}
 
 export type WorkspaceEventPayload =
   | { type: "workspace.created"; workspace: WorkspaceDescriptor }
@@ -604,6 +639,7 @@ export type WorkspaceEventPayload =
   | { type: "instance.dataChanged"; instanceId: string; data: InstanceData }
   | { type: "instance.event"; instanceId: string; event: InstanceStreamEvent }
   | { type: "instance.eventStatus"; instanceId: string; status: InstanceStreamStatus; reason?: string }
+  | { type: "monitor.updated"; snapshot: MonitorSnapshotPayload }
 
 export interface NetworkAddress {
   ip: string

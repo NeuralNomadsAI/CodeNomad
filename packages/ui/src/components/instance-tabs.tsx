@@ -38,6 +38,42 @@ interface SortableAppTabProps {
   onClose: (tabId: string) => void
 }
 
+const MonitorOrSidecarTab: Component<SortableAppTabProps> = (props) => {
+  const { t } = useI18n()
+  const label = () =>
+    props.tab.kind === "monitor" ? t("monitor.tabLabel") : props.tab.kind === "sidecar" ? props.tab.sidecarTab.name : ""
+
+  return (
+    <div
+      class={`tab-pill ${props.tab.id === props.activeTabId ? "tab-pill-active" : ""}`}
+      role="tab"
+      tabIndex={0}
+      aria-selected={props.tab.id === props.activeTabId}
+      onClick={() => props.onSelect(props.tab.id)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return
+        event.preventDefault()
+        props.onSelect(props.tab.id)
+      }}
+    >
+      <span class="tab-pill-button">
+        <span class="truncate max-w-[180px]">{label()}</span>
+      </span>
+      <button
+        class="tab-pill-close"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation()
+          props.onClose(props.tab.id)
+        }}
+        aria-label={label()}
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
 const AppTabContent: Component<SortableAppTabProps> = (props) => {
   return (
     <>
@@ -49,33 +85,7 @@ const AppTabContent: Component<SortableAppTabProps> = (props) => {
           onClose={() => props.onClose(props.tab.id)}
         />
       ) : (
-        <div
-          class={`tab-pill ${props.tab.id === props.activeTabId ? "tab-pill-active" : ""}`}
-          role="tab"
-          tabIndex={0}
-          aria-selected={props.tab.id === props.activeTabId}
-          onClick={() => props.onSelect(props.tab.id)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" && event.key !== " ") return
-            event.preventDefault()
-            props.onSelect(props.tab.id)
-          }}
-        >
-          <span class="tab-pill-button">
-            <span class="truncate max-w-[180px]">{props.tab.sidecarTab.name}</span>
-          </span>
-          <button
-            class="tab-pill-close"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation()
-              props.onClose(props.tab.id)
-            }}
-            aria-label={props.tab.sidecarTab.name}
-          >
-            ×
-          </button>
-        </div>
+        <MonitorOrSidecarTab {...props} />
       )}
     </>
   )

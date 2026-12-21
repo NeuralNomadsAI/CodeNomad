@@ -1,5 +1,5 @@
 import { createMemo, Show } from "solid-js"
-import { Loader2, Mic, Volume2, Pause, Square, AlertCircle } from "lucide-solid"
+import { Loader2, Mic, Volume2, Pause, Square, AlertCircle, Radio } from "lucide-solid"
 import { voiceConversationStore } from "./store"
 import { tGlobal } from "../../lib/i18n"
 import type { VoiceConversationState } from "./types"
@@ -10,6 +10,7 @@ export interface VoiceConversationButtonProps {
   onPause: () => void
   onResume: () => void
   onStop: () => void
+  onOpenMonitor?: () => void
   disabled?: boolean
 }
 
@@ -163,6 +164,19 @@ export function VoiceConversationButton(props: VoiceConversationButtonProps) {
           title={tGlobal("voiceConversation.button.endTitle")}
         >
           <Square class="h-3.5 w-3.5 fill-current" />
+        </button>
+      </Show>
+
+      <Show when={props.onOpenMonitor}>
+        <button
+          type="button"
+          class="voice-conv-monitor-btn"
+          onClick={() => props.onOpenMonitor?.()}
+          disabled={props.disabled}
+          aria-label={tGlobal("monitor.openTab")}
+          title={tGlobal("monitor.openTab")}
+        >
+          <Radio class="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </Show>
     </div>

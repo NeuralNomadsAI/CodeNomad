@@ -230,6 +230,7 @@ export const SpeechSettingsCard: Component = () => {
             }
           }}
           options={[
+            { value: "ultron", label: t("settings.speech.provider.ultron") },
             { value: "voxcpm", label: t("settings.speech.provider.voxcpm") },
             { value: "openai-compatible", label: t("settings.speech.provider.openaiCompatible") },
             { value: "deepgram", label: t("settings.speech.provider.deepgram") },

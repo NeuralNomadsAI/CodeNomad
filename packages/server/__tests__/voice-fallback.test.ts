@@ -19,10 +19,10 @@ afterEach(() => {
 const allAvailable = () => true
 
 describe("getVoiceFallbackChain", () => {
-  it("defaults to openai → deepgram → local → browser", () => {
+  it("defaults to ultron → openai → deepgram → local → browser", () => {
     delete process.env.VOICE_FALLBACK_CHAIN
-    expect(getVoiceFallbackChain()).toEqual(["openai", "deepgram", "local", "browser"])
-    expect(DEFAULT_VOICE_FALLBACK_CHAIN).toEqual(["openai", "deepgram", "local", "browser"])
+    expect(getVoiceFallbackChain()).toEqual(["ultron", "openai", "deepgram", "local", "browser"])
+    expect(DEFAULT_VOICE_FALLBACK_CHAIN).toEqual(["ultron", "openai", "deepgram", "local", "browser"])
   })
 
   it("honours an env override", () => {
@@ -44,6 +44,7 @@ describe("getVoiceFallbackChain", () => {
 describe("getNextFallbackEngine", () => {
   it("descends one tier at a time", () => {
     delete process.env.VOICE_FALLBACK_CHAIN
+    expect(getNextFallbackEngine("ultron", { isAvailable: allAvailable })).toBe("openai")
     expect(getNextFallbackEngine("openai", { isAvailable: allAvailable })).toBe("deepgram")
     expect(getNextFallbackEngine("deepgram", { isAvailable: allAvailable })).toBe("local")
     expect(getNextFallbackEngine("local", { isAvailable: allAvailable })).toBe("browser")
@@ -75,7 +76,7 @@ describe("getNextFallbackEngine", () => {
 
   it("descends into the chain from an off-chain engine instead of dead-ending", () => {
     // ornith is a peer engine, not a tier — its failure starts at the top.
-    expect(getNextFallbackEngine("ornith", { isAvailable: allAvailable })).toBe("openai")
+    expect(getNextFallbackEngine("ornith", { isAvailable: allAvailable })).toBe("ultron")
   })
 
   it("never selects a non-tier engine as a fallback target", () => {

@@ -37,7 +37,7 @@ export type ToolCallExpansionPresetSelection = ToolCallExpansionPreset | "custom
 export type ToolInputsVisibilityPreference = "hidden" | "collapsed" | "expanded"
 export type ListeningMode = "local" | "all"
 export type ServerLogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR"
-export type SpeechProviderPreference = "openai-compatible" | "deepgram" | "voxcpm"
+export type SpeechProviderPreference = "openai-compatible" | "deepgram" | "voxcpm" | "ultron"
 
 /** Transcription source for the VoxCPM2 provider (VoxCPM2 itself is text-to-speech only). */
 export type VoxCpmSttSource = "local" | "whisper" | "deepgram"
@@ -357,7 +357,10 @@ function normalizeRecord(value: unknown): Record<string, string> {
 function normalizeSpeechSettings(input?: Partial<SpeechSettings> | null): SpeechSettings {
   const sanitized = input ?? {}
   const provider: SpeechProviderPreference =
-    sanitized.provider === "deepgram" || sanitized.provider === "openai-compatible" || sanitized.provider === "voxcpm"
+    sanitized.provider === "deepgram" ||
+    sanitized.provider === "openai-compatible" ||
+    sanitized.provider === "voxcpm" ||
+    sanitized.provider === "ultron"
       ? sanitized.provider
       : defaultSpeechSettings.provider
   const deepgramDefaults =
@@ -380,6 +383,16 @@ function normalizeSpeechSettings(input?: Partial<SpeechSettings> | null): Speech
         }
       : null
 
+  const ultronDefaults =
+    provider === "ultron"
+      ? {
+          sttModel: "ultron-whisper",
+          ttsModel: "ultron-tts",
+          ttsVoice: "concierge",
+          baseUrl: "http://127.0.0.1:9978",
+        }
+      : null
+
   return {
     provider,
     apiKey:
@@ -391,15 +404,24 @@ function normalizeSpeechSettings(input?: Partial<SpeechSettings> | null): Speech
     baseUrl:
       typeof sanitized.baseUrl === "string" && sanitized.baseUrl.trim()
         ? sanitized.baseUrl.trim()
-        : voxcpmDefaults?.baseUrl ?? deepgramDefaults?.baseUrl ?? defaultSpeechSettings.baseUrl,
+        : ultronDefaults?.baseUrl ??
+          voxcpmDefaults?.baseUrl ??
+          deepgramDefaults?.baseUrl ??
+          defaultSpeechSettings.baseUrl,
     sttModel:
       typeof sanitized.sttModel === "string" && sanitized.sttModel.trim()
         ? sanitized.sttModel.trim()
-        : voxcpmDefaults?.sttModel ?? deepgramDefaults?.sttModel ?? defaultSpeechSettings.sttModel,
+        : ultronDefaults?.sttModel ??
+          voxcpmDefaults?.sttModel ??
+          deepgramDefaults?.sttModel ??
+          defaultSpeechSettings.sttModel,
     ttsModel:
       typeof sanitized.ttsModel === "string" && sanitized.ttsModel.trim()
         ? sanitized.ttsModel.trim()
-        : voxcpmDefaults?.ttsModel ?? deepgramDefaults?.ttsModel ?? defaultSpeechSettings.ttsModel,
+        : ultronDefaults?.ttsModel ??
+          voxcpmDefaults?.ttsModel ??
+          deepgramDefaults?.ttsModel ??
+          defaultSpeechSettings.ttsModel,
     ttsVoice:
       typeof sanitized.ttsVoice === "string" && sanitized.ttsVoice.trim()
         ? sanitized.ttsVoice.trim()

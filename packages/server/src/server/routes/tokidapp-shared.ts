@@ -1,4 +1,5 @@
 import type { VoiceEngine as FallbackVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
+import { resolveDefaultVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocketServer } from "ws"
 import { findOrchestratorById, findOrchestratorBySessionId } from "../../lib/tokidapp-queries"
 import { visionAnalyze } from "../../plugins/tokidapp/concierge/codebase-tools"
@@ -15,6 +16,7 @@ export const STARGUARD_BASE = process.env.STARGUARD_BASE_URL || "https://tokeniz
  */
 export type VoiceEngine = FallbackVoiceEngine
 const VALID_ENGINES: Set<string> = new Set([
+  "ultron",
   "openai",
   "deepgram",
   "local",
@@ -24,7 +26,7 @@ const VALID_ENGINES: Set<string> = new Set([
 
 export function parseVoiceEngine(raw: unknown): VoiceEngine {
   if (typeof raw === "string" && VALID_ENGINES.has(raw)) return raw as VoiceEngine
-  return "openai"
+  return resolveDefaultVoiceEngine()
 }
 
 export function parseVoiceLocale(raw: unknown): "en" | "id" | "auto" {

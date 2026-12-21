@@ -35,6 +35,7 @@ export type NotifyCategory =
   | 'session_alert'
   | 'workaround_suggested'
   | 'mitigation_applied'
+  | 'channels'
 
 /** Priority — user-attention level */
 export type NotifyPriority = 'low' | 'normal' | 'high' | 'urgent'
@@ -193,6 +194,7 @@ export const NOTIFY_CATEGORY_LABELS: Record<NotifyCategory, string> = {
   session_alert: 'Session Alert',
   workaround_suggested: 'Workaround',
   mitigation_applied: 'Mitigation',
+  channels: 'Channels',
 }
 
 /** Priority display labels */

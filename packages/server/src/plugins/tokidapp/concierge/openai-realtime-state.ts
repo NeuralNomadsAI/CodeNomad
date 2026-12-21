@@ -47,29 +47,12 @@ export const sessions = new Map<string, RealtimeSession>()
 
 // ── Voice approval policy ──────────────────────────────────────────────
 //
-// DAG nodes that mutate the repo, the chain, or a deployment. A voice session
-// has no approval surface, so these are refused rather than silently approved.
-// Set VOICE_ALLOW_DESTRUCTIVE=true to restore the previous auto-approve.
+// Canonical policy lives in voice-tool-guard.ts (shared across engines).
 
-const DESTRUCTIVE_VOICE_NODE_TOOLS: ReadonlySet<string> = new Set([
-  "commit_push",
-  "git_commit_push",
-  "trigger_deploy",
-  "rollback_deploy",
-  "deploy_contract",
-  "verify_contract",
-  "generate_feature",
-  "spawn_agent",
-  "write_to_wiki",
-])
-
-export const VOICE_ALLOW_DESTRUCTIVE = process.env.VOICE_ALLOW_DESTRUCTIVE?.trim() === "true"
-
-export function isDestructiveVoiceNode(toolName: string | undefined | null): boolean {
-  if (VOICE_ALLOW_DESTRUCTIVE) return false
-  if (!toolName) return false
-  return DESTRUCTIVE_VOICE_NODE_TOOLS.has(toolName.trim())
-}
+export {
+  VOICE_ALLOW_DESTRUCTIVE,
+  isDestructiveVoiceTool as isDestructiveVoiceNode,
+} from "./voice-tool-guard"
 
 // ── Silence heartbeat ──────────────────────────────────────────────────
 //

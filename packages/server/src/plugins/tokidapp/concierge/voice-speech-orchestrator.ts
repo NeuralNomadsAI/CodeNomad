@@ -19,6 +19,8 @@ import { VOICE_PMA_LLM_PROVIDER, XAI_API_KEY, createNomadWorksPmaSession } from 
 import type { VoiceSessionEndReason } from "./voice-session-end"
 import { createDeepgramAdapter, createOpenAISession, createOrnithAdapter } from "./voice-speech-orchestrator-adapters"
 import { createLocalSession, localEndReasons } from "./voice-speech-orchestrator-local"
+import { createUltronSession, ultronEndReasons } from "./voice-speech-orchestrator-ultron"
+import { resolveUltronConfig } from "./ultron-client"
 
 export { buildProviderChain, callLLMWithFallback, preSessionAudio } from "./voice-speech-orchestrator-llm"
 export type { BuildProviderChainOptions } from "./voice-speech-orchestrator-llm"
@@ -46,6 +48,9 @@ export async function createVoiceSession(
   console.log(`${LOG_PREFIX} Creating session: engine=${engine}, sessionId=${sessionId}`)
 
   switch (engine) {
+    case "ultron":
+      return createUltronSession(params)
+
     case "openai":
       return createOpenAISession(params)
 
@@ -109,6 +114,7 @@ export function endVoiceSession(
   reason: VoiceSessionEndReason = "complete",
 ): void {
   localEndReasons.set(sessionId, reason)
+  ultronEndReasons.set(sessionId, reason)
   try {
     const session = activeSessions.get(sessionId)
     if (session) {
@@ -117,6 +123,7 @@ export function endVoiceSession(
     }
   } finally {
     localEndReasons.delete(sessionId)
+    ultronEndReasons.delete(sessionId)
   }
 }
 
@@ -146,6 +153,11 @@ export function hasActiveVoiceSession(sessionId: string): boolean {
  */
 export function isEngineAvailable(engine: VoiceEngine): boolean {
   switch (engine) {
+    case "ultron":
+      return (
+        process.env.ULTRON_VOICE_ENABLED?.trim() !== "false" &&
+        Boolean(resolveUltronConfig().apiKey)
+      )
     case "openai":
       return !!process.env.OPENAI_API_KEY
     case "deepgram":
@@ -175,6 +187,7 @@ export function isEngineAvailable(engine: VoiceEngine): boolean {
  */
 export function getAvailableEngines(): VoiceEngine[] {
   const engines: VoiceEngine[] = []
+  if (isEngineAvailable("ultron")) engines.push("ultron")
   if (isEngineAvailable("openai")) engines.push("openai")
   if (isEngineAvailable("deepgram")) engines.push("deepgram")
   if (isEngineAvailable("ornith")) engines.push("ornith")

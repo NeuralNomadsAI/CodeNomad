@@ -69,6 +69,7 @@ const CATEGORY_FILTERS: CategoryFilterOption[] = [
   "help_required",
   "escalation",
   "session_alert",
+  "channels",
   "workaround_suggested",
   "mitigation_applied",
 ]

@@ -36,8 +36,6 @@ export function getRealtimeVoiceTranscript(instanceId: string): string {
 }
 
 export function canUseRealtimeVoice(): boolean {
-  const caps = speechCapabilities()
-  if (!caps?.available || !caps?.configured) return false
   if (typeof window === "undefined") return false
   if (typeof AudioContext === "undefined") return false
   if (!navigator.mediaDevices?.getUserMedia) return false
@@ -46,7 +44,7 @@ export function canUseRealtimeVoice(): boolean {
 
 export function realtimeVoiceBlockReason(): string | null {
   if (!canUseRealtimeVoice()) {
-    return "Speech API not configured on CodeNomad (OPENAI_API_KEY / speech settings)."
+    return "Microphone or Web Audio is not available in this browser."
   }
   if (!getStarGuardBearerToken()) {
     return "Sign in via StarGuard first (Connect from StarGuard → CodeNomad SSO)."

@@ -34,6 +34,7 @@ export type NotifyCategory =
   | 'session_alert'
   | 'workaround_suggested'
   | 'mitigation_applied'
+  | 'channels'
 
 /** Priority — user-attention level */
 export type NotifyPriority = 'low' | 'normal' | 'high' | 'urgent'

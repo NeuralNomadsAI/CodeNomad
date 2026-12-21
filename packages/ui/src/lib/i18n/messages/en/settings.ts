@@ -343,6 +343,7 @@ export const settingsMessages = {
   "settings.speech.provider.openaiCompatible": "OpenAI-compatible",
   "settings.speech.provider.deepgram": "Deepgram",
   "settings.speech.provider.voxcpm": "VoxCPM2 (Local TTS)",
+  "settings.speech.provider.ultron": "Ultron (Kiri sidecar)",
   "settings.speech.voxcpm.status.title": "VoxCPM2 sidecar",
   "settings.speech.voxcpm.status.checking": "Checking the sidecar…",
   "settings.speech.voxcpm.status.unreachable": "Not reachable at {url}. Start it with `bun run voxcpm:start` in the starworld repo.",

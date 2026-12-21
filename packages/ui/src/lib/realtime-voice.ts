@@ -4,6 +4,14 @@ const SAMPLE_RATE = 24000
 
 export type RealtimeVoiceState = "idle" | "connecting" | "connected" | "recording" | "speaking"
 
+export type RealtimeVoiceEngine =
+  | "ultron"
+  | "openai"
+  | "deepgram"
+  | "local"
+  | "ornith"
+  | "nomadworks-pma"
+
 export interface AudioCapture {
   stream: MediaStream
   source: AudioNode
@@ -187,12 +195,15 @@ export class RealtimeVoiceClient {
   private isRecording = false
   private voiceReady = false
   private voiceReadyTimeout: ReturnType<typeof setTimeout> | null = null
+  private activeEngine: RealtimeVoiceEngine | null = null
+  private lastFallbackNotice: string | null = null
 
   constructor(
     private instanceId: string,
     onStateChange: (state: RealtimeVoiceState) => void,
     onTranscript: (text: string) => void,
     onError: (message: string) => void = () => {},
+    private preferredEngine: RealtimeVoiceEngine = "ultron",
   ) {
     this.onStateChange = onStateChange
     this.onTranscript = onTranscript
@@ -253,7 +264,7 @@ export class RealtimeVoiceClient {
         this.cleanupCapture()
         this.voiceReady = false
         this.isRecording = false
-        this.onError("Could not connect to Realtime voice (check tunnel and OPENAI_API_KEY).")
+        this.onError("Could not connect to the voice server (check tunnel and CodeNomad voice settings).")
         this.onStateChange("idle")
         reject(new Error("WebSocket connection failed"))
       }
@@ -267,19 +278,44 @@ export class RealtimeVoiceClient {
         switch (msg.type) {
           case "voice_ready":
             this.voiceReady = true
+            if (typeof msg.engine === "string") {
+              this.activeEngine = msg.engine as RealtimeVoiceEngine
+            }
+            if (msg.clientSide === true) {
+              this.onError("Voice fell back to browser speech — enable Ultron or OpenAI on the server.")
+              this.isRecording = false
+              this.voiceReady = false
+              this.onStateChange("connected")
+              break
+            }
             if (this.voiceReadyTimeout) {
               clearTimeout(this.voiceReadyTimeout)
               this.voiceReadyTimeout = null
             }
             this.startCapture()
             break
+          case "voice_fallback":
+            this.activeEngine = typeof msg.to === "string" ? (msg.to as RealtimeVoiceEngine) : this.activeEngine
+            this.lastFallbackNotice =
+              typeof msg.notice === "string" ? msg.notice : `Switched voice engine to ${String(msg.to ?? "fallback")}.`
+            this.onTranscript(`\n⚠️ ${this.lastFallbackNotice}\n`)
+            break
+          case "voice_status":
+            if (msg.status === "speaking") this.onStateChange("speaking")
+            else if (msg.status === "recording" || msg.status === "idle") this.onStateChange("recording")
+            break
+          case "transcript_partial":
+            if (msg.transcript || msg.content) {
+              this.onTranscript(String(msg.transcript ?? msg.content))
+            }
+            break
           case "audio":
             enqueueAudioChunk(msg.data)
             this.onStateChange("speaking")
             break
           case "stream":
-            if (msg.delta) {
-              this.onTranscript(msg.delta)
+            if (msg.delta || msg.content) {
+              this.onTranscript(String(msg.delta ?? msg.content))
             }
             break
           case "user_transcript":
@@ -341,12 +377,23 @@ export class RealtimeVoiceClient {
     this.voiceReady = false
     clearAudioQueue()
 
-    this.ws.send(JSON.stringify({ type: "voice_start" }))
+    this.ws.send(
+      JSON.stringify({
+        type: "voice_start",
+        engine: this.preferredEngine,
+      }),
+    )
 
     this.voiceReadyTimeout = setTimeout(() => {
       if (!this.voiceReady) {
         this.isRecording = false
-        this.onError("Voice session timed out — is OPENAI_API_KEY set on CodeNomad?")
+        const hint =
+          this.preferredEngine === "ultron"
+            ? "Ultron voice timed out — is the Kiri sidecar up on loopback :9978 with ULTRON_API_KEY?"
+            : this.preferredEngine === "openai"
+              ? "OpenAI Realtime timed out — is OPENAI_API_KEY set on CodeNomad?"
+              : `Voice engine "${this.preferredEngine}" did not become ready in time.`
+        this.onError(hint)
         this.onStateChange("connected")
         this.voiceReadyTimeout = null
       }

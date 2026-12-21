@@ -1,0 +1,17 @@
+export const monitorMessages = {
+  "monitor.title": "Channel monitor",
+  "monitor.refresh": "Refresh",
+  "monitor.sections.channels": "Channels",
+  "monitor.sections.conversations": "Conversations",
+  "monitor.sections.transcript": "Transcript",
+  "monitor.sections.alerts": "Alerts",
+  "monitor.emptyConversations": "No conversations yet.",
+  "monitor.emptyAlerts": "No active alerts.",
+  "monitor.pickConversation": "Select a conversation to view messages.",
+  "monitor.health.up": "Healthy",
+  "monitor.health.degraded": "Degraded",
+  "monitor.health.down": "Offline",
+  "monitor.health.unknown": "Unknown",
+  "monitor.openTab": "Open channel monitor",
+  "monitor.tabLabel": "Channels",
+}

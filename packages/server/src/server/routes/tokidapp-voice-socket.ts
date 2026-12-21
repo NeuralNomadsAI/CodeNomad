@@ -2,11 +2,12 @@ import type { FastifyInstance } from "fastify"
 import { REALTIME_ENABLED, STARGUARD_BASE, WORKSPACE_ROOT, enrichAttachmentWithVision, isWsTransportSessionKey, parseVoiceEngine, parseVoiceLocale, resolveStarworldSessionId, sendOrchestratorStateForSession, voiceWss } from "./tokidapp-shared"
 import type { VoiceRealtimeSocket } from "./tokidapp-shared"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
+import { isOwnerIdentity } from "../../auth/owner-allowlist"
 import { TERMINAL_VOICE_ENGINE, clearActiveVoiceEngine, getActiveVoiceEngine, setActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocket } from "ws"
 import { bridge } from "./nomadworks-bridge"
 import { clearAudioBuffer, commitAudioBuffer, getRealtimeSession, hasEnoughInputAudio, resetInputAudio, sendAudioChunk } from "../../plugins/tokidapp/concierge/openai-realtime"
-import { clearEngineAttempts, descendVoiceEngine, markEngineAttempted, startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVoiceSession, startVoiceRealtimeSession, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
+import { clearEngineAttempts, descendVoiceEngine, markEngineAttempted, startDeepgramVoiceSession, startLocalVoiceSession, startNomadWorksPMAVoiceSession, startUltronVoiceSession, startVoiceRealtimeSession, teardownAllVoiceEngines } from "./tokidapp-voice-engines"
 import { createOrnithSession, getOrnithSession, handleOrnithMessage } from "../../plugins/tokidapp/concierge/ornith-realtime"
 import { preSessionAudio as deepgramPreSessionAudio, getDeepgramSession } from "../../plugins/tokidapp/concierge/deepgram-realtime"
 import { getVoiceSession } from "../../plugins/tokidapp/concierge/voice-speech-orchestrator"
@@ -102,7 +103,18 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
         clearEngineAttempts(sessionId)
         markEngineAttempted(sessionId, engine)
 
-        if (engine === "deepgram") {
+        if (engine === "ultron") {
+          await startUltronVoiceSession(
+            sessionId,
+            msg.voice,
+            socketRef,
+            typeof msg.tokidappSessionId === "string" ? msg.tokidappSessionId : undefined,
+            {
+              locale: parseVoiceLocale(msg.locale),
+              interpret: Boolean(msg.interpret),
+            },
+          )
+        } else if (engine === "deepgram") {
           // Deepgram engine — requires DEEPGRAM_ENABLED=true + DEEPGRAM_API_KEY
           startDeepgramVoiceSession(
             sessionId,
@@ -203,6 +215,9 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
           if (dgSession?.connected && dgSession.responseInProgress) {
             dgSession.responseInProgress = false
           }
+        } else if (getActiveVoiceEngine(sessionId) === "ultron") {
+          const ultronSession = getVoiceSession(sessionId)
+          if (ultronSession?.connected) ultronSession.stop()
         } else if (getActiveVoiceEngine(sessionId) === "local") {
           const localSession = getVoiceSession(sessionId)
           if (localSession?.connected) {
@@ -243,6 +258,9 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
             }
           }
           // Deepgram STT auto-commits on utterance end, so we just acknowledge
+          socketRef.send(JSON.stringify({ type: "voice_stream_complete" }))
+        } else if (getActiveVoiceEngine(sessionId) === "ultron") {
+          getVoiceSession(sessionId)?.stop()
           socketRef.send(JSON.stringify({ type: "voice_stream_complete" }))
         } else if (getActiveVoiceEngine(sessionId) === "local") {
           const localSess = getVoiceSession(sessionId)
@@ -301,6 +319,9 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
             // Queue in pre-session buffer until session is live
             deepgramPreSessionAudio.enqueue(sessionId, msg.data)
           }
+        } else if (getActiveVoiceEngine(sessionId) === "ultron") {
+          const ultronSession = getVoiceSession(sessionId)
+          ultronSession?.sendAudio(msg.data)
         } else if (getActiveVoiceEngine(sessionId) === "local") {
           // Local engine: route audio to the orchestrator session
           const localSession = getVoiceSession(sessionId)
@@ -577,6 +598,12 @@ export function registerVoiceRealtimeWebSocket(
           socket.destroy()
           return
         }
+        if (!isOwnerIdentity(payload)) {
+          console.log("[voice-ws] voice session requires owner identity — 403")
+          socket.write("HTTP/1.1 403 Forbidden\r\n\r\n")
+          socket.destroy()
+          return
+        }
         console.log("[voice-ws] JWT verified OK, userId:", payload.userId)
         voiceWss.handleUpgrade(request, socket, head, (ws) => {
           console.log("[voice-ws] WS upgrade complete, calling attachVoiceSocket")
@@ -590,10 +617,8 @@ export function registerVoiceRealtimeWebSocket(
       return
     }
 
-    // No JWT handler — allow in dev mode
-    console.log("[voice-ws] no JWT handler, dev mode — allowing")
-    voiceWss.handleUpgrade(request, socket, head, (ws) => {
-      attachVoiceSocket(ws, token)
-    })
+    console.log("[voice-ws] no JWT handler — refusing voice session upgrade")
+    socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
+    socket.destroy()
   })
 }

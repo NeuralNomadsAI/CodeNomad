@@ -14,7 +14,7 @@ import { updateWikiFromSession } from "./codebase-tools"
 import { createRecording, endAgentSession } from "../../../lib/tokidapp-queries"
 import { debitVoiceSessionUsage } from "../../../lib/starxp-voice-debit"
 
-export type VoiceEngineId = "openai" | "deepgram" | "ornith" | "local"
+export type VoiceEngineId = "ultron" | "openai" | "deepgram" | "ornith" | "local"
 
 /** Why the engine is coming down. `fallback` skips wiki — the session continues. */
 export type VoiceSessionEndReason =
