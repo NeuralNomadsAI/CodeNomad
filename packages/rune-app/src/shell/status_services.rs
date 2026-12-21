@@ -25,6 +25,7 @@ pub(crate) struct Services {
     pub(crate) automations: super::status_automations::AutomationsPanel,
     pub(super) goal: super::status_goal::Panel,
     pub(crate) background_shells: super::status_background_shells::BackgroundShellsPanel,
+    pub(crate) jobs: super::status_jobs::JobsPanel,
     pub(crate) customize: super::right_panel_customize::CustomizationState,
     pub(crate) tokens_expanded: bool,
     pub(super) open_info: Option<&'static str>,
@@ -38,6 +39,7 @@ impl Default for Services {
             automations: super::status_automations::AutomationsPanel::default(),
             goal: super::status_goal::Panel::default(),
             background_shells: super::status_background_shells::BackgroundShellsPanel::default(),
+            jobs: super::status_jobs::JobsPanel::default(),
             customize: super::right_panel_customize::CustomizationState::default(),
             tokens_expanded: true,
             open_info: None,
@@ -78,6 +80,7 @@ impl Services {
         self.automations.bind(backend);
         self.goal.bind(Some(backend));
         self.background_shells.switch_session(backend);
+        self.jobs.switch_session(backend);
     }
 
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
@@ -90,6 +93,7 @@ impl Services {
         self.goal.online(false);
         self.goal.bind(backend);
         self.background_shells.attach(backend);
+        self.jobs.attach(backend);
     }
 
     pub(crate) fn bind(&mut self, backend: &Backend) {
@@ -101,6 +105,7 @@ impl Services {
         self.automations.bind(backend);
         self.goal.bind(Some(backend));
         self.background_shells.bind(backend);
+        self.jobs.bind(backend);
     }
 
     pub(crate) fn same_scope(&self, backend: &Backend) -> bool {
@@ -119,6 +124,7 @@ impl Services {
         self.automations.online(online);
         self.goal.online(online);
         self.background_shells.online(online);
+        self.jobs.online(online);
     }
 
     pub(crate) fn synchronized(&mut self) {
@@ -127,6 +133,7 @@ impl Services {
         self.automations.synchronized();
         self.goal.online(true);
         self.background_shells.synchronized();
+        self.jobs.synchronized();
     }
 
     pub(crate) fn location_moved(&mut self) {
@@ -136,6 +143,7 @@ impl Services {
         self.automations.invalidate();
         self.goal.location_moved();
         self.background_shells.location_moved();
+        self.jobs.location_moved();
     }
 
     pub(crate) fn invalidate_mcp(&mut self) {
@@ -233,6 +241,12 @@ impl Services {
                     self.background_shells.invalidate();
                 }
             }
+            WorkspaceEvent::SessionJobsChanged {
+                workspace_id,
+                session_id,
+            } => {
+                self.jobs.note_changed(workspace_id, session_id);
+            }
             WorkspaceEvent::NativeStreamStatus { connected, .. } => {
                 if *connected {
                     self.mcp.require_revalidation();
@@ -243,6 +257,7 @@ impl Services {
                     self.goal.invalidate();
                     self.background_shells.online(true);
                     self.background_shells.invalidate();
+                    self.jobs.invalidate_on_reconnect();
                 } else {
                     self.online(false);
                 }
@@ -271,6 +286,8 @@ impl Services {
                 && !cfg
                     .is_section_hidden(super::right_panel_customize::SECTION_BACKGROUND_PROCESSES),
         );
+        self.jobs
+            .show(visible && !cfg.is_section_hidden(super::right_panel_customize::SECTION_JOBS));
         if !visible {
             self.goal.hide();
             self.open_info = None;
@@ -368,6 +385,16 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         &s.wake,
         tx,
     );
+    let jobs_changed = s.status_services.jobs.poll(
+        now,
+        crate::chat::reader::placement_pending(s),
+        &s.reads,
+        &s.wake,
+        tx,
+    );
+    if let Some(backend) = s.status_services.jobs.take_unauthorized() {
+        super::handle_unauthorized(s, &backend);
+    }
     customization_closed
         || mcp_changed
         || plugins_changed
@@ -375,6 +402,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         || automations_changed
         || goal_changed
         || shells_changed
+        || jobs_changed
 }
 
 pub(super) fn watch_customization(s: &State, cx: &rune::Cx<State>, shell: El) -> El {

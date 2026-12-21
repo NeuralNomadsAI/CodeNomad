@@ -142,6 +142,14 @@ Ein Ziel gehört zu seiner Unterhaltung: Untersitzungen und Abzweigungen beginne
 
 Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann nicht rückgängig gemacht werden und macht bereits erledigte Arbeit nicht rückgängig. Ohne Automationen oder mit einem OpenCode-Dienst ohne Automations-API erscheint der Block nicht.
 
+## Hintergrundaufgaben der Sitzung verfolgen {#background-jobs}
+
+1. Öffnen Sie **Status** im rechten Panel während einer aktiven Unterhaltung, um **Hintergrundaufgaben** getrennt von den Worktree-gebundenen **Hintergrund-Shells** anzuzeigen.
+2. Jede Zeile zeigt eine Hintergrundaufgabe ohne Shell (**Subagent**, **Bild**, **Video** oder **Code Mode**) mit ihrem Zustand (**Läuft**, **Abgeschlossen**, **Fehlgeschlagen** oder **Abgebrochen**), Titel, echtem Fortschrittsbalken sofern gemeldet, Phase oder Statusmeldung sowie geschätzter Restzeit während der Ausführung. Zeigen Sie auf eine Zeile oder fokussieren Sie sie, um die vollständigen Details zu lesen.
+3. Klappen Sie **Hintergrundaufgaben** ein, blenden Sie den Abschnitt aus oder ordnen Sie ihn über **Rechtes Panel anpassen** neu an.
+
+Dieser Abschnitt ist schreibgeschützt und bietet keine Stopp- oder Abbruchfunktionen. Er lädt nur, solange er für die aktive Unterhaltung sichtbar und ausgeklappt ist, aktualisiert sich bei Aufgaben-Ereignissen und zeigt **Erneut versuchen**, falls ein vorübergehender Lesefehler auftritt. Ohne Aufgaben oder bei einem OpenCode-Dienst ohne diese Route bleibt der Abschnitt ausgeblendet und bei Unterstützung über **Rechtes Panel anpassen** konfigurierbar.
+
 ## Abzweigen, rückgängig machen und Fehler beheben {#fork-errors}
 
 Rückgängig setzt den ursprünglichen Text anstelle des Entwurfs ins Eingabefeld und stoppt zuvor eine laufende Antwort. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.

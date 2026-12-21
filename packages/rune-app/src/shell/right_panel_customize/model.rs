@@ -10,16 +10,18 @@ pub(crate) const SECTION_TOKENS: &str = "tokens";
 pub(crate) const SECTION_PERMISSIONS: &str = "permissions";
 pub(crate) const SECTION_PROVIDER_USAGE: &str = "provider-usage";
 pub(crate) const SECTION_BACKGROUND_PROCESSES: &str = "background-processes";
+pub(crate) const SECTION_JOBS: &str = "jobs";
 pub(crate) const SECTION_MCP: &str = "mcp";
 pub(crate) const SECTION_PLUGINS: &str = "plugins";
 
-pub(crate) const CORE_STATUS_SECTION_IDS: [&str; 8] = [
+pub(crate) const CORE_STATUS_SECTION_IDS: [&str; 9] = [
     SECTION_GOAL,
     SECTION_AUTOMATIONS,
     SECTION_TOKENS,
     SECTION_PERMISSIONS,
     SECTION_PROVIDER_USAGE,
     SECTION_BACKGROUND_PROCESSES,
+    SECTION_JOBS,
     SECTION_MCP,
     SECTION_PLUGINS,
 ];

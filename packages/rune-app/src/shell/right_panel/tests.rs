@@ -1,5 +1,5 @@
 use super::super::right_panel_customize::{
-    SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_MCP,
+    SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_JOBS, SECTION_MCP,
     SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
 };
 use super::*;
@@ -297,6 +297,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
         },
         provider_usage::Usage,
         session_goal::{Goal, GoalStatus},
+        session_jobs::{SessionJob, SessionJobKind, SessionJobStatus},
     };
     use rune::{Env, Runtime};
     use rune_theme_codenomad::layout;
@@ -373,6 +374,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             "status-tokens",
             "status-provider-usage",
             "status-background-processes",
+            "status-jobs",
             "status-mcp",
             "status-plugins",
         ] {
@@ -389,6 +391,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             SECTION_PERMISSIONS,
             SECTION_PROVIDER_USAGE,
             SECTION_BACKGROUND_PROCESSES,
+            SECTION_JOBS,
             SECTION_MCP,
             SECTION_PLUGINS,
         ] {
@@ -505,6 +508,17 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             started_at: Some(1_700_000_000_000),
             completed_at: None,
         }];
+        pop.status_services.jobs.expanded = false;
+        pop.status_services.jobs.items = vec![SessionJob {
+            id: "job_1".into(),
+            session_id: "ses_clean".into(),
+            kind: SessionJobKind::Subagent,
+            status: SessionJobStatus::Running,
+            title: Some("Audit".into()),
+            started_ms: 1_700_000_000_000,
+            completed_ms: None,
+            progress: None,
+        }];
         pop.status_services.set_test_mcp(
             false,
             Some(McpSnapshot {
@@ -579,6 +593,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
                 SECTION_BACKGROUND_PROCESSES,
                 "1 Running",
             ),
+            ("status-jobs", SECTION_JOBS, "1 running"),
             ("status-mcp", SECTION_MCP, "1/2"),
             ("status-plugins", SECTION_PLUGINS, "1"),
         ] {

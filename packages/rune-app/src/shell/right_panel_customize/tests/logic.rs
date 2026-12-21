@@ -2,8 +2,8 @@
 use super::super::persistence::load_persisted_with;
 use super::super::{
     CORE_STATUS_SECTION_IDS, CustomizationState, RightPanelCustomization, SECTION_AUTOMATIONS,
-    SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS,
-    SECTION_PROVIDER_USAGE, SECTION_TOKENS, current, model, mutate, reset, state,
+    SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_JOBS, SECTION_MCP, SECTION_PERMISSIONS,
+    SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS, current, model, mutate, reset, state,
 };
 use crate::workspace::RightPanelTab;
 use codenomad_client::panel_scripts::Package;
@@ -22,7 +22,8 @@ fn parses_legacy_yolo_mode_and_hides_mcp() {
             SECTION_PLUGINS,
             SECTION_GOAL,
             SECTION_AUTOMATIONS,
-            SECTION_BACKGROUND_PROCESSES
+            SECTION_BACKGROUND_PROCESSES,
+            SECTION_JOBS
         ]
     );
     let tabs = cfg.ordered_visible_tabs(&[
@@ -56,8 +57,9 @@ fn prevents_hiding_last_section_or_status_tab_and_reorders_neighbors() {
             SECTION_TOKENS,
             SECTION_PERMISSIONS,
             SECTION_PROVIDER_USAGE,
+            SECTION_BACKGROUND_PROCESSES,
             SECTION_PLUGINS,
-            SECTION_BACKGROUND_PROCESSES
+            SECTION_JOBS
         ]
     );
     for id in [
@@ -67,6 +69,7 @@ fn prevents_hiding_last_section_or_status_tab_and_reorders_neighbors() {
         SECTION_PERMISSIONS,
         SECTION_PLUGINS,
         SECTION_BACKGROUND_PROCESSES,
+        SECTION_JOBS,
     ] {
         assert!(cfg.set_section_hidden(&CORE_STATUS_SECTION_IDS, id, true));
     }
@@ -114,6 +117,7 @@ fn loads_solid_client_state_payload_and_respects_newer_mtime() {
             SECTION_BACKGROUND_PROCESSES,
             SECTION_GOAL,
             SECTION_AUTOMATIONS,
+            SECTION_JOBS,
         ]
     );
     assert!(parsed.is_section_hidden(SECTION_MCP));
@@ -141,6 +145,7 @@ fn loads_solid_client_state_payload_and_respects_newer_mtime() {
             SECTION_BACKGROUND_PROCESSES,
             SECTION_GOAL,
             SECTION_AUTOMATIONS,
+            SECTION_JOBS,
         ]
     );
 

@@ -236,6 +236,20 @@ session without accepting query parameters.
    `experimental.job.updated` events for non-shell jobs emit
    `WorkspaceEvent::SessionJobsChanged { workspace_id, session_id }` so UI
    consumers refresh on demand without permanent polling.
+4. In Rune, **Status → Background Jobs**
+   ([`status_jobs/`](../packages/rune-app/src/shell/status_jobs/mod.rs),
+   [`status_panel/jobs.rs`](../crates/rune-theme-codenomad/src/status_panel/jobs.rs))
+   renders a read-only section (`jobs`, separate from worktree `background-processes`)
+   that can be hidden and reordered like other Status sections. Reads acquire a
+   cancellable visible permit (`Reads::visible` + `cancellable`) only while the
+   section is visible, expanded, online and settled (`!placement_pending`);
+   collapsing, hiding or pending placement cancels the in-flight read. Session,
+   server or location changes, `401 Unauthorized` (triggering sign-in recovery),
+   `403 Forbidden` and `501 Unavailable` clear cached rows immediately. Bursts
+   of `WorkspaceEvent::SessionJobsChanged` coalesce over 250 ms with one
+   trailing refresh. Rows cap at 32 visible entries with bounded titles/details,
+   render a `rune_kit::Progress` bar only when a real determinate ratio is
+   reported (never fabricating `0%`), and show ETA only while running.
 
 ## Agent conventions
 

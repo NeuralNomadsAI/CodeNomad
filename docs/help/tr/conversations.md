@@ -142,6 +142,14 @@ Bir hedef kendi görüşmesine aittir: alt oturumlar ve çatallar hedefsiz başl
 
 Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek geri alınamaz ve yapılmış işi geri çevirmez. Otomasyon yoksa veya otomasyon API'sini sunmayan bir OpenCode hizmetinde blok görünmez.
 
+## Oturum arka plan işlerini izleyin {#background-jobs}
+
+1. Etkin bir konuşmada sağ panelden **Durum** sekmesini açarak çalışma ağacına bağlı **Arka Plan Shell'leri** bölümünden ayrı olarak **Arka Plan İşleri** bölümünü görüntüleyin.
+2. Her satır shell dışı bir arka plan görevini (**Alt ajan**, **Görsel**, **Video** veya **Kod Modu**), durumunu (**Çalışıyor**, **Tamamlandı**, **Başarısız** veya **İptal edildi**), başlığını, bildirildiğinde gerçek ilerleme çubuğunu, aşama veya durum iletisini ve çalışırken kalan süre tahminini gösterir. Tüm ayrıntıları görmek için satırın üzerine gelin veya odaklanın.
+3. **Arka Plan İşleri** bölümünü daraltın, gizleyin veya **Sağ paneli özelleştir** üzerinden sırasını değiştirin.
+
+Bu bölüm salt okunurdur ve durdurma ya da iptal denetimi içermez. Yalnızca etkin konuşma için görünür ve açıkken yüklenir, iş güncelleme olaylarıyla yenilenir ve geçici bir okuma hatasında **Yeniden dene** gösterir. İş yoksa veya OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır ve desteklendiğinde **Sağ paneli özelleştir** içinde yapılandırılabilir.
+
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 
 Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce devam eden yanıtı durdurur. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.

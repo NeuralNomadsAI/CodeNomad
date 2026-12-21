@@ -142,6 +142,14 @@ A goal belongs to its conversation: subsessions and forks start without one. Ope
 
 Only automations belonging to the active conversation are shown. Deleting an automation cannot be undone and does not revert work already performed. Without automations, or with an OpenCode service that does not expose the automation API, the block does not appear.
 
+## Follow session background jobs {#background-jobs}
+
+1. Open **Status** in the right panel while a conversation is active to view **Background Jobs**, separate from worktree **Background Shells**.
+2. Each row shows a non-shell background task (**Subagent**, **Image**, **Video** or **Code Mode**) with its state (**Running**, **Completed**, **Failed** or **Cancelled**), title, real progress bar when reported, phase or status message and remaining estimate while running. Hover or focus a row to read its full details.
+3. Collapse **Background Jobs**, hide it or reorder it from **Customize right panel**.
+
+This section is read-only and offers no stop or cancel controls. It loads only while visible and expanded for the active conversation, refreshes on job update events and shows **Retry** if a temporary read fails. Without jobs, or with an OpenCode service that does not expose the jobs route, the section stays hidden while remaining configurable in **Customize right panel** when supported.
+
 ## Fork, undo and recover a failed run {#fork-errors}
 
 Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.

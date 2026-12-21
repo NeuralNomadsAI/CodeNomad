@@ -142,6 +142,14 @@ Un objectif appartient à sa conversation : les sous-sessions et les bifurcation
 
 Seules les automations appartenant à la conversation active s’affichent. La suppression est définitive et n’annule pas le travail déjà effectué. Sans automation, ou avec un service OpenCode qui n’expose pas l’API d’automation, le bloc n’apparaît pas.
 
+## Suivre les tâches en arrière-plan de la session {#background-jobs}
+
+1. Ouvrez **Statut** dans le panneau droit lorsqu’une conversation est active pour consulter **Tâches en arrière-plan**, distinct de **Shells en arrière-plan** lié au worktree.
+2. Chaque ligne affiche une tâche d’arrière-plan hors shell (**Sous-agent**, **Image**, **Vidéo** ou **Mode Code**) avec son état (**En cours**, **Terminée**, **Échec** ou **Annulée**), son titre, une barre de progression réelle lorsqu’elle est transmise, la phase ou le message d’état et le temps restant estimé pendant l’exécution. Survolez une ligne ou donnez-lui le focus pour lire tous ses détails.
+3. Repliez **Tâches en arrière-plan**, masquez la section ou changez son ordre depuis **Personnaliser le panneau droit**.
+
+Cette section est en lecture seule et ne propose aucun contrôle d’arrêt ou d’annulation. Elle charge uniquement lorsqu’elle est visible et dépliée pour la conversation active, s’actualise sur les événements de mise à jour des tâches et propose **Réessayer** en cas d’erreur temporaire de lecture. Sans tâche, ou avec un service OpenCode qui n’expose pas cette route, la section reste masquée tout en demeurant configurable dans **Personnaliser le panneau droit** lorsqu’elle est prise en charge.
+
 ## Bifurquer, annuler et récupérer une exécution échouée {#fork-errors}
 
 L’annulation remet le texte d’origine dans le composeur, à la place du brouillon, et arrête d’abord une réponse en cours. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
