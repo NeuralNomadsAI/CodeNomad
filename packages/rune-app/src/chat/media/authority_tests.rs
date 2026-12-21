@@ -122,8 +122,11 @@ fn queued_pair(
     (prompt, items)
 }
 
-fn current_stamp(s: &State) -> AuthorityStamp {
-    AuthorityStamp::capture(s)
+fn enlarge_first(s: &mut State, items: Vec<PreviewItem>, anchor: &str) {
+    let stamp = AuthorityStamp::capture(s);
+    s.transcript_display
+        .pictures
+        .enlarge_items(items, 0, anchor, stamp);
 }
 
 fn step_with_authority(s: &mut State, dir: isize) -> StepOutcome {
@@ -385,10 +388,7 @@ fn revoking_pending_child_before_second_right_arrow_lands_on_next_item_without_d
                 PreviewOrigin::Standalone,
             ),
         ];
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(items, 0, "a-enlarge", stamp);
+        enlarge_first(&mut s, items, "a-enlarge");
 
         let mut rt = Runtime::new(
             s,
@@ -497,14 +497,9 @@ fn revoking_pending_child_before_second_right_arrow_lands_on_next_item_without_d
                 },
             ),
         ];
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(fallback_items, 0, "a-enlarge", stamp);
+        enlarge_first(&mut s, fallback_items, "a-enlarge");
         assert!(matches!(
-            s.transcript_display
-                .pictures
-                .step_preview(1, stamp, &mut |_| true),
+            step_with_authority(&mut s, 1),
             StepOutcome::Pending
         ));
         poll_in_view(&mut s);
@@ -735,10 +730,7 @@ fn root_source_and_queued_prompt_removal_blocks_late_reads_closes_preview_and_re
                 },
             ),
         ];
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(msg_items, 0, "a-enlarge", stamp);
+        enlarge_first(&mut s, msg_items, "a-enlarge");
         s.messages[0] = user_without_remote.into();
         s.revision += 1;
         assert!(matches!(
@@ -785,10 +777,7 @@ fn root_source_and_queued_prompt_removal_blocks_late_reads_closes_preview_and_re
                 },
             ),
         ];
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(tool_items, 0, "tool-a-enlarge", stamp);
+        enlarge_first(&mut s, tool_items, "tool-a-enlarge");
         assert!(matches!(
             step_with_authority(&mut s, 1),
             StepOutcome::Pending
@@ -812,10 +801,7 @@ fn root_source_and_queued_prompt_removal_blocks_late_reads_closes_preview_and_re
             .queue
             .fixture_set(Some(http.backend.clone()), vec![queued.clone()]);
         s.revision += 1;
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(queue_items.clone(), 0, "q1-enlarge", stamp);
+        enlarge_first(&mut s, queue_items.clone(), "q1-enlarge");
         s.transcript_display.queue.fixture_set(None, Vec::new());
         s.revision += 1;
         assert!(poll_in_view(&mut s));
@@ -826,10 +812,7 @@ fn root_source_and_queued_prompt_removal_blocks_late_reads_closes_preview_and_re
             .queue
             .fixture_set(Some(http.backend.clone()), vec![queued]);
         s.revision += 1;
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(queue_items, 0, "q1-enlarge", stamp);
+        enlarge_first(&mut s, queue_items, "q1-enlarge");
         s.history_detached = true;
         assert!(super::preview(&s, true).is_none());
         assert!(poll_in_view(&mut s));
@@ -863,8 +846,8 @@ fn same_epoch_child_loaded_replacement_closes_preview_in_single_poll_chat_turn()
         .expect("verified child owner")
         .chain;
     let _img_lease = decode_inline(&mut s, "child-img", &src);
-    let stamp = current_stamp(&s);
-    s.transcript_display.pictures.enlarge_items(
+    enlarge_first(
+        &mut s,
         vec![PreviewItem::new(
             "child-img".into(),
             "ChildOnly.png".into(),
@@ -877,9 +860,7 @@ fn same_epoch_child_loaded_replacement_closes_preview_in_single_poll_chat_turn()
                 chain,
             },
         )],
-        0,
         "child-img-enlarge",
-        stamp,
     );
     assert!(s.transcript_display.pictures.preview_open());
 
@@ -894,7 +875,7 @@ fn same_epoch_child_loaded_replacement_closes_preview_in_single_poll_chat_turn()
 }
 
 #[test]
-fn queue_poll_after_poll_chat_closes_queued_preview_on_removed_and_deferred_snapshot_same_turn() {
+fn common_poll_reconciles_queue_removal_deferred_snapshot_and_revert_same_turn() {
     use crate::files::test_http::Http;
     use codenomad_client::inbox::InboxFence;
     use std::sync::{Arc, atomic::AtomicU64};
@@ -909,49 +890,94 @@ fn queue_poll_after_poll_chat_closes_queued_preview_on_removed_and_deferred_snap
         let src_q1 = PictureSource::Inline(tagged_png_b64(1).into());
         let src_remote = PictureSource::Http(format!("{base}/deferred-queued.png").into());
         let _lease = decode_inline(&mut s, "q1-img", &src_q1);
-        let (queued, items) = queued_pair("q1", "q1-img", src_q1, src_remote);
+        let (queued, items) = queued_pair("q1", "q1-img", src_q1.clone(), src_remote);
+        let mut tx = rune::Tx::default();
 
-        // 1. main.rs order: poll_chat runs first, then queue::poll settles Outcome::Removed in the
-        // same turn without any second poll.
+        // 1. Real main.rs common poll: poll_chat_for_window runs before queue::poll, then
+        // end-of-poll reconcile_preview closes Outcome::Removed in the same turn (no second poll).
         s.transcript_display
             .queue
             .fixture_set(Some(http.backend.clone()), vec![queued.clone()]);
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(items.clone(), 0, "q1-enlarge", stamp);
+        enlarge_first(&mut s, items.clone(), "q1-enlarge");
         s.transcript_display
             .queue
             .fixture_settle_remove("q1".into());
-        let _ = crate::chat::events::poll_chat(&mut s, 4);
-        assert!(s.transcript_display.pictures.preview_open());
-        let mut tx = rune::Tx::default();
-        assert!(crate::chat::queue::poll(&mut s, &mut tx));
+        assert!(crate::poll(&mut s, 0.0, &mut tx));
+        assert!(s.transcript_display.queue.items().is_empty());
         assert!(!s.transcript_display.pictures.preview_open());
         assert!(super::preview(&s, true).is_none());
 
-        // 2. deferred_snapshot removes the queued prompt without touching s.revision while a
-        // queued remote image is in flight: queue::poll closes preview and cancels the read.
+        // 2. deferred_snapshot removes the queued prompt while a remote queued image is in flight:
+        // one crate::poll turn closes pictures.preview and cancels the pending HTTP read.
         s.transcript_display
             .queue
             .fixture_set(Some(http.backend.clone()), vec![queued]);
-        let stamp = current_stamp(&s);
-        s.transcript_display
-            .pictures
-            .enlarge_items(items, 0, "q1-enlarge", stamp);
+        enlarge_first(&mut s, items, "q1-enlarge");
         assert!(matches!(
             step_with_authority(&mut s, 1),
             StepOutcome::Pending
         ));
-        let _ = crate::chat::events::poll_chat(&mut s, 4);
+        let _ = crate::poll(&mut s, 0.0, &mut tx);
         let req = http.accept().await;
         assert!(req.header.starts_with("GET /deferred-queued.png "));
         let fence = InboxFence::from_revision(Arc::new(AtomicU64::new(0)), 0);
         s.transcript_display
             .queue
             .fixture_defer_snapshot(Vec::new(), fence);
-        assert!(crate::chat::queue::poll(&mut s, &mut tx));
+        assert!(crate::poll(&mut s, 0.0, &mut tx));
         req.disconnected().await;
+        assert!(!s.transcript_display.pictures.preview_open());
+        assert!(super::preview(&s, true).is_none());
+
+        // 3. A revert boundary hiding an open root attachment cancels an in-flight read and
+        // clears pictures.preview (not only presentation) in one crate::poll turn.
+        let revert_url = format!("{base}/reverted-root.png");
+        let reverted_msg = history::decode_message(&json!({
+            "id": "m1",
+            "type": "user",
+            "text": "Revert target",
+            "files": [
+                {"name": "A.png", "mime": "image/png", "source": {"type": "inline"}, "data": tagged_png_b64(1)},
+                {"name": "Remote.png", "mime": "image/png", "source": {"type": "uri", "uri": revert_url}}
+            ]
+        }))
+        .unwrap();
+        s.messages = vec![reverted_msg.into()];
+        let root_items = vec![
+            PreviewItem::new(
+                "q1-img".into(),
+                "A.png".into(),
+                src_q1,
+                "image/png".into(),
+                None,
+                PreviewOrigin::MessageFile {
+                    file_id: "m1-file-0".into(),
+                },
+            ),
+            PreviewItem::new(
+                "rev-remote".into(),
+                "Remote.png".into(),
+                PictureSource::Http(revert_url.into()),
+                "image/png".into(),
+                None,
+                PreviewOrigin::MessageFile {
+                    file_id: "m1-file-1".into(),
+                },
+            ),
+        ];
+        enlarge_first(&mut s, root_items, "a-enlarge");
+        assert!(matches!(
+            step_with_authority(&mut s, 1),
+            StepOutcome::Pending
+        ));
+        let _ = crate::poll(&mut s, 0.0, &mut tx);
+        let rev_req = http.accept().await;
+        assert!(rev_req.header.starts_with("GET /reverted-root.png "));
+        s.transcript_display
+            .messages
+            .confirm_revert(Some("m1".into()));
+        assert!(crate::poll(&mut s, 0.0, &mut tx));
+        rev_req.disconnected().await;
         assert!(!s.transcript_display.pictures.preview_open());
         assert!(super::preview(&s, true).is_none());
         http.quiet().await;

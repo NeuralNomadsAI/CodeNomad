@@ -125,6 +125,19 @@ impl Pictures {
         wake
     }
 
+    pub(in crate::chat) fn advance_verified_revision(&mut self, from: u64, to: u64) {
+        if let Some(preview) = self.preview.as_mut() {
+            if preview.verified_stamp.revision == from {
+                preview.verified_stamp.revision = to;
+            }
+            if let Some(pending) = preview.pending.as_mut()
+                && pending.verified_stamp.revision == from
+            {
+                pending.verified_stamp.revision = to;
+            }
+        }
+    }
+
     pub(super) fn reconcile_current(
         &mut self,
         stamp: AuthorityStamp,
@@ -210,7 +223,7 @@ impl Pictures {
             preview.generation = preview.generation.wrapping_add(1);
             let generation = preview.generation;
             let target = preview.items[idx].clone();
-            preview.pending = Some(PendingPreviewLoad::new(generation, idx, dir, target));
+            preview.pending = Some(PendingPreviewLoad::new(generation, idx, dir, target, stamp));
             return StepOutcome::Pending;
         }
         if preview
@@ -228,6 +241,7 @@ impl Pictures {
         preview: &mut PreviewSession,
         failed_index: usize,
         dir: isize,
+        stamp: AuthorityStamp,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         let mut origin = failed_index;
@@ -243,7 +257,7 @@ impl Pictures {
             preview.generation = preview.generation.wrapping_add(1);
             let generation = preview.generation;
             let item = preview.items[next].clone();
-            preview.pending = Some(PendingPreviewLoad::new(generation, next, dir, item));
+            preview.pending = Some(PendingPreviewLoad::new(generation, next, dir, item, stamp));
             return true;
         }
         false
@@ -251,6 +265,7 @@ impl Pictures {
 
     fn fail_pending_and_advance(
         preview: &mut PreviewSession,
+        stamp: AuthorityStamp,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         let Some(pending) = preview.pending.take() else {
@@ -261,15 +276,17 @@ impl Pictures {
         if let Some(slot) = preview.items.get_mut(failed_index) {
             slot.unavailable = true;
         }
-        Self::advance_after_failure(preview, failed_index, dir, verify_item)
+        Self::advance_after_failure(preview, failed_index, dir, stamp, verify_item)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn poll_preview_pending(
         &mut self,
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
         view: Option<(&crate::chat::tools::duration::Clock, [f32; 4])>,
         stamp: AuthorityStamp,
+        epochs_ok: &impl Fn(&PreviewOrigin) -> bool,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         let mut changed = false;
@@ -285,9 +302,19 @@ impl Pictures {
                     changed = true;
                     break;
                 }
-                if !verify_item(&pending.item) {
+                let authorized = if !epochs_ok(&pending.item.origin) {
+                    false
+                } else if pending.verified_stamp == stamp {
+                    true
+                } else if verify_item(&pending.item) {
+                    pending.verified_stamp = stamp;
+                    true
+                } else {
+                    false
+                };
+                if !authorized {
                     changed = true;
-                    if !Self::fail_pending_and_advance(preview, verify_item) {
+                    if !Self::fail_pending_and_advance(preview, stamp, verify_item) {
                         break;
                     }
                     continue;
@@ -330,7 +357,7 @@ impl Pictures {
                     });
                 if let Some((true, _)) = entry_state {
                     changed = true;
-                    if !Self::fail_pending_and_advance(preview, verify_item) {
+                    if !Self::fail_pending_and_advance(preview, stamp, verify_item) {
                         break;
                     }
                     continue;
@@ -361,7 +388,7 @@ impl Pictures {
                     }
                     FetchPoll::Failed => {
                         changed = true;
-                        if !Self::fail_pending_and_advance(preview, verify_item) {
+                        if !Self::fail_pending_and_advance(preview, stamp, verify_item) {
                             break;
                         }
                         continue;
@@ -417,20 +444,26 @@ impl Pictures {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn poll_full_res(
         &mut self,
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
+        stamp: AuthorityStamp,
+        epochs_ok: &impl Fn(&PreviewOrigin) -> bool,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         self.drop_unused_full_res();
+        let current_ok = |preview: &PreviewSession,
+                          verify: &mut dyn FnMut(&PreviewItem) -> bool| {
+            preview.current_item().is_some_and(|item| {
+                epochs_ok(&item.origin) && (preview.verified_stamp == stamp || verify(item))
+            })
+        };
         if let Some(slot) = self.full_res.as_ref()
             && slot.fetch.waiting_to_start()
             && self.preview.as_ref().is_some_and(|preview| {
-                preview.current_key() == slot.key.as_str()
-                    && preview
-                        .current_item()
-                        .is_some_and(|item| !verify_item(item))
+                preview.current_key() == slot.key.as_str() && !current_ok(preview, verify_item)
             })
         {
             self.close_preview();
@@ -463,12 +496,12 @@ impl Pictures {
                 let authorized = self
                     .preview
                     .as_ref()
-                    .and_then(PreviewSession::current_item)
-                    .is_some_and(verify_item);
+                    .is_some_and(|preview| current_ok(preview, verify_item));
                 if authorized {
                     if let Some(preview) = self.preview.as_mut() {
                         preview.image = image;
                         preview.frames = frames;
+                        preview.verified_stamp = stamp;
                     }
                     self.zoom.reset();
                 } else {

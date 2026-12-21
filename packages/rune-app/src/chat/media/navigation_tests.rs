@@ -577,3 +577,87 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
         http.quiet().await;
     });
 }
+
+#[test]
+fn hebrew_rtl_attachment_group_uses_left_to_advance_right_to_step_back_and_restores_focus() {
+    let user = history::decode_message(&json!({
+        "id": "u1",
+        "type": "user",
+        "text": "תמונות מצורפות",
+        "files": [
+            {"id": "f1", "name": "First.png", "mime": "image/png", "source": {"type": "inline"}, "data": tagged_png_b64(1)},
+            {"id": "f2", "name": "Second.png", "mime": "image/png", "source": {"type": "inline"}, "data": tagged_png_b64(2)},
+            {"id": "f3", "name": "Third.png", "mime": "image/png", "source": {"type": "inline"}, "data": tagged_png_b64(3)}
+        ]
+    }))
+    .unwrap();
+
+    let mut state = init();
+    state.phase = Phase::Ready;
+    state.messages = vec![user.into()];
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("he", || crate::view(s, cx)),
+        (960.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    pump_until(&mut rt, |rt| {
+        rt.elements()
+            .into_iter()
+            .filter_map(|el| el.key)
+            .filter(|key| key.ends_with("-enlarge"))
+            .count()
+            >= 3
+    });
+
+    let first_key = rt
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.key)
+        .find(|key| key.starts_with("u1-file-0-image-") && key.ends_with("-enlarge"))
+        .unwrap();
+
+    rt.update(|_, tx| tx.focus(first_key.clone(), true));
+    rt.frame(1.0 / 60.0);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "First.png"));
+
+    // In Hebrew (RTL), Right steps backward (does not wrap at First.png) and Left advances.
+    send_key(&mut rt, Key::Right, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "First.png"));
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "Second.png"));
+
+    // While zoomed, both bare Left and Right are consumed without changing the image.
+    send_key(
+        &mut rt,
+        Key::Command('='),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    assert!(rt.state.transcript_display.pictures.zoom.owns_escape());
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "Second.png"));
+    send_key(&mut rt, Key::Right, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "Second.png"));
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.transcript_display.pictures.zoom.owns_escape());
+    assert!(has_dialog_named(&rt.accessibility_json(), "Second.png"));
+
+    // At fit scale, Left advances to Third.png and stops, Right returns to Second.png.
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "Third.png"));
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "Third.png"));
+    send_key(&mut rt, Key::Right, Mods::default());
+    assert!(has_dialog_named(&rt.accessibility_json(), "Second.png"));
+
+    // Escape closes and restores initial focus to First.png.
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
+    assert_eq!(focused_key(&rt).as_deref(), Some(first_key.as_str()));
+}

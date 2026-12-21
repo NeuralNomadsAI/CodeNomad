@@ -17,8 +17,8 @@ use std::{
     sync::Arc,
 };
 
-pub(in crate::chat) fn reconcile_preview(s: &mut State) -> bool {
-    if !s.transcript_display.pictures.preview_open() {
+fn run_preview_pass(s: &mut State, include_gallery_poll: bool) -> bool {
+    if !include_gallery_poll && !s.transcript_display.pictures.preview_open() {
         return false;
     }
     let stamp = AuthorityStamp::capture(s);
@@ -26,59 +26,56 @@ pub(in crate::chat) fn reconcile_preview(s: &mut State) -> bool {
     let queue = s.transcript_display.queue.items();
     let children = &*s.transcript_display.children;
     let history_detached = s.history_detached;
+    let epochs_ok = |origin: &super::gallery::PreviewOrigin| origin.epochs_current(children);
     let mut verify = |item: &PreviewItem| {
         super::view::item_authorized(rows, queue, history_detached, children, item)
     };
-    let mut changed = s.transcript_display.pictures.reconcile_current(
-        stamp,
-        |origin| origin.epochs_current(children),
-        &mut verify,
-    );
-    if s.transcript_display
+    let reconciled =
+        s.transcript_display
+            .pictures
+            .reconcile_current(stamp, &epochs_ok, &mut verify);
+    let view = Some((
+        &s.transcript_display.tool_clock,
+        s.tool_diff_preferences.history_bounds.get(),
+    ));
+    if include_gallery_poll {
+        reconciled
+            | s.transcript_display.pictures.poll_with(
+                &s.reads,
+                &s.wake,
+                view,
+                stamp,
+                &epochs_ok,
+                &mut verify,
+            )
+    } else if s
+        .transcript_display
         .pictures
         .preview
         .as_ref()
-        .is_some_and(|preview| preview.pending.is_some())
+        .and_then(|preview| preview.pending.as_ref())
+        .is_some_and(|pending| pending.verified_stamp != stamp || !epochs_ok(&pending.item.origin))
     {
-        changed |= s.transcript_display.pictures.poll_preview_pending(
-            &s.reads,
-            &s.wake,
-            Some((
-                &s.transcript_display.tool_clock,
-                s.tool_diff_preferences.history_bounds.get(),
-            )),
-            stamp,
-            &mut verify,
-        );
+        reconciled
+            | s.transcript_display.pictures.poll_preview_pending(
+                &s.reads,
+                &s.wake,
+                view,
+                stamp,
+                &epochs_ok,
+                &mut verify,
+            )
+    } else {
+        reconciled
     }
-    changed
+}
+
+pub(crate) fn reconcile_preview(s: &mut State) -> bool {
+    run_preview_pass(s, false)
 }
 
 pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
-    let stamp = AuthorityStamp::capture(s);
-    let rows = s.transcript_display.messages.visible(&s.messages);
-    let queue = s.transcript_display.queue.items();
-    let children = &*s.transcript_display.children;
-    let history_detached = s.history_detached;
-    let mut verify = |item: &PreviewItem| {
-        super::view::item_authorized(rows, queue, history_detached, children, item)
-    };
-    let reconciled = s.transcript_display.pictures.reconcile_current(
-        stamp,
-        |origin| origin.epochs_current(children),
-        &mut verify,
-    );
-    reconciled
-        | s.transcript_display.pictures.poll_with(
-            &s.reads,
-            &s.wake,
-            Some((
-                &s.transcript_display.tool_clock,
-                s.tool_diff_preferences.history_bounds.get(),
-            )),
-            stamp,
-            &mut verify,
-        )
+    run_preview_pass(s, true)
 }
 
 pub(super) fn decode_full_res(
@@ -185,15 +182,24 @@ impl Pictures {
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
     ) -> bool {
-        self.poll_with(reads, wake, None, AuthorityStamp::default(), &mut |_| true)
+        self.poll_with(
+            reads,
+            wake,
+            None,
+            AuthorityStamp::default(),
+            &|_| true,
+            &mut |_| true,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn poll_with(
         &mut self,
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
         view: Option<(&Clock, [f32; 4])>,
         stamp: AuthorityStamp,
+        epochs_ok: &impl Fn(&super::gallery::PreviewOrigin) -> bool,
         verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         self.images
@@ -261,10 +267,10 @@ impl Pictures {
                 changed = true;
             }
         }
-        if self.poll_preview_pending(reads, wake, view, stamp, verify_item) {
+        if self.poll_preview_pending(reads, wake, view, stamp, epochs_ok, verify_item) {
             changed = true;
         }
-        if self.poll_full_res(reads, wake, verify_item) {
+        if self.poll_full_res(reads, wake, stamp, epochs_ok, verify_item) {
             changed = true;
         }
         if self.evict_offscreen_decoded(view, DECODED_BUDGET) {

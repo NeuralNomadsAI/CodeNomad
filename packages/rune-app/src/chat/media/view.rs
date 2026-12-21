@@ -125,11 +125,23 @@ fn open_enlarged(s: &mut State, gallery: &Gallery, index: usize, anchor: &str) {
     }
 }
 
-fn handle_preview_key(s: &mut State, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+fn handle_preview_key(s: &mut State, rtl: bool, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     let bare = event.mods == rune::Mods::default();
     let dir: isize = match &event.key {
-        rune::Key::Left if bare => -1,
-        rune::Key::Right if bare => 1,
+        rune::Key::Left if bare => {
+            if rtl {
+                1
+            } else {
+                -1
+            }
+        }
+        rune::Key::Right if bare => {
+            if rtl {
+                -1
+            } else {
+                1
+            }
+        }
         _ => return false,
     };
     if !s.transcript_display.pictures.preview_open() {
@@ -674,10 +686,12 @@ pub(in crate::chat) fn preview(s: &State, reduced_motion: bool) -> Option<El> {
             s.transcript_display.pictures.close_preview();
         });
         let scope = s.input_scope.clone();
+        let active_locale = locale();
+        let rtl = catalogue::direction(active_locale) == "rtl";
         return attachment::picture_preview(
             &session.image,
             session.current_name(),
-            crate::strings::locale(),
+            active_locale,
             &session.return_focus,
             &pictures.zoom,
             |s: &mut State| &mut s.transcript_display.pictures.zoom,
@@ -687,7 +701,7 @@ pub(in crate::chat) fn preview(s: &State, reduced_motion: bool) -> Option<El> {
                 if !s.current_scope(&scope) {
                     return false;
                 }
-                handle_preview_key(s, event, tx)
+                handle_preview_key(s, rtl, event, tx)
             },
         );
     }

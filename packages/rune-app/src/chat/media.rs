@@ -24,7 +24,8 @@ mod visibility;
 use budget::{THUMBNAIL_MAX_EDGE, decoded_bytes};
 pub(in crate::chat) use gallery::GalleryScope;
 use gallery::{Gallery, PictureFetch, PreviewItem, PreviewSession};
-pub(in crate::chat) use poll::{poll_in_view, reconcile_preview};
+pub(in crate::chat) use poll::poll_in_view;
+pub(crate) use poll::reconcile_preview;
 pub use view::attachment_chip;
 pub(super) use view::{preview, tool, tool_file_owner};
 

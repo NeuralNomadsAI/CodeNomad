@@ -415,7 +415,9 @@ impl Children {
         if self.unavailable.len() >= 64 && !self.unavailable.contains(&ck) {
             self.unavailable.clear();
         }
-        self.unavailable.insert(ck);
+        if self.unavailable.insert(ck) {
+            self.next_generation();
+        }
     }
 
     pub(super) fn release(s: &mut State, key: &str) {

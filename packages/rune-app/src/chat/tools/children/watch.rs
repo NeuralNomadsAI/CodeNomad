@@ -400,7 +400,6 @@ impl Children {
         for ck in mark_unavailable {
             if !self.unavailable.contains(&ck) {
                 self.mark_unavailable(ck);
-                self.next_generation();
                 changed = true;
             }
         }

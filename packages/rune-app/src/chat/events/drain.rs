@@ -276,13 +276,20 @@ pub(super) fn drain_chat(
     }
     changed |= poll_previews(s, visible);
     if chat::tools::children::Children::poll_and_promote(s)
-        | chat::media::poll_in_view(s)
         | super::super::receipts::Receipts::poll(s, visible)
     {
         s.revision += 1;
         changed = true;
     }
     changed |= chat::reader::settle_discarded_inbox(s);
+    if chat::media::poll_in_view(s) {
+        let before = s.revision;
+        s.revision += 1;
+        s.transcript_display
+            .pictures
+            .advance_verified_revision(before, s.revision);
+        changed = true;
+    }
     (
         changed | chat::usage::family::Totals::poll(s),
         session_deleted,

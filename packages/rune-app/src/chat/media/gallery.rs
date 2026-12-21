@@ -225,6 +225,7 @@ pub(super) struct PendingPreviewLoad {
     pub(super) target_index: usize,
     pub(super) direction: isize,
     pub(super) item: PreviewItem,
+    pub(super) verified_stamp: AuthorityStamp,
     pub(super) fetch: PictureFetch,
 }
 
@@ -234,12 +235,14 @@ impl PendingPreviewLoad {
         target_index: usize,
         direction: isize,
         item: PreviewItem,
+        verified_stamp: AuthorityStamp,
     ) -> Self {
         Self {
             generation,
             target_index,
             direction,
             item,
+            verified_stamp,
             fetch: PictureFetch::default(),
         }
     }
