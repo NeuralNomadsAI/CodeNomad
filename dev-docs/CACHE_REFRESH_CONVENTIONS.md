@@ -193,6 +193,43 @@ older activity read (`packages/rune-app/src/launcher/sessions/`,
 `packages/rune-app/src/workspace/state/catalogue/`,
 `packages/rune-app/src/workspace/state/idle_markers/`).
 
+### Returning to a visited conversation
+
+Visit `ses-warm`, scroll mid-history, switch to `ses-a`, then select `ses-warm`
+again ([warm preview](../packages/rune-app/src/launcher/session_switch_ux_tests/warm_preview.rs)).
+Leaving `ses-warm` saves settled rows and its `Bookmark::Message` via
+[`remember`](../packages/rune-app/src/chat/session_cache.rs). Before placement
+replies, [`choose_from_inner`](../packages/rune-app/src/launcher/sessions/select.rs)
+checks `transcript_cache_readable()` and
+[`peek_warm_session`](../packages/rune-app/src/chat/session_cache/store.rs)
+(server identity, project path, workspace, current `HistoryFence` and
+`window_filter`), attaches `ColdSelection.warm` and skips fast-tail prefetch.
+
+`finish_session_switch` restores `warm.bookmark` synchronously so
+[`pending_selection_view`](../packages/rune-app/src/chat/view.rs) paints
+[`rows_for_preview`](../packages/rune-app/src/chat/transcript.rs) at that
+mid-history offset on the first frame. The history container stays `.inert()`
+above `pending_composer_shell`. Check the usage figures on the incoming rows:
+they should belong to `ses-warm` even while `ses-a` is still bound. File
+chips are static. A pending selection holds back timeline tracking,
+passive observers, local-image lookups and the departing session's permissions.
+
+On placement, [`bind_at`](../packages/rune-app/src/launcher/sessions/bind.rs)
+hydrates the filtered snapshot with `mark_cached_preview` and anchors the
+bookmark; `reader.provisional()` blocks actions requiring live history. In
+[`handle_sync`](../packages/rune-app/src/chat/events/sync.rs), `reader.install`
+lifts provisional state and `reuse_unchanged_rows` keeps equal `Arc<Message>`
+rows. Compare this with [a cold selection](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+when the previous visit has left the cache.
+
+[`pending_warm_preview`](../packages/rune-app/src/launcher/selection.rs) hides on
+ticket, connection-generation, fence, auth or readability drift, and aborted
+switches restore the active position. Invalidation drops the session on delete or
+`SessionMoved`, the workspace on `WorkspaceEvent::Stopped`, and all warm state on
+`forget_saved`, auth revocation, pairing loss or a sibling window's startup clear
+([multi-window](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)),
+and expires a bound preview on `HistoryFence` expiry or revert.
+
 ## Agent conventions
 
 - Keep selected transcript reads and mutations independent of secondary

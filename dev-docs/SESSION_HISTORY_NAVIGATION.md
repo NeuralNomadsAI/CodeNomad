@@ -125,6 +125,58 @@ When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
 
+### Cold session selection and fast tail
+
+Choose a known session with no warm snapshot. The
+[pending view](../packages/rune-app/src/chat/view.rs) can paint a loading
+skeleton and an inert composer on the first frame. When
+[`can_prefetch_cold_selection`](../packages/rune-app/src/launcher/sessions/select.rs)
+admits prefetch, two reads can overlap the placement check:
+
+- The fast tail requests the last 12 messages (`limit=12&order=desc`).
+- The [latest window](../crates/codenomad-client/src/backend/window.rs)
+  supplies the larger history page. A [warm selection](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation)
+  can still prefetch this window while skipping the fast tail.
+
+After [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs),
+[`take_fast_tail`](../packages/rune-app/src/chat/reader/preview.rs) (also polled
+in [`drain.rs`](../packages/rune-app/src/chat/events/drain.rs)) trims at any
+staged revert boundary, declining if outside the tail or if older history remains
+with no visible row, and paints up to 12 rows pinned to bottom or upgrades an
+unhydrated disk stub. The [history boundary](../crates/codenomad-client/src/backend/fence.rs)
+lets the preview survive live SSE deltas while the reader stays provisional
+(`blocks_send`).
+
+The full window goes through placement and history stamp checks in
+[`InitialWindow`](../crates/codenomad-client/src/recovery/reader/fence.rs).
+The reader can fetch the page again via `cold_latest`
+([`sync.rs`](../crates/codenomad-client/src/recovery/reader/sync.rs)) when
+`WindowFence` lapses. Preview upgrades and
+[`handle_sync`](../packages/rune-app/src/chat/events/sync.rs) reuse unchanged
+tail `Arc<Message>` rows; admission settles provisional state. If the user
+scrolls up while the fast tail is visible,
+[`preserve_anchor_on_displacement`](../packages/rune-app/src/chat/reader/reconcile.rs)
+captures the live mid-tail bookmark and calls `anchor_in_place` when older rows
+prepend, covered in
+[`cold_progressive.rs`](../packages/rune-app/src/launcher/session_switch_ux_tests/cold_progressive.rs).
+
+Cold prefetch runs only before a reader installs. A session move drops
+prefetches, retrying once via `retry_cold_selection` on `!placement_current()`
+([`reply.rs`](../packages/rune-app/src/launcher/reply.rs)) or emitting
+`SessionMoved` and revoking previews on `ColdPlacementChanged`
+([`transport/mod.rs`](../crates/codenomad-client/src/recovery/transport/mod.rs),
+[`workspace.rs`](../packages/rune-app/src/chat/events/workspace.rs)).
+
+For an already open conversation, distinguish two [reader actions](../packages/rune-app/src/chat/reader/lifecycle.rs):
+
+- After suspension, `resume_watching` restores the bookmark and records
+  the manual scroll sequence. `user_scrolled_while_resuming` detects a
+  [new gesture before the page arrives](../packages/rune-app/src/chat/reader/resume_tests/manual_scroll_resume.rs).
+- When **Latest** needs a fresh read, `jump_latest` targets `JumpLatest`
+  and records the scroll sequence. That path can show a
+  [temporary latest page](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs)
+  through `preview_latest`.
+
 ### Busy-session revert recovery
 
 Fork and revert require settled history; a provisional reader keeps both

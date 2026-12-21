@@ -1,5 +1,42 @@
 # Application shell
 
+## Selecting a session from the sidebar
+
+Click B while reading A, then click A again. If B is still loading and A
+remains active, the second click can cancel the switch. If B has already
+opened, returning to A starts a new selection. The two paths can finish
+on the same conversation with different requests in flight.
+
+1. **Record the destination.** A row click in
+   [`rows.rs`](../packages/rune-app/src/shell/sidebar/rows.rs) checks
+   [`can_select_session`](../packages/rune-app/src/launcher/mod.rs) (allowing
+   a switch to supersede an in-flight selection) and calls
+   [`choose`](../packages/rune-app/src/launcher/sessions/select.rs). Unless
+   [`active_rebinding_failed`](../packages/rune-app/src/launcher/sessions/lifecycle.rs)
+   holds an active reconnect, `choose` advances `navigation_ticket` via
+   [`supersede_navigation`](../packages/rune-app/src/shell/notifications.rs).
+2. **Keep active or launch a switch.** `decide_choose_action` drops stale
+   explicit tickets (`IgnoreStaleTicket`). Returning to the active session
+   in chat with a phase other than `Failed` takes `KeepActive`:
+   [`cancel_pending_selection_for_active`](../packages/rune-app/src/launcher/selection.rs)
+   aborts an in-flight switch with no bind request. Selecting another session
+   takes `StartSelection`: `choose_from_inner` cancels any prior `PendingSelection`,
+   allocates a monotonic `occurrence` (`next_selection_occurrence`), stores
+   `(occurrence, ticket, connection_generation)` and runs
+   [`bind_history_selection_with_revert`](../crates/codenomad-client/src/catalog/binding.rs).
+3. **Admit the reply.** [`poll`](../packages/rune-app/src/launcher/poll.rs) checks
+   `Reply::Selected(occurrence, ..)` via `PendingSelection::decide`. Mismatched
+   `occurrence` or `ticket` (or no pending selection) yields
+   `SelectionAdmit::Superseded`. Even a reply for A must belong to the
+   current attempt. For `StaleConnection`, follow the retry checks in
+   [`reply.rs`](../packages/rune-app/src/launcher/reply.rs); `Current` calls
+   [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs) once
+   auth, workspace and placement checks pass.
+
+The [selection fixtures](../packages/rune-app/src/launcher/cold_selection_occurrence_tests.rs)
+check the draft and reading position across a round trip, cancellation
+before binding and a stale ticket arriving after a newer selection.
+
 ## Agent conventions
 
 - The application shell lives in `packages/rune-app/src/shell/`: `render.rs` assembles views, `panels.rs` owns docking, `sidebar/` owns session rows, and `right_panel.rs` and `right_panel_customize/` own the right panel. `packages/rune-app/src/workspace/` owns tab state and persistence. Native title bars and menus live in `packages/rune-app/src/platform/titlebar.rs` and `platform/titlebar/`.
