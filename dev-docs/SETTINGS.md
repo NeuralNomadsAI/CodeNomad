@@ -13,7 +13,7 @@ The tab bar gear toggles Preferences. A second press requests the same guarded c
 
 Rune opens Preferences in a secondary native desktop window (`packages/rune-app/src/settings/window.rs`) and inline on web and mobile (`settings/web.rs`). `settings/responsive.rs` defines the section order. `settings/host_support.rs` and project-scoped sections use the attached backend's metadata ([route families](architecture.md#server-metadata-contract)). Preferences falls back to General when the selected section becomes unavailable. Config Files stays selected while its draft is dirty.
 
-`settings/preferences/` keeps Config, State and Server owner snapshots and their pending choices separate. A reattested matching server retains its queued choices; different or unverified authority clears the documents. Retry reads the owner before sending only unconfirmed choices. Failed custom palette writes require a new explicit gesture. Closing desktop Preferences drains each owner's pending writes within its own deadline and reports unconfirmed writes; dirty palette, Config Files or Memory drafts retain discard confirmation. Native window close defers through Preferences while these guards apply (`settings/view/lifecycle.rs`). See [cache refresh rules](CACHE_REFRESH_CONVENTIONS.md#common-rules).
+`settings/preferences/` keeps Config, State and Server owner snapshots and their pending choices separate. A reattested matching server retains its queued choices; different or unverified authority clears the documents. [Retry](#which-language-choice-survives-a-reconnect) reads the owner before sending only unconfirmed choices. Failed custom palette writes require a new explicit gesture. Closing desktop Preferences reports unconfirmed writes; dirty palette, Config Files or Memory drafts retain discard confirmation. Native window close defers through Preferences while these guards apply (`settings/view/lifecycle.rs`). See [cache refresh rules](CACHE_REFRESH_CONVENTIONS.md#common-rules).
 
 Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory and SideCar writes, defers it during a palette save, and asks before discarding dirty Config Files, palette or Memory drafts. Other shared preference writes can settle after the web view closes; native mobile waits for the bounded close drain.
 
@@ -105,6 +105,41 @@ In the [two-server fixture](../packages/rune-app/src/workspace/state/idle_marker
 viewing `ses_same` on `srv-a` leaves one unseen completion on `srv-b`.
 Compare the [notification tests](../packages/rune-app/src/shell/notifications/tests.rs)
 for the sum: two waiting and one finished produce a count of three.
+
+## Which language choice survives a reconnect?
+
+Select French, then German while the French save is in flight. In the
+[reconnection fixture](../packages/rune-app/src/settings/preferences/tests/binding.rs),
+the client reconnects to the same address and both connections identify
+`fixture-profile`. The [language selector](../packages/rune-app/src/settings/general/view.rs)
+still shows German.
+
+1. [`bind`](../packages/rune-app/src/settings/preferences/mod.rs) checks the
+   address, matching server identities and the new client's attestation.
+   At the same address with `profile-b` in place of `profile-a`, the
+   [document resets](../packages/rune-app/src/settings/preferences/document/mod.rs)
+   and the unsent choice stays off the new server.
+2. With the same verified server, the French write holds up
+   [Config polling](../packages/rune-app/src/settings/preferences/document/runtime.rs).
+   State can refresh independently. Once the write finishes, a fresh
+   `GET /api/storage/config/ui` returns `fr`. The next patch sends `de`.
+
+**If the save result is unknown**, compare
+[`locale_display()` and `locale()`](../packages/rune-app/src/settings/preferences/appearance.rs).
+In the [Retry fixture](../packages/rune-app/src/settings/preferences/tests/reconciliation.rs),
+the patch for `he` and its confirmation read both return 503. A passive
+refresh finds `en`. The selector keeps `he`, the saved value remains
+`en` and the error stays visible. **Retry** reads again.
+[`settle`](../packages/rune-app/src/settings/preferences/document/runtime/settle.rs)
+clears the failed choice if it finds `he`, or queues another patch if it
+finds `en`.
+
+**On desktop close**, [`flush`](../packages/rune-app/src/settings/preferences/drain.rs)
+shares the overall deadline and stall timeout across owners. In the
+[close fixture](../packages/rune-app/src/settings/preferences/tests/flush.rs),
+the language save and its confirmation read fail, yet State still saves
+dark mode. Check each owner's snapshot: `flush()` returns `false` even
+though the appearance change succeeded.
 
 ## When a SideCar disappears after Delete
 
