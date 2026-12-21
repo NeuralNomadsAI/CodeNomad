@@ -4,11 +4,56 @@ The Command Palette (`packages/rune-app/src/shell/command_palette/`) discovers a
 
 ## Loaded-session targets
 
-- `packages/rune-app/src/workspace/state/session_targets/` (`mod.rs`, `authorize.rs`, `walk.rs`) provides read-only enumeration (`visit_loaded_session_targets`) and activation-time revalidation (`open_session_target`) over loaded, unarchived sessions belonging to open authorized project tabs in the current window. It reuses `strip::entry_stopped`, `strip::nested_open_tab_directories`, `catalogue::families::{exact_key, path_within_or_equal}` and `Ui::entry_can_change_session` without cloning session lists or issuing network reads.
-- Window and per-tab openability guards (`confirmation_blocked`, `busy`, `entry_can_change_session`) are evaluated once per tab during projection and revalidated live at activation time.
-- Enumeration skips blank, SideCar, deferred-closing, stopped, unrestored (`cache.is_none()`), `background_only`, unauthenticated, attestation-revoked and server-mismatch tabs, enforces `settings::multi_backend` and host `allows_servers()` for saved servers, and excludes archived sessions (and descendants of archived roots), deleting sessions, local draft IDs and `ses_cn_schedule_*` internal sessions. Roots refused by `root_placed` are not traversed for children, child sessions listed as fallback/linked rows require a complete unarchived non-deleting ancestor chain up to a loaded placed root in the same tab (refusing orphans whose root is unloaded), and each session ID emits at most once per tab.
-- Each target carries an opaque `SessionTarget` sharing a lazily allocated `Rc<TabIdentity>` (`tab_key`, `occurrence`, `workspace_id`, `folder`, `backend_id`, `backend_url`, `server_id`) and `Rc<str>` `session_id` so duplicate folder occurrences and identical `ses_…` IDs across distinct servers stay isolated without cloning per-tab metadata per row.
-- `open_session_target` revalidates authorization, target identity, placement, non-modal confirmation guards and `hooks::modal_open`, advances `s.notifications.supersede_navigation()`, routes through `tabs::select_destination` and `hooks::launcher_choose_destination`, and protects composer drafts, dirty/pending file editors, detached reader windows (`files::close_clean_docked_preview`) and open confirmations. The Command Palette cancels pending timeline search jumps when navigation succeeds.
+Search for `ses_shared_42` in the [palette fixture](../packages/rune-app/src/shell/command_palette/target_tests.rs).
+Two conversations named **Deploy** share that ID and the path `/repo`.
+One belongs to the home server, the other to **Studio**. Select the Studio
+row with the arrow keys. Its target identifies `tab-1`.
+
+1. **Find both rows.** [`visit_loaded_session_targets`](../packages/rune-app/src/workspace/state/session_targets/mod.rs)
+   visits the active tab first, then the remaining tabs in strip order.
+   It borrows loaded sessions in this window without fetching history.
+   The [session walk](../packages/rune-app/src/workspace/state/session_targets/walk.rs)
+   emits each ID at most once **per tab**. Each `SessionTarget` pairs the
+   session ID with a shared `TabIdentity` for that occurrence.
+2. **Revoke access before Enter.** When Studio fails attestation, only
+   the home row remains. `resolve_selection` finds no match for the pinned
+   target. **Enter** leaves the palette open, `tab-0` active and the
+   notification navigation ticket unchanged.
+3. **Compare a successful switch.** In the [workspace fixture](../packages/rune-app/src/workspace/state/tests/session_targets.rs),
+   both servers have `ses_shared_01`. Opening Studio selects `tab-1`.
+   [`matches_target`](../packages/rune-app/src/workspace/state/session_targets/authorize.rs)
+   checks the tab key and occurrence, workspace, folder, backend ID and URL,
+   and server ID. `open_session_target` checks admission before advancing
+   the ticket and again after `tabs::select_destination`. It then calls
+   `launcher_choose_destination`. On success the [palette dispatcher](../packages/rune-app/src/shell/command_palette/mod.rs)
+   cancels any pending timeline search jump.
+
+### What happens to unsaved work?
+
+In the same workspace fixture, open `/fixture` twice. Both tabs contain
+`ses_dup_01`. Leave a draft and an edited file in `fixture #1`, choose
+`fixture #2`, then return to the first tab. The draft and edits survive.
+Revealing the active session closes a clean docked preview and preserves
+a detached reader or an edited file.
+
+Compare an open discard confirmation. The fixture captures `ses_beta_01`
+before the confirmation opens. Activation then stops on `tab-0` before
+the ticket changes. Archiving the destination or requiring sign-in after
+capture also blocks the saved target.
+
+### When a row is missing
+
+- Check `authorized_tab` for blank, SideCar, closing, stopped, unrestored,
+  background-only or unauthenticated tabs, a mismatched server or revoked
+  attestation. Saved servers require `settings::multi_backend` and host
+  `allows_servers()`.
+- Check `root_placed` and nested open directories. A linked child needs a
+  complete chain of loaded, unarchived ancestors up to an admitted root
+  in that tab. The walk skips deleting sessions, local drafts and
+  `ses_cn_schedule_*` carriers.
+- For a **visible but disabled** row, check the window and tab guards.
+  At the unconfirmed draft limit the fixture can still reveal `ses_dup_01`
+  in the active tab, while switching to `ses_other_target` is blocked.
 
 ## Settings navigation targets
 
