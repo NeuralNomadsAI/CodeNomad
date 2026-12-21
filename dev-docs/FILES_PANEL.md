@@ -351,32 +351,48 @@ that partial match and returns `2..3` for the final `i`. The
 [client decoder](../crates/codenomad-client/src/files/content_search.rs)
 rejects ranges that split a UTF-8 character or overlap a previous match.
 
-### Workspace content search UI
+## Opening a matching line from Workspace
 
-In **Files** -> **Workspace**, the search bar searches literal single-line
-Unicode text (significant spaces preserved, up to 512 UTF-8 bytes) across the
-active folder or worktree via `Backend::search_file_contents`, with an explicit
-**Match case** toggle and a 100-line limit (`packages/rune-app/src/files/content_search.rs`,
-`packages/rune-app/src/files/view/content_search.rs`,
-`crates/rune-theme-codenomad/src/workspace_tree_search.rs`). Searches run only
-on explicit submit (**Enter** or **Search**) on the visible cancellable read
-lane (`Reads::visible`), work without an active conversation, and show a
-visible loading row with **Cancel**. Editing the query text or toggling
-**Match case** cancels any in-flight search and clears stale results without
-launching a new request automatically. Hiding the panel (`Ui::show(false)`),
-deactivating the tab, or going offline cancels an in-flight read while keeping
-already-settled results intact on return; preview opening requires an online,
-visible panel and verifies the settled response identity. Counts report matching
-lines (`items.len()`), and `submatches` (up to 32 validated UTF-8 byte ranges
-per line) are used only for excerpt highlighting. Switching worktrees or
-backends, cancelling, or stopping the workspace drops the per-request receiver
-and cancellation token so late responses are discarded. Typed errors surface
-localized messages; `FileError::Unavailable` reports unavailability with no
-client fallback. Selecting a result opens the target file in the central source
-reader via `FileLineTarget` at its 1-based line while preserving composer
-drafts, unsaved file drafts, the Workspace file tree, and the search results
-across reader close and **Back to files** / **Show results**. Intra-file
-**Ctrl/Cmd+F** search remains independent.
+In **Files → Workspace**, enter `café` followed by one space and turn on
+**Match case**. The [view fixture](../packages/rune-app/src/files/view/tests/content_search.rs)
+starts on the launcher with a project open and no selected conversation.
+The server sees the first search only when the user chooses **Search**
+or presses **Enter**.
+
+1. **Count the lines.** [Submit](../packages/rune-app/src/files/content_search.rs)
+   passes the literal query, including the space, to `search_file_contents`
+   on the visible read lane with a 100-line limit. The fixture returns
+   `line3 café and café again` from `notes.txt`. The
+   [results view](../packages/rune-app/src/files/view/content_search.rs)
+   shows **1 matching line** and a truncation notice. The two
+   [highlights](../crates/rune-theme-codenomad/src/workspace_tree_search.rs)
+   use UTF-8 byte ranges `6..12` and `16..22` within the excerpt.
+2. **Open the row.** `open_content_search_result` passes `notes.txt` and
+   `FileLineTarget { start_line: 3, start_col: None, end_line: None }`
+   to `open_at`. The [editor](../packages/rune-app/src/files/document/editor/position.rs)
+   places both ends of the selection at byte 12, just after `line1\nline2\n`.
+   If the preview arrives before the project identity, check `pending_target`
+   while the draft is still read-only. The [editor fixture](../packages/rune-app/src/files/document/editor/tests/project_and_peers.rs)
+   checks that the target survives attachment to the project.
+3. **Return to the list.** Edit the file and close the reader. The tab
+   retains the unsaved file edit, the composer draft, the query and its
+   result. **Back to files** restores the tree. **Show results** brings
+   the row back. **Ctrl/Cmd+F** searches within a file independently.
+
+**If a click appears to do nothing**, compare the result ID, directory,
+query and case setting with the settled search. In the
+[stale row fixture](../packages/rune-app/src/files/content_search/tests.rs),
+`first.rs` and `second.rs` both occupy row zero in successive searches.
+The first ID is rejected after the second response arrives. Only the
+second ID opens `second.rs`.
+
+Editing the query or toggling **Match case** cancels the read and clears
+results until the next submit. **Cancel**, hiding the panel, leaving the
+tab or going offline cancels a pending read and preserves settled results.
+Opening a preview requires a visible, online panel. Changing the directory
+or backend or stopping the workspace clears the results and drops the
+pending receiver. Surface `FileError::Unavailable` through the localized
+error state; never fall back to a path search.
 
 ## Backend boundaries
 
