@@ -52,6 +52,36 @@ Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the local
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
 
+## Why did a file draft return after clearing startup state?
+
+Follow `startup_state_card_renders_and_controls_native_persistence` in
+the [desktop fixture](../packages/rune-app/src/settings/view/tests/palettes_startup.rs).
+With **Restore previous state** enabled, the fixture puts the text `draft`
+in an open editor for `a.rs`, then chooses **Clear saved startup state**.
+Check the profile twice, without editing anything else:
+
+| When | `state.json` | `workspace-file-drafts.json` |
+|---|---|---|
+| Clear succeeds and the window stays idle | Absent | Absent |
+| The window quits normally | Absent | Contains `a.rs` and `draft` |
+
+The [startup command](../packages/rune-app/src/settings/startup_state.rs)
+passes the result to the workspace. [`apply_cleared`](../packages/rune-app/src/workspace/persistence/mutations.rs)
+discards unopened saved drafts and marks the open edits dirty. Compare
+the two revision checks:
+
+- [`cleared_revision`](../packages/rune-app/src/workspace/persistence/snapshot.rs)
+  suppresses the unchanged workspace snapshot even on exit.
+- [`cleared_file_drafts_revision`](../packages/rune-app/src/workspace/persistence/file_drafts.rs)
+  keeps the idle writer quiet. On [exit](../packages/rune-app/src/workspace/persistence/exit.rs),
+  `flush_file_drafts` compares the live draft revision with `saved_file_drafts`
+  and saves the open edits.
+
+If a file edit arrives **during** Clear, its revision exceeds `base_drafts`.
+That branch schedules a fresh save while the window is still open.
+For a message with an attachment, follow the
+[composer draft through restart](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
+
 ## Which model does Enter select after a star click?
 
 In the [keyboard fixture](../packages/rune-app/src/composer/chrome_tests/model_picker_and_thinking.rs),
