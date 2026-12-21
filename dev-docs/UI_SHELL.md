@@ -37,6 +37,44 @@ The [selection fixtures](../packages/rune-app/src/launcher/cold_selection_occurr
 check the draft and reading position across a round trip, cancellation
 before binding and a stale ticket arriving after a newer selection.
 
+## Following a background shell
+
+Open **Status → Background Shells** for `ses_bg`. In the
+[panel fixture](../packages/rune-app/src/shell/status_background_shells/tests.rs),
+the [workspace inventory](OPENCODE_COMPATIBILITY.md#background-shell-inventory)
+returns two running shells in `/repo`. Only `sh_live` appears.
+
+1. **Find the row.** The [panel](../packages/rune-app/src/shell/status_background_shells/mod.rs)
+   keeps both rows in `workspace_items`. `filter_for_session` checks
+   `metadata.sessionID`, so `sh_other_session` stays out of the list.
+   Switching sessions in the same checkout closes the output window,
+   filters the cached rows immediately and requests a refresh.
+2. **Read the output.** The clipped command opens a draggable, non-modal
+   [output window](../crates/rune-theme-codenomad/src/output_window.rs).
+   The [client](../crates/codenomad-client/src/background_shells.rs) requests
+   `/api/shell/sh_live/output` through the instance proxy with the directory,
+   byte cursor and a 1 MiB limit. The fixture returns `Server listening`
+   with ANSI escapes and cursor 27. Use that returned cursor for the next
+   read. **Copy** takes the [retained buffer](../packages/rune-app/src/shell/status_background_shells/label.rs)
+   of up to 4 MiB. The view follows new output while the reader stays at
+   the bottom.
+3. **Stop the shell.** While it runs, **Stop & Remove** in the output
+   window sends `DELETE /api/shell/sh_live` through the same proxy. A
+   successful removal clears the row, closes its output window and marks
+   the inventory for refresh.
+
+If the shell exits on its own, a successful inventory can omit its ID.
+The [output dialog](../packages/rune-app/src/shell/status_background_shells/output_dialog.rs)
+then reads the tail, requesting another page while the cursor advances
+and remains below `size`. A failed inventory read keeps the previous rows.
+An output read error preserves the displayed text. **Refresh** resets the
+error backoff and requests output from the current cursor.
+
+Compare two interruptions in the panel fixture. Going offline cancels the
+read and leaves the window open. Reconnecting requests another read.
+`location_moved` closes the window, clears the directory and both lists,
+and starts a check for the new Location.
+
 ## Agent conventions
 
 - The application shell lives in `packages/rune-app/src/shell/`: `render.rs` assembles views, `panels.rs` owns docking, `sidebar/` owns session rows, and `right_panel.rs` and `right_panel_customize/` own the right panel. `packages/rune-app/src/workspace/` owns tab state and persistence. Native title bars and menus live in `packages/rune-app/src/platform/titlebar.rs` and `platform/titlebar/`.
@@ -47,7 +85,15 @@ before binding and a stale ticket arriving after a newer selection.
 - Workspace tabs and mounted surfaces (conversation, web preview, file viewer/editor, Mission reader) are owned by `packages/rune-app/src/workspace/state/`. Browser targets bind to a native session (`packages/rune-app/src/preview/`); file targets retain their worktree/project lifetime and Workspace file previews, along with schedule and playbook readers, can open without a conversation. Duplicate project tabs can show different surfaces or the same conversation with independent transcript positions.
 - Right-panel tab selection, widths and layout live in `packages/rune-app/src/shell/panels.rs`, `right_panel.rs`, `right_panel_customize/`, and `packages/rune-app/src/panel_layout.rs`. Status is the first right-panel tab by default; saved tab orders take precedence. In right-panel customization, Status's always-available row carries a chevron folding only the customization's section checkboxes, preserving visibility and order. Multi-toggle selection and customization checkboxes use `crates/rune-theme-codenomad/src/toggle_sweep.rs` (`Sweep`, `Timing::Live` / `Timing::OnRelease`).
 - **Status → Goal and Automations** (`packages/rune-app/src/shell/status_goal.rs`, `status_automations/`): Goal shows the session's active, paused or complete goal. Automations shows entries including completed ones, or a load error on its own. Controls expose their disabled state while commands run and retain keyboard focus across row reordering.
-- **Status → Background Shells** (`packages/rune-app/src/shell/status_background_shells/` `mod.rs`, `label.rs`, `output_dialog.rs`) lists running shells from `GET /api/workspaces/:id/background-shells?directory=…` for a directory owned by the workspace. The section loads while visible, refreshing on shell lifecycle, tool completion and reconnect; a conversation going idle lists once even while hidden, and while any workspace shell runs the list refreshes every 10 s, visible or not. A running shell in the mounted conversation's Location is wake-lock work, and so is the pending check after a conversation goes idle (`BackgroundShellsPanel::keeps_awake`, `platform/wake_lock.rs`); after three consecutive failed reads the panel stops vouching for running shells. Inactive tabs and other Locations are not watched. A read error keeps the output already shown. The inventory lists running shells only, so the output window treats a shell missing from it as ended: it reads the remaining output once and stops polling. Each shell row shows a clipped command button (`label.rs`) opening its live output in the shared non-modal draggable `output_window` (`crates/rune-theme-codenomad/src/output_window.rs`, `output_dialog.rs`, 1 s incremental polling with a visible read permit under `platform::reads::cancellable`) with Copy, Refresh and Stop & Remove controls; its keyed body follows the end of the output while the reader stays at the bottom.
+- [Background Shells](#following-a-background-shell) refreshes the visible
+  list on shell lifecycle, tool completion and reconnect. A conversation going
+  idle triggers a check even while hidden. While any shell in the mounted
+  Location runs, refresh the inventory every 10 s. A running shell or a
+  pending idle check can [keep the host awake](../packages/rune-app/src/platform/wake_lock.rs).
+  After three consecutive failed reads the panel drops that claim. Watch
+  only the mounted Location. The open output window uses a visible read
+  permit under `platform::reads::cancellable` and polls running output
+  at one-second intervals after successful reads.
 - Modules such as Missions and Background Shells use the project's advertised [route families](architecture.md#server-metadata-contract).
 - `packages/rune-app/src/shell/panels.rs` reserves the theme's minimum center width, then fits wanted panels using the theme's preferred and minimum widths with left dock priority. A panel opened without room floats over the conversation; dismissing it preserves the docked choice, and widening can dock it again. Touch layouts remember the wanted panels per orientation. A panel hidden by layout hands focus back to its toggle. Choosing from a floating session panel closes it while Back/Forward keep it open.
 - Session rows (`packages/rune-app/src/shell/{sidebar,session_actions}/`) share favorite, rename, copy ID, reload, archive/restore and delete actions. Pending requests retain branch priority; at each depth a favorite ranks within its siblings while preserving expansion. Session search traverses native session pages in the chosen worktree and archive scope (Unarchived / Archived / All), including subsessions. Bulk deletion rechecks selected results before dispatch.
