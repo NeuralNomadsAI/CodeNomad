@@ -248,7 +248,7 @@ impl Ui {
         replacement.external_request_dirs = std::mem::take(&mut self.external_request_dirs);
         replacement.restored_reason_owners = std::mem::take(&mut self.restored_reason_owners);
         replacement.settled_requests = std::mem::take(&mut self.settled_requests);
-        replacement.attention = std::mem::take(&mut self.attention);
+        std::mem::swap(&mut replacement.attention, &mut self.attention);
         *self = replacement;
     }
 
