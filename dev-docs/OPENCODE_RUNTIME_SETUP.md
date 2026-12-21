@@ -78,6 +78,25 @@ Reload is a separate, capability-checked native `POST /api/location/reload`. It 
 
 The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A selected WSL executable can be launched at login by the separate [Windows login-start adapter](#start-opencode-at-login).
 
+### Finding the Config Files directory
+
+In the [service fixtures](../packages/server-rs/src/opencode/service_tests.rs),
+the same `GET /api/config-files/opencode-global-config/content` reads
+`config/opencode.json` from PID 111's directory, then `next-config/opencode.json`
+after PID 112 takes over. The CLI's start log stays empty.
+
+1. [`attach_running`](../packages/server-rs/src/opencode/acquire.rs) reuses the
+   current validated endpoint or discovers and checks a running daemon.
+2. [`global_config_directory`](../packages/server-rs/src/opencode_wire/mod.rs)
+   reads the first directory entry from the daemon's `GET /api/config`.
+   A connection failure or HTTP 401/403 makes
+   [`config_directory`](../packages/server-rs/src/settings/config_files.rs)
+   invalidate that endpoint and try once more.
+3. If the endpoint is retired and discovery reports a stopped service,
+   listing, reading and saving return 503. The existing file stays intact.
+   If the directory changes during a save, follow
+   [the final destination check](architecture.md#saving-an-opencode-configuration-file).
+
 ### Global log snapshots
 
 **OpenCode Log Level** sets `OPENCODE_LOG_LEVEL` in CodeNomad's daemon-start environment, taking precedence over the same key in profile overrides. OpenCode then overlays its [saved service environment](SESSION_ENVIRONMENT.md#scope) when spawning the daemon (`packages/server-rs/src/opencode/launch.rs`).
