@@ -159,7 +159,40 @@ For eligible listener-owned origins using the generated certificate, the link an
 
 **Request access** reuses the saved pairing's certificate pin when its normalized HTTPS origin matches exactly, falling back to the current connection's pin if there is no matching saved record. Native Rune keeps pinned device cookies in the pin-enforcing HTTP client and excludes them from WebView cookie seeding (`packages/rune-app/src/launcher/access_request.rs`, `packages/rune-app/src/platform/paired_device.rs`, `crates/codenomad-client/src/http/auth.rs`).
 
-The desktop listening switch selects Local or All and saves `server.listeningMode` for the next launch (`packages/rune-app/src/settings/remote/direct.rs`). On desktop startup with `--host-from-config`, Local binds HTTPS to `127.0.0.1`; All binds HTTPS to `0.0.0.0` (all IPv4 interfaces). An explicit host via `--host` or `CLI_HOST` takes precedence over that setting, and `CODENOMAD_LOCKED_HOST` takes precedence over both. HTTP stays on `127.0.0.1` (`packages/server-rs/src/host/cli.rs`). The **Port** field saves `server.httpsPort` (1024–65535, `null` for 9898) through the same host-only write; the same desktop launch prefers it (`packages/server-rs/src/host/listen_config.rs`) with the default fallback (a busy port binds a free one), and a preferred HTTP port equal to it yields to an OS-assigned port, because loopback HTTP would otherwise shadow HTTPS on `0.0.0.0`. An explicit `--https-port` or `CLI_HTTPS_PORT` keeps precedence.
+### Why did the local port change?
+
+The server prints its loopback HTTP address (`127.0.0.1`) as **Local
+Connection URL**. The desktop [Port field](../packages/rune-app/src/settings/remote/direct/port.rs)
+sets the HTTPS preference for the next launch.
+
+| Launch | How the HTTP port is chosen |
+|---|---|
+| Standalone `codenomad-rs serve` with defaults | The OS assigns a private port. Supplying only `--http-port=4100` still leaves `--http` off. |
+| Standalone `serve --http=true` | Prefer 9899. Add `--http-port=4100` to require 4100. An explicit `0` requests an OS-assigned port. |
+| [Desktop launch](../packages/rune-app/src/platform/host/tests/desktop_launch.rs) | The app enables both listeners. Its [launcher](../packages/rune-app/src/platform/host/config.rs) strips inherited `CLI_HOST`, `CLI_HTTP`, `CLI_HTTPS`, `CLI_HTTP_PORT` and `CLI_HTTPS_PORT`. HTTP normally prefers 9899. |
+
+Compare the two cases in `desktop_launch_prefers_the_saved_https_port_without_losing_fallback`
+in the [server tests](../packages/server-rs/src/host/cli.rs). With
+`server.httpsPort` set to 10443, HTTP still prefers 9899. With HTTPS set to 9899,
+[`yield_http_port`](../packages/server-rs/src/host/listen_config.rs) changes
+the preferred HTTP port to zero before binding. This happens for both
+`local` (`127.0.0.1`) and `all` (`0.0.0.0`), since both include loopback.
+
+For a different result, check the launch inputs in order:
+
+1. The desktop [listening switch](../packages/rune-app/src/settings/remote/direct.rs)
+   saves `server.listeningMode`. The [same settings route](../crates/codenomad-client/src/settings/remote/direct_setting.rs)
+   accepts a separate `server.httpsPort` change (1024–65535, `null` for
+   the 9898 default). The native server reads these choices with
+   `--host-from-config` and HTTPS enabled. A host override (`--host` or
+   `CLI_HOST`) bypasses both saved choices. `CODENOMAD_LOCKED_HOST` takes
+   precedence over all three.
+2. Explicit `--https-port` or `CLI_HTTPS_PORT` overrides the HTTPS preference.
+   [Startup](../packages/server-rs/src/main.rs) binds a fixed nonzero HTTPS
+   port first. Otherwise it binds HTTP first.
+3. For a preferred port, [`Bind`](../packages/server-rs/src/host/mod.rs)
+   retries with port zero on `AddrInUse` and, on Windows, `PermissionDenied`.
+   A failed bind on an explicit nonzero port stops startup.
 
 ## Local HTTP source checks and password sessions
 
