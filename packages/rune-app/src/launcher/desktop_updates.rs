@@ -11,7 +11,7 @@ pub(crate) use poll::{poll, start_install};
 
 use super::UpdateOffer;
 use crate::platform::updater::{self, CheckResult, InstallProgress, UpdateFeed, VerifiedOffer};
-use codenomad_client::Receiver;
+use codenomad_client::{Receiver, TryRecvError};
 use std::time::Instant;
 
 type Checked = (UpdateFeed, bool, CheckResult);
@@ -69,12 +69,12 @@ impl DesktopUpdates {
         let result = self.check.as_ref()?;
         let (feed, confirmed, outcome) = match result.try_recv() {
             Ok(outcome) => outcome,
-            Err(_) if result.is_closed() => (
+            Err(TryRecvError::Closed) => (
                 self.feed.unwrap_or_else(|| updater::resolve_feed(None)),
                 false,
                 CheckResult::Failed("check closed".into()),
             ),
-            Err(_) => return None,
+            Err(TryRecvError::Empty) => return None,
         };
         self.check = None;
         self.feed = Some(feed);
