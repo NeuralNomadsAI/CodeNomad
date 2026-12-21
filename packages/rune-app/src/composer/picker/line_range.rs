@@ -319,25 +319,27 @@ mod tests {
 
     #[test]
     fn display_label_preserves_literal_placeholder_tokens_in_filenames() {
-        let single = LineRange { start: 7, end: 7 };
-        assert_eq!(
-            single.display_label("guide-{start}.rs"),
-            "guide-{start}.rs · line 7"
-        );
-        assert_eq!(single.display_label("guide-7.rs"), "guide-7.rs · line 7");
-        assert_ne!(
-            single.display_label("guide-{start}.rs"),
-            single.display_label("guide-7.rs")
-        );
+        crate::strings::with_locale("en", || {
+            let single = LineRange { start: 7, end: 7 };
+            assert_eq!(
+                single.display_label("guide-{start}.rs"),
+                "guide-{start}.rs · line 7"
+            );
+            assert_eq!(single.display_label("guide-7.rs"), "guide-7.rs · line 7");
+            assert_ne!(
+                single.display_label("guide-{start}.rs"),
+                single.display_label("guide-7.rs")
+            );
 
-        let span = LineRange { start: 10, end: 25 };
-        assert_eq!(
-            span.display_label("guide-{start}-{end}.rs"),
-            "guide-{start}-{end}.rs · lines 10 to 25"
-        );
-        assert_ne!(
-            span.display_label("guide-{start}-{end}.rs"),
-            span.display_label("guide-10-25.rs")
-        );
+            let span = LineRange { start: 10, end: 25 };
+            assert_eq!(
+                span.display_label("guide-{start}-{end}.rs"),
+                "guide-{start}-{end}.rs · lines 10 to 25"
+            );
+            assert_ne!(
+                span.display_label("guide-{start}-{end}.rs"),
+                span.display_label("guide-10-25.rs")
+            );
+        });
     }
 }
