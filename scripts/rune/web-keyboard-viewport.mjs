@@ -129,62 +129,21 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
     assert(historyBox && historyBox.height > 0, `${kind}: missing history region bounding box`)
     const visibleTop = Math.max(paneTop, historyBox.y)
     const visibleBottom = Math.min(page.viewportSize().height, historyBox.y + historyBox.height)
-    const {items, signature} = await historyRegion.evaluate((section, {prefix, historyTop, historyHeight, visibleTop, visibleBottom}) => {
-      const paragraphs = [...section.querySelectorAll('p')]
-        .map(el => ({text: el.textContent ?? '', rect: el.getBoundingClientRect()}))
-        .filter(({rect}) => rect.height > 0)
-      const signature = [`${Math.round(historyTop * 2)}:${Math.round(historyHeight * 2)}`]
-        .concat(paragraphs.map(({text, rect}) => `${text}@${Math.round((rect.top - historyTop) * 2)}`))
-        .join('\n')
-      const items = paragraphs
-        .filter(({text, rect}) => text.startsWith(prefix) && rect.bottom > visibleTop + 2 && rect.top < visibleBottom - 2)
-        .map(({text, rect}) => ({
-          text,
-          top: rect.top - historyTop,
-          bottom: rect.bottom - historyTop,
-          index: Number(text.match(/\d+/)?.[0]),
-        }))
-      return {items, signature}
-    }, {prefix, historyTop: historyBox.y, historyHeight: historyBox.height, visibleTop, visibleBottom})
-    return {historyBox, paneTop, items, signature}
-  }
-  // Rune's web a11y mirror defers scroll updates for SCROLL_SETTLE (150ms) then IDLE_TIMEOUT (250ms),
-  // capped at SCROLL_MAX_DEFER + IDLE_TIMEOUT (1000ms).
-  const HISTORY_MIRROR_CHANGE_MS = 1200
-  const HISTORY_MIRROR_QUIET_MS = 450
-  const HISTORY_MIRROR_SETTLE_MS = 1800
-  const wheelHistory = async (deltaY, beforeSig) => {
-    const histBox = await historyRegion.boundingBox()
-    assert(histBox && histBox.height > 4, `${kind}: missing history region box before wheel`)
-    await page.mouse.move(histBox.x + histBox.width / 2, histBox.y + Math.min(28, histBox.height / 2))
-    await page.mouse.wheel(0, deltaY)
-    const deadline = Date.now() + HISTORY_MIRROR_CHANGE_MS
-    let view = await visiblePassages()
-    while (view.signature === beforeSig && Date.now() < deadline) {
-      await page.waitForTimeout(50)
-      await paint()
-      view = await visiblePassages()
-    }
-    return {view, changed: view.signature !== beforeSig}
-  }
-  const settleHistoryMirror = async initialView => {
-    const deadline = Date.now() + HISTORY_MIRROR_SETTLE_MS
-    let latest = initialView
-    let stableSince = Date.now()
-    while (Date.now() < deadline) {
-      await page.waitForTimeout(50)
-      await paint()
-      const next = await visiblePassages()
-      if (next.signature !== latest.signature) {
-        latest = next
-        stableSince = Date.now()
-        continue
+    const {items, mark} = await historyRegion.evaluate((section, {prefix, historyTop, visibleTop, visibleBottom}) => {
+      let mark = ''
+      const items = []
+      for (const el of section.querySelectorAll('p')) {
+        const rect = el.getBoundingClientRect()
+        if (rect.height <= 0) continue
+        const text = el.textContent ?? ''
+        if (!mark) mark = `${text}@${Math.round((rect.top - historyTop) * 2)}`
+        if (text.startsWith(prefix) && rect.bottom > visibleTop + 2 && rect.top < visibleBottom - 2) {
+          items.push({text, top: rect.top - historyTop, bottom: rect.bottom - historyTop, index: Number(text.match(/\d+/)?.[0])})
+        }
       }
-      if (Date.now() - stableSince >= HISTORY_MIRROR_QUIET_MS) {
-        return {view: latest, stable: true}
-      }
-    }
-    return {view: latest, stable: false}
+      return {items, mark}
+    }, {prefix, historyTop: historyBox.y, visibleTop, visibleBottom})
+    return {historyBox, paneTop, items, mark}
   }
   const scrollHistoryToTopOfStack = async () => {
     for (let i = 0; i < 16; i++) {
@@ -205,7 +164,7 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
       assert(Math.abs(view.historyBox.y - view.paneTop) <= 1.5,
         `${kind}: outer session-stack must return to top before reading check: historyTop=${view.historyBox.y}, paneTop=${view.paneTop}`)
     }
-    return view
+    return view.items
   }
   const watchFocusLoss = (expectedLabel, expectedValue, requireNonEmptySelection = false) => page.evaluate(({label, value, requireSel}) => {
     globalThis.__runeKeyboardStopWatch?.()
@@ -413,66 +372,58 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
   assert.equal(await partialField.inputValue(), partialInput, `${kind}: partial interruption input must accept text`)
 
   // Scroll the transcript up to a non-tail passage whose lower body sits inside the short reserve.
-  let beforeView = await scrollHistoryToTopOfStack()
+  await scrollHistoryToTopOfStack()
+  let beforeView = await visiblePassages()
   const pickAnchor = list => list.find(item => item.index > 0 && item.index <= 26 && item.top <= 0.5 && item.bottom >= 12)
-  const nudgeDeltaForCandidate = item => {
-    const height = item.bottom - item.top
-    if (height < 12) return null
-    const margin = Math.min(8, (height - 11.5) / 2)
-    const safeMinTop = 12 - height + margin
-    const safeMaxTop = 0.5 - margin
-    let targetTop = item.top
-    if (item.top > safeMaxTop) targetTop = safeMaxTop
-    else if (item.top < safeMinTop) targetTop = safeMinTop
-    else return null
-    const raw = item.top - targetTop
-    return Math.sign(raw) * Math.min(180, Math.max(1, Math.round(Math.abs(raw))))
-  }
-  const candidateNudge = items => {
-    let best = null
-    for (const item of items) {
-      if (!(item.index > 0 && item.index <= 26)) continue
-      const delta = nudgeDeltaForCandidate(item)
-      if (delta === null) continue
-      if (best === null || Math.abs(delta) < Math.abs(best)) best = delta
+  // Rune's web a11y mirror defers scroll updates for SCROLL_SETTLE (150ms) then IDLE_TIMEOUT (250ms), capped at 1s.
+  const wheelHistory = async deltaY => {
+    const {historyBox, mark: beforeMark} = beforeView
+    assert(historyBox && historyBox.height > 4, `${kind}: missing history region box before wheel`)
+    await page.mouse.move(historyBox.x + historyBox.width / 2, historyBox.y + Math.min(28, historyBox.height / 2))
+    await page.mouse.wheel(0, deltaY)
+    for (const deadline = Date.now() + 1200; Date.now() < deadline;) {
+      await page.waitForTimeout(50)
+      await paint()
+      beforeView = await visiblePassages()
+      if (beforeView.mark !== beforeMark) return true
     }
-    return best
-  }
-  const nextHistoryScrollDelta = (view, {scrolledUp, direction}) => {
-    if (!scrolledUp) return -180
-    const nudge = candidateNudge(view.items)
-    if (nudge !== null) return nudge
-    if (view.items.length > 0) {
-      if (view.items.every(item => item.index > 26)) return -180
-      if (view.items.every(item => item.index === 0)) return 64
-    }
-    const smallStep = Math.min(48, Math.max(24, Math.floor(view.historyBox.height / 2)))
-    return direction * smallStep
+    return false
   }
   let scrolledUp = false
   let direction = -1
   let anchor = null
-  for (let i = 0; i < 24; i++) {
-    if (scrolledUp && pickAnchor(beforeView.items)) {
-      const settled = await settleHistoryMirror(beforeView)
-      beforeView = settled.view
-      const stableAnchor = settled.stable ? pickAnchor(beforeView.items) : null
-      if (stableAnchor) {
-        anchor = stableAnchor
+  for (let i = 0; i < 16; i++) {
+    const candidate = scrolledUp ? beforeView.items.find(item => item.index > 0 && item.index <= 26) : null
+    let deltaY = -180
+    if (candidate && candidate.bottom - candidate.top >= 12 && !pickAnchor(beforeView.items)) {
+      const targetTop = Math.max(-8, (12 - (candidate.bottom - candidate.top)) / 2)
+      const raw = candidate.top - targetTop
+      deltaY = Math.sign(raw || 1) * Math.min(180, Math.max(1, Math.round(Math.abs(raw))))
+    } else if (scrolledUp && beforeView.items.length === 0) {
+      deltaY = direction * Math.min(48, Math.max(24, Math.floor(beforeView.historyBox.height / 2)))
+    } else if (scrolledUp && beforeView.items.every(item => item.index === 0)) {
+      deltaY = 64
+    }
+    const changed = await wheelHistory(deltaY)
+    if (deltaY < 0) scrolledUp = true
+    if (!changed) direction = -direction
+    if (!scrolledUp || !pickAnchor(beforeView.items)) continue
+    let stableSince = Date.now()
+    for (const deadline = stableSince + 1800; Date.now() < deadline;) {
+      await page.waitForTimeout(50)
+      await paint()
+      const next = await visiblePassages()
+      if (next.mark !== beforeView.mark) {
+        beforeView = next
+        stableSince = Date.now()
+        continue
+      }
+      if (Date.now() - stableSince >= 450) {
+        anchor = pickAnchor(beforeView.items) ?? null
         break
       }
-      if (pickAnchor(beforeView.items)) continue
     }
-    const deltaY = nextHistoryScrollDelta(beforeView, {scrolledUp, direction})
-    const step = await wheelHistory(deltaY, beforeView.signature)
-    beforeView = step.view
-    scrolledUp = scrolledUp || deltaY < 0
-    if (!step.changed) direction = -direction
-  }
-  if (!anchor && scrolledUp && pickAnchor(beforeView.items)) {
-    const settled = await settleHistoryMirror(beforeView)
-    beforeView = settled.view
-    if (settled.stable) anchor = pickAnchor(beforeView.items)
+    if (anchor) break
   }
   assert(scrolledUp && anchor, `${kind}: must scroll up to an intermediate passage visible in 64px reserve, got ${JSON.stringify(beforeView.items)}`)
 
@@ -489,7 +440,7 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
   await assertComposerVisibleInViewport(beforeResizeComposer)
 
   // Verify reading passage and offset remain anchored in the shortened viewport.
-  const shortList = (await scrollHistoryToTopOfStack()).items
+  const shortList = await scrollHistoryToTopOfStack()
   const shortMatched = shortList.find(item => item.text === anchor.text)
   assert(shortMatched, `${kind}: reading passage ${anchor.text} must stay anchored in short viewport, got ${JSON.stringify(shortList)}`)
   assert(Math.abs(shortMatched.top - anchor.top) <= 2, `${kind}: short reading offset drifted from ${anchor.top} to ${shortMatched.top}`)
@@ -533,7 +484,7 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
   await assertComposerVisibleInViewport(beforeRestoreComposer)
 
   // Verify the same non-tail passage and its offset remain anchored at the top of the stack.
-  const afterList = (await scrollHistoryToTopOfStack()).items
+  const afterList = await scrollHistoryToTopOfStack()
   const matched = afterList.find(item => item.text === anchor.text)
   assert(matched, `${kind}: reading passage ${anchor.text} must stay anchored after keyboard close, got ${JSON.stringify(afterList)}`)
   assert(Math.abs(matched.top - anchor.top) <= 2, `${kind}: reading offset drifted from ${anchor.top} to ${matched.top}`)
