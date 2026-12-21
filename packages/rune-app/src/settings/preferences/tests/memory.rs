@@ -347,7 +347,12 @@ fn memory_settings_are_demanded_and_failed_writes_only_read_back() {
         let readback = request(&listener).await;
         assert_eq!(readback.first, "GET /api/memory/settings HTTP/1.1");
         readback.reply(200, json!({"enabled":true})).await;
-        wait_until(|| prefs.poll()).await;
+        wait_until(|| {
+            prefs.poll();
+            !prefs.memory.has_pending_write()
+        })
+        .await;
+        assert!(!prefs.memory.has_unconfirmed_write());
         prefs.memory.invalidate();
         assert!(!prefs.poll());
         assert!(

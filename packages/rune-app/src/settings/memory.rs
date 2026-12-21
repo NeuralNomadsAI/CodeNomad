@@ -3,7 +3,7 @@ use crate::{
     platform,
     strings::{locale, t},
 };
-use codenomad_client::{Receiver, backend::Backend, bounded, settings::memory};
+use codenomad_client::{Receiver, TryRecvError, backend::Backend, bounded, settings::memory};
 use rune::{El, col};
 use rune_theme_codenomad::{
     Space, info_trigger,
@@ -143,7 +143,7 @@ impl Setting {
                     }
                     changed = true;
                 }
-                Err(_) if flight.is_closed() => {
+                Err(TryRecvError::Closed) => {
                     self.flight = None;
                     self.failed = true;
                     if let Some(desired) = write_desired {
@@ -155,7 +155,7 @@ impl Setting {
                     self.refresh = true;
                     changed = true;
                 }
-                Err(_) => {}
+                Err(TryRecvError::Empty) => {}
             }
         }
         changed
