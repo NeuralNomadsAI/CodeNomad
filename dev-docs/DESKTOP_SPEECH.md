@@ -148,6 +148,32 @@ before the client applies a late result.
 - Four tools form the full provider interface: `get_session_status`, `get_last_reply`, `get_recent_errors`, and `send_to_agent`. `get_last_reply` takes up to 2,000 characters from the newest completed assistant row in Rune's unfiltered message list. It joins nonblank text parts or falls back to the row body. This can return text hidden by transcript filters or an empty string for a tool-only row with an empty body (`packages/rune-app/src/composer/live_voice.rs`, `packages/rune-app/src/chat/transcript.rs`). `get_recent_errors` returns up to three recent errors of 500 characters each. `send_to_agent` submits a user message through the active session's normal delivery and permission rules without attachments.
 - Each backend admits four live conversations in total, with one slot per local username (the default username when authentication is skipped) or remote paired device ID (`packages/server-rs/src/speech/live/mod.rs`). Limits are 10 seconds for setup, 2 minutes of inactivity, and 8 minutes total. Client messages are capped at 32 KiB and provider messages at 256 KiB; closing either side closes its peer.
 
+### Why a failed command can be missing from recent errors
+
+In the [live voice test](../packages/rune-app/src/composer/live_voice_tests/streaming_and_tools.rs),
+the provider calls `get_recent_errors` and receives
+`{"errors":["Upstream rate limit","Provider authentication failed"]}`.
+The failed command belongs to a tool part. The
+[voice handler](../packages/rune-app/src/composer/live_voice/poll.rs)
+uses only the IDs of the newest 30 assistant, compaction or idle rows
+to look up message errors.
+
+Two errors can take priority over those rows. The
+[client](../crates/codenomad-client/src/backend/errors.rs) checks the active
+retry first, then a pending execution failure, then the supplied message
+IDs in order. It keeps the first three distinct messages after trimming
+and truncating each to 500 characters. The voice result contains strings.
+The [client tests](../crates/codenomad-client/src/backend/session_error_tests.rs)
+show how a structured error with an empty message contributes its type,
+for example `empty-response`.
+
+If a failure disappears after a history refresh, trace
+[`session.execution.failed`](../crates/codenomad-client/src/recovery/transport/native_events.rs).
+It clears the retry and records a parsed failure as pending, also indexing
+it by message ID when available. [Publishing a window](../crates/codenomad-client/src/backend/fence.rs)
+records its message errors and clears the pending failure only when `latest`
+is true. After that, the failure can still appear through a matching row ID.
+
 ## Hex
 
 - `packages/rune-app/src/platform/speech/hex/manifest.rs` pins [Hex 3.4.0](https://github.com/anomalyco/hex/releases/tag/v3.4.0), [Parakeet v3 Q8_0](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) and [Silero 6.2](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf) by byte length and SHA-256. Settings → Voice displays the preparation size.
