@@ -314,6 +314,16 @@ fn legacy_npm_verification_preflight_and_removal_match_reference() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "subprocess fixture"]
+fn probe_family_member() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let Some(path) = std::env::var_os("CNRS_PROBE_MEMBER") else { return };
+    let _marker = std::fs::File::options().write(true).create_new(true).share_mode(0).open(path).unwrap();
+    std::thread::sleep(Duration::from_secs(60));
+}
+
 /// A command that starts a grandchild, then waits: once the probe expires, neither remains.
 #[tokio::test]
 async fn an_expired_probe_ends_its_whole_process_family() {
@@ -329,14 +339,17 @@ async fn an_expired_probe_ends_its_whole_process_family() {
     let mut cleanup = CleanupDir(Some(dir.clone()));
     #[cfg(windows)]
     let (command, members) = {
-        // Copies of ping: a running image cannot be opened for writing, a stopped one can.
-        let ping = std::path::Path::new(&std::env::var("SystemRoot").unwrap()).join("System32\\PING.EXE");
-        for name in ["waiter.exe", "grandchild.exe"] {
-            std::fs::copy(&ping, dir.join(name)).unwrap();
-        }
-        let script = "@echo off\r\nstart \"\" /b \"%~dp0grandchild.exe\" -n 60 127.0.0.1 >nul\r\n\"%~dp0waiter.exe\" -n 60 127.0.0.1 >nul\r\n";
+        // Opening an executable for writing can prevent its launch. Each child holds its own marker instead.
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.to_str().unwrap().replace('%', "%%");
+        let member = format!("\"{exe}\" --ignored --exact opencode::install::tests::probe_family_member");
+        let script = format!(
+            "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\
+             set \"CNRS_PROBE_MEMBER=%~dp0grandchild\"\r\nstart \"\" /b {member}\r\n\
+             set \"CNRS_PROBE_MEMBER=%~dp0waiter\"\r\n{member}\r\n"
+        );
         std::fs::write(dir.join("fake.cmd"), script).unwrap();
-        (dir.join("fake.cmd"), [dir.join("waiter.exe"), dir.join("grandchild.exe")])
+        (dir.join("fake.cmd"), [dir.join("waiter"), dir.join("grandchild")])
     };
     #[cfg(unix)]
     let (command, members) = {
@@ -347,7 +360,15 @@ async fn an_expired_probe_ends_its_whole_process_family() {
         (dir.join("fake"), [dir.join("waiter"), dir.join("grandchild")])
     };
     #[cfg(windows)]
-    let alive = |member: &std::path::Path| std::fs::OpenOptions::new().write(true).open(member).is_err();
+    let alive = |member: &std::path::Path| {
+        use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+        match std::fs::File::open(member) {
+            Ok(_) => false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => true,
+            Err(e) => panic!("checking {}: {e}", member.display()),
+        }
+    };
     #[cfg(unix)]
     let alive = |member: &std::path::Path| {
         let pid: i32 = std::fs::read_to_string(member).ok().and_then(|p| p.trim().parse().ok()).unwrap_or(0);

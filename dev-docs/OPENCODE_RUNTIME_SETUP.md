@@ -52,6 +52,26 @@ Automatic discovery normally uses the first PATH command (`opencode2` before `op
 
 On Windows, the launcher checks a selected `.cmd` or `.bat` for a forwarding pattern and launches the referenced `.exe` directly if it exists (`packages/server-rs/src/opencode/launch.rs`). The installation planner separately verifies npm package ownership by checking the manifest's package and command declaration and matching the resolved target to the prefix's binary.
 
+### When a version probe expires
+
+The [installation planner](../packages/server-rs/src/opencode/install/plan.rs)
+gives a foreign command five seconds to report its version. A timeout leaves
+the command first on PATH. With the same executable identity, an ordinary
+lookup can reuse that unknown result for 60 seconds. A forced probe skips
+the cache.
+
+The [version probe](../packages/server-rs/src/opencode/install/mod.rs) runs
+the command in a [process group](../packages/server-rs/src/shared/process_group.rs)
+so expiration also stops descendants of a launcher. On Windows the server
+assigns the suspended launcher to a Job Object before resuming it.
+
+In [`an_expired_probe_ends_its_whole_process_family`](../packages/server-rs/src/opencode/install/tests.rs),
+check the two observations separately. First the fixture waits for both
+members to run. On Windows each child holds its own marker file exclusively.
+Only a sharing violation counts as a live member. The fixture then triggers
+expiration and checks that both markers become readable. A missing member
+at startup calls for checking launch and readiness first.
+
 ### Selecting and removing a local executable
 
 A custom path can appear in the saved list while `server.opencodeBinary`
