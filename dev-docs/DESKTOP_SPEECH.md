@@ -162,8 +162,8 @@ records an interrupted attempt. The byte count comes from a fresh inspection.
 
 In the [Voice settings test](../packages/rune-app/src/settings/speech/device/tests.rs),
 cancel at 512 of 4,096 bytes and leave Voice before `Cancelled` arrives.
-[`close`](../packages/rune-app/src/settings/speech/device.rs) keeps the
-resume flag and discards the pending event receiver. On return, the
+[`close`](../packages/rune-app/src/settings/speech/device.rs) sets the
+resume flag, drops the event receiver and clears `loaded`. On return, the
 [settings poll](../packages/rune-app/src/settings/speech/device/runtime.rs)
 loads a new plan. The fixture supplies 2,048 bytes remaining for the voice
 activity detector. The [button](../packages/rune-app/src/settings/speech/view/dictation.rs)

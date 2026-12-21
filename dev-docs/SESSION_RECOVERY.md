@@ -46,8 +46,11 @@ Follow `previous` and `next` in the
 [selection test](../packages/rune-app/src/agent/tests/session_models.rs):
 
 1. **Rejected selection.** A session event arrives while the model change
-   is pending. The rejection leaves `previous` selected. The follow-up read
-   confirms that selection and releases Send. Recent models stays empty.
+   is pending. The rejection leaves `previous` selected and clears `model_pick`.
+   The follow-up read confirms `previous`. During that read the
+   [model selector stays locked](../packages/rune-app/src/agent/mod.rs),
+   but the rejected pick has already released its hold on Send. The recent
+   models list stays empty.
 2. **Accepted selection, newer activity.** The session becomes idle and
    the model generation advances to 1. The generation 0 action reply still
    says running. [`apply_session`](../packages/rune-app/src/agent/session.rs)
