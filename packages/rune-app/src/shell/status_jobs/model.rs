@@ -9,7 +9,7 @@ use codenomad_client::{
 use rune_theme_codenomad::{catalogue, status_panel::JobRowTone};
 use std::cmp::Ordering;
 
-pub(super) const MAX_VISIBLE_JOBS: usize = 32;
+pub(super) const JOBS_PAGE_SIZE: usize = 32;
 pub(super) const TITLE_DISPLAY_LIMIT: usize = 96;
 pub(super) const PHASE_DISPLAY_LIMIT: usize = 48;
 pub(super) const MESSAGE_DISPLAY_LIMIT: usize = 140;
@@ -47,10 +47,20 @@ pub(super) fn sort_jobs(jobs: &mut [SessionJob]) {
     });
 }
 
-/// Bounds rendered rows to `MAX_VISIBLE_JOBS`, returning the visible slice and hidden tail count.
-pub(super) fn visible_slice(jobs: &[SessionJob]) -> (&[SessionJob], usize) {
-    let shown = jobs.len().min(MAX_VISIBLE_JOBS);
-    (&jobs[..shown], jobs.len().saturating_sub(shown))
+pub(super) fn total_pages(len: usize) -> usize {
+    len.div_ceil(JOBS_PAGE_SIZE)
+}
+
+/// Returns the bounded slice for `page` (0-indexed), the clamped page index, and total page count.
+pub(super) fn page_slice<T>(items: &[T], page: usize) -> (&[T], usize, usize) {
+    let pages = total_pages(items.len());
+    if pages == 0 {
+        return (&[], 0, 0);
+    }
+    let clamped = page.min(pages - 1);
+    let start = clamped * JOBS_PAGE_SIZE;
+    let end = (start + JOBS_PAGE_SIZE).min(items.len());
+    (&items[start..end], clamped, pages)
 }
 
 /// Collapses runs of whitespace into single spaces and bounds character count with an ellipsis.
@@ -261,7 +271,7 @@ pub(super) fn format_tooltip_detail(
     lines.join("\n")
 }
 
-pub(super) fn collapsed_summary(jobs: &[SessionJob], loc: &str) -> Option<String> {
+pub(super) fn collapsed_summary(jobs: &[&SessionJob], loc: &str) -> Option<String> {
     if jobs.is_empty() {
         return None;
     }

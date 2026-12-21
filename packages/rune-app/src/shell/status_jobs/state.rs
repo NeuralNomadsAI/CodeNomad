@@ -1,8 +1,12 @@
 //! State machine, demand gating, event coalescing, cancellation and error classification
 //! for the read-only session background jobs Status section.
+//!
+//! Starts collapsed (`expanded = false`), performs zero reads until explicitly expanded
+//! while visible, online, authenticated and settled outside pending placement, and never
+//! carries expansion across session, server or checkout changes.
 
-use super::model::{is_valid_session_scope, sort_jobs};
-use crate::{backend::Backend, platform};
+use super::model::{is_valid_session_scope, sort_jobs, total_pages};
+use crate::{State, backend::Backend, platform};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
     session_jobs::{SessionJob, SessionJobsError},
@@ -23,6 +27,13 @@ pub(crate) enum JobsErrorKind {
     Failed,
 }
 
+pub(super) enum JobsTarget {
+    None,
+    AuthBlocked,
+    Pending,
+    Ready(Backend),
+}
+
 type ReadFlight = (
     u64,
     Backend,
@@ -30,6 +41,7 @@ type ReadFlight = (
     Receiver<Result<Vec<SessionJob>, JobsErrorKind>>,
 );
 
+#[derive(Default)]
 pub(crate) struct JobsPanel {
     backend: Option<Backend>,
     online: bool,
@@ -37,81 +49,59 @@ pub(crate) struct JobsPanel {
     pub(crate) expanded: bool,
     dirty: bool,
     pending_event_coalesce: bool,
-    loaded: bool,
-    pub(crate) loading: bool,
-    loading_explicit: bool,
-    pub(crate) unsupported: bool,
-    pub(crate) error: Option<JobsErrorKind>,
-    pending_unauthorized: Option<Backend>,
     generation: u64,
     last_completed_at: Option<f64>,
     scheduled_wake: Option<f64>,
     read: Option<ReadFlight>,
-    pub(crate) items: Vec<SessionJob>,
-}
-
-impl Default for JobsPanel {
-    fn default() -> Self {
-        Self {
-            backend: None,
-            online: false,
-            visible: false,
-            expanded: true,
-            dirty: false,
-            pending_event_coalesce: false,
-            loaded: false,
-            loading: false,
-            loading_explicit: false,
-            unsupported: false,
-            error: None,
-            pending_unauthorized: None,
-            generation: 0,
-            last_completed_at: None,
-            scheduled_wake: None,
-            read: None,
-            items: Vec::new(),
-        }
-    }
+    pub(crate) snapshot: Option<Vec<SessionJob>>,
+    pub(crate) error: Option<JobsErrorKind>,
+    pub(crate) page: usize,
 }
 
 impl JobsPanel {
-    pub(in crate::shell) fn has_backend(&self) -> bool {
-        self.backend.is_some()
-    }
-
     pub(in crate::shell) fn is_unsupported(&self) -> bool {
-        self.unsupported
+        self.error == Some(JobsErrorKind::Unavailable)
     }
 
     pub(in crate::shell) fn customizable(&self) -> bool {
-        self.backend.is_some() && !self.unsupported
+        self.backend.is_some() && !self.is_unsupported()
     }
 
-    pub(in crate::shell) fn show_loading(&self) -> bool {
-        self.loading && self.loading_explicit
-    }
-
-    #[cfg(test)]
-    pub(crate) fn reading(&self) -> bool {
+    pub(crate) fn loading(&self) -> bool {
         self.read.is_some()
+    }
+
+    pub(crate) fn is_online(&self) -> bool {
+        self.online
+    }
+
+    pub(crate) fn items(&self) -> &[SessionJob] {
+        self.snapshot.as_deref().unwrap_or(&[])
+    }
+
+    pub(super) fn matches_target(&self, target: &Backend) -> bool {
+        self.same_scope(target)
     }
 
     fn same_scope(&self, next: &Backend) -> bool {
         self.backend.as_ref().is_some_and(|prev| {
-            prev.same_session_scope(next) && prev.session_directory == next.session_directory
+            prev.same_session_scope(next)
+                && (prev.session_directory.is_none()
+                    || next.session_directory.is_none()
+                    || prev.session_directory == next.session_directory)
         })
     }
 
     fn reset_scope(&mut self, backend: Option<Backend>, online: bool) {
         let visible = self.visible;
-        let expanded = self.expanded;
         let generation = self.generation.wrapping_add(1);
+        // Never carry expansion or cached rows across sessions, servers or checkouts.
         *self = Self {
-            backend: backend.clone(),
+            backend,
             online,
             visible,
-            expanded,
-            dirty: backend.is_some(),
+            expanded: false,
+            dirty: false,
             generation,
             ..Self::default()
         };
@@ -132,11 +122,15 @@ impl JobsPanel {
         }
         if !self.same_scope(backend) {
             self.reset_scope(Some(backend.clone()), self.online);
+        } else if let Some(prev) = &mut self.backend
+            && prev.session_directory.is_none()
+            && backend.session_directory.is_some()
+        {
+            prev.session_directory = backend.session_directory.clone();
         }
     }
 
     pub(crate) fn switch_session(&mut self, backend: &Backend) {
-        // Jobs belong strictly to the active session; switching always invalidates prior rows.
         self.bind(backend);
     }
 
@@ -147,9 +141,8 @@ impl JobsPanel {
             self.pending_event_coalesce = false;
             if !online {
                 self.cancel_read_preserving_dirty();
-                self.dirty = self.backend.is_some();
-            } else {
-                self.dirty = self.backend.is_some();
+            } else if self.expanded && self.backend.is_some() {
+                self.dirty = true;
             }
         }
     }
@@ -161,22 +154,11 @@ impl JobsPanel {
     }
 
     pub(crate) fn location_moved(&mut self) {
-        self.read = None;
-        self.loading = false;
-        self.loading_explicit = false;
-        self.items.clear();
-        self.loaded = false;
-        self.error = None;
-        self.unsupported = false;
-        self.pending_unauthorized = None;
-        self.last_completed_at = None;
-        self.scheduled_wake = None;
-        self.pending_event_coalesce = false;
-        self.generation = self.generation.wrapping_add(1);
-        if let Some(backend) = &mut self.backend {
-            backend.session_directory = None;
-        }
-        self.dirty = self.backend.is_some();
+        let backend = self.backend.take().map(|mut b| {
+            b.session_directory = None;
+            b
+        });
+        self.reset_scope(backend, self.online);
     }
 
     pub(crate) fn show(&mut self, visible: bool) {
@@ -185,7 +167,9 @@ impl JobsPanel {
             self.scheduled_wake = None;
             self.pending_event_coalesce = false;
             if visible {
-                self.dirty = self.backend.is_some();
+                if self.expanded && self.backend.is_some() {
+                    self.dirty = true;
+                }
             } else {
                 self.cancel_read_preserving_dirty();
             }
@@ -196,10 +180,15 @@ impl JobsPanel {
         self.expanded = !self.expanded;
         self.scheduled_wake = None;
         self.pending_event_coalesce = false;
+        self.page = 0;
         if self.expanded {
-            self.dirty = self.backend.is_some();
+            if self.error != Some(JobsErrorKind::Unavailable) {
+                self.error = None;
+            }
+            self.dirty = true;
         } else {
             self.cancel_read_preserving_dirty();
+            self.dirty = false;
         }
     }
 
@@ -212,12 +201,15 @@ impl JobsPanel {
         {
             return;
         }
-        self.unsupported = false;
         self.error = None;
-        self.loading_explicit = true;
         self.dirty = true;
         self.pending_event_coalesce = false;
         self.scheduled_wake = None;
+    }
+
+    pub(crate) fn set_page(&mut self, next: usize) {
+        let pages = total_pages(self.items().len());
+        self.page = if pages == 0 { 0 } else { next.min(pages - 1) };
     }
 
     pub(crate) fn note_changed(&mut self, workspace_id: &str, session_id: &str) {
@@ -226,100 +218,141 @@ impl JobsPanel {
             .as_ref()
             .is_some_and(|b| b.workspace == workspace_id && b.session == session_id)
         {
-            self.unsupported = false;
-            self.dirty = true;
-            self.pending_event_coalesce = true;
+            if self.error == Some(JobsErrorKind::Unavailable) {
+                self.error = None;
+            }
+            if self.expanded {
+                self.dirty = true;
+                self.pending_event_coalesce = true;
+            }
         }
     }
 
     pub(crate) fn invalidate_on_reconnect(&mut self) {
         self.online(true);
-        self.unsupported = false;
+        if self.error == Some(JobsErrorKind::Unavailable) {
+            self.error = None;
+        }
         self.pending_event_coalesce = false;
         self.scheduled_wake = None;
-        self.dirty = self.backend.is_some();
-    }
-
-    pub(crate) fn take_unauthorized(&mut self) -> Option<Backend> {
-        self.pending_unauthorized.take()
-    }
-
-    fn cancel_read_preserving_dirty(&mut self) {
-        if self.read.take().is_some() {
-            self.loading = false;
-            self.loading_explicit = false;
-            self.dirty = self.backend.is_some();
+        if self.expanded && self.backend.is_some() {
+            self.dirty = true;
         }
     }
 
-    pub(crate) fn poll(
+    fn cancel_read_preserving_dirty(&mut self) -> bool {
+        if self.read.take().is_some() {
+            if self.expanded && self.backend.is_some() {
+                self.dirty = true;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn apply_poll(
         &mut self,
         now: f64,
-        placement_pending: bool,
+        visible: bool,
+        target: JobsTarget,
         reads: &platform::reads::Reads,
         wake: &rune::Waker,
         tx: &mut Tx,
-    ) -> bool {
+    ) -> (bool, Option<Backend>) {
         let mut changed = false;
-
-        if placement_pending {
-            if self.read.take().is_some() {
-                self.loading = false;
-                self.loading_explicit = false;
-                self.dirty = self.backend.is_some();
-                changed = true;
-            }
-            self.scheduled_wake = None;
-            return changed;
+        if self.visible != visible {
+            self.show(visible);
+            changed = true;
         }
 
+        let target_backend = match target {
+            JobsTarget::None => {
+                if self.backend.is_some()
+                    || self.expanded
+                    || self.read.is_some()
+                    || self.snapshot.is_some()
+                    || self.error.is_some()
+                {
+                    self.reset_scope(None, self.online);
+                    changed = true;
+                }
+                return (changed, None);
+            }
+            JobsTarget::AuthBlocked => {
+                changed |= self.cancel_read_preserving_dirty();
+                if self.snapshot.take().is_some() {
+                    self.page = 0;
+                    changed = true;
+                }
+                if self.expanded && self.error != Some(JobsErrorKind::Unauthorized) {
+                    self.error = Some(JobsErrorKind::Unauthorized);
+                    changed = true;
+                }
+                self.scheduled_wake = None;
+                self.pending_event_coalesce = false;
+                return (changed, None);
+            }
+            JobsTarget::Pending => {
+                changed |= self.cancel_read_preserving_dirty();
+                self.scheduled_wake = None;
+                return (changed, None);
+            }
+            JobsTarget::Ready(backend) => backend,
+        };
+
+        if self.backend.is_none() {
+            self.backend = Some(target_backend.clone());
+            changed = true;
+        } else if !self.same_scope(&target_backend) {
+            self.reset_scope(Some(target_backend.clone()), self.online);
+            changed = true;
+        }
+
+        let mut unauthorized = None;
         if let Some((_, _, _, rx)) = &self.read {
             match rx.try_recv() {
                 Ok(outcome) => {
                     let Some((flight_gen, flight_backend, _, _)) = self.read.take() else {
-                        return changed;
+                        return (changed, None);
                     };
-                    self.loading = false;
-                    self.loading_explicit = false;
                     let still_current = flight_gen == self.generation
-                        && self
-                            .backend
-                            .as_ref()
-                            .is_some_and(|b| b.same_session_scope(&flight_backend));
+                        && self.visible
+                        && self.expanded
+                        && self.same_scope(&flight_backend)
+                        && target_backend.same_session_scope(&flight_backend);
                     if still_current {
                         self.last_completed_at = Some(now);
                         match outcome {
                             Ok(mut jobs) => {
+                                jobs.retain(|job| job.session_id == target_backend.session);
                                 sort_jobs(&mut jobs);
-                                self.items = jobs;
-                                self.loaded = true;
-                                self.unsupported = false;
+                                let pages = total_pages(jobs.len());
+                                self.page = if pages == 0 {
+                                    0
+                                } else {
+                                    self.page.min(pages - 1)
+                                };
+                                self.snapshot = Some(jobs);
                                 self.error = None;
-                            }
-                            Err(JobsErrorKind::Unavailable) => {
-                                self.items.clear();
-                                self.loaded = false;
-                                self.unsupported = true;
-                                self.error = None;
-                                self.dirty = false;
-                                self.pending_event_coalesce = false;
                             }
                             Err(JobsErrorKind::Unauthorized) => {
-                                self.items.clear();
-                                self.loaded = false;
+                                self.snapshot = None;
+                                self.page = 0;
                                 self.error = Some(JobsErrorKind::Unauthorized);
-                                self.pending_unauthorized = Some(flight_backend);
                                 self.dirty = false;
                                 self.pending_event_coalesce = false;
+                                unauthorized = Some(flight_backend);
                             }
                             Err(
-                                kind @ (JobsErrorKind::Forbidden
+                                kind @ (JobsErrorKind::Unavailable
+                                | JobsErrorKind::Forbidden
                                 | JobsErrorKind::WorkspaceUnavailable
                                 | JobsErrorKind::SessionUnavailable
                                 | JobsErrorKind::TooLarge),
                             ) => {
-                                self.items.clear();
-                                self.loaded = false;
+                                self.snapshot = None;
+                                self.page = 0;
                                 self.error = Some(kind);
                                 self.dirty = false;
                                 self.pending_event_coalesce = false;
@@ -333,8 +366,6 @@ impl JobsPanel {
                 }
                 Err(TryRecvError::Closed) => {
                     self.read = None;
-                    self.loading = false;
-                    self.loading_explicit = false;
                     self.error = Some(JobsErrorKind::Failed);
                     changed = true;
                 }
@@ -342,14 +373,16 @@ impl JobsPanel {
             }
         }
 
-        if self.visible
-            && self.expanded
-            && self.online
-            && self.dirty
-            && !self.unsupported
+        if !self.visible || !self.expanded || !self.online {
+            changed |= self.cancel_read_preserving_dirty();
+            self.scheduled_wake = None;
+            return (changed, unauthorized);
+        }
+
+        if self.dirty
+            && !self.is_unsupported()
             && self.read.is_none()
-            && let Some(backend) = self.backend.clone()
-            && is_valid_session_scope(&backend)
+            && is_valid_session_scope(&target_backend)
         {
             if self.pending_event_coalesce
                 && let Some(last) = self.last_completed_at
@@ -361,16 +394,15 @@ impl JobsPanel {
                     self.scheduled_wake = Some(due);
                     tx.wake_at(due);
                 }
-                return changed;
+                return (changed, unauthorized);
             }
 
             self.dirty = false;
             self.pending_event_coalesce = false;
             self.scheduled_wake = None;
-            self.loading = true;
 
             let flight_gen = self.generation;
-            let flight_backend = backend.clone();
+            let flight_backend = target_backend.clone();
             let (cancel_tx, cancel_rx) = bounded(1);
             let (out_tx, rx) = bounded(1);
             let gate = reads.clone();
@@ -380,7 +412,7 @@ impl JobsPanel {
                     return;
                 };
                 let Some(result) =
-                    platform::reads::cancellable(&cancel_rx, backend.session_jobs()).await
+                    platform::reads::cancellable(&cancel_rx, target_backend.session_jobs()).await
                 else {
                     return;
                 };
@@ -394,8 +426,71 @@ impl JobsPanel {
             changed = true;
         }
 
-        changed
+        (changed, unauthorized)
     }
+}
+
+/// Resolves and verifies the active session read target before polling or displaying rows,
+/// reusing `shell::session_target` and blocking reads on unconfirmed placement or auth.
+pub(super) fn resolve_target(s: &State) -> JobsTarget {
+    if crate::shell::shortcuts::authentication_required(s)
+        || crate::shell::blocked_by_higher_modal(s)
+    {
+        return JobsTarget::AuthBlocked;
+    }
+    if s.screen.is_launcher() || crate::shell::launcher_replaces_project(s) {
+        return JobsTarget::None;
+    }
+    if crate::chat::reader::placement_pending(s)
+        || crate::git::placement_unconfirmed(s)
+        || crate::launcher::pending_selection(s).is_some()
+        || s.screen.launcher().is_some_and(|l| l.pending)
+    {
+        return JobsTarget::Pending;
+    }
+    if let Some(target) = crate::shell::session_target::active_session_read_target(s) {
+        if is_valid_session_scope(&target)
+            && !target.client.attestation_revoked()
+            && !target.client.server_identity_mismatch()
+        {
+            return JobsTarget::Ready(target);
+        }
+        return JobsTarget::None;
+    }
+    let has_authoritative_source = s.screen.launcher().is_some()
+        || s.workspace.is_some()
+        || s.transcript_display.messages.backend().is_some()
+        || s.composer.picker.backend().is_some();
+    if has_authoritative_source {
+        return JobsTarget::None;
+    }
+    match s.status_services.jobs.backend.as_ref() {
+        Some(bound)
+            if is_valid_session_scope(bound)
+                && !bound.client.attestation_revoked()
+                && !bound.client.server_identity_mismatch() =>
+        {
+            JobsTarget::Ready(bound.clone())
+        }
+        _ => JobsTarget::None,
+    }
+}
+
+pub(in crate::shell) fn poll(s: &mut State, now: f64, status_visible: bool, tx: &mut Tx) -> bool {
+    let visible = status_visible
+        && !super::super::right_panel_customize::current()
+            .is_section_hidden(super::super::right_panel_customize::SECTION_JOBS);
+    let target = resolve_target(s);
+    let reads = s.reads.clone();
+    let wake = s.wake.clone();
+    let (changed, unauthorized) = s
+        .status_services
+        .jobs
+        .apply_poll(now, visible, target, &reads, &wake, tx);
+    if let Some(backend) = unauthorized {
+        super::super::handle_unauthorized(s, &backend);
+    }
+    changed
 }
 
 fn classify_error(err: &(dyn std::error::Error + Send + Sync + 'static)) -> JobsErrorKind {

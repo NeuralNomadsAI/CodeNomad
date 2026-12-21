@@ -374,7 +374,6 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             "status-tokens",
             "status-provider-usage",
             "status-background-processes",
-            "status-jobs",
             "status-mcp",
             "status-plugins",
         ] {
@@ -383,6 +382,17 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
                 "empty section `{hidden_key}` must stay hidden in Status tab"
             );
         }
+        // Background Jobs keeps its folded disclosure trigger reachable while empty.
+        assert!(
+            els.iter()
+                .any(|el| el.key.as_deref() == Some("status-section-header-jobs")),
+            "empty Background Jobs section must keep its folded trigger reachable"
+        );
+        assert!(
+            els.iter()
+                .all(|el| el.key.as_deref() != Some("status-jobs-list")),
+            "folded Background Jobs section must not mount its list"
+        );
         // Customize popover still exposes Goal, Automations, and all other customizable sections.
         for section_id in [
             SECTION_GOAL,
@@ -509,7 +519,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             completed_at: None,
         }];
         pop.status_services.jobs.expanded = false;
-        pop.status_services.jobs.items = vec![SessionJob {
+        pop.status_services.jobs.snapshot = Some(vec![SessionJob {
             id: "job_1".into(),
             session_id: "ses_clean".into(),
             kind: SessionJobKind::Subagent,
@@ -518,7 +528,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             started_ms: 1_700_000_000_000,
             completed_ms: None,
             progress: None,
-        }];
+        }]);
         pop.status_services.set_test_mcp(
             false,
             Some(McpSnapshot {

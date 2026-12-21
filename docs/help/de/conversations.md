@@ -144,11 +144,11 @@ Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann
 
 ## Hintergrundaufgaben der Sitzung verfolgen {#background-jobs}
 
-1. Öffnen Sie **Status** im rechten Panel während einer aktiven Unterhaltung, um **Hintergrundaufgaben** getrennt von den Worktree-gebundenen **Hintergrund-Shells** anzuzeigen.
-2. Jede Zeile zeigt eine Hintergrundaufgabe ohne Shell (**Subagent**, **Bild**, **Video** oder **Code Mode**) mit ihrem Zustand (**Läuft**, **Abgeschlossen**, **Fehlgeschlagen** oder **Abgebrochen**), Titel, echtem Fortschrittsbalken sofern gemeldet, Phase oder Statusmeldung sowie geschätzter Restzeit während der Ausführung. Zeigen Sie auf eine Zeile oder fokussieren Sie sie, um die vollständigen Details zu lesen.
-3. Klappen Sie **Hintergrundaufgaben** ein, blenden Sie den Abschnitt aus oder ordnen Sie ihn über **Rechtes Panel anpassen** neu an.
+1. Öffnen Sie **Status** im rechten Panel während einer aktiven Unterhaltung und klappen Sie **Hintergrundaufgaben** aus, getrennt von den Worktree-gebundenen **Hintergrund-Shells**.
+2. Jede Zeile zeigt eine Hintergrundaufgabe ohne Shell (**Subagent**, **Bild**, **Video** oder **Code Mode**) mit ihrem Zustand (**Läuft**, **Abgeschlossen**, **Fehlgeschlagen** oder **Abgebrochen**), Titel, echtem Fortschrittsbalken sofern gemeldet, Phase oder Statusmeldung sowie geschätzter Restzeit während der Ausführung. Zeigen Sie auf eine Zeile, fokussieren Sie sie, drücken Sie `Eingabe` oder `Leertaste` oder tippen Sie darauf, um die vollständigen begrenzten Details zu lesen.
+3. Bei mehr als 32 Aufgaben blättern Sie über **Vorherige Seite** und **Nächste Seite** durch alle Einträge. Klappen Sie **Hintergrundaufgaben** ein, blenden Sie den Abschnitt aus oder ordnen Sie ihn über **Rechtes Panel anpassen** neu an.
 
-Dieser Abschnitt ist schreibgeschützt und bietet keine Stopp- oder Abbruchfunktionen. Er lädt nur, solange er für die aktive Unterhaltung sichtbar und ausgeklappt ist, aktualisiert sich bei Aufgaben-Ereignissen und zeigt **Erneut versuchen**, falls ein vorübergehender Lesefehler auftritt. Ohne Aufgaben oder bei einem OpenCode-Dienst ohne diese Route bleibt der Abschnitt ausgeblendet und bei Unterstützung über **Rechtes Panel anpassen** konfigurierbar.
+Dieser Abschnitt ist schreibgeschützt und bietet keine Stopp- oder Abbruchfunktionen. Er startet eingeklappt, lädt erst nach dem Ausklappen für die aktive Unterhaltung, klappt beim Wechsel der Unterhaltung wieder ein, aktualisiert sich im ausgeklappten Zustand bei Aufgaben-Ereignissen, zeigt **Keine Hintergrundaufgaben.** bei leerer Liste und **Erneut versuchen**, falls ein vorübergehender Lesefehler auftritt. Stellt ein OpenCode-Dienst diese Route nicht bereit, bleibt der Abschnitt ausgeblendet.
 
 ## Abzweigen, rückgängig machen und Fehler beheben {#fork-errors}
 

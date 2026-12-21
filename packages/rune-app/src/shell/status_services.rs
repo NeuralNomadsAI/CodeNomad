@@ -385,16 +385,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         &s.wake,
         tx,
     );
-    let jobs_changed = s.status_services.jobs.poll(
-        now,
-        crate::chat::reader::placement_pending(s),
-        &s.reads,
-        &s.wake,
-        tx,
-    );
-    if let Some(backend) = s.status_services.jobs.take_unauthorized() {
-        super::handle_unauthorized(s, &backend);
-    }
+    let jobs_changed = super::status_jobs::poll(s, now, status_visible, tx);
     customization_closed
         || mcp_changed
         || plugins_changed

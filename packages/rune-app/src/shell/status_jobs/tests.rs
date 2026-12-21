@@ -1,21 +1,24 @@
 use super::{
     model::{
-        MAX_VISIBLE_JOBS, ProgressView, collapsed_summary, format_eta, real_progress, sort_jobs,
-        visible_slice,
+        JOBS_PAGE_SIZE, ProgressView, collapsed_summary, format_eta, page_slice, real_progress,
+        sort_jobs, total_pages,
     },
-    state::{EVENT_COALESCE_SECS, JobsErrorKind, JobsPanel},
+    poll,
+    state::{EVENT_COALESCE_SECS, JobsErrorKind},
     view,
 };
 use crate::{
     State,
+    backend::Backend,
     files::test_http::{Http, wait},
     platform,
+    shell::right_panel_customize,
 };
 use codenomad_client::{
     session_jobs::{SessionJob, SessionJobKind, SessionJobProgress, SessionJobStatus},
     transport::WorkspaceEvent,
 };
-use rune::{Env, Runtime, Tx, col, rune_json::Value};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, Tx, col, rune_json::Value};
 use rune_theme_codenomad::{
     layout::{self, Layout},
     status_panel,
@@ -43,6 +46,16 @@ fn sample_job(
     }
 }
 
+fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    if node.get("key").and_then(Value::as_str) == Some(key) {
+        return Some(node);
+    }
+    node.get("children")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|child| find_key(child, key))
+}
+
 fn collect_roles<'a>(node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {
     if node.get("role").and_then(Value::as_str) == Some(role) {
         out.push(node);
@@ -57,16 +70,66 @@ fn collect_roles<'a>(node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {
     }
 }
 
-async fn settle_panel(
-    panel: &mut JobsPanel,
-    now: f64,
-    reads: &platform::reads::Reads,
-    wake: &rune::Waker,
-    tx: &mut Tx,
-) {
+fn send_key(rt: &mut Runtime<State>, key: Key) {
+    let ev = KeyEvent {
+        key,
+        mods: Mods::default(),
+    };
+    rt.key(ev.clone());
+    rt.key_up(ev);
+    rt.frame(1.0 / 60.0);
+}
+
+fn click_key(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("expected element `{key}`"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn click_jobs_trigger(rt: &mut Runtime<State>) {
+    let trigger = rt
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.key.as_deref() == Some("trigger") && el.path.contains("status-section-header-jobs")
+        })
+        .expect("stable Background Jobs disclosure trigger inside status-section-header-jobs");
+    let [x, y, w, h] = trigger.target;
+    rt.pointer_down(x + w * 0.5, y + h * 0.5);
+    rt.pointer_up(x + w * 0.5, y + h * 0.5);
+    rt.frame(1.0 / 60.0);
+}
+
+fn chat_state_with_session(backend: &Backend) -> State {
+    let mut s = crate::init();
+    let project = crate::catalog::Project {
+        id: backend.workspace.clone(),
+        path: backend
+            .session_directory
+            .clone()
+            .unwrap_or_else(|| "/repo".into()),
+        temporary: false,
+    };
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.connection = Some(backend.clone());
+    launcher.projects = vec![project.clone()];
+    launcher.project = Some(project);
+    s.screen = crate::Screen::Chat {
+        launcher: Some(Box::new(launcher)),
+    };
+    s.transcript_display.messages.seed_backend(backend.clone());
+    s.status_services.bind(backend);
+    s.status_services.online(true);
+    s
+}
+
+async fn settle_jobs(s: &mut State, now: f64, tx: &mut Tx) {
     wait(async {
-        while panel.reading() {
-            panel.poll(now, false, reads, wake, tx);
+        while s.status_services.jobs.loading() {
+            poll(s, now, true, tx);
             tokio::task::yield_now().await;
         }
     })
@@ -205,18 +268,17 @@ fn real_progress_never_assumes_zero_and_formats_determinate_ratios_and_eta() {
 }
 
 #[test]
-fn sorting_bounds_and_collapsed_summary_prioritize_running_jobs() {
-    let mut jobs = Vec::new();
-    for i in 0..(MAX_VISIBLE_JOBS + 5) {
+fn sorting_pagination_and_collapsed_summary_keep_all_256_jobs_reachable() {
+    let mut jobs = Vec::with_capacity(256);
+    for i in 0..256 {
         let status = match i {
-            0 => SessionJobStatus::Completed,
             1 => SessionJobStatus::Running,
             2 => SessionJobStatus::Error,
             3 => SessionJobStatus::Running,
             _ => SessionJobStatus::Completed,
         };
         jobs.push(sample_job(
-            &format!("job_{i:02}"),
+            &format!("job_{i:03}"),
             "ses_1",
             SessionJobKind::Subagent,
             status,
@@ -226,162 +288,531 @@ fn sorting_bounds_and_collapsed_summary_prioritize_running_jobs() {
         ));
     }
     sort_jobs(&mut jobs);
-    assert_eq!(jobs[0].id, "job_03");
-    assert_eq!(jobs[1].id, "job_01");
-    assert_eq!(jobs[2].id, "job_02");
-    let (shown, overflow) = visible_slice(&jobs);
-    assert_eq!(shown.len(), MAX_VISIBLE_JOBS);
-    assert_eq!(overflow, 5);
+    assert_eq!(jobs[0].id, "job_003");
+    assert_eq!(jobs[1].id, "job_001");
+    assert_eq!(jobs[2].id, "job_002");
+
+    assert_eq!(total_pages(jobs.len()), 256 / JOBS_PAGE_SIZE);
+    let (first_page, p0, pages) = page_slice(&jobs, 0);
+    assert_eq!((p0, pages, first_page.len()), (0, 8, JOBS_PAGE_SIZE));
+    let (last_page, p_last, _) = page_slice(&jobs, 99);
+    assert_eq!((p_last, last_page.len()), (7, JOBS_PAGE_SIZE));
     assert_eq!(
-        collapsed_summary(&jobs[..2], "en").as_deref(),
+        last_page.last().map(|j| j.id.as_str()),
+        jobs.last().map(|j| j.id.as_str())
+    );
+
+    let refs: Vec<&SessionJob> = jobs.iter().collect();
+    assert_eq!(
+        collapsed_summary(&refs[..2], "en").as_deref(),
         Some("2 running")
     );
     assert_eq!(
-        collapsed_summary(&jobs[..3], "en").as_deref(),
+        collapsed_summary(&refs[..3], "en").as_deref(),
         Some("2/3 running")
     );
 }
 
 #[test]
-fn visible_expanded_demand_only_cancels_on_collapse_or_hide_and_has_no_permanent_polling() {
+fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty() {
+    right_panel_customize::reset();
     platform::block_on(async {
         let http = Http::new().await;
         let mut backend = http.backend.clone();
         backend.session = "ses_1".into();
         backend.session_directory = Some("/repo".into());
 
-        let s = crate::init();
-        let mut tx = Tx::default();
-        let mut panel = JobsPanel::default();
-        panel.bind(&backend);
-        panel.online(true);
+        let s = chat_state_with_session(&backend);
+        assert!(
+            !s.status_services.jobs.expanded,
+            "Background Jobs section must start collapsed"
+        );
 
-        // Hidden panel must not start any read.
-        panel.poll(0.0, false, &s.reads, &s.wake, &mut tx);
-        assert!(!panel.reading(), "hidden jobs panel must not fetch");
+        let render = |s: &State, cx: &mut rune::Cx<State>| {
+            layout::render(cx, |_| {
+                crate::strings::with_locale("en", || {
+                    let (content, overlays) =
+                        status_panel::collect_overlays(&Default::default(), || {
+                            col().full_width().children(view(s))
+                        });
+                    layout::with_overlays(content, overlays)
+                })
+            })
+        };
+        let mut rt = Runtime::new(s, render, (360.0, 640.0), Env::new(true, 1.0));
+        rt.frame(0.0);
 
-        // Collapsed panel must not start any read even when visible.
-        panel.show(true);
-        panel.expanded = false;
-        panel.poll(0.1, false, &s.reads, &s.wake, &mut tx);
-        assert!(!panel.reading(), "collapsed jobs section must not fetch");
+        // Stable disclosure trigger stays accessible even before any read or when empty.
+        assert!(rt.find("status-jobs").is_some());
+        assert!(rt.find("status-section-header-jobs").is_some());
+        assert!(rt.find("status-jobs-list").is_none());
 
-        // Expanding starts one visible cancellable GET without query parameters.
-        panel.toggle_section();
-        assert!(panel.expanded);
-        panel.poll(0.2, false, &s.reads, &s.wake, &mut tx);
-        assert!(panel.reading());
+        // Polling while folded (even after SessionJobsChanged) sends zero HTTP requests.
+        rt.update(|s, tx| {
+            let _ = poll(s, 0.1, true, tx);
+            s.status_services
+                .event(&WorkspaceEvent::SessionJobsChanged {
+                    workspace_id: "owned".into(),
+                    session_id: "ses_1".into(),
+                });
+            let _ = poll(s, 0.5, true, tx);
+        });
+        assert!(!rt.state.status_services.jobs.loading());
+        http.quiet().await;
+
+        // Explicit expansion via the stable header trigger dispatches strictly GET (never POST).
+        click_jobs_trigger(&mut rt);
+        assert!(rt.state.status_services.jobs.expanded);
+        rt.update(|s, tx| {
+            let _ = poll(s, 1.0, true, tx);
+        });
+        assert!(rt.state.status_services.jobs.loading());
         let req = http.accept().await;
         assert!(
             req.header
-                .starts_with("GET /api/workspaces/owned/sessions/ses_1/jobs "),
-            "unexpected jobs request header: {}",
+                .starts_with("GET /api/workspaces/owned/sessions/ses_1/jobs HTTP/"),
+            "expected read-only GET without query params, got: {}",
             req.header
         );
+        req.reply(200, json!({ "jobs": [] })).await;
 
-        // Collapsing while in flight cancels the active read and preserves dirty for next expand.
-        panel.toggle_section();
-        assert!(!panel.reading());
-        drop(req);
+        let mut tx = Tx::default();
+        settle_jobs(&mut rt.state, 1.0, &mut tx).await;
+        rt.frame(1.0);
+        assert!(
+            rt.find("status-jobs-empty").is_some(),
+            "successful empty response must render the empty state"
+        );
 
-        // Re-expanding dispatches a fresh read and populates the running job.
-        panel.toggle_section();
-        panel.poll(0.5, false, &s.reads, &s.wake, &mut tx);
-        assert!(panel.reading());
+        // Collapse after empty: trigger remains reachable, zero GETs.
+        click_jobs_trigger(&mut rt);
+        assert!(!rt.state.status_services.jobs.expanded);
+        assert!(rt.find("status-section-header-jobs").is_some());
+        assert!(rt.find("status-jobs-empty").is_none());
+        http.quiet().await;
+
+        // Reopening after empty dispatches a fresh GET and renders newly returned jobs.
+        click_jobs_trigger(&mut rt);
+        assert!(rt.state.status_services.jobs.expanded);
+        rt.update(|s, tx| {
+            let _ = poll(s, 2.0, true, tx);
+        });
         let req2 = http.accept().await;
+        assert!(
+            req2.header
+                .starts_with("GET /api/workspaces/owned/sessions/ses_1/jobs HTTP/")
+        );
         req2.reply(
             200,
             json!({
                 "jobs": [{
-                    "id": "job_1",
+                    "id": "job_reopen",
                     "sessionId": "ses_1",
                     "kind": "image",
                     "status": "running",
-                    "title": "Render poster",
+                    "title": "Render banner",
                     "startedMs": 1_700_000_000_000u64,
                     "progress": { "progress": 0.5, "etaSeconds": 8.0 }
                 }]
             }),
         )
         .await;
-        settle_panel(&mut panel, 1.0, &s.reads, &s.wake, &mut tx).await;
-        assert_eq!(panel.items.len(), 1);
-        assert!(!panel.reading());
+        settle_jobs(&mut rt.state, 2.0, &mut tx).await;
+        rt.frame(2.0);
+        assert!(rt.find("status-job-row-job_reopen").is_some());
 
-        // No permanent polling even while a job is running.
-        for later in [5.0, 20.0, 120.0] {
-            panel.poll(later, false, &s.reads, &s.wake, &mut tx);
-            assert!(
-                !panel.reading(),
-                "jobs panel must never poll permanently at t={later}"
-            );
+        // Collapse after populated, receive SessionJobsChanged while folded -> zero GETs;
+        // re-expanding triggers a fresh GET that fetches the updated snapshot.
+        click_jobs_trigger(&mut rt);
+        assert!(!rt.state.status_services.jobs.expanded);
+        rt.update(|s, tx| {
+            s.status_services
+                .event(&WorkspaceEvent::SessionJobsChanged {
+                    workspace_id: "owned".into(),
+                    session_id: "ses_1".into(),
+                });
+            let _ = poll(s, 3.0, true, tx);
+        });
+        assert!(!rt.state.status_services.jobs.loading());
+        http.quiet().await;
+
+        click_jobs_trigger(&mut rt);
+        assert!(rt.state.status_services.jobs.expanded);
+        rt.update(|s, tx| {
+            let _ = poll(s, 4.0, true, tx);
+        });
+        let req3 = http.accept().await;
+        assert!(
+            req3.header
+                .starts_with("GET /api/workspaces/owned/sessions/ses_1/jobs HTTP/")
+        );
+        req3.reply(
+            200,
+            json!({
+                "jobs": [{
+                    "id": "job_after_fold_change",
+                    "sessionId": "ses_1",
+                    "kind": "codemode",
+                    "status": "completed",
+                    "title": "Updated after fold",
+                    "startedMs": 1_700_000_001_000u64,
+                    "completedMs": 1_700_000_002_000u64
+                }]
+            }),
+        )
+        .await;
+        settle_jobs(&mut rt.state, 4.0, &mut tx).await;
+        rt.frame(4.0);
+        assert!(rt.find("status-job-row-job_after_fold_change").is_some());
+
+        // No permanent polling even while expanded.
+        for later in [8.0, 20.0, 120.0] {
+            rt.update(|s, tx| {
+                let _ = poll(s, later, true, tx);
+            });
+            assert!(!rt.state.status_services.jobs.loading());
         }
-
-        // Hiding cancels an in-flight refresh cleanly.
-        panel.note_changed("owned", "ses_1");
-        panel.poll(130.0, false, &s.reads, &s.wake, &mut tx);
-        assert!(panel.reading());
-        panel.show(false);
-        assert!(!panel.reading());
+        http.quiet().await;
     });
 }
 
 #[test]
-fn defers_and_cancels_reads_during_placement_pending() {
+fn pagination_reaches_last_job_256_with_bounded_render_keyboard_touch_and_rtl() {
+    right_panel_customize::reset();
     platform::block_on(async {
         let http = Http::new().await;
         let mut backend = http.backend.clone();
-        backend.session = "ses_place".into();
+        backend.session = "ses_256".into();
+        backend.session_directory = Some("/repo".into());
 
-        let s = crate::init();
-        let mut tx = Tx::default();
-        let mut panel = JobsPanel::default();
-        panel.bind(&backend);
-        panel.online(true);
-        panel.show(true);
+        let long_title = format!("{} tail-marker", "Audit background pipeline ".repeat(6));
+        let long_message = format!("{} end-detail", "scanning files ".repeat(14));
+        let mut s = chat_state_with_session(&backend);
+        let jobs: Vec<SessionJob> = (0..256)
+            .map(|i| {
+                let title = if i == 0 {
+                    long_title.clone()
+                } else {
+                    format!("Task {i:03}")
+                };
+                sample_job(
+                    &format!("job_{i:03}"),
+                    "ses_256",
+                    match i % 4 {
+                        0 => SessionJobKind::Subagent,
+                        1 => SessionJobKind::Image,
+                        2 => SessionJobKind::Video,
+                        _ => SessionJobKind::CodeMode,
+                    },
+                    if i == 0 {
+                        SessionJobStatus::Running
+                    } else {
+                        SessionJobStatus::Completed
+                    },
+                    2_000_000 - i as u64,
+                    Some(&title),
+                    (i == 0).then(|| SessionJobProgress {
+                        progress: Some(0.25),
+                        total: None,
+                        phase: Some("scanning".into()),
+                        message: Some(long_message.clone()),
+                        eta_seconds: Some(4.5),
+                    }),
+                )
+            })
+            .collect();
+        s.status_services.jobs.expanded = true;
+        s.status_services.jobs.snapshot = Some(jobs);
 
-        // Placement pending suppresses initial dispatch.
-        panel.poll(1.0, true, &s.reads, &s.wake, &mut tx);
-        assert!(!panel.reading(), "placement_pending must defer jobs reads");
+        let hints = status_panel::Hints::default();
+        let render = move |s: &State, cx: &mut rune::Cx<State>| {
+            layout::render(cx, |_| {
+                crate::strings::with_locale("he", || {
+                    let (content, overlays) = status_panel::collect_overlays(&hints, || {
+                        col().full_width().children(view(s)).locale_direction("he")
+                    });
+                    layout::with_overlays(content, overlays)
+                })
+            })
+        };
+        let mut rt = Runtime::new(s, render, (360.0, 2600.0), Env::new(true, 1.0));
+        rt.set_touch_controls(true);
+        rt.frame(0.0);
 
-        // Once settled, read starts.
-        panel.poll(1.1, false, &s.reads, &s.wake, &mut tx);
-        assert!(panel.reading());
+        // Page 1 renders strictly 32 rows (bounded), never all 256 at once, and zero stop buttons.
+        let tree = rt.accessibility_json();
+        let list_node = find_key(&tree, "status-jobs-list").expect("jobs list node");
+        let mut items = Vec::new();
+        collect_roles(list_node, "listitem", &mut items);
+        assert_eq!(items.len(), JOBS_PAGE_SIZE);
+        let mut buttons = Vec::new();
+        collect_roles(list_node, "button", &mut buttons);
+        assert!(buttons.is_empty(), "jobs list must stay read-only");
+        assert!(rt.find("status-job-row-job_000").is_some());
+        assert!(rt.find("status-job-row-job_255").is_none());
+        assert!(rt.find("status-job-progress-job_000").is_some());
+        assert!(rt.find("status-job-progress-job_001").is_none());
 
-        // Entering placement_pending cancels the in-flight read and keeps dirty.
-        panel.poll(1.2, true, &s.reads, &s.wake, &mut tx);
+        // Touch tap on truncated row reveals bounded details overlay without any extra fetch.
+        let row0 = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("status-job-row-job_000"))
+            .expect("first job row");
+        let [rx, ry, rw, rh] = row0.target;
+        let (tap_x, tap_y) = (rx + rw * 0.5, ry + rh * 0.5);
+        rt.touch(1, rune::TouchPhase::Started, tap_x, tap_y, 0.05);
+        rt.touch(1, rune::TouchPhase::Ended, tap_x, tap_y, 0.08);
+        rt.frame(0.10);
         assert!(
-            !panel.reading(),
-            "placement_pending must cancel in-flight jobs reads"
+            rt.elements().iter().any(
+                |el| !el.exiting && el.key.as_deref() == Some("status-job-row-job_000-content")
+            ),
+            "touch tap must reveal truncated bounded job details"
+        );
+        rt.touch(2, rune::TouchPhase::Started, tap_x, tap_y, 0.14);
+        rt.touch(2, rune::TouchPhase::Ended, tap_x, tap_y, 0.17);
+        rt.frame(0.20);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|el| el.exiting || el.key.as_deref() != Some("status-job-row-job_000-content")),
+            "second touch tap must dismiss the job details overlay"
         );
 
-        // Settling again dispatches the deferred read.
-        panel.poll(1.3, false, &s.reads, &s.wake, &mut tx);
-        assert!(panel.reading());
+        // Touch pagination targets meet >= 44px.
+        let next_el = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("status-jobs-page-next"))
+            .expect("next page button");
+        assert!(next_el.target[3] >= 44.0, "touch next page button >= 44px");
+
+        // Navigate across all 8 pages (pointer + keyboard Enter) to reach the 256th job.
+        for _ in 0..6 {
+            click_key(&mut rt, "status-jobs-page-next");
+        }
+        rt.update(|_, tx| tx.focus("status-jobs-page-next", true));
+        rt.frame(0.30);
+        send_key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.status_services.jobs.page, 7);
+        assert!(
+            rt.find("status-job-row-job_255").is_some(),
+            "last job #256 must be reachable via pagination"
+        );
+        assert!(rt.find("status-job-row-job_000").is_none());
     });
 }
 
 #[test]
-fn coalesces_event_bursts_and_ignores_unrelated_sessions() {
+fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_identity() {
+    right_panel_customize::reset();
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut b1 = http.backend.clone();
+        b1.session = "ses_1".into();
+        b1.session_directory = Some("/repo".into());
+        let mut b2 = b1.clone();
+        b2.session = "ses_2".into();
+
+        let mut s = chat_state_with_session(&b1);
+        s.status_services.jobs.toggle_section();
+        let mut tx = Tx::default();
+        poll(&mut s, 1.0, true, &mut tx);
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "jobs": [{
+                        "id": "job_s1",
+                        "sessionId": "ses_1",
+                        "kind": "subagent",
+                        "status": "running",
+                        "title": "Session one job",
+                        "startedMs": 1_700_000_000_000u64
+                    }]
+                }),
+            )
+            .await;
+        settle_jobs(&mut s, 1.0, &mut tx).await;
+        assert!(s.status_services.jobs.expanded);
+        assert_eq!(s.status_services.jobs.items().len(), 1);
+
+        // Before poll runs, changing active session_target to ses_2 must already block
+        // displaying ses_1 rows (identity verification before display).
+        s.transcript_display.messages.seed_backend(b2.clone());
+        let render = |s: &State, cx: &mut rune::Cx<State>| {
+            layout::render(cx, |_| {
+                crate::strings::with_locale("en", || col().full_width().children(view(s)))
+            })
+        };
+        let mut rt = Runtime::new(s, render, (360.0, 480.0), Env::new(true, 1.0));
+        rt.frame(1.1);
+        assert!(
+            rt.find("status-job-row-job_s1").is_none(),
+            "stale ses_1 job must never render when active session is ses_2"
+        );
+
+        // Switching/binding to ses_2 clears rows, resets expansion to false, and sends zero GETs.
+        rt.update(|s, tx| {
+            s.status_services.switch_session(&b2);
+            let _ = poll(s, 1.2, true, tx);
+        });
+        assert!(!rt.state.status_services.jobs.expanded);
+        assert!(rt.state.status_services.jobs.snapshot.is_none());
+        assert!(!rt.state.status_services.jobs.loading());
+        http.quiet().await;
+
+        // In-flight response from an old session is dropped after switching sessions.
+        let mut b3 = b1.clone();
+        b3.session = "ses_3".into();
+        rt.state.status_services.jobs.toggle_section();
+        rt.update(|s, tx| {
+            let _ = poll(s, 2.0, true, tx);
+        });
+        let inflight_old_session = http.accept().await;
+        rt.state
+            .transcript_display
+            .messages
+            .seed_backend(b3.clone());
+        rt.state.status_services.switch_session(&b3);
+        inflight_old_session
+            .reply(
+                200,
+                json!({
+                    "jobs": [{
+                        "id": "job_stale_session",
+                        "sessionId": "ses_2",
+                        "kind": "image",
+                        "status": "running",
+                        "startedMs": 1_700_000_000_000u64
+                    }]
+                }),
+            )
+            .await;
+        tokio::task::yield_now().await;
+        rt.update(|s, tx| {
+            let _ = poll(s, 2.1, true, tx);
+        });
+        assert!(!rt.state.status_services.jobs.expanded);
+        assert!(rt.state.status_services.jobs.snapshot.is_none());
+
+        // In-flight response from an old location is dropped after location_moved.
+        rt.state.status_services.jobs.toggle_section();
+        rt.update(|s, tx| {
+            let _ = poll(s, 3.0, true, tx);
+        });
+        let inflight_old_location = http.accept().await;
+        rt.state.status_services.location_moved();
+        inflight_old_location
+            .reply(
+                200,
+                json!({
+                    "jobs": [{
+                        "id": "job_stale_location",
+                        "sessionId": "ses_3",
+                        "kind": "video",
+                        "status": "running",
+                        "startedMs": 1_700_000_000_000u64
+                    }]
+                }),
+            )
+            .await;
+        tokio::task::yield_now().await;
+        rt.update(|s, tx| {
+            let _ = poll(s, 3.1, true, tx);
+        });
+        assert!(!rt.state.status_services.jobs.expanded);
+        assert!(rt.state.status_services.jobs.snapshot.is_none());
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
+    right_panel_customize::reset();
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_gate".into();
+        backend.session_directory = Some("/repo".into());
+
+        let mut s = chat_state_with_session(&backend);
+        s.status_services.jobs.toggle_section();
+        let mut tx = Tx::default();
+
+        // Hidden panel suppresses reads.
+        poll(&mut s, 0.1, false, &mut tx);
+        assert!(!s.status_services.jobs.loading());
+
+        // Hidden via customization suppresses reads.
+        right_panel_customize::set_for_test(right_panel_customize::RightPanelCustomization::parse(
+            r#"{"hiddenStatusSectionIds":["jobs"]}"#,
+        ));
+        poll(&mut s, 0.2, true, &mut tx);
+        assert!(!s.status_services.jobs.loading());
+        right_panel_customize::reset();
+
+        // Pending launcher switch suppresses reads.
+        s.screen.launcher_mut().unwrap().pending = true;
+        poll(&mut s, 0.3, true, &mut tx);
+        assert!(!s.status_services.jobs.loading());
+        s.screen.launcher_mut().unwrap().pending = false;
+
+        // Authentication required suppresses reads and clears any cached rows.
+        s.status_services.jobs.snapshot = Some(vec![sample_job(
+            "job_old",
+            "ses_gate",
+            SessionJobKind::CodeMode,
+            SessionJobStatus::Running,
+            1_000,
+            None,
+            None,
+        )]);
+        s.screen.launcher_mut().unwrap().authentication_required = true;
+        poll(&mut s, 0.4, true, &mut tx);
+        assert!(!s.status_services.jobs.loading());
+        assert!(s.status_services.jobs.snapshot.is_none());
+        assert_eq!(
+            s.status_services.jobs.error,
+            Some(JobsErrorKind::Unauthorized)
+        );
+        http.quiet().await;
+
+        // Re-authenticating allows the explicit expanded read to run, and hiding cancels mid-flight.
+        s.screen.launcher_mut().unwrap().authentication_required = false;
+        s.status_services.jobs.retry();
+        poll(&mut s, 0.5, true, &mut tx);
+        assert!(s.status_services.jobs.loading());
+        let _inflight = http.accept().await;
+        poll(&mut s, 0.6, false, &mut tx);
+        assert!(
+            !s.status_services.jobs.loading(),
+            "hiding panel must cancel in-flight visible read"
+        );
+    });
+}
+
+#[test]
+fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() {
+    right_panel_customize::reset();
     platform::block_on(async {
         let http = Http::new().await;
         let mut backend = http.backend.clone();
         backend.session = "ses_1".into();
+        backend.session_directory = Some("/repo".into());
 
-        let mut s = crate::init();
-        s.status_services.bind(&backend);
-        s.status_services.online(true);
-        s.status_services.show(true);
+        let mut s = chat_state_with_session(&backend);
+        s.status_services.jobs.toggle_section();
         let mut tx = Tx::default();
 
         // Initial load at t=1.0.
-        s.status_services
-            .jobs
-            .poll(1.0, false, &s.reads, &s.wake, &mut tx);
+        poll(&mut s, 1.0, true, &mut tx);
         http.accept().await.reply(200, json!({ "jobs": [] })).await;
-        settle_panel(&mut s.status_services.jobs, 1.0, &s.reads, &s.wake, &mut tx).await;
+        settle_jobs(&mut s, 1.0, &mut tx).await;
 
-        // Unrelated workspace or session events are ignored.
+        // Unrelated session/workspace events are ignored.
         s.status_services
             .event(&WorkspaceEvent::SessionJobsChanged {
                 workspace_id: "owned".into(),
@@ -392,15 +823,10 @@ fn coalesces_event_bursts_and_ignores_unrelated_sessions() {
                 workspace_id: "other_ws".into(),
                 session_id: "ses_1".into(),
             });
-        s.status_services
-            .jobs
-            .poll(2.0, false, &s.reads, &s.wake, &mut tx);
-        assert!(
-            !s.status_services.jobs.reading(),
-            "events for other sessions or workspaces must not trigger reads"
-        );
+        poll(&mut s, 2.0, true, &mut tx);
+        assert!(!s.status_services.jobs.loading());
 
-        // Rapid burst within coalesce window schedules one follow-up instead of immediate spam.
+        // Burst within coalesce window waits until deadline then issues one GET.
         for _ in 0..5 {
             s.status_services
                 .event(&WorkspaceEvent::SessionJobsChanged {
@@ -408,23 +834,14 @@ fn coalesces_event_bursts_and_ignores_unrelated_sessions() {
                     session_id: "ses_1".into(),
                 });
         }
-        s.status_services
-            .jobs
-            .poll(1.05, false, &s.reads, &s.wake, &mut tx);
-        assert!(
-            !s.status_services.jobs.reading(),
-            "burst inside coalesce window must wait until deadline"
-        );
+        poll(&mut s, 1.05, true, &mut tx);
+        assert!(!s.status_services.jobs.loading());
 
-        // Once the coalesce window elapses, exactly one read starts.
         let after_window = 1.0 + EVENT_COALESCE_SECS + 0.01;
-        s.status_services
-            .jobs
-            .poll(after_window, false, &s.reads, &s.wake, &mut tx);
-        assert!(s.status_services.jobs.reading());
+        poll(&mut s, after_window, true, &mut tx);
+        assert!(s.status_services.jobs.loading());
         let req = http.accept().await;
-
-        // Another burst during the active flight coalesces into one trailing follow-up.
+        // Burst during flight coalesces into one trailing refresh.
         for _ in 0..4 {
             s.status_services
                 .event(&WorkspaceEvent::SessionJobsChanged {
@@ -445,28 +862,24 @@ fn coalesces_event_bursts_and_ignores_unrelated_sessions() {
             }),
         )
         .await;
-        settle_panel(
-            &mut s.status_services.jobs,
-            after_window,
-            &s.reads,
-            &s.wake,
-            &mut tx,
-        )
-        .await;
-        assert_eq!(s.status_services.jobs.items.len(), 1);
-        assert!(
-            !s.status_services.jobs.reading(),
-            "trailing follow-up waits for coalesce window"
-        );
+        settle_jobs(&mut s, after_window, &mut tx).await;
+        assert_eq!(s.status_services.jobs.items().len(), 1);
 
         let second_window = after_window + EVENT_COALESCE_SECS + 0.01;
-        s.status_services
-            .jobs
-            .poll(second_window, false, &s.reads, &s.wake, &mut tx);
-        assert!(
-            s.status_services.jobs.reading(),
-            "coalesced burst during flight must run one trailing read"
-        );
+        poll(&mut s, second_window, true, &mut tx);
+        assert!(s.status_services.jobs.loading());
+        // 503 preserves previous snapshot and enables Retry.
+        http.accept()
+            .await
+            .reply(503, json!({ "error": "upstream unavailable" }))
+            .await;
+        settle_jobs(&mut s, second_window, &mut tx).await;
+        assert_eq!(s.status_services.jobs.error, Some(JobsErrorKind::Failed));
+        assert_eq!(s.status_services.jobs.items().len(), 1);
+
+        // Retry recovers cleanly.
+        s.status_services.jobs.retry();
+        poll(&mut s, 3.0, true, &mut tx);
         http.accept()
             .await
             .reply(
@@ -483,66 +896,16 @@ fn coalesces_event_bursts_and_ignores_unrelated_sessions() {
                 }),
             )
             .await;
-        settle_panel(
-            &mut s.status_services.jobs,
-            second_window,
-            &s.reads,
-            &s.wake,
-            &mut tx,
-        )
-        .await;
+        settle_jobs(&mut s, 3.0, &mut tx).await;
+        assert!(s.status_services.jobs.error.is_none());
         assert_eq!(
-            s.status_services.jobs.items[0].status,
+            s.status_services.jobs.items()[0].status,
             SessionJobStatus::Completed
         );
-    });
-}
 
-#[test]
-fn invalidates_on_session_switch_refusals_and_recovers_on_retry() {
-    platform::block_on(async {
-        let http = Http::new().await;
-        let mut b1 = http.backend.clone();
-        b1.session = "ses_1".into();
-        let mut b2 = http.backend.clone();
-        b2.session = "ses_2".into();
-
-        let s = crate::init();
-        let mut tx = Tx::default();
-        let mut panel = JobsPanel::default();
-        panel.bind(&b1);
-        panel.online(true);
-        panel.show(true);
-
-        // Load a job for ses_1.
-        panel.poll(1.0, false, &s.reads, &s.wake, &mut tx);
-        http.accept()
-            .await
-            .reply(
-                200,
-                json!({
-                    "jobs": [{
-                        "id": "job_s1",
-                        "sessionId": "ses_1",
-                        "kind": "subagent",
-                        "status": "running",
-                        "startedMs": 1_700_000_000_000u64
-                    }]
-                }),
-            )
-            .await;
-        settle_panel(&mut panel, 1.0, &s.reads, &s.wake, &mut tx).await;
-        assert_eq!(panel.items.len(), 1);
-
-        // Switching to ses_2 immediately clears ses_1 rows.
-        panel.switch_session(&b2);
-        assert!(
-            panel.items.is_empty(),
-            "session switch must invalidate previous session jobs"
-        );
-
-        // 403 Forbidden clears rows and records refusal.
-        panel.poll(2.0, false, &s.reads, &s.wake, &mut tx);
+        // 403 Forbidden clears cached rows immediately.
+        s.status_services.jobs.retry();
+        poll(&mut s, 4.0, true, &mut tx);
         http.accept()
             .await
             .reply(
@@ -550,195 +913,41 @@ fn invalidates_on_session_switch_refusals_and_recovers_on_retry() {
                 json!({ "error": "Session does not belong to workspace" }),
             )
             .await;
-        settle_panel(&mut panel, 2.0, &s.reads, &s.wake, &mut tx).await;
-        assert!(panel.items.is_empty());
-        assert_eq!(panel.error, Some(JobsErrorKind::Forbidden));
+        settle_jobs(&mut s, 4.0, &mut tx).await;
+        assert!(s.status_services.jobs.snapshot.is_none());
+        assert_eq!(s.status_services.jobs.error, Some(JobsErrorKind::Forbidden));
 
-        // Reconnect / fresh load succeeds, then 503 preserves last good snapshot and retry recovers.
-        panel.invalidate_on_reconnect();
-        panel.poll(3.0, false, &s.reads, &s.wake, &mut tx);
-        http.accept()
-            .await
-            .reply(
-                200,
-                json!({
-                    "jobs": [{
-                        "id": "job_s2",
-                        "sessionId": "ses_2",
-                        "kind": "codemode",
-                        "status": "running",
-                        "startedMs": 1_700_000_000_000u64
-                    }]
-                }),
-            )
-            .await;
-        settle_panel(&mut panel, 3.0, &s.reads, &s.wake, &mut tx).await;
-        assert_eq!(panel.items.len(), 1);
-
-        panel.note_changed("owned", "ses_2");
-        panel.poll(4.0, false, &s.reads, &s.wake, &mut tx);
-        http.accept()
-            .await
-            .reply(503, json!({ "error": "upstream unavailable" }))
-            .await;
-        settle_panel(&mut panel, 4.0, &s.reads, &s.wake, &mut tx).await;
-        assert_eq!(panel.error, Some(JobsErrorKind::Failed));
-        assert_eq!(
-            panel.items.len(),
-            1,
-            "transient read failure keeps last valid snapshot"
-        );
-
-        // Explicit retry clears error and loads fresh data.
-        panel.retry();
-        panel.poll(4.1, false, &s.reads, &s.wake, &mut tx);
-        http.accept().await.reply(200, json!({ "jobs": [] })).await;
-        settle_panel(&mut panel, 4.1, &s.reads, &s.wake, &mut tx).await;
-        assert!(panel.error.is_none());
-        assert!(panel.items.is_empty());
-
-        // 401 Unauthorized clears data and exposes pending unauthorized backend.
-        panel.note_changed("owned", "ses_2");
-        panel.poll(5.0, false, &s.reads, &s.wake, &mut tx);
+        // 401 Unauthorized clears cached rows and triggers authentication recovery.
+        s.status_services.jobs.retry();
+        poll(&mut s, 5.0, true, &mut tx);
         http.accept()
             .await
             .reply(401, json!({ "error": "unauthorized" }))
             .await;
-        settle_panel(&mut panel, 5.0, &s.reads, &s.wake, &mut tx).await;
-        assert!(panel.items.is_empty());
-        assert_eq!(panel.error, Some(JobsErrorKind::Unauthorized));
-        assert!(panel.take_unauthorized().is_some());
+        settle_jobs(&mut s, 5.0, &mut tx).await;
+        assert!(s.status_services.jobs.snapshot.is_none());
+        assert_eq!(
+            s.status_services.jobs.error,
+            Some(JobsErrorKind::Unauthorized)
+        );
+        assert!(
+            s.screen
+                .launcher()
+                .is_some_and(|launcher| launcher.authentication_required),
+            "401 must trigger shell::handle_unauthorized"
+        );
+        s.screen.launcher_mut().unwrap().authentication_required = false;
+        s.show_chat();
 
-        // 501 Not Implemented marks unsupported and hides from customization.
-        panel.invalidate_on_reconnect();
-        panel.poll(6.0, false, &s.reads, &s.wake, &mut tx);
+        // 501 Not Implemented marks unsupported and removes from customization.
+        s.status_services.jobs.retry();
+        poll(&mut s, 6.0, true, &mut tx);
         http.accept()
             .await
             .reply(501, json!({ "error": "unsupported" }))
             .await;
-        settle_panel(&mut panel, 6.0, &s.reads, &s.wake, &mut tx).await;
-        assert!(panel.is_unsupported());
-        assert!(!panel.customizable());
+        settle_jobs(&mut s, 6.0, &mut tx).await;
+        assert!(s.status_services.jobs.is_unsupported());
+        assert!(!s.status_services.jobs.customizable());
     });
-}
-
-#[test]
-fn renders_read_only_jobs_distinct_from_background_shells_in_en_and_he_rtl() {
-    platform::block_on(async {
-        let http = Http::new().await;
-        let mut backend = http.backend.clone();
-        backend.session = "ses_1".into();
-        backend.session_directory = Some("/repo".into());
-
-        for locale in ["en", "he"] {
-            let mut s = crate::init();
-            s.show_chat();
-            s.status_services.bind(&backend);
-            s.status_services.online(true);
-            s.status_services.jobs.items = vec![
-                sample_job(
-                    "job_prog",
-                    "ses_1",
-                    SessionJobKind::Subagent,
-                    SessionJobStatus::Running,
-                    1_700_000_002_000,
-                    Some("Audit module"),
-                    Some(SessionJobProgress {
-                        progress: Some(0.25),
-                        total: None,
-                        phase: Some("scanning".into()),
-                        message: Some("3 files".into()),
-                        eta_seconds: Some(4.5),
-                    }),
-                ),
-                sample_job(
-                    "job_noprogress",
-                    "ses_1",
-                    SessionJobKind::CodeMode,
-                    SessionJobStatus::Running,
-                    1_700_000_001_000,
-                    None,
-                    None,
-                ),
-            ];
-            s.status_services.background_shells.items =
-                vec![codenomad_client::background_shells::ShellInfo {
-                    id: "sh_1".into(),
-                    command: "npm run dev".into(),
-                    cwd: "/repo".into(),
-                    shell: "/bin/bash".into(),
-                    file: "/tmp/sh_1.log".into(),
-                    status: "running".into(),
-                    pid: Some(42),
-                    exit_code: None,
-                    signal: None,
-                    metadata: Default::default(),
-                    started_at: Some(1_700_000_000_000),
-                    completed_at: None,
-                }];
-
-            let render = move |s: &State, cx: &mut rune::Cx<State>| {
-                layout::render(cx, |_| {
-                    crate::strings::with_locale(locale, || {
-                        let (content, overlays) =
-                            status_panel::collect_overlays(&Default::default(), || {
-                                col()
-                                    .full_width()
-                                    .children(super::super::status_background_shells::view(s))
-                                    .children(view(s))
-                                    .locale_direction(locale)
-                            });
-                        layout::with_overlays(content, overlays)
-                    })
-                })
-            };
-            let mut rt = Runtime::new(s, render, (360.0, 640.0), Env::new(true, 1.0));
-            rt.frame(0.0);
-
-            let elements = rt.elements();
-            assert!(
-                elements
-                    .iter()
-                    .any(|el| el.key.as_deref() == Some("status-jobs")),
-                "{locale}: status-jobs section must render"
-            );
-            assert!(
-                elements
-                    .iter()
-                    .any(|el| el.key.as_deref() == Some("status-background-processes")),
-                "{locale}: background shells section must remain distinct"
-            );
-            assert!(
-                elements
-                    .iter()
-                    .any(|el| el.key.as_deref() == Some("status-job-progress-job_prog")),
-                "{locale}: determinate job must render progress bar"
-            );
-            assert!(
-                elements
-                    .iter()
-                    .all(|el| el.key.as_deref() != Some("status-job-progress-job_noprogress")),
-                "{locale}: job without progress must not render a 0% bar"
-            );
-
-            let tree = rt.accessibility_json();
-            let list_node = find_key(&tree, "status-jobs-list").expect("jobs list a11y node");
-            let mut buttons = Vec::new();
-            collect_roles(list_node, "button", &mut buttons);
-            assert!(
-                buttons.is_empty(),
-                "{locale}: jobs list must stay strictly read-only with zero buttons"
-            );
-        }
-    });
-}
-
-fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")
-        .and_then(Value::as_array)?
-        .iter()
-        .find_map(|child| find_key(child, key))
 }

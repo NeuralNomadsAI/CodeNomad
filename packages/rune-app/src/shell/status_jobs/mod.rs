@@ -11,4 +11,5 @@ mod view;
 mod tests;
 
 pub(crate) use state::JobsPanel;
+pub(super) use state::poll;
 pub(super) use view::view;

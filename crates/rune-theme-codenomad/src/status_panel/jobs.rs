@@ -1,9 +1,9 @@
-//! Right-panel Status: read-only non-shell session background jobs rows.
+//! Right-panel Status: read-only non-shell session background jobs rows and pagination.
 //!
 //! Renders bounded, keyboard-focusable, RTL-aware status cards on `--surface-inset`
 //! with semantic status badges, real `rune_kit::Progress` bars only when determinate
-//! progress is reported, optional phase/message details and ETA, and zero stop/cancel
-//! controls.
+//! progress is reported, optional phase/message details and ETA, shared pagination
+//! controls for large lists, and zero stop/cancel controls.
 
 use crate::{
     Length, Space, TextRole,
@@ -15,7 +15,7 @@ use crate::{
     list_row::{RowFocusRing, apply_focus_ring},
     loading, tokens,
 };
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, Key, Mods, TextStyle, Tx, col, row, text};
 
 const PROGRESS_BAR_HEIGHT: f32 = 6.0;
 
@@ -84,8 +84,53 @@ pub fn jobs_loading(message: &str) -> El {
     loading::status(message).key("status-jobs-loading")
 }
 
-pub fn jobs_overflow_note(message: &str) -> El {
-    feedback::inline_status(message).key("status-jobs-more")
+pub fn jobs_empty(message: &str) -> El {
+    feedback::inline_status(message).key("status-jobs-empty")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn jobs_pagination<S: 'static>(
+    page_label: &str,
+    prev_label: &str,
+    next_label: &str,
+    has_prev: bool,
+    has_next: bool,
+    on_prev: impl Fn(&mut S, &mut Tx) + 'static,
+    on_next: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let size = if layout::touch_controls() {
+        ControlSize::Large
+    } else {
+        ControlSize::Small
+    };
+    let prev_btn = Button::<S>::secondary(prev_label)
+        .control_size(size)
+        .disabled(!has_prev)
+        .key("status-jobs-page-prev")
+        .on_press_tx(on_prev)
+        .build();
+    let next_btn = Button::<S>::secondary(next_label)
+        .control_size(size)
+        .disabled(!has_next)
+        .key("status-jobs-page-next")
+        .on_press_tx(on_next)
+        .build();
+    let status = text(page_label)
+        .key("status-jobs-page-status")
+        .text_role(TextRole::Small)
+        .color(t.color("text-muted"))
+        .role("status");
+    row()
+        .key("status-jobs-pagination")
+        .full_width()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(t.space(Space::Xs).px())
+        .child(prev_btn)
+        .child(status)
+        .child(next_btn)
 }
 
 pub fn jobs_error_row<S: 'static>(
@@ -124,7 +169,11 @@ fn compact_badge(label: &str, tone: ChipTone, dark: bool) -> El {
 
 fn accessible_row_label(job: &JobRow<'_>) -> String {
     let mut parts = Vec::with_capacity(5);
-    parts.push(job.title);
+    parts.push(if job.tooltip_heading.is_empty() {
+        job.title
+    } else {
+        job.tooltip_heading
+    });
     if let Some(kind) = job.kind_label.filter(|s| !s.is_empty()) {
         parts.push(kind);
     }
@@ -249,9 +298,14 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
         0.0
     };
     let a11y_label = accessible_row_label(&job);
-    let a11y_description = detail.unwrap_or("");
+    let a11y_description = if job.tooltip_detail.is_empty() {
+        detail.unwrap_or("")
+    } else {
+        job.tooltip_detail
+    };
+    let hints = super::overlays::current_hints();
 
-    let card = apply_focus_ring(
+    let mut card = apply_focus_ring(
         col()
             .key(&row_key)
             .full_width()
@@ -274,7 +328,66 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
         RowFocusRing::Default,
     );
 
-    super::overlays::passive_summary::<S>(&row_key, card, job.tooltip_heading, job.tooltip_detail)
+    if let Some(hints) = hints.clone() {
+        let press_key = row_key.clone();
+        card = card.on_press(move |_: &mut S, tx: &mut Tx| {
+            hints.toggle(&press_key);
+            if hints.pinned(&press_key) {
+                tx.focus(&press_key, false);
+            }
+        });
+    }
+
+    let mut row_el = super::overlays::passive_summary::<S>(
+        &row_key,
+        card,
+        job.tooltip_heading,
+        job.tooltip_detail,
+    );
+
+    if let Some(hints) = hints {
+        let key_id = row_key.clone();
+        let scroll_id = format!("{row_key}-content-scroll");
+        row_el = row_el.on_key(move |_: &mut S, event, tx| {
+            if event.mods != Mods::default() {
+                return false;
+            }
+            match &event.key {
+                Key::Enter => {
+                    if !tx.key_repeat() {
+                        hints.toggle(&key_id);
+                    }
+                    true
+                }
+                Key::Text(ch) if ch == " " => {
+                    if !tx.key_repeat() {
+                        hints.toggle(&key_id);
+                    }
+                    true
+                }
+                Key::Escape if !tx.key_repeat() => hints.dismiss(),
+                Key::Up | Key::PageUp if hints.pinned(&key_id) => {
+                    tx.scroll_page(&scroll_id, -1);
+                    true
+                }
+                Key::Down | Key::PageDown if hints.pinned(&key_id) => {
+                    tx.scroll_page(&scroll_id, 1);
+                    true
+                }
+                Key::Home if hints.pinned(&key_id) => {
+                    tx.scroll_to_y(&scroll_id, 0.0);
+                    true
+                }
+                Key::End if hints.pinned(&key_id) => {
+                    tx.scroll_to_bottom_instant(&scroll_id);
+                    true
+                }
+                _ => false,
+            }
+        });
+    }
+
+    row_el
 }
 
 #[cfg(test)]
@@ -300,64 +413,78 @@ mod tests {
     #[test]
     fn job_rows_are_read_only_expose_real_progress_only_and_support_touch_and_rtl() {
         let hints = Hints::default();
-        let render = move |_: &(), cx: &mut rune::Cx<()>| {
+        let render = move |page: &usize, cx: &mut rune::Cx<usize>| {
+            let cur = *page;
             layout::render(cx, |_| {
                 layout::with_touch_controls(true, || {
                     let (content, overlays) = collect_overlays(&hints, || {
-                        jobs_list(
-                            "משימות רקע",
-                            false,
-                            [
-                                job_row::<()>(JobRow {
-                                    id: "job_det",
-                                    title: "Audit module",
-                                    kind_label: Some("Subagent"),
-                                    status_label: "Running",
-                                    tone: JobRowTone::Running,
-                                    progress_ratio: Some(0.25),
-                                    progress_text: Some("25%"),
-                                    progress_label: Some("Progress for Audit module"),
-                                    detail: Some("scanning · 3 files"),
-                                    eta: Some("~5s left"),
-                                    tooltip_heading: "Audit module",
-                                    tooltip_detail: "scanning · 3 files",
-                                }),
-                                job_row::<()>(JobRow {
-                                    id: "job_bare",
-                                    title: "Code Mode",
-                                    kind_label: None,
-                                    status_label: "Running",
-                                    tone: JobRowTone::Running,
-                                    progress_ratio: None,
-                                    progress_text: None,
-                                    progress_label: None,
-                                    detail: None,
-                                    eta: None,
-                                    tooltip_heading: "Code Mode",
-                                    tooltip_detail: "Running",
-                                }),
-                            ],
-                        )
-                        .locale_direction("he")
+                        col()
+                            .full_width()
+                            .separate(Space::Xs)
+                            .child(jobs_list(
+                                "משימות רקע",
+                                false,
+                                [
+                                    job_row::<usize>(JobRow {
+                                        id: "job_det",
+                                        title: "Audit module",
+                                        kind_label: Some("Subagent"),
+                                        status_label: "Running",
+                                        tone: JobRowTone::Running,
+                                        progress_ratio: Some(0.25),
+                                        progress_text: Some("25%"),
+                                        progress_label: Some("Progress for Audit module"),
+                                        detail: Some("scanning · 3 files"),
+                                        eta: Some("~5s left"),
+                                        tooltip_heading: "Audit module",
+                                        tooltip_detail: "scanning · 3 files",
+                                    }),
+                                    job_row::<usize>(JobRow {
+                                        id: "job_bare",
+                                        title: "Code Mode",
+                                        kind_label: None,
+                                        status_label: "Running",
+                                        tone: JobRowTone::Running,
+                                        progress_ratio: None,
+                                        progress_text: None,
+                                        progress_label: None,
+                                        detail: None,
+                                        eta: None,
+                                        tooltip_heading: "Code Mode",
+                                        tooltip_detail: "Running",
+                                    }),
+                                ],
+                            ))
+                            .child(jobs_pagination(
+                                &format!("עמוד {} מתוך 2", cur + 1),
+                                "הדף הקודם",
+                                "הדף הבא",
+                                cur > 0,
+                                cur < 1,
+                                |p: &mut usize, _| *p = p.saturating_sub(1),
+                                |p: &mut usize, _| *p = (*p + 1).min(1),
+                            ))
+                            .locale_direction("he")
                     });
                     layout::with_overlays(content, overlays)
                 })
             })
         };
 
-        let mut rt = Runtime::new((), render, (320.0, 480.0), Env::new(true, 1.0));
+        let mut rt = Runtime::new(0usize, render, (320.0, 480.0), Env::new(true, 1.0));
         rt.frame(0.0);
 
         let tree = rt.accessibility_json();
+        let list_node = find_key(&tree, "status-jobs-list").expect("jobs list node");
         let mut buttons = Vec::new();
-        collect_roles(&tree, "button", &mut buttons);
+        collect_roles(list_node, "button", &mut buttons);
         assert!(
             buttons.is_empty(),
             "read-only jobs list must expose zero stop/cancel buttons: {buttons:?}"
         );
 
         let mut bars = Vec::new();
-        collect_roles(&tree, "progress-indicator", &mut bars);
+        collect_roles(list_node, "progress-indicator", &mut bars);
         assert_eq!(
             bars.len(),
             1,
@@ -367,7 +494,7 @@ mod tests {
         assert_eq!(bars[0]["value"], "25%");
 
         let mut items = Vec::new();
-        collect_roles(&tree, "listitem", &mut items);
+        collect_roles(list_node, "listitem", &mut items);
         assert_eq!(items.len(), 2);
         let bare_name = items[1]["name"].as_str().unwrap_or_default();
         assert!(
@@ -386,16 +513,96 @@ mod tests {
             "touch job row height {} must meet touch target {touch_min}",
             bare_el.target[3]
         );
+        let next_el = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("status-jobs-page-next"))
+            .expect("next page button");
+        assert!(
+            next_el.target[3] >= touch_min - 0.5,
+            "touch pagination button height {} must meet touch target {touch_min}",
+            next_el.target[3]
+        );
 
-        // Keyboard focus reveals the passive tooltip overlay outside the list clip.
-        rt.update(|_, tx| tx.focus("status-job-row-job_det", true));
-        rt.frame(0.05);
-        rt.frame(0.06);
+        // Activating Next page updates the page state.
+        let [x, y, w, h] = next_el.target;
+        rt.pointer_down(x + w * 0.5, y + h * 0.5);
+        rt.pointer_up(x + w * 0.5, y + h * 0.5);
+        rt.frame(0.02);
+        assert_eq!(rt.state, 1);
+
+        // Touch tap pins and dismisses the bounded details overlay for truncated titles/messages.
+        let det_el = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("status-job-row-job_det"))
+            .expect("determinate job row element");
+        let [dx, dy, dw, dh] = det_el.target;
+        let (tx_x, tx_y) = (dx + dw * 0.5, dy + dh * 0.5);
+        rt.touch(1, rune::TouchPhase::Started, tx_x, tx_y, 0.05);
+        rt.touch(1, rune::TouchPhase::Ended, tx_x, tx_y, 0.08);
+        rt.frame(0.10);
+        assert!(
+            rt.elements().iter().any(
+                |el| !el.exiting && el.key.as_deref() == Some("status-job-row-job_det-content")
+            ),
+            "touch tap must reveal the bounded job details overlay"
+        );
+        rt.touch(2, rune::TouchPhase::Started, tx_x, tx_y, 0.14);
+        rt.touch(2, rune::TouchPhase::Ended, tx_x, tx_y, 0.17);
+        rt.frame(0.20);
         assert!(
             rt.elements()
                 .iter()
-                .any(|el| el.key.as_deref() == Some("status-job-row-job_det-content")),
+                .all(|el| el.exiting || el.key.as_deref() != Some("status-job-row-job_det-content")),
+            "second touch tap must dismiss the job details overlay"
+        );
+
+        // Keyboard focus reveals the overlay, Escape dismisses it, and Enter reopens it.
+        rt.update(|_, tx| tx.focus("status-job-row-job_det", true));
+        rt.frame(0.25);
+        rt.frame(0.26);
+        assert!(
+            rt.elements().iter().any(
+                |el| !el.exiting && el.key.as_deref() == Some("status-job-row-job_det-content")
+            ),
             "keyboard focus must reveal the job row tooltip"
         );
+        let esc = rune::KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+        rt.key(esc.clone());
+        rt.key_up(esc);
+        rt.frame(0.30);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|el| el.exiting || el.key.as_deref() != Some("status-job-row-job_det-content")),
+            "Escape must dismiss the job details overlay"
+        );
+        let enter = rune::KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        };
+        rt.key(enter.clone());
+        rt.key_up(enter);
+        rt.frame(0.35);
+        assert!(
+            rt.elements().iter().any(
+                |el| !el.exiting && el.key.as_deref() == Some("status-job-row-job_det-content")
+            ),
+            "Enter must toggle the bounded job details overlay open"
+        );
+    }
+
+    fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+        if node.get("key").and_then(Value::as_str) == Some(key) {
+            return Some(node);
+        }
+        node.get("children")
+            .and_then(Value::as_array)?
+            .iter()
+            .find_map(|child| find_key(child, key))
     }
 }

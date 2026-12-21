@@ -144,11 +144,11 @@ Only automations belonging to the active conversation are shown. Deleting an aut
 
 ## Follow session background jobs {#background-jobs}
 
-1. Open **Status** in the right panel while a conversation is active to view **Background Jobs**, separate from worktree **Background Shells**.
-2. Each row shows a non-shell background task (**Subagent**, **Image**, **Video** or **Code Mode**) with its state (**Running**, **Completed**, **Failed** or **Cancelled**), title, real progress bar when reported, phase or status message and remaining estimate while running. Hover or focus a row to read its full details.
-3. Collapse **Background Jobs**, hide it or reorder it from **Customize right panel**.
+1. Open **Status** in the right panel while a conversation is active and expand **Background Jobs**, separate from worktree **Background Shells**.
+2. Each row shows a non-shell background task (**Subagent**, **Image**, **Video** or **Code Mode**) with its state (**Running**, **Completed**, **Failed** or **Cancelled**), title, real progress bar when reported, phase or status message and remaining estimate while running. Hover, focus, press `Enter` or `Space`, or tap a row to read its full bounded details.
+3. When more than 32 jobs are listed, use **Previous page** and **Next page** to browse every entry. Collapse **Background Jobs**, hide it or reorder it from **Customize right panel**.
 
-This section is read-only and offers no stop or cancel controls. It loads only while visible and expanded for the active conversation, refreshes on job update events and shows **Retry** if a temporary read fails. Without jobs, or with an OpenCode service that does not expose the jobs route, the section stays hidden while remaining configurable in **Customize right panel** when supported.
+This section is read-only and offers no stop or cancel controls. It starts collapsed, loads only after you expand it for the active conversation, collapses again when you switch conversations, refreshes on job update events while expanded, shows **No background jobs.** when none are present and shows **Retry** if a temporary read fails. If an OpenCode service does not expose the jobs route, the section stays hidden.
 
 ## Fork, undo and recover a failed run {#fork-errors}
 

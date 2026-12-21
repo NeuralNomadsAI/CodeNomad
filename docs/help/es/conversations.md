@@ -144,11 +144,11 @@ Solo se muestran las automatizaciones de la conversación activa. Eliminar una a
 
 ## Seguir tareas en segundo plano de la sesión {#background-jobs}
 
-1. Abre **Estado** en el panel derecho con una conversación activa para ver **Tareas en segundo plano**, separada de **Shells en segundo plano** del worktree.
-2. Cada fila muestra una tarea en segundo plano sin shell (**Subagente**, **Imagen**, **Vídeo** o **Modo Código**) con su estado (**En ejecución**, **Completada**, **Fallida** o **Cancelada**), título, barra de progreso real cuando se informa, fase o mensaje de estado y tiempo restante estimado mientras se ejecuta. Pasa el puntero por una fila o dale el foco para leer todos los detalles.
-3. Pliega **Tareas en segundo plano**, ocúltala o reordénala desde **Personalizar panel derecho**.
+1. Abre **Estado** en el panel derecho con una conversación activa y despliega **Tareas en segundo plano**, separada de **Shells en segundo plano** del worktree.
+2. Cada fila muestra una tarea en segundo plano sin shell (**Subagente**, **Imagen**, **Vídeo** o **Modo Código**) con su estado (**En ejecución**, **Completada**, **Fallida** o **Cancelada**), título, barra de progreso real cuando se informa, fase o mensaje de estado y tiempo restante estimado mientras se ejecuta. Pasa el puntero por una fila, dale el foco, pulsa `Intro` o `Espacio`, o tócala para leer sus detalles completos acotados.
+3. Cuando hay más de 32 tareas, usa **Página anterior** y **Página siguiente** para recorrer toda la lista. Pliega **Tareas en segundo plano**, ocúltala o reordénala desde **Personalizar panel derecho**.
 
-Esta sección es de solo lectura y no incluye controles para detener ni cancelar tareas. Solo carga mientras está visible y desplegada para la conversación activa, se actualiza con los eventos de actualización de tareas y muestra **Reintentar** si falla una lectura temporal. Sin tareas, o con un servicio de OpenCode que no expone esta ruta, la sección permanece oculta y sigue siendo configurable en **Personalizar panel derecho** cuando es compatible.
+Esta sección es de solo lectura y no incluye controles para detener ni cancelar tareas. Comienza plegada, carga solo al desplegarla para la conversación activa, se vuelve a plegar al cambiar de conversación, se actualiza con los eventos de actualización de tareas mientras está desplegada, muestra **No hay tareas en segundo plano.** cuando no hay ninguna y muestra **Reintentar** si falla una lectura temporal. Si un servicio de OpenCode no expone esta ruta, la sección permanece oculta.
 
 ## Bifurcar, deshacer y recuperar una ejecución fallida {#fork-errors}
 

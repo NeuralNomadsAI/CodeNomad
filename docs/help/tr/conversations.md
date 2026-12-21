@@ -144,11 +144,11 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 
 ## Oturum arka plan işlerini izleyin {#background-jobs}
 
-1. Etkin bir konuşmada sağ panelden **Durum** sekmesini açarak çalışma ağacına bağlı **Arka Plan Shell'leri** bölümünden ayrı olarak **Arka Plan İşleri** bölümünü görüntüleyin.
-2. Her satır shell dışı bir arka plan görevini (**Alt ajan**, **Görsel**, **Video** veya **Kod Modu**), durumunu (**Çalışıyor**, **Tamamlandı**, **Başarısız** veya **İptal edildi**), başlığını, bildirildiğinde gerçek ilerleme çubuğunu, aşama veya durum iletisini ve çalışırken kalan süre tahminini gösterir. Tüm ayrıntıları görmek için satırın üzerine gelin veya odaklanın.
-3. **Arka Plan İşleri** bölümünü daraltın, gizleyin veya **Sağ paneli özelleştir** üzerinden sırasını değiştirin.
+1. Etkin bir konuşmada sağ panelden **Durum** sekmesini açın ve çalışma ağacına bağlı **Arka Plan Shell'leri** bölümünden ayrı olarak **Arka Plan İşleri** bölümünü genişletin.
+2. Her satır shell dışı bir arka plan görevini (**Alt ajan**, **Görsel**, **Video** veya **Kod Modu**), durumunu (**Çalışıyor**, **Tamamlandı**, **Başarısız** veya **İptal edildi**), başlığını, bildirildiğinde gerçek ilerleme çubuğunu, aşama veya durum iletisini ve çalışırken kalan süre tahminini gösterir. Sınırlı tam ayrıntıları görmek için satırın üzerine gelin, odaklanın, `Enter` veya `Space` tuşuna basın ya da satıra dokunun.
+3. 32'den fazla iş listelendiğinde tüm girdiler arasında gezinmek için **Önceki sayfa** ve **Sonraki sayfa** düğmelerini kullanın. **Arka Plan İşleri** bölümünü daraltın, gizleyin veya **Sağ paneli özelleştir** üzerinden sırasını değiştirin.
 
-Bu bölüm salt okunurdur ve durdurma ya da iptal denetimi içermez. Yalnızca etkin konuşma için görünür ve açıkken yüklenir, iş güncelleme olaylarıyla yenilenir ve geçici bir okuma hatasında **Yeniden dene** gösterir. İş yoksa veya OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır ve desteklendiğinde **Sağ paneli özelleştir** içinde yapılandırılabilir.
+Bu bölüm salt okunurdur ve durdurma ya da iptal denetimi içermez. Başlangıçta daraltılmış olarak açılır, yalnızca etkin konuşma için genişletildiğinde yüklenir, konuşma değiştirildiğinde yeniden daralır, açıkken iş güncelleme olaylarıyla yenilenir, iş olmadığında **Arka plan işi yok.** durumunu gösterir ve geçici bir okuma hatasında **Yeniden dene** sunar. OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır.
 
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 

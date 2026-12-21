@@ -227,6 +227,43 @@ fn order_tab_entries_and_move_tab_respect_bounds_and_unranked_tail() {
 }
 
 #[test]
+fn parses_jobs_hidden_and_reordered_preferences_distinct_from_background_shells() {
+    let hidden = RightPanelCustomization::parse(
+        r#"{"statusSectionOrder":["background-processes","tokens"],"hiddenStatusSectionIds":["jobs"]}"#,
+    );
+    assert!(hidden.is_section_hidden(SECTION_JOBS));
+    assert!(!hidden.is_section_hidden(SECTION_BACKGROUND_PROCESSES));
+    let visible_hidden = hidden.ordered_visible_sections(&CORE_STATUS_SECTION_IDS);
+    assert!(!visible_hidden.contains(&SECTION_JOBS));
+    assert_eq!(visible_hidden.first(), Some(&SECTION_BACKGROUND_PROCESSES));
+
+    let reordered = RightPanelCustomization::parse(
+        r#"{"statusSectionOrder":["jobs","tokens","background-processes"],"hiddenStatusSectionIds":[]}"#,
+    );
+    assert!(!reordered.is_section_hidden(SECTION_JOBS));
+    let visible_reordered = reordered.ordered_visible_sections(&CORE_STATUS_SECTION_IDS);
+    assert_eq!(
+        &visible_reordered[..3],
+        &[SECTION_JOBS, SECTION_TOKENS, SECTION_BACKGROUND_PROCESSES]
+    );
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let payload = serde_json::json!({
+            "statusSectionOrder": ["jobs", "background-processes"],
+            "hiddenStatusSectionIds": ["jobs"]
+        });
+        let parsed =
+            RightPanelCustomization::from_layout_value(&payload).expect("jobs layout payload");
+        assert!(parsed.is_section_hidden(SECTION_JOBS));
+        assert_eq!(
+            parsed.status_section_order,
+            vec![SECTION_JOBS, SECTION_BACKGROUND_PROCESSES]
+        );
+    }
+}
+
+#[test]
 fn extension_rows_prefer_installed_keep_distinct_offers_and_match_replace_digest() {
     let installed = vec![
         Package {
