@@ -114,6 +114,7 @@ impl Backend {
         Self::extract_error(error)
     }
 
+    #[cfg(test)]
     pub(crate) fn extract_message_error(row: &Value) -> Option<String> {
         Self::extract_message_error_detail(row).map(|e| e.message)
     }
