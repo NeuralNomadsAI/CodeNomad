@@ -52,6 +52,33 @@ Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the local
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
 
+## Why is Subagent depth disabled in the global configuration directory?
+
+In **Missions → Subagent depth**, a displayed limit can come from OpenCode
+even when the project has no separate file to edit. Compare `effectiveDepth`
+and `project` in the [response](../crates/codenomad-client/src/settings/missions/depth.rs)
+to `GET /api/workspaces/{id}/subagent-depth`. The
+[picker](../packages/rune-app/src/settings/missions/depth.rs) requires both
+a native `capability` and a project target.
+
+Follow `global_location_exposes_nested_opencode_when_present` in the
+[server tests](../packages/server-rs/src/subagent_depth/tests.rs). The
+project directory and OpenCode's global directory are the same:
+
+1. With only `opencode.json` at the root, the file belongs to Global.
+   [`resolve_targets`](../packages/server-rs/src/subagent_depth/mod.rs)
+   returns one target and the depth read reports `project: null`.
+2. With `.opencode/opencode.jsonc` also present, the nested file supplies
+   the project target. Check `project.path` for that file and
+   `project.expectation` for the revision used by the
+   [conditional save](../packages/rune-app/src/settings/missions/depth/writes.rs).
+
+For a `409`, check when it occurred. The depth route uses strict resolution
+on reads and writes: `opencode.json` and `opencode.jsonc` side by side in
+one layer cause a conflict. A write can also conflict if the project
+document changed since the read. In that case `edit` rejects the stale
+expectation before replacing the file.
+
 ## When a notification waits for settings
 
 In the [delivery fixture](../packages/rune-app/src/shell/notifications/tests.rs),
