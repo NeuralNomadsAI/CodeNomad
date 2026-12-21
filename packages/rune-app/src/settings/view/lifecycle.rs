@@ -235,9 +235,11 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         s.section == Section::Voice && s.confirm_close.is_none() && !s.closing,
                     )
                 });
-                let data_profiles_changed = prefs.window_wake.clone().is_some_and(|wake| {
-                    s.data_profiles.poll(s.should_show_general_memory(), &wake)
-                });
+                let show_data_profiles = s.should_show_general_memory();
+                let data_profiles_changed = prefs
+                    .window_wake
+                    .clone()
+                    .is_some_and(|wake| s.data_profiles.poll(show_data_profiles, &wake));
                 let leave_servers = s.section == Section::Servers
                     && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));
                 if leave_servers {
