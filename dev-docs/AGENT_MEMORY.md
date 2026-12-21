@@ -64,7 +64,12 @@ For a plugin running inside WSL, shared bridge discovery can include the Windows
 
 ## Session instruction synchronization
 
-`packages/server-rs/src/memory/routes.rs` prepares the single named instruction `codenomad.memory`. The authorized proxy (`packages/server-rs/src/opencode_proxy/mutation/pre_send.rs`) refreshes it before prompt and command sends. Native child sessions and prompts dispatched outside the proxy (including headless Missions `ctx.session.prompt` turns) use the [native prompt hook](#native-child-session-admission). The two-second memory budget is advisory; the caller's ownership and connection fences remain mandatory.
+[routes.rs](../packages/server-rs/src/memory/routes.rs) prepares the single named
+instruction `codenomad.memory`. The authorized proxy
+([pre_send.rs](../packages/server-rs/src/opencode_proxy/mutation/pre_send.rs))
+refreshes it before prompt and command sends. Prompts outside the proxy use the
+[native prompt hook](#native-child-session-admission). The two-second memory budget
+is advisory; the caller's ownership and connection fences remain mandatory.
 
 After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.
 
@@ -72,15 +77,59 @@ The instruction contains recording and safety rules plus sorted safe title/type 
 
 Recording rules cover user corrections and preferences, successful unusual approaches and costly facts absent from code or docs. They exclude one-off approvals, resolved incidents and ongoing work. Agent memory writes require the user's opt-in, as specified by the native tool. Record one fact per entry, save before the final response and acknowledge the save in one sentence. Designate other memory with a literal `reference` entry pointing to it. Read and verify stored claims before acting on them. Use `list` for the whole title set when the instruction omits entries. If cleanup itself fails, a later admission can reconcile the named entry.
 
+### Two conversations after a save
+
+With memory enabled, open A and B on the same backend and in the same
+[project](#project-identity). In A, save a project fact titled `Build`
+with the text `Run bun run build.`.
+
+- **After A's save**: Git storage commits `Build` and `memory.changed` fires. B's
+  `codenomad.memory` entry stays unchanged until B's next synchronized turn.
+- **B's next proxied prompt or command**: A successful refresh includes
+  `{"title":"Build","type":"fact"}` if it fits the title budget. OpenCode
+  delivers the entry in the first model request's system instructions and
+  reports changes through a context-update notice on resumed turns.
+  [Session shells](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change)
+  skip this refresh.
+- **B needs the text**: Even before that refresh, B can call
+  `tools.codenomad.memory({action:"read",scope:"project",query:"Build"})`
+  for the [committed text and revision](../packages/server-rs/src/memory/service.rs).
+  The [tool fixture](../scripts/test-memory-tool-native.mjs) checks reads by
+  exact ID and title. `list` includes safe headers even for omitted titles.
+
+For a [native child](../scripts/test-memory-instructions-native.mjs), look for
+the child's own instruction entry. Child prompts and
+[Mission prompts](../packages/opencode-plugins/src/missions-v3/runtime-instruction.ts)
+sent through `ctx.session.prompt` use the [prompt hook](#native-child-session-admission).
+[Synthetic continuations](../packages/opencode-plugins/src/missions-v3/autonomy.ts)
+use `ctx.session.synthetic` and bypass that hook. A caller needing fresh titles
+must synchronize at dispatch if a prior prompt has yet to install or refresh them.
+
 ### Optional native instructions capability
 
 The Rust backend checks `server.memoryEnabled` before looking up instruction support. Disabled memory prepares removal of the named entry regardless of the cached capability; dispatch still checks ownership. With memory enabled, the backend checks the authenticated `/openapi.json` for GET on `/api/experimental/session/{sessionID}/instructions/entries` and PUT/DELETE on the `/{key}` item. A valid document can confirm support or absence; authentication and unavailable results remain retryable. Authoritative outcomes are retained by connection generation. An unsupported result on the enabled path keeps the saved preference and skips instruction synchronization.
 
 ### Native child-session admission
 
-The presence-owned memory plugin registers only a `prompt` session hook, when `session.hook`, `session.instructions.entry.put` and `session.instructions.entry.remove` are callable. This registration check is separate from the backend's OpenAPI check. Native child sessions have their own instruction entries, independent of the parent's memory entry. The hook covers prompts started outside the proxy, requests context for the event's own `sessionID` and awaits the named put/remove within its two-second budget. Callers sending native synthetic input must synchronize instructions at their dispatch boundary if no prior prompt installed them. An installed entry appears in the first model request's system instructions; a resumed request receives changes through a context-update notice. The hook stays registered while the backend is present so it can clear stale memory context on disablement. A transport or ownership failure can trigger best-effort cleanup while normal admission continues.
+The presence-owned memory plugin
+([desktop-plugin.ts](../packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts))
+registers only a `prompt` session hook when `session.hook`,
+`session.instructions.entry.put` and `session.instructions.entry.remove` are
+callable. This registration check is separate from the backend's OpenAPI check.
+The hook covers prompts started outside the proxy; it requests `memory-context`
+for the event's own `sessionID` and awaits the named put or remove within its
+two-second budget. It stays registered while the backend is present to clear
+stale memory context on disablement. A transport or ownership failure can trigger
+best-effort cleanup while normal admission continues.
 
-The bridge verifies session ownership before preparing `memory-context`. With one registered backend the hook sends the context request directly; with multiple backends it probes for exactly one owner. The server checks exact opened roots before resolving worktree inventory. Discovery, publication and cleanup share the hook's two-second budget. Content-free warnings distinguish retrieval timeout from instruction publication timeout or failure and cleanup failure.
+The bridge verifies session ownership before preparing `memory-context`. With one
+registered backend,
+[bridge-services.ts](../packages/opencode-plugins/src/opencode/automation/bridge-services.ts)
+sends the context request directly; with multiple backends it probes for exactly
+one owner. The server checks exact opened roots before resolving worktree
+inventory. Discovery, publication and cleanup share the hook's two-second budget.
+Content-free warnings distinguish retrieval timeout from instruction publication
+timeout or failure and cleanup failure.
 
 ## Preferences review, editing and badges
 
