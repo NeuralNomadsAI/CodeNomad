@@ -312,6 +312,49 @@ fn worktree_updated_emits_worktrees_changed_in_direct_conversation_stream() {
 }
 
 #[test]
+fn experimental_job_updated_emits_session_jobs_changed_for_non_shell_jobs_only() {
+    run(async {
+        let backend = backend().await;
+        let (out, inbox) = bounded(4);
+        let state = State::default();
+        // Foreign workspace ignored.
+        deliver(
+            &backend,
+            &out,
+            &state,
+            json!({"type":"instance.event","instanceId":"foreign","event":{"type":"experimental.job.updated","data":{"info":{"id":"job_0","sessionID":"ses_1","kind":"subagent"}}}}),
+        )
+        .await;
+        // Shell job ignored (handled by workspace background shells).
+        deliver(
+            &backend,
+            &out,
+            &state,
+            json!({"type":"instance.event","instanceId":"owner","event":{"type":"experimental.job.updated","data":{"info":{"id":"job_sh","sessionID":"ses_1","kind":"shell"}}}}),
+        )
+        .await;
+        assert!(inbox.is_empty());
+        // Non-shell job emits lightweight per-session invalidation.
+        deliver(
+            &backend,
+            &out,
+            &state,
+            json!({"type":"instance.event","instanceId":"owner","event":{"type":"experimental.job.updated","data":{"info":{"id":"job_1","sessionID":"ses_1","kind":"image"}}}}),
+        )
+        .await;
+        assert!(
+            matches!(
+                inbox.recv().await.unwrap(),
+                Input::Workspace(7, WorkspaceEvent::SessionJobsChanged { workspace_id, session_id })
+                    if workspace_id == "owner" && session_id == "ses_1"
+            ),
+            "non-shell experimental.job.updated must emit SessionJobsChanged"
+        );
+        assert!(inbox.is_empty());
+    });
+}
+
+#[test]
 fn workspace_events_cross_existing_http_stream_and_recovery_lane() {
     use std::{
         io::{Read, Write},

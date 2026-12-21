@@ -57,6 +57,10 @@ pub enum WorkspaceEvent {
     ShellExited {
         workspace_id: String,
     },
+    SessionJobsChanged {
+        workspace_id: String,
+        session_id: String,
+    },
     NativeStreamStatus {
         workspace_id: String,
         connected: bool,

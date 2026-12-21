@@ -122,8 +122,8 @@ See `packages/rune-app/src/workspace/persistence.rs` and
 
 ### Stats restoration and native cost
 
-`packages/server-rs/src/usage.rs` owns the metrics and period caches in
-`state.ui.serviceUsage`. The owner hash binds host, authenticated channel
+The [Stats cache](../packages/server-rs/src/usage/cache.rs) stores service-wide
+metrics and period choices in `state.ui.serviceUsage`. The owner hash binds host, authenticated channel
 and opened folder for period selection; restoring metrics also requires the
 authenticated native discovery identity. Period and timezone qualify the
 snapshot; malformed or oversized entries are misses.
@@ -133,8 +133,13 @@ same owner and live connection token. A conflicting owner or identity
 invalidates the display; a token change also invalidates a snapshot whose
 discovery identity is still unknown (`crates/codenomad-client/src/settings/stats.rs`).
 
-The route aggregates native `session.stats` with `tools: none`. Receipt order
-is assigned before connection acquisition and uses a bounded 64-entry
+When both `scope` and `tools` are omitted, the
+[handler](../packages/server-rs/src/usage/mod.rs) requests native `session.stats`
+with `tools: none`. [Filtered reads](SETTINGS.md#reading-project-stats-without-changing-the-saved-period)
+bypass period selection and cache publication.
+
+For unfiltered reads the handler assigns receipt order before connection
+acquisition and uses a bounded 64-entry
 frontier. Up to 32 optional publications can resolve identity within its
 ten-second discovery deadline and save only while their connection, workspace
 and receipt remain current. The live response can finish before that save.
