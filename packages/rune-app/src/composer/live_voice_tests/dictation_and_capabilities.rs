@@ -134,18 +134,7 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
         "missing hardware must keep conversation footer button keyboard-focusable so its explanation stays reachable"
     );
     let a11y = rt.accessibility_json();
-    fn find_node<'a>(
-        node: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if node.get("key").and_then(rune::rune_json::Value::as_str) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")
-            .and_then(rune::rune_json::Value::as_array)
-            .and_then(|children| children.iter().find_map(|c| find_node(c, key)))
-    }
-    let btn_a11y = find_node(&a11y, "composer-conversation")
+    let btn_a11y = crate::test_ui::find_node(&a11y, "composer-conversation")
         .expect("conversation footer button should appear in accessibility tree");
     assert!(
         btn_a11y

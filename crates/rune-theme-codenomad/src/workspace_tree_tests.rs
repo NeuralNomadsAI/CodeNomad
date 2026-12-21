@@ -361,7 +361,7 @@ fn content_search_controls_preserve_roles_rtl_and_touch_geometry() {
                             path: "src/lib.rs",
                             line: 12,
                             text: "let café = 1;",
-                            submatches: &[4..9],
+                            submatches: std::slice::from_ref(&(4..9)),
                             aria_label: "src/lib.rs, line 12: let café = 1;",
                             selected: true,
                             disabled: false,

@@ -2,21 +2,11 @@ use super::{acknowledge, recall};
 use crate::{
     Message, Phase, State,
     strings::t,
+    test_ui::find_node as node,
     transport::{Command, PromptOutcome},
 };
-use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
-}
 
 fn primary_mods(shift: bool) -> Mods {
     Mods {

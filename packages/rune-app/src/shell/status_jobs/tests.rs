@@ -13,6 +13,7 @@ use crate::{
     files::test_http::{Http, wait},
     platform,
     shell::right_panel_customize,
+    test_ui::find_node as find_key,
 };
 use codenomad_client::{
     session_jobs::{SessionJob, SessionJobKind, SessionJobProgress, SessionJobStatus},
@@ -44,16 +45,6 @@ fn sample_job(
         completed_ms: (status != SessionJobStatus::Running).then_some(started_ms + 500),
         progress,
     }
-}
-
-fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")
-        .and_then(Value::as_array)?
-        .iter()
-        .find_map(|child| find_key(child, key))
 }
 
 fn collect_roles<'a>(node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {
@@ -696,8 +687,8 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
             .messages
             .seed_backend(b3.clone());
         rt.state.status_services.switch_session(&b3);
-        inflight_old_session
-            .reply(
+        let _ = inflight_old_session
+            .try_reply(
                 200,
                 single_job_json("job_stale_session", "ses_2", "image", "running"),
             )
@@ -716,8 +707,8 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         });
         let inflight_old_location = http.accept().await;
         rt.state.status_services.location_moved();
-        inflight_old_location
-            .reply(
+        let _ = inflight_old_location
+            .try_reply(
                 200,
                 single_job_json("job_stale_location", "ses_3", "video", "running"),
             )

@@ -3,21 +3,11 @@ use super::{
     tests::{filtered_snapshot, proof},
     view,
 };
-use crate::strings::with_locale;
+use crate::{strings::with_locale, test_ui::find_node as find_key};
 use codenomad_client::settings::stats::{DAY, Snapshot, StatsQuery, StatsScope, ToolMode};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, rune_json::Value};
 use rune_theme_codenomad::layout::{self, Layout};
 use serde_json::json;
-
-fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node["key"] == key {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_key(child, key))
-}
 
 fn collect_row_headers(node: &Value, out: &mut Vec<String>) {
     if node["role"] == "row-header"

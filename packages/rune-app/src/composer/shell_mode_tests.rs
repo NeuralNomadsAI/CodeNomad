@@ -2,20 +2,10 @@ use super::{acknowledge, can_send, draft::Attachment, send};
 use crate::{
     Phase, State,
     strings::t,
+    test_ui::find_node as node,
     transport::{Command, PromptOutcome},
 };
-use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
-}
 
 fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     let event = KeyEvent { key, mods };

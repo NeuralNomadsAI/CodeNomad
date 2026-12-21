@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::find_node as node;
 use rune::{Cx, El, Tx, col};
 use rune_theme_codenomad::{
     layout::{self, Layout},
@@ -115,14 +116,4 @@ fn sample_controls_snapshot(
             }
         ]
     })
-}
-
-fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
 }

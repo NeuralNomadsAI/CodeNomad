@@ -5,7 +5,7 @@ mod connect_modal;
 mod oauth_flows;
 
 use super::super::*;
-use crate::{files::test_http::Http, platform, strings::t};
+use crate::{files::test_http::Http, platform, strings::t, test_ui::find_node as node};
 use rune::{Env, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
 use serde_json::{Value, json};
@@ -131,16 +131,6 @@ fn has_focused_descendant(node: &rune::rune_json::Value) -> bool {
     node["children"]
         .as_array()
         .is_some_and(|children| children.iter().any(has_focused_descendant))
-}
-
-fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"].as_str() == Some(key) {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
 }
 
 fn poll_until(rt: &mut Runtime<Harness>, now: f64, cond: impl Fn(&Harness) -> bool) {

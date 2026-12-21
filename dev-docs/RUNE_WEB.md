@@ -82,6 +82,33 @@ On touch layouts, fixed project-bar controls need non-overlapping targets of at 
 
 `bun packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
 
+### Did Tab leave the floating Files drawer?
+
+Run the [launcher fixture](../packages/rune-app/fixtures/launcher-fixture.mjs)
+with `--web-mobile-drawers`. In the 390 × 844 phone case, open the worktree
+picker. The first **Escape** closes the picker, the second closes the
+drawer. **Enter** reopens the drawer from its toggle.
+
+Follow `activeDescendant` in the [browser scenario](../scripts/rune/web-mobile-drawers.mjs)
+as you press **Tab**. When the [Files search field](../packages/rune-app/src/files/view/content_search.rs)
+gets focus, the browser exposes `input[type="search"]` outside Rune's
+accessibility mirror. `isOwnedFilesSearchInput` checks both places:
+
+- In the right panel, **Files** is selected. Its region contains one
+  search landmark with the localized label for `files.contentSearch.ariaLabel`
+  and zero matching mirror textboxes.
+- Across the page, exactly one `searchbox` has that accessible name.
+  The focused native search input must be that control. A duplicate
+  searchbox or a matching textbox left in the mirror fails the check.
+
+Tab cycles through the drawer and panel toggles back to the left toggle.
+[`panel_keys`](../packages/rune-app/src/shell/mod.rs) consumes bare **F6**
+while the drawer floats. Press **Shift+Tab** and inspect `phone.filesTabWrapped`
+in `mobile-drawers-proof.json` for the control reached inside the panel.
+Compare the [native fixture](../packages/rune-app/src/shell/mobile_drawer_tests.rs):
+from `sessions-panel-toggle`, **Shift+Tab** reaches the last Files control
+and **Tab** returns to the toggle.
+
 ### Did the reading position move when the keyboard opened?
 
 Run the [launcher fixture](../packages/rune-app/fixtures/launcher-fixture.mjs)

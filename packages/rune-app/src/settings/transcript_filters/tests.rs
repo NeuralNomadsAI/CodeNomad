@@ -1,6 +1,6 @@
 use super::super::conversation::preset_label;
 use super::{TRIGGER, TranscriptRow, close, dismiss_on_escape, is_open, overlay, trigger};
-use crate::{State, strings::t};
+use crate::{State, strings::t, test_ui::find_node};
 use rune::El;
 use rune_theme_codenomad::{
     catalogue,
@@ -99,19 +99,7 @@ fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
         assert!(rt.find("transcript-filters").is_some());
         assert!(rt.find("filters-preset-trigger").is_some());
         let tree = rt.accessibility_json();
-        fn find<'a>(
-            node: &'a rune::rune_json::Value,
-            key: &str,
-        ) -> Option<&'a rune::rune_json::Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find(child, key))
-        }
-        let preset = find(&tree, "filters-preset-trigger").unwrap();
+        let preset = find_node(&tree, "filters-preset-trigger").unwrap();
         let expected_name =
             crate::strings::with_locale("en", || t("settings.behavior.expansionPresets.ariaLabel"));
         let expected = crate::strings::with_locale("en", || preset_label("balanced"));
@@ -237,19 +225,6 @@ fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
 fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     use rune::{Env, Key, KeyEvent, Runtime};
 
-    fn a11y_node<'a>(
-        node: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| a11y_node(child, key))
-    }
-
     let mut s = crate::init();
     s.phase = crate::Phase::Ready;
     {
@@ -281,7 +256,7 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     rt.frame(0.02);
     assert!(rt.find("transcript-filters").is_some());
     assert!(
-        a11y_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
+        find_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
             .to_string()
             .contains("focused"),
         "opening Message content popover from trigger must focus filters-preset-trigger"
@@ -306,7 +281,7 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     // AccessKit and web mirror expose the clean label and current value separately.
     let assert_preset_a11y = |rt: &Runtime<State>, value: &str, open: bool| {
         let tree = rt.accessibility_json();
-        let node = a11y_node(&tree, "filters-preset-trigger").expect("missing preset trigger");
+        let node = find_node(&tree, "filters-preset-trigger").expect("missing preset trigger");
         assert_eq!(node["role"], "combo-box");
         assert_eq!(node["name"], expected_label);
         assert_eq!(node["value"], value);
@@ -357,7 +332,7 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     assert_preset_a11y(&rt, balanced, false);
     let after_list_esc = rt.accessibility_json();
     assert!(
-        a11y_node(&after_list_esc, "filters-preset-trigger").unwrap()["states"]
+        find_node(&after_list_esc, "filters-preset-trigger").unwrap()["states"]
             .to_string()
             .contains("focused"),
         "closing preset list with Escape must return focus to filters-preset-trigger"
@@ -396,7 +371,7 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     assert!(rt.find("transcript-filters").is_none());
     let after_popup_esc = rt.accessibility_json();
     assert!(
-        a11y_node(&after_popup_esc, TRIGGER).unwrap()["states"]
+        find_node(&after_popup_esc, TRIGGER).unwrap()["states"]
             .to_string()
             .contains("focused"),
         "closing Message content popup with Escape must return focus to trigger"
@@ -413,7 +388,7 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     rt.frame(0.02);
     assert!(rt.find("transcript-filters").is_some());
     assert!(
-        a11y_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
+        find_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
             .to_string()
             .contains("focused"),
         "keyboard-opening Message content popover must focus filters-preset-trigger"
@@ -426,14 +401,14 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     assert!(rt.find("filters-preset-content").is_none());
     assert!(rt.find("transcript-filters").is_some());
     assert!(
-        a11y_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
+        find_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
             .to_string()
             .contains("focused")
     );
     press_escape(&mut rt);
     assert!(rt.find("transcript-filters").is_none());
     assert!(
-        a11y_node(&rt.accessibility_json(), TRIGGER).unwrap()["states"]
+        find_node(&rt.accessibility_json(), TRIGGER).unwrap()["states"]
             .to_string()
             .contains("focused")
     );

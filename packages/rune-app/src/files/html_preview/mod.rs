@@ -1,5 +1,12 @@
 //! Offline workspace HTML preview host (desktop native WebViews + WASM sandboxed iframe).
 //! Mirrors `#1897` (`packages/ui/src/components/workspace-html-preview.tsx`).
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_arch = "wasm32",
+    test
+))]
 pub(crate) mod document;
 
 use crate::{
@@ -43,6 +50,12 @@ impl RenderKey {
 pub(crate) struct Host {
     viewport: Option<(u64, bool, [f32; 4])>,
     active_key: Option<RenderKey>,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_arch = "wasm32"
+    ))]
     nonce_seq: u64,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     view: Option<EmbeddedWebView>,
@@ -141,6 +154,12 @@ pub(super) fn transfer(s: &mut State, detached: bool) -> bool {
 }
 
 impl Host {
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_arch = "wasm32"
+    ))]
     fn next_nonce(&mut self) -> String {
         self.nonce_seq = self.nonce_seq.wrapping_add(1);
         format!("cn-html-{:x}", self.nonce_seq)
@@ -218,6 +237,12 @@ fn active_html_snapshot(s: &State) -> Option<(RenderKey, String, String)> {
     Some((key, target.path.clone(), text))
 }
 
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_arch = "wasm32"
+))]
 fn fallback_to_source(s: &mut State, tx: &mut Tx) {
     s.html_preview.close_inner();
     if let Some(ui) = s.files.as_mut() {
