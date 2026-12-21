@@ -480,11 +480,13 @@ fn tab_reaches_visible_row_after_scrolling_large_virtualized_tree_past_tab_stop(
         seed(&mut ui, 400);
         ui.panel = true;
         let mut rt = shell_runtime(ui);
-        rt.set_viewport((1000.0, 320.0), 1.0);
+        // Keep a compact viewport tall enough for the workspace chrome, search bar, and first row
+        // while staying far smaller than the 400-row virtualized tree.
+        rt.set_viewport((1000.0, 520.0), 1.0);
         rt.frame(0.02);
 
         // Select the first row (previous manual tab_stop) then scroll far past it so it unmounts.
-        click(&mut rt, "file-row-file00.txt");
+        rt.click("file-row-file00.txt");
         assert_eq!(
             rt.state.files.as_ref().unwrap().tree.selected(),
             Some("file00.txt")
