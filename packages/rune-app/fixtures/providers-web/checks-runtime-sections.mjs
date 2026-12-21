@@ -135,17 +135,17 @@ export async function checkRemoteAccess(page, ui, ctx) {
 }
 
 export async function checkOpenCode(page, ui, ctx) {
-  const {click,section,visible} = ui
+  const {controls,click,section,visible} = ui
   await Promise.all([
     page.waitForResponse(response=>new URL(response.url()).pathname==='/api/meta'),
     click('Settings'),
   ])
-  const sections = page.getByRole('combobox',{name:'Settings sections',exact:true})
+  const sections = controls.getByRole('combobox',{name:'Settings sections',exact:true})
   await sections.press('Enter')
-  const providers = page.getByRole('option',{name:'Providers',exact:true})
+  const providers = controls.getByRole('option',{name:'Providers',exact:true})
   await providers.waitFor({state:'attached',timeout:15000})
-  const openCode = page.getByRole('option',{name:'OpenCode',exact:true})
-  const update = page.getByRole('button',{name:'Update to OpenCode 2.3.2',exact:true})
+  const openCode = controls.getByRole('option',{name:'OpenCode',exact:true})
+  const update = controls.getByRole('button',{name:'Update to OpenCode 2.3.2',exact:true})
   if (ctx.local) await openCode.waitFor({state:'attached'})
   assert.deepEqual(ctx.opencodeRequests,[],'No diagnostic until OpenCode is opened')
   if (ctx.local) {
@@ -155,22 +155,22 @@ export async function checkOpenCode(page, ui, ctx) {
     await openCode.press('Enter')
     await Promise.all([update.waitFor({state:'attached'}), loginLoaded])
     assert.deepEqual(ctx.opencodeRequests,['GET'])
-    const logging = page.getByRole('combobox',{name:'OpenCode Log Level',exact:true})
+    const logging = controls.getByRole('combobox',{name:'OpenCode Log Level',exact:true})
     await logging.and(page.locator('[aria-description="Debug"]')).waitFor({state:'attached'})
     await logging.click({force:true})
-    await page.getByRole('option',{name:'Warn',exact:true}).click({force:true})
+    await controls.getByRole('option',{name:'Warn',exact:true}).click({force:true})
     await logging.and(page.locator('[aria-description="Warn"]')).waitFor({state:'attached'})
     assert.deepEqual(ctx.logLevelWrites,[{logLevel:'WARN'}])
-    const loginSwitch = page.getByRole('switch',{name:'Launch at startup',exact:true})
+    const loginSwitch = controls.getByRole('switch',{name:'Launch at startup',exact:true})
     await loginSwitch.and(page.locator(':not([disabled], [aria-disabled="true"])')).waitFor({state:'attached'})
     await loginSwitch.click({force:true})
     await loginSwitch.and(page.locator('[aria-checked="true"]')).waitFor({state:'attached'})
     assert.deepEqual(ctx.loginStartWrites,[{enabled:true}])
-    const openLogs = page.getByRole('button',{name:'View OpenCode logs',exact:true})
+    const openLogs = controls.getByRole('button',{name:'View OpenCode logs',exact:true})
     await openLogs.click({force:true})
     await visible('fixture opencode log line')
     assert.equal(ctx.opencodeLogsReads,1)
-    await page.getByRole('button',{name:'Close',exact:true}).last().click({force:true})
+    await controls.getByRole('dialog',{name:'OpenCode logs',exact:true}).getByRole('button',{name:'Close',exact:true}).click({force:true})
     await Promise.all([
       page.waitForRequest(request=>new URL(request.url()).pathname==='/api/opencode/update' && request.method()==='POST'),
       update.click({force:true}),
@@ -191,7 +191,7 @@ export async function checkOpenCode(page, ui, ctx) {
     assert.deepEqual(ctx.opencodeRequests,['GET','GET','POST','GET?recheck=1','GET'])
   } else {
     assert.equal(await openCode.count(),0)
-    assert.equal(await page.getByRole('option',{name:'Remote Access',exact:true}).count(),0)
+    assert.equal(await controls.getByRole('option',{name:'Remote Access',exact:true}).count(),0)
     await providers.press('Enter')
     await visible(ctx.account)
     assert.deepEqual(ctx.remoteRequests,[])
