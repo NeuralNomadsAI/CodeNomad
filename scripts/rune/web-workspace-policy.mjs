@@ -219,6 +219,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if(base!==origin)return
       if(req.method()==='GET'){
         if(!search&&pathname==='/api/sidecars'&&(await req.allHeaders()).cookie)return {sidecars:[]}
+        if(!search&&pathname==='/api/direct/threads'&&(await req.allHeaders()).cookie)return {threads:[]}
         if(smoke&&!search&&pathname==='/api/speech/capabilities'&&(await req.allHeaders()).cookie)return {}
         if(!smoke&&!missions&&!mobileDrawers)return
         const owned=pathname.match(/^\/api\/workspaces\/([^/]+)\/(.+)$/)

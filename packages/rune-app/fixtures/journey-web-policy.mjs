@@ -105,6 +105,13 @@ export async function guardJourney(context,{origin,project,web,refused,attestedF
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url())
     try{
+      if(req.method()==='GET'&&url.pathname==='/api/direct/threads'){
+        const json=await policy.synthetic(req)
+        if(json){
+          await route.fulfill({json})
+          return
+        }
+      }
       if(await policy.request(req)){
         if(req.method()==='PUT'&&url.pathname.startsWith('/api/storage/instances/')){
           assert(session&&!url.search&&isDeepStrictEqual(req.postDataJSON(),{messageHistory:[prompt],agentModelSelections:{}}),
