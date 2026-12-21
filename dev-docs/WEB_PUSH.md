@@ -9,6 +9,35 @@ CodeNomad delivers minimal, principal-bound Web Push alerts directly from `packa
 - Revoking, logging out (`auth/mod.rs`), or evicting a paired device (`auth/devices/{routes,storage,invitations}.rs`) immediately removes its subscriptions and route tokens (`app.push.revoke_device`), and concurrent subscription writes or route resolutions are fenced against `logout_epoch`. Toggling Remote Previews policy preserves Web Push subscriptions. Rotating the local server password via `POST /api/auth/password` clears local-origin subscriptions (`app.push.revoke_local`).
 - Push payloads carry only `{ v: 1, kind, tag, routeToken, ts }`. Message text, command output, failure details, thread IDs, and session IDs never leave the server in push relays; the authenticated client resolves `routeToken` via `GET /api/push/routes/{token}` (strictly scoped to its owning principal) and reads the thread over `/api/direct/*`.
 
+## Reading a Direct thread while an alert is queued
+
+Publish two agent messages, M2 and M3, then mark the thread read through M2.
+The [Direct fixture](../packages/server-rs/src/direct/tests.rs) checks that
+`unreadCount` is one. M3 remains eligible even if both timestamps match.
+[`has_unhandled_message`](../packages/server-rs/src/direct/store.rs) compares
+positions in the thread. A later [delivered reply](DIRECT_CHANNEL.md#did-the-reply-reach-the-session)
+also suppresses an alert for an earlier message. Reading a question can
+suppress its alert while `needsReply` stays true.
+
+To investigate a missing alert, follow the message ID:
+
+1. A new [agent publication](../packages/server-rs/src/direct/routes.rs)
+   emits `direct.threadUpdated` and calls `notify_direct_message`. A
+   deduplicated publication skips both.
+2. [`prepare_dispatches`](../packages/server-rs/src/push/store.rs) selects
+   subscriptions with `directMessages` enabled. It persists route tokens
+   and records the owner and event key in memory before network delivery.
+   The event key includes both thread and message IDs; the topic groups
+   alerts by thread.
+3. After acquiring a dispatch slot, [`dispatch_one`](../packages/server-rs/src/push/routes.rs)
+   rechecks the message and subscription. A read through M2 at this point
+   can suppress M2. A read after the check can race with the outbound send.
+
+The [push fixture](../packages/server-rs/src/push/tests.rs) captures the
+outbound request with a test sender. It checks that device A can resolve
+its token and that device B receives 404. Actual notification display
+requires a separate check on the receiving device.
+
 ## HTTP contract and delivery safeguards
 
 All `/api/push/*` responses (including errors, fallbacks, auth/remote refusals, and preview-capability host refusals) carry `Cache-Control: no-store`.
