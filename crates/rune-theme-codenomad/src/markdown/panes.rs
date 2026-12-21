@@ -196,16 +196,21 @@ pub(crate) fn code_viewport(body: El, wrap: bool, font: rune::TextStyle) -> El {
         .selectable(true)
         .selection_color(kit.selection())
         .literal_direction();
-    if wrap {
+    let viewport = if wrap {
         rune::col()
             .full_width()
             .child(body.full_width().wrap_anywhere())
     } else {
         rune_kit::ScrollBar::scroll_bar_styled(
-            rune::col().full_width().scroll_x().child(body),
+            rune::col()
+                .full_width()
+                .literal_direction()
+                .scroll_x()
+                .child(body),
             crate::layout::scroll_bar_style().horizontal(),
         )
-    }
+    };
+    viewport.literal_direction()
 }
 
 #[cfg(test)]
