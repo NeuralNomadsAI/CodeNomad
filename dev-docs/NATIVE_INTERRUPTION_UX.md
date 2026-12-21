@@ -128,22 +128,29 @@ and supported choice-field safety (`string` or `multiselect` with an `options`
 array, non-empty `key`, no `hidden` or `when`; `custom: false` is admitted for
 closed choices).
 
-- **Arrival guard (800 ms) and rendered fence.** `view()` passes the
-  single-pass `form_panel_with_support` result into `QuestionKeyGuard`, which
-  records one rendered identity `(id, owner, kind, infer_websearch, tool, title,
-  fields)`, `shown_at` and `interacted`. `on_layout_tx` and
-  `poll_forms_followup` stamp `tx.clock()`. For 800 ms after arrival,
-  replacement (including same `id` and options with a changed prompt or tool
-  source) or re-expansion, keyboard submit paths (`Enter`, `Mod+Enter`,
-  `Enter`/`Space` on `answer-question`, and sole single-choice `1–9`) are
-  consumed without mutating, lifting the guard or falling through until the
-  window elapses or the user interacts in the dock (pointer selection,
-  arrow/Tab navigation, `Space` on choices, `Shift+Enter`, or editing the custom
-  input including `Mod+V`/`X`/`Z`). Deliberate pointer clicks on
-  `answer-question` stay immediate. Keys arriving before the next render (for a
-  replaced Question or a `Question -> Form` requalification to `kind: None`),
-  during `forms_locked()`, on repeat (`tx.key_repeat()`), during IME
-  composition, behind a modal/overlay or inside a text input are blocked.
+- **Arrival guard (800 ms) and rendered fence.** `view()` and
+  `form_panel_with_support` record the painted expanded request (either the
+  rendered permission ID or an `Rc<FormIdentity>` covering `(id, owner, kind,
+  infer_websearch, tool, title, fields)`) alongside Question `shown_at` and
+  `interacted` in `QuestionKeyGuard`. `forget_pending_request` clears any
+  settled request's rendered identity. Before running any dock keyboard decision,
+  choice, cancel or submit shortcut, `dock_keys.rs` verifies that the currently
+  selected request matches what was painted, blocking stale keys across
+  `Question -> Permission`, `Question -> Form`, `Form -> Permission` or
+  `Permission -> Permission` replacements until the next frame paints; the
+  `answer-question` click handler checks the same `Rc<FormIdentity>` so reused
+  Form IDs cannot submit stale clicks. `on_layout_tx` and `poll_forms_followup`
+  stamp `tx.clock()`. For 800 ms after arrival, replacement (including same
+  `id` and options with a changed prompt or tool source) or re-expansion,
+  Question keyboard submit paths (`Enter`, `Mod+Enter`, `Enter`/`Space` on
+  `answer-question`, and sole single-choice `1–9`) are consumed without
+  mutating, lifting the guard or falling through until the window elapses or
+  the user interacts in the dock (pointer selection, arrow/Tab navigation,
+  `Space` on choices, `Shift+Enter`, or editing the custom input including
+  `Mod+V`/`X`/`Z`). Deliberate pointer clicks on a painted `answer-question`
+  stay immediate. Keys during `forms_locked()`, on repeat (`tx.key_repeat()`),
+  during IME composition, behind a modal/overlay or inside a text input are
+  blocked.
 - **Digits `1–9`, `Enter` and `Mod+Enter`.** Dock dispatch in
   [`dock_keys.rs`](../packages/rune-app/src/agent/dock_keys.rs) reuses focus
   helpers in [`focus.rs`](../packages/rune-app/src/agent/focus.rs) and choice

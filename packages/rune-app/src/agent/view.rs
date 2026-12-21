@@ -143,7 +143,7 @@ pub fn view(
     let pending = !ids.is_empty();
     if !pending && !a.error {
         a.panel_mounted.set(false);
-        a.clear_rendered_question();
+        a.clear_rendered_request();
         return rune::el();
     }
     let scope = s.input_scope.clone();
@@ -171,7 +171,7 @@ pub fn view(
             )
     });
     if !pending {
-        a.clear_rendered_question();
+        a.clear_rendered_request();
         if let Some(row) = error_row {
             body = body.child(row);
         }
@@ -406,13 +406,13 @@ pub fn view(
             external_preview,
         }));
         if collapsed {
-            a.clear_rendered_question();
+            a.clear_rendered_request();
             if let Some(row) = error_row {
                 body = body.child(interruption::dock_body().child(row));
             }
         } else {
             let (content, footer) = if let Some(p) = selected_permission {
-                a.clear_rendered_question();
+                a.observe_rendered_permission(&p.id);
                 let header = if p.action.is_empty() {
                     form_controls::form_title(t("permissionApproval.kind.permission"))
                         .key("form-eyebrow")
@@ -510,11 +510,9 @@ pub fn view(
                 let actions = form_controls::actions_row(buttons);
                 (panel, actions)
             } else if let Some(f) = selected_form {
-                let (panel, actions, supported) = super::form_view::form_panel_with_support(s, f);
-                a.observe_rendered_question(Some(f), supported);
-                (panel, actions)
+                super::form_view::form_panel_with_support(s, f)
             } else {
-                a.clear_rendered_question();
+                a.clear_rendered_request();
                 (rune::el(), rune::el())
             };
             let mut inner = interruption::dock_body();

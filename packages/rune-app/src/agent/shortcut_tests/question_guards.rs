@@ -756,3 +756,123 @@ fn closed_choice_question_without_tool_or_question_title_supports_digits_and_ent
             if id == "q-closed" && answer == json!({"channel": "beta"})
     ));
 }
+
+#[test]
+fn question_replaced_by_permission_before_paint_never_approves_or_denies_permission() {
+    let (mut rt, perm_rx, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form("q-live", vec![single_choice_field("q0")])];
+            ui.permissions = vec![permission("perm-wait", true)];
+            ui.reasons.insert("perm-wait".into(), TextEdit::new(""));
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-live".into();
+        },
+        view_en,
+    );
+    rt.frame(0.85);
+    rt.update(|_, tx| tx.focus("answer-question", true));
+    rt.frame(0.02);
+
+    // Settle the Question via forget_pending_request so reconcile_selected promotes perm-wait
+    // BEFORE the next frame paints perm-wait.
+    rt.update(|s, _| {
+        s.agent
+            .as_mut()
+            .unwrap()
+            .forget_pending_request(true, "q-live");
+    });
+    assert_eq!(rt.state.agent.as_ref().unwrap().selected, "perm-wait");
+
+    for (key, mods) in [
+        (
+            Key::Enter,
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        ),
+        (
+            Key::Enter,
+            Mods {
+                cmd: true,
+                ..Mods::default()
+            },
+        ),
+        (Key::Enter, Mods::default()),
+        (Key::Text(" ".into()), Mods::default()),
+        (Key::Text("1".into()), Mods::default()),
+        (Key::Text("y".into()), Mods::default()),
+        (Key::Text("a".into()), Mods::default()),
+        (
+            Key::Text("A".into()),
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        ),
+        (Key::Text("n".into()), Mods::default()),
+        (Key::Text("d".into()), Mods::default()),
+        (Key::Escape, Mods::default()),
+    ] {
+        rt.key(KeyEvent { key, mods });
+    }
+    assert!(
+        perm_rx.try_recv().is_err(),
+        "stale keys addressed to a Question must never approve or deny a newly selected Permission before paint"
+    );
+    assert!(form_rx.try_recv().is_err());
+
+    // Once the Permission paints, normal permission shortcuts work again.
+    rt.frame(0.02);
+    rt.update(|_, tx| tx.focus("allow_once", true));
+    rt.frame(0.02);
+    send_key(&mut rt, Key::Text("y".into()), Mods::default());
+    assert!(matches!(
+        perm_rx.try_recv(),
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, _, _), _))
+            if id == "perm-wait" && decision == "once"
+    ));
+}
+
+#[test]
+fn stale_submit_click_on_reused_form_id_blocks_until_replacement_paints() {
+    let (mut rt, _, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form("q-reuse", vec![single_choice_field("q0")])];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-reuse".into();
+        },
+        view_en,
+    );
+    rt.frame(0.02);
+    let (bx, by) = rt
+        .find("answer-question")
+        .expect("mounted answer-question button");
+
+    // Replace q-reuse in place with a different Form (reused id, changed kind/prompt) before paint.
+    let mut replaced_field = single_choice_field("q0");
+    replaced_field["description"] = json!("Approve production deploy?");
+    let replaced = Form {
+        kind: None,
+        ..question_form("q-reuse", vec![replaced_field])
+    };
+    rt.update(|s, _| {
+        let a = s.agent.as_mut().unwrap();
+        a.forms = vec![replaced.clone()];
+        crate::agent_forms::seed(&a.forms, &mut a.drafts);
+    });
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    assert!(
+        form_rx.try_recv().is_err(),
+        "stale pointer click on reused Form id must not submit before replacement paints"
+    );
+
+    // After the replacement paints, a deliberate click submits with expected_kind == None.
+    rt.frame(0.02);
+    click(&mut rt, "answer-question");
+    assert!(matches!(
+        form_rx.try_recv(),
+        Ok(PendingJob::Act(Action::Answer(id, _, _, _, None), _)) if id == "q-reuse"
+    ));
+}

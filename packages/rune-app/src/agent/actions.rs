@@ -462,8 +462,8 @@ impl Ui {
             self.mission_question = None;
         }
         let mut removed_any = false;
+        self.forget_rendered_request(form, id);
         if form {
-            self.forget_question_guard(id);
             let before = self.forms.len();
             self.forms.retain(|f| f.id != id);
             removed_any |= self.forms.len() != before;

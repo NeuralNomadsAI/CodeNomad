@@ -4,14 +4,15 @@
 use super::super::Ui;
 use crate::agent_api::{Form, FormKind, FormOwner, ToolSource};
 use serde_json::Value;
+use std::rc::Rc;
 
 /// Newly shown or replaced Questions ignore submit keys (`Enter`, `Ctrl+Enter`/`Cmd+Enter`,
 /// `Enter`/`Space` on `answer-question`, and single-question single-choice `1–9` auto-submit)
 /// for 800 ms unless the user first interacts inside the dock.
 const ARRIVAL_SUBMIT_GUARD_SECS: f64 = 0.8;
 
-struct QuestionIdentity {
-    id: String,
+pub(in crate::agent) struct FormIdentity {
+    pub(in crate::agent) id: String,
     owner: FormOwner,
     kind: Option<FormKind>,
     infer_websearch: bool,
@@ -20,7 +21,7 @@ struct QuestionIdentity {
     fields: Vec<Value>,
 }
 
-impl QuestionIdentity {
+impl FormIdentity {
     fn from_form(form: &Form) -> Self {
         Self {
             id: form.id.clone(),
@@ -33,7 +34,7 @@ impl QuestionIdentity {
         }
     }
 
-    fn matches(&self, form: &Form) -> bool {
+    pub(in crate::agent) fn matches(&self, form: &Form) -> bool {
         self.id == form.id
             && self.owner == form.owner
             && self.kind == form.kind
@@ -44,61 +45,102 @@ impl QuestionIdentity {
     }
 }
 
+enum RenderedRequest {
+    None,
+    Permission(String),
+    Form(Rc<FormIdentity>),
+}
+
+impl Default for RenderedRequest {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
 #[derive(Default)]
 pub(in crate::agent) struct QuestionKeyGuard {
-    active: Option<QuestionIdentity>,
+    rendered: RenderedRequest,
+    question_supported: bool,
     shown_at: Option<f64>,
     interacted: bool,
 }
 
 impl QuestionKeyGuard {
     fn clear(&mut self) {
-        self.active = None;
+        self.rendered = RenderedRequest::None;
+        self.question_supported = false;
         self.shown_at = None;
         self.interacted = false;
     }
 
-    fn observe_rendered(&mut self, form: Option<&Form>, supported: bool) {
-        let Some(form) = form.filter(|f| supported && is_question_form(f)) else {
-            self.clear();
-            return;
-        };
-        if self.active.as_ref().is_some_and(|cur| cur.matches(form)) {
+    fn observe_permission(&mut self, id: &str) {
+        if matches!(&self.rendered, RenderedRequest::Permission(cur) if cur == id) {
             return;
         }
-        self.active = Some(QuestionIdentity::from_form(form));
+        self.rendered = RenderedRequest::Permission(id.to_owned());
+        self.question_supported = false;
         self.shown_at = None;
         self.interacted = false;
+    }
+
+    fn observe_form(&mut self, form: &Form, supported: bool) -> Rc<FormIdentity> {
+        let question_supported = supported && is_question_form(form);
+        if let RenderedRequest::Form(cur) = &self.rendered
+            && cur.matches(form)
+        {
+            if self.question_supported != question_supported {
+                self.question_supported = question_supported;
+                self.shown_at = None;
+                self.interacted = false;
+            }
+            return Rc::clone(cur);
+        }
+        let next = Rc::new(FormIdentity::from_form(form));
+        self.rendered = RenderedRequest::Form(Rc::clone(&next));
+        self.question_supported = question_supported;
+        self.shown_at = None;
+        self.interacted = false;
+        next
     }
 
     fn stamp_clock(&mut self, now: f64) {
-        if self.active.is_some() && self.shown_at.is_none() && now.is_finite() {
+        if self.question_supported && self.shown_at.is_none() && now.is_finite() {
             self.shown_at = Some(now);
         }
     }
 
     fn note_interacted_id(&mut self, form_id: &str) {
-        if self.active.as_ref().is_some_and(|cur| cur.id == form_id) {
+        if self.question_supported
+            && matches!(&self.rendered, RenderedRequest::Form(cur) if cur.id == form_id)
+        {
             self.interacted = true;
         }
     }
 
     fn note_interacted_active(&mut self) {
-        if self.active.is_some() {
+        if self.question_supported {
             self.interacted = true;
         }
     }
 
-    fn has_rendered(&self) -> bool {
-        self.active.is_some()
+    fn matches_permission(&self, id: &str) -> bool {
+        matches!(&self.rendered, RenderedRequest::Permission(cur) if cur == id)
     }
 
-    fn matches_rendered(&self, form: &Form) -> bool {
-        self.active.as_ref().is_some_and(|cur| cur.matches(form))
+    fn matches_form(&self, form: &Form) -> bool {
+        matches!(&self.rendered, RenderedRequest::Form(cur) if cur.matches(form))
+    }
+
+    fn matches_form_rc(&self, expected: &Rc<FormIdentity>) -> bool {
+        matches!(&self.rendered, RenderedRequest::Form(cur) if Rc::ptr_eq(cur, expected))
+    }
+
+    fn matches_rendered_question(&self, form: &Form) -> bool {
+        self.question_supported && self.matches_form(form)
     }
 
     fn allow_submit_key(&mut self, form: &Form, now: f64) -> bool {
-        if !self.matches_rendered(form) || !now.is_finite() {
+        if !self.matches_rendered_question(form) || !now.is_finite() {
             return false;
         }
         if self.interacted {
@@ -117,8 +159,13 @@ impl QuestionKeyGuard {
         }
     }
 
-    fn forget(&mut self, form_id: &str) {
-        if self.active.as_ref().is_some_and(|cur| cur.id == form_id) {
+    fn forget(&mut self, form: bool, id: &str) {
+        let matches = if form {
+            matches!(&self.rendered, RenderedRequest::Form(cur) if cur.id == id)
+        } else {
+            matches!(&self.rendered, RenderedRequest::Permission(cur) if cur == id)
+        };
+        if matches {
             self.clear();
         }
     }
@@ -143,13 +190,21 @@ pub(super) fn is_question_form(form: &Form) -> bool {
 }
 
 impl Ui {
-    pub(in crate::agent) fn observe_rendered_question(&self, form: Option<&Form>, supported: bool) {
-        self.question_guard
-            .borrow_mut()
-            .observe_rendered(form, supported);
+    pub(in crate::agent) fn observe_rendered_permission(&self, id: &str) {
+        self.question_guard.borrow_mut().observe_permission(id);
     }
 
-    pub(in crate::agent) fn clear_rendered_question(&self) {
+    pub(in crate::agent) fn observe_rendered_form(
+        &self,
+        form: &Form,
+        supported: bool,
+    ) -> Rc<FormIdentity> {
+        self.question_guard
+            .borrow_mut()
+            .observe_form(form, supported)
+    }
+
+    pub(in crate::agent) fn clear_rendered_request(&self) {
         self.question_guard.borrow_mut().clear();
     }
 
@@ -165,19 +220,35 @@ impl Ui {
         self.question_guard.borrow_mut().note_interacted_active();
     }
 
-    pub(super) fn has_rendered_question(&self) -> bool {
-        self.question_guard.borrow().has_rendered()
+    pub(in crate::agent) fn rendered_permission_matches(&self, id: &str) -> bool {
+        self.question_guard.borrow().matches_permission(id)
+    }
+
+    pub(in crate::agent) fn rendered_form_matches(&self, form: &Form) -> bool {
+        self.question_guard.borrow().matches_form(form)
+    }
+
+    pub(in crate::agent) fn matches_rendered_form_identity(
+        &self,
+        expected: &Rc<FormIdentity>,
+    ) -> bool {
+        self.question_guard.borrow().matches_form_rc(expected)
+            && self
+                .forms
+                .iter()
+                .find(|f| f.id == expected.id)
+                .is_some_and(|f| expected.matches(f))
     }
 
     pub(super) fn rendered_question_matches(&self, form: &Form) -> bool {
-        self.question_guard.borrow().matches_rendered(form)
+        self.question_guard.borrow().matches_rendered_question(form)
     }
 
     pub(super) fn allow_question_submit_key(&self, form: &Form, now: f64) -> bool {
         self.question_guard.borrow_mut().allow_submit_key(form, now)
     }
 
-    pub(in crate::agent) fn forget_question_guard(&self, form_id: &str) {
-        self.question_guard.borrow_mut().forget(form_id);
+    pub(in crate::agent) fn forget_rendered_request(&self, form: bool, id: &str) {
+        self.question_guard.borrow_mut().forget(form, id);
     }
 }

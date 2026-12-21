@@ -58,6 +58,34 @@ fn dock_keys_blocked(s: &State, scope: &Rc<()>) -> bool {
         || crate::shell::shortcuts::any_editor_composing(s)
 }
 
+fn rendered_request_matches(a: &super::Ui) -> bool {
+    if let Some(p) = a.permissions.iter().find(|p| p.id == a.selected) {
+        a.rendered_permission_matches(&p.id)
+    } else if let Some(f) = a.forms.iter().find(|f| f.id == a.selected) {
+        a.rendered_form_matches(f)
+    } else {
+        false
+    }
+}
+
+fn step_preview_key(s: &mut State, rtl: bool, event: &KeyEvent, tx: &Tx) -> bool {
+    !tx.key_repeat()
+        && event.mods.alt
+        && !event.mods.ctrl
+        && !event.mods.cmd
+        && !event.mods.shift
+        && !event.mods.logo
+        && matches!(event.key, Key::Left | Key::Right)
+        && step_pending_request(
+            s,
+            if rtl {
+                event.key == Key::Left
+            } else {
+                event.key == Key::Right
+            },
+        )
+}
+
 pub(super) fn handle_preview_key(
     s: &mut State,
     scope: &Rc<()>,
@@ -68,9 +96,49 @@ pub(super) fn handle_preview_key(
     if dock_keys_blocked(s, scope) {
         return false;
     }
-    if let Some(handled) =
-        super::question_keys::handle_preview_key(s, event, in_text_field(s, tx), tx)
-    {
+    let in_text = in_text_field(s, tx);
+    let unrendered_action = {
+        let Some(a) = s.agent.as_ref() else {
+            return false;
+        };
+        if a.picker {
+            return false;
+        }
+        let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
+        let selected_form = selected_permission
+            .is_none()
+            .then(|| a.forms.iter().find(|f| f.id == a.selected))
+            .flatten();
+        if selected_permission.is_none() && selected_form.is_none() {
+            return false;
+        }
+        if !a.dock_collapsed && !rendered_request_matches(a) {
+            let no_cmd = !event.mods.ctrl && !event.mods.cmd && !event.mods.alt && !event.mods.logo;
+            let stale_submit =
+                (primary_command_mods(event.mods) && !event.mods.shift && event.key == Key::Enter)
+                    || (no_cmd
+                        && matches!(
+                            tx.focused(),
+                            Some("answer-question" | "allow_once" | "allow_always" | "reject")
+                        )
+                        && (event.key == Key::Enter
+                            || matches!(&event.key, Key::Text(ch) if ch == " ")))
+                    || (!in_text
+                        && no_cmd
+                        && event.key == Key::Enter
+                        && selected_form.is_some_and(|f| {
+                            super::focus::focused_form_choice(f, &a.drafts, tx.focused()).is_some()
+                        }));
+            Some(stale_submit)
+        } else {
+            None
+        }
+    };
+    if let Some(consume) = unrendered_action {
+        return consume || step_preview_key(s, rtl, event, tx);
+    }
+
+    if let Some(handled) = super::question_keys::handle_preview_key(s, event, in_text, tx) {
         return handled;
     }
     if tx.key_repeat() {
@@ -79,19 +147,18 @@ pub(super) fn handle_preview_key(
     let Some(a) = s.agent.as_ref() else {
         return false;
     };
-    if a.picker {
-        return false;
-    }
     let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
-    let selected_form = a.forms.iter().find(|f| f.id == a.selected).map(|f| {
-        (
-            f.id.clone(),
-            crate::agent_forms::answer(f, &a.drafts).is_ok(),
-        )
-    });
-    if selected_permission.is_none() && selected_form.is_none() {
-        return false;
-    }
+    let selected_form = selected_permission
+        .is_none()
+        .then(|| {
+            a.forms.iter().find(|f| f.id == a.selected).map(|f| {
+                (
+                    f.id.clone(),
+                    crate::agent_forms::answer(f, &a.drafts).is_ok(),
+                )
+            })
+        })
+        .flatten();
 
     if !a.dock_collapsed && !event.mods.shift && event.key == Key::Enter {
         if let Some(permission) = selected_permission {
@@ -123,29 +190,56 @@ pub(super) fn handle_preview_key(
         }
     }
 
-    if event.mods.alt
-        && !event.mods.ctrl
-        && !event.mods.cmd
-        && !event.mods.shift
-        && !event.mods.logo
-        && matches!(event.key, Key::Left | Key::Right)
-    {
-        let forward = if rtl {
-            event.key == Key::Left
-        } else {
-            event.key == Key::Right
-        };
-        return step_pending_request(s, forward);
-    }
-
-    false
+    step_preview_key(s, rtl, event, tx)
 }
 
 pub(super) fn handle_key(s: &mut State, scope: &Rc<()>, event: &KeyEvent, tx: &mut Tx) -> bool {
     if dock_keys_blocked(s, scope) {
         return false;
     }
-    if super::question_keys::handle_key(s, event, in_text_field(s, tx), tx) {
+    let in_text = in_text_field(s, tx);
+    if in_text || event.mods.ctrl || event.mods.cmd || event.mods.alt || event.mods.logo {
+        return false;
+    }
+    let (collapsed, rendered_matches) = {
+        let Some(a) = s.agent.as_ref() else {
+            return false;
+        };
+        if a.picker {
+            return false;
+        }
+        let has_selected = a.permissions.iter().any(|p| p.id == a.selected)
+            || a.forms.iter().any(|f| f.id == a.selected);
+        if !has_selected {
+            return false;
+        }
+        (a.dock_collapsed, rendered_request_matches(a))
+    };
+
+    if !tx.key_repeat() && !event.mods.shift {
+        match &event.key {
+            Key::Text(ch) if ch == "[" => return step_pending_request(s, false),
+            Key::Text(ch) if ch == "]" => return step_pending_request(s, true),
+            _ => {}
+        }
+    }
+
+    if collapsed {
+        return false;
+    }
+
+    if !rendered_matches {
+        return super::question_keys::is_digit_key(event, tx)
+            || (!event.mods.shift && matches!(event.key, Key::Enter | Key::Escape))
+            || matches!(
+                &event.key,
+                Key::Text(ch)
+                    if (!event.mods.shift && matches!(ch.as_str(), "y" | "a" | "n" | "d"))
+                        || (event.mods.shift && ch == "A")
+            );
+    }
+
+    if super::question_keys::handle_key(s, event, in_text, tx) {
         return true;
     }
     if tx.key_repeat() {
@@ -154,35 +248,16 @@ pub(super) fn handle_key(s: &mut State, scope: &Rc<()>, event: &KeyEvent, tx: &m
     let Some(a) = s.agent.as_ref() else {
         return false;
     };
-    if a.picker {
-        return false;
-    }
     let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
-    let selected_form = a
-        .forms
-        .iter()
-        .find(|f| f.id == a.selected)
-        .map(|f| f.id.clone());
-    if selected_permission.is_none() && selected_form.is_none() {
-        return false;
-    }
-
-    let primary_mod = event.mods.ctrl || event.mods.cmd;
-    if in_text_field(s, tx) || primary_mod || event.mods.alt || event.mods.logo {
-        return false;
-    }
-
-    if !event.mods.shift {
-        match &event.key {
-            Key::Text(ch) if ch == "[" => return step_pending_request(s, false),
-            Key::Text(ch) if ch == "]" => return step_pending_request(s, true),
-            _ => {}
-        }
-    }
-
-    if a.dock_collapsed {
-        return false;
-    }
+    let selected_form = selected_permission
+        .is_none()
+        .then(|| {
+            a.forms
+                .iter()
+                .find(|f| f.id == a.selected)
+                .map(|f| f.id.clone())
+        })
+        .flatten();
 
     if let Some(permission) = selected_permission {
         let decision = match &event.key {
