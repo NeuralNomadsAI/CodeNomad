@@ -3,7 +3,7 @@
 use crate::{State, backend::Backend};
 use codenomad_client::{files::EntryKind, prompt_catalogue::ProjectMatch};
 use rune::Tx;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 const MAX_PATH_SEARCH_QUERY_BYTES: usize = 4096;
 const MAX_PATH_SEARCH_RESULTS: usize = 100;
@@ -41,17 +41,6 @@ pub(crate) struct WorkspacePathTarget {
 }
 
 impl WorkspacePathTarget {
-    /// Verifies that a captured target still matches the live occurrence, tab
-    /// instance, backend connection/session, and Workspace checkout.
-    pub(crate) fn same_identity(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.occurrence, &other.occurrence)
-            && self.instance == other.instance
-            && self.backend.same_session_scope(&other.backend)
-            && self.backend.session_directory == other.backend.session_directory
-            && self.checkout == other.checkout
-            && self.directory == other.directory
-    }
-
     /// Checks that a relative path is valid for Workspace preview (matching
     /// `codenomad_client::files::relative`, including rejecting backslashes on
     /// POSIX) and outside protected `.git` entries on the target platform.
@@ -84,11 +73,35 @@ impl WorkspacePathTarget {
     }
 }
 
-/// Resolves the exact Workspace checkout currently selected for the active
-/// project occurrence, even when the Files panel is hidden and without
-/// requiring an active session. Returns `None` for missing, pending, removed,
-/// unauthorized, or inconsistent locations and never falls back to the root.
-pub(crate) fn workspace_path_target(s: &State) -> Option<WorkspacePathTarget> {
+struct LiveWorkspacePath<'a> {
+    ui: &'a super::Ui,
+    directory: &'a str,
+    checkout: Cow<'a, str>,
+    instance: Option<&'a str>,
+}
+
+impl LiveWorkspacePath<'_> {
+    fn matches(&self, target: &WorkspacePathTarget) -> bool {
+        self.ui.tree.same_owner(&target.occurrence)
+            && self.instance == target.instance.as_deref()
+            && self.ui.backend.same_session_scope(&target.backend)
+            && self.ui.backend.session_directory == target.backend.session_directory
+            && self.checkout.as_ref() == target.checkout.as_str()
+            && self.directory == target.directory.as_str()
+    }
+
+    fn into_target(self) -> WorkspacePathTarget {
+        WorkspacePathTarget {
+            backend: self.ui.backend.clone(),
+            directory: self.directory.to_owned(),
+            checkout: self.checkout.into_owned(),
+            occurrence: self.ui.tree.owner(),
+            instance: self.instance.map(str::to_owned),
+        }
+    }
+}
+
+fn live_workspace_path(s: &State) -> Option<LiveWorkspacePath<'_>> {
     #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
         return None;
@@ -128,51 +141,18 @@ pub(crate) fn workspace_path_target(s: &State) -> Option<WorkspacePathTarget> {
         {
             return None;
         }
-        if let Some((_, saved)) = s.workspace.as_ref().and_then(|w| w.active_workspace()) {
-            if !launcher.matches_saved_backend(saved)
-                || saved
-                    .workspace_id
-                    .as_deref()
-                    .is_some_and(|id| id != ui.backend.workspace)
-            {
-                return None;
-            }
-            let is_saved_server = saved
-                .backend_id
+        if let Some((_, saved)) = s.workspace.as_ref().and_then(|w| w.active_workspace())
+            && (saved
+                .workspace_id
                 .as_deref()
-                .is_some_and(|id| !matches!(id, "web" | "external"));
-            if is_saved_server {
-                let selected = launcher.saved_server.as_ref()?;
-                if !crate::settings::multi_backend(s)
-                    || launcher
-                        .host_version_meta()
-                        .is_some_and(|meta| !meta.allows_servers())
-                    || !ui.backend.client.relayed()
-                    || saved.backend_id.as_deref() != Some(selected.profile.id.as_str())
-                    || saved.server_id.is_none()
-                    || ui.backend.client.server_identity() != saved.server_id.as_deref()
-                {
-                    return None;
-                }
-                if let Some(host) = launcher.host()
-                    && (host.client.attestation_revoked()
-                        || host.client.server_identity_mismatch()
-                        || ui.backend.host_base() != host.base)
-                {
-                    return None;
-                }
-            } else {
-                if ui.backend.client.relayed() || launcher.saved_server.is_some() {
-                    return None;
-                }
-                if let (Some(expected), Some(actual)) = (
-                    saved.server_id.as_deref(),
-                    ui.backend.client.server_identity(),
-                ) && actual != expected
-                {
-                    return None;
-                }
-            }
+                .is_some_and(|id| id != ui.backend.workspace)
+                || !launcher.authorizes_active_backend(
+                    saved,
+                    &ui.backend,
+                    crate::settings::multi_backend(s),
+                ))
+        {
+            return None;
         }
     }
     if let Some(workspace) = s.workspace.as_ref()
@@ -198,22 +178,33 @@ pub(crate) fn workspace_path_target(s: &State) -> Option<WorkspacePathTarget> {
         if !codenomad_client::same_server_path(directory, &tree.directory) {
             return None;
         }
-        tree.slug.clone()
+        Cow::Borrowed(tree.slug.as_str())
     } else if crate::git::worktrees_inventory(s).is_some_and(|list| !list.trees.is_empty()) {
         return None;
     } else {
-        crate::git::files_checkout(s, directory)?
+        Cow::Owned(crate::git::files_checkout(s, directory)?)
     };
-    Some(WorkspacePathTarget {
-        backend: ui.backend.clone(),
-        directory: directory.to_owned(),
+    Some(LiveWorkspacePath {
+        ui,
+        directory,
         checkout,
-        occurrence: ui.tree.owner(),
-        instance: s
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.active_key().to_owned()),
+        instance: s.workspace.as_ref().map(|workspace| workspace.active_key()),
     })
+}
+
+/// Resolves the exact Workspace checkout currently selected for the active
+/// project occurrence, even when the Files panel is hidden and without
+/// requiring an active session. Returns `None` for missing, pending, removed,
+/// unauthorized, or inconsistent locations and never falls back to the root.
+pub(crate) fn workspace_path_target(s: &State) -> Option<WorkspacePathTarget> {
+    live_workspace_path(s).map(LiveWorkspacePath::into_target)
+}
+
+/// Revalidates a captured [`WorkspacePathTarget`] against the live occurrence,
+/// tab instance, backend connection/session, authorization, and selected
+/// Workspace checkout by borrow without cloning target state.
+pub(crate) fn workspace_path_matches(s: &State, target: &WorkspacePathTarget) -> bool {
+    live_workspace_path(s).is_some_and(|live| live.matches(target))
 }
 
 /// Opens an admitted relative path in the Workspace reader after revalidating
@@ -226,15 +217,12 @@ pub(crate) fn open_workspace_path(
     path: &str,
     tx: &mut Tx,
 ) -> bool {
-    let Some(current) = workspace_path_target(s) else {
-        return false;
-    };
-    if !target.same_identity(&current) || !current.is_admissible_path(path) {
+    if !workspace_path_matches(s, target) || !target.is_admissible_path(path) {
         return false;
     }
     let already_open = s.files.as_ref().is_some_and(|ui| {
         ui.reader.target().is_some_and(|open| {
-            codenomad_client::same_server_path(&open.directory, &current.directory)
+            codenomad_client::same_server_path(&open.directory, &target.directory)
                 && open.path == path
         })
     });
@@ -251,7 +239,7 @@ pub(crate) fn open_workspace_path(
     let opened = s
         .files
         .as_mut()
-        .is_some_and(|ui| ui.open_at(current.directory, path.to_owned(), false, None));
+        .is_some_and(|ui| ui.open_at(target.directory.clone(), path.to_owned(), false, None));
     if opened {
         super::view::finish_open_preview(s, tx);
     }

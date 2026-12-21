@@ -5,7 +5,9 @@ use super::{
 };
 use crate::{
     State,
-    files::{WorkspacePathTarget, path_search_query, workspace_path_target},
+    files::{
+        WorkspacePathTarget, path_search_query, workspace_path_matches, workspace_path_target,
+    },
     platform::{self, reads::cancellable},
     strings::locale,
 };
@@ -13,198 +15,334 @@ use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded, history::Result, prompt_catalogue::ProjectMatch,
 };
 use rune::Tx;
-use std::{rc::Rc, time::Duration};
+use std::{
+    fmt,
+    hash::{Hash, Hasher},
+    rc::Rc,
+    time::Duration,
+};
 
 const FILE_SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// Identity-bound file entry captured from a single settled Workspace search read.
+/// Carries a non-reusable monotonic read token and shared read target so selection,
+/// clicks, and Enter can never transfer across checkouts or connections that happen
+/// to expose the same relative path.
+#[derive(Clone)]
+pub(super) struct FileTarget {
+    token: u64,
+    target: Rc<WorkspacePathTarget>,
+    path: Rc<str>,
+}
+
+impl FileTarget {
+    pub(super) fn token(&self) -> u64 {
+        self.token
+    }
+
+    pub(super) fn target(&self) -> &WorkspacePathTarget {
+        &self.target
+    }
+
+    pub(super) fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+impl PartialEq for FileTarget {
+    fn eq(&self, other: &Self) -> bool {
+        self.token == other.token
+            && Rc::ptr_eq(&self.target, &other.target)
+            && self.path == other.path
+    }
+}
+
+impl Eq for FileTarget {}
+
+impl Hash for FileTarget {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.token.hash(state);
+        Rc::as_ptr(&self.target).hash(state);
+        self.path.hash(state);
+    }
+}
+
+impl fmt::Debug for FileTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileTarget")
+            .field("token", &self.token)
+            .field("directory", &self.target.directory)
+            .field("path", &self.path)
+            .finish()
+    }
+}
 
 struct Pending {
     // Dropping the only sender cancels debounce, read-slot wait, and in-flight HTTP.
     _cancel: Sender<()>,
     response: Receiver<Result<Vec<ProjectMatch>>>,
-    query: String,
-    target: WorkspacePathTarget,
+    query: Rc<str>,
+    target: Rc<WorkspacePathTarget>,
 }
 
 struct Settled {
-    query: String,
-    target: WorkspacePathTarget,
-    paths: Vec<Rc<str>>,
+    token: u64,
+    query: Rc<str>,
+    target: Rc<WorkspacePathTarget>,
+    files: Vec<FileTarget>,
+}
+
+struct Failed {
+    query: Rc<str>,
+    target: Rc<WorkspacePathTarget>,
+}
+
+enum SearchPhase {
+    Idle,
+    Pending(Pending),
+    Settled(Settled),
+    Failed(Failed),
 }
 
 pub(super) struct FileSearch {
-    pending: Option<Pending>,
-    settled: Option<Settled>,
-    last_requested: Option<(String, WorkspacePathTarget)>,
+    phase: SearchPhase,
+    /// Validated, normalized query cached on edit or composition end so steady-state
+    /// `poll` avoids rebuilding `PreparedQuery` on every tick.
+    cached_query: Option<Rc<str>>,
+    cached_composing: bool,
+    next_token: u64,
 }
 
 impl Default for FileSearch {
     fn default() -> Self {
         Self {
-            pending: None,
-            settled: None,
-            last_requested: None,
+            phase: SearchPhase::Idle,
+            cached_query: None,
+            cached_composing: false,
+            next_token: 1,
         }
     }
 }
 
 impl FileSearch {
     pub(super) fn reset(&mut self) {
-        self.pending = None;
-        self.settled = None;
-        self.last_requested = None;
+        self.phase = SearchPhase::Idle;
+        self.cached_query = None;
+        self.cached_composing = false;
     }
 
-    pub(super) fn settled_target(&self) -> Option<WorkspacePathTarget> {
-        self.settled.as_ref().map(|settled| settled.target.clone())
+    fn allocate_token(&mut self) -> u64 {
+        let token = self.next_token;
+        self.next_token = self.next_token.wrapping_add(1).max(1);
+        token
+    }
+
+    fn has_visible_files(&self) -> bool {
+        matches!(&self.phase, SearchPhase::Settled(settled) if !settled.files.is_empty())
     }
 
     #[cfg(test)]
     pub(super) fn is_pending(&self) -> bool {
-        self.pending.is_some()
+        matches!(self.phase, SearchPhase::Pending(_))
     }
 
-    pub(super) fn matching_paths<'a>(&'a self, s: &State, query: &str) -> &'a [Rc<str>] {
+    pub(super) fn matching_paths<'a>(&'a self, s: &State, query: &str) -> &'a [FileTarget] {
         if blocked_by_higher_modal(s) || s.command_palette.query.is_composing() {
             return &[];
         }
-        let Some(normalized) = path_search_query(query) else {
+        let SearchPhase::Settled(settled) = &self.phase else {
             return &[];
         };
-        let Some(settled) = &self.settled else {
-            return &[];
-        };
-        if settled.query != normalized {
+        if path_search_query(query) != Some(settled.query.as_ref()) {
             return &[];
         }
-        let Some(current) = workspace_path_target(s) else {
-            return &[];
-        };
-        if !settled.target.same_identity(&current) {
+        if !workspace_path_matches(s, &settled.target) {
             return &[];
         }
-        &settled.paths
+        &settled.files
+    }
+
+    pub(super) fn has_live_first_file(&self, s: &State, expected: &FileTarget) -> bool {
+        if blocked_by_higher_modal(s) || s.command_palette.query.is_composing() {
+            return false;
+        }
+        let SearchPhase::Settled(settled) = &self.phase else {
+            return false;
+        };
+        settled.token == expected.token
+            && settled.files.first() == Some(expected)
+            && path_search_query(&s.command_palette.query.text) == Some(settled.query.as_ref())
+            && workspace_path_matches(s, &settled.target)
     }
 }
 
-fn resolve_request(s: &State) -> Option<(String, WorkspacePathTarget)> {
-    if !palette_open(s) || blocked_by_higher_modal(s) || s.command_palette.query.is_composing() {
-        return None;
+fn update_cached_query(s: &mut State) {
+    let composing = s.command_palette.query.is_composing();
+    let next_query = if composing {
+        None
+    } else {
+        let raw = s.command_palette.query.text.as_str();
+        if matches!(PreparedQuery::parse(locale(), raw), QueryParse::Ready(_)) {
+            path_search_query(raw)
+        } else {
+            None
+        }
+    };
+    let files = &mut s.command_palette.files;
+    files.cached_composing = composing;
+    if files.cached_query.as_deref() != next_query {
+        files.cached_query = next_query.map(Rc::from);
     }
-    let raw = s.command_palette.query.text.as_str();
-    if !matches!(PreparedQuery::parse(locale(), raw), QueryParse::Ready(_)) {
-        return None;
+}
+
+fn clear_phase(files: &mut FileSearch, tx: Option<&mut Tx>) -> bool {
+    let had_visible = files.has_visible_files();
+    files.phase = SearchPhase::Idle;
+    if had_visible && let Some(tx) = tx {
+        tx.instant();
     }
-    let query = path_search_query(raw)?;
-    let target = workspace_path_target(s)?;
-    Some((query.to_owned(), target))
+    had_visible
 }
 
 fn sync(s: &mut State, tx: Option<&mut Tx>) -> bool {
-    let Some((query, target)) = resolve_request(s) else {
-        let had_visible = s.command_palette.files.settled.is_some();
+    if !palette_open(s) {
+        let had_visible = s.command_palette.files.has_visible_files();
         s.command_palette.files.reset();
         if had_visible && let Some(tx) = tx {
             tx.instant();
         }
         return had_visible;
+    }
+    if s.command_palette.query.is_composing() {
+        s.command_palette.files.cached_composing = true;
+        s.command_palette.files.cached_query = None;
+        return clear_phase(&mut s.command_palette.files, tx);
+    }
+    if blocked_by_higher_modal(s) {
+        return clear_phase(&mut s.command_palette.files, tx);
+    }
+    if s.command_palette.files.cached_composing {
+        update_cached_query(s);
+    }
+    let Some(query) = s.command_palette.files.cached_query.as_deref() else {
+        return clear_phase(&mut s.command_palette.files, tx);
     };
-    let reads = s.reads.clone();
-    let wake = s.wake.clone();
-    let files = &mut s.command_palette.files;
-    let mut changed = false;
 
-    if files
-        .settled
-        .as_ref()
-        .is_some_and(|settled| settled.query != query || !settled.target.same_identity(&target))
-    {
-        files.settled = None;
-        changed = true;
-    }
-    if files
-        .pending
-        .as_ref()
-        .is_some_and(|pending| pending.query != query || !pending.target.same_identity(&target))
-    {
-        files.pending = None;
-    }
+    let phase_matches = match &s.command_palette.files.phase {
+        SearchPhase::Idle => false,
+        SearchPhase::Pending(pending) => {
+            pending.query.as_ref() == query && workspace_path_matches(s, &pending.target)
+        }
+        SearchPhase::Settled(settled) => {
+            settled.query.as_ref() == query && workspace_path_matches(s, &settled.target)
+        }
+        SearchPhase::Failed(failed) => {
+            failed.query.as_ref() == query && workspace_path_matches(s, &failed.target)
+        }
+    };
 
-    match files
-        .pending
-        .as_ref()
-        .map(|pending| pending.response.try_recv())
-    {
-        Some(Ok(Ok(matches))) => {
-            if let Some(pending) = files.pending.take() {
-                let paths: Vec<Rc<str>> = pending
+    if phase_matches {
+        let SearchPhase::Pending(pending) = &s.command_palette.files.phase else {
+            return false;
+        };
+        let received = pending.response.try_recv();
+        match received {
+            Ok(Ok(matches)) => {
+                let SearchPhase::Pending(pending) =
+                    std::mem::replace(&mut s.command_palette.files.phase, SearchPhase::Idle)
+                else {
+                    return false;
+                };
+                let token = s.command_palette.files.allocate_token();
+                let files: Vec<FileTarget> = pending
                     .target
                     .filter_matches(matches)
                     .into_iter()
-                    .map(Rc::from)
+                    .map(|path| FileTarget {
+                        token,
+                        target: Rc::clone(&pending.target),
+                        path: Rc::from(path),
+                    })
                     .collect();
-                let has_paths = !paths.is_empty();
-                files.settled = Some(Settled {
+                let has_files = !files.is_empty();
+                s.command_palette.files.phase = SearchPhase::Settled(Settled {
+                    token,
                     query: pending.query,
                     target: pending.target,
-                    paths,
+                    files,
                 });
-                changed |= has_paths;
+                if has_files && let Some(tx) = tx {
+                    tx.instant();
+                }
+                return has_files;
             }
+            Ok(Err(_)) | Err(TryRecvError::Closed) => {
+                if let SearchPhase::Pending(pending) =
+                    std::mem::replace(&mut s.command_palette.files.phase, SearchPhase::Idle)
+                {
+                    s.command_palette.files.phase = SearchPhase::Failed(Failed {
+                        query: pending.query,
+                        target: pending.target,
+                    });
+                }
+                return false;
+            }
+            Err(TryRecvError::Empty) => return false,
         }
-        Some(Ok(Err(_)) | Err(TryRecvError::Closed)) => {
-            files.pending = None;
-        }
-        Some(Err(TryRecvError::Empty)) | None => {}
     }
 
-    let already_requested =
-        files
-            .last_requested
-            .as_ref()
-            .is_some_and(|(last_query, last_target)| {
-                last_query == &query && last_target.same_identity(&target)
-            });
-    if files.pending.is_none() && !already_requested {
-        files.last_requested = Some((query.clone(), target.clone()));
-        let (cancel, cancelled) = bounded(1);
-        let (out, response) = bounded(1);
-        let backend = target.backend.clone();
-        let directory = target.directory.clone();
-        let search_query = query.clone();
-        platform::spawn(async move {
-            if cancellable(&cancelled, platform::sleep(FILE_SEARCH_DEBOUNCE))
-                .await
-                .is_none()
-            {
-                return;
-            }
-            let Some(_slot) = reads.visible(&cancelled).await else {
-                return;
-            };
-            let Some(result) =
-                cancellable(&cancelled, backend.prompt_files(&directory, &search_query)).await
-            else {
-                return;
-            };
-            if out.send(result).await.is_ok() {
-                wake();
-            }
-        });
-        files.pending = Some(Pending {
-            _cancel: cancel,
-            response,
-            query,
-            target,
-        });
-    }
-
-    if changed && let Some(tx) = tx {
+    let had_visible = s.command_palette.files.has_visible_files();
+    s.command_palette.files.phase = SearchPhase::Idle;
+    let Some(target) = workspace_path_target(s) else {
+        if had_visible && let Some(tx) = tx {
+            tx.instant();
+        }
+        return had_visible;
+    };
+    let Some(query) = s.command_palette.files.cached_query.as_ref().map(Rc::clone) else {
+        return had_visible;
+    };
+    let target = Rc::new(target);
+    let reads = s.reads.clone();
+    let wake = s.wake.clone();
+    let (cancel, cancelled) = bounded(1);
+    let (out, response) = bounded(1);
+    let backend = target.backend.clone();
+    let directory = target.directory.clone();
+    let search_query = query.as_ref().to_owned();
+    platform::spawn(async move {
+        if cancellable(&cancelled, platform::sleep(FILE_SEARCH_DEBOUNCE))
+            .await
+            .is_none()
+        {
+            return;
+        }
+        let Some(_slot) = reads.visible(&cancelled).await else {
+            return;
+        };
+        let Some(result) =
+            cancellable(&cancelled, backend.prompt_files(&directory, &search_query)).await
+        else {
+            return;
+        };
+        if out.send(result).await.is_ok() {
+            wake();
+        }
+    });
+    s.command_palette.files.phase = SearchPhase::Pending(Pending {
+        _cancel: cancel,
+        response,
+        query,
+        target,
+    });
+    if had_visible && let Some(tx) = tx {
         tx.instant();
     }
-    changed
+    had_visible
 }
 
 pub(super) fn on_query_changed(s: &mut State) {
+    update_cached_query(s);
     let _ = sync(s, None);
 }
 

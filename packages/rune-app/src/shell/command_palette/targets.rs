@@ -2,6 +2,7 @@
 //! targets, and on-demand Workspace file paths.
 use super::{
     commands::{self, Category, CommandItem},
+    files::FileTarget,
     item_key,
     search::{FieldRole, MatchRank, PreparedQuery, QueryParse, SearchScratch},
 };
@@ -14,7 +15,6 @@ use std::{
     borrow::Cow,
     cmp::{Ordering, Reverse},
     collections::{BinaryHeap, HashMap},
-    rc::Rc,
 };
 
 pub(super) const MAX_SESSION_RESULTS: usize = 100;
@@ -40,7 +40,7 @@ impl Group {
 pub(super) enum EntryId {
     Command(&'static str),
     Session(SessionTarget),
-    File(Rc<str>),
+    File(FileTarget),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,8 +81,8 @@ pub(super) fn session_item_key(target: &SessionTarget) -> String {
     )
 }
 
-pub(super) fn file_item_key(path: &str) -> String {
-    format!("command-palette-file-{path}")
+pub(super) fn file_item_key(target: &FileTarget) -> String {
+    format!("command-palette-file-{}-{}", target.token(), target.path())
 }
 
 impl PaletteEntry {
@@ -90,7 +90,7 @@ impl PaletteEntry {
         match &self.id {
             EntryId::Command(id) => item_key(id),
             EntryId::Session(target) => session_item_key(target),
-            EntryId::File(path) => file_item_key(path),
+            EntryId::File(target) => file_item_key(target),
         }
     }
 
@@ -120,16 +120,16 @@ impl PaletteEntry {
         }
     }
 
-    fn from_file(path: Rc<str>) -> Self {
-        let (description, label) = match path.rsplit_once('/') {
+    fn from_file(file: FileTarget) -> Self {
+        let (description, label) = match file.path().rsplit_once('/') {
             Some((dir, name)) => (
                 Some(Cow::Owned(dir.to_owned())),
                 Cow::Owned(name.to_owned()),
             ),
-            None => (None, Cow::Owned(path.as_ref().to_owned())),
+            None => (None, Cow::Owned(file.path().to_owned())),
         };
         Self {
-            id: EntryId::File(path),
+            id: EntryId::File(file),
             label,
             description,
             group: Group::Files,
@@ -392,10 +392,10 @@ pub(super) fn visible_entries_for_query(s: &State, query: &str) -> Vec<PaletteEn
             Group::Files => {}
         }
     }
-    let file_paths = s.command_palette.files.matching_paths(s, query);
-    ordered.reserve(file_paths.len());
-    for path in file_paths {
-        ordered.push(PaletteEntry::from_file(Rc::clone(path)));
+    let file_targets = s.command_palette.files.matching_paths(s, query);
+    ordered.reserve(file_targets.len());
+    for file in file_targets {
+        ordered.push(PaletteEntry::from_file(file.clone()));
     }
     ordered
 }

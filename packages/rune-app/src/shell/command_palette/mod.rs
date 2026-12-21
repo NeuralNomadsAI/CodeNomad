@@ -96,7 +96,7 @@ impl Palette {
     #[cfg(test)]
     pub(super) fn selected_file_path(&self) -> Option<&str> {
         match &self.selected {
-            Selection::Pinned(EntryId::File(path)) => Some(path.as_ref()),
+            Selection::Pinned(EntryId::File(file)) => Some(file.path()),
             _ => None,
         }
     }
@@ -193,7 +193,7 @@ pub(super) fn pin_default_selection(s: &mut State) {
     };
 }
 
-pub(super) fn on_query_edited(s: &mut State, render_locale: &str, tx: &mut Tx) {
+pub(super) fn on_query_edited(s: &mut State, render_locale: &'static str, tx: &mut Tx) {
     s.command_palette.query_generation = s.command_palette.query_generation.wrapping_add(1);
     crate::strings::with_locale(render_locale, || {
         files::on_query_changed(s);
@@ -302,13 +302,7 @@ fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
     }
 }
 
-fn dispatch_entry(
-    s: &mut State,
-    id: EntryId,
-    target: Option<String>,
-    file_target: Option<crate::files::WorkspacePathTarget>,
-    tx: &mut Tx,
-) {
+fn dispatch_entry(s: &mut State, id: EntryId, target: Option<String>, tx: &mut Tx) {
     match id {
         EntryId::Command(command_id) => dispatch_item(s, command_id, target, tx),
         EntryId::Session(session_target) => {
@@ -318,12 +312,11 @@ fn dispatch_entry(
             }
             tx.instant();
         }
-        EntryId::File(path) => {
+        EntryId::File(file) => {
             restore_focus(target, tx);
-            if file_target.as_ref().is_some_and(|path_target| {
-                !blocked_by_higher_modal(s)
-                    && crate::files::open_workspace_path(s, path_target, &path, tx)
-            }) {
+            if !blocked_by_higher_modal(s)
+                && crate::files::open_workspace_path(s, file.target(), file.path(), tx)
+            {
                 crate::timeline::search::cancel_destination(s);
             }
             tx.instant();
@@ -393,11 +386,8 @@ pub(super) fn execute_by_entry(s: &mut State, id: &EntryId, tx: &mut Tx) -> bool
     if item.disabled {
         return false;
     }
-    let file_target = matches!(item.id, EntryId::File(_))
-        .then(|| s.command_palette.files.settled_target())
-        .flatten();
     let target = take_closed_state(s);
-    dispatch_entry(s, item.id, target, file_target, tx);
+    dispatch_entry(s, item.id, target, tx);
     true
 }
 
@@ -411,11 +401,8 @@ fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     let id = item.id.clone();
-    let file_target = matches!(id, EntryId::File(_))
-        .then(|| s.command_palette.files.settled_target())
-        .flatten();
     let target = take_closed_state(s);
-    dispatch_entry(s, id, target, file_target, tx);
+    dispatch_entry(s, id, target, tx);
     true
 }
 

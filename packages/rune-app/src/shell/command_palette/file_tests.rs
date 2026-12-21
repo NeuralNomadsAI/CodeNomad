@@ -1,6 +1,6 @@
 use super::{
-    EntryId, Group, on_query_edited, open, palette_open, poll,
-    targets::{file_item_key, visible_entries},
+    EntryId, FIELD, on_query_edited, open, palette_open, poll,
+    targets::{Group, file_item_key, visible_entries},
     tests::{runtime, search_active_descendant, send_key, settle},
 };
 use crate::{Screen, State, catalog::Project, files::test_http as http, init, strings, workspace};
@@ -52,6 +52,7 @@ fn hidden_panel_worktree_state(http: &http::Http) -> State {
             trees: vec![
                 worktree("root", "/repo"),
                 worktree("wt-a", "/repo/.codenomad/worktrees/wt-a"),
+                worktree("wt-b", "/repo/.codenomad/worktrees/wt-b"),
             ],
         },
     );
@@ -67,6 +68,12 @@ fn edit_palette_query(rt: &mut Runtime<State>, text: &str) {
     });
 }
 
+fn field_focused(rt: &Runtime<State>) -> bool {
+    rt.elements()
+        .into_iter()
+        .any(|el| el.focused && el.path.contains(FIELD))
+}
+
 async fn poll_until_settled(rt: &mut Runtime<State>) {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -79,6 +86,32 @@ async fn poll_until_settled(rt: &mut Runtime<State>) {
         }
         assert!(Instant::now() < deadline, "palette file search deadline");
         tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+async fn drain_open_preview(
+    rt: &mut Runtime<State>,
+    http: &http::Http,
+    directory: &str,
+    path: &str,
+    text: &str,
+) {
+    rt.state.files.as_mut().unwrap().poll(20.0);
+    for _ in 0..2 {
+        let preview_req = http.accept().await;
+        if preview_req.header.contains("/instance/api/location") {
+            preview_req
+                .reply(
+                    200,
+                    json!({"data": {"directory": directory, "project": {"id": "p"}}}),
+                )
+                .await;
+        } else {
+            preview_req
+                .preview(path, &STANDARD.encode(text), Some("v1"))
+                .await;
+        }
+        rt.state.files.as_mut().unwrap().poll(20.0);
     }
 }
 
@@ -129,12 +162,15 @@ fn file_search_awaits_display_before_enter_and_opens_worktree_path_without_sessi
         // Before the Files group has rendered, initial empty selection stays inert on Enter.
         assert_eq!(rt.state.command_palette.selected_file_path(), None);
         rt.update(|s, tx| {
-            assert!(!super::execute_selected(s, tx));
+            assert!(!strings::with_locale("en", || super::execute_selected(
+                s, tx
+            )));
         });
         assert!(palette_open(&rt.state));
 
-        // After display, the sole Files group promotes the first entry in server order.
+        // After display, the mount probe promotes the first entry in server order without moving focus.
         settle(&mut rt);
+        assert!(field_focused(&rt));
         let entries = strings::with_locale("en", || visible_entries(&rt.state));
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].group, Group::Files);
@@ -149,9 +185,13 @@ fn file_search_awaits_display_before_enter_and_opens_worktree_path_without_sessi
             rt.state.command_palette.selected_file_path(),
             Some("crates/codenomad-client/src/session_transfer.rs")
         );
+        let first_key = match &entries[0].id {
+            EntryId::File(file) => file_item_key(file),
+            other => panic!("expected file entry, got {other:?}"),
+        };
         assert_eq!(
             search_active_descendant(&rt).as_deref(),
-            Some(file_item_key("crates/codenomad-client/src/session_transfer.rs").as_str())
+            Some(first_key.as_str())
         );
 
         // Explicit Enter opens the file on the selected worktree without creating a session.
@@ -175,28 +215,136 @@ fn file_search_awaits_display_before_enter_and_opens_worktree_path_without_sessi
             "crates/codenomad-client/src/session_transfer.rs"
         );
 
-        // Drain the opened file's location and preview requests cleanly.
-        rt.state.files.as_mut().unwrap().poll(20.0);
-        for _ in 0..2 {
-            let preview_req = http.accept().await;
-            if preview_req.header.contains("/instance/api/location") {
-                preview_req
-                    .reply(
-                        200,
-                        json!({"data": {"directory": "/repo/.codenomad/worktrees/wt-a", "project": {"id": "p"}}}),
-                    )
-                    .await;
-            } else {
-                preview_req
-                    .preview(
-                        "crates/codenomad-client/src/session_transfer.rs",
-                        &STANDARD.encode("pub fn transfer() {}\n"),
-                        Some("v1"),
-                    )
-                    .await;
-            }
-            rt.state.files.as_mut().unwrap().poll(20.0);
-        }
+        drain_open_preview(
+            &mut rt,
+            &http,
+            "/repo/.codenomad/worktrees/wt-a",
+            "crates/codenomad-client/src/session_transfer.rs",
+            "pub fn transfer() {}\n",
+        )
+        .await;
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn stale_file_selection_and_click_stay_inert_across_checkout_switch() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(hidden_panel_worktree_state(&http));
+
+        rt.update(open);
+        settle(&mut rt);
+        edit_palette_query(&mut rt, "foo");
+        settle(&mut rt);
+
+        let req_a = http.accept().await;
+        assert!(
+            req_a
+                .header
+                .contains("directory=%2Frepo%2F.codenomad%2Fworktrees%2Fwt-a")
+                && req_a.header.contains("q=foo"),
+            "{}",
+            req_a.header
+        );
+        req_a
+            .reply(200, json!([{"path": "foo.rs", "type": "file"}]))
+            .await;
+        poll_until_settled(&mut rt).await;
+        settle(&mut rt);
+        assert!(field_focused(&rt));
+
+        let entries_a = strings::with_locale("en", || visible_entries(&rt.state));
+        assert_eq!(entries_a.len(), 1);
+        let id_a = entries_a[0].id.clone();
+        assert_eq!(
+            rt.state.command_palette.selected_file_path(),
+            Some("foo.rs")
+        );
+
+        // Switch Workspace checkout from wt-a to wt-b without editing the query.
+        rt.update(|s, tx| {
+            let mut b = http.backend.clone();
+            b.session.clear();
+            b.session_directory = None;
+            s.git.owner = None;
+            crate::git::connected_placed(s, &b, "wt-b");
+            crate::git::fixture_inventory(
+                s,
+                Worktrees {
+                    repository: Repository::Git,
+                    default_directory: None,
+                    non_removable: Default::default(),
+                    trees: vec![
+                        worktree("root", "/repo"),
+                        worktree("wt-a", "/repo/.codenomad/worktrees/wt-a"),
+                        worktree("wt-b", "/repo/.codenomad/worktrees/wt-b"),
+                    ],
+                },
+            );
+            crate::git::show(s, false);
+            let _ = strings::with_locale("en", || poll(s, tx));
+        });
+        assert!(rt.state.command_palette.files.is_pending());
+
+        let req_b = http.accept().await;
+        assert!(
+            req_b
+                .header
+                .contains("directory=%2Frepo%2F.codenomad%2Fworktrees%2Fwt-b")
+                && req_b.header.contains("q=foo"),
+            "{}",
+            req_b.header
+        );
+        req_b
+            .reply(200, json!([{"path": "foo.rs", "type": "file"}]))
+            .await;
+        poll_until_settled(&mut rt).await;
+        settle(&mut rt);
+
+        let entries_b = strings::with_locale("en", || visible_entries(&rt.state));
+        assert_eq!(entries_b.len(), 1);
+        assert_ne!(entries_b[0].id, id_a);
+        assert_eq!(search_active_descendant(&rt), None);
+
+        // Neither Enter on the old pinned selection nor a stale click from wt-a can open wt-b.
+        send_key(&mut rt, Key::Enter, Mods::default());
+        assert!(palette_open(&rt.state));
+        assert!(!crate::files::has_preview(&rt.state));
+        rt.update(|s, tx| {
+            assert!(!strings::with_locale("en", || super::execute_by_entry(
+                s, &id_a, tx
+            )));
+        });
+        assert!(palette_open(&rt.state));
+        assert!(!crate::files::has_preview(&rt.state));
+
+        // The palette remains operational: explicit navigation selects and opens wt-b's foo.rs.
+        send_key(&mut rt, Key::End, Mods::default());
+        assert_eq!(
+            search_active_descendant(&rt).as_deref(),
+            Some(entries_b[0].row_key().as_str())
+        );
+        send_key(&mut rt, Key::Enter, Mods::default());
+        assert!(!palette_open(&rt.state));
+        let opened = rt
+            .state
+            .files
+            .as_ref()
+            .unwrap()
+            .reader
+            .target()
+            .expect("opened wt-b target");
+        assert_eq!(opened.directory, "/repo/.codenomad/worktrees/wt-b");
+        assert_eq!(opened.path, "foo.rs");
+        drain_open_preview(
+            &mut rt,
+            &http,
+            "/repo/.codenomad/worktrees/wt-b",
+            "foo.rs",
+            "fn b() {}\n",
+        )
+        .await;
         http.quiet().await;
     });
 }
@@ -308,23 +456,7 @@ fn query_guards_debounce_invalidation_and_confirmation_refusal_restore_focus() {
                 s, &target, "first.rs", tx
             ));
         });
-        rt.state.files.as_mut().unwrap().poll(20.0);
-        for _ in 0..2 {
-            let preview_req = http.accept().await;
-            if preview_req.header.contains("/instance/api/location") {
-                preview_req
-                    .reply(
-                        200,
-                        json!({"data": {"directory": target.directory, "project": {"id": "p"}}}),
-                    )
-                    .await;
-            } else {
-                preview_req
-                    .preview("first.rs", &STANDARD.encode("alpha"), Some("v1"))
-                    .await;
-            }
-            rt.state.files.as_mut().unwrap().poll(20.0);
-        }
+        drain_open_preview(&mut rt, &http, &target.directory, "first.rs", "alpha").await;
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             rt.update_if(|s, _| s.files.as_mut().unwrap().poll(20.0));
@@ -367,12 +499,15 @@ fn query_guards_debounce_invalidation_and_confirmation_refusal_restore_focus() {
         poll_until_settled(&mut rt).await;
         settle(&mut rt);
 
+        let second_id = strings::with_locale("en", || visible_entries(&rt.state))
+            .into_iter()
+            .find(|entry| entry.group == Group::Files)
+            .expect("settled second.rs entry")
+            .id;
         rt.update(|s, tx| {
-            assert!(super::execute_by_entry(
-                s,
-                &EntryId::File(std::rc::Rc::from("second.rs")),
-                tx
-            ));
+            assert!(strings::with_locale("en", || super::execute_by_entry(
+                s, &second_id, tx
+            )));
         });
         settle(&mut rt);
         assert!(!palette_open(&rt.state));

@@ -16,7 +16,8 @@ pub mod state;
 mod ui;
 pub(crate) mod view;
 pub(crate) use path_search::{
-    WorkspacePathTarget, open_workspace_path, path_search_query, workspace_path_target,
+    WorkspacePathTarget, open_workspace_path, path_search_query, workspace_path_matches,
+    workspace_path_target,
 };
 pub use ui::Ui;
 pub(crate) use view::tree;

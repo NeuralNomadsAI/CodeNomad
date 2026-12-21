@@ -100,6 +100,9 @@ impl Tree {
     pub(super) fn owner(&self) -> Arc<()> {
         Arc::clone(&self.owner)
     }
+    pub(super) fn same_owner(&self, other: &Arc<()>) -> bool {
+        Arc::ptr_eq(&self.owner, other)
+    }
     pub(super) fn bind(&mut self, client: &Http) {
         self.client = Some(client.clone());
     }
