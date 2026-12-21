@@ -39,6 +39,7 @@ fn setup_connected_tab(
     b.workspace = project.id.clone();
     b.session = active_sid.into();
     bound(s, &b);
+    s.show_chat();
 }
 
 fn two_tab_state() -> (State, Backend) {
@@ -141,8 +142,15 @@ fn collects_active_and_inactive_loaded_sessions_and_excludes_inadmissible_entrie
             title: "Internal Schedule".into(),
         });
         l.sessions.push(Session {
-            id: "local-draft-1".into(),
+            id: crate::workspace::NO_SESSION_DRAFT_ID.into(),
             title: "Local Draft".into(),
+        });
+        l.sessions.push(Session {
+            id: format!(
+                "{}01234567-89ab-cdef-0123-456789abcdef",
+                crate::workspace::RECOVERED_DRAFT_PREFIX
+            ),
+            title: "Recovered Local Draft".into(),
         });
         l.sessions.push(Session {
             id: "ses_deleting_01".into(),
@@ -398,6 +406,7 @@ fn duplicate_occurrences_preserve_tab_identity_drafts_unsaved_files_and_ticket()
 
     // Switching back to tab-0 restores the draft and unsaved file intact.
     select(&mut s, "tab-0", &mut tx);
+    assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-0");
     assert_eq!(s.draft.text, "unsent draft on tab-0");
     assert!(s.files.as_ref().unwrap().document.has_unsaved_edits());
 
@@ -640,6 +649,7 @@ fn distinct_servers_isolate_reused_session_ids_and_revoked_attestation() {
     assert!(open_session_target(&mut s, &remote_target, &mut tx));
     assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-1");
     select(&mut s, "tab-0", &mut tx);
+    assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-0");
 
     // Disabling multiBackend hides the remote server's sessions and refuses its target.
     crate::settings::fixture_config_doc(
