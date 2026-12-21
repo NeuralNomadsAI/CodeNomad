@@ -7,12 +7,7 @@ mod sections;
 mod view;
 
 pub(super) use close::{close_for_navigation, finish_server_open};
-#[cfg(any(target_arch = "wasm32", mobile))]
-pub(super) use navigation::open_voice;
-pub(super) use navigation::{
-    entry, open, open_info, open_notifications, open_opencode, open_providers, open_remote,
-    open_sidecars,
-};
+pub(super) use navigation::{entry, open, open_section};
 pub(super) use view::view;
 
 use super::{

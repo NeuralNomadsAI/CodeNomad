@@ -1,7 +1,4 @@
-use super::super::{
-    responsive::Section,
-    web::{open_info, open_opencode, open_remote, open_sidecars},
-};
+use super::super::{responsive::Section, web::open_section};
 use super::{click_key, inline_runtime};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,7 +72,7 @@ fn inline_panel_remote_https_loads_remote_control_and_opencode_and_hides_host_on
     rt.state.settings.shared.borrow_mut().bind(Some(backend));
 
     // Open Remote Control while server reports localRequest=false.
-    rt.update(|s, _| open_remote(s));
+    rt.update(|s, _| open_section(s, Section::Remote));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::Remote);
 
@@ -113,7 +110,7 @@ fn inline_panel_remote_https_loads_remote_control_and_opencode_and_hides_host_on
 
     // Switch to OpenCode on the same remote connection: status loads and renders version,
     // while host-only logs stay hidden.
-    rt.update(|s, _| open_opencode(s));
+    rt.update(|s, _| open_section(s, Section::OpenCode));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::OpenCode);
     let mut saw_opencode_update = false;
@@ -151,7 +148,7 @@ fn inline_panel_remote_https_loads_remote_control_and_opencode_and_hides_host_on
     );
 
     // Info's Remote shortcut button must also navigate to Section::Remote when localRequest=false.
-    rt.update(|s, _| open_info(s));
+    rt.update(|s, _| open_section(s, Section::Info));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::Info);
     if let Some((x, y)) = rt.find("info") {
@@ -237,7 +234,7 @@ fn sidecar_open_uses_listing_backend_and_rejects_stale_binding_epoch() {
         .seed_for_test_with_owner(&home.client_id, vec![sidecar.clone()]);
 
     // Open SideCars, let host support confirm `sidecars_allowed`, and click Open Preview for server A.
-    rt.update(|s, _| open_sidecars(s));
+    rt.update(|s, _| open_section(s, Section::SideCars));
     for _ in 0..40 {
         rt.update(|s, _| {
             let mut prefs = s.settings.shared.borrow_mut();
