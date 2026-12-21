@@ -51,6 +51,12 @@ pub(crate) fn is_session_busy(s: &State) -> bool {
         && (s.phase.running() || s.agent.as_ref().is_some_and(|a| a.running))
 }
 
+pub(in crate::composer) fn clear_idle_escape_abort(s: &mut State) {
+    if s.composer.escape_abort_at.is_some() && !is_session_busy(s) {
+        s.composer.escape_abort_at = None;
+    }
+}
+
 pub(crate) fn confirm_escape_abort(s: &mut State, tx: &mut Tx) {
     if crate::chat::reader::placement_pending(s) {
         return;
