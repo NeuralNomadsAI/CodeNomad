@@ -159,7 +159,7 @@ export class MissionCrudHandler {
       }
       // A coordinator must be a root conversation: a subagent conversation could not delegate its tasks.
       if (info.parentID) throw new MissionStoreError("invalid", `Session ${input.sessionID} is a subagent conversation`)
-      const existingOwner = await this.host.store.findOwnerBySessionID(input.sessionID)
+      const existingOwner = await this.host.store.findOwnerBySessionID(input.sessionID, false, true)
       if (existingOwner) {
         throw new MissionStoreError(
           "conflict",
@@ -454,7 +454,7 @@ export class MissionCrudHandler {
       const mission = await this.host.store.get(input.missionID)
       if (mission) owner = findOwnerInDocs([mission], input.callerSessionID) ?? { mission }
     } else {
-      owner = await this.host.store.findOwnerBySessionID(input.callerSessionID)
+      owner = await this.host.store.findOwnerBySessionID(input.callerSessionID, false, true)
     }
     if (!owner?.mission) throw new MissionStoreError("not-found", "No Mission associated with caller session")
 
@@ -464,7 +464,7 @@ export class MissionCrudHandler {
       throw new MissionStoreError("invalid", "Only the coordinator can wait on a Mission progress report")
     }
     if (taskKey === undefined && targetMission.sessionID && input.callerSessionID !== targetMission.sessionID) {
-      const callerOwner = await this.host.store.findOwnerBySessionID(input.callerSessionID)
+      const callerOwner = await this.host.store.findOwnerBySessionID(input.callerSessionID, false, true)
       if (callerOwner?.node?.kind === "task") {
         throw new MissionStoreError("invalid", "Task worker sessions cannot submit Mission-level reports")
       }
