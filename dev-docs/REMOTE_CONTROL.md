@@ -180,17 +180,19 @@ the preferred HTTP port to zero before binding. This happens for both
 
 For a different result, check the launch inputs in order:
 
-1. The desktop [listening switch](../packages/rune-app/src/settings/remote/direct.rs)
-   saves `server.listeningMode`. The [same settings route](../crates/codenomad-client/src/settings/remote/direct_setting.rs)
-   accepts a separate `server.httpsPort` change (1024–65535, `null` for
-   the 9898 default). The native server reads these choices with
-   `--host-from-config` and HTTPS enabled. A host override (`--host` or
-   `CLI_HOST`) bypasses both saved choices. `CODENOMAD_LOCKED_HOST` takes
-   precedence over all three.
-2. Explicit `--https-port` or `CLI_HTTPS_PORT` overrides the HTTPS preference.
+1. The [desktop client](../crates/codenomad-client/src/settings/remote/direct_setting.rs)
+   sends either `listeningMode` or `httpsPort` to
+   [`PATCH /api/storage/config/server`](../packages/server-rs/src/settings/routes.rs).
+   Changes to both fields are [host-only](../packages/server-rs/src/settings/normalize.rs).
+   The port field accepts 1024–65535 or a blank value to reset it (`null`).
+2. The desktop launcher sets `CODENOMAD_NATIVE_PARENT=1`. Reading the saved
+   choices requires that native parent, `--host-from-config`, HTTPS enabled
+   and no host override. `CODENOMAD_LOCKED_HOST` takes precedence over
+   `--host` and `CLI_HOST`. An invalid saved port leaves the default at 9898.
+3. Explicit `--https-port` or `CLI_HTTPS_PORT` overrides the HTTPS preference.
    [Startup](../packages/server-rs/src/main.rs) binds a fixed nonzero HTTPS
    port first. Otherwise it binds HTTP first.
-3. For a preferred port, [`Bind`](../packages/server-rs/src/host/mod.rs)
+4. For a preferred port, [`Bind`](../packages/server-rs/src/host/mod.rs)
    retries with port zero on `AddrInUse` and, on Windows, `PermissionDenied`.
    A failed bind on an explicit nonzero port stops startup.
 
