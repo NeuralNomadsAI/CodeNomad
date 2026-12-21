@@ -52,6 +52,31 @@ budget (`packages/rune-app/src/chat/tool_diff/view.rs`,
   100 at a time within its 200-step bound. The visible/focused step can hold
   the window open while steps arrive (`packages/rune-app/src/chat/tools/task/steps.rs`).
 
+## Copying a clipped tool error
+
+In the [tool error fixture](../packages/rune-app/src/chat/content_tests.rs),
+`END-ERROR` is absent from the accessibility tree. Click the error section's
+copy button before revealing more. The clipboard includes `END-ERROR`.
+
+Trace the two consumers of [`error(tool)`](../packages/rune-app/src/chat/tools/format.rs):
+
+- [`render_error`](../packages/rune-app/src/chat/tools/render/chrome.rs)
+  passes only the visible prefix to the text widget. Start with search
+  inactive and a fresh card to see the initial 10,000-unit limit.
+- [Copy](../packages/rune-app/src/chat/tools/clipboard.rs) looks up the tool
+  by message and call ID and copies the retained error. If a child tool was
+  truncated, the [child reader](../packages/rune-app/src/chat/tools/children/copy/fetch.rs)
+  requests history around the row, checks ownership again and looks for the
+  same call in that row.
+
+If the reveal button disappears while the hidden count stays positive,
+compare the retained length with the reported total. The
+[keyboard fixture](../packages/rune-app/src/chat/document/tests.rs) supplies
+20,000 retained units out of 100,000. Enter reveals the remaining 10,000
+available units and moves focus to the content. The
+[text window](../packages/rune-app/src/chat/document/text_window.rs) still
+counts 80,000 hidden units, but has exhausted its source.
+
 ## Native-content readers
 
 Retained inline image sources share a 256 KiB encoded budget per message
