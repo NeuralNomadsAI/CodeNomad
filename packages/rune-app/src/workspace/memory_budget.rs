@@ -349,11 +349,11 @@ pub(crate) fn enforce(s: &mut State) {
     let _ = enforce_with_recall(s, Limits::DEFAULT, None);
 }
 
-fn trim_active_offscreen_pictures(s: &mut State) {
+fn trim_active_offscreen_pictures(s: &mut State) -> bool {
     let bounds = s.tool_diff_preferences.history_bounds.get();
     let view =
         (bounds[2] > 0.0 && bounds[3] > 0.0).then_some((&s.transcript_display.tool_clock, bounds));
-    let _ = s.transcript_display.pictures.trim_offscreen_decoded(view);
+    s.transcript_display.pictures.trim_offscreen_decoded(view)
 }
 
 /// Releases transient non-visible caches once Rune reports that the window has settled at rest.
@@ -365,8 +365,8 @@ pub(crate) fn trim_on_rest(s: &mut State) {
     }
     let active_excerpt_scope = s.transcript_display.timeline.excerpt_scope();
     let freed_excerpts = s.rail_excerpts.evict_inactive_scopes(active_excerpt_scope);
-    trim_active_offscreen_pictures(s);
-    if freed_excerpts > 0 {
+    let evicted_pictures = trim_active_offscreen_pictures(s);
+    if freed_excerpts > 0 || evicted_pictures {
         let _ = sync_and_total(s, measure(s));
     }
 }
@@ -375,7 +375,7 @@ pub(crate) fn trim_on_rest(s: &mut State) {
 /// protecting the active transcript, visible previews, active recall, and every unsaved draft.
 pub(crate) fn trim_on_memory_warning(s: &mut State) {
     rune_theme_codenomad::markdown::trim_memory_pressure_caches();
-    trim_active_offscreen_pictures(s);
+    let _ = trim_active_offscreen_pictures(s);
     let _ = enforce_with_recall(s, Limits::PRESSURE, None);
 }
 

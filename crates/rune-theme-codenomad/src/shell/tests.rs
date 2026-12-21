@@ -1,4 +1,7 @@
 use super::*;
+use std::sync::Mutex;
+
+static LOCALE_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn caption_labels_match_solid_in_every_locale() {
@@ -58,6 +61,7 @@ fn caption_labels_match_solid_in_every_locale() {
             }
         }
     }
+    let _locale_guard = LOCALE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     struct RestoreEn;
     impl Drop for RestoreEn {
         fn drop(&mut self) {
@@ -111,6 +115,7 @@ fn secondary_windows_use_standard_chrome_without_full_size_traffic_light_overlap
 
 #[test]
 fn main_app_releases_gpu_when_minimized() {
+    let _locale_guard = LOCALE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let built = app(
         AppSpec::new("CodeNomad", (800.0, 600.0), || (), |_, _| rune::el()),
         |_, _| CloseResponse::Close,
