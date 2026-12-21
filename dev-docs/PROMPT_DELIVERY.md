@@ -8,6 +8,7 @@ OpenCode may already be acting on the first one.
 Follow one ordinary prompt. Keep the server, workspace,
 session and attempted message ID together throughout the trace. The same text can
 belong to two independent drafts. For commands, see
+[slash command selection](#which-compact-command-runs),
 [side questions](#asking-a-side-question), [Shell delivery](#did-the-shell-command-run) and
 [saved command receipts](SESSION_RECOVERY.md#unconfirmed-sends).
 
@@ -158,6 +159,31 @@ If confirmation never arrives, follow [Keep as draft](SESSION_RECOVERY.md):
 after the local POST settles, the user can request an exact message lookup and
 a fresh activity check. Only a matching missing-message result followed by an
 idle session releases the hold through this action. Never automatically replay the prompt.
+
+## Which compact command runs?
+
+In the [composer fixture](../packages/rune-app/src/composer/aside_and_focus_tests/builtin_slash.rs),
+the project defines a command named `compact`. Two drafts look identical
+at submission. Compare the [picker's recorded choice](../packages/rune-app/src/composer/picker/commands.rs)
+when [Send](../packages/rune-app/src/composer/actions/send.rs) runs:
+
+1. Paste `/compact`, wait for the catalogue and press Enter to select the
+   built-in item. Press Enter again. With no arguments, the
+   [built-in handler](../packages/rune-app/src/composer/slash_builtin.rs)
+   calls [`compact_session`](../crates/codenomad-client/src/message_actions/session_ops.rs),
+   which posts `{}` to the session's `/compact` endpoint. A successful
+   response in the same scope invalidates the reader. A redirect fails.
+2. Paste `/compact` with a trailing space into the cleared composer.
+   The picker stays closed. With the custom command available and the
+   earlier choice consumed, Enter enqueues `Command::Slash` with name
+   `compact` and empty arguments.
+
+After a rejected custom command, the [restored draft](../packages/rune-app/src/composer/picker/tests/command_recall_and_receipts.rs)
+keeps its custom origin. If the command disappears from the catalogue,
+Send stays blocked until it returns. For built-in compaction, check the
+[activity events](../crates/codenomad-client/src/stream/catalogue/tests.rs):
+both `session.compaction.ended` and `session.compaction.failed` return the
+activity indicator to idle.
 
 ## Asking a side question
 
