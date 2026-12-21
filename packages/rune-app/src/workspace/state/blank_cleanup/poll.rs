@@ -30,7 +30,7 @@ fn sweep_current(ui: &Ui, index: usize, s: &State, sweep: &Sweep) -> bool {
         return false;
     };
     if l.authentication_required
-        || l.catalogue_watch.as_ref().map(|w| w.generation()) != sweep.watch_generation
+        || l.catalogue_watch.as_ref().map(|w| (w.id(), w.generation())) != sweep.watch_generation
     {
         return false;
     }

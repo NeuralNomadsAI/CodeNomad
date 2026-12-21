@@ -104,15 +104,18 @@ fn retry_ready(retry_after: &mut Option<f64>, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn apply_launcher_hints(ui: &mut Ui, s: &mut State, now: f64, keep_unseen: bool) -> bool {
-    let Some((generation, hints)) = s
+    let Some((watch_id, generation, hints)) = s
         .screen
         .launcher()
         .and_then(|l| l.catalogue_watch.as_ref())
-        .map(|watch| watch.take_session_activity())
+        .map(|watch| {
+            let (generation, hints) = watch.take_session_activity();
+            (watch.id(), generation, hints)
+        })
     else {
         return false;
     };
-    apply_hints(ui, s, generation, hints, now, keep_unseen)
+    apply_hints(ui, s, watch_id, generation, hints, now, keep_unseen)
 }
 
 fn observe_entry_local(

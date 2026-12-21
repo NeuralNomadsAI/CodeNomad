@@ -61,6 +61,7 @@ fn discarded_coverage_cancels_an_older_hydration_and_requests_a_fresh_one() {
     tracker.pending_hydration = Some(super::super::PendingHydration {
         workspace_id: "w".into(),
         backend: None,
+        watch_id: 0,
         generation: 0,
         started_at: pending_observation(),
         reply,

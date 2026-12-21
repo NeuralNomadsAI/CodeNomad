@@ -231,6 +231,7 @@ fn dropped_frame_invalidates_both_catalogues_without_changing_connection() {
     ));
     assert!(signals.workspace_overflow.load(SeqCst));
     assert!(signals.session_favorites.load(SeqCst));
+    assert!(signals.session_activity.lock().unwrap().1);
     assert_eq!(signals.generation.load(SeqCst), 3);
     assert_eq!(count.load(SeqCst), 1);
 
@@ -241,6 +242,41 @@ fn dropped_frame_invalidates_both_catalogues_without_changing_connection() {
     assert_eq!(count.load(SeqCst), 2);
     signals.invalidate_all();
     assert_eq!(count.load(SeqCst), 2);
+
+    // Clearing only session_activity overflow and invalidating again must flip it back and wake once.
+    {
+        let mut activity = signals.session_activity.lock().unwrap();
+        assert!(activity.1);
+        activity.1 = false;
+    }
+    signals.invalidate_all();
+    assert!(signals.session_activity.lock().unwrap().1);
+    assert_eq!(count.load(SeqCst), 3);
+    signals.invalidate_all();
+    assert_eq!(count.load(SeqCst), 3);
+}
+
+#[test]
+fn invalidate_all_emits_activity_overflow_and_watch_ids_are_distinct() {
+    let (watch_a, _task_a) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+        Arc::new(|| {}),
+    );
+    let (watch_b, _task_b) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+        Arc::new(|| {}),
+    );
+    assert!(watch_a.id() > 0 && watch_b.id() > 0);
+    assert_ne!(watch_a.id(), watch_b.id());
+
+    watch_a.signals.invalidate_all();
+    let (_, hints) = watch_a.take_session_activity();
+    assert!(
+        hints
+            .iter()
+            .any(|hint| matches!(hint.kind, SessionActivityKind::ActivityOverflow)),
+        "invalidate_all must surface ActivityOverflow so idle_markers schedules active hydration"
+    );
 }
 
 #[test]

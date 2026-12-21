@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct Background {
+    watch_id: u64,
     generation: u64,
     waiting: VecDeque<Cue>,
     reading: Vec<(Cue, Receiver<Option<String>>)>,
@@ -145,9 +146,11 @@ pub(super) fn poll(s: &mut State) {
         .launcher()
         .and_then(|launcher| launcher.catalogue_watch.as_ref())
     {
+        let watch_id = watch.id();
         let (generation, hints) = watch.take_attention();
-        if generation != pending.generation {
+        if (watch_id, generation) != (pending.watch_id, pending.generation) {
             pending = Background {
+                watch_id,
                 generation,
                 ..Default::default()
             };
