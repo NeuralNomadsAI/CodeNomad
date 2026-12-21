@@ -176,8 +176,7 @@ pub(super) async fn route_with_raw(
     lease: Arc<BytesLease>,
 ) {
     let kind = event["type"].as_str().unwrap_or_default();
-    let session = event_session_id(kind, &event["data"])
-        .filter(|s| *s != "global" && crate::opencode::valid_id(s));
+    let session = event_session_id(kind, &event["data"]).filter(|s| *s != "global" && crate::opencode::valid_id(s));
     let form = form_id(kind, &event["data"]);
     let mut resolved = routes.location(generation, kind, session, &event);
     let mut unresolved_session = false;
