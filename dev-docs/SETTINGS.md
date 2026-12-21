@@ -231,6 +231,42 @@ If the count stays at zero, check two things:
 For a missing or unexpected default, trace
 [the first route change](CACHE_REFRESH_CONVENTIONS.md#saving-the-first-notification-route).
 
+## Why does a Web notification have `aria-live="off"`?
+
+Follow `checkNotifications` in the
+[Chromium fixture](../packages/rune-app/fixtures/providers-web/checks-settings-sections.mjs).
+The `tui.toast.show` event creates a **Fixture toast** card. Inspect two
+nodes in the accessibility tree:
+
+| Node | Informational message | Error |
+|---|---|---|
+| [Visible card](../crates/rune-theme-codenomad/src/shell/notices.rs) | `role="status"`, `aria-live="off"` | `role="alert"`, `aria-live="off"` |
+| Announcement with `aria-atomic="true"` | `aria-live="polite"` | `aria-live="assertive"` |
+
+The card exposes the title as its name and the message as its description.
+On Web, [`Inbox::announce_pending`](../packages/rune-app/src/shell/notifications/in_app.rs)
+sends the title and body through `Tx::announce` once per toast record.
+A blank title yields just the body. The [urgency mapping](../crates/rune-theme-codenomad/src/shell/notices/history.rs)
+also assigns `polite` to warnings and successes.
+
+Compare the [inbox test](../packages/rune-app/src/shell/notifications/in_app/tests.rs)
+with the Chromium fixture:
+
+- With history open, `First` and `Second` wait. On resume both are
+  announced once. The history-only entry brings the unread count to three.
+- Two separate `Same error` records produce two assertive announcements.
+  Checking the same records again produces zero.
+- In Chromium, the two-second **Fixture toast** expires while the bell
+  still reports one unread item. The next error brings the count to two.
+
+For a failed save, trace `settings.preferenceSaveFailed` from the
+[settings poll](../packages/rune-app/src/settings/poll.rs) through
+[`variant_for`](../packages/rune-app/src/shell/notifications/messages.rs).
+In the [Chat preset fixture](../packages/rune-app/fixtures/providers-web/checks-providers.mjs),
+selecting **Everything** returns `503` on the configuration PATCH.
+Check the assertive region for **Could not save the preference.** and
+the dialog for **Retry**. Activating Retry sends a PATCH that returns `200`.
+
 ## Counting conversations on the app icon
 
 In the [workspace fixture](../packages/rune-app/src/shell/workspace_hooks.rs),
