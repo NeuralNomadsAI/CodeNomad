@@ -42,13 +42,40 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 
 Notifications reach `packages/rune-app/src/shell/notifications/`; only History-routed notices contribute to its unread count and `platform/notification_badge.rs` projection. The focused conversation's History notices are marked read when viewed and on delivery (`workspace::viewed_session`). System callbacks are one-shot, revoke on drop and revalidate the destination.
 
-**App icon → Show conversation status** (`ui.settings.iconShowsSessionStatus`) switches the icon from unread notices to conversations awaiting input and finished, unseen top-level conversations. `shell::notifications::publish_icon_status` runs after Settings polling, reading `workspace::icon_session_status` to count each conversation once per window. Windows shows Paused while a conversation waits and Busy while one works. Linux sums the per-window counts; mobile hides the option.
+**App icon → Show conversation status** (`ui.settings.iconShowsSessionStatus`)
+switches the icon from unread notices to [conversation counts](#counting-conversations-on-the-app-icon).
+Linux sums the per-window counts; mobile hides the option.
 
 Background Shells and OpenCode logs share the viewport-clamped, non-modal draggable `crates/rune-theme-codenomad/src/output_window.rs`. OpenCode logs are bounded to 128 KiB, read on open or refresh, and cancelled on close or authority change (`settings/opencode/logs.rs`).
 
 Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the localized sponsor page. Keep listener addresses, paths, credentials and conversation data out of bug-report prefills.
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
+
+## Counting conversations on the app icon
+
+In the [workspace fixture](../packages/rune-app/src/shell/workspace_hooks.rs),
+`ses-wait` needs permission and `ses-work` is working. With **Show conversation
+status** enabled, the count is one. Windows shows Paused because waiting
+takes priority over Busy. With just the working conversation, the count
+is zero and the progress indicator can still show Busy.
+
+After Settings polling, [`publish_icon_status`](../packages/rune-app/src/shell/notifications.rs)
+uses the window's open tabs. [`icon_status_by_scope`](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+groups observations by session ID and [attested server](../packages/rune-app/src/workspace/state/idle_markers/authority.rs).
+Tabs without an attested server count separately.
+
+- A pending permission or Form in any contributing tab counts the conversation
+  once as waiting.
+- A finished conversation counts only if every contributing tab reports it
+  as an unseen top-level completion. A child can keep a
+  [sidebar badge](UI_SHELL.md#marking-a-session-tree-as-read) without adding
+  to this count.
+
+In the [two-server fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs),
+viewing `ses_same` on `srv-a` leaves one unseen completion on `srv-b`.
+Compare the [notification tests](../packages/rune-app/src/shell/notifications/tests.rs)
+for the sum: two waiting and one finished produce a count of three.
 
 ## When a SideCar disappears after Delete
 

@@ -62,6 +62,32 @@ If an older root such as `ses_m26` is missing, first check whether
 [the next page arrived](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions).
 The fixture receives that root only on the `older-page` request.
 
+## Marking a session tree as read
+
+Open the context menu on a collapsed parent's chevron and choose
+**Mark as read**. In the [tree fixture](../packages/rune-app/src/shell/sidebar/tests/tree_and_archive.rs),
+the parent, `unread`, `archived` and `level-9` lose their Idle badges.
+`working` stays busy and `level-10` still needs input. The branch stays
+collapsed.
+
+To explain why the chevron can still show activity, trace two decisions:
+
+- **What the chevron shows.** [`descendant_activity`](../packages/rune-app/src/shell/sidebar/badges.rs)
+  groups pending permissions and questions together. They take priority
+  over work (including retries), compaction, interruption and idle, in
+  that order. Archived descendants contribute active work and requests
+  but their Idle and Interrupted badges are omitted from this summary.
+- **What the action clears.** [`known_session_tree`](../packages/rune-app/src/shell/sidebar/rows.rs)
+  starts at the parent and follows known child IDs, visiting each once.
+  At activation the handler checks each ID again and calls
+  [`clear_session_badge`](../packages/rune-app/src/workspace/state/idle_markers/api.rs)
+  only for Idle or Interrupted. This includes hidden descendants such as
+  `archived` in the fixture.
+
+If a badge returns after a refresh, compare the
+[saved acknowledgement](SESSION_RECOVERY.md#display-acknowledgement) with
+the latest native interruption.
+
 ## Adding a child session to favorites
 
 Mark a child as a favorite while a sidebar refresh is in flight. If the
@@ -152,7 +178,9 @@ and starts a check for the new Location.
 - Modules such as Missions and Background Shells use the project's advertised [route families](architecture.md#server-metadata-contract).
 - `packages/rune-app/src/shell/panels.rs` reserves the theme's minimum center width, then fits wanted panels using the theme's preferred and minimum widths with left dock priority. A panel opened without room floats over the conversation; dismissing it preserves the docked choice, and widening can dock it again. Touch layouts remember the wanted panels per orientation. A panel hidden by layout hands focus back to its toggle. Choosing from a floating session panel closes it while Back/Forward keep it open.
 - Session rows (`packages/rune-app/src/shell/{sidebar,session_actions}/`) share favorite, rename, copy ID, reload, archive/restore and delete actions. Pending requests retain branch priority; at each depth a favorite ranks within its siblings while preserving expansion. Session search traverses native session pages in the chosen worktree and archive scope (Unarchived / Archived / All), including subsessions. Bulk deletion rechecks selected results before dispatch.
-- Idle and Interrupted badges (`shell/sidebar/badges.rs`) are keyboard-activatable clear buttons beside each session row. Clicking or sweeping clears Idle and acknowledges Interrupted while preserving active work, retry and pending input/permission. Parent expander chevrons reflect the most urgent descendant state and offer **Mark as read** for the full known session tree in the context menu.
+- Idle and Interrupted badges are keyboard-activatable clear buttons beside
+  each session row. Clicking or sweeping clears Idle and acknowledges
+  Interrupted. For a whole branch, use [Mark as read](#marking-a-session-tree-as-read).
 - The conversation header offers Web Preview whenever a session is active (`packages/rune-app/src/shell/panels/header_menu.rs`). Opening it requests a backend preview when proxying is needed (`packages/rune-app/src/preview/mod.rs`).
 - The session sidebar header groups Back/Forward beside the leading fixed panel toggle, centres Sessions between navigation and trailing New session/Search, and maintains an in-memory per-tab visit history (at most 50 entries, distinct from Previous/Next session list cycling, skipping unavailable/deleted sessions; never add keyboard shortcuts or persistence to this history).
 - Application menus and the title bar live in `packages/rune-app/src/platform/titlebar.rs` and `packages/rune-app/src/platform/titlebar/accelerators.rs`, following the active UI locale. On Windows and Linux local windows render the Rune title bar with menus and window controls; on macOS menus sit in the global menu bar alongside native window controls. The project tab bar holds Settings (`settings/window.rs`), notification history (`shell/notifications.rs`) and Remote connect (`shell/mod.rs` `remote_control_entry`) on desktop and Web; below `640 px` (`packages/rune-app/src/breakpoints.rs`), those three actions fold into the `shell/tab_strip_menu.rs` overflow menu (`…`) with the unread notification badge carried on its trigger.
