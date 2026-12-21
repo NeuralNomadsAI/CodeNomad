@@ -165,7 +165,13 @@ Git diff. The eye opens a preview; row selection can stay in the panel. Workspac
 file previews also open at the project level without an active session,
 replacing the no-session view until closed or a conversation starts
 (`packages/rune-app/src/files/view/actions.rs`, `packages/rune-app/src/shell/mod.rs`).
-Workspace and Git previews replace each other. A session switch, move or confirmed
+On-demand Workspace path lookup (`packages/rune-app/src/files/path_search.rs`)
+exposes `workspace_path_target`, `path_search_query` and `open_workspace_path`
+for the exact selected Workspace checkout even when the Files panel is hidden or
+no session is active, excluding directories, `.git` path segments and
+non-previewable paths (including backslashes on POSIX) and revalidating tab,
+backend, checkout, confirmation and detached-reader state before opening via the
+same reader entry points. Workspace and Git previews replace each other. A session switch, move or confirmed
 checkout removal closes its reader. Switching the Files panel's browsing
 checkout also closes an ordinary file reader, even if the conversation stays
 in place; session previews stay open. Hiding the panel leaves the reader open.

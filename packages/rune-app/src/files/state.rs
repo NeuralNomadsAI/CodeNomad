@@ -97,19 +97,14 @@ impl Tree {
     pub fn directory(&self) -> &str {
         &self.directory
     }
+    pub(super) fn owner(&self) -> Arc<()> {
+        Arc::clone(&self.owner)
+    }
     pub(super) fn bind(&mut self, client: &Http) {
         self.client = Some(client.clone());
     }
     pub(super) fn is_protected_git_path(&self, path: &str) -> bool {
-        if !path.eq_ignore_ascii_case(".git") {
-            return false;
-        }
-        let platform = self.client.as_ref().and_then(Http::server_platform);
-        match platform.as_deref() {
-            Some("macos" | "darwin" | "win32") => true,
-            Some("linux") => path == ".git",
-            _ => path == ".git" || !self.directory.starts_with('/'),
-        }
+        is_protected_git_path_for(self.client.as_ref(), &self.directory, path)
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         let cached: usize = self
@@ -422,6 +417,21 @@ impl Drop for Tree {
         self.cancel();
     }
 }
+pub(super) fn is_protected_git_path_for(
+    client: Option<&Http>,
+    directory: &str,
+    path: &str,
+) -> bool {
+    let case_insensitive = match client.and_then(Http::server_platform).as_deref() {
+        Some("macos" | "darwin" | "win32") => true,
+        Some("linux") => false,
+        _ => !directory.starts_with('/'),
+    };
+    path.split('/').any(|segment| {
+        segment == ".git" || (case_insensitive && segment.eq_ignore_ascii_case(".git"))
+    })
+}
+
 fn descendant(candidate: &str, path: &str) -> bool {
     candidate
         .strip_prefix(path)

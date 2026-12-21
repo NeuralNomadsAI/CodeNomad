@@ -1,5 +1,5 @@
-//! Unified Command Palette ranking and grouping for commands and loaded-session
-//! targets (with the `Group` / `EntryId` seam ready for future file targets).
+//! Unified Command Palette ranking and grouping for commands, loaded-session
+//! targets, and on-demand Workspace file paths.
 use super::{
     commands::{self, Category, CommandItem},
     item_key,
@@ -14,6 +14,7 @@ use std::{
     borrow::Cow,
     cmp::{Ordering, Reverse},
     collections::{BinaryHeap, HashMap},
+    rc::Rc,
 };
 
 pub(super) const MAX_SESSION_RESULTS: usize = 100;
@@ -22,6 +23,7 @@ pub(super) const MAX_SESSION_RESULTS: usize = 100;
 pub(super) enum Group {
     Command(Category),
     Sessions,
+    Files,
 }
 
 impl Group {
@@ -29,6 +31,7 @@ impl Group {
         match self {
             Self::Command(category) => category.label(),
             Self::Sessions => t("commandPalette.category.sessions"),
+            Self::Files => t("commandPalette.category.files"),
         }
     }
 }
@@ -37,6 +40,7 @@ impl Group {
 pub(super) enum EntryId {
     Command(&'static str),
     Session(SessionTarget),
+    File(Rc<str>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +49,10 @@ pub(super) enum Selection {
     Pending,
     /// Pinned to a specific rendered or navigated target; never falls back if missing.
     Pinned(EntryId),
-    /// Current query matched nothing when evaluated; async arrivals never hijack Enter.
+    /// Initial evaluation for this query generation matched nothing; stays inert on Enter
+    /// while pending and may promote the first entry only after a sole Files group displays.
+    InitialEmpty(u64),
+    /// Explicitly empty selection with no automatic promotion.
     Empty,
 }
 
@@ -74,11 +81,16 @@ pub(super) fn session_item_key(target: &SessionTarget) -> String {
     )
 }
 
+pub(super) fn file_item_key(path: &str) -> String {
+    format!("command-palette-file-{path}")
+}
+
 impl PaletteEntry {
     pub(super) fn row_key(&self) -> String {
         match &self.id {
             EntryId::Command(id) => item_key(id),
             EntryId::Session(target) => session_item_key(target),
+            EntryId::File(path) => file_item_key(path),
         }
     }
 
@@ -86,7 +98,7 @@ impl PaletteEntry {
     pub(super) fn command_id(&self) -> Option<&'static str> {
         match self.id {
             EntryId::Command(id) => Some(id),
-            EntryId::Session(_) => None,
+            EntryId::Session(_) | EntryId::File(_) => None,
         }
     }
 
@@ -105,6 +117,25 @@ impl PaletteEntry {
             shortcut_id: item.shortcut_id,
             disabled: item.disabled,
             exact_match,
+        }
+    }
+
+    fn from_file(path: Rc<str>) -> Self {
+        let (description, label) = match path.rsplit_once('/') {
+            Some((dir, name)) => (
+                Some(Cow::Owned(dir.to_owned())),
+                Cow::Owned(name.to_owned()),
+            ),
+            None => (None, Cow::Owned(path.as_ref().to_owned())),
+        };
+        Self {
+            id: EntryId::File(path),
+            label,
+            description,
+            group: Group::Files,
+            shortcut_id: None,
+            disabled: false,
+            exact_match: false,
         }
     }
 }
@@ -358,7 +389,13 @@ pub(super) fn visible_entries_for_query(s: &State, query: &str) -> Vec<PaletteEn
                     ordered.extend(entries);
                 }
             }
+            Group::Files => {}
         }
+    }
+    let file_paths = s.command_palette.files.matching_paths(s, query);
+    ordered.reserve(file_paths.len());
+    for path in file_paths {
+        ordered.push(PaletteEntry::from_file(Rc::clone(path)));
     }
     ordered
 }
@@ -374,14 +411,15 @@ pub(super) fn default_selection(items: &[PaletteEntry]) -> Option<usize> {
 }
 
 /// Resolves the active row index. A pinned selection (`Selection::Pinned`) never falls back to a
-/// different item if that target disappeared, and `Selection::Empty` stays inert on async arrivals.
+/// different item if that target disappeared, and empty selections stay inert until promoted
+/// after display or navigated explicitly.
 pub(super) fn resolve_selection(items: &[PaletteEntry], current: &Selection) -> Option<usize> {
     if items.is_empty() {
         return None;
     }
     match current {
         Selection::Pinned(id) => items.iter().position(|item| &item.id == id),
-        Selection::Empty => None,
+        Selection::InitialEmpty(_) | Selection::Empty => None,
         Selection::Pending => default_selection(items),
     }
 }

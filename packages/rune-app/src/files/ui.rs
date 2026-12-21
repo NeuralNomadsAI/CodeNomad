@@ -74,6 +74,10 @@ impl Ui {
         self.online
     }
 
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+
     pub(crate) fn has_preview(&self) -> bool {
         !self.detached && self.reader.target().is_some()
     }

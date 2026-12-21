@@ -60,6 +60,7 @@
   "codeBlockInline.actions.copy": "复制",
   "commandPalette.category.agentModel": "智能体与模型",
   "commandPalette.category.customCommands": "自定义命令",
+  "commandPalette.category.files": "文件",
   "commandPalette.category.inputFocus": "输入与焦点",
   "commandPalette.category.instance": "实例",
   "commandPalette.category.other": "其他",

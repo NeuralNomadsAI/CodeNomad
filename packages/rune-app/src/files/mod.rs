@@ -7,6 +7,7 @@ pub(crate) mod html_preview;
 mod layout;
 mod links;
 mod markdown_images;
+mod path_search;
 mod presentation;
 pub mod reader;
 pub mod request;
@@ -14,6 +15,9 @@ pub mod search;
 pub mod state;
 mod ui;
 pub(crate) mod view;
+pub(crate) use path_search::{
+    WorkspacePathTarget, open_workspace_path, path_search_query, workspace_path_target,
+};
 pub use ui::Ui;
 pub(crate) use view::tree;
 

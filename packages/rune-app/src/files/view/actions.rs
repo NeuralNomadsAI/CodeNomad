@@ -359,7 +359,7 @@ fn owns(ui: &Ui, directory: &str, path: &str) -> bool {
         && ui.rows.iter().any(|row| row.entry.path == path)
 }
 
-pub(super) fn can_preview(s: &State) -> bool {
+pub(in crate::files) fn can_preview(s: &State) -> bool {
     !s.launcher_replaces_project()
         && s.workspace
             .as_ref()
@@ -372,7 +372,7 @@ pub(super) fn can_preview(s: &State) -> bool {
             .is_some_and(|owner| owner.session_checkout_removed())
 }
 
-pub(super) fn finish_open_preview(s: &mut State, tx: &mut Tx) {
+pub(in crate::files) fn finish_open_preview(s: &mut State, tx: &mut Tx) {
     s.notifications.supersede_navigation();
     #[cfg(target_arch = "wasm32")]
     super::refresh_browser_file_wrap(s);
@@ -380,6 +380,9 @@ pub(super) fn finish_open_preview(s: &mut State, tx: &mut Tx) {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         crate::files::detached::focus(s);
     } else {
+        if crate::preview::is_showing_for_active_session(s) {
+            crate::preview::show_chat(s, tx);
+        }
         crate::git::close_preview(s);
         if let Some(ui) = &mut s.workspace {
             ui.close_mission_reader();

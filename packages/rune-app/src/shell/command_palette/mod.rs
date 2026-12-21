@@ -5,6 +5,9 @@ mod behavior_tests;
 mod commands;
 mod export;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod file_tests;
+mod files;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod p0_tests;
 mod search;
 #[cfg(test)]
@@ -38,7 +41,9 @@ pub(crate) struct Palette {
     open: bool,
     scope: Option<std::rc::Rc<()>>,
     query: TextEdit,
+    query_generation: u64,
     selected: Selection,
+    files: files::FileSearch,
     ignore_pointer_hover: bool,
     last_pointer_pos: Option<(f32, f32)>,
     return_focus: Option<String>,
@@ -53,7 +58,9 @@ impl Palette {
         self.open = false;
         self.scope = None;
         self.query = TextEdit::new("");
+        self.query_generation = self.query_generation.wrapping_add(1);
         self.selected = Selection::Pending;
+        self.files.reset();
         self.ignore_pointer_hover = false;
         self.last_pointer_pos = None;
         self.return_focus = None;
@@ -65,7 +72,9 @@ impl Palette {
     #[cfg(test)]
     pub(in crate::shell) fn query_for_test(&mut self, text: &str) {
         self.query = TextEdit::new(text);
+        self.query_generation = self.query_generation.wrapping_add(1);
         self.selected = Selection::Pending;
+        self.files.reset();
     }
 
     #[cfg(test)]
@@ -80,6 +89,14 @@ impl Palette {
     pub(super) fn selected_session_target(&self) -> Option<&workspace::SessionTarget> {
         match &self.selected {
             Selection::Pinned(EntryId::Session(target)) => Some(target),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn selected_file_path(&self) -> Option<&str> {
+        match &self.selected {
+            Selection::Pinned(EntryId::File(path)) => Some(path.as_ref()),
             _ => None,
         }
     }
@@ -110,7 +127,7 @@ pub(crate) fn is_composing(s: &State) -> bool {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    actions::poll(s, tx) | export::poll(s, tx)
+    files::poll(s, tx) | actions::poll(s, tx) | export::poll(s, tx)
 }
 
 pub(crate) fn measure(s: &mut State, bounds: [f32; 4], tx: &mut Tx) -> bool {
@@ -156,6 +173,8 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     palette.scope = Some(scope);
     palette.query = TextEdit::new("");
     palette.query.focused = true;
+    palette.query_generation = palette.query_generation.wrapping_add(1);
+    palette.files.reset();
     palette.ignore_pointer_hover = true;
     palette.last_pointer_pos = None;
     palette.return_focus = return_focus;
@@ -167,10 +186,21 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
 
 pub(super) fn pin_default_selection(s: &mut State) {
     let items = visible_entries(s);
+    let generation = s.command_palette.query_generation;
     s.command_palette.selected = match default_selection(&items) {
         Some(index) => Selection::Pinned(items[index].id.clone()),
-        None => Selection::Empty,
+        None => Selection::InitialEmpty(generation),
     };
+}
+
+pub(super) fn on_query_edited(s: &mut State, render_locale: &str, tx: &mut Tx) {
+    s.command_palette.query_generation = s.command_palette.query_generation.wrapping_add(1);
+    crate::strings::with_locale(render_locale, || {
+        files::on_query_changed(s);
+        pin_default_selection(s);
+    });
+    s.command_palette.ignore_pointer_hover = true;
+    tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
 }
 
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
@@ -219,7 +249,10 @@ pub(in crate::shell) fn item_disabled(s: &State, id: &str) -> Option<bool> {
 fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
     let items = visible_entries(s);
     if items.is_empty() {
-        s.command_palette.selected = Selection::Empty;
+        let generation = s.command_palette.query_generation;
+        if s.command_palette.selected != Selection::InitialEmpty(generation) {
+            s.command_palette.selected = Selection::Empty;
+        }
         return;
     }
     let next = match resolve_selection(&items, &s.command_palette.selected) {
@@ -252,8 +285,12 @@ fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
 fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
     let items = visible_entries(s);
     let target = if end { items.last() } else { items.first() };
+    let generation = s.command_palette.query_generation;
     s.command_palette.selected = match target {
         Some(item) => Selection::Pinned(item.id.clone()),
+        None if s.command_palette.selected == Selection::InitialEmpty(generation) => {
+            Selection::InitialEmpty(generation)
+        }
         None => Selection::Empty,
     };
     s.command_palette.ignore_pointer_hover = true;
@@ -265,12 +302,28 @@ fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
     }
 }
 
-fn dispatch_entry(s: &mut State, id: EntryId, target: Option<String>, tx: &mut Tx) {
+fn dispatch_entry(
+    s: &mut State,
+    id: EntryId,
+    target: Option<String>,
+    file_target: Option<crate::files::WorkspacePathTarget>,
+    tx: &mut Tx,
+) {
     match id {
         EntryId::Command(command_id) => dispatch_item(s, command_id, target, tx),
         EntryId::Session(session_target) => {
             restore_focus(target, tx);
             if workspace::open_session_target(s, &session_target, tx) {
+                crate::timeline::search::cancel_destination(s);
+            }
+            tx.instant();
+        }
+        EntryId::File(path) => {
+            restore_focus(target, tx);
+            if file_target.as_ref().is_some_and(|path_target| {
+                !blocked_by_higher_modal(s)
+                    && crate::files::open_workspace_path(s, path_target, &path, tx)
+            }) {
                 crate::timeline::search::cancel_destination(s);
             }
             tx.instant();
@@ -340,8 +393,11 @@ pub(super) fn execute_by_entry(s: &mut State, id: &EntryId, tx: &mut Tx) -> bool
     if item.disabled {
         return false;
     }
+    let file_target = matches!(item.id, EntryId::File(_))
+        .then(|| s.command_palette.files.settled_target())
+        .flatten();
     let target = take_closed_state(s);
-    dispatch_entry(s, item.id, target, tx);
+    dispatch_entry(s, item.id, target, file_target, tx);
     true
 }
 
@@ -355,8 +411,11 @@ fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     let id = item.id.clone();
+    let file_target = matches!(id, EntryId::File(_))
+        .then(|| s.command_palette.files.settled_target())
+        .flatten();
     let target = take_closed_state(s);
-    dispatch_entry(s, id, target, tx);
+    dispatch_entry(s, id, target, file_target, tx);
     true
 }
 

@@ -60,6 +60,7 @@
   "codeBlockInline.actions.copy": "コピー",
   "commandPalette.category.agentModel": "エージェントとモデル",
   "commandPalette.category.customCommands": "カスタムコマンド",
+  "commandPalette.category.files": "ファイル",
   "commandPalette.category.inputFocus": "入力とフォーカス",
   "commandPalette.category.instance": "インスタンス",
   "commandPalette.category.other": "その他",

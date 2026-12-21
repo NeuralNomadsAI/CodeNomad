@@ -163,7 +163,7 @@ fn session_id_query_prioritizes_exact_ses_match_without_breaking_command_search(
                 assert_eq!(target.tab_key(), "tab-1");
                 assert_eq!(target.session_id(), "ses_beta_7002");
             }
-            EntryId::Command(_) => panic!("expected session target"),
+            EntryId::Command(_) | EntryId::File(_) => panic!("expected session target"),
         }
         assert!(
             exact[0]

@@ -16,7 +16,9 @@ mod search;
 pub(super) mod transfer;
 mod tree;
 
-pub(super) use actions::{Actions, poll as poll_actions, poll_notices};
+pub(super) use actions::{
+    Actions, can_preview, finish_open_preview, poll as poll_actions, poll_notices,
+};
 pub(crate) use attach::attach_path_to_composer;
 use search::{is_find_shortcut, open_search};
 pub(crate) use tree::tree;

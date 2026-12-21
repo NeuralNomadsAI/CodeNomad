@@ -1,7 +1,7 @@
 use super::{
     CLOSE_KEY, FIELD, actions, blocked_by_higher_modal, close, execute_by_entry, handle_key,
-    palette_open, pin_default_selection, prune_confirm_open,
-    targets::{Group, Selection, resolve_selection, visible_entries},
+    on_query_edited, palette_open, prune_confirm_open,
+    targets::{Group, Selection, default_selection, resolve_selection, visible_entries},
     toggle,
 };
 use crate::{
@@ -65,9 +65,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             }
         })
         .on_change(screen::action_tx(&scope, move |s, tx| {
-            with_locale(render_locale, || pin_default_selection(s));
-            s.command_palette.ignore_pointer_hover = true;
-            tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
+            on_query_edited(s, render_locale, tx);
         }))
         .on_key({
             let scope = scope.clone();
@@ -148,7 +146,32 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             rows.push(row_el);
         }
     }
-    let list = theme::list(title, palette.viewport.1, rows);
+    let mut list = theme::list(title, palette.viewport.1, rows);
+    let reveal_gen = palette.query_generation;
+    if selected.is_none()
+        && palette.selected == Selection::InitialEmpty(reveal_gen)
+        && !items.is_empty()
+        && items.iter().all(|item| item.group == Group::Files)
+    {
+        let reveal_scope = scope.clone();
+        list = list.on_layout_tx(move |s: &mut State, _, tx| {
+            if s.current_scope(&reveal_scope)
+                && palette_open(s)
+                && !blocked_by_higher_modal(s)
+                && s.command_palette.query_generation == reveal_gen
+                && s.command_palette.selected == Selection::InitialEmpty(reveal_gen)
+            {
+                let current_items = with_locale(render_locale, || visible_entries(s));
+                if !current_items.is_empty()
+                    && current_items.iter().all(|item| item.group == Group::Files)
+                    && let Some(first) = default_selection(&current_items)
+                {
+                    s.command_palette.selected = Selection::Pinned(current_items[first].id.clone());
+                    tx.instant();
+                }
+            }
+        });
+    }
     let key_scope = scope.clone();
     let drag_scope = scope.clone();
     Some(theme::modal(
@@ -158,9 +181,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         clear_label,
         screen::action_tx(&scope, move |s, tx| {
             s.command_palette.query = rune::TextEdit::new("");
-            with_locale(render_locale, || pin_default_selection(s));
-            s.command_palette.ignore_pointer_hover = true;
-            tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
+            on_query_edited(s, render_locale, tx);
             tx.focus(FIELD, tx.focus_visible());
         }),
         close_control,
