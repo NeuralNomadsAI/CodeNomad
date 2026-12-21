@@ -55,6 +55,7 @@ pub mod session_actions;
 pub mod session_cleanup;
 pub mod session_goal;
 pub mod session_instructions;
+pub mod session_transfer;
 pub mod settings;
 pub mod sidecars;
 pub mod speech;
