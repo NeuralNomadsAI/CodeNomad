@@ -78,6 +78,7 @@ pub fn choice<S: 'static>(
     choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
 ) -> El {
     segmented::kit_fit(
+        None,
         label,
         options,
         selected,

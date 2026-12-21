@@ -75,6 +75,7 @@ pub fn filter_segments<S: 'static>(
     choose: impl Fn(&mut S, usize) + 'static,
 ) -> El {
     segmented::kit_fit(
+        Some(key),
         label,
         options,
         selected,
@@ -83,7 +84,6 @@ pub fn filter_segments<S: 'static>(
         Some(locale),
         move |s, index, _| choose(s, index),
     )
-    .key(key)
 }
 
 pub fn refresh<S: 'static>(

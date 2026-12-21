@@ -146,13 +146,13 @@ fn filter_segments_require_explicit_commit_and_support_rtl() {
     assert_eq!(roles.iter().filter(|(r, _)| r == "radio").count(), 3);
 
     // Clicking commits the chosen segment.
-    rt.click("segment2");
+    rt.click("stats-tools-2");
     rt.frame(0.02);
     assert_eq!(rt.state.selected, 2);
     assert_eq!(rt.state.commits, vec![2]);
 
     // Arrow navigation in RTL moves focus without auto-committing; Enter commits.
-    rt.update(|_, tx| tx.focus("segment2", true));
+    rt.update(|_, tx| tx.focus("stats-tools-2", true));
     rt.frame(0.02);
     let right = KeyEvent {
         key: Key::Right,

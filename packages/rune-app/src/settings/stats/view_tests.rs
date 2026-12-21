@@ -6,7 +6,7 @@ use super::{
 use crate::strings::with_locale;
 use codenomad_client::settings::stats::{DAY, Snapshot, StatsQuery, StatsScope, ToolMode};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, rune_json::Value};
-use rune_theme_codenomad::layout;
+use rune_theme_codenomad::layout::{self, Layout};
 use serde_json::json;
 
 fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
@@ -67,7 +67,7 @@ fn render_dashboard(dashboard: Dashboard, locale: &'static str, width: f32) -> R
                 with_locale(locale, || {
                     let mut layers = Vec::new();
                     let body = view(cx, s, &mut layers, |s: &mut Dashboard| Some(s));
-                    col().w_full().child(body).children(layers)
+                    col().full_width().child(body).children(layers)
                 })
             })
         },
@@ -471,7 +471,6 @@ fn hide_cancels_filtered_flight_and_return_revalidates_without_workspace_leak() 
     let other_target = Target::fixture(other_backend, "ws-other", None);
     rt.update(|d, tx| {
         assert!(d.poll(Some(&other_target), true, &wake, 4.0, tx));
-        d.suspend();
     });
     assert_eq!(rt.state.scope_filter, StatsScope::Service);
     assert_eq!(rt.state.tools, ToolMode::None);

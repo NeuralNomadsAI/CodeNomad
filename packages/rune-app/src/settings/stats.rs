@@ -227,6 +227,7 @@ impl Dashboard {
         if !visible || !online {
             let lost = self.visible || self.busy;
             self.visible = false;
+            self.picker = false;
             self.stop();
             self.due = None;
             self.stale = true;
@@ -285,65 +286,11 @@ impl Dashboard {
     fn start(&mut self, backend: &crate::backend::Backend, workspace: &str, wake: &rune::Waker) {
         let zone = self.zone.get_or_insert_with(dates::timezone).clone();
         let now_ms = dates::now();
-        if self.is_default_view() {
-            let (cancel, cancelled) = bounded(1);
-            let (out, replies) = bounded(3);
-            self.flight = Some(Flight {
-                cancel,
-                replies,
-                observed: self.invalidation,
-                fresh: false,
-                rejected: false,
-                proof: Proof::default(),
-                kind: FlightKind::Default,
-            });
-            self.busy = true;
-            self.failure = None;
-            let (days, explicit) = (self.days, self.explicit.take());
-            let restore = self.restore;
-            let restore_period = restore && explicit.is_none();
-            for lane in 0..3 {
-                if lane == 1 && !restore {
-                    continue;
-                }
-                let (out, cancelled, wake) = (out.clone(), cancelled.clone(), wake.clone());
-                let (backend, workspace, zone) =
-                    (backend.clone(), workspace.to_owned(), zone.clone());
-                platform::spawn(async move {
-                    let reply = platform::reads::cancellable(&cancelled, async {
-                        match lane {
-                            0 => Reply::Owner(stats::owner(&backend, &workspace).await.ok()),
-                            1 => Reply::Cache(
-                                stats::cached(&backend, &workspace, &zone, explicit)
-                                    .await
-                                    .ok(),
-                            ),
-                            _ => Reply::DefaultFresh(
-                                stats::fresh(
-                                    &backend,
-                                    &workspace,
-                                    &zone,
-                                    days.unwrap_or(7),
-                                    now_ms,
-                                    restore_period || days.is_none(),
-                                )
-                                .await
-                                .map_err(|err| state::classify_error(&err)),
-                            ),
-                        }
-                    })
-                    .await;
-                    if let Some(reply) = reply
-                        && out.send(reply).await.is_ok()
-                    {
-                        wake();
-                    }
-                });
-            }
-            return;
-        }
-
-        let Some(query) = self.build_filtered_query(now_ms) else {
+        let kind = if self.is_default_view() {
+            FlightKind::Default
+        } else if let Some(query) = self.build_filtered_query(now_ms) {
+            FlightKind::Filtered(query)
+        } else {
             self.stop();
             self.snapshot = None;
             self.failure = Some(Failure::InvalidRequest);
@@ -352,7 +299,7 @@ impl Dashboard {
             return;
         };
         let (cancel, cancelled) = bounded(1);
-        let (out, replies) = bounded(2);
+        let (out, replies) = bounded(3);
         self.flight = Some(Flight {
             cancel,
             replies,
@@ -360,18 +307,41 @@ impl Dashboard {
             fresh: false,
             rejected: false,
             proof: Proof::default(),
-            kind: FlightKind::Filtered(query),
+            kind,
         });
         self.busy = true;
         self.failure = None;
-        for lane in 0..2 {
+        let restore = self.restore && matches!(kind, FlightKind::Default);
+        let days = self.days;
+        let explicit = self.explicit.take();
+        for lane in 0..3 {
+            if lane == 1 && !restore {
+                continue;
+            }
             let (out, cancelled, wake) = (out.clone(), cancelled.clone(), wake.clone());
             let (backend, workspace, zone) = (backend.clone(), workspace.to_owned(), zone.clone());
             platform::spawn(async move {
                 let reply = platform::reads::cancellable(&cancelled, async {
-                    match lane {
-                        0 => Reply::Owner(stats::owner(&backend, &workspace).await.ok()),
-                        _ => Reply::FilteredFresh(
+                    match (lane, kind) {
+                        (0, _) => Reply::Owner(stats::owner(&backend, &workspace).await.ok()),
+                        (1, _) => Reply::Cache(
+                            stats::cached(&backend, &workspace, &zone, explicit)
+                                .await
+                                .ok(),
+                        ),
+                        (_, FlightKind::Default) => Reply::DefaultFresh(
+                            stats::fresh(
+                                &backend,
+                                &workspace,
+                                &zone,
+                                days.unwrap_or(7),
+                                now_ms,
+                                (restore && explicit.is_none()) || days.is_none(),
+                            )
+                            .await
+                            .map_err(|err| state::classify_error(&err)),
+                        ),
+                        (_, FlightKind::Filtered(query)) => Reply::FilteredFresh(
                             query,
                             stats::fresh_filtered(&backend, &workspace, &zone, query)
                                 .await

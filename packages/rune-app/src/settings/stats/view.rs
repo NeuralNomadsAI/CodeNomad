@@ -75,7 +75,7 @@ pub(in crate::settings) fn view<S: 'static>(
         controls_disabled,
         loc,
         move |s, index| {
-            if let Some(stats) = access(s)
+            if let Some(stats) = access(s).filter(|stats| stats.visible)
                 && let Some(scope) = scope_from_index(index)
             {
                 stats.select_scope(scope);
@@ -96,7 +96,7 @@ pub(in crate::settings) fn view<S: 'static>(
         controls_disabled,
         loc,
         move |s, index| {
-            if let Some(stats) = access(s)
+            if let Some(stats) = access(s).filter(|stats| stats.visible)
                 && let Some(mode) = tool_mode_from_index(index)
             {
                 stats.select_tools(mode);
@@ -132,9 +132,10 @@ pub(in crate::settings) fn view<S: 'static>(
     let name = period;
     let picker = chrome::stepping_picker("stats-period", name.as_ref(), &options)
         .current(selected)
-        .open(stats.picker)
+        .disabled(controls_disabled)
+        .open(stats.picker && !controls_disabled)
         .on_toggle(move |s| {
-            if let Some(stats) = access(s) {
+            if let Some(stats) = access(s).filter(|stats| stats.visible) {
                 stats.picker = !stats.picker;
             }
         })
@@ -144,7 +145,7 @@ pub(in crate::settings) fn view<S: 'static>(
             }
         })
         .on_choose(move |s, value, _| {
-            if let Some(stats) = access(s)
+            if let Some(stats) = access(s).filter(|stats| stats.visible)
                 && let Some(index) = labels.iter().position(|label| label == value)
             {
                 stats.select(PERIODS[index]);
