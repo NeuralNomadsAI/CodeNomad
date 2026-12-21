@@ -186,7 +186,7 @@ fn move_cancels_pending_hydration_clears_inherited_parent_and_fences_pre_move_lo
         }
 
         let mut sub = tab_for("sub", "/repo/sub", &http.backend, false);
-        let mut parent = tab_for("parent", "/repo", &http.backend, false);
+        let parent = tab_for("parent", "/repo", &http.backend, false);
         let mut dest = tab_for("dest", "/other", &http.backend, false);
 
         // 1. Subproject observes a permission and relays it (inherited) to parent.

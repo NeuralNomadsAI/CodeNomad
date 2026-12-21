@@ -39,7 +39,7 @@ fn open_result(s: &mut State, result_id: u64, directory: &str, index: usize, tx:
     }
 }
 
-fn focus_result(s: &mut State, mut indices: impl Iterator<Item = usize>, tx: &mut Tx) -> bool {
+fn focus_result(s: &mut State, indices: impl Iterator<Item = usize>, tx: &mut Tx) -> bool {
     if !super::actions::can_preview(s) {
         return false;
     }

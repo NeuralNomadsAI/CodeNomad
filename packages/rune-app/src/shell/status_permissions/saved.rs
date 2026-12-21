@@ -52,7 +52,7 @@ impl SavedFailure {
     }
 }
 
-struct BoundTarget {
+pub(super) struct BoundTarget {
     backend: Backend,
     directory: Option<String>,
 }
