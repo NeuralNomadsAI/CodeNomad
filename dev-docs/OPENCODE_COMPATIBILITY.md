@@ -55,6 +55,23 @@ Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text 
 
 The route refuses session IDs starting with `ses_cn_schedule_`. Its session-record check matches the presence of `codenomad.schedule-carrier`, model provider `codenomad-missions-local` or the title **Mission schedule carrier**.
 
+#### Where did the target model and timeout go?
+
+Compare three views of a prompt automation:
+
+1. In the [server test](../packages/server-rs/src/sessions/automations/tests.rs),
+   `aut_watch_1` runs every 15 minutes with a five-minute timeout. The
+   [projection](../packages/server-rs/src/sessions/automations/projection.rs)
+   maps `action.to` to `action.target`, preserving `reviewer` and
+   `google/gemini-helium#high`. The interval stays under `trigger.every`;
+   `timeout` stays at the top level. The extra `secret` field drops out.
+2. In the [client test](../crates/codenomad-client/src/automations.rs),
+   `aut_fail` carries a target model and a 90-second timeout. Its failed
+   outcome puts it ahead of `aut_soon` despite its later due time.
+3. In [Status](../packages/rune-app/src/shell/status_automations/model.rs),
+   `detail_rows` takes the action text from `prompt`. Inspect the parsed
+   `target_model` and `timeout` fields to check the destination and time limit.
+
 ### Contract notes
 
 - The workspace instance proxy returns HTTP 403 before forwarding unlisted method/path pairs (`packages/server-rs/src/opencode/allowlist.txt`, `packages/server-rs/src/opencode_proxy/guards.rs`). This includes OpenCode's native pairing routes (`/api/pair` and `/auth/connect/*`), raw credential export (`GET /api/credential`), raw creation (`POST /api/credential`), generic plugin RPC (`/api/rpc/…`) and `/api/experimental/voice/session`. Credential refusals carry `Cache-Control: no-store`. Backend brokers call native credential export and plugin RPC internally. Ordinary workspace session creation treats an empty body as `{}`, requires a JSON object when a body is supplied, and refuses `parentID` (`packages/server-rs/src/opencode_proxy/mutation/body.rs`).
@@ -138,6 +155,24 @@ with the [plugin ownership tests](../packages/opencode-plugins/src/opencode/desk
 Recreating the presence directory with the same lease name yields a new
 registration and challenge. The old writer must leave another writer's
 replacement request, acknowledgement or scope intact.
+
+## Which conversation receives a job update?
+
+Start with `job_1` in the [event key test](../packages/server-rs/src/events/bridge/tests/mod.rs).
+For `experimental.job.updated`, [`event_session_id`](../packages/server-rs/src/events/bridge/routes.rs)
+uses `data.sessionID` when it is a string and otherwise reads `data.info.sessionID`.
+The nested value `ses_job` puts the update in the `session:ses_job` queue
+alongside the conversation's other events.
+
+[Delivery](../packages/server-rs/src/events/bridge/delivery.rs) validates that
+ID and resolves the Location before checking workspace ownership. With no
+Location in the event or cache, follow `GET /api/session/ses_job`. Without
+a usable session ID, the job needs a local directory in the event itself.
+
+The [routing tests](../packages/server-rs/src/events/bridge/tests/routing.rs)
+exercise the same lookup with session text events. `ses_retry` succeeds
+after one HTTP 500. Two failures for `ses_fail` trigger resynchronization.
+A 404 for `ses_gone` ends the lookup after one request, without a resync.
 
 ## Agent conventions
 
