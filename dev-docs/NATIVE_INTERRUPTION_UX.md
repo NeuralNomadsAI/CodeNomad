@@ -129,7 +129,7 @@ copy. `PagedIdentity` includes the target session so reusing a request
 ID in another session invalidates the old page and copy controls. Paged
 diff, command, and code panes plus overflowing tool lists use the shared
 focusable `tool_card::readable_tool_pane` (`role="region"` with a
-localized label) bounded by `interruption::panel_with_content_cap`
+localized label) bounded by `interruption::panel`
 so keyboard `Tab`, `PageUp`/`PageDown`, `Home`/`End`, and arrows read
 the full text inside the dock without skipping clipped lines.
 

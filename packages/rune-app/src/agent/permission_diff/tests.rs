@@ -1,6 +1,6 @@
 mod purge_and_paging;
 
-use super::super::{Handle, PendingJob, Result, Ui, focused_control_key};
+use super::super::{Handle, PendingJob, Result, Ui, find_a11y, focused_control_key};
 use super::ReviewLoadTarget;
 use crate::{
     State,
@@ -729,19 +729,6 @@ fn guarded_review_load_anchors_focus_preserves_modality_and_respects_refusal_and
         rt.state.agent.as_ref().unwrap().reasons["per_code"].text,
         "x"
     );
-}
-
-fn find_a11y<'a>(
-    tree: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
 }
 
 fn a11y_scroll(rt: &Runtime<State>, key: &str) -> (f64, f64) {

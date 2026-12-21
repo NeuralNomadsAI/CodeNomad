@@ -148,8 +148,7 @@ pub fn view(
     }
     let scope = s.input_scope.clone();
     let collapsed = pending && a.dock_collapsed;
-    let (mut body, pane_max_h) =
-        interruption::panel_with_content_cap(cx, false, pending, a.error, collapsed);
+    let (mut body, pane_max_h) = interruption::panel(cx, false, pending, a.error, collapsed);
     let error_row = a.error.then(|| {
         rune_theme_codenomad::layout::action_row()
             .key("agent-error-row")

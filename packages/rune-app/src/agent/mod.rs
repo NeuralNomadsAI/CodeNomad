@@ -734,3 +734,17 @@ impl Ui {
             .collect()
     }
 }
+
+#[cfg(test)]
+fn find_a11y<'a>(
+    tree: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
+    if tree["key"] == key {
+        return Some(tree);
+    }
+    tree["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| find_a11y(child, key))
+}

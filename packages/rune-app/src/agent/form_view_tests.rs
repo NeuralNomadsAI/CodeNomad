@@ -17,6 +17,7 @@ mod round32_and_form_input;
 mod round9_regressions;
 mod tab_order_and_bounds;
 
+use super::find_a11y as find_node;
 use super::form_view::{actions, fields};
 use crate::{State, agent_api::Form, agent_forms};
 use rune::{Cx, El, Key, KeyEvent, Mods, Runtime, col};
@@ -60,19 +61,6 @@ fn render_form(s: &State, cx: &mut Cx<State>) -> El {
             .child(actions(s, form))
             .children(a.presentation_probe(&s.input_scope))
     })
-}
-
-fn find_node<'a>(
-    tree: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_node(child, key))
 }
 
 fn find_input<'a>(

@@ -295,12 +295,8 @@ pub fn dock_body() -> El {
         .padding(gap)
 }
 
-pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collapsed: bool) -> El {
-    panel_with_content_cap(cx, picker, pending, has_error, collapsed).0
-}
-
 /// Builds the dock panel alongside the maximum height available to `pending-content-*` at the cap.
-pub fn panel_with_content_cap<S>(
+pub fn panel<S>(
     cx: &Cx<S>,
     picker: bool,
     pending: bool,
