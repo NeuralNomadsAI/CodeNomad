@@ -167,6 +167,7 @@ pub(crate) fn conversation_authentication(
 }
 
 pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::Backend) -> bool {
+    super::revoke_pictures_for_connection(s, &expired.client);
     let pin_mismatch = expired.client.tls_pin_mismatch();
     let mut prefs = s.settings.shared.borrow_mut();
     let current = match s.screen.launcher() {
@@ -179,8 +180,6 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
         }
         if expired.client.relayed() {
             drop(prefs);
-            let unbind = s.settings.hooks.unbind_pictures_for_connection;
-            unbind(s, &expired.client);
             s.session_snapshots.clear();
             if let Some(launcher) = s.screen.launcher_mut() {
                 launcher.clear_pending_warm_preview(None);
@@ -215,8 +214,6 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             !pin_mismatch && launcher.start_managed_renewal(expired)
         });
         drop(prefs);
-        let unbind = s.settings.hooks.unbind_pictures_for_connection;
-        unbind(s, &expired.client);
         s.session_snapshots.clear();
         if let Some(launcher) = s.screen.launcher_mut() {
             launcher.clear_pending_warm_preview(None);

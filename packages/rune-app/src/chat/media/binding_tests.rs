@@ -630,7 +630,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
             Env::new(false, 1.0),
         );
 
-        let _tx_a = install_connected_channel(&mut rt, backend_a.clone());
+        let tx_a = install_connected_channel(&mut rt, backend_a.clone());
         drive_until_both_enlarge(&mut rt).await;
         assert_only_two_visible_reads(
             &server_a.reads.lock().unwrap().clone(),
@@ -638,7 +638,30 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
             &expected_b,
         );
 
-        // Open tab 1 on distinct server B so tab 0 (server A) is cached.
+        // Open tab 1 on the same server A (so tab 0 is cached) and tab 2 on distinct server B
+        // (so both server A tabs are cached while server B is active).
+        rt.update(|s, tx| {
+            crate::workspace::new_tab(s, tx);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend_a.clone());
+                l.project = Some(project_a.clone());
+                l.server_id = Some("srv-a".into());
+            }
+            crate::workspace::opened(s, &project_a);
+            s.transcript_display
+                .bind(&backend_a.base, &backend_a.workspace, &backend_a.session);
+            s.messages = prehydrated_messages(&sha_a, &sha_b, &sha_off);
+            s.show_chat();
+        });
+        server_a.reads.lock().unwrap().clear();
+        let _tx_a1 = install_connected_channel(&mut rt, backend_a.clone());
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server_a.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
         rt.update(|s, tx| {
             crate::workspace::new_tab(s, tx);
             if let Some(l) = s.screen.launcher_mut() {
@@ -660,36 +683,36 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
             &expected_b,
         );
 
-        // Switch to tab 2 (blank/Home) so both tab 0 (server A) and tab 1 (server B) are cached,
-        // then expire auth on server A without authentication_required left set on return.
-        rt.update(|s, tx| crate::workspace::new_tab(s, tx));
+        // Expire cached tab 0 (server A) via workspace::poll while server B is active:
+        // server B must stay untouched, while both cached server A tabs (including sibling tab 1
+        // hidden inside the taken workspace UI) are revoked on restore in the same turn.
         server_a.reads.lock().unwrap().clear();
         server_b.reads.lock().unwrap().clear();
-        rt.update(|s, _| {
-            assert!(crate::workspace::unbind_pictures_for_connection(
-                s,
-                &backend_a.client
-            ));
-            assert!(!crate::workspace::unbind_pictures_for_connection(
-                s,
-                &backend_a.client
-            ));
+        tx_a.try_send(Event::authentication_required(backend_a.clone()))
+            .unwrap();
+        rt.update(|s, tx| {
+            assert!(crate::workspace::poll(s, 1.0, tx));
+            assert!(!s.screen.launcher().unwrap().authentication_required);
         });
-
-        // Returning to cached tab 0 (server A) must issue zero reads without authentication_required.
-        rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
-        assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 0);
         settle_quiet(&mut rt).await;
-        assert!(
-            server_a.reads.lock().unwrap().is_empty(),
-            "cached tab on expired server A must not issue reads on return: {:?}",
-            server_a.reads.lock().unwrap()
-        );
-        assert!(!has_both_visible_enlarge_buttons(&rt));
+        assert!(has_both_visible_enlarge_buttons(&rt));
+        assert!(server_b.reads.lock().unwrap().is_empty());
 
-        // Returning to cached tab 1 (server B) must preserve its live connection and reload cleanly.
-        rt.update(|s, tx| crate::workspace::select_index(s, 1, tx));
-        assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 1);
+        for tab in [1, 0] {
+            rt.update(|s, tx| crate::workspace::select_index(s, tab, tx));
+            assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), tab);
+            settle_quiet(&mut rt).await;
+            assert!(
+                server_a.reads.lock().unwrap().is_empty(),
+                "cached server A tab {tab} must not issue reads after hidden auth expiry: {:?}",
+                server_a.reads.lock().unwrap()
+            );
+            assert!(!has_both_visible_enlarge_buttons(&rt));
+        }
+
+        // Returning to cached tab 2 (server B) must preserve its live connection and reload cleanly.
+        rt.update(|s, tx| crate::workspace::select_index(s, 2, tx));
+        assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 2);
         drive_until_both_enlarge(&mut rt).await;
         assert_only_two_visible_reads(
             &server_b.reads.lock().unwrap().clone(),
@@ -697,12 +720,45 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
             &expected_b,
         );
 
+        // Rebind tab 0 and tab 1 on server A, keep tab 1 active (so workspace::poll parks it via
+        // Cache::park), then expire cached tab 0: the parked active tab must also be revoked.
+        rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
+        let tx_a2 = install_connected_channel(&mut rt, backend_a.clone());
+        drive_until_both_enlarge(&mut rt).await;
+        rt.update(|s, tx| {
+            crate::workspace::select_index(s, 1, tx);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend_a.clone());
+                l.server_id = Some("srv-a".into());
+            }
+        });
+        let _tx_a3 = install_connected_channel(&mut rt, backend_a.clone());
+        drive_until_both_enlarge(&mut rt).await;
+        server_a.reads.lock().unwrap().clear();
+        tx_a2
+            .try_send(Event::authentication_required(backend_a.clone()))
+            .unwrap();
+        rt.update(|s, tx| {
+            assert!(crate::workspace::poll(s, 2.0, tx));
+            if let Some(l) = s.screen.launcher_mut() {
+                l.authentication_required = false;
+            }
+            s.show_chat();
+        });
+        settle_quiet(&mut rt).await;
+        assert!(
+            server_a.reads.lock().unwrap().is_empty(),
+            "parked active tab on expired server A must not issue reads: {:?}",
+            server_a.reads.lock().unwrap()
+        );
+        assert!(!has_both_visible_enlarge_buttons(&rt));
+
         // Rebind tab 0 on server A, stash it again, then renew server A's connection (new Http client):
         // renew_connection sets rebind_after_send and must unbind cached old-connection reads until rebound.
         rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
-        let _tx_a2 = install_connected_channel(&mut rt, backend_a.clone());
+        let _tx_a4 = install_connected_channel(&mut rt, backend_a.clone());
         drive_until_both_enlarge(&mut rt).await;
-        rt.update(|s, tx| crate::workspace::select_index(s, 1, tx));
+        rt.update(|s, tx| crate::workspace::select_index(s, 2, tx));
 
         let mut renewed_a = Backend::unauthenticated(&server_a.backend.base).unwrap();
         renewed_a.workspace = "owned".into();

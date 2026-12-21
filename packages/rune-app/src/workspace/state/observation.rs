@@ -201,6 +201,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         s.workspace = Some(ui);
         return false;
     }
+    crate::settings::suspend_workspace_picture_unbinds(s);
     let active = Cache::park(s);
     let active_has_healthy_stream = active.has_healthy_conversation_stream();
     let other_healthy_stream = active_has_healthy_stream
@@ -283,6 +284,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         ui.changed();
     }
     s.workspace = Some(ui);
+    crate::settings::resume_workspace_picture_unbinds(s);
     session_deleted
 }
 
@@ -292,8 +294,10 @@ pub(crate) fn poll_cached_notifications(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     crate::platform::pairing::set_defer_checks(s, true);
+    crate::settings::suspend_workspace_picture_unbinds(s);
     let (mut changed, deleted_by_tab) = poll_cached(s, &mut ui, None, tx);
     s.workspace = Some(ui);
+    changed |= crate::settings::resume_workspace_picture_unbinds(s);
     crate::platform::pairing::flush_deferred_checks(s);
     for (index, id) in deleted_by_tab {
         changed |= drafts::recover_missing_session_draft_in(s, Some(index), &id);
