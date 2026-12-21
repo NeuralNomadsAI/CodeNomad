@@ -5,7 +5,7 @@ import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {activateControl, launchChromium} from '../../../scripts/rune/web-chromium.mjs'
-import {bundleAssetPaths, privateChromiumEnv} from '../../../scripts/rune/web-workspace-policy.mjs'
+import {bundleAssetPaths, privateChromiumEnv, routeGithubStars} from '../../../scripts/rune/web-workspace-policy.mjs'
 import {until} from './fixture-host.mjs'
 
 // 39 independent silent MP3 frames, MPEG-1 Layer III, mono 44.1 kHz, 64 kb/s.
@@ -147,6 +147,7 @@ async function check(page,origin) {
     await role('combobox',label).press('Enter')
     await role('option',name).press('Enter')
   }
+  await routeGithubStars(page, origin)
   await page.goto(`${origin}/?locale=en`)
   await activateControl(page,button('Connect'))
   await activateControl(page,button(`project · ${directory}`))
