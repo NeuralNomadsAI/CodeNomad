@@ -590,3 +590,111 @@ fn guarded_projections_keep_approvals_closed_while_preserving_reject_shortcuts_a
             if pid == "g_reason" && decision == "reject" && msg == "no"
     ));
 }
+
+#[test]
+fn guarded_review_load_anchors_focus_preserves_modality_and_respects_refusal_and_typing() {
+    use rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR;
+
+    let focus_state = |rt: &mut Runtime<State>| {
+        let mut state = (None, false);
+        rt.update(|_, tx| state = (tx.focused().map(str::to_owned), tx.focus_visible()));
+        state
+    };
+    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.02);
+    };
+
+    let loaded = loaded_auto(
+        "per_code",
+        "ses_own",
+        "code",
+        AutomationTrigger::Every {
+            every: "1h".into(),
+            tz: Some("UTC".into()),
+        },
+        AutomationPayload::Code {
+            code: "await tools.check()\n".repeat(1_000).into(),
+            tools: vec!["read".into()],
+        },
+    );
+    let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(vec![deferred_code_auto("per_code", "ses_own")]));
+    });
+
+    // Authority refusal keeps focus on the button without dispatching a read.
+    rt.update(|s, tx| {
+        s.agent.as_mut().unwrap().permissions_lane.trailing = true;
+        tx.focus("permission-review-load", true);
+    });
+    rt.frame(0.02);
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(perm_rx.try_recv().is_err());
+    assert_eq!(
+        focus_state(&mut rt),
+        (Some("permission-review-load".into()), true)
+    );
+    rt.update(|s, tx| {
+        s.agent.as_mut().unwrap().permissions_lane.trailing = false;
+        tx.blur();
+    });
+    rt.frame(0.02);
+
+    // Pointer launch anchors on the title with pointer modality; keys on the anchor never decide.
+    click(&mut rt, "permission-review-load");
+    let (gen1, req1, _) = recv_detail(&perm_rx, None, "per_code");
+    assert_eq!(
+        focus_state(&mut rt),
+        (Some(FORM_FOCUS_ANCHOR.into()), false)
+    );
+    assert!(!rt.state.agent.as_ref().unwrap().reasons["per_code"].focused);
+    for (key, mods) in [
+        (Key::Enter, Mods::default()),
+        (Key::Text(" ".into()), Mods::default()),
+        (
+            Key::Enter,
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        ),
+    ] {
+        press(&mut rt, key, mods);
+        assert!(perm_rx.try_recv().is_err());
+    }
+
+    // Keyboard Retry preserves focus-visible on the anchor and keeps reading controls reachable.
+    apply_detail(&mut rt, "per_code", gen1, req1, None);
+    rt.update(|_, tx| tx.focus("permission-review-retry", true));
+    rt.frame(0.02);
+    press(&mut rt, Key::Enter, Mods::default());
+    let (gen2, req2, _) = recv_detail(&perm_rx, None, "per_code");
+    assert_eq!(focus_state(&mut rt), (Some(FORM_FOCUS_ANCHOR.into()), true));
+    apply_detail(&mut rt, "per_code", gen2, req2, Some(loaded.clone()));
+    rt.frame(0.02);
+    assert_eq!(focus_state(&mut rt), (Some(FORM_FOCUS_ANCHOR.into()), true));
+    assert!(rt.find("permission-review-next").is_some());
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(
+        focus_state(&mut rt),
+        (Some("permission-review-copy".into()), true)
+    );
+
+    // A late detail response never steals focus from a reject-reason field being typed into.
+    rt.update(|s, _| s.agent.as_mut().unwrap().set_dock_collapsed(true));
+    rt.frame(0.02);
+    rt.update(|s, _| s.agent.as_mut().unwrap().set_dock_collapsed(false));
+    rt.frame(0.02);
+    rt.frame(0.02);
+    click(&mut rt, "permission-review-load");
+    let (gen3, req3, _) = recv_detail(&perm_rx, None, "per_code");
+    click(&mut rt, "reason-per_code");
+    press(&mut rt, Key::Text("x".into()), Mods::default());
+    assert!(rt.state.agent.as_ref().unwrap().reasons["per_code"].focused);
+    apply_detail(&mut rt, "per_code", gen3, req3, Some(loaded));
+    assert!(rt.state.agent.as_ref().unwrap().reasons["per_code"].focused);
+    assert_eq!(
+        rt.state.agent.as_ref().unwrap().reasons["per_code"].text,
+        "x"
+    );
+}
