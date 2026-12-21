@@ -332,28 +332,46 @@ also cover a missing CodeNomad route: a plain `404 Not Found` maps to
 - [`Backend::saved_permissions`](../crates/codenomad-client/src/agent_api/saved_permissions.rs)
   accepts an optional directory. Inspect `classify_status` for HTTP failures
   and `decode_saved_permissions` for malformed successful responses.
-- In Rune, **Status → Permissions** hosts the read-only **Always Allow rules**
-  disclosure (`packages/rune-app/src/shell/status_permissions/saved.rs`,
-  `crates/rune-theme-codenomad/src/status_panel/saved_permissions.rs`). It stays
-  collapsed until explicitly expanded (skipping target resolution while folded
-  and idle), works without a selected conversation through
-  `Launcher::project_backend`, and targets strictly the active conversation's
-  checkout (`crate::git::session_checkout`, requiring matching server,
-  connection, workspace, session and directory plus `session_checkout_removed`)
-  or the Launcher project root without falling back to root when placement or
-  selection is pending, attestation is revoked, the Git owner is misaligned, or
-  the checkout is removed. Reads use the
-  visible cancellable budget (`Reads::visible` + `platform::reads::cancellable`)
-  with a dedicated per-request channel dropped on cancel or target change, and
-  rendering checks target identity so a stale snapshot never paints before the
-  next poll. Any refusal or error clears displayed rules, routes `401` through
-  `shell::handle_unauthorized` while preserving the auth message when needed,
-  maps `Forbidden(_)` to a generic access-denied message without inferring
-  global scope, keeps unavailable, workspace-unavailable, auth, too-large and
-  general errors distinct from a confirmed empty list, and offers Retry/Reload.
-  Lists up to 2,000 rules render in a bounded scrollable virtualized viewport
-  with keyboard, touch-target and RTL support, independent of conversation
-  permission mode writes and `settling()`.
+
+### Moving a conversation while saved rules reload
+
+Open **Status → Permissions → Always Allow rules**. In the
+[launcher fixture](../packages/rune-app/src/shell/status_permissions/tests/saved_rules.rs),
+the folded, idle section skips target resolution and sends no request.
+Pressing **Enter** uses [`Launcher::project_backend`](../packages/rune-app/src/launcher/mod.rs)
+to read `/api/workspaces/owned/permission/saved` without `directory`.
+The `edit` rule for `src/*` appears even with no conversation selected.
+
+Now follow `saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses`
+in the same file. The conversation `ses_wt` starts in `/repo/wt-feature`.
+
+1. **Expand, fold, reopen.** The first GET includes the worktree directory.
+   Folding the section disconnects that request. Reopening starts a new
+   read and shows `psv_wt1`, the `shell` rule for `cargo test`.
+2. **Choose Reload saved rules**, then change the conversation directory
+   to `/repo/wt-next` while Git still points at `wt-feature`.
+   [`session_checkout`](../packages/rune-app/src/git/binding.rs) requires
+   matching server, connection, workspace, session and directory.
+   [The view](../packages/rune-app/src/shell/status_permissions/saved.rs)
+   shows loading in place of `psv_wt1` even before the next poll.
+   `apply_poll` drops the old receiver and waits for Git to catch up.
+3. **Check the next request.** It names `/repo/wt-next`. Both worktrees
+   resolve to `proj_wt`. `BoundTarget::matches` compares the directory,
+   backend URL, workspace and connection. Only `psv_wt2` (`edit` on
+   `docs/*`) appears. A late reply to the abandoned reload cannot add
+   `psv_stale`.
+
+Pending selection or placement holds the read. A removed checkout shows
+**Project is no longer available.** Never retry at the root on a mismatch,
+removal or revoked connection. A failed read clears the displayed rules.
+The [poller](../packages/rune-app/src/shell/status_permissions.rs) routes
+`401` through `shell::handle_unauthorized`. `Forbidden` uses a generic
+access-denied message. Keep failures distinct from a confirmed empty list.
+
+Each request uses `Reads::visible` and `platform::reads::cancellable`.
+The [virtualized list](../crates/rune-theme-codenomad/src/status_panel/saved_permissions.rs)
+supports up to 2,000 rules, keyboard, touch and RTL. Reading rules leaves
+the conversation's permission mode and its `settling()` state unchanged.
 
 The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) cover
 permission routes, child and fork copies, and native events
