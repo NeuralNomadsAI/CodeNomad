@@ -8,7 +8,7 @@ pub use platform::device_picker::{Error, Offer};
 type Read = Receiver<(Offer, Result<Arc<[u8]>, Error>)>;
 
 #[derive(Clone)]
-struct ImageTarget {
+pub(super) struct ImageTarget {
     scope: std::rc::Rc<()>,
     draft_epoch: u64,
     range: (usize, usize),
@@ -22,7 +22,7 @@ enum PendingTarget {
 }
 
 impl ImageTarget {
-    fn capture(s: &mut State) -> Self {
+    pub(super) fn capture(s: &mut State) -> Self {
         let draft_epoch = s.composer.sync_draft_epoch(&s.draft);
         Self {
             scope: s.input_scope.clone(),
@@ -32,7 +32,13 @@ impl ImageTarget {
         }
     }
 
-    fn matches(&self, other: &Self) -> bool {
+    pub(super) fn matches_quick(&self, s: &mut State) -> bool {
+        std::rc::Rc::ptr_eq(&self.scope, &s.input_scope)
+            && s.composer.sync_draft_epoch(&s.draft) == self.draft_epoch
+            && s.draft.range() == self.range
+    }
+
+    pub(super) fn matches(&self, other: &Self) -> bool {
         std::rc::Rc::ptr_eq(&self.scope, &other.scope)
             && self.draft_epoch == other.draft_epoch
             && self.range == other.range
@@ -66,6 +72,7 @@ pub struct Device {
     pub(super) clipboard: Option<super::clipboard::Read>,
     queued: VecDeque<(Offer, PendingTarget)>,
     read: Option<(Read, PendingTarget)>,
+    pub(super) range_snapshot: Option<super::line_snapshot::Pending>,
     pub(crate) choosing: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) owner: std::rc::Rc<()>,
@@ -84,7 +91,10 @@ impl Device {
     }
 
     fn file_work(&self) -> bool {
-        self.choosing || self.read.is_some() || !self.queued.is_empty()
+        self.choosing
+            || self.read.is_some()
+            || !self.queued.is_empty()
+            || self.range_snapshot.is_some()
     }
 
     pub fn clear_notice(&mut self) {
@@ -98,6 +108,22 @@ impl Device {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cancel_clipboard(&mut self) {
         self.clipboard = None;
+    }
+
+    pub(crate) fn cancel_pending_input(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.clipboard = None;
+        }
+        self.range_snapshot = None;
+    }
+
+    pub(crate) fn cancel_range_snapshot(&mut self) {
+        self.range_snapshot = None;
+    }
+
+    pub(crate) fn has_range_snapshot(&self) -> bool {
+        self.range_snapshot.is_some()
     }
 
     pub fn cancel(&mut self) {
@@ -160,7 +186,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         return false;
     }
-    let mut changed = false;
+    let mut changed = super::line_snapshot::poll(s, tx);
     #[cfg(target_arch = "wasm32")]
     if let Some(choice) = &s.composer.device.browser {
         match choice.result.try_recv() {

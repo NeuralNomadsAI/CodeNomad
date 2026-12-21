@@ -92,8 +92,7 @@ impl State {
         self.composer.agent_search = TextEdit::new("");
         self.composer.thinking_picker = None;
         self.composer.model_picker_active = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        self.composer.device.cancel_clipboard();
+        self.composer.device.cancel_pending_input();
         if let Some(a) = self.agent.as_mut() {
             a.close_picker();
         }

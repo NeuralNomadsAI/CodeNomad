@@ -79,19 +79,55 @@ dock's controls reachable.
   or extra-key guarded requests project as `codenomadReviewUnavailable: true`
   (`PermissionReviewDetail::Unavailable`), blocking `once`/`always` while
   preserving `reject` by exact `(session, id)`.
-- Before `POST .../permission/:id/reply`, `Backend::agent_action` re-reads the
-  owning session queue (and detail when deferred or guarded) and verifies exact
-  equality of `action`, `resources`, `save`, `diff`, and `detail`
-  (`crates/codenomad-client/src/agent_api/actions.rs`). For `v2` servers it sends
-  `x-codenomad-permission-review: v2` with a `v2:<sha256>` proof bound to
-  `(session, request_id, action, resources, save, diff, detail)` in
-  `x-codenomad-permission-diff`. Guarded categories fail closed without `v2` on
-  both client and server (HTTP 409 `permission_review_required` for `v1`/legacy
-  approvals, HTTP 409 `permission_review_changed` on any decisive mutation, zero
-  automatic replay), while ordinary permissions remain compatible with `v1` diff
-  proofs (`permission_diff_changed`). Rune keeps dock approvals closed on guarded
-  `PermissionReviewDetail` requests while preserving `reject`. Durable receipts
-  exclude `metadata` and `save`.
+
+## Did a permission reply reach the server?
+
+Start with the [dock fixture](../packages/rune-app/src/agent/shortcut_tests/diff_review.rs).
+For a protected request, [`can_reply_permission`](../packages/rune-app/src/agent/actions.rs)
+blocks `once` and `always` even with a complete publication detail. With
+the owning session online and the queue ready, **Deny** still sends `reject`.
+The approval examples below call the client directly.
+
+### Count the reply POSTs
+
+Follow `per_art` and `per_auto` in the
+[client fixtures](../crates/codenomad-client/src/agent_api/tests/permission_review_v2_tests.rs).
+Both summaries in `ses_1` defer the details. Before approving,
+[`Backend::agent_action`](../crates/codenomad-client/src/agent_api/actions.rs)
+reads the owning session's queue again. It fetches detail for a deferred
+diff or detail, an expected protected detail, or a list without `v2`.
+
+| Change during review | Requests to `POST .../permission/:id/reply` |
+|---|---|
+| `per_art` changes from `github-gist:public` to `github-gist:private` on the detail read. | Zero. The reviewed destination and visibility must still match. |
+| `per_auto` changes from 04:00 UTC daily to every minute. | Zero, even with identical code and tools. |
+| Restore the original details. | One `always` for `per_art` with its exact `save` scope and one `once` for `per_auto`. |
+| In the conflict fixture the server answers `409 permission_review_changed`. | One approval attempt. The client never replays it. The fixture's other POST is the rejection of `per_bad`. |
+
+### Identify which check stopped approval
+
+The client compares `action`, `resources`, `save`, `diff` and `detail`.
+For `v2` it sends `x-codenomad-permission-review: v2` and a
+[`v2:<sha256>` proof](../crates/codenomad-client/src/agent_permissions/review_projection.rs)
+in `x-codenomad-permission-diff`, binding those fields to the session and
+request ID. The [proxy](../packages/server-rs/src/opencode_proxy/mutation/finalize.rs)
+checks the headers and [reads the live request](../packages/server-rs/src/opencode/controls.rs)
+before forwarding. Compare the [server cases](../packages/server-rs/src/opencode/controls/review_tests.rs):
+changing just the title of `per_art_1` with the same ID and diff gives
+`409 permission_review_changed`. A `v1` or legacy approval of the original
+protected request gives `409 permission_review_required`.
+
+For a saved server, check the [relay fixture](../packages/server-rs/src/previews/backend/relay_tests.rs):
+only a single `v2` response header on a session permission list or detail
+GET passes through. In the client's `v1` case, `per_auto_stripped` looks
+like an ordinary shell command in the list. The detail reveals an unattended
+automation and stops approval. The ordinary `per_ord` edit still accepts
+a `v1` diff proof; a changed diff yields `permission_diff_changed`.
+
+For `reject`, the client skips the approval comparison. The proxy checks
+the exact pending session and request through the
+[denial reader](../packages/server-rs/src/opencode/controls/denial.rs).
+Durable receipts exclude `metadata` and `save`.
 
 ## Replying to a native Form
 
@@ -204,9 +240,9 @@ closed choices).
   guard or falling through until the window elapses or the user interacts in the
   dock (pointer selection, arrow/Tab navigation, `Space` on choices,
   `Shift+Enter`, or editing the custom input including `Mod+V`/`X`/`Z`).
-  Deliberate pointer clicks on a painted `answer-question` stay immediate. Keys
-  during `forms_locked()`, on repeat (`tx.key_repeat()`), during IME
-  composition, behind a modal/overlay or inside a text input are blocked.
+  Deliberate pointer clicks on a painted `answer-question` stay immediate.
+  Keyboard submission requires an unlocked form, a fresh key press and
+  no active IME composition or blocking overlay.
 - **Digits `1–9`, `Enter` and `Mod+Enter`.** Dock dispatch in
   [`dock_keys.rs`](../packages/rune-app/src/agent/dock_keys.rs) reuses focus
   helpers in [`focus.rs`](../packages/rune-app/src/agent/focus.rs) and choice
@@ -216,8 +252,7 @@ closed choices).
   `'1'..='9'`: it targets the focused field (or the sole field), submitting a
   single-choice sole question after the guard, advancing multi-question radios,
   toggling multiselects, and focusing `custom-{key}` on `n + 1` when `custom` is
-  enabled. Bare `Enter` acts only on focused choice cards (`focused_form_choice`)
-  and the `Submit` button: on a choice card, `Shift+Enter` selects or toggles
+  enabled. On a focused choice card (`focused_form_choice`), `Shift+Enter` selects or toggles
   without submitting, while bare `Enter` advances or submits on the last/only
   question only when every field has an answer (otherwise focusing the first
   unanswered field). Dock disclosures (`pending-toggle`,
@@ -225,19 +260,6 @@ closed choices).
   activation, `Submit` keeps deliberate optional submission, `Mod+Enter` accepts
   `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while rejecting standalone
   `logo` on Questions and Forms, and permission shortcuts stay unchanged.
-- **Multiline scalar Question custom editor.** When `is_question_form(form)` is
-  true, [`form_view/scalar.rs`](../packages/rune-app/src/agent/form_view/scalar.rs)
-  renders a scalar choice field's custom input through
-  [`form_controls::question_custom_textarea`](../crates/rune-theme-codenomad/src/form_controls/text_edit.rs)
-  using `toolCall.question.custom.label` and
-  `toolCall.question.custom.placeholder`: it starts at one line, auto-grows up
-  to six lines before scrolling internally with caret tracking, preserves typed
-  and pasted line breaks and commas verbatim within `MAX_FORM_EDITOR_UTF16`,
-  inserts a new line on `Enter` / `Shift+Enter`, keeps `Tab` in form focus
-  order, and submits through the dock's `Mod+Enter` handler (subject to the
-  same 800 ms arrival and IME guards). Multiselect custom inputs, ordinary or
-  unmarked Forms, and permissions keep their existing single-line / compact
-  controls.
 - **Passive Question prompt Markdown.** When `is_question_form(form)` is true,
   [`form_view.rs`](../packages/rune-app/src/agent/form_view.rs) passes the raw
   non-blank field description (`raw_field_description`, preserving leading
@@ -255,10 +277,40 @@ closed choices).
   plain text without truncation. Generic Forms stay plain text via
   `form_controls::question_prompt`.
 
-Witnesses in
-[`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs)
-and
-[`question_guards.rs`](../packages/rune-app/src/agent/shortcut_tests/question_guards.rs).
+### Does Enter add a line or submit the answer?
+
+Follow `q-custom` in the [keyboard fixture](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs).
+This verified Question has two choices and allows a custom answer.
+
+1. Focus the `fast` choice and press **3**. `DigitPlan::JumpCustom`
+   records an interaction and focuses **Mode · Custom answer**. Inside
+   the editor, digits are text.
+2. Type `alpha, beta`, press **Enter**, type `line 2`, then press
+   **Shift+Enter**. Paste lines 3 through 8. The draft keeps the comma
+   and normalizes the pasted CRLF between lines 3 and 4 to LF.
+   The reply queue is still empty.
+3. The [scalar field](../packages/rune-app/src/agent/form_view/scalar.rs)
+   uses [`question_custom_textarea`](../crates/rune-theme-codenomad/src/form_controls/text_edit.rs).
+   It grows from one to six lines, then scrolls internally to keep the
+   caret on line 8 in view. **Tab** moves focus. The input budget is
+   [20,480 UTF-16 units](../crates/rune-theme-codenomad/src/form_controls/clamp.rs).
+4. Press **Ctrl+Enter**. `handle_preview_key` checks the submit shortcut
+   before handing ordinary Enter to the editor. The fixture receives
+   `Action::Answer` for `q-custom` with all eight lines in one `q0`
+   string and `Some(FormKind::Question)`.
+
+Compare the other inputs in that fixture:
+
+| Request | Action | Result |
+|---|---|---|
+| `q-early` | Focus the prefilled editor and immediately press **Ctrl+Enter**. | The 800 ms guard consumes the shortcut. The text stays `prefilled` and the queue stays empty. |
+| `q-early` | After the guard expires, start IME composition and press **Enter**, then **Ctrl+Enter**. | The draft and reply queue remain unchanged. |
+| `q-multi` | Paste `one` and `two` on separate lines into **Targets · Other values**. | The [single-line field](../packages/rune-app/src/agent/form_view/multiselect.rs) holds `one two`. Use commas to separate values. |
+| `f-plain` | Paste `a` and `b` on separate lines into the same scalar field shape with `kind: None`. | **Mode · Other values** holds `a b`. |
+
+If the request changes while the editor is open, check the
+[replacement and focus cases](../packages/rune-app/src/agent/shortcut_tests/question_guards.rs)
+and [the final Form check](#the-same-form-id-now-describes-a-different-request).
 
 ## Pending recovery
 
@@ -309,15 +361,7 @@ are separate read-only annotations. Rune appends per-message receipts only
 to assistant rows, outside tool rendering; the session-level disclosure holds
 unanchored receipts. Message copy, search and speech use native message bodies
 and parts, separate from the annotations
-(`packages/rune-app/src/chat/reading/anchor.rs`,
-`packages/rune-app/src/chat/receipts/tests.rs`). Receipt-change events dirty the
-affected scopes and reconnect dirties all receipt scopes. A completion
-overtaken by invalidation is discarded. Automatic refresh starts at the
-first page in the shared background lane for scopes in view. An off-screen
-message scope can stay dirty until its row is shown
-(`packages/rune-app/src/chat/receipts.rs`).
-**Load more decisions** follows the server cursor one bounded,
-ownership-checked page at a time, including through empty pages.
+(`packages/rune-app/src/chat/reading/anchor.rs`).
 Other Forms are presented through the request dock.
 
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and settlements
@@ -348,6 +392,34 @@ Reconnect enumerates loaded Locations, checks registered ownership and
 captures snapshots only for requests still in the permission queues.
 Receipts for deletions missed during disconnect remain on disk
 (`packages/server-rs/src/sessions/receipts/recovery.rs`).
+
+### Why did the decision count drop after switching tabs?
+
+**Session permission decisions** counts the unanchored receipts currently
+loaded in the [session disclosure](../packages/rune-app/src/chat/receipts/view.rs).
+Follow `ses_fixture` in the [receipt tests](../packages/rune-app/src/chat/receipts/tests.rs):
+
+1. The first `unanchored=true` read returns `one` and cursor `page-b`.
+   **Load more decisions** follows that cursor and adds `two`. The count is 2.
+2. Hide the tab. A [receipt change](../packages/rune-app/src/chat/events/workspace.rs)
+   with `message: None` marks the session list dirty. The hidden tab
+   consumes the event without starting a request.
+3. Return to the conversation. The automatic read starts at page one,
+   without a cursor. Both receipts remain visible until the response
+   replaces the list with `one` and a new cursor, `page-c`. The count is 1.
+4. Choose **Load more decisions** again. Only now does the client request
+   `page-c`. The count returns to 2 and the next cursor is `page-d`.
+
+On [reconnect](../packages/rune-app/src/chat/events/connection.rs) every
+tracked scope becomes dirty. [`Receipts::poll`](../packages/rune-app/src/chat/receipts.rs)
+discards results overtaken by invalidation and refreshes visible scopes
+through the background read queue. An off-screen message can wait until
+its row returns. First pages replace the list; subsequent pages append
+previously unseen request IDs.
+
+Check `next` even on an empty page. In the ten-page fixture `page-8`
+returns no rows and points to `page-9`. Following that cursor adds
+`receipt-128`, the 129th decision, and ends pagination.
 
 ## Conversation permissions
 
