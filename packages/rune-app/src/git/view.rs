@@ -16,7 +16,7 @@ use crate::{
 use codenomad_client::git::{Repository, Section};
 use rune::{El, Tx, col, el, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, git_panel as theme,
+    Space, TextRole, catalogue, files_panel, git_panel as theme,
     git_panel::ButtonLook::{Neutral, SubmitWithIcon},
     layout::{self, Layout},
 };
@@ -90,8 +90,8 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
     if ui.mode == Mode::Changes && ui.changes.ready() {
         tools = tools.child(theme::count(file_count(ui.changes.count())).key("git-count"));
     }
-    let mut panel = theme::panel()
-        .key(theme::PANEL_KEY)
+    let mut panel = files_panel::panel()
+        .key(files_panel::PANEL_KEY)
         .role("region")
         .label(title)
         .child(context)
@@ -132,7 +132,7 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         }
     }
     let body = if ui.mode == Mode::Workspace {
-        theme::body(workspace)
+        files_panel::body(workspace)
     } else if ui.repository() == Repository::Uninitialized {
         let mut init = button(
             s,
@@ -157,14 +157,17 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             )
             .child(layout::action_row().pad(Space::Md).child(init))
     } else {
-        theme::body(match ui.mode {
+        files_panel::body(match ui.mode {
             Mode::Changes => changes_panel::view(s, ui, width, &mut overlay),
             Mode::History if ui.history.selected.is_some() => detail::view(s, ui),
             Mode::History => history::view(s, ui),
             Mode::Workspace => el(),
         })
     };
-    theme::dock(theme::with_overlays(panel.child(body), overlay), width)
+    theme::dock(
+        files_panel::with_overlays(panel.child(body), overlay),
+        width,
+    )
 }
 
 pub(crate) fn discard_overlay(s: &State) -> Option<El> {

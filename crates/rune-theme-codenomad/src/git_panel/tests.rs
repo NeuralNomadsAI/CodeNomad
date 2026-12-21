@@ -21,7 +21,7 @@ fn scroll_returns_to_last_offset_after_the_view_unmounts() {
         );
         if !test.hidden {
             root = root.child(
-                saved_scroll::<Test>("list", &test.bookmark)
+                crate::primitives::saved_scroll::<Test>("list", &test.bookmark)
                     .children((0..100).map(|n| text(format!("entry {n}")))),
             );
         }
@@ -331,109 +331,4 @@ fn split_wrap_explanation_is_reachable_by_tab_without_enabling_wrap() {
         press(rune::Key::Enter);
         assert_eq!(rt.state.1, usize::from(!split));
     }
-}
-
-#[test]
-fn small_height_panel_reaches_body_actions_top_bars_and_picker_overlay() {
-    struct Test {
-        bookmark: ScrollBookmark,
-        picker_open: bool,
-        chosen: String,
-        body_clicks: usize,
-        bar_clicks: usize,
-    }
-    let state = Test {
-        bookmark: ScrollBookmark::default(),
-        picker_open: false,
-        chosen: "main".into(),
-        body_clicks: 0,
-        bar_clicks: 0,
-    };
-    let mut rt = rune::Runtime::new(
-        state,
-        |s, cx| {
-            crate::layout::render(cx, |_| {
-                let mut overlays = Vec::new();
-                let labels = vec!["main".to_owned(), "other".to_owned()];
-                let picker = worktree_picker(
-                    &labels,
-                    Some(&s.chosen),
-                    "Worktree",
-                    None,
-                    340.0,
-                    s.picker_open,
-                    false,
-                    |s: &mut Test| s.picker_open = !s.picker_open,
-                    |s: &mut Test| s.picker_open = false,
-                    |s: &mut Test, label, _| {
-                        s.chosen = label.to_owned();
-                        s.picker_open = false;
-                    },
-                    &mut overlays,
-                );
-                let top = context()
-                    .key("git-context")
-                    .child(
-                        crate::layout::action_row()
-                            .child(branch("repo".into()).key("git-branch"))
-                            .child(
-                                header_icon_button(
-                                    &REFRESH_CW,
-                                    "Refresh",
-                                    false,
-                                    None,
-                                    |s: &mut Test, _| s.bar_clicks += 1,
-                                )
-                                .key("git-refresh"),
-                            ),
-                    )
-                    .child(picker);
-                let mode_bar = tools().key("git-tools").child(
-                    fit_modes(
-                        &["Workspace", "Changes", "Commits"],
-                        "Files",
-                        Some(0),
-                        340.0,
-                        |_: &mut Test, _, _| {},
-                    )
-                    .key("git-mode"),
-                );
-                let rows = saved_scroll::<Test>("inner-list", &s.bookmark)
-                    .children((0..30).map(|n| {
-                        crate::layout::button(&format!("row {n}"), false, move |s: &mut Test| {
-                            if n == 29 {
-                                s.body_clicks += 1;
-                            }
-                        })
-                        .key(format!("row-{n}"))
-                    }))
-                    .hover_scrollbar();
-                let root = panel()
-                    .key(PANEL_KEY)
-                    .child(top)
-                    .child(mode_bar)
-                    .child(body(rows));
-                dock(with_overlays(root, overlays), 340.0)
-            })
-        },
-        (340.0, 177.0),
-        rune::Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-
-    rt.update(|_, tx| tx.focus("row-29", true));
-    rt.frame(0.0);
-    rt.click("row-29");
-    assert_eq!(rt.state.body_clicks, 1);
-
-    rt.update(|_, tx| tx.scroll_into_view("git-refresh"));
-    rt.frame(0.0);
-    rt.click("git-refresh");
-    assert_eq!(rt.state.bar_clicks, 1);
-
-    rt.click("git-worktree-trigger");
-    assert!(rt.state.picker_open);
-    rt.click("option1");
-    assert!(!rt.state.picker_open);
-    assert_eq!(rt.state.chosen, "other");
 }

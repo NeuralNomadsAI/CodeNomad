@@ -370,9 +370,18 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
             .is_none()
     );
 
+    rt.update(|_, tx| tx.scroll_into_view("git-worktree-trigger"));
+    rt.frame(0.0);
+    rt.click("git-worktree-trigger");
+    assert!(rt.state.git.owner.as_ref().unwrap().picker);
+    rt.click("option1");
+    assert!(!rt.state.git.owner.as_ref().unwrap().picker);
+    assert_eq!(rt.state.git.owner.as_ref().unwrap().slug, "other");
+
     rt.update(|s, _| {
         let owner = s.git.owner.as_mut().unwrap();
         owner.mode = Mode::Changes;
+        owner.slug = "root".into();
         owner.accept(
             Lane::Worktrees,
             Value::Worktrees(Worktrees {
@@ -393,6 +402,7 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
         *owner.requests.slot_mut(Lane::Worktrees) = Default::default();
     });
     rt.frame(0.0);
+    assert!(rt.state.git.owner.as_ref().unwrap().can_mutate());
     rt.update(|_, tx| tx.scroll_into_view("git-init"));
     rt.frame(0.0);
     rt.click("git-init");

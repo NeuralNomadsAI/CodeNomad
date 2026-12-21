@@ -22,7 +22,7 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
     )
     .build();
     let filter_bar = theme::filter_bar(filter_input).key("git-filter-bar");
-    let mut body = theme::saved_scroll::<State>("git-history-list", &ui.history_scroll);
+    let mut body = files_panel::saved_scroll::<State>("git-history-list", &ui.history_scroll);
     let filter = (!ui.filter.text.is_empty()).then(|| ui.filter.text.to_lowercase());
     let has_commits = ui
         .history
