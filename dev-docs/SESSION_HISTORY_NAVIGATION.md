@@ -125,6 +125,32 @@ When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
 
+### Which messages survive a jump while the agent is replying?
+
+In the [timeline fixture](../packages/rune-app/src/timeline/tests/anchors_and_paging.rs),
+the reader queues `stale_pre_anchor` while a jump to `anchored` is pending.
+Another message, `post_anchor_live`, arrives as the UI accepts the jump.
+Look at the transcript twice: immediately after installation it contains
+only `anchored`; after the next chat poll it also contains `post_anchor_live`.
+
+The order in [`admit_window`](../packages/rune-app/src/timeline/navigation/jump.rs)
+explains the difference. For a current jump with a visible destination:
+
+1. The [reader](../packages/rune-app/src/chat/reader/sync.rs) drains events
+   from the previous window, retaining inbox and user message IDs needed
+   to settle pending sends.
+2. `accept()` checks the history revision and signals the waiting
+   [client](../crates/codenomad-client/src/timeline/jump.rs). The client can
+   resume sending events before the UI installs the page.
+3. [`install_anchor`](../packages/rune-app/src/chat/reader/pages.rs)
+   installs the window and leaves those new events queued for the chat poll.
+
+The same decision controls [recent errors](DESKTOP_SPEECH.md#why-a-failed-command-can-be-missing-from-recent-errors).
+In the [client fixture](../crates/codenomad-client/src/timeline/tests.rs),
+accepting a window marked `latest` replaces `known execution error` with
+`from the offered window`. Invalidate the history revision or supersede
+the jump before acceptance and the original error survives.
+
 ### Cold session selection and fast tail
 
 Choose a known session with no warm snapshot. The
