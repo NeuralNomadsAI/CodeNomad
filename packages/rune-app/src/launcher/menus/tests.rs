@@ -98,6 +98,162 @@ fn active_saved_tab_renames_only_existing_rows_without_a_display_snapshot() {
     });
 }
 
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[test]
+fn remember_kept_recent_updates_optimistic_snapshot_while_primary_write_is_in_flight() {
+    use crate::{backend::Backend, files::test_http::Http, launcher, platform};
+    use codenomad_client::settings::servers::RemoteServerProfile;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let profile: RemoteServerProfile = serde_json::from_value(json!({
+            "id": "srv-remote",
+            "name": "Remote",
+            "baseUrl": "http://127.0.0.1:9/"
+        }))
+        .unwrap();
+        let remote = Backend::unauthenticated(&profile.base_url).unwrap();
+        let mut s = crate::init();
+        let mut l = launcher::Launcher::fixture();
+        l.connection = Some(http.backend.clone());
+        l.server_id = Some("home".into());
+        launcher::saved_server::activate(
+            &mut l,
+            Some(launcher::saved_server::Selection::fixture_connected(
+                profile,
+                remote,
+                "remote".into(),
+            )),
+        );
+        s.screen = crate::Screen::Launcher(Box::new(l));
+        crate::settings::fixture_state(
+            &mut s,
+            json!({
+                "recentFolders": [],
+                "remoteServers": [{
+                    "id": "srv-remote",
+                    "name": "Remote",
+                    "baseUrl": "http://127.0.0.1:9/"
+                }]
+            }),
+        );
+
+        super::remember_kept_recent(
+            &mut s,
+            &http.backend,
+            "/tmp/cn-primary-bg",
+            100,
+            Some("BG Kept"),
+        );
+        assert_eq!(s.screen.launcher().unwrap().recent_writes.len(), 1);
+        assert_eq!(
+            crate::settings::recent_folders(&s),
+            vec![(
+                "/tmp/cn-primary-bg".into(),
+                Some(100),
+                Some("BG Kept".into())
+            )]
+        );
+
+        let read = http.accept().await;
+        assert!(
+            read.header
+                .starts_with("GET /api/storage/state/ui?authoritative=1 ")
+        );
+        read.reply(200, json!({"recentFolders": []})).await;
+
+        let patch = http.accept().await;
+        assert!(patch.header.starts_with("PATCH /api/storage/state/ui "));
+        assert_eq!(
+            patch.body,
+            json!({"recentFolders": [{"path": "/tmp/cn-primary-bg", "lastAccessed": 100, "projectName": "BG Kept"}]})
+        );
+
+        // A second Keep while the first PATCH is still in flight coalesces into q.rows and
+        // updates the local settings snapshot optimistically before the server replies.
+        super::remember_kept_recent(
+            &mut s,
+            &http.backend,
+            "/tmp/cn-primary-bg-2",
+            200,
+            Some("BG Kept 2"),
+        );
+        assert_eq!(s.screen.launcher().unwrap().recent_writes.len(), 1);
+        assert_eq!(
+            crate::settings::recent_folders(&s),
+            vec![
+                (
+                    "/tmp/cn-primary-bg-2".into(),
+                    Some(200),
+                    Some("BG Kept 2".into())
+                ),
+                (
+                    "/tmp/cn-primary-bg".into(),
+                    Some(100),
+                    Some("BG Kept".into())
+                ),
+            ]
+        );
+
+        let saved_first = patch.body.clone();
+        patch.reply(200, saved_first.clone()).await;
+        crate::files::test_http::wait(async {
+            while !super::poll_recent_save(&mut s) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+
+        let read_second = http.accept().await;
+        assert!(
+            read_second
+                .header
+                .starts_with("GET /api/storage/state/ui?authoritative=1 ")
+        );
+        read_second.reply(200, saved_first).await;
+
+        let patch_second = http.accept().await;
+        assert!(
+            patch_second
+                .header
+                .starts_with("PATCH /api/storage/state/ui ")
+        );
+        assert_eq!(
+            patch_second.body,
+            json!({"recentFolders": [
+                {"path": "/tmp/cn-primary-bg-2", "lastAccessed": 200, "projectName": "BG Kept 2"},
+                {"path": "/tmp/cn-primary-bg", "lastAccessed": 100, "projectName": "BG Kept"}
+            ]})
+        );
+        let saved_second = patch_second.body.clone();
+        patch_second.reply(200, saved_second).await;
+        crate::files::test_http::wait(async {
+            while !s.screen.launcher().unwrap().recent_writes.is_empty() {
+                super::poll_recent_save(&mut s);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        http.quiet().await;
+        assert!(s.screen.launcher().unwrap().saved_server.is_some());
+        assert_eq!(
+            crate::settings::recent_folders(&s),
+            vec![
+                (
+                    "/tmp/cn-primary-bg-2".into(),
+                    Some(200),
+                    Some("BG Kept 2".into())
+                ),
+                (
+                    "/tmp/cn-primary-bg".into(),
+                    Some(100),
+                    Some("BG Kept".into())
+                ),
+            ]
+        );
+    });
+}
+
 #[test]
 fn unchanged_windows_duplicates_cannot_undo_a_concurrent_recent_edit() {
     let base = vec![

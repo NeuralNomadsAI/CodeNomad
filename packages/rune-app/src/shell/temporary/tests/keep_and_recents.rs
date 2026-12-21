@@ -391,6 +391,11 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
         });
     });
     let launcher_tab_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    let has_recent = |s: &State, path: &str, name: &str| {
+        crate::settings::recent_folders(s)
+            .iter()
+            .any(|(p, _, n)| p == path && n.as_deref() == Some(name))
+    };
     wait_until(&mut rt, |s| {
         !s.temporary.in_flight()
             && server
@@ -399,6 +404,7 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
                 .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
                 .count()
                 == 1
+            && has_recent(s, "/tmp/cn-primary-bg", "BG Kept")
     });
     assert_eq!(
         rt.state.workspace.as_ref().unwrap().active_key(),
@@ -414,10 +420,7 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
         "saved server selection must remain active during primary-host Keep"
     );
     assert!(
-        crate::settings::recent_folders(&rt.state)
-            .iter()
-            .any(|(path, _, name)| path == "/tmp/cn-primary-bg"
-                && name.as_deref() == Some("BG Kept")),
+        has_recent(&rt.state, "/tmp/cn-primary-bg", "BG Kept"),
         "remember_kept_recent must update local settings snapshot so chained Keeps do not overwrite earlier recents"
     );
 
@@ -435,6 +438,8 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
                 .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
                 .count()
                 == 2
+            && has_recent(s, "/tmp/cn-primary-bg", "BG Kept")
+            && has_recent(s, "/tmp/cn-primary-bg-2", "BG Kept 2")
     });
     assert_eq!(
         rt.state.workspace.as_ref().unwrap().active_key(),
@@ -452,6 +457,11 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
     assert!(
         workspace::temporary_tab_info(&rt.state, &temp_key_2).is_none(),
         "second kept tab must clear its temporary mark"
+    );
+    assert!(
+        has_recent(&rt.state, "/tmp/cn-primary-bg", "BG Kept")
+            && has_recent(&rt.state, "/tmp/cn-primary-bg-2", "BG Kept 2"),
+        "client recent folders must retain both kept folders and names after chained primary-host Keep"
     );
     let second_patch = server
         .requests()
