@@ -1,7 +1,9 @@
 mod commands;
+mod line_range;
 mod lookup;
 mod mentions;
 pub(super) use commands::{CommandOrigin, parts as command_parts};
+pub use line_range::LineRange;
 #[cfg(test)]
 mod scope_tests;
 #[cfg(test)]
@@ -55,9 +57,10 @@ pub struct Picker {
     binding_scope: Rc<()>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     File(ProjectMatch),
+    FileRange(ProjectMatch, LineRange),
     Agent(Named),
     Skill(Named),
     Command(Named),
@@ -66,7 +69,7 @@ pub enum Item {
 impl Item {
     fn identity(&self) -> (std::mem::Discriminant<Self>, &str) {
         let id = match self {
-            Self::File(item) => &item.path,
+            Self::File(item) | Self::FileRange(item, _) => &item.path,
             Self::Agent(item) | Self::Skill(item) | Self::Command(item) => &item.id,
         };
         (std::mem::discriminant(self), id)
@@ -74,14 +77,21 @@ impl Item {
 
     pub fn label(&self) -> &str {
         match self {
-            Self::File(item) => &item.path,
+            Self::File(item) | Self::FileRange(item, _) => &item.path,
             Self::Agent(item) | Self::Skill(item) | Self::Command(item) => &item.name,
+        }
+    }
+
+    pub(super) fn display_label(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::FileRange(item, range) => format!("{}{}", item.path, range.suffix()).into(),
+            _ => self.label().into(),
         }
     }
 
     pub fn description(&self) -> &str {
         match self {
-            Self::File(_) => "",
+            Self::File(_) | Self::FileRange(_, _) => "",
             Self::Agent(item) | Self::Skill(item) | Self::Command(item) => &item.description,
         }
     }
@@ -90,6 +100,10 @@ impl Item {
 impl Picker {
     pub(crate) fn backend(&self) -> Option<&Backend> {
         self.backend.as_ref()
+    }
+
+    pub(in crate::composer) fn mentions_directory(&self) -> Option<&str> {
+        self.mentions.directory.as_deref()
     }
 
     pub(crate) fn binding_scope(&self) -> Rc<()> {
@@ -393,7 +407,7 @@ impl Picker {
             if !matches!(self.reveal.get(), Reveal::Manual) {
                 self.reveal.set(Reveal::FollowKeyboard);
             }
-            rune_theme_codenomad::layout::announce_polite(tx, item.label());
+            rune_theme_codenomad::layout::announce_polite(tx, &item.display_label());
             // Reveal every arrow in its input frame, even under continuous key repeat.
             self.reveal_selection(tx);
         }
@@ -439,6 +453,37 @@ impl Picker {
         false
     }
 
+    pub(in crate::composer) fn pending_file_range(
+        &self,
+        edit: &TextEdit,
+        index: usize,
+        tab: bool,
+        path_only: bool,
+    ) -> Option<(Range<usize>, String, LineRange)> {
+        if !self.attachments_supported || tab || path_only {
+            return None;
+        }
+        let (token @ Query::Mention(range), query) = self.current.as_ref()? else {
+            return None;
+        };
+        if edit.text.get(range.start + 1..range.end) != Some(query.as_str())
+            || self.token(edit).as_ref() != Some(token)
+        {
+            return None;
+        }
+        let Item::FileRange(file, lines) = self.entries.get(index)? else {
+            return None;
+        };
+        if file.kind == codenomad_client::files::EntryKind::Directory {
+            return None;
+        }
+        Some((
+            range.clone(),
+            file.path.trim_end_matches('/').to_owned(),
+            *lines,
+        ))
+    }
+
     pub fn choose(
         &mut self,
         edit: &mut TextEdit,
@@ -471,14 +516,14 @@ impl Picker {
                 } else {
                     mentions::Mode::Attachment
                 };
-                let Some(keep_open) =
+                let Some(chosen) =
                     self.mentions
                         .choose(edit, draft, range.clone(), item, tab, mode)
                 else {
                     return false;
                 };
-                if keep_open {
-                    let completed = range.start..edit.range().0;
+                if let mentions::Chosen::Completed { prefix_len } = chosen {
+                    let completed = range.start..range.start + prefix_len;
                     self.completed = edit
                         .text
                         .get(completed.clone())

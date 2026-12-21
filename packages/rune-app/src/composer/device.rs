@@ -66,6 +66,7 @@ pub struct Device {
     pub(super) clipboard: Option<super::clipboard::Read>,
     queued: VecDeque<(Offer, PendingTarget)>,
     read: Option<(Read, PendingTarget)>,
+    pub(super) range_snapshot: Option<super::line_snapshot::Pending>,
     pub(crate) choosing: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) owner: std::rc::Rc<()>,
@@ -84,7 +85,10 @@ impl Device {
     }
 
     fn file_work(&self) -> bool {
-        self.choosing || self.read.is_some() || !self.queued.is_empty()
+        self.choosing
+            || self.read.is_some()
+            || !self.queued.is_empty()
+            || self.range_snapshot.is_some()
     }
 
     pub fn clear_notice(&mut self) {
@@ -98,6 +102,15 @@ impl Device {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cancel_clipboard(&mut self) {
         self.clipboard = None;
+        self.range_snapshot = None;
+    }
+
+    pub(crate) fn cancel_range_snapshot(&mut self) {
+        self.range_snapshot = None;
+    }
+
+    pub(crate) fn has_range_snapshot(&self) -> bool {
+        self.range_snapshot.is_some()
     }
 
     pub fn cancel(&mut self) {
@@ -160,7 +173,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         return false;
     }
-    let mut changed = false;
+    let mut changed = super::line_snapshot::poll(s, tx);
     #[cfg(target_arch = "wasm32")]
     if let Some(choice) = &s.composer.device.browser {
         match choice.result.try_recv() {

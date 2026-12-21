@@ -17,6 +17,7 @@ pub(crate) mod draft;
 pub(crate) mod draft_storage;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gesture_tests;
+mod line_snapshot;
 pub(crate) mod literal;
 pub(crate) mod live_voice;
 #[cfg(all(test, not(target_arch = "wasm32")))]

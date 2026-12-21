@@ -39,6 +39,7 @@ pub(crate) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) 
 pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     #[cfg(not(target_arch = "wasm32"))]
     s.composer.device.cancel_clipboard();
+    s.composer.device.cancel_range_snapshot();
     #[cfg(target_arch = "wasm32")]
     if enter_shell_from_edit(s, tx, super::super::web_bang::take()) {
         return;
@@ -57,9 +58,20 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_only: bool) {
+    if s.composer.device.busy() {
+        return;
+    }
+    if let Some((range, path, lines)) = s
+        .composer
+        .picker
+        .pending_file_range(&s.draft, index, tab, path_only)
+    {
+        super::super::line_snapshot::start(s, range, path, lines, tx);
+        return;
+    }
     let adds_part = s.composer.picker.attachments_supported()
         && match s.composer.picker.entries.get(index) {
-            Some(Item::File(_)) => !tab,
+            Some(Item::File(_) | Item::FileRange(_, _)) => !tab,
             Some(Item::Agent(_) | Item::Skill(_)) => true,
             _ => false,
         };
@@ -117,6 +129,13 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             || Action::Alternate.matches(s, event, tx)
             || Action::Newline.matches(s, event, tx))
     {
+        return true;
+    }
+    if event.mods == rune::Mods::default()
+        && event.key == Key::Escape
+        && s.composer.device.has_range_snapshot()
+    {
+        s.composer.device.cancel_range_snapshot();
         return true;
     }
     if tx.key_repeat()

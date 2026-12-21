@@ -71,7 +71,7 @@ Usa **+** y **−** para cambiar el zoom. Selecciona el porcentaje para ajustar 
 | Entrada | Origen y efecto |
 | --- | --- |
 | Adjunto del dispositivo | El selector, el arrastre o el portapapeles leen bytes del dispositivo que ejecuta la interfaz; no es una ruta del servidor |
-| Referencia `@` del proyecto | Se resuelve en el proyecto/Location de la conversación en el backend, incluido su worktree |
+| Referencia `@` del proyecto | Se resuelve en el proyecto/Location de la conversación en el backend, incluido su worktree. Añadir `#7` o `#10-25` y seleccionar el resultado adjunta una captura de texto UTF-8 de esas líneas (lectura de hasta 5 MiB, incluida en el límite de adjuntos); **Tab** completa sin leer y **Mayús+Intro** conserva solo la ruta |
 | Mención de agente | Adjunta la referencia del agente seleccionado en lugar de cambiar mensajes anteriores |
 | Habilidad | Busca las habilidades de la Location por nombre/descripción y adjunta una selección de habilidad que se puede quitar |
 
