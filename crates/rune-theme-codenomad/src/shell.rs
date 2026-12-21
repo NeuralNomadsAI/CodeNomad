@@ -2,6 +2,7 @@
 pub mod blank_cleanup;
 pub mod command_palette;
 pub mod dialogs;
+pub mod direct;
 pub mod directory_browser;
 mod header_tabs;
 pub mod icons;

@@ -474,6 +474,17 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
         None,
         false,
     ));
+    if crate::shell::direct::active_backend(s).is_some() {
+        items.push(static_item(
+            "open-direct",
+            t("direct.command.open"),
+            None,
+            "",
+            Category::System,
+            None,
+            false,
+        ));
+    }
     if has_workspace || settings::bound_backend(s).is_some() {
         items.push(static_item(
             "open-settings",
@@ -663,6 +674,7 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         "toggle-left-panel" => crate::shell::toggle_panel(s, 0, tx),
         "toggle-right-panel" => crate::shell::toggle_panel(s, 1, tx),
         "open-notifications" => notifications::open_history(s, tx),
+        "open-direct" => crate::shell::direct::open_inbox(s, tx),
         "open-settings" => settings::open_preferences(s),
         "open-help" => shortcuts::open_help_home(s, tx),
         "open-sponsor" => shortcuts::open_sponsor_page(s, tx),

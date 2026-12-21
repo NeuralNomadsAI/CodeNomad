@@ -1,5 +1,6 @@
 pub(crate) mod blank_cleanup;
 pub(crate) mod command_palette;
+pub(crate) mod direct;
 pub(crate) mod directory_browser;
 pub(crate) mod new_instance_launcher;
 pub(crate) mod notifications;
@@ -225,6 +226,7 @@ pub fn view(
                 .on_background_press(Panels::dismiss_outside)
                 .child(crate::settings::direct_entry(s, touch, skip_tab))
                 .child(notifications::direct_history_entry(s, touch, skip_tab))
+                .child(direct::direct_entry(s, touch, skip_tab))
                 .children(direct_remote_control_entry(s, touch, skip_tab)),
         )
         .child(body(s, cx, conversation).remaining())

@@ -1,0 +1,403 @@
+//! Direct channel background polling, response reconciliation, and read-receipt dispatch.
+use super::{InFlightRead, View, active_backend, invalidate};
+use crate::{State, platform};
+use codenomad_client::{
+    TryRecvError, bounded,
+    direct::{
+        self, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, Error, MessageKind,
+        Sender,
+    },
+};
+use rune::{Tx, edit::TextEdit};
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if crate::settings::take_direct_changed(s) {
+        invalidate(s, None);
+    }
+
+    // 1. Track bound backend switches and reset stale state immediately.
+    let current = active_backend(s);
+    let same = match (&s.shell.direct.bound, &current) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.client.same_connection(&b.client),
+        _ => false,
+    };
+    if !same {
+        s.shell.direct.reset_for_backend(current.clone());
+        changed = true;
+    }
+
+    let generation = s.shell.direct.generation;
+
+    // 2. Drain completed list fetch.
+    if let Some((req_gen, rx)) = s.shell.direct.list_in_flight.take() {
+        match rx.try_recv() {
+            Ok(Ok(mut threads)) if req_gen == generation => {
+                sort_summaries(&mut threads);
+                s.shell.direct.threads = threads;
+                s.shell.direct.prune_to_live_threads();
+                s.shell.direct.list_loaded = true;
+                s.shell.direct.list_error = false;
+                changed = true;
+            }
+            Ok(Err(err)) if req_gen == generation => {
+                if err == Error::Unauthorized
+                    && let Some(backend) = current.as_ref()
+                {
+                    crate::shell::handle_unauthorized(s, backend);
+                }
+                s.shell.direct.list_error = true;
+                changed = true;
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => s.shell.direct.list_in_flight = Some((req_gen, rx)),
+            Err(TryRecvError::Closed) => {
+                s.shell.direct.list_error = true;
+                changed = true;
+            }
+        }
+    }
+
+    // 3. Drain completed thread detail fetch.
+    if let Some((req_gen, tid, rx)) = s.shell.direct.thread_in_flight.take() {
+        match rx.try_recv() {
+            Ok(Ok(thread)) if req_gen == generation => {
+                s.shell.direct.apply_thread(thread);
+                s.shell.direct.thread_error = None;
+                changed = true;
+            }
+            Ok(Err(err)) if req_gen == generation => {
+                if err == Error::Unauthorized
+                    && let Some(backend) = current.as_ref()
+                {
+                    crate::shell::handle_unauthorized(s, backend);
+                }
+                if err == Error::NotFound {
+                    s.shell.direct.details.remove(&tid);
+                    s.shell.direct.threads.retain(|t| t.id != tid);
+                    s.shell.direct.list_dirty = true;
+                }
+                s.shell.direct.thread_error = Some(tid);
+                changed = true;
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => s.shell.direct.thread_in_flight = Some((req_gen, tid, rx)),
+            Err(TryRecvError::Closed) => {
+                s.shell.direct.thread_error = Some(tid);
+                changed = true;
+            }
+        }
+    }
+
+    // 4. Drain completed per-thread reply mutations.
+    let pending_sends = std::mem::take(&mut s.shell.direct.send_in_flight);
+    for (tid, flight) in pending_sends {
+        match flight.rx.try_recv() {
+            Ok(Ok(resp)) if flight.generation == generation => {
+                let delivered = resp
+                    .message
+                    .delivery
+                    .as_ref()
+                    .is_none_or(|d| d.status != DeliveryStatus::Failed);
+                if let Some(ref sent_text) = flight.draft_text {
+                    let matched_draft = s
+                        .shell
+                        .direct
+                        .pending_retry_client_id
+                        .get(&tid)
+                        .is_some_and(|(_, pending_cid)| pending_cid == &flight.client_message_id);
+                    if matched_draft {
+                        s.shell.direct.pending_retry_client_id.remove(&tid);
+                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
+                            && draft.text.trim() == sent_text.as_str()
+                        {
+                            *draft = TextEdit::new("");
+                        }
+                    }
+                }
+                if delivered {
+                    if let Some(ref ckey) = flight.choice_key
+                        && s.shell
+                            .direct
+                            .pending_choice_client_id
+                            .get(ckey)
+                            .is_some_and(|cid| cid == &flight.client_message_id)
+                    {
+                        s.shell.direct.pending_choice_client_id.remove(ckey);
+                    }
+                    s.shell
+                        .direct
+                        .pending_choice_client_id
+                        .retain(|_, cid| cid != &flight.client_message_id);
+                    s.shell
+                        .direct
+                        .pending_retry_client_id
+                        .retain(|_, (_, cid)| cid != &flight.client_message_id);
+                }
+                s.shell.direct.apply_thread(resp.thread);
+                if !delivered {
+                    s.shell.direct.send_error = Some((tid, "direct.error.send"));
+                } else if s
+                    .shell
+                    .direct
+                    .send_error
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &tid)
+                {
+                    s.shell.direct.send_error = None;
+                }
+                changed = true;
+            }
+            Ok(Err(err)) if flight.generation == generation => {
+                if err == Error::Unauthorized
+                    && let Some(backend) = current.as_ref()
+                {
+                    crate::shell::handle_unauthorized(s, backend);
+                }
+                s.shell.direct.send_error = Some((tid, "direct.error.send"));
+                changed = true;
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => {
+                s.shell.direct.send_in_flight.insert(tid, flight);
+            }
+            Err(TryRecvError::Closed) => {
+                s.shell.direct.send_error = Some((tid, "direct.error.send"));
+                changed = true;
+            }
+        }
+    }
+
+    // 5. Drain completed mark_read mutation (fenced so an older response never clobbers newer messages).
+    if let Some(flight) = s.shell.direct.read_in_flight.take() {
+        match flight.rx.try_recv() {
+            Ok(Ok(thread)) if flight.generation == generation => {
+                let current_rev = s
+                    .shell
+                    .direct
+                    .thread_revisions
+                    .get(&flight.thread_id)
+                    .copied()
+                    .unwrap_or(0);
+                let fresh = current_rev == flight.revision
+                    && s.shell
+                        .direct
+                        .details
+                        .get(&flight.thread_id)
+                        .is_none_or(|c| {
+                            thread.messages.len() >= c.messages.len()
+                                && thread.updated_at >= c.updated_at
+                        });
+                if fresh {
+                    s.shell.direct.apply_thread(thread);
+                } else if matches!(
+                    &s.shell.direct.view,
+                    View::Thread(active) if active == &flight.thread_id
+                ) {
+                    s.shell.direct.thread_dirty = Some(flight.thread_id);
+                } else {
+                    s.shell.direct.list_dirty = true;
+                }
+                changed = true;
+            }
+            Ok(Err(err)) if flight.generation == generation => {
+                if err == Error::Unauthorized
+                    && let Some(backend) = current.as_ref()
+                {
+                    crate::shell::handle_unauthorized(s, backend);
+                }
+                match err {
+                    Error::NotFound => {
+                        s.shell.direct.details.remove(&flight.thread_id);
+                        s.shell.direct.threads.retain(|t| t.id != flight.thread_id);
+                        s.shell.direct.list_dirty = true;
+                        if matches!(
+                            &s.shell.direct.view,
+                            View::Thread(active) if active == &flight.thread_id
+                        ) {
+                            s.shell.direct.thread_error = Some(flight.thread_id);
+                        }
+                    }
+                    Error::Invalid => {
+                        s.shell.direct.list_dirty = true;
+                        if matches!(
+                            &s.shell.direct.view,
+                            View::Thread(active) if active == &flight.thread_id
+                        ) {
+                            s.shell.direct.thread_dirty = Some(flight.thread_id);
+                        }
+                    }
+                    _ => {}
+                }
+                changed = true;
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => {
+                s.shell.direct.read_in_flight = Some(flight);
+            }
+            Err(TryRecvError::Closed) => {}
+        }
+    }
+
+    // 6. Start coalesced list fetch when dirty and idle.
+    if s.shell.direct.list_dirty
+        && s.shell.direct.list_in_flight.is_none()
+        && let Some(backend) = current.clone()
+    {
+        s.shell.direct.list_dirty = false;
+        let wake = s.wake.clone();
+        let (out, rx) = bounded(1);
+        s.shell.direct.list_in_flight = Some((generation, rx));
+        platform::spawn(async move {
+            let res = direct::list_threads(&backend).await;
+            let _ = out.send(res).await;
+            wake();
+        });
+    }
+
+    // 7. Start coalesced thread detail fetch when open on a thread and dirty.
+    if s.shell.direct.opened
+        && s.shell.direct.thread_in_flight.is_none()
+        && let Some(tid) = s.shell.direct.thread_dirty.take()
+        && let Some(backend) = current.clone()
+    {
+        let wake = s.wake.clone();
+        let (out, rx) = bounded(1);
+        let req_tid = tid.clone();
+        s.shell.direct.thread_in_flight = Some((generation, tid, rx));
+        platform::spawn(async move {
+            let res = direct::get_thread(&backend, &req_tid).await;
+            let _ = out.send(res).await;
+            wake();
+        });
+    }
+
+    // 8. Mark read strictly up to the last message actually displayed in Thread view.
+    if s.shell.direct.opened
+        && s.shell.direct.read_in_flight.is_none()
+        && let View::Thread(active_tid) = &s.shell.direct.view
+        && let Some((rendered_tid, displayed_mid)) =
+            s.shell.direct.rendered_last_message.borrow().clone()
+        && &rendered_tid == active_tid
+        && let Some(thread) = s.shell.direct.details.get(active_tid)
+        && needs_read_up_to(thread, &displayed_mid)
+        && s.shell
+            .direct
+            .last_read_sent
+            .get(active_tid)
+            .is_none_or(|sent| sent != &displayed_mid)
+        && let Some(backend) = current
+    {
+        let tid = active_tid.clone();
+        let mid = displayed_mid.clone();
+        let rev = s
+            .shell
+            .direct
+            .thread_revisions
+            .get(&tid)
+            .copied()
+            .unwrap_or(0);
+        s.shell.direct.read_wake_sent.borrow_mut().take();
+        s.shell
+            .direct
+            .last_read_sent
+            .insert(tid.clone(), mid.clone());
+        #[cfg(test)]
+        {
+            s.shell
+                .direct
+                .test_read_requests
+                .push((tid.clone(), Some(mid.clone())));
+        }
+        let wake = s.wake.clone();
+        let (out, rx) = bounded(1);
+        let req_tid = tid.clone();
+        let req_mid = mid.clone();
+        s.shell.direct.read_in_flight = Some(InFlightRead {
+            generation,
+            thread_id: tid,
+            revision: rev,
+            rx,
+        });
+        platform::spawn(async move {
+            let res = direct::mark_read(&backend, &req_tid, Some(&req_mid)).await;
+            let _ = out.send(res).await;
+            wake();
+        });
+    }
+
+    if changed {
+        tx.instant();
+    }
+    changed
+}
+
+pub(super) fn latest_unanswered_agent_message(thread: &DirectThread) -> Option<&DirectMessage> {
+    let idx = thread.messages.iter().rposition(|m| {
+        m.sender == Sender::Agent && matches!(m.kind, MessageKind::Question | MessageKind::Decision)
+    })?;
+    let answered = thread.messages[idx + 1..].iter().any(|m| {
+        m.sender == Sender::User
+            && m.delivery
+                .as_ref()
+                .is_some_and(|d| d.status == DeliveryStatus::Delivered)
+    });
+    (!answered).then(|| &thread.messages[idx])
+}
+
+pub(super) fn needs_read_up_to(thread: &DirectThread, displayed_mid: &str) -> bool {
+    let Some(displayed_pos) = thread.messages.iter().position(|m| m.id == displayed_mid) else {
+        return false;
+    };
+    let read_pos = thread
+        .last_read_message_id
+        .as_deref()
+        .and_then(|id| thread.messages.iter().position(|m| m.id == id));
+    if read_pos.is_some_and(|pos| pos >= displayed_pos) {
+        return false;
+    }
+    let start = read_pos.map_or(0, |pos| pos + 1);
+    thread.messages[start..=displayed_pos]
+        .iter()
+        .any(|m| m.sender == Sender::Agent)
+}
+
+pub(super) fn summary_from_thread(t: &DirectThread) -> DirectThreadSummary {
+    DirectThreadSummary {
+        id: t.id.clone(),
+        target: t.target.clone(),
+        title: t.title.clone(),
+        label: t.label.clone(),
+        unread_count: t.unread_count,
+        needs_reply: t.needs_reply,
+        last_read_message_id: t.last_read_message_id.clone(),
+        created_at: t.created_at,
+        updated_at: t.updated_at,
+        message_count: t.messages.len(),
+        last_message: t.messages.last().cloned(),
+    }
+}
+
+pub(super) fn sort_summaries(threads: &mut [DirectThreadSummary]) {
+    threads.sort_by(|a, b| {
+        b.needs_reply
+            .cmp(&a.needs_reply)
+            .then_with(|| (b.unread_count > 0).cmp(&(a.unread_count > 0)))
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+pub(super) fn now_epoch_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now().clamp(0.0, 9_007_199_254_740_991.0) as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64)
+    }
+}

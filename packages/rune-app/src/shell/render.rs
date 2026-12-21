@@ -27,6 +27,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::tab_strip_menu::overlay(s, &mut layer);
         layer.extend(crate::workspace::mission_confirmation(s));
         shell::notifications::app_layers(s, &mut layer);
+        shell::direct::layers(s, &mut layer);
         layer.extend(shell::command_palette::overlay(s));
         layer.extend(chat::message_actions::error_overlay(s));
         #[cfg(any(
@@ -122,6 +123,7 @@ fn measure(s: &mut State, bounds @ [_, _, w, h]: [f32; 4], tx: &mut Tx) {
         | chat::ToolDiffPreferences::layout(s, w)
         | crate::timeline::preview_window_layout(s, [w, h])
         | shell::notifications::measure_notices(s, bounds, tx)
+        | shell::direct::measure(s, bounds, tx)
         | shell::command_palette::measure(s, bounds, tx)
         | shell::tab_rename::measure(s, bounds, tx)
         | shell::session_actions::measure(s, bounds, tx)

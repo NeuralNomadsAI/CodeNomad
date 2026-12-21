@@ -52,6 +52,7 @@ fn other_modal_open(s: &State) -> bool {
         || super::tab_rename::is_open(s)
         || super::command_palette::is_open(s)
         || notifications::history_open(s)
+        || super::direct::is_open(s)
         || crate::files::modal_open(s)
         || crate::git::modal_open(s)
         || workspace::mission_confirmation(s).is_some()
@@ -104,6 +105,7 @@ pub(crate) fn any_editor_composing(s: &State) -> bool {
         || super::worktree_dialogs::is_composing(s)
         || super::tab_rename::is_composing(s)
         || super::command_palette::is_composing(s)
+        || super::direct::is_composing(s)
         || s.files.as_ref().is_some_and(|ui| {
             ui.document.edit().is_composing()
                 || (ui.presentation.search.open && ui.presentation.search.query.is_composing())

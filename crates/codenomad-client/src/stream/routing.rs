@@ -307,6 +307,16 @@ fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
     if value["type"] == "remoteControl.deviceRequestsChanged" {
         return Some(WorkspaceEvent::DeviceRequestsChanged);
     }
+    if value["type"] == "direct.threadUpdated"
+        && let Some(thread_id) = value["threadId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return Some(WorkspaceEvent::DirectThreadUpdated {
+            thread_id: thread_id.to_owned(),
+        });
+    }
     if value["type"] == "storage.stateChanged"
         && matches!(
             value["owner"].as_str(),
