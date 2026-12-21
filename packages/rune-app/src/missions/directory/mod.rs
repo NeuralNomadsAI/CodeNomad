@@ -50,13 +50,10 @@ enum Read {
     More,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PassiveRefresh {
-    #[default]
     None,
-    Targeted {
-        target_detail: bool,
-    },
+    Targeted { target_detail: bool },
     Full,
 }
 

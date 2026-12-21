@@ -140,7 +140,7 @@ impl Panel {
                 tx.wake_at(due);
             } else {
                 self.refresh_due = None;
-                let passive = std::mem::take(&mut self.passive_refresh);
+                let passive = std::mem::replace(&mut self.passive_refresh, PassiveRefresh::None);
                 self.last_passive = Some(now);
                 match passive {
                     PassiveRefresh::Targeted { target_detail } => {
