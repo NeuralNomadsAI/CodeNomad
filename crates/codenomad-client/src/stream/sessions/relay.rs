@@ -211,6 +211,20 @@ pub(in crate::stream) async fn relay(
                 ))
                 .await?;
             }
+            Some(crate::session_jobs::UPDATED_EVENT) => {
+                if let Some(sid) = crate::session_jobs::invalidated_session_id(native)
+                    && !(sid == b.session && moved_away)
+                {
+                    out.send(Input::Workspace(
+                        epoch,
+                        WorkspaceEvent::SessionJobsChanged {
+                            workspace_id: b.workspace.clone(),
+                            session_id: sid.to_owned(),
+                        },
+                    ))
+                    .await?;
+                }
+            }
             _ => {}
         }
     }
