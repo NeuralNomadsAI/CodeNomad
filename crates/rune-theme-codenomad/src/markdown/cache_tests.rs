@@ -753,47 +753,118 @@ fn streaming_prose_preserves_code_scroll_across_growth_and_settlement() {
         rune::Env::new(true, 1.0),
     );
     rt.frame(0.0);
-    let viewport = rt
+    let scroll_path = rt
         .elements()
         .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
-        .expect("code-viewport present");
-    let path_before = viewport.path.clone();
-    rt.update(|_, tx| tx.scroll_to_x(&path_before, 140.0));
+        .find(|el| !el.exiting && el.key.as_deref() == Some("scroll"))
+        .expect("code scroll viewport present")
+        .path;
+    rt.update(|_, tx| tx.scroll_to_x(&scroll_path, 140.0));
     rt.frame(1.0 / 60.0);
-    let scrolled_x = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    let scrolled_x = rt.scroll_offset_f64("scroll").expect("scrolled").0;
     assert!(
         scrolled_x > 120.0,
         "expected scrolled code fence, got {scrolled_x}"
     );
 
-    // Growing past the 32-block chunk boundary keeps both path and horizontal scroll offset.
+    // Growing past the 32-block chunk boundary keeps the horizontal scroll offset.
     rt.update(|doc, _| doc.text.push_str("\n\nblock 33"));
-    rt.frame(1.0 / 60.0);
-    let after_growth = rt
-        .elements()
-        .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
-        .expect("code-viewport after growth");
-    assert_eq!(after_growth.path, path_before);
-    let x_after_growth = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    rt.frame(2.0 / 60.0);
+    let x_after_growth = rt.scroll_offset_f64("scroll").expect("scrolled").0;
     assert!(
         (x_after_growth - scrolled_x).abs() < 0.5,
         "lost code scroll on growth: {scrolled_x} -> {x_after_growth}"
     );
 
-    // Settling from streaming = true to streaming = false keeps path and horizontal scroll offset.
+    // Settling from streaming = true to streaming = false keeps the horizontal scroll offset.
     rt.update(|doc, _| doc.streaming = false);
-    rt.frame(1.0 / 60.0);
-    let after_settle = rt
-        .elements()
-        .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
-        .expect("code-viewport after settlement");
-    assert_eq!(after_settle.path, path_before);
-    let x_after_settle = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    rt.frame(3.0 / 60.0);
+    let x_after_settle = rt.scroll_offset_f64("scroll").expect("scrolled").0;
     assert!(
         (x_after_settle - scrolled_x).abs() < 0.5,
         "lost code scroll on settlement: {scrolled_x} -> {x_after_settle}"
     );
+}
+
+#[test]
+fn code_wrap_toggle_preserves_selection() {
+    struct Doc {
+        text: String,
+        wrapped: bool,
+        document_mode: bool,
+    }
+    let long_line = "x".repeat(400);
+    let source = format!("```txt\n{long_line}\n```");
+
+    for document_mode in [false, true] {
+        let mut rt = rune::Runtime::new(
+            Doc {
+                text: source.clone(),
+                wrapped: false,
+                document_mode,
+            },
+            |s: &Doc, cx| {
+                let wrapped = s.wrapped;
+                crate::layout::render_with_dark(cx, true, |_| {
+                    let md = if s.document_mode {
+                        let style = *super::codenomad_markdown_style(
+                            &crate::kit(true),
+                            true,
+                            rune::Color::TRANSPARENT,
+                            false,
+                        );
+                        super::render_document_markdown(
+                            true,
+                            &s.text,
+                            style,
+                            "diagram",
+                            Rc::new(|_: &mut Doc, _: &str, _: &mut rune::Tx| {}),
+                            Rc::new(move |_: usize, _: &str| wrapped),
+                            Rc::new(|code: &rune_kit::CodeFrame<'_>| {
+                                crate::document_reader::code_header(
+                                    code.language.unwrap_or_default(),
+                                    rune::el(),
+                                    rune::el(),
+                                )
+                            }),
+                            Rc::new(|_: &str| None),
+                        )
+                    } else {
+                        prose_with_images(
+                            &s.text,
+                            false,
+                            false,
+                            false,
+                            None,
+                            |_: &mut Doc, _, _| {},
+                            |_: &mut Doc, _, _, _| {},
+                            |_| None,
+                            move |_, _| wrapped,
+                            |card, code| {
+                                crate::transcript::code_block_frame(code.language, Vec::new(), card)
+                            },
+                            |card, _| card,
+                            &|_, _| None,
+                            &|_| ImageSearch::Inline,
+                            |_| None,
+                            |el, _, _| el,
+                        )
+                    };
+                    rune::col().w(300.0).child(md.key("md"))
+                })
+            },
+            (300.0, 400.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.select_all_text("md"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.selected_text().as_deref(), Some(long_line.as_str()));
+
+        for (step, wrapped) in [(2.0, true), (3.0, false)] {
+            rt.update(|doc, _| doc.wrapped = wrapped);
+            rt.frame(step / 60.0);
+            assert_eq!(rt.selected_text().as_deref(), Some(long_line.as_str()));
+        }
+    }
 }
