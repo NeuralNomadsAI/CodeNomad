@@ -355,7 +355,11 @@ An SSE drop alone keeps the bound session's HTTP send authority. Preserve the or
 
 After the local prompt send settles, **Keep as draft** checks the exact message and fresh session activity on demand. Only an exact `MessageNotFoundError` and an idle session release the receipt. The action preserves the draft, respects newer session activity, and performs no send. Autosave sheds the oldest receipts for sessions without an open tab first and drops empty archives. If the archive cap still overflows, it prioritizes archives with drafts and leaves open tabs in place.
 
-Rune exposes session Shell and workspace Background Shells. The server proxy allowlists PTY list, get, create, update and delete operations. Attaching an interactive terminal requires routes outside that allowlist.
+For a command entered with `!`, trace the [session Shell receipt](PROMPT_DELIVERY.md#did-the-shell-command-run).
+For a running process in Status, follow the [workspace inventory](OPENCODE_COMPATIBILITY.md#background-shell-inventory)
+and [output window](UI_SHELL.md#following-a-background-shell). The server proxy
+allowlists PTY list, get, create, update and delete operations. Attaching an
+interactive terminal requires routes outside that allowlist.
 
 ## Workspace and qualification
 

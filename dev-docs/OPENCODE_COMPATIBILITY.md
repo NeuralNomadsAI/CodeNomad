@@ -12,7 +12,34 @@ The [native event-relay fixture](NATIVE_FIXTURES.md#opencode-runtime) checks per
 
 ## Background shell inventory
 
-`GET /api/workspaces/:id/background-shells?directory=…` checks directory ownership first, then gives connection acquisition ten seconds. It runs native `GET /api/experimental/job?kind=shell&status=running` and the selected Location's `shell.list` concurrently, with a separate ten-second timeout for each upstream request. The broker intersects shell IDs and verifies shell/session ownership. The authenticated requests are connection-fenced; missing or invalid inventory is a load failure. Output and removal use the native Shell proxy. See `packages/server-rs/src/opencode_proxy/shells.rs` and `packages/rune-app/src/shell/status_background_shells/`.
+`GET /api/workspaces/:id/background-shells?directory=…` in
+[`shells.rs`](../packages/server-rs/src/opencode_proxy/shells.rs) verifies
+directory ownership first, allows 10 s to acquire the authenticated connection,
+and runs `GET /api/experimental/job?kind=shell&status=running` alongside the
+Location's `GET /api/shell` (`shell.list`), each with a separate 10 s timeout.
+The broker matches jobs to shells by ID. A job can supply a missing or blank
+`metadata.sessionID`. Session placement takes precedence over `cwd`; a Location
+with `workspaceID` is rejected. Shells without a session can use `cwd`.
+
+Compare the [fixture data](../packages/server-rs/src/opencode_proxy/p95_contracts_tests.rs)
+with the [inventory results](../packages/server-rs/src/opencode_proxy/p95_contracts_tests/background_shells.rs):
+
+| Shell | Why it appears or disappears |
+|---|---|
+| `sh_owned` | The job supplies the owned session ID. |
+| `sh_session_tmp` | The session belongs to the workspace even though its shell runs outside it. |
+| `sh_linked` | The shell has no matching running job. |
+| `sh_foreign_session_in_root` | Its session belongs elsewhere despite a local `cwd`. |
+
+The server checks the principal, connection and workspace before returning
+the list with `Cache-Control: no-store`. A failed job lookup returns 502.
+
+For [output and removal](UI_SHELL.md#following-a-background-shell), the proxy
+inspects `GET /api/shell/:id` again. If it needs the [job's session ID](../packages/server-rs/src/opencode_proxy/regression_proxy.rs),
+it omits `status=running` so the final output can still be read after exit.
+Foreign shells return 403. A `ShellNotFoundError` on inspection maps to 404;
+an untagged 404 maps to 502. `DELETE` also checks the owning and requested
+checkouts and returns 409 during worktree removal.
 
 ### Side questions (`/btw`)
 
