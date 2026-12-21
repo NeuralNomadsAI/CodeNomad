@@ -72,6 +72,14 @@ Bir alt ajanda **İzinler**, kök konuşmanın modunu gösterir ve değiştirir.
 
 Mod doğrulanmadıysa **İzinleri yeniden yükle** seçeneğini kullanın. Başlangıç modunu seçmek için [Yeni konuşmalar için özerk izinler](settings.md#new-conversation-permissions) bölümüne bakın.
 
+## Kayıtlı Her Zaman İzin Ver kurallarını görüntüleme {#saved-rules}
+
+Projenin kayıtlı **Her Zaman İzin Ver** onaylarını salt okunur olarak incelemek için **Durum → İzinler** bölümünü açın ve **Her Zaman İzin Ver kuralları** öğesini genişletin. Bu görünüm, hiçbir konuşma seçili olmasa bile açık her projede çalışır.
+
+- Liste yalnızca **Her Zaman İzin Ver kuralları** genişletildiğinde yüklenir. Daraltmak, sürmekte olan okumayı iptal eder. Yenilemek için **Kayıtlı kuralları yeniden yükle** (hata sonrasında **Yeniden dene**) düğmesini kullanın.
+- Bir konuşma bağlı bir worktree içindeyse CodeNomad ana çalışma kopyasına düşmek yerine doğrudan o worktree’nin kayıtlı kurallarını okur.
+- **Bu proje için kayıtlı kural yok.** yalnızca doğrulanan boş bir yanıttan sonra görünür. Erişim reddi, kimlik doğrulama hatası, sunucu desteğinin olmaması, kapatılmış proje, boyut sınırını aşan liste ve okuma hataları ayrı durumlar olarak gösterilir ve önceden gösterilen kuralları temizler.
+
 ## Eksik veya eski istekleri kurtarma {#request-recovery}
 
 1. Bağlantı göstergesini kontrol edin ve aynı arka uca/projeye yeniden bağlanın.
