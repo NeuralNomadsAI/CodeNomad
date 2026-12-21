@@ -125,7 +125,7 @@ pub(super) struct PermissionReceiptFields<M> {
     pub(super) save: Option<Value>,
     #[serde(default)]
     source: Value,
-    #[serde(default, skip_serializing)]
+    #[serde(skip_serializing)]
     pub(super) metadata: Option<M>,
 }
 
