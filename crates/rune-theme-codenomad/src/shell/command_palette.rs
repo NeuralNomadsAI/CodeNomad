@@ -230,7 +230,6 @@ pub fn prune_confirm_dialog<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let width = crate::window_frame::clamped_modal_width(viewport.0, 440.0, 1400.0);
     let cancel_btn = crate::button::Button::secondary(cancel_label)
         .disabled(submitting)
         .key(PRUNE_CANCEL)
@@ -242,23 +241,43 @@ pub fn prune_confirm_dialog<S: 'static>(
         .key(PRUNE_CONFIRM)
         .on_press_tx(on_confirm)
         .build();
+    let warning = (!message.is_empty()).then(|| {
+        text(message)
+            .text_role(TextRole::Small)
+            .color(t.color("text-secondary"))
+            .wrap()
+    });
+    let card = session_action_panel(
+        PRUNE_DIALOG,
+        title,
+        viewport,
+        options.into_iter().chain(warning),
+        crate::button::confirm_footer(cancel_btn, confirm_btn),
+    )
+    .on_key(on_key);
+    crate::window_frame::centered_dialog(PRUNE_DIALOG, "alertdialog", card, None)
+}
+
+/// Keep warnings and actions together in the scrollable body on short screens.
+pub fn session_action_panel(
+    key: &str,
+    title: &str,
+    viewport: (f32, f32),
+    rows: impl IntoIterator<Item = El>,
+    footer: El,
+) -> El {
+    let t = tokens(layout::dark());
+    let width = crate::window_frame::clamped_modal_width(viewport.0, 440.0, 1400.0);
     let header = crate::window_frame::UtilityHeader::new(title)
         .surface(crate::window_frame::HeaderSurface::Chrome)
         .title_role(TextRole::Label)
         .pad_uniform(Space::Sm)
         .build();
-    let mut choices = col().full_width().separate(Space::Sm).children(options);
-    if !message.is_empty() {
-        choices = choices.child(
-            text(message)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap(),
-        );
-    }
-    // Keep the irreversible-action warning immediately above the buttons,
-    // including when the choices overflow a short viewport.
-    choices = choices.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
+    let mut choices = col()
+        .full_width()
+        .separate(Space::Sm)
+        .children(rows)
+        .child(footer);
     if viewport.1 > 0.0 {
         choices = choices
             .max_h(
@@ -270,14 +289,12 @@ pub fn prune_confirm_dialog<S: 'static>(
             .hover_scrollbar();
     }
     let body = col().full_width().pad(Space::Md).child(choices);
-    let card = crate::window_frame::WindowFrame::new(title)
+    crate::window_frame::WindowFrame::new(title)
         .alert()
-        .key(PRUNE_DIALOG)
+        .key(key)
         .width_px(width)
         .header(header)
         .child(body)
         .elevation(crate::window_frame::WindowElevation::Overlay)
         .build()
-        .on_key(on_key);
-    crate::window_frame::centered_dialog(PRUNE_DIALOG, "alertdialog", card, None)
 }

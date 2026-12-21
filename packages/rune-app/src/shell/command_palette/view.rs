@@ -28,6 +28,9 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     if blocked_by_higher_modal(s) {
         return None;
     }
+    if let Some(dialog) = s.command_palette.export.as_deref() {
+        return Some(dialog.view(s));
+    }
     if prune_confirm_open(s) {
         return actions::prune_confirm_overlay(s);
     }

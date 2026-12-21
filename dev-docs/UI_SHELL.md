@@ -155,6 +155,83 @@ read and leaves the window open. Reconnecting requests another read.
 `location_moved` closes the window, clears the directory and both lists,
 and starts a check for the new Location.
 
+## Reading a session's context usage
+
+In the [client fixture](../crates/codenomad-client/src/context_usage_tests.rs),
+`ses_1` has `window.measured = 30250`, `estimatedTotal = 31000` and
+`window.limit = 0`. Keep the measured prompt and the estimate separate.
+Zero means the limit is unknown, so leave the percentage unset. The prompt
+shrinks from 35,000 tokens at sequence 8 to 30,250 at sequence 9.
+The signed `delta` is −4,750. Read the steps in the order received.
+
+1. [`Backend::session_context_usage`](../crates/codenomad-client/src/context_usage.rs)
+   requests `GET /api/workspaces/ws1/sessions/ses_1/context/usage` without
+   query parameters. The [server](../packages/server-rs/src/sessions/context_usage/mod.rs)
+   checks the ordinary session and its directory against the workspace,
+   then requests `/api/experimental/session/ses_1/context/usage?topItems=1&includeText=false`.
+2. The [projection](../packages/server-rs/src/sessions/context_usage/parse.rs)
+   checks `data.sessionID` and builds the response from counters, sequence
+   and compaction data. A bucket keeps its ID, token total and count, even
+   for `unknown_bucket`. The [server fixture](../packages/server-rs/src/sessions/context_usage/tests.rs)
+   includes prompt text, paths, item labels, model details and media.
+   Check the returned JSON for their omission.
+3. Before returning the counts the server rechecks the caller, endpoint,
+   workspace, session placement and directory ownership. A move during
+   the read can invalidate an otherwise valid response. A missing native
+   route yields `501 unsupported` (`ContextUsageError::Unavailable`).
+   A matching `SessionNotFoundError` on a native 404 yields `404 Session not found`
+   (`SessionUnavailable`). Never substitute zero usage or fetch history
+   to fill either gap.
+
+In the conversation header, [`context_meter`](../packages/rune-app/src/shell/panels/header.rs)
+keeps its gauge calculation and resting display while becoming a dialog trigger
+([`context_meter_button`](../crates/rune-theme-codenomad/src/shell/header_tabs/indicators.rs))
+when [`session_target`](../packages/rune-app/src/shell/session_target.rs) resolves
+an active ordinary session. Opening or refreshing
+[`context_inspector`](../packages/rune-app/src/shell/context_inspector/mod.rs)
+starts one visible cancellable read under `platform::reads::cancellable` with no
+background polling. Closing (`Escape`, close button, backdrop) or clicking
+**Cancel** aborts the in-flight request without retaining another target's state,
+and dismissing restores focus to `context-meter`. Switching sessions, backends,
+or input scopes dismisses the dialog and fences late replies by generation,
+connection, and session ID. The shared [dialog](../crates/rune-theme-codenomad/src/shell/context_inspector.rs)
+separates the measured last prompt (`limit == 0` shown as **Unknown** without a
+progress bar) from the estimated breakdown (preserving unknown bucket IDs in LTR),
+shows cache and compaction counts, renders recent prompt and signed-delta steps
+with Kit charts, distinguishes `Unavailable` from empty sessions, and maps all
+errors to localized `contextUsage.*` strings.
+
+## Exporting a session as JSON
+
+In the [export fixture](../packages/server-rs/src/sessions/export/tests.rs),
+`ses_ok` belongs to `proj_alpha`. The caller omits `sanitize` from
+`GET /api/workspaces/{id}/sessions/ses_ok/export`. The
+[server](../packages/server-rs/src/sessions/export/mod.rs) sends
+`sanitize=true` to OpenCode. The returned `info.location.directory` is
+`/[redacted:session-directory:ses_ok]`. To establish ownership, the
+server reads the live session before and after the export and checks the
+directory and project against the original admission.
+
+**Treat the file as sensitive.** Identifiers, permissions and `subpath`
+can survive masking. The [parser](../packages/server-rs/src/sessions/export/parse.rs)
+checks the session and project IDs, rejects a non-null `location.workspaceID`
+and requires a `messages` array. A masked directory that reveals the
+original path triggers `502`. Plaintext requires an explicit `sanitize=false`
+and an exact directory match. Never retry a failed masked request in plaintext.
+
+The server unwraps `data` and returns the CLI-compatible `{ info, messages }`
+object as UTF-8. Preserve the bytes from
+[`Backend::export_session`](../crates/codenomad-client/src/session_transfer.rs)
+when writing the file. The [client fixture](../crates/codenomad-client/src/session_transfer_tests.rs)
+checks both the unknown field `futureRoot` and the spelling `123.450`.
+Re-serializing a parsed object can change that number's representation.
+
+For import, follow the [workspace relay](../packages/server-rs/src/opencode_proxy/request.rs)
+past its reference list. `POST /api/experimental/session/import` matches
+that list. The [control classifier](../packages/server-rs/src/opencode/controls.rs)
+returns `None` and [`guarded`](../packages/server-rs/src/opencode_proxy/guards.rs)
+returns `false`, so the relay stops at `unavailable()` before dispatch.
+
 ## Agent conventions
 
 - The application shell lives in `packages/rune-app/src/shell/`: `render.rs` assembles views, `panels.rs` owns docking, `sidebar/` owns session rows, and `right_panel.rs` and `right_panel_customize/` own the right panel. `packages/rune-app/src/workspace/` owns tab state and persistence. Native title bars and menus live in `packages/rune-app/src/platform/titlebar.rs` and `platform/titlebar/`.
@@ -182,8 +259,9 @@ and starts a check for the new Location.
   each session row. Clicking or sweeping clears Idle and acknowledges
   Interrupted. For a whole branch, use [Mark as read](#marking-a-session-tree-as-read).
 - The conversation header offers Web Preview whenever a session is active (`packages/rune-app/src/shell/panels/header_menu.rs`). Opening it requests a backend preview when proxying is needed (`packages/rune-app/src/preview/mod.rs`).
-- **On-demand session context usage** (`packages/server-rs/src/sessions/context_usage/`, `crates/codenomad-client/src/context_usage.rs`, `packages/rune-app/src/shell/context_inspector/`, `packages/rune-app/src/shell/panels/header.rs`, `crates/rune-theme-codenomad/src/shell/context_inspector.rs`, `crates/rune-theme-codenomad/src/shell/header_tabs/indicators.rs`): `GET /api/workspaces/:id/sessions/:session/context/usage` (no query parameters, remote `GET` admitted in `auth_types/catalog.rs`, `Cache-Control: no-store`, no `allowlist.txt` or `/raw` exposure) projects native `GET /api/experimental/session/:session/context/usage?topItems=1&includeText=false` for an ordinary session owned by the workspace (verified before and after upstream I/O, bounded by a 12 s deadline, principal cancellation, endpoint retirement, and workspace closure). The projected DTO keeps only exact `sessionId`, `throughSeq`, `compacted`, `compactionCount`, `estimatedTotal`, `window` (`limit == 0` means unknown), `cache`, bounded `buckets` (<= 64, preserving unknown IDs), and recent `steps` (<= 256, signed `delta`, native order; OpenCode v2.6.6 retains at most the last 200 steps) while stripping verbatim text, titles, excerpts, paths, labels, refs, items, prompt parts, model metadata, and media. Missing upstream routes (`404` without `SessionNotFoundError`, `405`, `501`) map to `501` `unsupported`, oversized responses (2 MiB / 64 buckets / 256 steps) return `413` `too_large`, and `Backend::session_context_usage` preserves distinct `ContextUsageError` variants without falling back to history reads or fake zeros. In Rune, the conversation header's `context-meter` keeps its existing gauge calculation and visuals and becomes a keyboard- and touch-accessible dialog trigger (`context_meter_button`) whenever an active ordinary session backend is mounted. Opening or refreshing runs one visible cancellable read under `platform::reads::cancellable` with zero background polling; closing (`Escape`, close button, backdrop click) or clicking **Cancel** aborts the in-flight request, `Escape`/close restores focus to `context-meter`, and switching sessions, backends, or input scopes dismisses the dialog and fences out late replies by generation, backend connection, and session ID. The shared `CenteredDialog` separates the measured last prompt (`limit == 0` displayed as **Unknown** without a progress ratio) from the estimated category breakdown (preserving unknown bucket IDs verbatim in LTR), shows cache and compaction metrics, renders the bounded recent step trajectory and signed deltas via Kit `LineChart` and `BarChart`, distinguishes unsupported runtimes (`Unavailable`) from empty sessions, and maps all errors to safe localized `contextUsage.*` messages.
-- **On-demand session JSON export** (`packages/server-rs/src/sessions/export/`, `crates/codenomad-client/src/session_transfer.rs`): `GET /api/workspaces/:id/sessions/:session/export[?sanitize=true|false]` (default `sanitize=true`, remote `GET` admitted in `auth_types/catalog.rs`, `Cache-Control: no-store`, no `allowlist.txt` change, import kept closed) calls native `GET /api/experimental/session/:session/export?sanitize=…` for an ordinary workspace-owned session verified before and after upstream I/O (30 s server budget, 35 s client budget, principal cancellation, endpoint retirement, workspace closure). It unwraps OpenCode's `{ data: { info, messages } }` envelope into CLI-compatible `{ info, messages }` UTF-8 JSON bytes while preserving unknown fields via `RawValue`, validates `info.id`, `info.projectID`, absent `workspaceID` (and `info.location.directory` when `sanitize=false`; when `sanitize=true`, rejects exports whose `info.location.directory` still matches or embeds the session's cleartext directory with `502` rather than returning an unsanitized payload, while keeping partial fields such as IDs, permissions, and subpath), never retries a failed sanitized export in plaintext, enforces the shared `MAX_SESSION_EXPORT_BYTES` (32 MiB) cap (`413` `too_large`), and exposes `Backend::export_session(sanitize)` with distinct `SessionTransferError` variants and no native sensitive text in error messages.
+- Keep [context usage](#reading-a-sessions-context-usage) and [JSON export](#exporting-a-session-as-json) on dedicated, on-demand GET routes in the [remote catalogue](../packages/server-rs/src/auth_types/catalog.rs). Both use `Cache-Control: no-store`, cancel on caller revocation, endpoint retirement or workspace closure, and return `413 too_large` on overflow. Keep native response text out of errors. Both UI entry points share [`session_target`](../packages/rune-app/src/shell/session_target.rs) to guard active-session reads against placement, pending selection, and revoked attestation.
+- Context usage: 12 s server / 15 s client, 2 MiB upstream, 64 buckets, 256 steps. OpenCode 2.6.6 retains up to 200 recent steps. Map a missing native route (generic 404, 405 or 501) to `501 unsupported`.
+- JSON export: 30 s server / 35 s client, 32 MiB for the unwrapped object (`MAX_SESSION_EXPORT_BYTES`). Preserve `RawValue` and distinct `SessionTransferError` cases.
 - The session sidebar header groups Back/Forward beside the leading fixed panel toggle, centres Sessions between navigation and trailing New session/Search, and maintains an in-memory per-tab visit history (at most 50 entries, distinct from Previous/Next session list cycling, skipping unavailable/deleted sessions; never add keyboard shortcuts or persistence to this history).
 - Application menus and the title bar live in `packages/rune-app/src/platform/titlebar.rs` and `packages/rune-app/src/platform/titlebar/accelerators.rs`, following the active UI locale. On Windows and Linux local windows render the Rune title bar with menus and window controls; on macOS menus sit in the global menu bar alongside native window controls. The project tab bar holds Settings (`settings/window.rs`), notification history (`shell/notifications.rs`) and Remote connect (`shell/mod.rs` `remote_control_entry`) on desktop and Web; below `640 px` (`packages/rune-app/src/breakpoints.rs`), those three actions fold into the `shell/tab_strip_menu.rs` overflow menu (`…`) with the unread notification badge carried on its trigger.
 - Rune's Windows and Linux File menu quits the current profile after its Preferences windows are closed. Edit routes commands (`Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Select All`) to the text field focused when the menu opened (`EditTarget`). View refreshes the current window's data in place; Force refresh includes preferences and controls. Developer Tools (`platform/titlebar/devtools.rs`, Windows/Linux `Ctrl+Alt+I`) opens a snapshot of the Rune element tree with roles and geometry.

@@ -32,7 +32,7 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 | OpenCode | `opencode.rs`, `opencode/`: its server selector is independent of the current project. Status, installation, service actions and Launch at startup use the chosen local host or an admitted saved server. [Executable selection](OPENCODE_RUNTIME_SETUP.md#selecting-and-removing-a-local-executable) and log level apply to the local target. Desktop Preferences can also [view a paired server's log](REMOTE_CONTROL.md#opencode-log-access). `switch-to-info` opens this section. Launch at startup uses `GET`/`POST /api/opencode/login-start` in `packages/server-rs/src/opencode/login_start.rs`, with `login_start_windows.rs` for Windows tasks and `login_start_posix.rs` for macOS and Linux. The Windows task can launch an already-configured WSL executable in its distribution. See [Start OpenCode at login](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login). |
 | Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
 | Missions | `missions/`: profile defaults, deletion preference, saved configurations and subagent depth. Catalog and depth reads use the captured conversation Location when bound; conditional saves reread on conflict. See [Missions](MISSIONS.md). |
-| Stats | `stats.rs`, `stats/{dates,view}.rs`: service-wide usage and cached period on the captured project's backend; cancels reads on attachment loss or hidden web document and revalidates on return. |
+| Stats | `stats.rs`, `stats/{dates,view}.rs`: service-wide usage and cached period on the captured project's backend; cancels reads on attachment loss or hidden web document and revalidates on return. `GET /api/workspaces/{id}/service-usage` also supports bounded filtered reads (`<= 366` days, `scope=service|project`, `tools=none|summary|detail`, `Cache-Control: no-store`, up to `8 MiB`, `2 000` models and `2 000` tools) outside the global display cache and saved default period, resolving `scope=project` server-side from the workspace root Location and refusing caller-supplied `project`/`projectID` parameters or literal `"global"` project scope without falling back to service totals (`crates/codenomad-client/src/settings/stats.rs::fresh_filtered`). |
 | SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. [Unconfirmed writes](#when-a-sidecar-disappears-after-delete) block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
 | Config Files | `config_files.rs`, `config_files/syntax.rs`: server catalogue IDs, a dirty-draft guard and JSON/JSONC diagnostics. Trace [the server's destination and version checks](architecture.md#saving-an-opencode-configuration-file) and [draft recovery](#recovering-a-config-files-draft). |
 | Advanced | `advanced.rs`, `advanced/`: blank-session cleanup, unseen subagent markers, Files whitespace, provider balance, follow behavior, desktop second-launch focus, and host execution environment. |
@@ -155,6 +155,22 @@ In the [two-server fixture](../packages/rune-app/src/workspace/state/idle_marker
 viewing `ses_same` on `srv-a` leaves one unseen completion on `srv-b`.
 Compare the [notification tests](../packages/rune-app/src/shell/notifications/tests.rs)
 for the sum: two waiting and one finished produce a count of three.
+
+## Which settings changed on the event stream?
+
+The [event fixture](../packages/rune-app/src/settings/preferences/tests/events.rs)
+starts with English and system appearance. Opening the
+[stream](../crates/codenomad-client/src/settings/watch.rs) marks both Config
+and State for refresh. `take()` consumes those two flags. The fixture
+drains the other opening notifications before attaching the main window
+waker: a Telegram status refresh can also wake that window.
+
+With Server settings inactive, follow the two subsequent events through
+[`Preferences::poll`](../packages/rune-app/src/settings/preferences/sync.rs).
+`storage.configChanged` triggers one authoritative read of `config/ui`
+and the locale becomes `he`. `storage.stateChanged` reads `state/ui`
+and the appearance becomes `dark`. Check the request path and the value
+after each response.
 
 ## Which language choice survives a reconnect?
 
