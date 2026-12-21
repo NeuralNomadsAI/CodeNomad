@@ -10,6 +10,7 @@ const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Unauthorized,
+    Forbidden,
     NotFound,
     Invalid,
     Unavailable,
@@ -95,7 +96,8 @@ pub fn valid_route_token(token: &str) -> bool {
 fn map_status(status: StatusCode) -> Result<(), Error> {
     match status {
         StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::Unauthorized),
+        StatusCode::UNAUTHORIZED => Err(Error::Unauthorized),
+        StatusCode::FORBIDDEN => Err(Error::Forbidden),
         StatusCode::NOT_FOUND => Err(Error::NotFound),
         StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE => Err(Error::Invalid),
         _ => Err(Error::Unavailable),
@@ -208,5 +210,18 @@ mod tests {
         .unwrap();
         assert_eq!(route.kind, PushAlertKind::DirectMessage);
         assert_eq!(route.thread_id.as_deref(), Some("dth_abcdef0123456789"));
+    }
+
+    #[test]
+    fn map_status_distinguishes_unauthorized_forbidden_and_not_found() {
+        assert_eq!(map_status(StatusCode::OK), Ok(()));
+        assert_eq!(map_status(StatusCode::NO_CONTENT), Ok(()));
+        assert_eq!(
+            map_status(StatusCode::UNAUTHORIZED),
+            Err(Error::Unauthorized)
+        );
+        assert_eq!(map_status(StatusCode::FORBIDDEN), Err(Error::Forbidden));
+        assert_eq!(map_status(StatusCode::NOT_FOUND), Err(Error::NotFound));
+        assert_eq!(map_status(StatusCode::BAD_REQUEST), Err(Error::Invalid));
     }
 }

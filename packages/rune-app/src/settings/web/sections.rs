@@ -260,6 +260,7 @@ pub(super) fn body(
         ),
         Section::Notifications => col()
             .full_width()
+            .separate(Space::Sm)
             .child(notification_settings::view(
                 &s.settings.shared,
                 notification_permission(),
@@ -275,7 +276,8 @@ pub(super) fn body(
                 rune_theme_codenomad::feedback::inline_error(t(
                     "settings.notifications.messages.permissionNotGranted",
                 ))
-            })),
+            }))
+            .children(panel.push.view(notification_permission())),
         Section::OpenCode
             if opencode_ready
                 || (prefs.backend.is_some() && !panel.scope.local_unsupported(prefs)) =>

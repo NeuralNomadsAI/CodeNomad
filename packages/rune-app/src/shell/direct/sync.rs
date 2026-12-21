@@ -1,5 +1,5 @@
 //! Direct channel background polling, response reconciliation, and read-receipt dispatch.
-use super::{InFlightRead, View, active_backend, invalidate};
+use super::{InFlightRead, View, active_backend, invalidate, open_from_push};
 use crate::{State, platform};
 use codenomad_client::{
     TryRecvError, bounded,
@@ -7,11 +7,22 @@ use codenomad_client::{
         self, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, Error, MessageKind,
         Sender,
     },
+    push,
 };
 use rune::{Tx, edit::TextEdit};
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::platform::push_web::install_listener(&s.wake);
+        if crate::platform::pairing::required(s) {
+            crate::platform::push_web::clear_route_queue();
+            s.shell.direct.pending_push_route = None;
+        } else if let Some(token) = crate::platform::push_web::take_route_token() {
+            s.shell.direct.pending_push_route = Some(token);
+        }
+    }
     if crate::settings::take_direct_changed(s) {
         invalidate(s, None);
     }
@@ -240,6 +251,42 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    // 5b. Drain settled Web Push notification click route tokens BEFORE list/thread dispatch
+    //     so uncached Direct threads start loading on the same poll() tick.
+    let auth_blocked = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required);
+    let push_ready = !auth_blocked && {
+        #[cfg(target_arch = "wasm32")]
+        {
+            !crate::platform::pairing::required(s)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    };
+    if let Some((req_gen, rx)) = s.shell.direct.push_route_in_flight.take() {
+        match rx.try_recv() {
+            Ok(Ok(Some(target))) if req_gen == generation && push_ready => {
+                open_from_push(s, target, tx);
+                changed = true;
+            }
+            Ok(Ok(None)) if req_gen == generation => {}
+            Ok(Err(push::Error::Unauthorized)) if req_gen == generation => {
+                if let Some(backend) = current.as_ref() {
+                    crate::shell::handle_unauthorized(s, backend);
+                }
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => {
+                s.shell.direct.push_route_in_flight = Some((req_gen, rx));
+            }
+            Err(TryRecvError::Closed) => {}
+        }
+    }
+
     // 6. Start coalesced list fetch when dirty and idle.
     if s.shell.direct.list_dirty
         && s.shell.direct.list_in_flight.is_none()
@@ -287,7 +334,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .last_read_sent
             .get(active_tid)
             .is_none_or(|sent| sent != &displayed_mid)
-        && let Some(backend) = current
+        && let Some(backend) = current.clone()
     {
         let tid = active_tid.clone();
         let mid = displayed_mid.clone();
@@ -322,6 +369,22 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         });
         platform::spawn(async move {
             let res = direct::mark_read(&backend, &req_tid, Some(&req_mid)).await;
+            let _ = out.send(res).await;
+            wake();
+        });
+    }
+
+    // 9. Dispatch newly queued Web Push notification click route tokens after authentication.
+    if push_ready
+        && s.shell.direct.push_route_in_flight.is_none()
+        && let Some(backend) = current
+        && let Some(token) = s.shell.direct.pending_push_route.take()
+    {
+        let wake = s.wake.clone();
+        let (out, rx) = bounded(1);
+        s.shell.direct.push_route_in_flight = Some((generation, rx));
+        platform::spawn(async move {
+            let res = push::resolve_route(&backend, &token).await;
             let _ = out.send(res).await;
             wake();
         });

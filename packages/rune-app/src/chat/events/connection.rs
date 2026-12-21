@@ -491,6 +491,8 @@ pub(crate) fn on_pairing_lost(s: &mut State) {
     s.composer.device.cancel();
     s.session_snapshots.clear();
     crate::launcher::clear_pending_warm_preview(s, None);
+    s.shell.direct.clear_pending_push_route();
+    crate::settings::on_pairing_lost(s);
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -41,7 +41,12 @@ fn focused_key(rt: &Runtime<State>) -> Option<String> {
         .and_then(|e| e.key)
 }
 
-fn make_thread(id: &str, title: &str, unread: u32, messages: Vec<DirectMessage>) -> DirectThread {
+pub(super) fn make_thread(
+    id: &str,
+    title: &str,
+    unread: u32,
+    messages: Vec<DirectMessage>,
+) -> DirectThread {
     let needs_reply = messages
         .iter()
         .rposition(|m| {
@@ -74,7 +79,7 @@ fn make_thread(id: &str, title: &str, unread: u32, messages: Vec<DirectMessage>)
     }
 }
 
-fn agent_msg(
+pub(super) fn agent_msg(
     tid: &str,
     mid: &str,
     kind: MessageKind,
@@ -99,7 +104,7 @@ fn agent_msg(
     }
 }
 
-fn desktop_runtime(size: (f32, f32)) -> Runtime<State> {
+pub(super) fn desktop_runtime(size: (f32, f32)) -> Runtime<State> {
     let mut state = crate::init();
     fixture(&mut state);
     let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();

@@ -110,6 +110,8 @@ Yalnızca Geçmiş'e yönlendirilen bildirimleri sayan zil/okunmamış geçmiş 
 
 Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşma hâlâ açıksa gösterilir. Pencerenin öne gelip gelmemesi masaüstü ortamına bağlıdır.
 
+Desteklenen bir HTTPS tarayıcısında veya yüklü web uygulamasında (iOS’ta önce CodeNomad’ı Ana Ekrana ekleyin) **Anlık bildirimler** bölümü **Doğrudan mesajlar**, **Yanıt gerekiyor** ve **Oturum tamamlandı** için arka plan Web Push uyarılarını etkinleştirmenizi sağlar. Anlık uyarılar mesaj metni veya oturum kimliği olmadan genel etiketler gösterir; bir bildirimi açmak kimlik doğrulamanın ardından hedef başlığı açar ve cihazın eşleşmesini kaldırmak veya yetkisini iptal etmek aboneliği otomatik olarak sonlandırır.
+
 ## Gelişmiş seçenekler {#advanced}
 
 Bir anahtarın neden devre dışı olduğunu görmek için yanındaki **i** simgesine tıklayın veya dokunun. Yapılandırma düzenleyicisi JSON/JSONC söz dizimi hatalarının satırını gösterir ve kaydetmeye izin verir.

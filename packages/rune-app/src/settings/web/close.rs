@@ -16,6 +16,16 @@ pub(super) fn close(s: &mut State) {
     request_close_panel(panel, &mut prefs);
 }
 
+pub(in crate::settings) fn close_for_navigation(s: &mut State) {
+    let panel = &mut s.settings.web;
+    if panel.config_files.busy() || panel.memory_editor.busy() {
+        return;
+    }
+    let _ = panel.general.dismiss_overlay();
+    let mut prefs = s.settings.shared.borrow_mut();
+    request_close_panel(panel, &mut prefs);
+}
+
 pub(in crate::settings) fn finish_server_open(s: &mut State) {
     close(s);
 }

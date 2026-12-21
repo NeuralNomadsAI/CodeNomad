@@ -153,8 +153,12 @@ pub fn rune_asset_path<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
         | "/highlights.wasm"
         | "/mermaid.wasm"
         | "/boot.js"
+        | "/push-sw.js"
+        | "/manifest.webmanifest"
         | "/favicon.png"
         | "/favicon-unread.png"
+        | "/icon-192.png"
+        | "/icon-512.png"
         | "/shell.css"
         | "/theme.css"
         | "/Inter-Medium.ttf"
@@ -168,13 +172,24 @@ pub fn rune_asset_path<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
 #[cfg(test)]
 #[test]
 fn paired_rune_serves_only_known_icons_and_wasm_modules() {
-    for path in ["/favicon.png", "/favicon-unread.png", "/app_bg.wasm", "/highlights.wasm", "/mermaid.wasm"] {
+    for path in [
+        "/favicon.png",
+        "/favicon-unread.png",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/push-sw.js",
+        "/manifest.webmanifest",
+        "/app_bg.wasm",
+        "/highlights.wasm",
+        "/mermaid.wasm",
+    ] {
         assert_eq!(rune_asset_path(&Method::GET, path), Some(path));
         assert_eq!(rune_asset_path(&Method::HEAD, path), Some(path));
         assert_eq!(rune_asset_path(&Method::POST, path), None);
     }
     assert_eq!(rune_asset_path(&Method::GET, "/another.png"), None);
     assert_eq!(rune_asset_path(&Method::GET, "/another.wasm"), None);
+    assert_eq!(rune_asset_path(&Method::GET, "/sw.js"), None);
 }
 
 pub(crate) async fn rune_pair_page(dir: &PathBuf, method: Method) -> Option<Response> {

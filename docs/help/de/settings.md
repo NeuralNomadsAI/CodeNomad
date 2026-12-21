@@ -110,6 +110,8 @@ Die ungelesene Glocken-/Verlaufszahl, die nur an den Verlauf geleitete Benachric
 
 Wenn das System Benachrichtigungsaktionen unterstützt, zeigt ein Klick auf die Benachrichtigung die Unterhaltung an, sofern sie noch geöffnet ist. Ob das Fenster in den Vordergrund kommt, hängt von der Desktop-Umgebung ab.
 
+In einem unterstützten HTTPS-Browser oder einer installierten Web-App (fügen Sie CodeNomad unter iOS zuerst zum Home-Bildschirm hinzu) können Sie unter **Push-Benachrichtigungen** Web-Push-Meldungen im Hintergrund für **Direktnachrichten**, **Eingabe erforderlich** und **Sitzung abgeschlossen** aktivieren. Push-Meldungen zeigen nur generische Beschriftungen ohne Nachrichtentext oder Sitzungs-IDs; beim Öffnen wird der Ziel-Thread nach der Authentifizierung geladen, und beim Entkoppeln oder Widerrufen des Geräts wird das Abonnement automatisch beendet.
+
 ## Erweiterte Optionen {#advanced}
 
 Klicken oder tippen Sie auf das **i** neben einem deaktivierten Schalter, um den Grund anzuzeigen. Der Konfigurationseditor nennt bei JSON-/JSONC-Syntaxfehlern die Zeile; Speichern bleibt möglich.

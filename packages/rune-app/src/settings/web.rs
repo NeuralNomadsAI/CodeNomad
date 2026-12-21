@@ -2,10 +2,11 @@ mod close;
 mod host_sections;
 mod navigation;
 mod poll;
+mod push;
 mod sections;
 mod view;
 
-pub(super) use close::finish_server_open;
+pub(super) use close::{close_for_navigation, finish_server_open};
 #[cfg(any(target_arch = "wasm32", mobile))]
 pub(super) use navigation::open_voice;
 pub(super) use navigation::{
@@ -58,6 +59,7 @@ pub(super) struct Panel {
     advanced_help: Option<super::advanced::Toggle>,
     notification_info: Option<super::notification_routing::Destination>,
     notification_sweep: notification_settings::RoutingSweep,
+    push: push::WebPushState,
     pub(super) confirm_config_close: bool,
     pub(super) confirm_palette_close: bool,
     confirm_memory_close: bool,
@@ -128,6 +130,11 @@ impl Panel {
 
     pub fn shown(&self) -> bool {
         self.shown
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(in crate::settings) fn on_pairing_lost(&mut self) {
+        self.push.on_disconnect();
     }
 
     pub(super) fn sidecars_allowed(&self, prefs: &Preferences) -> bool {
