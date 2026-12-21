@@ -129,7 +129,7 @@ array, non-empty `key`, no `hidden` or `when`; `custom: false` is admitted for
 closed choices).
 
 - **Arrival guard (800 ms) and rendered fence.** `view()` and
-  `form_panel_with_support` record the painted expanded request (either the
+  `form_panel` record the painted expanded request (either the
   rendered permission ID or an `Rc<FormIdentity>` covering `(id, owner, kind,
   infer_websearch, tool, title, fields)`) alongside Question `shown_at` and
   `interacted` in `QuestionKeyGuard`. `forget_pending_request` clears any

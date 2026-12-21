@@ -32,7 +32,39 @@ fn question_shortcuts_reject_stale_locked_collapsed_and_replaced_requests() {
         "stale reading generation must block question shortcuts"
     );
 
-    // Restore settled generation, then replace the form BEFORE rendering a new frame.
+    // Each stale key queued after replacing q-old -> q-new via rt.update runs on the next frame
+    // BEFORE q-new paints and must emit nothing on either channel.
+    for key in [Key::Text("1".into()), Key::Enter] {
+        let (mut rrt, rperm_rx, rform_rx) = runtime_with_channels(
+            |ui| {
+                ui.forms = vec![question_form("q-old", vec![single_choice_field("q0")])];
+                crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                ui.selected = "q-old".into();
+            },
+            view_en,
+        );
+        rrt.frame(0.85);
+        rrt.update(|_, tx| tx.focus(fast_key.clone(), true));
+        rrt.frame(0.02);
+        rrt.update(|s, _| {
+            let a = s.agent.as_mut().unwrap();
+            a.forms = vec![question_form("q-new", vec![single_choice_field("q0")])];
+            crate::agent_forms::seed(&a.forms, &mut a.drafts);
+            a.selected = "q-new".into();
+        });
+        rrt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        rrt.frame(0.02);
+        assert!(
+            rperm_rx.try_recv().is_err() && rform_rx.try_recv().is_err(),
+            "unrendered replacement request must block stale submit key on frame drain"
+        );
+    }
+
+    // Restore settled generation, replace with q-new and paint: newly painted replacement arms
+    // a fresh 800 ms guard.
     rt.update(|s, _| {
         let a = s.agent.as_mut().unwrap();
         a.forms_lane.reading = false;
@@ -41,26 +73,12 @@ fn question_shortcuts_reject_stale_locked_collapsed_and_replaced_requests() {
         crate::agent_forms::seed(&a.forms, &mut a.drafts);
         a.selected = "q-new".into();
     });
-    rt.key(KeyEvent {
-        key: Key::Text("1".into()),
-        mods: Mods::default(),
-    });
-    rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::default(),
-    });
-    assert!(
-        form_rx.try_recv().is_err(),
-        "unrendered replacement request must block stale submit keys"
-    );
-
-    // Rendering the replacement arms a fresh 800 ms guard.
     rt.frame(0.02);
     rt.update(|_, tx| tx.focus(fast_key.clone(), true));
     rt.frame(0.02);
     send_key(&mut rt, Key::Text("1".into()), Mods::default());
     assert!(
-        form_rx.try_recv().is_err(),
+        _perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
         "newly rendered replacement must start a fresh 800 ms guard"
     );
 
@@ -115,33 +133,50 @@ fn question_same_id_and_options_with_changed_prompt_or_tool_rearms_guard() {
     // Replace prompt text (description) while keeping identical id, tool and options.
     let mut updated_field = single_choice_field("q0");
     updated_field["description"] = json!("Deploy to production now?");
+
+    // Before next render: each individual stale key (1, Enter, Ctrl+Enter) drained on the next
+    // frame must emit nothing on either channel.
+    for (key, mods) in [
+        (Key::Text("1".into()), Mods::default()),
+        (Key::Enter, Mods::default()),
+        (
+            Key::Enter,
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        ),
+    ] {
+        let (mut prt, pperm_rx, pform_rx) = runtime_with_channels(
+            |ui| {
+                ui.forms = vec![question_form("q-same", vec![single_choice_field("q0")])];
+                crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                ui.selected = "q-same".into();
+            },
+            view_en,
+        );
+        prt.frame(0.85);
+        prt.update(|_, tx| tx.focus(fast_key.clone(), true));
+        prt.frame(0.02);
+        prt.update(|s, _| {
+            let a = s.agent.as_mut().unwrap();
+            a.forms = vec![question_form("q-same", vec![updated_field.clone()])];
+            crate::agent_forms::seed(&a.forms, &mut a.drafts);
+        });
+        prt.key(KeyEvent { key, mods });
+        prt.frame(0.02);
+        assert!(
+            pperm_rx.try_recv().is_err() && pform_rx.try_recv().is_err(),
+            "prompt replacement with identical id/options must block stale key on frame drain"
+        );
+    }
+
+    // After rendering the updated prompt, a fresh 800 ms guard must block immediate submit.
     rt.update(|s, _| {
         let a = s.agent.as_mut().unwrap();
         a.forms = vec![question_form("q-same", vec![updated_field.clone()])];
         crate::agent_forms::seed(&a.forms, &mut a.drafts);
     });
-    // Before next render: Enter, Ctrl+Enter and 1 must be blocked.
-    rt.key(KeyEvent {
-        key: Key::Text("1".into()),
-        mods: Mods::default(),
-    });
-    rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::default(),
-    });
-    rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    });
-    assert!(
-        form_rx.try_recv().is_err(),
-        "prompt replacement with identical id/options must block stale keys before render"
-    );
-
-    // After rendering the updated prompt, a fresh 800 ms guard must block immediate submit.
     rt.frame(0.02);
     rt.update(|_, tx| tx.focus(fast_key.clone(), true));
     rt.frame(0.02);
@@ -155,7 +190,7 @@ fn question_same_id_and_options_with_changed_prompt_or_tool_rearms_guard() {
         },
     );
     assert!(
-        form_rx.try_recv().is_err(),
+        _perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
         "rendered prompt change with same id/options must re-arm the 800 ms guard"
     );
 
@@ -645,24 +680,8 @@ fn unmarked_same_shape_form_and_question_to_form_requalification_block_accidenta
     );
 
     // Requalifying a rendered Question into a non-Question Form (same id/title/fields/options,
-    // kind: None) before the next render blocks stale 1, Enter, Space on Submit and Mod+Enter.
-    let (mut rt, _, form_rx) = runtime_with_channels(
-        |ui| {
-            ui.forms = vec![question_form("q-req", vec![single_choice_field("q0")])];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-req".into();
-        },
-        view_en,
-    );
-    rt.frame(0.85);
-    rt.update(|_, tx| tx.focus("answer-question", true));
-    rt.frame(0.02);
-
-    rt.update(|s, _| {
-        let a = s.agent.as_mut().unwrap();
-        a.forms = vec![unmarked.clone()];
-        crate::agent_forms::seed(&a.forms, &mut a.drafts);
-    });
+    // kind: None) before the next render: each individual stale key drained on the next frame
+    // emits nothing on either channel, and only a deliberate action on the newly painted Form acts.
     for (key, mods) in [
         (Key::Text("1".into()), Mods::default()),
         (Key::Enter, Mods::default()),
@@ -683,32 +702,50 @@ fn unmarked_same_shape_form_and_question_to_form_requalification_block_accidenta
             },
         ),
     ] {
-        rt.key(KeyEvent { key, mods });
-    }
-    assert!(
-        form_rx.try_recv().is_err(),
-        "Question -> Form requalification must block stale submit keys before next render"
-    );
+        let (mut rt, perm_rx, form_rx) = runtime_with_channels(
+            |ui| {
+                ui.forms = vec![question_form("q-req", vec![single_choice_field("q0")])];
+                crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                ui.selected = "q-req".into();
+            },
+            view_en,
+        );
+        rt.frame(0.85);
+        rt.update(|_, tx| tx.focus("answer-question", true));
+        rt.frame(0.02);
 
-    // After the next render paints the non-Question Form, digits stay inert and Ctrl+Enter submits
-    // with expected_kind == None.
-    rt.frame(0.02);
-    rt.update(|_, tx| tx.focus(fast_key, true));
-    rt.frame(0.02);
-    send_key(&mut rt, Key::Text("1".into()), Mods::default());
-    assert!(form_rx.try_recv().is_err());
-    send_key(
-        &mut rt,
-        Key::Enter,
-        Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    );
-    assert!(matches!(
-        form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, _, _, _, None), _)) if id == "q-req"
-    ));
+        rt.update(|s, _| {
+            let a = s.agent.as_mut().unwrap();
+            a.forms = vec![unmarked.clone()];
+            crate::agent_forms::seed(&a.forms, &mut a.drafts);
+        });
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.02);
+        assert!(
+            perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
+            "Question -> Form requalification must block stale submit key on frame drain"
+        );
+
+        // Once the frame has painted the non-Question Form, digits stay inert and Ctrl+Enter
+        // submits deliberately with expected_kind == None.
+        rt.update(|_, tx| tx.focus(fast_key.clone(), true));
+        rt.frame(0.02);
+        send_key(&mut rt, Key::Text("1".into()), Mods::default());
+        assert!(perm_rx.try_recv().is_err() && form_rx.try_recv().is_err());
+        send_key(
+            &mut rt,
+            Key::Enter,
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
+        assert!(perm_rx.try_recv().is_err());
+        assert!(matches!(
+            form_rx.try_recv(),
+            Ok(PendingJob::Act(Action::Answer(id, _, _, _, None), _)) if id == "q-req"
+        ));
+    }
 }
 
 #[test]
@@ -759,30 +796,6 @@ fn closed_choice_question_without_tool_or_question_title_supports_digits_and_ent
 
 #[test]
 fn question_replaced_by_permission_before_paint_never_approves_or_denies_permission() {
-    let (mut rt, perm_rx, form_rx) = runtime_with_channels(
-        |ui| {
-            ui.forms = vec![question_form("q-live", vec![single_choice_field("q0")])];
-            ui.permissions = vec![permission("perm-wait", true)];
-            ui.reasons.insert("perm-wait".into(), TextEdit::new(""));
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-live".into();
-        },
-        view_en,
-    );
-    rt.frame(0.85);
-    rt.update(|_, tx| tx.focus("answer-question", true));
-    rt.frame(0.02);
-
-    // Settle the Question via forget_pending_request so reconcile_selected promotes perm-wait
-    // BEFORE the next frame paints perm-wait.
-    rt.update(|s, _| {
-        s.agent
-            .as_mut()
-            .unwrap()
-            .forget_pending_request(true, "q-live");
-    });
-    assert_eq!(rt.state.agent.as_ref().unwrap().selected, "perm-wait");
-
     for (key, mods) in [
         (
             Key::Enter,
@@ -814,29 +827,52 @@ fn question_replaced_by_permission_before_paint_never_approves_or_denies_permiss
         (Key::Text("d".into()), Mods::default()),
         (Key::Escape, Mods::default()),
     ] {
-        rt.key(KeyEvent { key, mods });
-    }
-    assert!(
-        perm_rx.try_recv().is_err(),
-        "stale keys addressed to a Question must never approve or deny a newly selected Permission before paint"
-    );
-    assert!(form_rx.try_recv().is_err());
+        let (mut rt, perm_rx, form_rx) = runtime_with_channels(
+            |ui| {
+                ui.forms = vec![question_form("q-live", vec![single_choice_field("q0")])];
+                ui.permissions = vec![permission("perm-wait", true)];
+                ui.reasons.insert("perm-wait".into(), TextEdit::new(""));
+                crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                ui.selected = "q-live".into();
+            },
+            view_en,
+        );
+        rt.frame(0.85);
+        rt.update(|_, tx| tx.focus("answer-question", true));
+        rt.frame(0.02);
 
-    // Once the Permission paints, normal permission shortcuts work again.
-    rt.frame(0.02);
-    rt.update(|_, tx| tx.focus("allow_once", true));
-    rt.frame(0.02);
-    send_key(&mut rt, Key::Text("y".into()), Mods::default());
-    assert!(matches!(
-        perm_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, _, _), _))
-            if id == "perm-wait" && decision == "once"
-    ));
+        // Settle the Question via forget_pending_request so reconcile_selected promotes perm-wait
+        // BEFORE the next frame paints perm-wait, then inject ONE stale key and advance one frame.
+        rt.update(|s, _| {
+            s.agent
+                .as_mut()
+                .unwrap()
+                .forget_pending_request(true, "q-live");
+        });
+        assert_eq!(rt.state.agent.as_ref().unwrap().selected, "perm-wait");
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.02);
+        assert!(
+            perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
+            "stale key addressed to Question must never approve or deny newly selected Permission"
+        );
+
+        // Once the frame has painted perm-wait, a deliberate permission shortcut works normally.
+        rt.update(|_, tx| tx.focus("allow_once", true));
+        rt.frame(0.02);
+        send_key(&mut rt, Key::Text("y".into()), Mods::default());
+        assert!(form_rx.try_recv().is_err());
+        assert!(matches!(
+            perm_rx.try_recv(),
+            Ok(PendingJob::Act(Action::Permission(id, decision, _, _, _), _))
+                if id == "perm-wait" && decision == "once"
+        ));
+    }
 }
 
 #[test]
 fn stale_submit_click_on_reused_form_id_blocks_until_replacement_paints() {
-    let (mut rt, _, form_rx) = runtime_with_channels(
+    let (mut rt, perm_rx, form_rx) = runtime_with_channels(
         |ui| {
             ui.forms = vec![question_form("q-reuse", vec![single_choice_field("q0")])];
             crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
@@ -849,7 +885,8 @@ fn stale_submit_click_on_reused_form_id_blocks_until_replacement_paints() {
         .find("answer-question")
         .expect("mounted answer-question button");
 
-    // Replace q-reuse in place with a different Form (reused id, changed kind/prompt) before paint.
+    // Replace q-reuse in place with a different Form (reused id, changed kind/prompt) before paint,
+    // queue ONE click on the old button, advance one frame, then verify both channels stayed empty.
     let mut replaced_field = single_choice_field("q0");
     replaced_field["description"] = json!("Approve production deploy?");
     let replaced = Form {
@@ -863,14 +900,15 @@ fn stale_submit_click_on_reused_form_id_blocks_until_replacement_paints() {
     });
     rt.pointer_down(bx, by);
     rt.pointer_up(bx, by);
+    rt.frame(0.02);
     assert!(
-        form_rx.try_recv().is_err(),
-        "stale pointer click on reused Form id must not submit before replacement paints"
+        perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
+        "stale pointer click on reused Form id must not submit when drained before replacement paints"
     );
 
-    // After the replacement paints, a deliberate click submits with expected_kind == None.
-    rt.frame(0.02);
+    // After the replacement has painted, a deliberate click submits with expected_kind == None.
     click(&mut rt, "answer-question");
+    assert!(perm_rx.try_recv().is_err());
     assert!(matches!(
         form_rx.try_recv(),
         Ok(PendingJob::Act(Action::Answer(id, _, _, _, None), _)) if id == "q-reuse"

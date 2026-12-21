@@ -35,12 +35,7 @@ struct FieldContext<'a> {
     short_desc: Option<&'a str>,
 }
 
-#[cfg(test)]
 pub fn form_panel(s: &State, form: &Form) -> (El, El) {
-    form_panel_with_support(s, form)
-}
-
-pub(super) fn form_panel_with_support(s: &State, form: &Form) -> (El, El) {
     let Some(a) = s.agent.as_ref() else {
         return (rune::el(), rune::el());
     };

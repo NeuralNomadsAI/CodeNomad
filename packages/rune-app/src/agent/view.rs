@@ -510,7 +510,7 @@ pub fn view(
                 let actions = form_controls::actions_row(buttons);
                 (panel, actions)
             } else if let Some(f) = selected_form {
-                super::form_view::form_panel_with_support(s, f)
+                super::form_view::form_panel(s, f)
             } else {
                 a.clear_rendered_request();
                 (rune::el(), rune::el())
