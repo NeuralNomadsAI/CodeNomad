@@ -1,5 +1,47 @@
-use super::relay_request;
+use super::{allowed, relay_permission_review_response_header, relay_request};
 use axum::http::{HeaderMap, Method};
+
+#[test]
+fn panel_scripts_saved_relay_allows_exact_surface() {
+    for (method, path) in [
+        (Method::GET, "/api/panel-scripts"),
+        (Method::POST, "/api/panel-scripts"),
+        (Method::POST, "/api/panel-scripts/inspect"),
+        (Method::GET, "/api/panel-scripts/catalog"),
+        (Method::POST, "/api/panel-scripts/catalog/install"),
+        (Method::GET, "/api/panel-scripts/integrations"),
+        (Method::POST, "/api/panel-scripts/integrations/install"),
+        (Method::PATCH, "/api/panel-scripts/neuralnomads.design"),
+        (Method::DELETE, "/api/panel-scripts/neuralnomads.design"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design/sources"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/call"),
+        (Method::PUT, "/api/panel-scripts/neuralnomads.design/data"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/worktree"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/viewport-frame"),
+    ] {
+        assert!(allowed(&method, path), "{method} {path} should be allowed");
+    }
+    for (method, path) in [
+        (Method::DELETE, "/api/panel-scripts"),
+        (Method::GET, "/api/panel-scripts/inspect"),
+        (Method::POST, "/api/panel-scripts/catalog"),
+        (Method::GET, "/api/panel-scripts/catalog/install"),
+        (Method::POST, "/api/panel-scripts/integrations"),
+        (Method::GET, "/api/panel-scripts/integrations/install"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design"),
+        (Method::PUT, "/api/panel-scripts/neuralnomads.design"),
+        (Method::PATCH, "/api/panel-scripts/catalog"),
+        (Method::PATCH, "/api/panel-scripts/a..b"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/sources"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design/call"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design/data"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/data"),
+        (Method::DELETE, "/api/panel-scripts/neuralnomads.design/data"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/unknown"),
+    ] {
+        assert!(!allowed(&method, path), "{method} {path} should be rejected");
+    }
+}
 
 #[test]
 fn permission_review_and_diff_headers_are_scoped_to_session_permission_routes() {
@@ -61,5 +103,48 @@ fn permission_review_and_diff_headers_are_scoped_to_session_permission_routes() 
             (None, None, None),
             "{method} {path}"
         );
+    }
+
+    // Reply forwards v2 review version + v2:<sha256> proof.
+    let v2_proof = format!("v2:{}", "a".repeat(64));
+    assert_eq!(
+        forward(Method::POST, reply, &[(REVIEW, "v2"), (DIFF, &v2_proof)]),
+        (Some("v2".into()), Some(v2_proof), None)
+    );
+}
+
+#[test]
+fn permission_review_v2_response_header_is_scoped_to_session_permission_reads() {
+    const REVIEW: &str = "x-codenomad-permission-review";
+    let relay_resp = |method: Method, path: &str, values: &[&str]| {
+        let mut upstream = HeaderMap::new();
+        for value in values {
+            upstream.append(REVIEW, value.parse().unwrap());
+        }
+        let mut out = HeaderMap::new();
+        relay_permission_review_response_header(&method, path, &upstream, &mut out);
+        out.get(REVIEW).map(|v| v.to_str().unwrap().to_owned())
+    };
+
+    for path in [
+        "/workspaces/ws-1/instance/api/session/ses_1/permission",
+        "/workspaces/ws-1/instance/api/session/ses_1/permission/",
+        "/workspaces/ws-1/instance/api/session/ses_1/permission/per_1",
+        "/workspaces/ws-1/instance/api/session/ses_1/permission/per_1/",
+    ] {
+        assert_eq!(relay_resp(Method::GET, path, &["v2"]), Some("v2".into()), "GET {path}");
+        assert_eq!(relay_resp(Method::GET, path, &["v1"]), None, "v1 not forwarded on {path}");
+        assert_eq!(relay_resp(Method::GET, path, &["v2", "v2"]), None, "duplicate not forwarded on {path}");
+        assert_eq!(relay_resp(Method::HEAD, path, &["v2"]), None, "HEAD not forwarded on {path}");
+    }
+    for (method, path) in [
+        (Method::GET, "/workspaces/ws-1/instance/api/session/global/permission"),
+        (Method::GET, "/workspaces/ws-1/instance/api/session/active/permission"),
+        (Method::GET, "/workspaces/ws-1/instance/api/session/ses_1/permission/per_1/reply"),
+        (Method::GET, "/workspaces/ws-1/instance/api/session/ses_1/permission//"),
+        (Method::GET, "/workspaces/ws-1/instance/api/session/ses_1/form"),
+        (Method::POST, "/workspaces/ws-1/instance/api/session/ses_1/permission/per_1/reply"),
+    ] {
+        assert_eq!(relay_resp(method.clone(), path, &["v2"]), None, "{method} {path}");
     }
 }

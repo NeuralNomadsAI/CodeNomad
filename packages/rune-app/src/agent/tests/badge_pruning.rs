@@ -58,9 +58,12 @@ fn global_only_sweep_preserves_mission_question_reveal_and_retires_covered_exter
                 resources: vec!["ls".into()],
                 message: String::new(),
                 supported: true,
+                save: vec!["*".into()],
                 can_save: true,
                 tool: None,
                 diff: None,
+                detail: None,
+                review_v2: false,
             }],
             external_permissions_known: true,
             external_permissions_complete: false,
@@ -338,7 +341,10 @@ fn permission_badge_pruning_is_independent_of_dock_cap_across_partial_scans() {
         tool: None,
         diff: None,
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     };
 
     // Scans 1 & 2: partial scan covers worktree A with `perm_a` still pending so

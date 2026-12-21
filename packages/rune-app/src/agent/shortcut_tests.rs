@@ -22,9 +22,12 @@ fn permission(id: &str, supported: bool) -> Permission {
         resources: vec!["cargo test".into()],
         message: "Run tests".into(),
         supported,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     }
 }
 

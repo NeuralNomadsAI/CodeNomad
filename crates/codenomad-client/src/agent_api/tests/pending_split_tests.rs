@@ -108,7 +108,7 @@ fn pending_requests_collects_external_permissions_and_routes_target_session_repl
         "perm_other".into(),
         "once".into(),
         String::new(),
-        None,
+        Some(snap.external_permissions[0].review()),
         Some("ses_other".into()),
     )))
     .unwrap();

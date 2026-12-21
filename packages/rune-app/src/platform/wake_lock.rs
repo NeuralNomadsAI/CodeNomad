@@ -185,9 +185,12 @@ mod tests {
                 resources: vec![],
                 message: String::new(),
                 supported: true,
+                save: vec!["*".into()],
                 can_save: true,
                 tool: None,
                 diff: None,
+                detail: None,
+                review_v2: false,
             });
         }
         if form {

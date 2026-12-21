@@ -197,29 +197,30 @@ fn approving_revalidates_the_patch_before_post_but_rejecting_does_not_require_a_
         .enable_all()
         .build()
         .unwrap();
-    let reply = |decision: &str, diff| {
+    let reply = |decision: &str, review| {
         rt.block_on(backend.agent_action(&Action::Permission(
             "p_edit".into(),
             decision.into(),
             String::new(),
-            diff,
+            review,
             None,
         )))
     };
-    let changed = Some(PermissionDiff::Source {
-        text: "-old\n+other\n".into(),
-        path: Some("a.rs".into()),
-    });
-    assert!(reply("once", None).is_err());
-    assert!(reply("always", changed.clone()).is_err());
-    assert!(posts.lock().unwrap().is_empty());
-    reply("reject", changed).unwrap();
     let current = rt
         .block_on(backend.permissions_snapshot())
         .unwrap()
         .rows
         .remove(0);
-    reply("once", current.diff).unwrap();
+    let mut changed = current.review();
+    changed.diff = Some(PermissionDiff::Source {
+        text: "-old\n+other\n".into(),
+        path: Some("a.rs".into()),
+    });
+    assert!(reply("once", None).is_err());
+    assert!(reply("always", Some(changed.clone())).is_err());
+    assert!(posts.lock().unwrap().is_empty());
+    reply("reject", Some(changed)).unwrap();
+    reply("once", Some(current.review())).unwrap();
     assert_eq!(posts.lock().unwrap().len(), 2);
 }
 
@@ -288,7 +289,7 @@ fn deferred_patches_load_by_request_and_denial_uses_the_compact_queue() {
         "p_next".into(),
         "once".into(),
         String::new(),
-        exact.diff,
+        Some(exact.review()),
         None,
     )))
     .unwrap();
@@ -489,13 +490,17 @@ fn bounded_permission_allows_reject_and_never_blocks_valid_sibling_replies() {
         .build()
         .unwrap();
 
+    let rows = rt.block_on(backend.permissions_snapshot()).unwrap().rows;
+    let valid_review = rows.iter().find(|p| p.id == "perm_valid").unwrap().review();
+    let over_review = rows.iter().find(|p| p.id == "perm_over").unwrap().review();
+
     // Approving a bounded/truncated permission must fail without posting.
     assert!(
         rt.block_on(backend.agent_action(&Action::Permission(
             "perm_over".into(),
             "once".into(),
             String::new(),
-            None,
+            Some(over_review.clone()),
             None,
         )))
         .is_err()
@@ -505,7 +510,7 @@ fn bounded_permission_allows_reject_and_never_blocks_valid_sibling_replies() {
             "perm_over".into(),
             "always".into(),
             String::new(),
-            None,
+            Some(over_review),
             None,
         )))
         .is_err()
@@ -527,7 +532,7 @@ fn bounded_permission_allows_reject_and_never_blocks_valid_sibling_replies() {
         "perm_valid".into(),
         "once".into(),
         String::new(),
-        None,
+        Some(valid_review),
         None,
     )))
     .expect("valid sibling permission must remain actionable");

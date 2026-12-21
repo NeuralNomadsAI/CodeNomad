@@ -35,7 +35,10 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                     resources: (0..18).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
                     message: "Approve synthetic edit".into(),
                     supported: true,
+                    save: vec!["*".into()],
                     can_save: true,
+                    detail: None,
+                    review_v2: false,
                 });
                 ui.reasons
                     .insert("perm-1".into(), TextEdit::new("Partial reason"));

@@ -94,25 +94,55 @@ pub(super) async fn prepare_control_receipt(
     let (Some(control), Some(session_id)) = (control, recheck.session) else {
         return Ok(None);
     };
-    let expected = if matches!(control, controls::Control::Permission(_))
-        && input.is_some_and(|input| input["decision"] != "reject")
-    {
-        let expected = head
-            .headers
-            .get("x-codenomad-permission-diff")
-            .map(|value| value.to_str().map_err(|_| controls::invalid("Invalid permission diff identity")))
-            .transpose()?;
-        if expected.is_none() && head.headers.get("x-codenomad-permission-review").is_some_and(|v| v == "v1") {
-            return Err(controls::invalid("Missing reviewed permission diff identity"));
-        }
-        expected
+    let (review, compact_rejection) = if matches!(control, controls::Control::Permission(_)) {
+        let mut review_headers = head.headers.get_all("x-codenomad-permission-review").into_iter();
+        let review_version = match (review_headers.next(), review_headers.next()) {
+            (None, _) => None,
+            (Some(value), None) => match value.to_str() {
+                Ok("v1") => Some("v1"),
+                Ok("v2") => Some("v2"),
+                _ => return Err(controls::invalid("Invalid permission review version")),
+            },
+            (Some(_), Some(_)) => return Err(controls::invalid("Invalid permission review version")),
+        };
+        let mut diff_headers = head.headers.get_all("x-codenomad-permission-diff").into_iter();
+        let expected_header = match (diff_headers.next(), diff_headers.next()) {
+            (None, _) => None,
+            (Some(value), None) => {
+                Some(value.to_str().map_err(|_| controls::invalid("Invalid permission diff identity"))?)
+            }
+            (Some(_), Some(_)) => return Err(controls::invalid("Invalid permission diff identity")),
+        };
+        let decision = input.and_then(|value| value["decision"].as_str());
+        let review = if decision == Some("reject") {
+            controls::ReviewCheck::Reject
+        } else {
+            match review_version {
+                Some("v2") => {
+                    let Some(proof) = expected_header else {
+                        return Err(controls::invalid("Missing reviewed permission identity"));
+                    };
+                    if !controls::is_valid_review_proof_v2(proof) {
+                        return Err(controls::invalid("Invalid permission review identity"));
+                    }
+                    controls::ReviewCheck::V2 { proof, require_save: decision == Some("always") }
+                }
+                Some("v1") => {
+                    let Some(expected) = expected_header else {
+                        return Err(controls::invalid("Missing reviewed permission diff identity"));
+                    };
+                    controls::ReviewCheck::V1(expected)
+                }
+                _ => controls::ReviewCheck::Legacy(expected_header),
+            }
+        };
+        let compact_rejection = matches!(review_version, Some("v1" | "v2")) && decision == Some("reject");
+        (review, compact_rejection)
     } else {
-        None
+        (controls::ReviewCheck::Reject, false)
     };
-    let compact_rejection = head.headers.get("x-codenomad-permission-review").is_some_and(|v| v == "v1")
-        && input.is_some_and(|input| input["decision"] == "reject");
     let Some(request) = control
-        .pending(recheck.app, recheck.endpoint, session_id, expected, compact_rejection, recheck.proof_budget)
+        .pending(recheck.app, recheck.endpoint, session_id, review, compact_rejection, recheck.proof_budget)
         .await?
     else {
         return Ok(None);

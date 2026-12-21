@@ -14,13 +14,18 @@ mod types;
 mod tests;
 
 pub use crate::agent_permissions::PermissionList;
+pub use crate::agent_permissions::review_projection::{
+    ArtifactPublishReview, ArtifactVisibility, AutomationPayload, AutomationReview,
+    AutomationTrigger, PermissionReviewDetail,
+};
 pub use decode::{forms, models, models_with_providers, permissions};
 pub use saved_permissions::{
     MAX_SAVED_PERMISSIONS_ITEMS, SavedPermission, SavedPermissions, SavedPermissionsError,
 };
 pub use types::{
     Action, Form, FormKind, FormLocation, FormOwner, FormReplyOutcome, FormsSnapshot, Model,
-    ModelLimit, Permission, PermissionDiff, PermissionDiffPath, Snapshot, ToolSource,
+    ModelLimit, Permission, PermissionDiff, PermissionDiffPath, PermissionReview, Snapshot,
+    ToolSource,
 };
 
 const CONTROL_READ_BUDGET: Duration = Duration::from_secs(15);
