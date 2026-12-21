@@ -52,6 +52,35 @@ Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the local
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
 
+## When a notification waits for settings
+
+In the [delivery fixture](../packages/rune-app/src/shell/notifications/tests.rs),
+the window is unfocused and `Config` is refreshing. The same `NeedsInput`
+notice (`1:question`) arrives twice. [`system_notification`](../packages/rune-app/src/settings/delivery.rs)
+returns `WaitingForSettings`. [`deliver`](../packages/rune-app/src/shell/notifications.rs)
+keeps one entry in `deferred` for the same target, category and ID.
+The fixture restores the confirmed settings and retries that entry:
+one System notification appears.
+
+If the count stays at zero, check two things:
+
+- **Is the question still open?** After [the initial check](architecture.md#checking-a-question-or-completion-before-notifying),
+  [`collect`](../packages/rune-app/src/shell/notifications/attention.rs)
+  removes deferred requests that disappear from the updated list.
+  On retry, [`observes_notification`](../packages/rune-app/src/workspace/state/notification.rs)
+  checks ownership and an online observer for the conversation. A
+  completion also requires that work has stopped.
+- **Which destinations are enabled?** Delivery uses the
+  [confirmed configuration](../packages/rune-app/src/settings/preferences/document/mod.rs).
+  [`claim_routes`](../packages/rune-app/src/shell/notifications/messages.rs)
+  tracks Screen and History together, separately from System. On desktop,
+  focus in the main window or Preferences suppresses System unless
+  `osNotificationsAllowWhenVisible` is true. An [in-app alert](../packages/rune-app/src/shell/notifications/in_app/tests.rs)
+  can still appear without consuming the System notification.
+
+For a missing or unexpected default, trace
+[the first route change](CACHE_REFRESH_CONVENTIONS.md#saving-the-first-notification-route).
+
 ## Counting conversations on the app icon
 
 In the [workspace fixture](../packages/rune-app/src/shell/workspace_hooks.rs),

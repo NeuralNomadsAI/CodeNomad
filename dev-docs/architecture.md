@@ -216,6 +216,41 @@ History windows and message-list reads opt in with `x-codenomad-media: deferred`
 
 A saved `ssh: { host }` uses `packages/server-rs/src/previews/ssh.rs` for an on-demand private loopback forward with the saved origin retained for HTTP and TLS identity. OpenSSH resolves the host and provides host-key and key/agent authentication. Destination changes, Forget and shutdown dispose of their owned forwards. The host reads `ui.settings.multiBackend` authoritatively for remote admission; missing defaults to enabled and invalid values are refused. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership).
 
+### Checking a question or completion before notifying
+
+A question arrives while another conversation is selected. Start with
+[`uses_workspace_attention`](../packages/rune-app/src/chat/events/workspace.rs)
+to find which observer can send the alert.
+
+**With a catalogue watch**, the [stream](../crates/codenomad-client/src/stream/catalogue/tests.rs)
+keeps `form-1` for `ses_other`. The [background queue](../packages/rune-app/src/shell/notifications/background.rs)
+can check two events at once without switching tabs. For a question,
+`Cue::verify` reads the [root session](../crates/codenomad-client/src/agent_api/types.rs)
+and looks for that ID in its pending forms. A reply removes the matching
+check, even during a read. Before delivery the queue checks that the
+target and connection still match.
+
+**Without a catalogue watch**, follow the selected conversation's
+[agent fixture](../packages/rune-app/src/agent/tests/notifications.rs).
+Two snapshots containing `question` produce one notice after a single
+request event. The `finished` event triggers a refresh. Even with
+`running = false`, the notice count stays at one until
+[`Job::VerifyIdle`](../packages/rune-app/src/agent/worker.rs) succeeds.
+The [agent](../packages/rune-app/src/agent/poll.rs) must still be online
+and idle, with the [same execution ID](../packages/rune-app/src/shell/notifications/attention.rs).
+
+Both paths use [`session_inactive_at_within`](../crates/codenomad-client/src/agent_api/control.rs)
+for completion. The relay can omit a session whose location it cannot
+verify. If `session/active?directory=…` omits the ID, the client reads
+the session again and requires the same root directory and `time.busy <= time.idle`.
+
+The background check shares [15 seconds](../crates/codenomad-client/src/agent_api/mod.rs)
+across its reads. In the [timeout fixture](../crates/codenomad-client/src/agent_api/tests/control_tests.rs),
+the session takes 500 ms and the form takes 700 ms. A 900 ms budget
+expires during the form read; 2,000 ms returns the title `Notify`.
+If verification succeeds but the alert is missing, check
+[notification routing](SETTINGS.md#when-a-notification-waits-for-settings).
+
 ### Following a notification back to its conversation
 
 The [two-server fixture](../packages/rune-app/src/shell/notifications/tests.rs)
