@@ -1,5 +1,6 @@
 use super::{
     Item,
+    line_range::{self, LineRange},
     lookup::{Lookup, Read, Reply},
     matching, replace,
 };
@@ -19,6 +20,11 @@ pub(super) enum Mode {
     Attachment,
 }
 
+pub(super) enum Chosen {
+    Closed,
+    Completed { prefix_len: usize },
+}
+
 #[derive(Default)]
 pub(super) struct Mentions {
     pub(super) directory: Option<String>,
@@ -28,6 +34,8 @@ pub(super) struct Mentions {
     catalog_loaded: bool,
     catalog_dirty: bool,
     pub(super) file_read: Option<Read>,
+    last_file_query: Option<String>,
+    in_flight_file_query: Option<String>,
     catalog_error: bool,
     file_error: bool,
 }
@@ -38,6 +46,8 @@ impl Mentions {
         self.catalog_read = None;
         self.catalog_dirty = false;
         self.file_read = None;
+        self.last_file_query = None;
+        self.in_flight_file_query = None;
         self.catalog_error = false;
         self.file_error = false;
     }
@@ -73,19 +83,37 @@ impl Mentions {
     ) {
         if opening || backend.is_none() {
             self.files.clear();
+            self.last_file_query = None;
+            self.in_flight_file_query = None;
         }
-        self.file_read = None;
-        self.file_error = false;
-        let Some(backend) = backend else { return };
+        let Some(backend) = backend else {
+            self.file_read = None;
+            self.file_error = false;
+            return;
+        };
         if opening && (!self.catalog_loaded || self.catalog_error) {
             self.catalogue_changed(Some(backend), reads, wake);
         }
+        let query = line_range::parse(text).search_query();
+        if !opening {
+            if self.file_read.is_some() && self.in_flight_file_query.as_deref() == Some(query) {
+                return;
+            }
+            if !self.file_error && self.last_file_query.as_deref() == Some(query) {
+                self.file_read = None;
+                self.in_flight_file_query = None;
+                return;
+            }
+        }
+        self.file_read = None;
+        self.file_error = false;
+        self.in_flight_file_query = Some(query.to_owned());
         self.file_read = Some(Read::start(
             backend,
             self.directory
                 .clone()
                 .or_else(|| backend.session_directory.clone()),
-            Lookup::Files(text.into()),
+            Lookup::Files(query.into()),
             reads,
             wake,
         ));
@@ -124,9 +152,11 @@ impl Mentions {
             }
         }
         if let Some(reply) = files {
+            let query = self.in_flight_file_query.take();
             self.observe(&reply);
             self.file_error = reply.error;
             self.files = reply.items;
+            self.last_file_query = (!reply.error).then_some(query).flatten();
         }
         changed
     }
@@ -145,15 +175,32 @@ impl Mentions {
                 kind: EntryKind::Directory,
             }));
         }
+        let parsed = line_range::parse(text);
         if self.file_read.is_none() {
-            out.extend(self.files.iter().cloned());
+            for item in &self.files {
+                match item {
+                    Item::File(file) => line_range::push_file_entries(file, parsed, out),
+                    _ => out.push(item.clone()),
+                }
+            }
         }
         if !root {
             matching(&self.catalog, text, out);
         }
         // Until the new search settles, only show matching cached paths behind current mentions.
         if self.file_read.is_some() {
-            matching(&self.files, text.trim().trim_start_matches("./"), out);
+            let mut cached = Vec::new();
+            matching(
+                &self.files,
+                parsed.search_query().trim().trim_start_matches("./"),
+                &mut cached,
+            );
+            for item in cached {
+                match item {
+                    Item::File(file) => line_range::push_file_entries(&file, parsed, out),
+                    _ => out.push(item),
+                }
+            }
         }
     }
 
@@ -165,15 +212,17 @@ impl Mentions {
         item: &Item,
         tab: bool,
         mode: Mode,
-    ) -> Option<bool> {
+    ) -> Option<Chosen> {
         let insertion = match item {
             Item::File(file) => {
                 let path = file.path.trim_end_matches('/');
                 let folder = file.kind == EntryKind::Directory;
                 if tab {
                     let ending = if folder { "/" } else { "" };
-                    replace(edit, range, &format!("@{path}{ending}"));
-                    return Some(true);
+                    let prefix = format!("@{path}{ending}");
+                    let prefix_len = prefix.len();
+                    replace(edit, range, &prefix);
+                    return Some(Chosen::Completed { prefix_len });
                 }
                 let normalized = if path == "." {
                     "./".into()
@@ -183,7 +232,7 @@ impl Mentions {
                 if mode == Mode::Text {
                     let ending = if folder && path != "." { "/" } else { "" };
                     replace(edit, range, &format!("{normalized}{ending} "));
-                    return Some(false);
+                    return Some(Chosen::Closed);
                 }
                 if mode == Mode::Path {
                     draft.attach_for(edit, Attachment::Path(normalized));
@@ -220,6 +269,36 @@ impl Mentions {
                     format!("@./{path} ")
                 }
             }
+            Item::FileRange(file, lines) => {
+                if file.kind == EntryKind::Directory {
+                    return None;
+                }
+                let path = file.path.trim_end_matches('/');
+                let suffix = LineRange::suffix(*lines);
+                if tab {
+                    let prefix = format!("@{path}");
+                    let prefix_len = prefix.len();
+                    replace(edit, range, &format!("{prefix}{suffix}"));
+                    return Some(Chosen::Completed { prefix_len });
+                }
+                let normalized = format!("./{path}{suffix}");
+                if mode == Mode::Text {
+                    replace(edit, range, &format!("{normalized} "));
+                    return Some(Chosen::Closed);
+                }
+                if mode != Mode::Path {
+                    // Explicit line-range attachments take a host-scoped snapshot via `line_snapshot`.
+                    return None;
+                }
+                if normalized
+                    .strip_prefix("./")
+                    .is_some_and(|tail| tail.len() > 4096)
+                {
+                    return None;
+                }
+                draft.attach_for(edit, Attachment::Path(normalized));
+                format!("@./{path}{suffix} ")
+            }
             Item::Agent(agent) => {
                 if mode != Mode::Text {
                     draft.attach_for(edit, Attachment::Agent(agent.name.clone()));
@@ -242,6 +321,6 @@ impl Mentions {
             Item::Command(_) => return None,
         };
         replace(edit, range, &insertion);
-        Some(false)
+        Some(Chosen::Closed)
     }
 }

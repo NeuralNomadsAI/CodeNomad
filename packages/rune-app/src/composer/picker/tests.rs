@@ -4,6 +4,7 @@ use codenomad_client::bounded;
 use rune::{Env, Mods, Runtime};
 
 mod command_recall_and_receipts;
+mod line_ranges;
 mod mention_selection;
 mod scrolling_and_reveal;
 mod slash_commands;

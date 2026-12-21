@@ -29,7 +29,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
     for (index, item) in picker.entries.iter().enumerate() {
         let (section_id, section_title) = match item {
             Item::Command(_) => ("commands", t("unifiedPicker.sections.commands")),
-            Item::File(_) => ("files", t("unifiedPicker.sections.files")),
+            Item::File(_) | Item::FileRange(_, _) => ("files", t("unifiedPicker.sections.files")),
             Item::Agent(_) => ("agents", t("unifiedPicker.sections.agents")),
             Item::Skill(_) => ("skills", t("unifiedPicker.sections.skills")),
         };
@@ -88,6 +88,21 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     secondary.as_deref(),
                     None,
                     &file.path,
+                    selected,
+                    on_press,
+                )
+            }
+            Item::FileRange(file, range) => {
+                let (primary, secondary) = split_display_path(&file.path, false);
+                let primary = range.display_label(&primary);
+                let accessible = range.display_label(&file.path);
+                prompt_picker::picker_row(
+                    row_key,
+                    prompt_picker::RowKind::File,
+                    &primary,
+                    secondary.as_deref(),
+                    None,
+                    &accessible,
                     selected,
                     on_press,
                 )

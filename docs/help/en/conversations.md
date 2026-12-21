@@ -71,7 +71,7 @@ Use **+** and **−** to zoom. Select the percentage to fit the image to the win
 | Input | Source and effect |
 | --- | --- |
 | Device attachment | Picker, drop or clipboard reads bytes from the device running the UI; this is not a server path |
-| Project `@` reference | Resolves in the conversation's project/Location on the backend, including its worktree |
+| Project `@` reference | Resolves in the conversation's project/Location on the backend, including its worktree. Appending `#7` or `#10-25` and selecting the result attaches a UTF-8 text snapshot of those lines (up to 5 MiB read, counted in the attachment budget); **Tab** completes without reading and **Shift+Enter** keeps the path only |
 | Agent mention | Attaches the selected agent reference rather than changing past messages |
 | Skill | Searches the Location's skills by name/description and attaches a removable skill selection |
 
