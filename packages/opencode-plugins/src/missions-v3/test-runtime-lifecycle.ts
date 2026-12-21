@@ -61,6 +61,7 @@ export function failHarnessWrite(h: MockHarness, index: number, committed = fals
   const key = target && missionDocKey(storeForHarness(h, target).projectToken, target.id)
   Object.assign(h.ctx.storage, {
     set: (...args: Parameters<typeof set>) => {
+      if (args[0].endsWith("/_epoch")) return set(...args)
       if (key && args[0] !== key) return set(...args)
       if (--index !== 0) return set(...args)
       Object.assign(h.ctx.storage, { set })

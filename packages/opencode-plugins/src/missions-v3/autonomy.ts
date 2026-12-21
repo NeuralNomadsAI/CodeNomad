@@ -519,10 +519,17 @@ export class MissionAutonomy {
     return this.accounting.recoverUsage(doc)
   }
 
+  hasTrackedOwner(sid: string): boolean {
+    return this.accounting.hasTrackedOwner(sid)
+  }
+
   // Claim the detailed event before its FIFO handler can wait behind a
   // generic session.get on this or another Location's lifecycle lock.
-  queueEvent(enqueue: Enqueue, sessionID: string, created: number, event: ExecutionEvent, message?: string) {
-    return this.accounting.queueEvent(enqueue, sessionID, created, event, message)
+  queueEvent(
+    enqueue: Enqueue, sessionID: string, created: number, event: ExecutionEvent, message?: string,
+    coordinator?: Promise<MissionDocV3 | undefined>,
+  ) {
+    return this.accounting.queueEvent(enqueue, sessionID, created, event, message, coordinator)
   }
 
   private deferDecision(doc: MissionDocV3, observation?: IdleObservation) {

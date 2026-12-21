@@ -131,7 +131,7 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         if (ctx.event?.subscribe) yield* Effect.forkScoped(
           ctx.event.subscribe({ types: [
             "session.tool.success", "session.tool.failed",
-            "session.step.ended", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.deleted",
+            "session.step.ended", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.deleted", "session.moved",
           ] }).pipe(
             Stream.runForEach(event => Effect.sync(() => {
               const sid = event.data.sessionID
@@ -142,14 +142,18 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
                 void runtime.recoverChildDelivery(sid, event.location?.directory).catch(() => undefined)
                 return
               }
+              if (event.type === "session.deleted" || event.type === "session.moved") {
+                runtime.forgetSessionAncestry(sid)
+                if (event.type === "session.deleted" && !peer) runtime.idlePublication.cancel(sid)
+                return
+              }
               if (peer) {
                 if (event.type === "session.execution.interrupted" && event.data.reason === "user") {
                   void runtime.interruptChildWait(sid, event.created, undefined, peer).catch(() => undefined)
                 }
                 return
               }
-              if (event.type === "session.deleted") runtime.idlePublication.cancel(event.data.sessionID)
-              else if (event.type === "session.step.ended") {
+              if (event.type === "session.step.ended") {
                 const { tokens, cost } = event.data
                 void runtime.autonomy.queueUsage(enqueue, sid, event.created, TokenUsage.total(tokens), cost, usageEventKey(event))
               } else {
@@ -157,9 +161,13 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
                 if (event.type === "session.execution.interrupted") {
                   if (event.data.reason === "user" || event.data.reason === "inactivity") {
                     const reason = event.data.reason === "user" ? "interrupt" : "inactivity"
-                    const handled = runtime.autonomy.queueEvent(enqueue, sid, event.created, reason)
+                    const lookup = event.data.reason === "user" && !runtime.autonomy.hasTrackedOwner(sid)
+                      ? store.eventCoordinator({ sessionID: sid })
+                      : undefined
+                    void lookup?.catch(() => undefined)
+                    const handled = runtime.autonomy.queueEvent(enqueue, sid, event.created, reason, undefined, lookup)
                     if (event.data.reason === "user") {
-                      void runtime.interruptChildWait(sid, event.created, handled).catch(() => undefined)
+                      void runtime.interruptChildWait(sid, event.created, handled, undefined, lookup).catch(() => undefined)
                     }
                   }
                 } else if (event.type === "session.execution.failed") {

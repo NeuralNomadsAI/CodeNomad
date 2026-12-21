@@ -439,8 +439,8 @@ export class MissionRuntimeV3 {
     return this.crud.report(input)
   }
 
-  interruptChildWait(sessionID: string, created: number, handled?: Promise<void>, directory?: string) {
-    return this.wake.interruptChildWait(sessionID, created, handled, directory)
+  interruptChildWait(sessionID: string, created: number, handled?: Promise<void>, directory?: string, coordinator?: Promise<MissionDocV3 | undefined>) {
+    return this.wake.interruptChildWait(sessionID, created, handled, directory, coordinator)
   }
 
   recoverChildDelivery(sessionID: string, directory?: string) {
@@ -759,6 +759,8 @@ export class MissionRuntimeV3 {
   reconcileStartup(options: ReconcileStartupOptions = {}): Promise<number> {
     return this.reconciler.reconcileStartup(options)
   }
+
+  forgetSessionAncestry(sessionID: string): void { this.idleHandler.forgetSessionParent(sessionID) }
 
   resolveSessionContext(
     sessionID: string,

@@ -65,11 +65,13 @@ export async function repairTerminalDocs(
  * the primary document last. Only acknowledged effects may retry a write. */
 export async function commitMissionWrites(
   storage: MissionStorageAdapter, projectToken: string, writes: MissionWrite[], policy?: "confirm" | "retry",
+  onUncertain?: () => Promise<void>,
 ) {
   const key = (doc: MissionDocV3) => missionDocKey(projectToken, doc.id)
   const write = (doc: MissionDocV3) => storage.set(key(doc), doc as unknown as Schema.Json)
   const read = (doc: MissionDocV3) => storage.get(key(doc)).catch(() => storage.get(key(doc)))
   let index = 0
+  let confirmedUnchanged = false
   try {
     for (; index < writes.length; index++) {
       const { before, after } = writes[index]!
@@ -79,25 +81,47 @@ export async function commitMissionWrites(
         if (!policy) throw error
         const saved = await read(after)
         if (isDeepStrictEqual(saved, after) && (policy === "retry" || index === writes.length - 1)) continue
-        if (policy !== "retry" || !isDeepStrictEqual(saved, before)) throw error
+        if (policy !== "retry" || !isDeepStrictEqual(saved, before)) {
+          confirmedUnchanged = isDeepStrictEqual(saved, before)
+          throw error
+        }
         await write(after).catch(async retryError => {
-          if (!isDeepStrictEqual(await read(after), after)) throw retryError
+          const retried = await read(after)
+          if (!isDeepStrictEqual(retried, after)) {
+            confirmedUnchanged = isDeepStrictEqual(retried, before)
+            throw retryError
+          }
         })
       }
     }
   } catch (error) {
-    if (writes.length === 1) throw error
+    if (writes.length === 1) {
+      if (!confirmedUnchanged) await onUncertain?.()
+      throw error
+    }
     // A rejected set may have landed. Never revive former authority unless
     // the successor's publication has been ruled out or rolled back.
-    for (; index >= 0; index--) {
-      const { before, after } = writes[index]!
-      const saved = await read(after)
-      if (isDeepStrictEqual(saved, before)) continue
-      if (!before || !isDeepStrictEqual(saved, after)) break
-      await write(before).catch(async rollbackError => {
-        if (!isDeepStrictEqual(await read(before), before)) throw rollbackError
-      })
+    let restored = true
+    let rolledBack = false
+    try {
+      for (; index >= 0; index--) {
+        const { before, after } = writes[index]!
+        const saved = await read(after)
+        if (isDeepStrictEqual(saved, before)) continue
+        if (!before || !isDeepStrictEqual(saved, after)) {
+          restored = false
+          break
+        }
+        rolledBack = true
+        await write(before).catch(async rollbackError => {
+          if (!isDeepStrictEqual(await read(before), before)) throw rollbackError
+        })
+      }
+    } catch (rollbackError) {
+      await onUncertain?.()
+      throw rollbackError
     }
+    if (!restored || rolledBack) await onUncertain?.()
     throw error
   }
 }
@@ -109,8 +133,9 @@ export function commitPreparedWrites(params: {
   changes: MissionWrite[]
   sampleExact: (key: string) => Promise<Schema.Json | undefined>
   policy?: "confirm" | "retry"
+  onUncertain?: () => Promise<void>
 }) {
-  const { storage, projectToken, retired, changes, sampleExact, policy } = params
+  const { storage, projectToken, retired, changes, sampleExact, policy, onUncertain } = params
   const writes: MissionWrite[] = []
   for (const [before, after] of retired) {
     writes.push({ before, after })
@@ -129,7 +154,7 @@ export function commitPreparedWrites(params: {
       && (after.status === "paused" || after.status === "stopped")))) invalidateWakePaths(projectToken, after.id)
   }
   const batch = [...writes, ...changes]
-  const commit = commitMissionWrites(storage, projectToken, batch, policy ?? (retired.size ? "confirm" : undefined))
+  const commit = commitMissionWrites(storage, projectToken, batch, policy ?? (retired.size ? "confirm" : undefined), onUncertain)
   // The opening gate may already have been lifted despite losing the
   // write reply and both verification reads. Confirm only the entire
   // proposed revision under the project lock, before publishing its wakes.

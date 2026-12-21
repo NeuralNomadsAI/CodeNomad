@@ -333,11 +333,14 @@ export class MissionWakeCoordinator {
     } })
   }
 
-  async interruptChildWait(sessionID: string, created: number, handled?: Promise<void>, directory?: string) {
+  async interruptChildWait(
+    sessionID: string, created: number, handled?: Promise<void>, directory?: string,
+    coordinator?: Promise<MissionDocV3 | undefined>,
+  ) {
     const event = { projectToken: this.host.store.projectToken, sessionID, created }
     childInterrupts.add(event)
     let rejected: MissionDocV3 | undefined
-    try { rejected = await this.persistChildInterrupt(sessionID, created, directory) }
+    try { rejected = await this.persistChildInterrupt(sessionID, created, directory, coordinator) }
     finally {
       // The autonomous handler can be queued behind the very wake being revoked.
       await handled
@@ -354,8 +357,11 @@ export class MissionWakeCoordinator {
     this.recheckChildWait(current)
   }
 
-  private async persistChildInterrupt(sessionID: string, created: number, directory?: string) {
-    const owner = await this.host.store.eventCoordinator({ sessionID })
+  private async persistChildInterrupt(
+    sessionID: string, created: number, directory?: string,
+    coordinator?: Promise<MissionDocV3 | undefined>,
+  ) {
+    const owner = await (coordinator ?? this.host.store.eventCoordinator({ sessionID }))
     const wait = owner?.goal?.childWait
     if (!owner || this.host.isAborted() || (!wait && !(directory && owner.autonomy))) return
     if (directory && !await this.host.native.ownsEventSession(sessionID, owner, directory)) return owner

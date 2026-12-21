@@ -224,11 +224,13 @@ for (const failure of ["none", "revocation", "parent", "parent receipt", "child"
       await h.callTool("mission_report", done, b.sessionID)
       await h.callRpc("control", { missionID: b.id, action: "start" })
       if (failure !== "none") {
-        const before = structuredClone(h.storageData)
+        const docsOnly = (data: MockHarness["storageData"]) =>
+          new Map([...data.entries()].filter(([key]) => !key.endsWith("/_epoch")))
+        const before = structuredClone(docsOnly(h.storageData))
         const injected = failWrite(h, failure === "revocation" ? a.id : failure === "child" ? child.id : b.id, failure === "parent receipt")
         await assert.rejects(move(b.id), /Storage unavailable/)
         assert.ok(injected())
-        assert.deepEqual(h.storageData, before)
+        assert.deepEqual(docsOnly(h.storageData), before)
       }
       await move(b.id)
       assert.equal((await read(h, b.id)).nodes.find(n => n.key === "new")?.status, "ready")

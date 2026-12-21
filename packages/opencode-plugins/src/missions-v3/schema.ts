@@ -504,6 +504,10 @@ export function missionMigratedKey(projectToken: string): string {
   return `${MISSION_V3_STORAGE_PREFIX}/${projectToken}/_migrated`
 }
 
+export function missionEpochKey(projectToken: string): string {
+  return `${MISSION_V3_STORAGE_PREFIX}/${projectToken}/_epoch`
+}
+
 export function makeId(prefix: "msn" | "nod" | "sch" | "run" | "rpt"): string {
   return `${prefix}_${Date.now().toString(36)}${randomBytes(6).toString("hex")}`
 }
