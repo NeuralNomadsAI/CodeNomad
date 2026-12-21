@@ -96,8 +96,8 @@ See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
 
 First identify the session that still looks busy. The
 [workspace poll](../packages/rune-app/src/workspace/state/polling.rs)
-processes a hidden tab's cached conversation and the sidebar's activity
-markers separately.
+processes a hidden tab's cached conversation before updating activity
+markers.
 
 ### The hidden tab's own conversation
 
@@ -114,12 +114,25 @@ and compare two frames:
    `poll_cached` requests another frame with `wake_after(Duration::ZERO)`.
 2. The next frame consumes the remaining two deltas and
    [handles `Done`](../packages/rune-app/src/chat/events/dispatch.rs),
-   setting `Phase::Ready`. The fixture now has a clear Working indicator
-   and no pending wake. If the indicator persists, also check whether
-   [the cached agent](../packages/rune-app/src/workspace/cache.rs) is
-   online and running.
+   setting `Phase::Ready`. The fixture checks that
+   [`Cache::is_session_working`](../packages/rune-app/src/workspace/cache.rs)
+   returns false and no wake remains pending. An online agent that is
+   still running can keep this flag true even in `Ready`.
 
-### A child in the sidebar
+### Tab and sidebar activity markers
+
+For a hidden workspace tab, [`observe_bound_tab`](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)
+compares the flag with the previous observation for the same bound session.
+Only a change from true to false calls `observe_idle` here. The
+[tab strip](../packages/rune-app/src/workspace/state/strip.rs) filters out
+the cache's `Working` status and checks activity markers in the tab's
+scope through `fallback_status`. If the flag is false and the badge
+persists, check which session still has a working marker.
+
+The [parked tab fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/edge_cases.rs)
+shows the reverse: a complete empty active snapshot clears `ses_parked`
+while its cache still says `Streaming`. Polling that unchanged cache
+again leaves the marker clear, even after a reconnect reset.
 
 Check whether the sidebar requested `/api/session/active` after the last
 change of observer. In the [replacement test](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs),
