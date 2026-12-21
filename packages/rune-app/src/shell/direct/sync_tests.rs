@@ -1,6 +1,7 @@
 use super::{
-    View, open_thread, poll,
+    View, back_to_inbox, open_thread, poll,
     tests::{agent_msg, desktop_runtime, make_thread},
+    view,
 };
 use crate::backend::Backend;
 use codenomad_client::direct::MessageKind;
@@ -100,8 +101,10 @@ fn targeted_direct_update_preserves_other_thread_read_state_and_switching_cancel
 
     let mut rt = desktop_runtime((1100.0, 800.0));
     let backend = Backend::unauthenticated(&addr).unwrap();
+    let other_backend = Backend::unauthenticated("http://127.0.0.1:4299/").unwrap();
 
-    // 1. Targeted DirectThreadUpdated for dth_b must not clear dth_a's last_read_sent or reload dth_a.
+    // 1. Targeted DirectThreadUpdated for dth_b must not clear dth_a's last_read_sent or reload dth_a,
+    //    and updates tagged with another backend must be ignored completely.
     rt.update(|s, tx| {
         s.reads = crate::platform::reads::Reads::with_shared_limit(1);
         if let Some(l) = s.screen.launcher_mut() {
@@ -121,9 +124,30 @@ fn targeted_direct_update_preserves_other_thread_read_state_and_switching_cancel
             .last_read_sent
             .insert("dth_b".into(), "dmsg_b1".into());
 
-        crate::settings::invalidate_direct_thread(s, "dth_b");
+        // Cross-backend full invalidation for another server must not affect active backend.
+        crate::settings::invalidate_direct_all(s, &other_backend);
+        poll(s, tx);
+        assert_eq!(
+            s.shell
+                .direct
+                .last_read_sent
+                .get("dth_a")
+                .map(String::as_str),
+            Some("dmsg_a1"),
+            "updates for another backend must not clear active backend read state"
+        );
+        assert!(
+            s.shell.direct.list_in_flight.is_none() && !s.shell.direct.list_dirty,
+            "updates for another backend must not refresh active backend list"
+        );
+
+        crate::settings::invalidate_direct_thread(s, &backend, "dth_b");
         poll(s, tx);
 
+        assert!(
+            s.shell.direct.list_in_flight.is_some(),
+            "targeted update for dth_b must still refresh the inbox list"
+        );
         assert_eq!(
             s.shell
                 .direct
@@ -194,13 +218,14 @@ fn targeted_direct_update_preserves_other_thread_read_state_and_switching_cancel
     );
     assert_eq!(b_requests.load(Ordering::SeqCst), 1);
 
-    // 3. Full invalidation (reconnect/overflow) clears all last_read_sent and reloads active dth_b.
+    // 3. Full invalidation (reconnect/overflow) clears all last_read_sent and reloads active dth_b,
+    //    and returning to Inbox or closing the panel cancels in-flight thread fetches cleanly.
     rt.update(|s, tx| {
         s.shell
             .direct
             .last_read_sent
             .insert("dth_b".into(), "dmsg_b1".into());
-        crate::settings::invalidate_direct_all(s);
+        crate::settings::invalidate_direct_all(s, &backend);
         poll(s, tx);
         assert!(s.shell.direct.last_read_sent.is_empty());
         assert_eq!(
@@ -211,7 +236,17 @@ fn targeted_direct_update_preserves_other_thread_read_state_and_switching_cancel
                 .map(|f| f.thread_id.as_str()),
             Some("dth_b")
         );
-        s.shell.direct.thread_in_flight = None;
+        back_to_inbox(s, tx);
+        assert!(s.shell.direct.thread_in_flight.is_none());
+        assert!(s.shell.direct.thread_dirty.is_none());
+        assert!(s.shell.direct.thread_error.is_none());
+
+        open_thread(s, "dth_b".into(), tx);
+        poll(s, tx);
+        assert!(s.shell.direct.thread_in_flight.is_some());
+        view::close(s, tx);
+        assert!(s.shell.direct.thread_in_flight.is_none());
+        assert!(s.shell.direct.thread_error.is_none());
         s.shell.direct.list_in_flight = None;
     });
 

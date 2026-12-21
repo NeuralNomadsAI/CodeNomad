@@ -25,16 +25,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.shell.direct.pending_push_route = Some(token);
         }
     }
-    let updates = crate::settings::take_direct_updates(s);
-    if updates.full {
-        invalidate(s, None);
-    } else {
-        for tid in &updates.threads {
-            invalidate(s, Some(tid));
-        }
-    }
 
-    // 1. Track bound backend switches and reset stale state immediately.
+    // 1. Track bound backend switches and reset stale state before applying pending SSE updates.
     let current = active_backend(s);
     let same = match (&s.shell.direct.bound, &current) {
         (None, None) => true,
@@ -44,6 +36,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !same {
         s.shell.direct.reset_for_backend(current.clone());
         changed = true;
+    }
+
+    let updates = crate::settings::take_direct_updates(s, current.as_ref());
+    if updates.full {
+        invalidate(s, None);
+    } else {
+        for tid in &updates.threads {
+            invalidate(s, Some(tid));
+        }
     }
 
     let generation = s.shell.direct.generation;
@@ -342,8 +343,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if s.shell.direct.opened
         && s.shell.direct.thread_in_flight.is_none()
-        && let Some(tid) = s.shell.direct.thread_dirty.take()
         && let Some(backend) = current.clone()
+        && let Some(tid) = s.shell.direct.thread_dirty.take()
     {
         let wake = s.wake.clone();
         let reads = s.reads.clone();

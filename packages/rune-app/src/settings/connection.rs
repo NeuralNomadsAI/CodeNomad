@@ -300,6 +300,18 @@ fn provider_session_moved(s: &State, workspace: &str, session: &str) {
     }
 }
 
+fn direct_event_backend(s: &State, affects_preferences: bool) -> Option<crate::backend::Backend> {
+    s.transcript_display
+        .messages
+        .backend()
+        .cloned()
+        .or_else(|| {
+            affects_preferences
+                .then(|| s.settings.shared.borrow().backend.clone())
+                .flatten()
+        })
+}
+
 pub(crate) fn connection_event(
     s: &State,
     event: &crate::transport::Event,
@@ -332,11 +344,12 @@ pub(crate) fn connection_event(
             s.settings.shared.borrow_mut().memory.invalidate();
         }
         Event::Workspace(WorkspaceEvent::DirectThreadUpdated { thread_id, .. }) => {
-            s.settings
-                .shared
-                .borrow_mut()
-                .direct_updates
-                .invalidate_thread(thread_id);
+            if let Some(source) = direct_event_backend(s, affects_preferences) {
+                s.settings
+                    .shared
+                    .borrow_mut()
+                    .invalidate_direct_thread(&source, thread_id);
+            }
         }
         Event::Workspace(WorkspaceEvent::ProvidersChanged { workspace_id }) => {
             provider_changed(s, workspace_id)
@@ -462,21 +475,44 @@ pub(crate) fn connection_event(
                 .set_pending_native_outage(false);
         }
         Event::AgentHint(true) => {
+            let direct_source = direct_event_backend(s, affects_preferences);
+            let other_conv_healthy = direct_source.as_ref().is_some_and(|source| {
+                conversation_stream_clients_for(s, source)
+                    .iter()
+                    .any(|(id, healthy)| {
+                        *healthy && s.conversation_client_id.as_deref() != Some(id.as_str())
+                    })
+            });
             if affects_preferences {
                 let mut prefs = s.settings.shared.borrow_mut();
                 prefs.device_approval.invalidate();
-                prefs.direct_updates.invalidate_all();
+                if let Some(source) = direct_source.as_ref() {
+                    let watch_healthy = prefs
+                        .backend
+                        .as_ref()
+                        .is_some_and(|bound| bound.client.same_connection(&source.client))
+                        && prefs.has_healthy_watch_stream();
+                    if !other_conv_healthy && !watch_healthy {
+                        prefs.invalidate_direct_all(source);
+                    }
+                }
                 prefs.revalidate_transport();
                 prefs.clear_native_stream_state();
                 prefs.memory.transport(true);
                 drop(prefs);
                 provider_transport(s, true);
-            } else {
-                s.settings
-                    .shared
-                    .borrow_mut()
-                    .direct_updates
-                    .invalidate_all();
+            } else if let Some(source) = direct_source.as_ref()
+                && !other_conv_healthy
+            {
+                let mut prefs = s.settings.shared.borrow_mut();
+                let watch_healthy = prefs
+                    .backend
+                    .as_ref()
+                    .is_some_and(|bound| bound.client.same_connection(&source.client))
+                    && prefs.has_healthy_watch_stream();
+                if !watch_healthy {
+                    prefs.invalidate_direct_all(source);
+                }
             }
         }
         Event::Sync(_) | Event::ReaderSync { .. } | Event::GuardedReaderSync { .. }

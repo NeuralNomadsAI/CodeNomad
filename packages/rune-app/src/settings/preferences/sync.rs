@@ -219,8 +219,10 @@ impl Preferences {
                 self.device_approval.invalidate();
             }
             let (direct_full, direct_threads) = stream.take_direct_updates();
-            self.direct_updates.merge(direct_full, direct_threads);
             let (sidecars_reconnect, sidecar_events) = stream.take_sidecars();
+            if let Some(source) = self.stream_backend.clone() {
+                self.merge_direct_updates(&source, direct_full, direct_threads);
+            }
             if server {
                 self.invalidate_from_sse(Owner::Server);
             } else if config && self.server_active() {
