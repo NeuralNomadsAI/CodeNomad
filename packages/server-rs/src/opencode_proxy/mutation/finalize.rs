@@ -100,7 +100,7 @@ pub(super) async fn prepare_control_receipt(
             (None, _) => None,
             (Some(value), None) => match value.to_str() {
                 Ok("v1") => Some("v1"),
-                Ok("v2") => Some("v2"),
+                Ok(controls::REVIEW_V2_HEADER) => Some(controls::REVIEW_V2_HEADER),
                 _ => return Err(controls::invalid("Invalid permission review version")),
             },
             (Some(_), Some(_)) => return Err(controls::invalid("Invalid permission review version")),
@@ -118,7 +118,7 @@ pub(super) async fn prepare_control_receipt(
             controls::ReviewCheck::Reject
         } else {
             match review_version {
-                Some("v2") => {
+                Some(controls::REVIEW_V2_HEADER) => {
                     let Some(proof) = expected_header else {
                         return Err(controls::invalid("Missing reviewed permission identity"));
                     };

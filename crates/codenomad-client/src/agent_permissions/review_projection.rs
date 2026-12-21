@@ -219,8 +219,7 @@ impl RawReviewMetadata {
         if !valid_single_line(&name, MAX_AUTOMATION_NAME_BYTES) {
             return None;
         }
-        let trigger_val: Value = parse_raw(self.trigger.as_deref()?)?;
-        let trigger = parse_trigger(&trigger_val)?;
+        let trigger = parse_trigger(self.trigger.as_deref()?)?;
         let has_command = raw_non_null(self.command.as_deref());
         let has_code = raw_non_null(self.code.as_deref());
         let has_tools = raw_non_null(self.tools.as_deref());
@@ -316,44 +315,42 @@ fn valid_body(text: &str, max_bytes: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max_bytes && !text.contains('\0')
 }
 
-fn parse_trigger(value: &Value) -> Option<AutomationTrigger> {
-    let map = value.as_object()?;
-    let kind = map.get("type")?.as_str()?;
-    let value_key = match kind {
-        "at" => "at",
-        "every" => "every",
-        "cron" => "cron",
-        _ => return None,
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTrigger {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    at: Option<String>,
+    #[serde(default)]
+    every: Option<String>,
+    #[serde(default)]
+    cron: Option<String>,
+    #[serde(default)]
+    tz: Option<String>,
+}
+
+fn parse_trigger(raw: &RawValue) -> Option<AutomationTrigger> {
+    let parsed: RawTrigger = serde_json::from_str(raw.get()).ok()?;
+    let tz = match parsed.tz {
+        None => None,
+        Some(zone) if valid_token(&zone, MAX_TRIGGER_TZ_BYTES) => Some(zone),
+        Some(_) => return None,
     };
-    for key in map.keys() {
-        if key != "type" && key != value_key && key != "tz" {
-            return None;
+    match (parsed.kind.as_str(), parsed.at, parsed.every, parsed.cron) {
+        ("at", Some(at), None, None) if valid_single_line(&at, MAX_TRIGGER_VALUE_BYTES) => {
+            Some(AutomationTrigger::At { at, tz })
         }
+        ("every", None, Some(every), None)
+            if valid_single_line(&every, MAX_TRIGGER_VALUE_BYTES) =>
+        {
+            Some(AutomationTrigger::Every { every, tz })
+        }
+        ("cron", None, None, Some(cron)) if valid_single_line(&cron, MAX_TRIGGER_VALUE_BYTES) => {
+            Some(AutomationTrigger::Cron { cron, tz })
+        }
+        _ => None,
     }
-    let expr = map.get(value_key)?.as_str()?;
-    if !valid_single_line(expr, MAX_TRIGGER_VALUE_BYTES) {
-        return None;
-    }
-    let tz = match map.get("tz") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(zone)) if valid_token(zone, MAX_TRIGGER_TZ_BYTES) => Some(zone.clone()),
-        _ => return None,
-    };
-    Some(match kind {
-        "at" => AutomationTrigger::At {
-            at: expr.to_owned(),
-            tz,
-        },
-        "every" => AutomationTrigger::Every {
-            every: expr.to_owned(),
-            tz,
-        },
-        "cron" => AutomationTrigger::Cron {
-            cron: expr.to_owned(),
-            tz,
-        },
-        _ => return None,
-    })
 }
 
 fn parse_tools(value: &Value) -> Option<Vec<String>> {

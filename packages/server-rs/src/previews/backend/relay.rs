@@ -186,8 +186,13 @@ pub(super) fn relay_permission_review_response_header(
         return;
     }
     let mut values = upstream.get_all("x-codenomad-permission-review").into_iter();
-    if values.next().is_some_and(|value| value == "v2") && values.next().is_none() {
-        out.insert("x-codenomad-permission-review", "v2".parse().unwrap());
+    if values.next().is_some_and(|value| value == crate::opencode::controls::REVIEW_V2_HEADER)
+        && values.next().is_none()
+    {
+        out.insert(
+            "x-codenomad-permission-review",
+            axum::http::HeaderValue::from_static(crate::opencode::controls::REVIEW_V2_HEADER),
+        );
     }
 }
 

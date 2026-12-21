@@ -27,7 +27,7 @@ pub(crate) enum ReviewCheck<'a> {
     Legacy(Option<&'a str>),
 }
 
-struct NonNullIgnoredSeed;
+pub(super) struct NonNullIgnoredSeed;
 
 impl<'de> DeserializeSeed<'de> for NonNullIgnoredSeed {
     type Value = bool;
@@ -67,10 +67,6 @@ impl<'de> Visitor<'de> for NonNullIgnoredSeed {
         while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
         Ok(true)
     }
-}
-
-pub(super) fn non_null_present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    NonNullIgnoredSeed.deserialize(d)
 }
 
 struct RequiredFieldSeed;

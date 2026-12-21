@@ -242,7 +242,8 @@ impl Backend {
                     }
                     let needs_detail = permission.diff == Some(PermissionDiff::Deferred)
                         || permission.detail == Some(PermissionReviewDetail::Deferred)
-                        || expected.detail.is_some();
+                        || expected.detail.is_some()
+                        || !permission.review_v2;
                     let current = if needs_detail {
                         let detail = self.permission_detail_for(Some(session), id).await?;
                         if !detail.supported || detail.target_session(session) != session {

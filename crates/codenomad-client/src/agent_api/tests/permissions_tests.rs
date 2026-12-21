@@ -179,15 +179,18 @@ fn permission_queue_retains_small_patches_after_the_large_patch_budget() {
 fn approving_revalidates_the_patch_before_post_but_rejecting_does_not_require_a_match() {
     let posts = Arc::new(Mutex::new(Vec::new()));
     let captured = posts.clone();
-    let source = json!({"data": [{
+    let row = json!({
         "id": "p_edit", "sessionID": "ses_1", "action": "edit",
         "resources": ["a.rs"], "metadata": {"diff": "-old\n+new\n", "path": "a.rs"}
-    }]})
-    .to_string();
+    });
+    let source = json!({"data": [row]}).to_string();
+    let detail = json!({"data": row}).to_string();
     let server = TestServer::spawn(move |line, _| {
         if line.starts_with("POST ") {
             captured.lock().unwrap().push(line);
             r#"{"ok":true}"#.into()
+        } else if line.contains("/permission/p_edit ") {
+            detail.clone()
         } else {
             source.clone()
         }
@@ -468,18 +471,22 @@ fn bounded_permission_allows_reject_and_never_blocks_valid_sibling_replies() {
     let posts = Arc::new(Mutex::new(Vec::<String>::new()));
     let posts_srv = posts.clone();
     let oversized = format!("{}{}", "x".repeat(4095), "🚀");
+    let valid_row = json!({"id": "perm_valid", "sessionID": "ses_p", "action": "bash", "resources": ["git status"]});
     let list_body = json!({
         "data": [
-            {"id": "perm_valid", "sessionID": "ses_p", "action": "bash", "resources": ["git status"]},
+            valid_row,
             {"id": "perm_over", "sessionID": "ses_p", "action": "bash", "resources": [oversized]},
             {"id": "bad/../id", "sessionID": "ses_p", "action": "bash", "resources": []}
         ]
     })
     .to_string();
+    let valid_detail = json!({"data": valid_row}).to_string();
     let server = TestServer::spawn(move |line, _| {
         if line.starts_with("POST ") {
             posts_srv.lock().unwrap().push(line.clone());
             r#"{"ok":true}"#.into()
+        } else if line.contains("/permission/perm_valid ") {
+            valid_detail.clone()
         } else {
             list_body.clone()
         }

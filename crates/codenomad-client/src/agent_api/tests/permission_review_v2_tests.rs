@@ -449,11 +449,18 @@ fn server_conflict_409_never_replays_and_unavailable_keeps_reject_working() {
 fn version_negotiation_blocks_guarded_fallback_on_v1_while_keeping_ordinary_permissions() {
     let posts = Arc::new(Mutex::new(Vec::<(String, HashMap<String, String>)>::new()));
     let posts_srv = posts.clone();
+    // Simulate a real v1 server: summary-v1 strips automation/unattended on GET .../permission,
+    // while GET .../permission/{id} returns raw OpenCode metadata without x-codenomad-permission-review: v2.
     let v1_list = json!({"data": [
+        {
+            "id": "per_auto_stripped", "sessionID": "ses_1", "action": "shell",
+            "resources": ["echo nightly"],
+            "metadata": {"codenomadPatchDeferred": false}
+        },
         {
             "id": "per_art", "sessionID": "ses_1", "action": "artifact_publish",
             "resources": ["gist:public"],
-            "metadata": {"title": "Doc", "provider": "gist", "destination": "gist", "visibility": "public"}
+            "metadata": {"codenomadPatchDeferred": false}
         },
         {
             "id": "per_ord", "sessionID": "ses_1", "action": "edit",
@@ -461,6 +468,29 @@ fn version_negotiation_blocks_guarded_fallback_on_v1_while_keeping_ordinary_perm
             "metadata": {"diff": "+ok\n", "path": "a.rs"}
         }
     ]})
+    .to_string();
+    let v1_auto_detail = json!({"data": {
+        "id": "per_auto_stripped", "sessionID": "ses_1", "action": "shell",
+        "resources": ["echo nightly"],
+        "metadata": {
+            "automation": "nightly",
+            "unattended": true,
+            "trigger": {"type": "cron", "cron": "0 3 * * *"},
+            "command": "echo nightly"
+        }
+    }})
+    .to_string();
+    let v1_art_detail = json!({"data": {
+        "id": "per_art", "sessionID": "ses_1", "action": "artifact_publish",
+        "resources": ["gist:public"],
+        "metadata": {"title": "Doc", "provider": "gist", "destination": "gist", "visibility": "public"}
+    }})
+    .to_string();
+    let v1_ord_detail = json!({"data": {
+        "id": "per_ord", "sessionID": "ses_1", "action": "edit",
+        "resources": ["a.rs"],
+        "metadata": {"diff": "+ok\n", "path": "a.rs"}
+    }})
     .to_string();
 
     // Old v1 server (no x-codenomad-permission-review: v2 header).
@@ -473,10 +503,19 @@ fn version_negotiation_blocks_guarded_fallback_on_v1_while_keeping_ordinary_perm
                 body: String::new(),
             };
         }
+        let body = if req.line.contains("/permission/per_auto_stripped ") {
+            v1_auto_detail.clone()
+        } else if req.line.contains("/permission/per_art ") {
+            v1_art_detail.clone()
+        } else if req.line.contains("/permission/per_ord ") {
+            v1_ord_detail.clone()
+        } else {
+            v1_list.clone()
+        };
         MockReply {
             status: "200 OK",
             headers: vec![],
-            body: v1_list.clone(),
+            body,
         }
     });
 
@@ -486,13 +525,27 @@ fn version_negotiation_blocks_guarded_fallback_on_v1_while_keeping_ordinary_perm
         .block_on(backend.permissions_snapshot())
         .unwrap()
         .rows;
+    let auto_stripped = rows.iter().find(|p| p.id == "per_auto_stripped").unwrap();
     let art = rows.iter().find(|p| p.id == "per_art").unwrap();
     let ord = rows.iter().find(|p| p.id == "per_ord").unwrap();
+    assert!(!auto_stripped.review_v2 && auto_stripped.detail.is_none());
     assert!(!art.review_v2 && art.detail.is_some());
     assert!(!ord.review_v2 && ord.detail.is_none());
     assert!(matches!(ord.diff, Some(PermissionDiff::Source { .. })));
 
-    // Guarded permission on v1 server MUST refuse approval (no silent fallback to diff-only).
+    // Unattended automation stripped by v1 summary-v1 MUST be caught via detail re-read and refused.
+    assert!(
+        runtime
+            .block_on(backend.agent_action(&Action::Permission(
+                "per_auto_stripped".into(),
+                "once".into(),
+                String::new(),
+                Some(auto_stripped.review()),
+                None,
+            )))
+            .is_err()
+    );
+    // artifact_publish on v1 server MUST also refuse approval (no silent fallback to diff-only).
     assert!(
         runtime
             .block_on(backend.agent_action(&Action::Permission(
@@ -509,7 +562,7 @@ fn version_negotiation_blocks_guarded_fallback_on_v1_while_keeping_ordinary_perm
     // Reject still works on v1 server.
     runtime
         .block_on(backend.agent_action(&Action::Permission(
-            "per_art".into(),
+            "per_auto_stripped".into(),
             "reject".into(),
             String::new(),
             None,

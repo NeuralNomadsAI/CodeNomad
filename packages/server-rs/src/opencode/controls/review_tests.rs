@@ -393,3 +393,38 @@ fn v2_proof_rejects_every_decisive_mutation_with_same_id_and_diff_and_blocks_v1_
     assert!(serialized_art.get("save").is_none());
     assert!(!serialized_art.to_string().contains("Release report"));
 }
+
+#[test]
+fn duplicate_summary_keys_defer_without_failing_and_duplicate_trigger_keys_become_unavailable() {
+    // PatchSummary tolerates duplicate automation/unattended/diff keys without failing the list read.
+    let dup_summary: PermissionSummary = serde_json::from_str(
+        r#"{"id":"p1","sessionID":"s","action":"shell","resources":["ls"],"metadata":{"automation":"a","automation":null,"unattended":true,"unattended":false,"diff":"+x","diff":null}}"#,
+    )
+    .unwrap();
+    let meta = dup_summary.metadata.as_ref().unwrap();
+    assert!(meta.automation);
+    assert!(meta.unattended);
+    assert!(meta.has_patch);
+
+    // Duplicate keys inside nested metadata.trigger must project as Unavailable and block v2 approval.
+    for raw in [
+        r#"{"data":{"id":"p","sessionID":"s","action":"shell","resources":["ls"],"metadata":{"automation":"n","unattended":true,"trigger":{"type":"event","type":"cron","cron":"0 3 * * *"},"command":"ls"}}}"#,
+        r#"{"data":{"id":"p","sessionID":"s","action":"shell","resources":["ls"],"metadata":{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"0 3 * * *","cron":"* * * * *"},"command":"ls"}}}"#,
+        r#"{"data":{"id":"p","sessionID":"s","action":"shell","resources":["ls"],"metadata":{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"0 3 * * *","tz":"UTC","tz":"Europe/Paris"},"command":"ls"}}}"#,
+    ] {
+        let projected: Value =
+            serde_json::from_slice(&project_permission_source(raw.as_bytes(), "s", "p").unwrap()).unwrap();
+        assert_eq!(projected["data"]["metadata"]["codenomadReviewUnavailable"], true);
+        assert!(projected["data"]["metadata"].get("trigger").is_none());
+        let row: PermissionReceiptFields<PendingReviewMetadata> =
+            serde_json::from_str(&raw[r#"{"data":"#.len()..raw.len() - 1]).unwrap();
+        let dummy_v2 = format!("v2:{}", "b".repeat(64));
+        assert_eq!(
+            verify_pending_review(&row, "s", "p", ReviewCheck::V2 { proof: &dummy_v2, require_save: false })
+                .unwrap_err()
+                .0,
+            Status::CONFLICT
+        );
+        assert!(verify_pending_review(&row, "s", "p", ReviewCheck::Reject).is_ok());
+    }
+}

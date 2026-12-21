@@ -346,12 +346,24 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 let pending = async {
                     if let Some(request) = permission_source {
                         let source = crate::opencode::controls::permission_source(response, session, request).await?;
-                        Ok(([("content-type", "application/json"), ("x-codenomad-permission-review", "v2")], source)
+                        Ok((
+                            [
+                                ("content-type", "application/json"),
+                                ("x-codenomad-permission-review", crate::opencode::controls::REVIEW_V2_HEADER),
+                            ],
+                            source,
+                        )
                             .into_response())
                     } else {
                         let summary =
                             crate::opencode::controls::summarize_pending_permissions(response, session).await?;
-                        Ok::<_, Error>(([("x-codenomad-permission-review", "v2")], Json(summary)).into_response())
+                        Ok::<_, Error>(
+                            (
+                                [("x-codenomad-permission-review", crate::opencode::controls::REVIEW_V2_HEADER)],
+                                Json(summary),
+                            )
+                                .into_response(),
+                        )
                     }
                 };
                 let summary = tokio::select! {

@@ -37,8 +37,8 @@ mod review_projection;
 mod review_tests;
 
 pub(crate) use review::ReviewCheck;
-use review::{PendingReviewMetadata, non_null_present, project_permission_source, verify_pending_review};
-pub(crate) use review_projection::is_valid_review_proof_v2;
+use review::{NonNullIgnoredSeed, PendingReviewMetadata, project_permission_source, verify_pending_review};
+pub(crate) use review_projection::{REVIEW_V2_HEADER, is_valid_review_proof_v2};
 
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "M: Deserialize<'de>"))]
@@ -249,24 +249,51 @@ struct PermissionSummary {
     metadata: Option<PatchSummary>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize)]
 struct PatchSummary {
-    #[serde(rename = "partID", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "partID", skip_serializing_if = "Option::is_none")]
     part_id_upper: Option<Value>,
-    #[serde(rename = "partId", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "partId", skip_serializing_if = "Option::is_none")]
     part_id_camel: Option<Value>,
     #[serde(skip_serializing)]
-    diff: Option<IgnoredAny>,
+    has_patch: bool,
     #[serde(skip_serializing)]
-    files: Option<IgnoredAny>,
-    #[serde(default, deserialize_with = "non_null_present", skip_serializing)]
     automation: bool,
-    #[serde(default, deserialize_with = "non_null_present", skip_serializing)]
+    #[serde(skip_serializing)]
     unattended: bool,
-    #[serde(rename = "codenomadPatchDeferred", skip_deserializing)]
+    #[serde(rename = "codenomadPatchDeferred")]
     deferred: bool,
-    #[serde(rename = "codenomadReviewDeferred", skip_deserializing, skip_serializing_if = "is_false")]
+    #[serde(rename = "codenomadReviewDeferred", skip_serializing_if = "is_false")]
     review_deferred: bool,
+}
+
+impl<'de> Deserialize<'de> for PatchSummary {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct PatchSummaryVisitor;
+        impl<'de> Visitor<'de> for PatchSummaryVisitor {
+            type Value = PatchSummary;
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("permission summary metadata")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = PatchSummary::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "partID" => out.part_id_upper = Some(map.next_value::<Value>()?),
+                        "partId" => out.part_id_camel = Some(map.next_value::<Value>()?),
+                        "diff" | "files" => out.has_patch |= map.next_value_seed(NonNullIgnoredSeed)?,
+                        "automation" => out.automation |= map.next_value_seed(NonNullIgnoredSeed)?,
+                        "unattended" => out.unattended |= map.next_value_seed(NonNullIgnoredSeed)?,
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_map(PatchSummaryVisitor)
+    }
 }
 
 pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, session: &str) -> Result<Value, Error> {
@@ -287,7 +314,7 @@ pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, s
         let is_artifact = row.action.as_str() == Some("artifact_publish");
         let has_automation = row.metadata.as_ref().is_some_and(|m| m.automation || m.unattended);
         if let Some(metadata) = &mut row.metadata {
-            metadata.deferred = metadata.diff.is_some() || metadata.files.is_some();
+            metadata.deferred = metadata.has_patch;
             metadata.review_deferred = is_artifact || has_automation;
         } else if is_artifact {
             row.metadata = Some(PatchSummary { review_deferred: true, ..PatchSummary::default() });
