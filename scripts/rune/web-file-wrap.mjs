@@ -39,6 +39,7 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
 
     const mirror=page=>page.locator('[data-rune-a11y]')
     const button=(page,name)=>mirror(page).getByRole('button',{name,exact:true})
+    const reader=page=>mirror(page).getByRole('region',{name:m['filesPanel.viewer'],exact:true})
     const press=async locator=>{
       await locator.waitFor({state:'attached'})
       for(const deadline=Date.now()+20000;await locator.evaluate(el=>el.disabled||el.getAttribute('aria-disabled')==='true');){
@@ -103,7 +104,7 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
     await b.reload({waitUntil:'domcontentloaded',timeout:60000})
     await boot(b)
     await history(b,true).waitFor()
-    await open(b)
+    await reader(b).getByText(file,{exact:true}).waitFor()
     await observe(b,true,'b-reloaded-on')
     await press(button(b,m[wrapKey(true)]))
     await observe(b,false,'b-toggle-off')
