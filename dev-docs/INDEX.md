@@ -25,6 +25,7 @@ start at the last result you can confirm.
 - [OpenCode compatibility](OPENCODE_COMPATIBILITY.md): qualification policy, consumed contracts and integration limits.
 - [Runtime setup and recovery](OPENCODE_RUNTIME_SETUP.md): admission, installation/upgrade and service maintenance.
 - [Worktree/session placement](WORKTREE_SESSION_PLACEMENT.md): follow the [composer selection](PROJECTS.md#moving-a-conversation-to-another-worktree), [family move and rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees) and [rebinding in another window](SESSION_RECOVERY.md#rebinding-after-a-worktree-move).
+- What changes on the next send? Follow [client instructions](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch), [an environment override in two sessions](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change) and [a memory saved in another conversation](AGENT_MEMORY.md#two-conversations-after-a-save).
 - [Session environment](SESSION_ENVIRONMENT.md): server-only execution-host snapshots, fresh profile reads at admission and fail-closed per-send synchronization.
 - [Prompt delivery](PROMPT_DELIVERY.md): trace Send from the composer to OpenCode, distinguish local backpressure from the inbox and resolve conflicting delivery evidence.
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.

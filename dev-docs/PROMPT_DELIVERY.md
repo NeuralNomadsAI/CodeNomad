@@ -61,15 +61,18 @@ still blocks another creation. An explicit directory refresh clears that hold.
    alone until the service publishes the message.
 3. **Can the transport still send?** The [command consumer](../crates/codenomad-client/src/recovery/transport/commands.rs)
    passes the attempt to [`send_prompt`](../crates/codenomad-client/src/recovery/receipts.rs).
-   The client bounds the encoded body, synchronizes session instructions separately
+   The client bounds the encoded body,
+   [synchronizes session instructions](#client-session-instructions-before-dispatch)
    and checks admission again. [`send_encoded_prompt`](../crates/codenomad-client/src/backend/prompt.rs)
    posts to `/workspaces/:id/instance/api/session/:sessionID/prompt` with the session
    directory when known.
 4. **Can the server forward it?** The [instance proxy](../packages/server-rs/src/opencode_proxy/mod.rs)
    binds the request to the workspace and daemon. [Body validation](../packages/server-rs/src/opencode_proxy/mutation/body.rs)
    checks the prompt and access to attached files. [Pre-send checks](../packages/server-rs/src/opencode_proxy/mutation/pre_send.rs)
-   recheck the session and the validity of those access decisions, apply the [session environment](SESSION_ENVIRONMENT.md),
-   synchronize memory and account selection, and refresh permissions as needed.
+   recheck the session and the validity of those access decisions, apply the
+   [session environment](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change),
+   synchronize [memory](AGENT_MEMORY.md#two-conversations-after-a-save) and
+   account selection, and refresh permissions as needed.
    [Dispatch](../packages/server-rs/src/opencode_proxy/dispatch.rs) rechecks ownership
    before `gate.try_dispatch()`. Once dispatch wins, [the write can continue](../packages/server-rs/src/opencode_proxy/proxy_write.rs)
    even if the caller disconnects. The environment PUT and the prompt POST are
@@ -81,6 +84,34 @@ still blocks another creation. An explicit directory refresh clears that hold.
 |---|---|---|
 | Local command channel | `queued_input` holds one submission because the channel is full. Even a `Steer` prompt can wait here. | `poll_queued_input` retries only on the same channel for up to ten seconds. A timeout or channel replacement rejects the waiting attempt locally. |
 | OpenCode inbox | `follow_up_delivery` selects `Queue` while the conversation is running. The alternate action reverses the configured choice. | The client still sends a POST. A matching [inbox item](../packages/rune-app/src/chat/queue/sync.rs) can confirm delivery before the prompt appears in history. |
+
+## Client session instructions before dispatch
+
+In the [composer test](../packages/rune-app/src/composer/actions/tests.rs),
+send `hello world` with voice mode on, then turn it off for a slash command.
+Both attempts use `/repo/.codenomad/worktrees` as the worktree parent.
+[`current_session_instructions`](../packages/rune-app/src/composer/actions/send.rs)
+captures the current mode and the parent from the cached inventory for
+typed and voice prompts, slash commands, shell requests and
+[goal actions](../packages/rune-app/src/shell/status_goal.rs).
+
+For each attempt, [`prepare_send`](../crates/codenomad-client/src/recovery/receipts.rs)
+checks admission before and after
+[`sync_admitted_instructions`](../crates/codenomad-client/src/session_instructions.rs).
+Follow the requests to the session's `/instructions/entries/:key`:
+
+1. `codenomad.voice-mode` gets a `PUT` for the prompt and a `DELETE` for
+   the slash command. The client waits for either operation and ignores errors.
+2. The client rechecks admission, then writes
+   [`codenomad.session-placement`](WORKTREE_SESSION_PLACEMENT.md#session-placement-instructions)
+   even when the parent is unchanged. A failed `PUT` blocks dispatch.
+   A placement `401` triggers an authentication check before dispatch.
+
+The [revocation tests](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs)
+show where the sequence stops. Revocation during the voice write prevents
+the placement `PUT`. Revocation during placement prevents the prompt `POST`.
+Both attempts settle as `Rejected`. A placement write alone can therefore
+appear in a trace even when the prompt never reaches the proxy.
 
 ## Which evidence settles the attempt?
 

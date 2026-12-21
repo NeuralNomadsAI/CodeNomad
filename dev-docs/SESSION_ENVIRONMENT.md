@@ -8,6 +8,31 @@ The [ordinary session guard](../packages/server-rs/src/opencode_wire/mod.rs) rec
 
 Family moves check every member before moving that family; temporary discard checks all affected sessions before deletion. Worktree evacuation checks and moves one family at a time. If a later family contains a carrier, evacuation aborts and attempts to roll back earlier moves after rechecking checkout and session ownership (`packages/server-rs/src/worktrees/linked/placement.rs`, `packages/server-rs/src/worktrees/linked/remove.rs`, `packages/server-rs/src/temporary_workspaces/handlers.rs`).
 
+## Two conversations after a settings change
+
+Set `CN_MIGRATION_TEST` to `first` in an isolated profile. Send a shell request
+through CodeNomad in conversations A and B, then change the override to
+`changed`. Both conversations use the same OpenCode process. What will a new
+shell see?
+
+Follow the [two-session fixture](../scripts/test-session-environment-native.mjs).
+It uses direct `client.session.shell` calls to observe an existing session
+environment and proxied calls to apply a new one.
+
+| Action | Observation |
+|---|---|
+| Create A and B and read A's session record before the first proxied send. | Both direct probes report the variable absent. |
+| Send through the proxy in A and B. | Each shell reports `first`. |
+| Change the setting and read A's session record. | A direct probe in A still reports `first`. |
+| Send through the proxy in A only. | A reports `changed`. A direct probe in B still reports `first`. |
+| Send through the proxy in B, then clear the override and send in A. | B reports `changed`. A reports the variable absent. The daemon PID stays the same. |
+
+If B appears stale, check which route started its shell and which session ID
+received the last environment PUT. The [pre-send handler](../packages/server-rs/src/opencode_proxy/mutation/pre_send.rs)
+applies the environment for prompts, custom commands and session shells.
+Prompts and custom commands then enter the [memory synchronization](AGENT_MEMORY.md#session-instruction-synchronization)
+and account selection path. A shell skips that step.
+
 ## Fresh profile reads at admission
 
 `packages/server-rs/src/opencode/session_environment.rs` opens the resolved configuration file anew for each send. The path can name a custom `.yaml` or `.yml` file (`packages/server-rs/src/settings/document.rs`). The reader rejects a document containing the top-level `preferences` key before looking for the server owner. A genuinely absent file or an accepted document with no server owner or environment map supplies empty overrides; the process environment supplies the base. Clearing an override restores its inherited value, when present. On Windows, the reader matches names using ASCII case folding.
@@ -16,7 +41,22 @@ The per-send filter omits names beginning with `CNRS_` and exactly these other n
 
 [Isolated native fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) use a restricted inherited environment. They skip profile overrides outside the fixture allowlist or named in `server.secureEnvVars` (`packages/server-rs/src/opencode/session_environment.rs`, `packages/server-rs/src/bench/fixture_env.rs`).
 
-The two-second admission deadline covers waiting for the single reader permit and its result. A blocking read that has started can outlive the deadline and hold the permit until it finishes; the timed-out send is refused and its late result is discarded. The reader enforces a 1 MiB file limit and a separate YAML expansion budget. Invalid UTF-8, duplicate keys, invalid shapes or environment entries, unreadable files and nonregular files fail closed. Values must be strings. Never fall back to cached settings, a different file or another profile.
+[Admission](../packages/server-rs/src/opencode_proxy/admission.rs) can start the
+blocking profile read while other checks run. `PendingSnapshot::finish` uses
+a two-second deadline measured from `start_snapshot`. A blocking read can
+outlive the wait. If the wait times out, the send fails and the late result
+cannot authorize it. The reader enforces a 1 MiB file limit and a separate
+YAML expansion budget. Invalid UTF-8, duplicate keys, invalid shapes or
+environment entries, unreadable files and nonregular files fail closed.
+Values must be strings.
+
+[`read_snapshot`](../packages/server-rs/src/opencode/session_environment.rs)
+can reuse parsed settings after reading the bytes. Its 32-entry cache keys
+on the content digest and whether an isolated fixture is active. The server
+rebuilds the variable map for each send. Compare two identical sends with a
+same-length file edit in the [proxy tests](../packages/server-rs/src/opencode_proxy/shell_proxy_tests/prompt_dispatch_tests.rs):
+the identical send skips YAML parsing but still writes the environment.
+Never use an older cache entry to recover from a failed file read.
 
 ## Scope
 
@@ -30,7 +70,10 @@ The Mission plugin delivers instructions directly through OpenCode's `ctx.sessio
 
 Server regressions live in `packages/server-rs/src/opencode/session_environment.rs` and `packages/server-rs/src/opencode_proxy/shell_proxy_tests/`. Use isolated files, sessions and processes for environment qualification.
 
-`npm run test:native:session-environment -- <isolated-cli>` drives native shells in two sessions and checks inherited values, next-send overrides and removal, and an unchanged daemon PID. On Windows it also checks Git Bash when available beside the fixture Git. See [workspace and session fixtures](NATIVE_FIXTURES.md#workspace-and-session-fixtures).
+`bun scripts/test-session-environment-native.mjs <isolated-cli>` runs the
+two-session case above and checks inherited `PATH` and the temporary directory.
+On Windows it also checks Git Bash when available beside the fixture Git.
+See [workspace and session fixtures](NATIVE_FIXTURES.md#workspace-and-session-fixtures).
 
 ## Agent conventions
 
