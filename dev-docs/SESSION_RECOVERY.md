@@ -92,6 +92,56 @@ app [badge_pruning.rs](../packages/rune-app/src/agent/tests/badge_pruning.rs),
 [global_forms_scan.rs](../packages/rune-app/src/agent/tests/global_forms_scan.rs),
 [reconcile/tests.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/tests.rs).
 
+## Rebinding after a worktree move
+
+Suppose window A moves a conversation while window B has a prompt queued
+for it. Follow the [queued prompt fixture](../crates/codenomad-client/src/transport_tests/queued_prompt_lifecycle.rs):
+the old transport rejects the queued command before sending its HTTP POST.
+This path starts when the server routes `session.moved` to the old owner
+([worktree placement](WORKTREE_SESSION_PLACEMENT.md)).
+
+At SSE ingress, [shared.rs](../crates/codenomad-client/src/stream/hub/shared.rs)
+advances the session location revision.
+[subscriber.rs](../crates/codenomad-client/src/stream/hub/subscriber.rs) and
+[sessions.rs](../crates/codenomad-client/src/stream/sessions.rs) ignore delayed
+events matching `session_directory` with no foreign `workspaceID`. Any move away
+revokes the placement signal, bumps `history_revision`, and keeps the terminal
+frame across queue overflow.
+
+[relay.rs](../crates/codenomad-client/src/stream/sessions/relay.rs) closes
+placement before downstream sends, fencing reads and `send_admission`.
+[native_events.rs](../crates/codenomad-client/src/recovery/transport/native_events.rs)
+and [settle.rs](../crates/codenomad-client/src/recovery/transport/settle.rs)
+close command admission, reject queued prompts and preparing shells without HTTP
+dispatch, emit `WorkspaceEvent::SessionMoved` and stop the transport. Pre-open
+and cold-sync placement changes take the same close path
+([transport/mod.rs](../crates/codenomad-client/src/recovery/transport/mod.rs)).
+
+In the app, [workspace.rs](../packages/rune-app/src/chat/events/workspace.rs)
+clears the session snapshot, messages and queue, cancels attachment work and
+suspends the reader. For the active conversation it sets `Phase::Reconnecting`
+and arms `rebind_after_send`. Catalogue watchers drop stale badges and re-arm pending
+hydration
+([hints.rs](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)).
+
+Once sends, launcher jobs and permission writes settle,
+[the launcher](../packages/rune-app/src/launcher/poll.rs) checks that the
+same conversation is still active. [`choose_destination`](../packages/rune-app/src/launcher/sessions/select.rs)
+rereads its placement through
+[`bind_history_selection_with_revert`](../crates/codenomad-client/src/catalog/binding.rs).
+On a successful [selection reply](../packages/rune-app/src/launcher/reply.rs),
+[`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs) resets
+checkout-bound surfaces, starts a fresh transport and keeps the reading anchor.
+The separate `retry_cold_selection` branch handles a placement change during
+cold prefetch of a different conversation.
+
+Witnesses:
+[filtering.rs](../crates/codenomad-client/src/stream/hub_tests/filtering.rs),
+[overflow.rs](../crates/codenomad-client/src/stream/hub_tests/overflow.rs),
+[placement.rs](../packages/rune-app/src/shell/worktree_dialogs/tests/placement.rs),
+[preview_and_reading.rs](../packages/rune-app/src/git/tests/preview_and_reading.rs),
+[owner_move_reconnect.rs](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs).
+
 ## Multi-window and write authority
 
 See [client-state capture checkpoints](CACHE_REFRESH_CONVENTIONS.md#client-state-capture-checkpoints)
