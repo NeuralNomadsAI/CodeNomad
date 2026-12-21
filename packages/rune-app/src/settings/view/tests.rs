@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::find_node as node;
 use rune::{Env, Runtime, rune_json::Value};
 
 mod advanced_and_sections;
@@ -9,16 +10,6 @@ mod palettes_startup;
 mod real_bench_pr1_pr5;
 mod shell;
 mod window_lifecycle;
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
-}
 
 fn listbox(tree: &Value) -> Option<&Value> {
     if tree["role"] == "list-box" {

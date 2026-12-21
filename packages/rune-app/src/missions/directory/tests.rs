@@ -58,19 +58,7 @@ pub(super) fn page(
     }
 }
 
-pub(super) fn find_key<'a>(
-    tree: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        Some(tree)
-    } else {
-        tree["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_key(child, key))
-    }
-}
+pub(super) use crate::test_ui::find_node as find_key;
 
 #[test]
 fn closed_mission_opens_its_observed_request_on_the_first_click() {

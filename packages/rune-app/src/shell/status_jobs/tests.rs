@@ -13,6 +13,7 @@ use crate::{
     files::test_http::{Http, wait},
     platform,
     shell::right_panel_customize,
+    test_ui::find_node as find_key,
 };
 use codenomad_client::{
     session_jobs::{SessionJob, SessionJobKind, SessionJobProgress, SessionJobStatus},
@@ -44,16 +45,6 @@ fn sample_job(
         completed_ms: (status != SessionJobStatus::Running).then_some(started_ms + 500),
         progress,
     }
-}
-
-fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")
-        .and_then(Value::as_array)?
-        .iter()
-        .find_map(|child| find_key(child, key))
 }
 
 fn collect_roles<'a>(node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {

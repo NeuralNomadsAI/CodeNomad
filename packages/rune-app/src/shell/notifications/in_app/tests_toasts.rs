@@ -1,5 +1,5 @@
 use super::{view::close, *};
-use crate::strings::t;
+use crate::{strings::t, test_ui::find_node as find_a11y};
 
 #[test]
 fn active_bubble_keeps_a_single_logical_wake_deadline_across_idle_frames() {
@@ -46,16 +46,6 @@ fn active_bubble_keeps_a_single_logical_wake_deadline_across_idle_frames() {
         "expired bubble must leave no residual wake deadlines: {:?}",
         rt.wake_deadline()
     );
-}
-
-fn find_a11y<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-    if v["key"] == key {
-        return Some(v);
-    }
-    v["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
 }
 
 fn has_a11y_state(node: &rune::rune_json::Value, state: &str) -> bool {

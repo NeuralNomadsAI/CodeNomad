@@ -41,8 +41,7 @@ mod workspace;
 #[cfg(test)]
 use codenomad_client::bounded;
 use codenomad_client::{Receiver, Sender};
-use rune::edit::TextEdit;
-use rune::{AppSpec, Tx};
+use rune::{AppSpec, Tx, edit::TextEdit};
 use rune_theme_codenomad::{attachment::StageZoom, layout};
 use transport::{Command, Event};
 
@@ -797,3 +796,5 @@ fn run_app() {
 
 #[cfg(test)]
 mod state_layout_tests;
+#[cfg(test)]
+mod test_ui;

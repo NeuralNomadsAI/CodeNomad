@@ -410,15 +410,7 @@ fn hotkey_filter_escape_clears_query() {
 #[cfg(test)]
 #[test]
 fn shortcut_capture_exposes_a11y_handles_reserved_escape_tab_and_focus_loss() {
-    fn find<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if tree["key"] == key {
-            return Some(tree);
-        }
-        tree["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find(child, key))
-    }
+    use crate::test_ui::find_node;
 
     fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
         node["states"]
@@ -468,7 +460,7 @@ fn shortcut_capture_exposes_a11y_handles_reserved_escape_tab_and_focus_loss() {
     rt.frame(0.02);
 
     let tree = rt.accessibility_json();
-    let edit_btn = find(&tree, "settings-file-save-edit").expect("save edit button");
+    let edit_btn = find_node(&tree, "settings-file-save-edit").expect("save edit button");
     assert_eq!(edit_btn["role"], "button");
     assert_eq!(edit_btn["name"], "Shortcut for Save file");
     assert!(has_state(edit_btn, "unchecked"), "{edit_btn}");
@@ -489,7 +481,7 @@ fn shortcut_capture_exposes_a11y_handles_reserved_escape_tab_and_focus_loss() {
     click_save_edit(&mut rt);
     assert!(rt.state.recording);
     let tree = rt.accessibility_json();
-    let edit_btn = find(&tree, "settings-file-save-edit").unwrap();
+    let edit_btn = find_node(&tree, "settings-file-save-edit").unwrap();
     assert!(has_state(edit_btn, "checked"), "{edit_btn}");
     assert_eq!(edit_btn["value"], "Press a key combination");
 
@@ -503,7 +495,7 @@ fn shortcut_capture_exposes_a11y_handles_reserved_escape_tab_and_focus_loss() {
     assert!(rt.state.capture.refused);
     assert!(!rt.state.shared.borrow().shortcuts_pending());
     let tree = rt.accessibility_json();
-    let edit_btn = find(&tree, "settings-file-save-edit").unwrap();
+    let edit_btn = find_node(&tree, "settings-file-save-edit").unwrap();
     assert!(has_state(edit_btn, "invalid"), "{edit_btn}");
     assert!(edit_btn["description"].as_str().is_some());
     assert!(tree.to_string().contains("\"role\":\"alert\""), "{tree}");
@@ -518,7 +510,7 @@ fn shortcut_capture_exposes_a11y_handles_reserved_escape_tab_and_focus_loss() {
     assert!(!rt.state.capture.refused);
     assert!(!rt.state.shared.borrow().shortcuts_pending());
     let tree = rt.accessibility_json();
-    let edit_btn = find(&tree, "settings-file-save-edit").unwrap();
+    let edit_btn = find_node(&tree, "settings-file-save-edit").unwrap();
     assert_eq!(edit_btn["value"].as_str(), Some(initial_value.as_str()));
 
     // Tab exits capture and allows focus to leave without trapping.

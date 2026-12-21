@@ -26,15 +26,7 @@ fn status_exposes_the_folded_mode_and_keyboard_controls() {
             crate::strings::with_locale("en", || view(s).unwrap())
         })
     }
-    fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if tree["key"] == key {
-            return Some(tree);
-        }
-        tree["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| node(child, key))
-    }
+    use crate::test_ui::find_node as node;
     let mut s = crate::init();
     s.status_permissions = Box::new(Permissions {
         backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
