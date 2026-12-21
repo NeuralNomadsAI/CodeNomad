@@ -1,3 +1,4 @@
+mod coordinator_activity;
 mod pause_activity;
 mod selection_refresh;
 
