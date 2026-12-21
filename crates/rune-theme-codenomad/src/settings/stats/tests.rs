@@ -248,3 +248,45 @@ fn period_navigation_and_stacked_tables_render_in_narrow_viewport() {
     assert_eq!(rt.state.next, 0);
     assert_eq!(rt.state.latest, 1);
 }
+
+#[test]
+fn list_footer_exposes_group_role_and_respects_disabled_actions() {
+    #[derive(Default)]
+    struct State {
+        first: usize,
+        last: usize,
+    }
+    let mut rt = rune::Runtime::new(
+        State::default(),
+        |_, cx| {
+            layout::render(cx, |_| {
+                list_footer(
+                    "stats-models-pagination",
+                    "By model",
+                    "Showing 1–25 of 2,000".into(),
+                    [
+                        list_action("stats-models-first", "First", true, |s: &mut State, _| {
+                            s.first += 1;
+                        }),
+                        list_action("stats-models-last", "Last", false, |s: &mut State, _| {
+                            s.last += 1;
+                        }),
+                    ],
+                )
+            })
+        },
+        (480.0, 120.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let footer = find_key(&tree, "stats-models-pagination").expect("pagination footer");
+    assert_eq!(footer["role"], "group");
+    assert_eq!(footer["name"], "By model");
+
+    rt.click("stats-models-first");
+    rt.click("stats-models-last");
+    rt.frame(0.02);
+    assert_eq!(rt.state.first, 0);
+    assert_eq!(rt.state.last, 1);
+}

@@ -9,7 +9,57 @@ use codenomad_client::{
 use rune_theme_codenomad::{catalogue, usage::numbers};
 
 pub(super) const LIST_PAGE_SIZE: usize = 25;
-pub(super) const LIST_MAX_RENDERED: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PageSlice {
+    pub page: usize,
+    pub total_pages: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageNav {
+    First,
+    Prev,
+    Next,
+    Last,
+}
+
+/// Computes a clamped zero-indexed page slice of at most `page_size` items over `total` items.
+pub(super) fn page_slice(total: usize, page: usize, page_size: usize) -> PageSlice {
+    if total == 0 || page_size == 0 {
+        return PageSlice {
+            page: 0,
+            total_pages: 0,
+            start: 0,
+            end: 0,
+        };
+    }
+    let total_pages = total.div_ceil(page_size);
+    let clamped = page.min(total_pages - 1);
+    let start = clamped * page_size;
+    let end = (start + page_size).min(total);
+    PageSlice {
+        page: clamped,
+        total_pages,
+        start,
+        end,
+    }
+}
+
+pub(super) fn navigate_page(current: usize, total: usize, page_size: usize, nav: PageNav) -> usize {
+    let slice = page_slice(total, current, page_size);
+    if slice.total_pages <= 1 {
+        return 0;
+    }
+    match nav {
+        PageNav::First => 0,
+        PageNav::Prev => slice.page.saturating_sub(1),
+        PageNav::Next => (slice.page + 1).min(slice.total_pages - 1),
+        PageNav::Last => slice.total_pages - 1,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Failure {

@@ -1,8 +1,8 @@
 use super::{
     Dashboard, dates,
     state::{
-        LIST_MAX_RENDERED, LIST_PAGE_SIZE, format_duration, scope_from_index, scope_index,
-        tool_mode_from_index, tool_mode_index,
+        LIST_PAGE_SIZE, PageNav, PageSlice, format_duration, page_slice, scope_from_index,
+        scope_index, tool_mode_from_index, tool_mode_index,
     },
 };
 use crate::strings::{locale, t};
@@ -13,6 +13,30 @@ use rune_theme_codenomad::{
     layout::Layout,
     settings::{self as chrome, stats as style},
     usage::numbers,
+};
+
+struct PageKeys {
+    footer: &'static str,
+    first: &'static str,
+    prev: &'static str,
+    next: &'static str,
+    last: &'static str,
+}
+
+const MODEL_PAGE_KEYS: PageKeys = PageKeys {
+    footer: "stats-models-pagination",
+    first: "stats-models-first",
+    prev: "stats-models-prev",
+    next: "stats-models-next",
+    last: "stats-models-last",
+};
+
+const TOOL_PAGE_KEYS: PageKeys = PageKeys {
+    footer: "stats-tools-pagination",
+    first: "stats-tools-first",
+    prev: "stats-tools-prev",
+    next: "stats-tools-next",
+    last: "stats-tools-last",
 };
 
 pub(in crate::settings) fn view<S: 'static>(
@@ -87,7 +111,7 @@ pub(in crate::settings) fn view<S: 'static>(
 
     let days = stats.active_days();
     let period = t("settings.usage.period");
-    let day_key = if stats.window_offset > 0 {
+    let day_key = if stats.window_anchor_to.is_some() {
         "settings.usage.windowDays"
     } else {
         "settings.usage.days"
@@ -133,18 +157,24 @@ pub(in crate::settings) fn view<S: 'static>(
     let prev = style::previous_period(
         t("settings.usage.periodPrevious"),
         prev_disabled,
-        move |s, _| {
+        move |s, tx| {
             if let Some(stats) = access(s).filter(|stats| stats.visible) {
-                stats.step_older(dates::now());
+                let now = dates::now();
+                stats.step_older(now);
+                if !stats.can_step_older(now) {
+                    tx.focus_when_shown("stats-period-next", tx.focus_visible());
+                }
             }
         },
     );
     let next = style::next_period(
         t("settings.usage.periodNext"),
         next_disabled,
-        move |s, _| {
-            if let Some(stats) = access(s).filter(|stats| stats.visible) {
-                stats.step_newer();
+        move |s, tx| {
+            if let Some(stats) = access(s).filter(|stats| stats.visible)
+                && stats.step_newer() == 0
+            {
+                tx.focus_when_shown("stats-period-latest", tx.focus_visible());
             }
         },
     );
@@ -158,13 +188,14 @@ pub(in crate::settings) fn view<S: 'static>(
         },
     );
     let mut period_actions = vec![prev, next];
-    if stats.window_offset > 0 {
+    if stats.window_anchor_to.is_some() {
         period_actions.push(style::latest_period(
             t("settings.usage.periodLatest"),
             controls_disabled,
-            move |s, _| {
+            move |s, tx| {
                 if let Some(stats) = access(s).filter(|stats| stats.visible) {
                     stats.jump_latest();
+                    tx.focus_when_shown("stats-period-prev", tx.focus_visible());
                 }
             },
         ));
@@ -213,8 +244,8 @@ pub(in crate::settings) fn view<S: 'static>(
             &snapshot.stats,
             columns,
             help,
-            stats.models_limit(),
-            stats.tools_limit(),
+            stats.models_page,
+            stats.tools_page,
             access,
         ));
     }
@@ -225,8 +256,8 @@ fn contents<S: 'static>(
     stats: &Stats,
     columns: usize,
     help: El,
-    models_limit: usize,
-    tools_limit: usize,
+    models_page: usize,
+    tools_page: usize,
     access: fn(&mut S) -> Option<&mut Dashboard>,
 ) -> Vec<El> {
     let loc = locale();
@@ -251,11 +282,11 @@ fn contents<S: 'static>(
 
     let mut sections = vec![style::metrics(columns, metrics.into_iter().chain([cost]))];
 
-    if let Some(tools_section) = tools_section(stats, columns, tools_limit, access) {
+    if let Some(tools_section) = tools_section(stats, columns, tools_page, access) {
         sections.push(tools_section);
     }
 
-    sections.push(models_section(stats, models_limit, access));
+    sections.push(models_section(stats, models_page, access));
     sections.push(activity_section(stats));
     sections
 }
@@ -263,7 +294,7 @@ fn contents<S: 'static>(
 fn tools_section<S: 'static>(
     stats: &Stats,
     columns: usize,
-    limit: usize,
+    page: usize,
     access: fn(&mut S) -> Option<&mut Dashboard>,
 ) -> Option<El> {
     let tools = stats.tools.as_ref()?;
@@ -277,10 +308,11 @@ fn tools_section<S: 'static>(
         ("settings.usage.toolUnfinished", totals.unfinished),
     ]
     .map(|(key, value)| style::metric(t(key), number(value), None, None));
+    let heading = t("settings.usage.toolsHeading");
     let mut section = col()
         .full_width()
         .separate(Space::Xs)
-        .child(style::heading(t("settings.usage.toolsHeading")))
+        .child(style::heading(heading))
         .child(style::tool_metrics(columns, summary_metrics));
 
     if let Tools::Detail { usage, .. } = tools {
@@ -290,8 +322,7 @@ fn tools_section<S: 'static>(
                 t("settings.usage.toolEmpty"),
             ));
         } else {
-            let cap = limit.min(LIST_MAX_RENDERED);
-            let shown = usage.len().min(cap);
+            let slice = page_slice(usage.len(), page, LIST_PAGE_SIZE);
             let header = [
                 "settings.usage.tool",
                 "settings.usage.toolCalls",
@@ -301,7 +332,7 @@ fn tools_section<S: 'static>(
                 "settings.usage.toolDurationP50",
             ]
             .map(|key| t(key).to_owned());
-            let rows = usage.iter().take(shown).map(|row| {
+            let rows = usage[slice.start..slice.end].iter().map(|row| {
                 let (duration, accessible) = format_duration(loc, row.duration_p50_ms);
                 style::tool_row(
                     [
@@ -316,26 +347,13 @@ fn tools_section<S: 'static>(
                     false,
                 )
             });
-            section = section.child(style::tool_table(
-                t("settings.usage.toolsHeading"),
-                header,
-                rows,
-            ));
-            if let Some(footer) = list_footer(
-                "stats-tools",
-                shown,
+            section = section.child(style::tool_table(heading, header, rows));
+            if let Some(footer) = pagination_footer(
+                &TOOL_PAGE_KEYS,
+                heading,
+                slice,
                 usage.len(),
-                limit,
-                move |s, _| {
-                    if let Some(stats) = access(s) {
-                        stats.show_more_tools();
-                    }
-                },
-                move |s, _| {
-                    if let Some(stats) = access(s) {
-                        stats.show_less_tools();
-                    }
-                },
+                move |s, nav| access(s).map(|stats| stats.navigate_tools_page(nav)),
             ) {
                 section = section.child(footer);
             }
@@ -346,18 +364,18 @@ fn tools_section<S: 'static>(
 
 fn models_section<S: 'static>(
     stats: &Stats,
-    limit: usize,
+    page: usize,
     access: fn(&mut S) -> Option<&mut Dashboard>,
 ) -> El {
     let loc = locale();
     let number = |value| numbers::exact(loc, value);
     let money = |value| numbers::dashboard_usd(loc, value);
     let labels = |key: &str| t(&format!("settings.usage.{key}"));
+    let heading = labels("models");
     let header = ["model", "steps", "input", "output", "cost"].map(|key| labels(key).to_owned());
-    let cap = limit.min(LIST_MAX_RENDERED);
-    let shown = stats.models.len().min(cap);
-    let mut model_rows = Vec::with_capacity(shown);
-    for m in stats.models.iter().take(shown) {
+    let slice = page_slice(stats.models.len(), page, LIST_PAGE_SIZE);
+    let mut model_rows = Vec::with_capacity(slice.end.saturating_sub(slice.start));
+    for m in &stats.models[slice.start..slice.end] {
         let mut name = format!("{}/{}", m.model.provider, m.model.id);
         if let Some(variant) = &m.model.variant {
             name.push_str(" · ");
@@ -377,23 +395,14 @@ fn models_section<S: 'static>(
     let mut section = col()
         .full_width()
         .separate(Space::Xs)
-        .child(style::heading(labels("models")))
-        .child(style::model_table(labels("models"), header, model_rows));
-    if let Some(footer) = list_footer(
-        "stats-models",
-        shown,
+        .child(style::heading(heading))
+        .child(style::model_table(heading, header, model_rows));
+    if let Some(footer) = pagination_footer(
+        &MODEL_PAGE_KEYS,
+        heading,
+        slice,
         stats.models.len(),
-        limit,
-        move |s, _| {
-            if let Some(stats) = access(s) {
-                stats.show_more_models();
-            }
-        },
-        move |s, _| {
-            if let Some(stats) = access(s) {
-                stats.show_less_models();
-            }
-        },
+        move |s, nav| access(s).map(|stats| stats.navigate_models_page(nav)),
     ) {
         section = section.child(footer);
     }
@@ -426,49 +435,85 @@ fn activity_section(stats: &Stats) -> El {
     section
 }
 
-fn list_footer<S: 'static>(
-    prefix: &'static str,
-    shown: usize,
+fn pagination_footer<S: 'static>(
+    keys: &'static PageKeys,
+    label: &str,
+    slice: PageSlice,
     total: usize,
-    limit: usize,
-    on_more: impl Fn(&mut S, &mut rune::Tx) + 'static,
-    on_less: impl Fn(&mut S, &mut rune::Tx) + 'static,
+    navigate: impl Fn(&mut S, PageNav) -> Option<(usize, usize)> + Copy + 'static,
 ) -> Option<El> {
-    if total <= LIST_PAGE_SIZE {
+    if slice.total_pages <= 1 {
         return None;
     }
     let loc = locale();
-    let shown_text = numbers::exact(loc, shown as u64);
+    let start_text = numbers::exact(loc, (slice.start + 1) as u64);
+    let end_text = numbers::exact(loc, slice.end as u64);
     let total_text = numbers::exact(loc, total as u64);
     let summary = catalogue::format(
         loc,
-        "settings.usage.listShowing",
-        &[("shown", &shown_text), ("total", &total_text)],
+        "settings.usage.listRange",
+        &[
+            ("start", &start_text),
+            ("end", &end_text),
+            ("total", &total_text),
+        ],
     );
-    let mut actions = Vec::new();
-    let more_key = if prefix == "stats-models" {
-        "stats-models-more"
-    } else {
-        "stats-tools-more"
-    };
-    let less_key = if prefix == "stats-models" {
-        "stats-models-less"
-    } else {
-        "stats-tools-less"
-    };
-    if shown < total.min(LIST_MAX_RENDERED) {
-        actions.push(style::list_action(
-            more_key,
-            t("settings.usage.showMore"),
-            on_more,
-        ));
-    }
-    if limit > LIST_PAGE_SIZE {
-        actions.push(style::list_action(
-            less_key,
-            t("settings.usage.showLess"),
-            on_less,
-        ));
-    }
-    Some(style::list_footer(summary, actions))
+    let at_start = slice.page == 0;
+    let at_end = slice.page + 1 >= slice.total_pages;
+    let first = style::list_action(
+        keys.first,
+        t("settings.usage.pageFirst"),
+        at_start,
+        move |s, tx| {
+            if let Some((_, total_pages)) = navigate(s, PageNav::First)
+                && total_pages > 1
+            {
+                tx.focus_when_shown(keys.next, tx.focus_visible());
+            }
+        },
+    );
+    let prev = style::list_action(
+        keys.prev,
+        t("settings.usage.pagePrevious"),
+        at_start,
+        move |s, tx| {
+            if let Some((page, total_pages)) = navigate(s, PageNav::Prev)
+                && page == 0
+                && total_pages > 1
+            {
+                tx.focus_when_shown(keys.next, tx.focus_visible());
+            }
+        },
+    );
+    let next = style::list_action(
+        keys.next,
+        t("settings.usage.pageNext"),
+        at_end,
+        move |s, tx| {
+            if let Some((page, total_pages)) = navigate(s, PageNav::Next)
+                && page + 1 >= total_pages
+                && total_pages > 1
+            {
+                tx.focus_when_shown(keys.prev, tx.focus_visible());
+            }
+        },
+    );
+    let last = style::list_action(
+        keys.last,
+        t("settings.usage.pageLast"),
+        at_end,
+        move |s, tx| {
+            if let Some((_, total_pages)) = navigate(s, PageNav::Last)
+                && total_pages > 1
+            {
+                tx.focus_when_shown(keys.prev, tx.focus_visible());
+            }
+        },
+    );
+    Some(style::list_footer(
+        keys.footer,
+        label,
+        summary,
+        [first, prev, next, last],
+    ))
 }

@@ -547,6 +547,7 @@ fn window_navigation_steps_non_overlapping_bounded_windows_without_summing() {
         assert_eq!(d.window_offset, 1);
         assert_eq!(d.window_anchor_to, Some(anchor));
         assert!(!d.is_default_view());
+        assert!(!d.restore);
         let w1 = d.build_filtered_query(anchor + 50_000).unwrap();
         assert_eq!((w1.from, w1.to), (anchor - 2 * span, anchor - span));
         assert_eq!(w1.to - w1.from, span);
@@ -565,6 +566,24 @@ fn window_navigation_steps_non_overlapping_bounded_windows_without_summing() {
         let back_to_w1 = d.build_filtered_query(anchor + 120_000).unwrap();
         assert_eq!((back_to_w1.from, back_to_w1.to), (w1.from, w1.to));
 
+        // Returning from offset 1 to offset 0 via Next keeps the anchor so the initial window
+        // stays contiguous with w1 without drifting via Date.now() or rewriting the service cache.
+        d.step_newer();
+        assert_eq!(d.window_offset, 0);
+        assert_eq!(d.window_anchor_to, Some(anchor));
+        assert!(!d.is_default_view());
+        assert!(!d.restore);
+        let back_to_initial = d.build_filtered_query(anchor + 500_000).unwrap();
+        assert_eq!(
+            (back_to_initial.from, back_to_initial.to),
+            (anchor - span, anchor)
+        );
+        assert_eq!(
+            back_to_initial.from, w1.to,
+            "returning to initial window via Next must stay contiguous with previous window"
+        );
+
+        // Only explicit Latest releases the anchor and returns to the live default service view.
         d.jump_latest();
         assert_eq!(d.window_offset, 0);
         assert_eq!(d.window_anchor_to, None);
@@ -580,6 +599,118 @@ fn window_navigation_steps_non_overlapping_bounded_windows_without_summing() {
     };
     assert!(!d.can_step_older(small_anchor));
     assert!(d.can_step_older(14 * stats::DAY));
+}
+
+#[test]
+fn pagination_reaches_2000th_item_preserves_page_on_refresh_and_clamps_on_shrink() {
+    let to = 1_800_000_000_000u64;
+    let query = StatsQuery {
+        from: to - 7 * stats::DAY,
+        to,
+        scope: StatsScope::Project,
+        tools: ToolMode::Detail,
+    };
+    let make_snap = |models_n: usize, tools_n: usize| {
+        let tokens =
+            json!({"input": 10, "output": 5, "reasoning": 0, "cache": {"read": 0, "write": 0}});
+        let models: Vec<_> = (0..models_n)
+            .map(|i| {
+                json!({
+                    "model": {"providerID": "p", "id": format!("m-{i}")},
+                    "steps": 1,
+                    "tokens": tokens,
+                    "cost": 0.01
+                })
+            })
+            .collect();
+        let tools: Vec<_> = (0..tools_n)
+            .map(|i| {
+                json!({
+                    "name": format!("t-{i}"),
+                    "calls": 1,
+                    "succeeded": 1,
+                    "failed": 0,
+                    "unfinished": 0,
+                    "durationP50": 5.0
+                })
+            })
+            .collect();
+        let mut snap: Snapshot = serde_json::from_value(json!({
+            "scope": "project",
+            "projectId": "proj_1",
+            "stats": {
+                "range": {"from": query.from, "to": query.to},
+                "sessions": 1,
+                "subagents": 0,
+                "prompts": 1,
+                "steps": models_n,
+                "tokens": tokens,
+                "cost": 1.0,
+                "tools": {
+                    "mode": "detail",
+                    "totals": {"calls": tools_n, "succeeded": tools_n, "failed": 0, "unfinished": 0},
+                    "usage": tools
+                },
+                "activeDays": 1,
+                "streak": 1,
+                "models": models,
+                "activity": []
+            }
+        }))
+        .unwrap();
+        snap.proof = proof("owner", Some("root"), "live");
+        snap
+    };
+
+    let mut d = pending_filtered(query, Some(to), 0);
+    d.receive(
+        Reply::FilteredFresh(query, Ok(make_snap(2_000, 2_000))),
+        1.0,
+    );
+    assert_eq!(d.navigate_models_page(PageNav::Last), (79, 80));
+    assert_eq!(d.navigate_tools_page(PageNav::Last), (79, 80));
+    let slice = state::page_slice(2_000, d.models_page, LIST_PAGE_SIZE);
+    assert_eq!((slice.start, slice.end), (1_975, 2_000));
+
+    // Same-size refresh preserves the current page without resetting.
+    let (cancel, _) = bounded(1);
+    let (_, replies) = bounded(2);
+    d.flight = Some(Flight {
+        cancel,
+        replies,
+        observed: d.invalidation,
+        fresh: false,
+        rejected: false,
+        proof: Proof::default(),
+        kind: FlightKind::Filtered(query),
+    });
+    d.receive(
+        Reply::FilteredFresh(query, Ok(make_snap(2_000, 2_000))),
+        2.0,
+    );
+    assert_eq!(d.models_page, 79);
+    assert_eq!(d.tools_page, 79);
+
+    // Shrinking snapshot clamps both pages cleanly to the new valid last page.
+    let (cancel, _) = bounded(1);
+    let (_, replies) = bounded(2);
+    d.flight = Some(Flight {
+        cancel,
+        replies,
+        observed: d.invalidation,
+        fresh: false,
+        rejected: false,
+        proof: Proof::default(),
+        kind: FlightKind::Filtered(query),
+    });
+    d.receive(Reply::FilteredFresh(query, Ok(make_snap(30, 10))), 3.0);
+    assert_eq!(d.models_page, 1);
+    assert_eq!(d.tools_page, 0);
+
+    // Explicit filter change resets pages to 0.
+    d.select_scope(StatsScope::Service);
+    assert_eq!(d.models_page, 0);
+    assert_eq!(d.tools_page, 0);
 }
 
 #[test]

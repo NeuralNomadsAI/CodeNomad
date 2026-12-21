@@ -1,11 +1,11 @@
 use super::{
-    Dashboard, Failure, LIST_MAX_RENDERED, LIST_PAGE_SIZE,
+    Dashboard, Failure, LIST_PAGE_SIZE,
     tests::{filtered_snapshot, proof},
     view,
 };
 use crate::strings::with_locale;
 use codenomad_client::settings::stats::{DAY, Snapshot, StatsQuery, StatsScope, ToolMode};
-use rune::{Env, Runtime, col, rune_json::Value};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, col, rune_json::Value};
 use rune_theme_codenomad::layout;
 use serde_json::json;
 
@@ -19,12 +19,34 @@ fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
         .find_map(|child| find_key(child, key))
 }
 
-fn count_role(node: &Value, role: &str) -> usize {
-    let here = usize::from(node["role"] == role);
-    let kids = node["children"]
-        .as_array()
-        .map_or(0, |list| list.iter().map(|c| count_role(c, role)).sum());
-    here + kids
+fn collect_row_headers(node: &Value, out: &mut Vec<String>) {
+    if node["role"] == "row-header"
+        && let Some(name) = node["name"].as_str()
+    {
+        out.push(name.to_owned());
+    }
+    if let Some(children) = node["children"].as_array() {
+        for child in children {
+            collect_row_headers(child, out);
+        }
+    }
+}
+
+fn focused_key(rt: &Runtime<Dashboard>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|el| el.focused)
+        .and_then(|el| el.key)
+}
+
+fn press_enter(rt: &mut Runtime<Dashboard>) {
+    let ev = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    };
+    rt.key(ev.clone());
+    rt.key_up(ev);
+    rt.frame(0.02);
 }
 
 fn find_table<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
@@ -216,11 +238,11 @@ fn view_distinguishes_zero_tools_from_none_and_hides_stats_after_403() {
 }
 
 #[test]
-fn view_bounds_large_model_and_tool_lists_and_paginates_to_cap() {
-    let to = 1_800_000_000_000u64;
+fn view_paginates_all_2000_models_and_tools_to_last_item_and_back_with_keyboard_focus() {
+    let anchor = 1_800_000_000_000u64;
     let query = StatsQuery {
-        from: to - 7 * DAY,
-        to,
+        from: anchor - 14 * DAY,
+        to: anchor - 7 * DAY,
         scope: StatsScope::Project,
         tools: ToolMode::Detail,
     };
@@ -230,8 +252,11 @@ fn view_bounds_large_model_and_tool_lists_and_paginates_to_cap() {
             visible: true,
             scope_filter: StatsScope::Project,
             tools: ToolMode::Detail,
+            filtered_days: Some(7),
+            window_offset: 1,
+            window_anchor_to: Some(anchor),
             zone: Some("UTC".into()),
-            snapshot: Some(large_snapshot(query, 250)),
+            snapshot: Some(large_snapshot(query, 2_000)),
             ..Dashboard::default()
         },
         "en",
@@ -239,37 +264,147 @@ fn view_bounds_large_model_and_tool_lists_and_paginates_to_cap() {
     );
 
     let initial = rt.accessibility_json();
-    let models_table = find_table(&initial, "By model").expect("models table");
-    let tools_table = find_table(&initial, "Tools").expect("tools table");
-    assert_eq!(count_role(models_table, "row-header"), LIST_PAGE_SIZE);
-    assert_eq!(count_role(tools_table, "row-header"), LIST_PAGE_SIZE);
-    assert!(find_key(&initial, "stats-models-more").is_some());
-    assert!(find_key(&initial, "stats-tools-more").is_some());
-
-    // Repeatedly expanding hits LIST_MAX_RENDERED (200) and never mounts all 250 rows.
-    for _ in 0..12 {
-        rt.state.show_more_models();
-        rt.state.show_more_tools();
-    }
-    rt.frame(0.02);
-    let capped = rt.accessibility_json();
-    let models_capped = find_table(&capped, "By model").expect("models table");
-    let tools_capped = find_table(&capped, "Tools").expect("tools table");
-    assert_eq!(count_role(models_capped, "row-header"), LIST_MAX_RENDERED);
-    assert_eq!(count_role(tools_capped, "row-header"), LIST_MAX_RENDERED);
-    assert!(find_key(&capped, "stats-models-more").is_none());
-    assert!(find_key(&capped, "stats-tools-more").is_none());
-    assert!(find_key(&capped, "stats-models-less").is_some());
-    assert!(find_key(&capped, "stats-tools-less").is_some());
-
-    rt.state.show_less_models();
-    rt.state.show_less_tools();
-    rt.frame(0.02);
-    let collapsed = rt.accessibility_json();
-    assert_eq!(
-        count_role(find_table(&collapsed, "By model").unwrap(), "row-header"),
-        LIST_PAGE_SIZE
+    let mut model_rows = Vec::new();
+    collect_row_headers(
+        find_table(&initial, "By model").expect("models table"),
+        &mut model_rows,
     );
+    let mut tool_rows = Vec::new();
+    collect_row_headers(
+        find_table(&initial, "Tools").expect("tools table"),
+        &mut tool_rows,
+    );
+    assert_eq!(model_rows.len(), LIST_PAGE_SIZE);
+    assert_eq!(
+        model_rows.first().map(String::as_str),
+        Some("provider/model-0")
+    );
+    assert_eq!(
+        model_rows.last().map(String::as_str),
+        Some("provider/model-24")
+    );
+    assert_eq!(tool_rows.len(), LIST_PAGE_SIZE);
+    assert_eq!(tool_rows.first().map(String::as_str), Some("tool-0"));
+    assert_eq!(tool_rows.last().map(String::as_str), Some("tool-24"));
+
+    // Keyboard activation of Last reaches the 2,000th item and transfers focus to enabled Previous.
+    rt.update(|_, tx| tx.focus("stats-models-last", true));
+    rt.frame(0.02);
+    press_enter(&mut rt);
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-models-prev"));
+
+    rt.update(|_, tx| tx.focus("stats-tools-last", true));
+    rt.frame(0.02);
+    press_enter(&mut rt);
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-tools-prev"));
+
+    // Paging never resets active scope, tools filter, or anchored period window.
+    assert_eq!(rt.state.scope_filter, StatsScope::Project);
+    assert_eq!(rt.state.tools, ToolMode::Detail);
+    assert_eq!(rt.state.window_offset, 1);
+    assert_eq!(rt.state.window_anchor_to, Some(anchor));
+
+    let last_tree = rt.accessibility_json();
+    model_rows.clear();
+    collect_row_headers(find_table(&last_tree, "By model").unwrap(), &mut model_rows);
+    tool_rows.clear();
+    collect_row_headers(find_table(&last_tree, "Tools").unwrap(), &mut tool_rows);
+    assert_eq!(model_rows.len(), LIST_PAGE_SIZE);
+    assert_eq!(
+        model_rows.first().map(String::as_str),
+        Some("provider/model-1975")
+    );
+    assert_eq!(
+        model_rows.last().map(String::as_str),
+        Some("provider/model-1999")
+    );
+    assert_eq!(tool_rows.len(), LIST_PAGE_SIZE);
+    assert_eq!(tool_rows.first().map(String::as_str), Some("tool-1975"));
+    assert_eq!(tool_rows.last().map(String::as_str), Some("tool-1999"));
+
+    // Stepping Previous from the last page lands on 1950..1974 while keeping focus on Previous.
+    rt.update(|_, tx| tx.focus("stats-models-prev", true));
+    rt.frame(0.02);
+    press_enter(&mut rt);
+    let prev_tree = rt.accessibility_json();
+    model_rows.clear();
+    collect_row_headers(find_table(&prev_tree, "By model").unwrap(), &mut model_rows);
+    assert_eq!(
+        model_rows.first().map(String::as_str),
+        Some("provider/model-1950")
+    );
+    assert_eq!(
+        model_rows.last().map(String::as_str),
+        Some("provider/model-1974")
+    );
+
+    // Keyboard activation of First returns to the start and moves focus to enabled Next.
+    rt.update(|_, tx| tx.focus("stats-models-first", true));
+    rt.frame(0.02);
+    press_enter(&mut rt);
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-models-next"));
+
+    rt.update(|_, tx| tx.focus("stats-tools-first", true));
+    rt.frame(0.02);
+    press_enter(&mut rt);
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-tools-next"));
+
+    let back_tree = rt.accessibility_json();
+    model_rows.clear();
+    collect_row_headers(find_table(&back_tree, "By model").unwrap(), &mut model_rows);
+    tool_rows.clear();
+    collect_row_headers(find_table(&back_tree, "Tools").unwrap(), &mut tool_rows);
+    assert_eq!(
+        model_rows.first().map(String::as_str),
+        Some("provider/model-0")
+    );
+    assert_eq!(tool_rows.first().map(String::as_str), Some("tool-0"));
+}
+
+#[test]
+fn next_period_to_initial_window_keeps_anchor_and_latest_action_with_focus() {
+    let anchor = 1_800_000_000_000u64;
+    let query = StatsQuery {
+        from: anchor - 14 * DAY,
+        to: anchor - 7 * DAY,
+        scope: StatsScope::Service,
+        tools: ToolMode::None,
+    };
+    let mut rt = render_dashboard(
+        Dashboard {
+            scope: Some(("http://127.0.0.1:9/".into(), "ws-1".into())),
+            visible: true,
+            filtered_days: Some(7),
+            window_offset: 1,
+            window_anchor_to: Some(anchor),
+            zone: Some("UTC".into()),
+            snapshot: Some(filtered_snapshot(
+                query,
+                None,
+                json!({"mode": "none"}),
+                proof("owner", Some("root"), "live"),
+            )),
+            ..Dashboard::default()
+        },
+        "en",
+        760.0,
+    );
+
+    rt.update(|_, tx| tx.focus("stats-period-next", true));
+    rt.frame(0.02);
+    press_enter(&mut rt);
+    assert_eq!(rt.state.window_offset, 0);
+    assert_eq!(rt.state.window_anchor_to, Some(anchor));
+    assert!(!rt.state.is_default_view());
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-period-latest"));
+    assert!(find_key(&rt.accessibility_json(), "stats-period-latest").is_some());
+
+    // Explicit Latest releases the anchor and transfers focus to Previous period.
+    press_enter(&mut rt);
+    assert_eq!(rt.state.window_offset, 0);
+    assert_eq!(rt.state.window_anchor_to, None);
+    assert!(rt.state.is_default_view());
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-period-prev"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

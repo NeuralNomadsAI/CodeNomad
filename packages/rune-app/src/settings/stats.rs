@@ -15,7 +15,7 @@ use codenomad_client::{
 };
 use state::{Failure, FlightKind};
 #[cfg(test)]
-use state::{LIST_MAX_RENDERED, LIST_PAGE_SIZE};
+use state::{LIST_PAGE_SIZE, PageNav};
 use std::time::Duration;
 pub(super) use view::view;
 
@@ -60,8 +60,8 @@ pub(super) struct Dashboard {
     tools: ToolMode,
     window_offset: u32,
     window_anchor_to: Option<u64>,
-    models_extra: usize,
-    tools_extra: usize,
+    models_page: usize,
+    tools_page: usize,
     snapshot: Option<Snapshot>,
     flight: Option<Flight>,
     invalidation: u64,
@@ -240,7 +240,7 @@ impl Dashboard {
         let blocks_passive = self.failure.is_some_and(Failure::blocks_passive_retry);
         if previous[0] != hints[0] && !blocks_passive {
             self.invalidate(if self.busy { 0.0 } else { now + EVENT_DEBOUNCE });
-        } else if previous[1] != hints[1] && self.window_offset == 0 && !blocks_passive {
+        } else if previous[1] != hints[1] && self.window_anchor_to.is_none() && !blocks_passive {
             self.invalidate((now + EVENT_DEBOUNCE).max(self.activity_after));
         }
         let mut paint = new_scope || changed || previous != hints;
@@ -446,6 +446,7 @@ impl Dashboard {
                     self.days = Some(fresh.days());
                 }
                 self.snapshot = Some(fresh);
+                self.clamp_pages_to_snapshot();
                 self.failure = None;
                 self.stale = observed != self.invalidation;
             }
@@ -518,6 +519,7 @@ impl Dashboard {
                 .snapshot
                 .filter(state::snapshot_matches_default)
                 .or_else(|| self.snapshot.take().filter(|s| s.days() == cache.days));
+            self.clamp_pages_to_snapshot();
         }
         if let Some(flight) = self.flight.as_mut()
             && (flight.proof.conflicts(&proof)

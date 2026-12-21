@@ -228,8 +228,16 @@ pub fn tool_row(cells: [String; 6], duration_label: Option<String>, header: bool
     table_row(cells, duration_label, header)
 }
 
-pub fn list_footer(summary: String, actions: impl IntoIterator<Item = El>) -> El {
+pub fn list_footer(
+    key: &'static str,
+    label: &str,
+    summary: String,
+    actions: impl IntoIterator<Item = El>,
+) -> El {
     row()
+        .key(key)
+        .role("group")
+        .label(label)
         .full_width()
         .flex_wrap()
         .center_y()
@@ -248,10 +256,12 @@ pub fn list_footer(summary: String, actions: impl IntoIterator<Item = El>) -> El
 pub fn list_action<S: 'static>(
     key: &'static str,
     label: &str,
+    disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     Button::secondary(label)
         .control_size(compact_button_size())
+        .disabled(disabled)
         .key(key)
         .on_press_tx(press)
         .build()
