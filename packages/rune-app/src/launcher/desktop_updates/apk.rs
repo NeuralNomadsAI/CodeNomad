@@ -1,7 +1,7 @@
 use super::super::update_backend;
 use super::{DesktopNotice, desktop_notice, trigger_check};
 use crate::{State, platform::updater};
-use codenomad_client::bounded;
+use codenomad_client::{TryRecvError, bounded};
 use rune::Tx;
 
 pub(crate) fn open_apk(s: &mut State, version: &str, tx: &mut Tx) {
@@ -57,8 +57,8 @@ pub(super) fn poll_apk_open(s: &mut State, tx: &mut Tx) -> bool {
     };
     let reported = match reply.try_recv() {
         Ok(reported) => reported,
-        Err(_) if reply.is_closed() => Err("feed check closed".into()),
-        Err(_) => return false,
+        Err(TryRecvError::Closed) => Err("feed check closed".into()),
+        Err(TryRecvError::Empty) => return false,
     };
     let offer = offer.clone();
     s.desktop_updates.apk_open = None;

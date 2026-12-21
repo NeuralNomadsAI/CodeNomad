@@ -176,6 +176,39 @@ Follow the decision in this order:
    If the source ID has changed by the time an eligible install starts, the
    launcher requests another check.
 
+## Which server is the launcher checking?
+
+Select the saved server `Studio` in the
+[metadata fixtures](../packages/rune-app/src/launcher/meta.rs).
+The [active connection](../packages/rune-app/src/launcher/version.rs)
+points to Studio. With no project open, `update_meta` still reads the
+[home server's metadata](../packages/rune-app/src/launcher/saved_server/host.rs).
+Track the two `/api/meta` requests separately:
+
+- `flight` follows the active client, connection generation and
+  `multiBackend` setting. Missing initial metadata or a pending update
+  triggers retries after 2, 4, 8 and 16 seconds, then every ten minutes.
+- `home_flight` follows the home client and `multiBackend`. In the Studio
+  fixture, enabling `multiBackend` leaves the previous `servers_usable: false`
+  visible while a new read runs. If metadata is missing or still disallows
+  saved servers with `multiBackend` enabled, failed reads get only the four
+  short retries. Success resets the counter and updates the matching home client.
+
+### The feed changes before a download
+
+The [APK test](../packages/rune-app/src/launcher/desktop_updates/tests.rs)
+starts with a retained Alpha offer. The first poll finds the feed check
+pending. A negative reply followed by channel closure still reaches
+[`poll_apk_open`](../packages/rune-app/src/launcher/desktop_updates/apk.rs):
+the launcher withdraws confirmation and checks again, leaving the URL unopened.
+
+For in-place installation, the [installer test](../packages/rune-app/src/platform/updater/tests.rs)
+returns `stable` for an Alpha offer. The [installer](../packages/rune-app/src/platform/updater/install.rs)
+releases its reservation
+and lease before waking the UI. On `OfferChanged`, the
+[launcher](../packages/rune-app/src/launcher/desktop_updates/poll.rs)
+clears the retained offer and requests a fresh check.
+
 ## Agent conventions
 
 - `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
