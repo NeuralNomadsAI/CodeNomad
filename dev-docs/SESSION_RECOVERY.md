@@ -33,19 +33,36 @@ admitted shell receipts and keeps current-epoch inbox evidence
 
 ## Display acknowledgement
 
-Acknowledging an Interrupted badge clears its in-memory marker. Rune also
-saves the per-tab, per-session `seenInterruptions` boundary if the catalogue
-already has a native idle boundary newer than any saved acknowledgement.
-A newer native boundary can show Interrupted again. Viewing the conversation
-in the focused window with no pending interruption clears its ordinary Idle
-marker across tracking tabs and marks its notifications read. These markers
-drive display only; native activity, pending requests and send admission keep
-their own authority
-(`packages/rune-app/src/workspace/state/idle_markers/{api,poll}.rs`,
-`packages/rune-app/src/workspace/state/idle_markers/poll/`).
+In the [restart fixture](../packages/rune-app/src/shell/sidebar/tests/status_badges.rs),
+`ses_aborted` shows Interrupted at `time.idle = 900`. Dismiss the badge
+and restore the saved tab. The same interruption stays hidden at `900`.
+At `1200` the badge returns. [`clear_session_badge`](../packages/rune-app/src/workspace/state/idle_markers/api.rs)
+clears the in-memory marker and advances the tab's `seenInterruptions`
+entry for that session when the catalogue has a newer native boundary.
 
-Remote tab Retry preserves its saved descriptor and validates its backend
-again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
+For Idle, compare two ways to view a conversation:
+
+- **View the child.** [`viewed_in`](../packages/rune-app/src/workspace/state/idle_markers/api.rs)
+  checks window focus, pending selection, interruptions and covering previews.
+  When the child is in view, [polling](../packages/rune-app/src/workspace/state/idle_markers/poll.rs)
+  clears its Idle marker on the active tab and other tracking tabs on the
+  same attested server. [Notification polling](../packages/rune-app/src/shell/notifications.rs)
+  marks matching history entries read.
+- **View the root.** In the [timer fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/markers_and_reconcile.rs),
+  `ses_child` finishes at 10 seconds. With **Keep subagent idle markers**
+  enabled, viewing the root leaves the child's marker visible even at
+  30 seconds. With it disabled the marker expires at 15 seconds, or
+  [`mark_viewed`](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+  clears it sooner when the known root is viewed.
+
+To clear a collapsed branch explicitly, use
+[Mark as read](UI_SHELL.md#marking-a-session-tree-as-read).
+
+These markers drive display only; native activity, pending requests and send
+admission keep their own authority.
+
+Remote tab Retry preserves its saved descriptor and validates its backend again.
+See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
 
 ## Pending-request recovery after reconnect
 
