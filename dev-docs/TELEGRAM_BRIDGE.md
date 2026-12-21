@@ -34,6 +34,38 @@ an offset from the old configuration. The new bot processes update 50 and report
 `running: true`, but the sender needs to pair again before a prompt can
 reach the session.
 
+### Which update will the next poll request?
+
+Compare two cases in the [bridge tests](../packages/server-rs/src/telegram/bridge_tests.rs).
+`update_id` controls the polling offset. For a text reply, the chat and
+message IDs identify the reply within its Direct thread.
+
+**The same reply arrives twice.** Updates 12 and 13 both carry message
+501 from chat 4242, replying to the same mirrored question. The
+[worker](../packages/server-rs/src/telegram/worker.rs) uses
+`tg_msg_4242_501` for both. The simulated OpenCode service receives one
+prompt for “Ship it” with `visa:V-43@v1`. Including the earlier button
+choice, the count stays at two after the [fake Bot API](../packages/server-rs/src/telegram/tests.rs)
+observes an offset past 13. For a lost prompt response, follow
+[Direct delivery reconciliation](DIRECT_CHANNEL.md#did-the-reply-reach-the-session).
+
+**The host stops during delivery.** In the shutdown fixture:
+
+1. The worker ignores a bot message in update 39. After the handler
+   returns, the [store](../packages/server-rs/src/telegram/store/mirror.rs)
+   records 39 and the next `getUpdates` requests offset 40.
+2. Update 40 carries message 700. Stop the worker while the session
+   environment PUT is blocked, then release the PUT. The chat loses
+   authorization and [delivery](../packages/server-rs/src/direct/delivery.rs)
+   stops before the prompt POST.
+3. Check both sides. The last observed HTTP offset is 40. Reopening
+   `TelegramState` from the fixture's data directory still yields
+   `last_update_id = 39`, so polling resumes at 40.
+
+`advance_update_offset` skips stale configuration epochs, shutdown and
+IDs at or below the saved value. For delivery success, inspect the Direct
+message's `delivery.status`: even an ignored update can advance polling.
+
 ## One-time pairing and sender authorization
 
 - Pairing requires redeeming an active one-time code via `/pair <CODE>` or `/start <CODE>` from a human Telegram account (`from.is_bot == false`). Code comparison is constant-time against the stored SHA-256 digest and consumes the code atomically on match. Invalid or unsolicited codes receive no reply.

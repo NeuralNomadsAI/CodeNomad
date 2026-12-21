@@ -425,6 +425,17 @@ async fn shutdown_revokes_in_flight_delivery_and_preserves_interrupted_update_of
     let (env_release_tx, env_release_rx) = tokio::sync::oneshot::channel();
     *h.oc.env_put_gate.lock().unwrap() = Some((env_entered_tx, env_release_rx));
 
+    // Establish a durable cursor before interrupting the next delivery.
+    h.tg.push_update(json!({
+        "update_id": 39,
+        "message": {
+            "message_id": 699,
+            "from": { "id": 7771, "is_bot": true },
+            "chat": { "id": 7771, "type": "private" },
+            "text": "Ignored bot message"
+        }
+    }));
+    h.tg.wait_offset_past(39).await;
     h.tg.push_update(json!({
         "update_id": 40,
         "message": {
@@ -442,10 +453,10 @@ async fn shutdown_revokes_in_flight_delivery_and_preserves_interrupted_update_of
     env_release_tx.send(()).unwrap();
     assert!(tokio::time::timeout(Duration::from_secs(5), worker).await.unwrap().unwrap());
     assert!(h.oc.prompts.lock().unwrap().is_empty(), "shutdown must cancel chat Principal before POST /prompt");
-    // Offset must NOT have advanced past the interrupted update (40).
-    let snap_offset = h.app.telegram.status(model::now_ms()).unwrap();
-    assert!(!snap_offset.running);
-    assert_eq!(h.tg.last_observed_offset.load(Ordering::SeqCst), 0);
+    assert!(!h.app.telegram.status(model::now_ms()).unwrap().running);
+    assert_eq!(h.tg.last_observed_offset.load(Ordering::SeqCst), 40);
+    let reopened = store::TelegramState::new(&h.app.data);
+    assert_eq!(reopened.poll_snapshot().unwrap().unwrap().last_update_id, Some(39));
 }
 
 #[tokio::test]
