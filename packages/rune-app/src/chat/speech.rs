@@ -486,6 +486,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn classic_keeps_resident_history_silent_as_the_window_changes() {
+        let reply = |id: usize| -> crate::history::Row {
+            crate::Message {
+                id: id.to_string(),
+                role: "assistant".into(),
+                completed: true,
+                body: format!("```spoken\nReply {id}\n```"),
+                usage: None,
+                parts: Vec::new(),
+            }
+            .into()
+        };
+        let mut s = crate::init();
+        let speech = &mut s.transcript_display.messages.speech;
+        speech.conversation_mode = true;
+        speech.conversation_paused = true;
+        s.messages = (0..513).map(reply).collect();
+        seed_existing_completed(&mut s);
+        poll(&mut s);
+        poll(&mut s);
+        assert!(s.transcript_display.messages.speech.queue.is_empty());
+
+        s.paging = true;
+        s.messages
+            .extend((513..crate::history::MAX_ROWS).map(reply));
+        poll(&mut s);
+        s.paging = false;
+        poll(&mut s);
+        poll(&mut s);
+        assert!(s.transcript_display.messages.speech.queue.is_empty());
+
+        // The oldest reply stays loaded while another leaves the window.
+        s.messages.pop();
+        s.messages.push(reply(crate::history::MAX_ROWS));
+        poll(&mut s);
+        poll(&mut s);
+        let queue = &s.transcript_display.messages.speech.queue;
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].0, crate::history::MAX_ROWS.to_string());
+        stop(&mut s);
+        poll(&mut s);
+        assert!(s.transcript_display.messages.speech.queue.is_empty());
+    }
+
+    #[test]
     fn child_snapshot_suppresses_automatic_speech_before_the_catalogue_arrives() {
         let mut s = crate::init();
         let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("child"));
