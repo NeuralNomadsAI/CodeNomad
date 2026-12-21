@@ -595,6 +595,7 @@ fn apply_pending_snapshot_fences_newer_sse_and_settled_requests_while_pruning_st
             title: "Question".into(),
             fields: Vec::new(),
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: FormOwner::OtherSession("ses_live".into()),
         }],
@@ -646,6 +647,7 @@ fn shell_restore_deleted_session_rejects_late_pending_form() {
         title: "Question".into(),
         fields: Vec::new(),
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::OtherSession("ses_deleted".into()),
     }]);

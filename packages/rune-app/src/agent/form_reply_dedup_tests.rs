@@ -38,6 +38,7 @@ fn form_reply_after_in_flight_sse_dispatches_single_session_and_global_sweep() {
         title: "Confirm".into(),
         fields: vec![json!({"key": "ok", "type": "boolean", "required": true})],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Session,
     };
@@ -147,6 +148,7 @@ fn concurrent_second_form_notice_during_reply_stays_locked_until_session_forms_l
         title: "First".into(),
         fields: vec![json!({"key": "ok", "type": "boolean", "required": true})],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Session,
     };
@@ -155,6 +157,7 @@ fn concurrent_second_form_notice_during_reply_stays_locked_until_session_forms_l
         title: "Second".into(),
         fields: vec![json!({"key": "note", "type": "string"})],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Session,
     };

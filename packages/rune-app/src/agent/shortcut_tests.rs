@@ -55,6 +55,7 @@ fn form(id: &str) -> Form {
             "required": true
         })],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::default(),
     }

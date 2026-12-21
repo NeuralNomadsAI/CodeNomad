@@ -94,6 +94,7 @@ fn a_first_reply_cannot_revive_input_after_coverage_history_turns_over() {
         title: "Q".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Global(Some(crate::agent_api::FormLocation {
             directory: "/repo/sub".into(),
@@ -120,6 +121,7 @@ fn a_covered_global_form_cannot_fall_back_to_the_parked_dock() {
         title: "Q".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Global(Some(crate::agent_api::FormLocation {
             directory: "/repo/sub".into(),
@@ -151,6 +153,7 @@ fn a_partial_refresh_cannot_republish_a_retired_agent_observation() {
         owner: FormOwner::OtherSession("other".into()),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
     }]);
     agent
@@ -183,6 +186,7 @@ fn older_form_placement_cannot_redirect_partial_coverage() {
             title: "Q".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
         };
         if cached {

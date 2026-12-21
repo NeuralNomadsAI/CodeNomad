@@ -444,6 +444,7 @@ fn cold_switch_attributes_agent_pending_input_to_active_chat_not_pending_selecti
         agent.own_permissions_rev = 2;
         agent.forms.push(Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: FormOwner::Session,
             id: "form-a".into(),
@@ -473,6 +474,7 @@ fn cold_switch_attributes_agent_pending_input_to_active_chat_not_pending_selecti
     let mut fallback_agent = AgentUi::new(Handle::test_for_session(""));
     fallback_agent.forms.push(Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Session,
         id: "form-fallback".into(),

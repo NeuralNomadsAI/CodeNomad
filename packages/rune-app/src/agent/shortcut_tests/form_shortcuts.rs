@@ -78,7 +78,7 @@ fn form_dock_shortcuts_submit_cancel_and_navigate_multi_requests() {
     rt.frame(0.02);
     assert!(matches!(
         form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, _, _, _), _)) if id == "form-1"
+        Ok(PendingJob::Act(Action::Answer(id, _, _, _, _), _)) if id == "form-1"
     ));
 
     // Escape cancels form when not in a text input.
@@ -130,6 +130,7 @@ fn numeric_form_fields_render_as_single_line_inputs() {
                     json!({"key": "ratio", "type": "number", "title": "Ratio"}),
                 ],
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: FormOwner::default(),
             }];

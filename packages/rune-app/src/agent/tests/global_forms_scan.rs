@@ -323,6 +323,7 @@ fn incomplete_global_forms_snapshot_schedules_bounded_followups_until_complete()
                 title: "Deep form".into(),
                 fields: vec![],
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: agent_api::FormOwner::Global(Some(agent_api::FormLocation {
                     directory: "/repo/.wt/155".into(),
@@ -535,6 +536,7 @@ fn incomplete_global_forms_snapshot_schedules_bounded_followups_until_complete()
             title: "Urgent session form".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: agent_api::FormOwner::Session,
         }]),

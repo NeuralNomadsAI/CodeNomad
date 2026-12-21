@@ -11,6 +11,7 @@ fn mission_question_reveals_the_exact_session_form_after_the_queue_loads() {
         title: "Question".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner,
     };
@@ -59,6 +60,7 @@ fn notifications_deliver_a_root_question_once_and_wait_for_an_idle_verification(
             title: "A question".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
         }]),

@@ -9,6 +9,7 @@ pub(super) fn check_requiredness_and_hidden_defaults() {
     // each individual sub-control mandatory.
     let req_form = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-r7-required".into(),
@@ -131,6 +132,7 @@ pub(super) fn check_requiredness_and_hidden_defaults() {
     // 7a. Hidden multiselect defaults stay isolated and never leak on reveal without default.
     let hidden_multi_form = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-r8-hidden-multi".into(),
@@ -187,6 +189,7 @@ pub(super) fn check_requiredness_and_hidden_defaults() {
     // and unsatisfiable bounds (minimum: "Infinity") remain rejected.
     let inf_form = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-r8-inf".into(),
@@ -245,6 +248,7 @@ pub(super) fn check_requiredness_and_hidden_defaults() {
     // 7c. Declared empty string value in multiselect is preserved and submittable as [""].
     let empty_multi_form = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-r8-empty-multi".into(),
@@ -285,6 +289,7 @@ pub(super) fn check_requiredness_and_hidden_defaults() {
     // remaps the remaining selection without reparenting the editor.
     let promo_edit_form = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-r8-promo-edit".into(),
@@ -380,6 +385,7 @@ pub(super) fn check_localized_field_limits() {
         crate::strings::with_locale(locale, || {
             let val_form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-r8-validation".into(),

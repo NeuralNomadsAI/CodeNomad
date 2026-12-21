@@ -96,6 +96,7 @@ fn close_instance_respects_file_edit_and_pending_form_guards() {
         title: "Confirm".into(),
         fields: vec![json!({"key":"name","type":"string"})],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
     });

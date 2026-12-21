@@ -65,7 +65,7 @@ impl Backend {
     /// for another session or global form, that exact owner) without blocking on a full sweep.
     pub async fn reconcile_form_owner_snapshot(&self, action: &Action) -> Option<FormsSnapshot> {
         let owner = match action {
-            Action::Answer(_, _, _, owner) | Action::Cancel(_, owner) => owner,
+            Action::Answer(_, _, _, owner, _) | Action::Cancel(_, owner) => owner,
             _ => return self.forms_snapshot().await,
         };
         self.reconcile_form_owner(owner).await

@@ -15,6 +15,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         defaults_65.extend(std::iter::repeat_n(json!("drop"), 64));
         let multi65_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-multi65".into(),
@@ -76,6 +77,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         }
         let overflow_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-ovf".into(),
@@ -142,6 +144,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         // `["qa", "prod"]` (matching Solid), not `["prod", "qa"]`.
         let order_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-order".into(),
@@ -193,6 +196,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         // the server's 400 field rejection once the trailing read confirms the form is unchanged.
         let def_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-def1".into(),
@@ -207,6 +211,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         };
         let other_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-def2".into(),
@@ -311,6 +316,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         // marking the form unsupported, while invalid named backref with a named group still fails.
         let k_escape_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-kesc".into(),
@@ -344,6 +350,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         );
         let bad_named_ref = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-badk".into(),
@@ -365,6 +372,7 @@ fn preserved_65_item_multiselect_defaults_committed_custom_before_checkbox_inter
         // (and localized/unclassified JS Date strings) passes instead of disabling Answer.
         let gmt_colon_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r27-gmt-colon".into(),

@@ -19,6 +19,13 @@ dock's controls reachable.
 - Explicit request selection stays in place while the request is pending.
   Automatic selection prefers the active conversation and its family over
   unrelated requests (`packages/rune-app/src/agent/actions.rs`).
+- Native Forms project only typed metadata markers without retaining raw
+  `metadata` JSON (`crates/codenomad-client/src/agent_api/decode.rs`).
+  `Form.kind` is `Some(FormKind::Question)` only for session-owned Forms
+  (`FormOwner::Session` or `FormOwner::OtherSession(_)`) whose `metadata.kind`
+  equals `"question"` with verified tool provenance (`ToolSource` or valid
+  `metadata.tool.{messageID,id}`), and `None` otherwise. `Form.infer_websearch`
+  independently matches `metadata.kind == "websearch.provider"`.
 - Collapse keeps the request open. Reply and cancel use the captured owning
   session or a global Form's exact native Location. Per-kind generations
   and settlement tombstones guard refreshes; a failed submission reads its
@@ -66,7 +73,7 @@ reads that refresh the dock. A new request can arrive during that same interval.
    `form_mutations` [worker](../packages/rune-app/src/agent/worker.rs).
 2. **Send.**
    [`agent_form_action`](../crates/codenomad-client/src/agent_api/actions.rs)
-   re-reads the owning scope to verify the same `id` and `fields` schema, then sends
+   re-reads the owning scope to verify the same `id`, `fields` schema and `kind`, then sends
    `POST .../form/:id/reply`. On 2xx, the worker emits `ActFormOutcome(Ok, act_gen)`.
    On an uncertain failure, follow the owning scope read (`ActFormSnapshot`)
    through [pending request recovery](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect).

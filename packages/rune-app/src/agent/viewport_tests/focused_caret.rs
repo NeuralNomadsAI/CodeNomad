@@ -14,7 +14,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     seed_passages(&mut s, 16);
     let form = Form {
         tool: None,
-        infer_websearch: false, owner: Default::default(),
+        kind: None, infer_websearch: false, owner: Default::default(),
         id: "q-focus".into(),
         title: "Scrollable question with multiple fields".into(),
         fields: (0..6)

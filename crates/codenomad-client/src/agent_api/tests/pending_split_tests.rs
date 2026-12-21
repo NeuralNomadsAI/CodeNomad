@@ -117,6 +117,7 @@ fn pending_requests_collects_external_permissions_and_routes_target_session_repl
         json!({"ok": true}),
         snap.forms[0].fields.clone(),
         FormOwner::OtherSession("ses_other".into()),
+        snap.forms[0].kind,
     )));
     assert_eq!(form_outcome, FormReplyOutcome::Ok);
 

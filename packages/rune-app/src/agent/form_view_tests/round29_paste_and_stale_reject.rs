@@ -21,6 +21,7 @@ fn round29_clock_fallback_bounded_paste_external_nullable_deferred_stale_reject_
         // TooLong > 20_000 while keeping text, undo history, and layout bounded).
         let paste_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r29-paste".into(),
@@ -125,6 +126,7 @@ fn round29_clock_fallback_bounded_paste_external_nullable_deferred_stale_reject_
         // checkbox producing `{"setup": true}`, rejects unsafe schemes, and resets on URL change.
         let ext_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r29-ext".into(),
@@ -208,6 +210,7 @@ fn round29_clock_fallback_bounded_paste_external_nullable_deferred_stale_reject_
         // retains `""` and keeps conditional `when: eq ""` siblings active, while untouched omits it.
         let nullable_def_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r29-null-def".into(),
@@ -260,6 +263,7 @@ fn round29_clock_fallback_bounded_paste_external_nullable_deferred_stale_reject_
         // a later snapshot replaces the field's pattern on the same form ID.
         let schema_v1 = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r29-schema".into(),

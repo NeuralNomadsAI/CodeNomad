@@ -47,6 +47,7 @@ fn test_backend(workspace: &str, session: &str) -> Backend {
 fn sample_question_form(id: &str) -> Form {
     Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Session,
         id: id.into(),

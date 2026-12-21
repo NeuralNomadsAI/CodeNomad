@@ -11,6 +11,7 @@ fn duplicate_empty_and_blank_label_options_stay_consistent_across_seed_render_an
     crate::strings::with_locale("en", || {
         let form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-norm".into(),
@@ -213,6 +214,7 @@ fn duplicate_empty_and_blank_label_options_stay_consistent_across_seed_render_an
         ] {
             let bad_form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-bad-opt".into(),
@@ -233,6 +235,7 @@ fn duplicate_empty_and_blank_label_options_stay_consistent_across_seed_render_an
         // draft.edit so incompatible free text is dropped and matching text becomes a choice.
         let mut transition_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-kind-transition".into(),
@@ -285,6 +288,7 @@ fn duplicate_empty_and_blank_label_options_stay_consistent_across_seed_render_an
         // and can be unchecked cleanly.
         let custom_multi_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-custom-multi".into(),
@@ -377,6 +381,7 @@ fn kind_changes_custom_option_authority_multiline_defaults_selection_and_unanswe
         // required boolean with default: true) reseed cleanly instead of blocking submission.
         let form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-kind-reseed".into(),
@@ -457,6 +462,7 @@ fn kind_changes_custom_option_authority_multiline_defaults_selection_and_unanswe
         // 4. Identical snapshot refresh keeps focus and partial selection inside custom editor.
         let multi_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-multi-edges".into(),
@@ -607,6 +613,7 @@ fn kind_changes_custom_option_authority_multiline_defaults_selection_and_unanswe
             ] {
                 let broken_form = Form {
                     tool: None,
+                    kind: None,
                     infer_websearch: false,
                     owner: Default::default(),
                     id: "form-unanswerable".into(),
@@ -641,6 +648,7 @@ fn kind_changes_custom_option_authority_multiline_defaults_selection_and_unanswe
             // Conditional unanswerable field stays valid while inactive and surfaces the error once active.
             let cond_form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-cond-unanswerable".into(),

@@ -242,6 +242,7 @@ impl Ui {
                     answer,
                     fields,
                     form.owner.clone(),
+                    form.kind,
                 ))
             }
         }
@@ -307,12 +308,12 @@ impl Ui {
                 self.dispatch_session_job(Job::Act(action, self.model_generation));
             }
             Action::Permission(..) => {}
-            Action::Answer(_, _, _, _) | Action::Cancel(_, _) => {
+            Action::Answer(_, _, _, _, _) | Action::Cancel(_, _) => {
                 if self.forms_locked() {
                     return;
                 }
                 let (settled_id, owner) = match &action {
-                    Action::Answer(id, _, _, owner) | Action::Cancel(id, owner) => {
+                    Action::Answer(id, _, _, owner, _) | Action::Cancel(id, owner) => {
                         (Some(id.clone()), Some(owner.clone()))
                     }
                     _ => (None, None),

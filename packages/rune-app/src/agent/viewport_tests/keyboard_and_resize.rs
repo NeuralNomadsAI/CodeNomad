@@ -43,6 +43,7 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                 ui.selected = "form-1".into();
                 ui.forms.push(Form {
                     tool: None,
+                    kind: None,
                     infer_websearch: false,
                     owner: Default::default(),
                     id: "form-1".into(),

@@ -12,6 +12,7 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
         // custom multiselect text obeys the exact user-typed order (`beta, alpha`).
         let custom_order_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r18-custom".into(),
@@ -55,6 +56,7 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
         // even while untouched, enables after checking, and blocks again if unchecked.
         let vis_min_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r18-vis-min".into(),
@@ -100,6 +102,7 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
         // submits `["prod"]`.
         let oversized_65_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r18-over65".into(),
@@ -147,6 +150,7 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
         // in hidden required fields and rejects out-of-range / `-000000` dates.
         let ext_year_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r18-ext-year".into(),
@@ -216,6 +220,7 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
             .collect();
         let hard_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r18-budget".into(),
@@ -253,6 +258,7 @@ fn literal_backslashes_custom_order_visible_min_items_recoverable_oversized_exte
             .collect();
         let big_desc_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r18-big-desc".into(),
@@ -298,6 +304,7 @@ fn active_descendant_caption_unpadded_dates_cleared_empty_string_custom_declared
         // caption on the active descendant proxy itself (not only on the mirrored group).
         let two_yes_no = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r19-active".into(),
@@ -363,6 +370,7 @@ fn active_descendant_caption_unpadded_dates_cleared_empty_string_custom_declared
         // `date-time` fields and submits them verbatim.
         let unpadded_dt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r19-unpadded-dt".into(),
@@ -386,6 +394,7 @@ fn active_descendant_caption_unpadded_dates_cleared_empty_string_custom_declared
         // `""` re-activates `when: eq ""` and submits `""` instead of omitting both keys.
         let cleared_empty_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r19-cleared-empty".into(),
@@ -429,6 +438,7 @@ fn active_descendant_caption_unpadded_dates_cleared_empty_string_custom_declared
         // in custom input, and custom scalar input matching a declared option selects & submits it.
         let custom_declared_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r19-declared-custom".into(),
@@ -497,6 +507,7 @@ fn unified_multiselect_checkbox_custom_focus_proxy_prompt_clearable_email_gmt_of
         // toggling back on produces `["prod"]` without duplicates.
         let unified_ms_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r20-unified-ms".into(),
@@ -557,6 +568,7 @@ fn unified_multiselect_checkbox_custom_focus_proxy_prompt_clearable_email_gmt_of
         // bounded field description ("Which database should we remove?").
         let db_prompt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r20-proxy-desc".into(),
@@ -597,6 +609,7 @@ fn unified_multiselect_checkbox_custom_focus_proxy_prompt_clearable_email_gmt_of
         // omits the key and keeps Answer enabled instead of blocking with InvalidFormat.
         let opt_email_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r20-opt-email".into(),
@@ -625,6 +638,7 @@ fn unified_multiselect_checkbox_custom_focus_proxy_prompt_clearable_email_gmt_of
         // zone names) in required hidden fields and submits verbatim.
         let gmt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r20-gmt".into(),
