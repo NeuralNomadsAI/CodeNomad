@@ -344,8 +344,9 @@ mod tests {
         rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
         assert_eq!(focused.as_deref(), Some("next-btn"));
 
-        // Unsafe link + HTML comment with leading whitespace falls back verbatim with no link role.
-        let unsafe_prompt = "    **See** [docs](https://example.com/secret) <!-- keep -->";
+        // Unsafe link + HTML comment with 2 leading spaces (paragraph, not indented code) falls
+        // back verbatim without trimming and with no link role.
+        let unsafe_prompt = "  **See** [docs](https://example.com/secret) <!-- keep -->  ";
         rt.update(|s, _| s.prompt = unsafe_prompt.into());
         rt.frame(2.0 / 60.0);
         let tree = rt.accessibility_json();

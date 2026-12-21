@@ -959,8 +959,9 @@ fn verified_question_renders_safe_prompt_markdown_and_keeps_shortcuts_while_unma
     let indent_fields = a11y_node(&indent_tree, "pending-fields").expect("pending-fields");
     assert!(find_a11y_role(indent_fields, "code").is_some());
 
-    // Verified Question with unsafe link + leading spaces falls back to exact untrimmed raw text.
-    let unsafe_desc = "    **See** [docs](https://example.com/guide)  ";
+    // Verified Question with unsafe link + 2 leading spaces (paragraph, not 4-space code) falls
+    // back to exact untrimmed raw text.
+    let unsafe_desc = "  **See** [docs](https://example.com/guide)  ";
     let (rt_fallback, _, _) = mount_prompt("q-md-fallback", unsafe_desc, Some(FormKind::Question));
     let fb_tree = rt_fallback.accessibility_json();
     let fb_fields = a11y_node(&fb_tree, "pending-fields").expect("pending-fields");
