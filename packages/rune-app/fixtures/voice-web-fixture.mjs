@@ -140,7 +140,8 @@ async function check(page,origin) {
       return play.apply(this,args)
     }
   })
-  const role = (role,name) => page.getByRole(role,{name,exact:true})
+  const controls = page.locator('[data-rune-a11y]')
+  const role = (role,name) => controls.getByRole(role,{name,exact:true})
   const button = name => role('button',name)
   const choose = async (label,name) => {
     await role('combobox',label).press('Enter')
