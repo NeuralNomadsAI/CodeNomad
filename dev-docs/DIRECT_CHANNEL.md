@@ -70,3 +70,29 @@ session outside the owned project after the environment PUT stops that POST.
 - `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
 - The floating panel (bottom sheet on mobile viewports `<= 720 px`) integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry, and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
 - Live updates arrive via `WorkspaceEvent::DirectThreadUpdated` (`crates/codenomad-client/src/stream/routing.rs`, `settings/watch.rs`) and trigger coalesced single-flight refreshes fenced by backend generation.
+
+### A new message arrives before the read receipt
+
+Open thread B with `dmsg_b1` unread. While the read request is pending,
+the thread receives `dmsg_b2`. In the [panel fixture](../packages/rune-app/src/shell/direct/tests.rs),
+the older response contains only B1. Both messages remain in the panel.
+
+1. [`render_thread`](../packages/rune-app/src/shell/direct/view.rs) records
+   the thread ID and the last message ID in the detail it renders.
+   [`maybe_wake_for_read`](../packages/rune-app/src/shell/direct.rs) wakes
+   the loop once for that pair. The read boundary follows the rendered
+   detail, even when the thread extends beyond the viewport.
+2. [`poll`](../packages/rune-app/src/shell/direct/sync.rs) checks the active
+   thread and looks for an agent message after the previous read position
+   through B1 inclusive. It captures the backend generation and thread revision
+   and [posts the ID of B1](../crates/codenomad-client/src/direct.rs).
+   The [server](../packages/server-rs/src/direct/store.rs) counts agent
+   messages after that position. If B2 is already present, it stays unread.
+3. Applying the newer detail advances the revision. When the old response
+   arrives, the client requests fresh detail if B is still selected.
+   If the user switched to A, the client refreshes the list and preserves
+   A's pending detail request.
+
+For a failed read, check `last_read_sent`. An `Unavailable` error leaves
+the ID there to prevent an immediate retry. Explicit reload clears it.
+For the effect on pending alerts, see [partial reads](WEB_PUSH.md#reading-a-direct-thread-while-an-alert-is-queued).
