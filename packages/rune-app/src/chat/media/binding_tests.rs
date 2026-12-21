@@ -619,6 +619,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
         ui.fixture_ready();
         s.workspace = Some(ui);
         crate::workspace::opened(&mut s, &project_a);
+        let _ = crate::workspace::bound(&mut s, &backend_a);
         s.transcript_display
             .bind(&backend_a.base, &backend_a.workspace, &backend_a.session);
         s.messages = prehydrated_messages(&sha_a, &sha_b, &sha_off);
@@ -648,6 +649,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
                 l.server_id = Some("srv-a".into());
             }
             crate::workspace::opened(s, &project_a);
+            let _ = crate::workspace::bound(s, &backend_a);
             s.transcript_display
                 .bind(&backend_a.base, &backend_a.workspace, &backend_a.session);
             s.messages = prehydrated_messages(&sha_a, &sha_b, &sha_off);
@@ -670,6 +672,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
                 l.server_id = Some("srv-b".into());
             }
             crate::workspace::opened(s, &project_b);
+            let _ = crate::workspace::bound(s, &backend_b);
             s.transcript_display
                 .bind(&backend_b.base, &backend_b.workspace, &backend_b.session);
             s.messages = prehydrated_messages(&sha_a, &sha_b, &sha_off);
@@ -691,7 +694,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
         tx_a.try_send(Event::authentication_required(backend_a.clone()))
             .unwrap();
         rt.update(|s, tx| {
-            assert!(crate::workspace::poll(s, 1.0, tx));
+            assert!(crate::workspace::poll(s, 0.0, tx));
             assert!(!s.screen.launcher().unwrap().authentication_required);
         });
         settle_quiet(&mut rt).await;
@@ -722,7 +725,14 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
 
         // Rebind tab 0 and tab 1 on server A, keep tab 1 active (so workspace::poll parks it via
         // Cache::park), then expire cached tab 0: the parked active tab must also be revoked.
-        rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
+        rt.update(|s, tx| {
+            crate::workspace::select_index(s, 0, tx);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend_a.clone());
+                l.server_id = Some("srv-a".into());
+            }
+            let _ = crate::workspace::bound(s, &backend_a);
+        });
         let tx_a2 = install_connected_channel(&mut rt, backend_a.clone());
         drive_until_both_enlarge(&mut rt).await;
         rt.update(|s, tx| {
@@ -731,6 +741,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
                 l.connection = Some(backend_a.clone());
                 l.server_id = Some("srv-a".into());
             }
+            let _ = crate::workspace::bound(s, &backend_a);
         });
         let _tx_a3 = install_connected_channel(&mut rt, backend_a.clone());
         drive_until_both_enlarge(&mut rt).await;
@@ -739,7 +750,7 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
             .try_send(Event::authentication_required(backend_a.clone()))
             .unwrap();
         rt.update(|s, tx| {
-            assert!(crate::workspace::poll(s, 2.0, tx));
+            assert!(crate::workspace::poll(s, 0.0, tx));
             if let Some(l) = s.screen.launcher_mut() {
                 l.authentication_required = false;
             }
@@ -755,7 +766,11 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
 
         // Rebind tab 0 on server A, stash it again, then renew server A's connection (new Http client):
         // renew_connection sets rebind_after_send and must unbind cached old-connection reads until rebound.
-        rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
+        rt.update(|s, tx| {
+            crate::workspace::select_index(s, 0, tx);
+            let _ = crate::workspace::bound(s, &backend_a);
+            s.show_chat();
+        });
         let _tx_a4 = install_connected_channel(&mut rt, backend_a.clone());
         drive_until_both_enlarge(&mut rt).await;
         rt.update(|s, tx| crate::workspace::select_index(s, 2, tx));
@@ -788,6 +803,9 @@ fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_oth
             server_a.reads.lock().unwrap()
         );
 
+        rt.update(|s, _| {
+            let _ = crate::workspace::bound(s, &renewed_a);
+        });
         let _tx_renewed = install_connected_channel(&mut rt, renewed_a);
         drive_until_both_enlarge(&mut rt).await;
         assert_only_two_visible_reads(
