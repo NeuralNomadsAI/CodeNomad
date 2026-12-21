@@ -19,6 +19,7 @@ use std::rc::Rc;
 struct FieldContext<'a> {
     scope: &'a Rc<()>,
     locked: bool,
+    is_question: bool,
     field: &'a serde_json::Value,
     key: &'a str,
     identity: &'a (String, String),
@@ -64,6 +65,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
     };
     let scope = s.input_scope.clone();
     let locked = a.forms_mutating();
+    let is_question = super::question_keys::is_question_form(form);
     let visible: Vec<(
         &serde_json::Value,
         &Result<Option<serde_json::Value>, agent_forms::ValidationError>,
@@ -151,6 +153,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         let ctx = FieldContext {
             scope: &scope,
             locked,
+            is_question,
             field,
             key,
             identity: &identity,

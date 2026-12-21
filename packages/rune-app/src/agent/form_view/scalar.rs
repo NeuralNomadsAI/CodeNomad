@@ -135,9 +135,19 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
     }
     if allow_custom {
         let id = ctx.identity.clone();
-        let custom_hint = t("formRequest.customValuesPlaceholder");
+        let (custom_hint, other_label) = if ctx.is_question {
+            (
+                t("toolCall.question.custom.placeholder"),
+                t("toolCall.question.custom.label"),
+            )
+        } else {
+            (
+                t("formRequest.customValuesPlaceholder"),
+                t("rune.other_values"),
+            )
+        };
         let custom_label = if !valid.is_empty() {
-            format!("{} · {}", ctx.field_name, t("rune.other_values"))
+            format!("{} · {other_label}", ctx.field_name)
         } else {
             ctx.field_name.to_string()
         };
@@ -146,7 +156,22 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             shared_req_note,
             custom_invalid.then_some(ctx.error_text).flatten(),
         ]);
-        children.push(form_controls::form_text_input(
+        let custom_editor: fn(
+            &str,
+            &rune::TextEdit,
+            &str,
+            &str,
+            Option<&str>,
+            bool,
+            bool,
+            bool,
+            _,
+        ) -> El = if ctx.is_question {
+            form_controls::question_custom_textarea
+        } else {
+            form_controls::form_text_input
+        };
+        children.push(custom_editor(
             &agent_forms::custom_editor_key(ctx.key),
             &d.custom,
             &custom_label,

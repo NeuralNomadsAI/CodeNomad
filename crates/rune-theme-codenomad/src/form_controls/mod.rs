@@ -22,7 +22,7 @@ pub use options::{
 };
 pub use text_edit::{
     bounded_textarea, build_text_input, build_textarea, form_number_input, form_text_input,
-    form_textarea,
+    form_textarea, question_custom_textarea,
 };
 
 #[cfg(test)]

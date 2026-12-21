@@ -225,6 +225,19 @@ closed choices).
   activation, `Submit` keeps deliberate optional submission, `Mod+Enter` accepts
   `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while rejecting standalone
   `logo` on Questions and Forms, and permission shortcuts stay unchanged.
+- **Multiline scalar Question custom editor.** When `is_question_form(form)` is
+  true, [`form_view/scalar.rs`](../packages/rune-app/src/agent/form_view/scalar.rs)
+  renders a scalar choice field's custom input through
+  [`form_controls::question_custom_textarea`](../crates/rune-theme-codenomad/src/form_controls/text_edit.rs)
+  using `toolCall.question.custom.label` and
+  `toolCall.question.custom.placeholder`: it starts at one line, auto-grows up
+  to six lines before scrolling internally with caret tracking, preserves typed
+  and pasted line breaks and commas verbatim within `MAX_FORM_EDITOR_UTF16`,
+  inserts a new line on `Enter` / `Shift+Enter`, keeps `Tab` in form focus
+  order, and submits through the dock's `Mod+Enter` handler (subject to the
+  same 800 ms arrival and IME guards). Multiselect custom inputs, ordinary or
+  unmarked Forms, and permissions keep their existing single-line / compact
+  controls.
 
 Witnesses in
 [`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs)

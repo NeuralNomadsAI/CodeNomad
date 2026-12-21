@@ -7,7 +7,7 @@ use rune::{Env, Key, Runtime};
 use serde_json::json;
 
 #[test]
-fn question_form_deduplicates_header_uses_compact_clear_and_single_line_custom_input() {
+fn unmarked_form_deduplicates_header_uses_compact_clear_and_single_line_custom_input() {
     let form = Form {
         tool: None,
         kind: None,
@@ -77,7 +77,7 @@ fn question_form_deduplicates_header_uses_compact_clear_and_single_line_custom_i
         .unwrap_or_default();
     assert_eq!(
         pasted_text, "alpha beta gamma",
-        "compact single-line custom input must flatten pasted newlines"
+        "unmarked Form without FormKind::Question keeps single-line custom input that flattens pasted newlines"
     );
 }
 

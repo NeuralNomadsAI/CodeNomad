@@ -20,10 +20,10 @@ Native questions, Forms and permission requests are answered in the interruption
 ## Answer questions and Forms {#answer-questions-forms}
 
 1. Expand the intended request and complete its fields or select the offered choices.
-2. When a choice field allows custom answers, an additional text field is shown: type your own answer there instead of an offered choice (or add custom values for a multiple-choice field). Answer every required question.
+2. When a choice field allows custom answers, an extra field appears for your own answer. On a single-choice native question, it expands across multiple lines and keeps line breaks and commas as typed. On a multiple-choice field, separate custom values with commas. Answer every required question.
 3. Choose **Submit**; use **Cancel** for a question or Form only when you intend that native cancellation.
 
-In an expanded native question outside text fields, `1`–`9` picks an option: on a single-question single choice it submits immediately, on multiple-choice questions it toggles options, and the number after the last option jumps to the custom input when available. `Shift+Enter` selects or toggles without submitting, `Enter` advances or submits once every question has an answer, and `Ctrl+Enter` / `Cmd+Enter` submits from any field. Newly arrived or replaced questions ignore keyboard submission for 800 ms unless you first interact in the dock; pointer controls, permissions and other Forms stay unchanged.
+Outside text fields in an expanded native question, `1`–`9` picks an option: it submits a sole single-choice question immediately, toggles multiple-choice options, or focuses the custom field on the next number. `Shift+Enter` selects or toggles without submitting, and `Enter` advances or submits once every question is answered. Inside a single-choice question's custom field, `Enter` and `Shift+Enter` insert a new line, and `Ctrl+Enter` / `Cmd+Enter` submits from any field. Keyboard submission is ignored for 800 ms after a question arrives, is replaced, or is reopened, unless you interact in the dock earlier. Pointer controls, permissions and other Forms stay unchanged.
 
 Partial answers and rejection drafts survive queue refreshes and conversation navigation within the running client. They are not a submitted decision or a guarantee of recovery after client data is cleared.
 
