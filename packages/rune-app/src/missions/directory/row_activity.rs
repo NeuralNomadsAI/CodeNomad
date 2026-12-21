@@ -71,6 +71,10 @@ impl RowObservation {
     }
 }
 
+fn valid_coordinator_session_id(id: &str) -> bool {
+    !id.is_empty() && id != "global" && !id.starts_with("pending:")
+}
+
 pub(super) fn flag_probe_wanted(row: &Summary) -> bool {
     row.status == Status::Active
         && !matches!(
@@ -248,18 +252,44 @@ impl Panel {
         }
     }
 
+    pub(in crate::missions) fn cached_coordinator_state(
+        &self,
+        item: &Summary,
+    ) -> Option<ActorState> {
+        let id = item.coordinator_session_id.as_str();
+        valid_coordinator_session_id(id)
+            .then(|| self.cached_session_activity.get(id).copied())
+            .flatten()
+    }
+
     pub(in crate::missions) fn row_activity(&self, item: &Summary) -> Option<RowActivity> {
-        if self.selected.as_deref() == Some(item.id.as_str())
+        let base = if self.selected.as_deref() == Some(item.id.as_str())
             && let Some(live) = self.observation.row_activity(&item.coordinator_session_id)
         {
-            return Some(live);
+            Some(live)
+        } else {
+            self.row_activities
+                .get(&item.id)
+                .map(|(_, _, activity)| RowActivity {
+                    has_permission: self.closed_row_question(&item.id).is_some(),
+                    ..activity.display
+                })
+        };
+        match self.cached_coordinator_state(item) {
+            Some(state @ (ActorState::Permission | ActorState::Form)) => {
+                let mut activity = base.unwrap_or_default();
+                activity.has_permission = true;
+                activity.coordinator_state = Some(state);
+                Some(activity)
+            }
+            Some(state @ (ActorState::Running | ActorState::Queued | ActorState::Background)) => {
+                let mut activity = base.unwrap_or_default();
+                activity.has_working = true;
+                activity.coordinator_state = Some(state);
+                Some(activity)
+            }
+            _ => base,
         }
-        self.row_activities
-            .get(&item.id)
-            .map(|(_, _, activity)| RowActivity {
-                has_permission: self.closed_row_question(&item.id).is_some(),
-                ..activity.display
-            })
     }
 
     pub(in crate::missions) fn child_activity(&self, item: &Summary) -> Option<SessionBadgeKind> {

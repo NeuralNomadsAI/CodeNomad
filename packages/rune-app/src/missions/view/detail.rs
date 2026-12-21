@@ -275,10 +275,23 @@ pub(super) fn mission_row_state<'a>(
 ) {
     let activity = ui.row_activity(item);
     let question = if ui.selected.as_deref() == Some(item.id.as_str()) {
-        ui.questions().mission.is_some()
+        let questions = ui.questions();
+        let carried_by_task = |state: ActorState| {
+            ui.is_mission_expanded(&item.id)
+                && questions.by_task.values().any(|request| {
+                    request.session_id == item.coordinator_session_id
+                        && request.form == (state == ActorState::Form)
+                })
+        };
+        let live_coord_permission = ui
+            .cached_coordinator_state(item)
+            .filter(|state| matches!(state, ActorState::Permission | ActorState::Form))
+            .is_some_and(|state| !carried_by_task(state));
+        questions.mission.is_some()
             || !ui.observation.questions_complete() && ui.closed_row_question(&item.id).is_some()
+            || live_coord_permission
     } else {
-        ui.closed_row_question(&item.id).is_some()
+        activity.is_some_and(|a| a.has_permission)
     };
     let launch_mark = if question {
         MissionMark::Permission
