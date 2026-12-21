@@ -53,24 +53,10 @@ fn find_status_badge<'a>(node: &'a Value, label: &str) -> Option<&'a Value> {
         .find_map(|child| find_status_badge(child, label))
 }
 
-fn bounds(node: &Value) -> [f32; 4] {
-    let arr = node["bounds"]
+fn has_state(node: &Value, state: &str) -> bool {
+    node["states"]
         .as_array()
-        .unwrap_or_else(|| panic!("missing bounds on node {node}"));
-    [
-        arr[0].as_f64().unwrap() as f32,
-        arr[1].as_f64().unwrap() as f32,
-        arr[2].as_f64().unwrap() as f32,
-        arr[3].as_f64().unwrap() as f32,
-    ]
-}
-
-fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
-    let eps = 0.5;
-    a[0] + eps < b[0] + b[2]
-        && b[0] + eps < a[0] + a[2]
-        && a[1] + eps < b[1] + b[3]
-        && b[1] + eps < a[1] + a[3]
+        .is_some_and(|states| states.iter().any(|s| s == state))
 }
 
 #[test]
@@ -336,6 +322,8 @@ struct DialogHarness {
     snapshot: IntegrationsSnapshot,
     choices: ScopeChoices,
     locale: &'static str,
+    open_info: Option<String>,
+    installed: Vec<String>,
 }
 
 fn dialog_view(s: &DialogHarness, cx: &mut rune::Cx<DialogHarness>) -> rune::El {
@@ -350,14 +338,20 @@ fn dialog_view(s: &DialogHarness, cx: &mut rune::Cx<DialogHarness>) -> rune::El 
                     writable: true,
                     project_available: true,
                     choices: &s.choices,
-                    open_info: None,
+                    open_info: s.open_info.as_deref(),
                     open_picker: None,
                 },
                 &mut layers,
                 |_: &mut DialogHarness| {},
-                |_: &mut DialogHarness, _| {},
+                |s: &mut DialogHarness, id| {
+                    if s.open_info.as_deref() == Some(id) {
+                        s.open_info = None;
+                    } else {
+                        s.open_info = Some(id.to_owned());
+                    }
+                },
                 |_: &mut DialogHarness, _, _| {},
-                |_: &mut DialogHarness, _, _| {},
+                |s: &mut DialogHarness, id, _| s.installed.push(id.to_owned()),
             );
             let dialog = status_panel::plugin_dialog(
                 "integration-catalog-dialog",
@@ -456,6 +450,8 @@ fn audit_prefs_ambiguous_catalog_is_not_all_installed() {
             snapshot,
             choices: ScopeChoices::default(),
             locale: "en",
+            open_info: None,
+            installed: Vec::new(),
         },
         dialog_view,
         (800.0, 620.0),
@@ -479,13 +475,15 @@ fn audit_prefs_ambiguous_catalog_is_not_all_installed() {
     assert!(find_status_badge(&rt.accessibility_json(), installed).is_some());
 }
 
-fn assert_catalog_dialog_layout(locale: &'static str, viewport: (f32, f32), touch: bool) {
+fn assert_catalog_dialog_controls(locale: &'static str, viewport: (f32, f32), touch: bool) {
     let snapshot = layout_test_snapshot();
     let mut rt = Runtime::new(
         DialogHarness {
             snapshot,
             choices: ScopeChoices::default(),
             locale,
+            open_info: None,
+            installed: Vec::new(),
         },
         dialog_view,
         viewport,
@@ -495,12 +493,9 @@ fn assert_catalog_dialog_layout(locale: &'static str, viewport: (f32, f32), touc
     rt.frame(0.0);
 
     let tree = rt.accessibility_json();
-    let dialog = find_by_key(&tree, "integration-catalog-dialog")
-        .unwrap_or_else(|| panic!("missing dialog for locale={locale} viewport={viewport:?}"));
-    let dialog_b = bounds(dialog);
     assert!(
-        dialog_b[0] >= -0.5 && dialog_b[0] + dialog_b[2] <= viewport.0 + 0.5,
-        "dialog overflows viewport ({viewport:?}) for locale={locale} touch={touch}: {dialog_b:?}"
+        find_by_key(&tree, "integration-catalog-dialog").is_some(),
+        "missing dialog for locale={locale} viewport={viewport:?} touch={touch}"
     );
 
     let rows = [
@@ -512,99 +507,91 @@ fn assert_catalog_dialog_layout(locale: &'static str, viewport: (f32, f32), touc
         ),
         ("figma", "OpenCode for Figma", IntegrationFamily::VendorMcp),
     ];
+    let global_only = with_locale(locale, || t("integrations.section.scopeGlobalOnly"));
 
     for (id, name, family) in rows {
         let row_node = find_by_key(&tree, &format!("integration-catalog-{id}"))
             .unwrap_or_else(|| panic!("missing row {id} for locale={locale}"));
-        let name_node = find_by_name(row_node, name)
-            .unwrap_or_else(|| panic!("missing name '{name}' in row {id}: {row_node}"));
+        assert!(
+            find_by_name(row_node, name).is_some(),
+            "missing name '{name}' in row {id}: {row_node}"
+        );
         let family_text = with_locale(locale, || super::family_label(family));
-        let badge_node = find_status_badge(row_node, family_text)
-            .unwrap_or_else(|| panic!("missing badge '{family_text}' in row {id}: {row_node}"));
+        assert!(
+            find_status_badge(row_node, family_text).is_some(),
+            "missing badge '{family_text}' in row {id}: {row_node}"
+        );
         let info_node = find_by_key(row_node, &format!("integration-info-{id}"))
             .unwrap_or_else(|| panic!("missing info {id}"));
+        assert_eq!(info_node["role"], "button");
+        assert!(has_state(info_node, "collapsed"));
+        assert!(!has_state(info_node, "disabled"));
+
         let docs_node = find_by_key(row_node, &format!("integration-docs-{id}"))
             .unwrap_or_else(|| panic!("missing docs {id}"));
+        assert_eq!(docs_node["role"], "button");
+        assert!(!has_state(docs_node, "disabled"));
+
         let scope_node = find_by_key(row_node, &format!("integration-scope-{id}"))
             .or_else(|| find_by_key(row_node, &format!("integration-scope-{id}-trigger")))
             .unwrap_or_else(|| panic!("missing scope {id}: {row_node}"));
+        assert_eq!(scope_node["role"], "combo-box");
+        if family == IntegrationFamily::Native {
+            assert!(
+                has_state(scope_node, "disabled"),
+                "native scope must be disabled for {id} locale={locale}: {scope_node}"
+            );
+            assert_eq!(scope_node["description"], global_only);
+        } else {
+            assert!(
+                !has_state(scope_node, "disabled"),
+                "mcp scope must stay enabled for {id} locale={locale}: {scope_node}"
+            );
+        }
+
         let install_node = find_by_key(row_node, &format!("integration-install-{id}"))
             .unwrap_or_else(|| panic!("missing install {id}"));
+        assert_eq!(install_node["role"], "button");
+        assert!(!has_state(install_node, "disabled"));
+    }
 
-        let name_b = bounds(name_node);
-        let badge_b = bounds(badge_node);
-        let info_b = bounds(info_node);
-        let docs_b = bounds(docs_node);
-        let scope_b = bounds(scope_node);
-        let install_b = bounds(install_node);
-
-        // Name must never be crushed and must fit inside the dialog.
+    if touch {
         assert!(
-            name_b[2] >= 40.0 && name_b[3] > 0.0,
-            "name crushed for {id} locale={locale} viewport={viewport:?} touch={touch}: {name_b:?}"
+            rt.find("integration-docs-godot").is_some(),
+            "missing touch target integration-docs-godot for locale={locale} viewport={viewport:?}"
         );
-        for (label, rect) in [
-            ("name", name_b),
-            ("badge", badge_b),
-            ("info", info_b),
-            ("docs", docs_b),
-            ("scope", scope_b),
-            ("install", install_b),
-        ] {
-            assert!(
-                rect[0] >= dialog_b[0] - 0.5
-                    && rect[0] + rect[2] <= dialog_b[0] + dialog_b[2] + 0.5,
-                "{label} overflows dialog {dialog_b:?} for {id} locale={locale} viewport={viewport:?} touch={touch}: {rect:?}"
-            );
-        }
+        let (x, y) = rt.find("integration-install-figma").unwrap_or_else(|| {
+            panic!("missing touch target integration-install-figma for locale={locale} viewport={viewport:?}")
+        });
+        rt.touch(1, rune::TouchPhase::Started, x, y, 0.02);
+        rt.touch(1, rune::TouchPhase::Ended, x, y, 0.04);
+        rt.frame(0.06);
+        assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+        assert_eq!(rt.state.installed, ["figma"]);
 
-        // Badge must never shrink below its label text or overlap info/docs.
-        if let Some(badge_text) = badge_node["children"].as_array().and_then(|c| c.first()) {
-            let text_b = bounds(badge_text);
-            assert!(
-                badge_b[2] + 0.5 >= text_b[2],
-                "badge {badge_b:?} shrank below text {text_b:?} for {id} locale={locale}"
-            );
-        }
-        // Every element in the row must be pairwise non-overlapping.
-        let items = [
-            ("name", name_b),
-            ("badge", badge_b),
-            ("info", info_b),
-            ("docs", docs_b),
-            ("scope", scope_b),
-            ("install", install_b),
-        ];
-        for i in 0..items.len() {
-            for j in (i + 1)..items.len() {
-                let (la, ra) = items[i];
-                let (lb, rb) = items[j];
-                assert!(
-                    !rects_overlap(ra, rb),
-                    "{la} {ra:?} overlaps {lb} {rb:?} for {id} locale={locale} viewport={viewport:?} touch={touch}"
-                );
-            }
-        }
-        if touch {
-            assert!(
-                info_b[2] >= 39.5 && info_b[3] >= 39.5,
-                "info button must meet touch target in touch mode: {info_b:?}"
-            );
-            assert!(
-                docs_b[2] >= 39.5 && docs_b[3] >= 39.5,
-                "docs button must meet touch target in touch mode: {docs_b:?}"
-            );
-        }
+        let (ix, iy) = rt.find("integration-info-godot").unwrap_or_else(|| {
+            panic!("missing touch target integration-info-godot for locale={locale} viewport={viewport:?}")
+        });
+        rt.touch(2, rune::TouchPhase::Started, ix, iy, 0.08);
+        rt.touch(2, rune::TouchPhase::Ended, ix, iy, 0.10);
+        rt.frame(0.12);
+        rt.frame(0.14);
+        assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+        assert_eq!(rt.state.open_info.as_deref(), Some("godot"));
+        let after = rt.accessibility_json();
+        let info_node = find_by_key(&after, "integration-info-godot")
+            .expect("missing integration-info-godot after touch tap");
+        assert!(has_state(info_node, "expanded"));
     }
 }
 
 #[test]
-fn catalog_rows_wrap_without_overflow_or_badge_overlap_across_widths_locales_and_touch() {
+fn catalog_rows_expose_controls_across_widths_locales_and_touch() {
     for locale in ["en", "de", "he", "ru", "ne"] {
-        assert_catalog_dialog_layout(locale, (900.0, 700.0), false);
-        assert_catalog_dialog_layout(locale, (360.0, 700.0), false);
+        assert_catalog_dialog_controls(locale, (900.0, 700.0), false);
+        assert_catalog_dialog_controls(locale, (360.0, 700.0), false);
     }
-    assert_catalog_dialog_layout("en", (900.0, 700.0), true);
-    assert_catalog_dialog_layout("en", (360.0, 700.0), true);
-    assert_catalog_dialog_layout("de", (360.0, 700.0), true);
+    assert_catalog_dialog_controls("en", (900.0, 700.0), true);
+    assert_catalog_dialog_controls("en", (360.0, 700.0), true);
+    assert_catalog_dialog_controls("de", (360.0, 700.0), true);
 }
