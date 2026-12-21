@@ -79,41 +79,54 @@ dock's controls reachable.
   or extra-key guarded requests project as `codenomadReviewUnavailable: true`
   (`PermissionReviewDetail::Unavailable`), blocking `once`/`always` while
   preserving `reject` by exact `(session, id)`.
-- **Explicit read-only consultation in Rune**
-  (`packages/rune-app/src/agent/permission_diff.rs`,
-  `packages/rune-app/src/agent/permission_diff/detail_sync.rs`,
-  `packages/rune-app/src/agent/permission_diff/permission_review.rs`,
-  `packages/rune-app/src/agent/worker.rs`): deferred guarded details
-  (`PermissionReviewDetail::Deferred`) load only on explicit **Load details** /
-  **Retry** inside the expanded dock when live `review_v2` authority is present
-  (`online`, `permissions_lane.known`, `!scope_missing`, `!dock_collapsed`),
-  never automatically, never through `DetailKind::Diff`, and never grafted
-  across external refreshes. The view renders exact **Always Allow scope**
-  (`save`) when non-empty; for unattended automations it shows the
-  **Unattended scheduled run** badge, name, `at` / `every` / `cron` schedule
-  with timezone, and the exact shell command or exact code with all declared
-  tools; for `artifact_publish` it shows **Local** / **Private** / **Public**
-  visibility, title, provider, and destination. Long automation commands or code
-  share `PagedText` (10,000 UTF-16 units per page, up to 256 KiB, `Arc<str>`
-  paging without copying text on page turns, copy disabled on NUL) in a separate
-  slot from **Requested diff** so pages and clipboard copies never mix. Each
-  detail read is fenced by monotonic `request_id`, `ReviewLoadTarget` (`id`,
-  lane `generation`, normalized `target_session`, `is_own`, `summary`),
-  `scope_session`, `review_v2`, and a single `platform::reads::cancellable`
-  channel that wakes `poll()` on completion or cancellation so trailing
-  refreshes replay on the bounded(1) permissions lane. `PagedIdentity` includes
-  normalized `target_session` (plus automation summary fields) so another target
-  reusing the same ID invalidates copy and page controls. Guarded details and
-  any diff retrieved with them (`LoadedDiff`) are purged immediately at source
-  on dock collapse, switching requests, tab stash
-  (`workspace/cache.rs::Cache::take` -> `agent::Ui::suspend_for_stash`, never
-  temporary `Cache::park`),
-  `refresh_permissions`, `mark_offline`, `mark_scope_missing`, rejection, or
-  replacement, forgetting the displayed permission identity (while keeping
-  Forms, drafts, and ordinary diffs intact on stash) and never entering
-  receipts, window titles, durable state, logs, or notifications. Even with full details
-  displayed, `can_reply_permission` keeps `once` and `always` closed on every
-  `PermissionReviewDetail` request while keeping `reject` available.
+
+## Why does the dock ask to load details again?
+
+Select `auto_1` in the [permission fixture](../packages/rune-app/src/agent/permission_diff/tests.rs).
+Both its review and its diff are deferred. The ordinary `plain_1` diff
+loads on selection. For `auto_1`, expand the dock, focus **Load details**
+and press **Enter**.
+
+1. The [view](../packages/rune-app/src/agent/permission_diff/permission_review.rs)
+   captures the permission ID, owning session, ownership relative to the
+   active session, summary and queue generation. The [read handler](../packages/rune-app/src/agent/permission_diff/detail_sync.rs)
+   requires a live v2 request matching the displayed selection. The
+   [worker](../packages/rune-app/src/agent/worker.rs) uses a cancellable
+   read and wakes the permissions lane so a queued refresh can proceed.
+2. `apply_permission_detail` checks the outstanding read ID, generation,
+   session and selection again. The action, resources and `save` scope
+   must match the summary. A failed read offers **Retry**. An incompatible
+   projection shows **Permission details are unavailable.**
+3. The fixture shows **Nightly backup**, `Cron 0 9 * * 1-5 (Europe/Paris)`,
+   the code, `bash`, `read`, `write` and **Always Allow scope**. A publication
+   shows title, provider, destination and visibility instead. Both are
+   read-only: **Deny** remains available and approvals stay blocked.
+
+### Switch tabs during a read
+
+Follow `g1` in the [tab and paging fixtures](../packages/rune-app/src/agent/permission_diff/tests/purge_and_paging.rs).
+[`Cache::park`](../packages/rune-app/src/workspace/cache.rs) temporarily
+holds the tab during background work and preserves the displayed request.
+Switching away through `Cache::take` calls `suspend_for_stash`. It cancels
+the read, forgets the displayed identity and clears protected content.
+When the tab returns, `g1` is deferred again. Its command and accompanying
+diff stay absent even if the old result arrives. The ordinary diff, form
+draft and typed denial reason survive.
+
+Collapsing the dock, switching requests, refreshing the queue, losing
+connectivity or scope, rejecting or replacing the request also clears
+protected details. Keep them out of receipts, durable state, window titles,
+logs and notifications.
+
+### Check which text was copied
+
+In `both_1`, advance the command to `CMD_END`. The diff still shows
+`DIFF_START`. Each copy control copies its own full text. The
+[paging state](../packages/rune-app/src/agent/permission_diff.rs) keeps
+separate `PagedText` values for the automation and **Requested diff**,
+using `Arc<str>` and pages of up to 10,000 UTF-16 units. NUL disables
+copy. `PagedIdentity` includes the target session so reusing a request
+ID in another session invalidates the old page and copy controls.
 
 ## Did a permission reply reach the server?
 
