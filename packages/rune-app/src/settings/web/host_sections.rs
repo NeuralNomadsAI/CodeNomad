@@ -44,6 +44,7 @@ pub(super) fn opencode_view(
         .children(
             (!opencode_ready && (transport_issue || panel.scope.local_failed(prefs))).then(|| {
                 layout::action_row()
+                    .key("opencode-connect-error")
                     .child(rune_theme_codenomad::feedback::inline_error(t(
                         "rune.connect_error",
                     )))

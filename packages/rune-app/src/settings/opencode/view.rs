@@ -220,7 +220,11 @@ pub(in crate::settings) fn view<S: 'static>(
         );
     }
     if !primary_actions.is_empty() {
-        card = card.child(layout::action_row().children(primary_actions));
+        card = card.child(
+            layout::action_row()
+                .key("opencode-primary-actions")
+                .children(primary_actions),
+        );
     }
     if let Some(ConfirmState {
         kind: ConfirmKind::LegacyReplacement(legacy),
@@ -277,7 +281,7 @@ pub(in crate::settings) fn view<S: 'static>(
         );
     }
     card = card.child(
-        layout::action_row().child(
+        layout::action_row().key("opencode-check-actions").child(
             chrome::secondary_action(
                 t("settings.opencode.setup.check"),
                 pending || !target_online,
@@ -305,15 +309,18 @@ pub(in crate::settings) fn view<S: 'static>(
             details = details.child(rune_theme_codenomad::feedback::inline_error(t(alert_key)));
         }
         let toggle_details = status_mut.clone();
-        card = card.child(chrome::disclosure(
-            t("settings.opencode.setup.diagnostics"),
-            status.details_open,
-            details,
-            move |s: &mut S| {
-                let status = toggle_details(s);
-                status.details_open = !status.details_open;
-            },
-        ));
+        card = card.child(
+            chrome::disclosure(
+                t("settings.opencode.setup.diagnostics"),
+                status.details_open,
+                details,
+                move |s: &mut S| {
+                    let status = toggle_details(s);
+                    status.details_open = !status.details_open;
+                },
+            )
+            .key("opencode-diagnostics"),
+        );
 
         let expected_authority = status.authority.clone();
         let expected_binary = status.expected_binary(prefs);
@@ -425,7 +432,7 @@ pub(in crate::settings) fn view<S: 'static>(
             .key("opencode-troubleshooting"),
         );
     }
-    chrome::card(card)
+    chrome::card(card).key("opencode-setup-card")
 }
 
 fn version(label: &str, value: Option<&str>) -> El {

@@ -602,10 +602,10 @@ impl State {
             .label(t("missions.models.title"))
             .full_width()
             .separate(Space::Sm)
-            .child(chrome::card_header_control(
-                t("missions.models.title"),
-                picker,
-            ));
+            .child(
+                chrome::card_header_control(t("missions.models.title"), picker)
+                    .key("mission-models-header"),
+            );
 
         let invalid_loaded = loaded && !valid;
         if invalid_loaded {
@@ -615,6 +615,7 @@ impl State {
                 )))
                 .child(
                     layout::action_row()
+                        .key("mission-models-invalid-actions")
                         .child(
                             chrome::secondary_action(
                                 t("missions.models.reset"),
@@ -637,14 +638,16 @@ impl State {
         }
 
         card = card.child(
-            layout::action_row().child(
-                layout::button(
-                    t("missions.models.remove"),
-                    disabled || selection.is_none(),
-                    remove,
-                )
-                .key("mission-models-remove"),
-            ),
+            layout::action_row()
+                .key("mission-models-remove-actions")
+                .child(
+                    layout::button(
+                        t("missions.models.remove"),
+                        disabled || selection.is_none(),
+                        remove,
+                    )
+                    .key("mission-models-remove"),
+                ),
         );
 
         if let Some(label) = self.pending_label {
@@ -662,16 +665,18 @@ impl State {
         }
         if (self.failed || self.needs_reload || self.reconciliation_pending) && !invalid_loaded {
             card = card.child(
-                layout::action_row().child(
-                    layout::button(
-                        t("missions.preferences.reload"),
-                        self.pending() || !active,
-                        reload,
-                    )
-                    .key("mission-models-reload")
-                    .label(t("missions.models.reload"))
-                    .help(t("missions.models.reload")),
-                ),
+                layout::action_row()
+                    .key("mission-models-reload-actions")
+                    .child(
+                        layout::button(
+                            t("missions.preferences.reload"),
+                            self.pending() || !active,
+                            reload,
+                        )
+                        .key("mission-models-reload")
+                        .label(t("missions.models.reload"))
+                        .help(t("missions.models.reload")),
+                    ),
             );
         }
 

@@ -60,7 +60,8 @@ impl Missions {
                 )
                 .key("mission-defaults-info"),
             )
-            .build();
+            .build()
+            .key("mission-defaults-header");
         let mut defaults_card = col().full_width().separate(Space::Sm).child(header);
 
         let shared_reload = shared.clone();
@@ -85,16 +86,18 @@ impl Missions {
             }));
             if read_failed {
                 defaults_card = defaults_card.child(
-                    layout::action_row().child(
-                        chrome::secondary_action(
-                            t("missions.preferences.reload"),
-                            reloading || !active,
-                            do_reload_defaults.clone(),
-                        )
-                        .key("mission-defaults-reload-unavailable")
-                        .label(t("missions.defaults.reload"))
-                        .help(t("missions.defaults.reload")),
-                    ),
+                    layout::action_row()
+                        .key("mission-defaults-unavailable-actions")
+                        .child(
+                            chrome::secondary_action(
+                                t("missions.preferences.reload"),
+                                reloading || !active,
+                                do_reload_defaults.clone(),
+                            )
+                            .key("mission-defaults-reload-unavailable")
+                            .label(t("missions.defaults.reload"))
+                            .help(t("missions.defaults.reload")),
+                        ),
                 );
             }
         }
@@ -107,6 +110,7 @@ impl Missions {
                 )))
                 .child(
                     layout::action_row()
+                        .key("mission-defaults-invalid-actions")
                         .child(
                             chrome::secondary_action(
                                 t("missions.defaults.reset"),
@@ -171,11 +175,14 @@ impl Missions {
                             .set_scope(MissionDefaultScope::ALL[pos]);
                     }
                 });
-        defaults_card = defaults_card.child(chrome::picker_row(
-            t("missions.defaults.scope"),
-            None,
-            chrome::build_stacked_picker(scope_picker, layers),
-        ));
+        defaults_card = defaults_card.child(
+            chrome::picker_row(
+                t("missions.defaults.scope"),
+                None,
+                chrome::build_stacked_picker(scope_picker, layers),
+            )
+            .key("mission-defaults-scope"),
+        );
 
         let own_profiles = entry.map(|item| &item.profiles);
         let summary_profiles = exception
@@ -241,19 +248,22 @@ impl Missions {
             },
         );
         let shared_profiles_toggle = shared.clone();
-        defaults_card = defaults_card.child(chrome::disclosure(
-            &disclosure_label,
-            prefs.missions.profiles_open(),
-            profiles_body,
-            move |s: &mut S| {
-                if access(s).is_some() {
-                    shared_profiles_toggle
-                        .borrow_mut()
-                        .missions
-                        .toggle_profiles_open();
-                }
-            },
-        ));
+        defaults_card = defaults_card.child(
+            chrome::disclosure(
+                &disclosure_label,
+                prefs.missions.profiles_open(),
+                profiles_body,
+                move |s: &mut S| {
+                    if access(s).is_some() {
+                        shared_profiles_toggle
+                            .borrow_mut()
+                            .missions
+                            .toggle_profiles_open();
+                    }
+                },
+            )
+            .key("mission-defaults-profiles"),
+        );
 
         if prefs.missions.defaults.failed {
             defaults_card = defaults_card.child(rune_theme_codenomad::feedback::inline_error(t(
@@ -262,16 +272,18 @@ impl Missions {
         }
         if needs_reload && valid {
             defaults_card = defaults_card.child(
-                layout::action_row().child(
-                    chrome::secondary_action(
-                        t("missions.preferences.reload"),
-                        !active || reloading,
-                        do_reload_defaults,
-                    )
-                    .key("mission-defaults-reload-error")
-                    .label(t("missions.defaults.reload"))
-                    .help(t("missions.defaults.reload")),
-                ),
+                layout::action_row()
+                    .key("mission-defaults-reload-actions")
+                    .child(
+                        chrome::secondary_action(
+                            t("missions.preferences.reload"),
+                            !active || reloading,
+                            do_reload_defaults,
+                        )
+                        .key("mission-defaults-reload-error")
+                        .label(t("missions.defaults.reload"))
+                        .help(t("missions.defaults.reload")),
+                    ),
             );
         }
 

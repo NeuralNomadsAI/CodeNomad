@@ -71,6 +71,7 @@ impl Review {
         let tidy_label = t("settings.memory.tidy");
         let tidy_info = t("settings.memory.tidyInfo");
         let mut panel = col()
+            .key("memory-review")
             .full_width()
             .separate(Space::Sm)
             .child(chrome::memory_toolbar(
@@ -116,6 +117,7 @@ impl Review {
             let retry = act.clone();
             panel = panel.child(
                 layout::action_row()
+                    .key("memory-review-error-actions")
                     .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                     .child(layout::button(
                         t("settings.memory.retry"),

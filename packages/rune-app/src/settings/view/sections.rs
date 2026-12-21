@@ -84,7 +84,7 @@ pub(super) fn content(
                                 &mut *s.logging
                             })
                     } else {
-                        chrome::card(logs_action)
+                        chrome::card(logs_action).key("opencode-logs-card")
                     });
             } else {
                 body = body.child(opencode::remote_status_view(
