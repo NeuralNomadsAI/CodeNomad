@@ -17,6 +17,7 @@ mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::host;
 mod launcher;
+mod lifecycle;
 mod links;
 mod mission_seen;
 mod missions;
@@ -41,8 +42,8 @@ mod workspace;
 #[cfg(test)]
 use codenomad_client::bounded;
 use codenomad_client::{Receiver, Sender};
-use rune::{AppSpec, Tx, edit::TextEdit};
-use rune_theme_codenomad::{attachment::StageZoom, layout};
+use rune::{Tx, edit::TextEdit};
+use rune_theme_codenomad::attachment::StageZoom;
 use transport::{Command, Event};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -708,90 +709,14 @@ fn main() {
     if !rune_theme_codenomad::shell::is_headless() {
         platform::data_profiles::presence::start();
     }
-    rune_theme_codenomad::automation::register_fast_exit(on_fast_exit);
-    run_app();
-    platform::updater::finish_pending_install();
-    #[cfg(not(mobile))]
-    platform::data_profiles::presence::finish();
-    platform::automation::finish_pending_relaunch();
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn on_fast_exit() {
-    platform::window_placement::save();
-    #[cfg(not(mobile))]
-    platform::window_restore::finish();
-    platform::data_profiles::finish_relaunch();
-    platform::finish();
-    platform::updater::finish_pending_install();
-    #[cfg(not(mobile))]
-    platform::data_profiles::presence::finish();
-    platform::automation::finish_pending_relaunch();
+    rune_theme_codenomad::automation::register_fast_exit(lifecycle::on_fast_exit);
+    lifecycle::run_app();
+    lifecycle::finish_desktop_exit();
 }
 #[cfg(target_arch = "wasm32")]
 fn main() {
     platform::apply_web_tab_title();
-    run_app();
-}
-fn run_app() {
-    platform::titlebar::run(
-        AppSpec {
-            setup: Some(setup),
-            poll: Some(poll),
-            on_key: Some(|s, event, tx| {
-                strings::with_locale(settings::app_locale(s), || shell::keys(s, event, tx))
-            }),
-            #[cfg(feature = "test-support")]
-            scenes: &[
-                ("synthetic", |s| {
-                    s.messages = transport::synthetic();
-                    s.phase = Phase::Ready;
-                }),
-                #[cfg(not(target_arch = "wasm32"))]
-                ("transcript", transcript::load_scene),
-                #[cfg(not(target_arch = "wasm32"))]
-                ("transcript-loopback", transcript::load_loopback_scene),
-                #[cfg(not(target_arch = "wasm32"))]
-                ("git-changes", probes::git_scene::changes),
-                #[cfg(not(target_arch = "wasm32"))]
-                ("git-commits", probes::git_scene::commits),
-            ],
-            ..layout::app_spec(platform::desktop_window_title(), init, view)
-        },
-        |s, tx| {
-            #[cfg(not(target_arch = "wasm32"))]
-            platform::close_reason::log_close();
-            s.notifications.clear_badge();
-            #[cfg(any(windows, target_os = "linux"))]
-            s.titlebar_menu.close_devtools();
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            s.preview.native_browser_hold.close();
-            #[cfg(not(target_arch = "wasm32"))]
-            platform::window_placement::save();
-            #[cfg(not(target_arch = "wasm32"))]
-            platform::automation::on_close();
-            #[cfg(not(target_arch = "wasm32"))]
-            platform::launch::release(s);
-            platform::wake_lock::release(&mut s.wake_lock);
-            files::html_preview::close(s);
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            files::detached::shutdown(s);
-            preview::close_all(s);
-            settings::close(s);
-            workspace::finish(s, tx);
-            #[cfg(not(target_arch = "wasm32"))]
-            workspace::release_window_store(s);
-            #[cfg(not(any(target_arch = "wasm32", mobile)))]
-            platform::window_restore::close(
-                rune_theme_codenomad::shell::application_quitting()
-                    || platform::updater::has_pending_install(),
-            );
-        },
-    );
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    platform::window_restore::finish();
-    #[cfg(not(target_arch = "wasm32"))]
-    platform::data_profiles::finish_relaunch();
-    platform::finish();
+    lifecycle::run_app();
 }
 
 #[cfg(test)]

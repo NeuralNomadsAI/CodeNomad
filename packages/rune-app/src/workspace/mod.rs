@@ -6,6 +6,8 @@ pub(crate) mod linked;
 pub(crate) mod memory_budget;
 #[cfg(test)]
 mod memory_budget_tests;
+#[cfg(test)]
+mod memory_budget_trim_tests;
 pub(crate) use crate::platform::opening;
 pub(crate) mod outlines;
 pub(crate) use crate::panel_layout::{self, MAX_PANEL_WIDTH, PANEL_WIDTH_KEYS};
@@ -26,6 +28,7 @@ pub(crate) use cache::Cache;
 #[cfg(test)]
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use memory_budget::enforce_for_poll as enforce_memory_budget_for_poll;
+pub(crate) use memory_budget::{on_memory_warning, on_rest};
 pub(crate) use persistence::finish;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use persistence::release_window_store;

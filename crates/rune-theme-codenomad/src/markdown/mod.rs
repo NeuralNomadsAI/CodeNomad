@@ -35,6 +35,17 @@ pub use search::{
 pub use style::{ProseAccent, with_prose_accent};
 pub(crate) use style::{blockquote_frame, codenomad_markdown_style, prose_style};
 
+/// Releases transient streaming Markdown prefix caches once the window settles at rest.
+pub fn trim_rest_caches() {
+    stream_cache::trim_for_rest();
+}
+
+/// Releases reloadable thread-local Markdown and syntax-highlighting caches under memory pressure.
+pub fn trim_memory_pressure_caches() {
+    stream_cache::trim_for_rest();
+    highlight_cache::trim_for_memory_pressure();
+}
+
 pub fn prose_image(image: El) -> El {
     image.radius(0.0).cursor(rune::Cursor::Default)
 }

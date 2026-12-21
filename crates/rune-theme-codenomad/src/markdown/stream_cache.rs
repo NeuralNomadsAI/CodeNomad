@@ -496,6 +496,14 @@ pub(super) fn prefix_cache_stats() -> PrefixCacheStats {
     })
 }
 
+pub(super) fn trim_for_rest() {
+    PREFIX_CACHE.with_borrow_mut(|cache| {
+        cache.entries.clear();
+        cache.entries.shrink_to_fit();
+        cache.total_bytes = 0;
+    });
+}
+
 #[cfg(test)]
 pub(super) fn clear_prefix_cache() {
     PREFIX_CACHE.with_borrow_mut(|cache| {
