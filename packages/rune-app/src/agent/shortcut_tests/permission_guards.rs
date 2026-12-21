@@ -231,6 +231,10 @@ fn question_to_permission_rescued_reject_and_cancel_question_requalification_blo
             "stale Question key must neither approve nor deny even when focus rescues onto reject"
         );
         assert!(
+            !rt.state.agent.as_ref().unwrap().dock_collapsed,
+            "stale Question key on rescued pending-toggle must not collapse the permission dock"
+        );
+        assert!(
             matches!(
                 focused_key(&mut rt).as_deref(),
                 Some("reject" | "allow_always" | "allow_once" | "pending-toggle")

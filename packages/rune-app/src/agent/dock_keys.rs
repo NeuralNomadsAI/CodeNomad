@@ -105,37 +105,19 @@ pub(super) fn handle_preview_key(
         if a.picker {
             return false;
         }
-        let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
-        let selected_form = selected_permission
-            .is_none()
-            .then(|| a.forms.iter().find(|f| f.id == a.selected))
-            .flatten();
-        if selected_permission.is_none() && selected_form.is_none() {
+        let has_selected = a.permissions.iter().any(|p| p.id == a.selected)
+            || a.forms.iter().any(|f| f.id == a.selected);
+        if !has_selected {
             return false;
         }
         if !a.dock_collapsed && !rendered_request_matches(a) {
             let no_cmd = !event.mods.ctrl && !event.mods.cmd && !event.mods.alt && !event.mods.logo;
             let stale_submit =
                 (primary_command_mods(event.mods) && !event.mods.shift && event.key == Key::Enter)
-                    || (no_cmd
-                        && matches!(
-                            tx.focused(),
-                            Some(
-                                "answer-question"
-                                    | "cancel-question"
-                                    | "allow_once"
-                                    | "allow_always"
-                                    | "reject"
-                            )
-                        )
-                        && (event.key == Key::Enter
-                            || matches!(&event.key, Key::Text(ch) if ch == " ")))
                     || (!in_text
                         && no_cmd
-                        && event.key == Key::Enter
-                        && selected_form.is_some_and(|f| {
-                            super::focus::focused_form_choice(f, &a.drafts, tx.focused()).is_some()
-                        }));
+                        && (event.key == Key::Enter
+                            || matches!(&event.key, Key::Text(ch) if ch == " ")));
             Some(stale_submit)
         } else {
             None
@@ -241,7 +223,7 @@ pub(super) fn handle_key(s: &mut State, scope: &Rc<()>, event: &KeyEvent, tx: &m
             || matches!(
                 &event.key,
                 Key::Text(ch)
-                    if (!event.mods.shift && matches!(ch.as_str(), "y" | "a" | "n" | "d"))
+                    if (!event.mods.shift && matches!(ch.as_str(), " " | "y" | "a" | "n" | "d"))
                         || (event.mods.shift && ch == "A")
             );
     }
