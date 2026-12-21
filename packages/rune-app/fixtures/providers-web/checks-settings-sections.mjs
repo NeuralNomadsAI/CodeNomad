@@ -170,65 +170,131 @@ export async function checkShortcuts(page, ui, ctx) {
   await click('Settings')
   await section('Keyboard shortcuts')
   const save = page.getByRole('group',{name:'Save file',exact:true})
-  const edit = save.getByRole('button',{name:'Edit',exact:true})
-  await edit.waitFor({state:'attached'})
+  const editName = 'Shortcut for Save file'
+  const edit = save.getByRole('button',{name:editName,exact:true})
+  const idle = save.getByRole('button',{name:editName,exact:true,pressed:false})
+  const capture = save.getByRole('button',{name:editName,exact:true,pressed:true})
+  await idle.waitFor({state:'attached'})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.equal(await edit.getAttribute('aria-invalid'),null)
   assert.match(await save.getAttribute('aria-description'),/is also assigned to: New tab/)
   const inactive = page.getByRole('group',{name:'Browse for a folder',exact:true})
   assert.equal(await inactive.getAttribute('aria-description'),'This action has no configurable shortcut in Rune yet.')
-  assert.equal(await inactive.getByRole('button',{name:'Edit',exact:true}).count(),0)
+  assert.equal(await inactive.getByRole('button',{name:'Shortcut for Browse for a folder',exact:true}).count(),0)
   const search = page.getByRole('searchbox',{name:'Filter shortcuts',exact:true})
   const filter = page.locator('input:focus').and(search)
+  const filterMirror = mirrorTextbox('Filter shortcuts')
   const filterFocused = () => page.evaluate(() =>
     document.activeElement?.getAttribute('aria-label')==='Filter shortcuts')
-  const capture = save.getByRole('button',{name:'Press a key combination',exact:true})
-  await mirrorTextbox('Filter shortcuts').waitFor({state:'attached',timeout:15000})
+  const activeDescendant = () => page.evaluate(() => {
+    const id = document.activeElement?.getAttribute('aria-activedescendant')
+    const el = id ? document.getElementById(id) : null
+    return el ? {
+      label: el.getAttribute('aria-label'),
+      pressed: el.getAttribute('aria-pressed'),
+      invalid: el.getAttribute('aria-invalid'),
+      description: el.getAttribute('aria-description'),
+      value: el.textContent,
+    } : null
+  })
+  await filterMirror.waitFor({state:'attached',timeout:15000})
   for (let i=0;i<24 && !await filterFocused();i++) await page.keyboard.press('Tab')
   assert(await filterFocused())
   await filter.waitFor({state:'attached',timeout:15000})
-  await mirrorTextbox('Filter shortcuts').waitFor({state:'detached',timeout:15000})
+  await filterMirror.waitFor({state:'detached',timeout:15000})
   assert.equal(await search.count(),1,'Focused Filter shortcuts must not duplicate its mirror')
-  const caret = await filter.boundingBox()
-  assert(caret)
-  const focusFilter = () => page.mouse.click(caret.x + 4, caret.y + caret.height / 2)
-  const beginEdit = async key => {
-    const focused = () => page.evaluate(() => {
-      const id = document.activeElement?.getAttribute('aria-activedescendant')
-      return id && document.getElementById(id)?.getAttribute('aria-label') === 'Edit'
-    })
-    for (let i=0;i<12 && !await focused();i++) {
+  const focusFilter = async () => {
+    if (!await filter.count()) {
+      await filterMirror.waitFor({state:'attached',timeout:15000})
+      await filterMirror.evaluate(el => el.click())
+    }
+    await filter.waitFor({state:'attached',timeout:15000})
+    await filterMirror.waitFor({state:'detached',timeout:15000})
+    assert.equal(await search.count(),1,'Focused Filter shortcuts must not duplicate its mirror')
+  }
+  const beginEdit = async (key, expectedBinding) => {
+    for (let i=0;i<12 && (await activeDescendant())?.label !== editName;i++) {
       await page.keyboard.press('Tab')
       await afterPaint()
     }
-    assert(await focused(),'Tab must reach Edit for Save file')
+    const before = await activeDescendant()
+    assert.equal(before?.label,editName,'Tab must reach Shortcut for Save file')
+    assert.equal(before?.pressed,'false')
+    if (expectedBinding !== undefined) assert.equal(before?.value,expectedBinding)
     await page.keyboard.press(key)
     await capture.waitFor({state:'attached',timeout:5000})
+    assert.equal(await edit.textContent(),'Press a key combination')
+    const during = await activeDescendant()
+    assert.equal(during?.label,editName)
+    assert.equal(during?.pressed,'true')
+    assert.equal(during?.value,'Press a key combination')
   }
   await filter.fill('Save')
   await inactive.waitFor({state:'detached'})
-  await beginEdit('Enter')
+  await beginEdit('Enter','Ctrl+N')
   await focusFilter()
-  await capture.waitFor({state:'detached'})
+  await idle.waitFor({state:'attached'})
+  assert.equal(await edit.textContent(),'Edit')
   assert.deepEqual(ctx.writes,[])
-  await beginEdit('Enter')
+  await beginEdit('Enter','Ctrl+N')
   await focusFilter()
   await filter.fill('Save file')
-  await capture.waitFor({state:'detached'})
+  await idle.waitFor({state:'attached'})
+  assert.equal(await edit.textContent(),'Edit')
   assert.equal(await filter.inputValue(),'Save file')
   assert.deepEqual(ctx.writes,[])
   const confirm = expect => page.waitForResponse(response=>response.request().method()==='PATCH'
     && expect(response.request().postDataJSON()?.settings?.hotkeyOverrides))
-  await beginEdit('Space')
+  const reserved = 'The editor reserves this shortcut. Choose another combination.'
+  await beginEdit('Space','Ctrl+N')
   await page.keyboard.press('F6')
-  await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:'The editor reserves this shortcut.'}).waitFor({state:'attached'})
+  await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:reserved}).waitFor({state:'attached'})
+  await save.getByRole('alert').filter({hasText:reserved}).waitFor({state:'attached'})
+  await capture.waitFor({state:'attached'})
+  assert.equal(await edit.getAttribute('aria-invalid'),'true')
+  assert.equal(await edit.getAttribute('aria-description'),reserved)
+  assert.equal(await edit.textContent(),'Press a key combination')
+  const refusedFocus = await activeDescendant()
+  assert.equal(refusedFocus?.label,editName)
+  assert.equal(refusedFocus?.pressed,'true')
+  assert.equal(refusedFocus?.invalid,'true')
+  assert.equal(refusedFocus?.description,reserved)
+  assert.equal(refusedFocus?.value,'Press a key combination')
   assert.deepEqual(ctx.writes,[])
+  await page.keyboard.press('Escape')
+  await idle.waitFor({state:'attached',timeout:5000})
+  await save.getByRole('alert').filter({hasText:reserved}).waitFor({state:'detached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.equal(await edit.getAttribute('aria-invalid'),null)
+  assert.equal(await edit.getAttribute('aria-description'),null)
+  const cancelledFocus = await activeDescendant()
+  assert.equal(cancelledFocus?.label,editName)
+  assert.equal(cancelledFocus?.pressed,'false')
+  assert.equal(cancelledFocus?.invalid,null)
+  assert.equal(cancelledFocus?.description,null)
+  assert.equal(cancelledFocus?.value,'Ctrl+N')
+  assert.deepEqual(ctx.writes,[])
+  await page.keyboard.press('Space')
+  await capture.waitFor({state:'attached',timeout:5000})
+  await page.keyboard.press('Tab')
+  await idle.waitFor({state:'attached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.notEqual((await activeDescendant())?.label,editName,'Tab must exit capture and move focus')
+  assert.deepEqual(ctx.writes,[])
+  await focusFilter()
+  await beginEdit('Space','Ctrl+N')
   await Promise.all([
     confirm(overrides=>overrides?.['file-save']?.[0]?.key==='f8'),
     page.keyboard.press('Control+F8'),
   ])
   await save.getByText('Ctrl+F8',{exact:true}).waitFor({state:'attached'})
+  await idle.waitFor({state:'attached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.equal(await edit.getAttribute('aria-invalid'),null)
+  assert.equal(await edit.getAttribute('aria-description'),null)
+  assert.equal(await save.getAttribute('aria-description'),null)
   // An unrelated failed write must neither announce a conflict nor suppress the next one.
   await focusFilter()
-  await filter.waitFor({state:'attached',timeout:15000})
   await filter.press('Control+a')
   await filter.press('Backspace')
   const close = page.getByRole('group',{name:'Close app tab',exact:true})
@@ -240,12 +306,16 @@ export async function checkShortcuts(page, ui, ctx) {
   await focusFilter()
   await filter.fill('Save file')
   await inactive.waitFor({state:'detached'})
-  await beginEdit('Enter')
+  await beginEdit('Enter','Ctrl+F8')
   await Promise.all([
     confirm(overrides=>overrides?.['file-save']?.[0]?.key==='n'),
     page.keyboard.press('Control+n'),
   ])
   await page.locator('[aria-atomic="true"][aria-live="polite"]').filter({hasText:'Ctrl+N is also assigned to: New tab'}).waitFor({state:'attached'})
+  await save.getByText('Ctrl+N',{exact:true}).waitFor({state:'attached'})
+  await idle.waitFor({state:'attached',timeout:5000})
+  assert.equal(await edit.textContent(),'Edit')
+  assert.match(await save.getAttribute('aria-description'),/Ctrl\+N is also assigned to: New tab/)
   await focusFilter()
   await filter.fill('')
   await failed.waitFor({state:'attached'})
