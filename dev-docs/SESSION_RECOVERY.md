@@ -395,6 +395,15 @@ only while it still matches the saved prefill. In the
 new edits survive and an input scope change prevents the old result from
 replacing the new conversation's draft.
 
+If the palette's initial session read returns 503, Redo becomes unavailable.
+The [recovery fixture](../packages/rune-app/src/chat/message_actions/tests/boundaries.rs)
+delivers the latest page before or after a fresh session read. The page
+can restore visible rows while Redo still waits for the boundary.
+[`poll`](../packages/rune-app/src/chat/message_actions/dispatch.rs) keeps
+the receiver on `Empty`: the sender can queue the result and close before
+the next poll. A current response confirming the same boundary restores
+Redo without another page request.
+
 ## Draft recovery
 
 ### Trace a desktop draft through restart
