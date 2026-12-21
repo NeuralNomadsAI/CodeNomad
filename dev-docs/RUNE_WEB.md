@@ -82,6 +82,26 @@ On touch layouts, fixed project-bar controls need non-overlapping targets of at 
 
 `bun packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
 
+### Why does a panel test request the GitHub repository?
+
+[`Launcher::new`](../packages/rune-app/src/launcher/mod.rs) starts the
+Home star count before the user selects a project. On Web,
+[`GithubStars::start`](../packages/rune-app/src/launcher/github_stars.rs)
+reads `codenomad:github:stars` from local storage and starts a background
+GET. A `403` leaves the previous count in place. A successful response
+with `{"stargazers_count": 0}` replaces it with zero. With no count,
+the [launcher tooltip](../packages/rune-app/src/launcher/view.rs) shows
+only the label. For `12500` the English caption reads `12.5K` and the
+tooltip includes `12,500`.
+
+If a browser run reports a GitHub error, check the request URL and the
+order of setup in the [panel fixture](../packages/rune-app/fixtures/panel-scripts-web-fixture.mjs).
+It registers [`routeGithubStars`](../scripts/rune/web-workspace-policy.mjs)
+before `page.goto`. Only `GET https://api.github.com/repos/NeuralNomadsAI/CodeNomad`
+receives the local count from this handler. Its `Access-Control-Allow-Origin`
+matches the fixture origin, including the port. The fixture still collects
+page exceptions and console errors and requires an empty error list.
+
 ### Did Tab leave the floating Files drawer?
 
 Run the [launcher fixture](../packages/rune-app/fixtures/launcher-fixture.mjs)
