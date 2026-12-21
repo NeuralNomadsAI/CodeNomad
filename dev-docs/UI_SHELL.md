@@ -37,6 +37,35 @@ The [selection fixtures](../packages/rune-app/src/launcher/cold_selection_occurr
 check the draft and reading position across a round trip, cancellation
 before binding and a stale ticket arriving after a newer selection.
 
+## Adding a child session to favorites
+
+Mark a child as a favorite while a sidebar refresh is in flight. If the
+star disappears, compare two responses: the favorites snapshot and the
+session listing.
+
+1. [`toggle_favorite`](../packages/rune-app/src/shell/session_actions/actions.rs)
+   marks the ID pending and [sends a PUT](../crates/codenomad-client/src/session_actions.rs).
+   The [server](../packages/server-rs/src/sessions/favorites.rs) checks the
+   target's placement, walks its parents and saves their IDs with the child
+   in `state.yaml`. The response lists the favorite IDs with a source and
+   revision. The child and its recorded ancestors are protected during
+   [blank-session cleanup](SESSION_RECOVERY.md#blank-session-cleanup).
+2. [`apply_favorites`](../packages/rune-app/src/shell/session_actions/mod.rs)
+   accepts newer revisions from the same source. In the
+   [ordering fixture](../packages/rune-app/src/shell/session_actions/tests/favorites_sync.rs),
+   a GET at revision 2 arrives after a PUT at revision 3. The star stays.
+   Switching from `srv-a` to `srv-b` retires `srv-a` in that scope, so
+   even revision 99 from `srv-a` is ignored.
+3. Check the [listing fixture](../packages/rune-app/src/launcher/tests/listing_and_visits.rs)
+   separately. A protected parent survives omission from a passive refresh
+   or the first page. An ordinary unprotected row can disappear on a
+   complete refresh.
+
+Explicit deletion follows another path. The
+[dialog fixture](../packages/rune-app/src/shell/session_actions/tests/dialogs_and_expansion.rs)
+requests deletion of `first` with a known favorite child. `deletes_favorite`
+checks the subtree and the confirmation dialog shows a warning.
+
 ## Following a background shell
 
 Open **Status → Background Shells** for `ses_bg`. In the
