@@ -22,7 +22,13 @@ bun test --timeout 60000 ./packages/opencode-plugins/src/automation/page/native-
   injects `runtime.html` into controlled pages. In the Back cases, distinguish
   a failure to observe `traverse`, a missing `load`, a wrong `reload` flag and
   a mismatch between the two visit signals. The case sets a 15-second test
-  timeout and a 3-second Playwright page default. Check which wait expired.
+  timeout and a 3-second Playwright page default. On a timeout waiting for the
+  next `load`, compare the guest's click or submit, requests and navigation
+  commit with the wrapper's visit signals. For example, `#save-link` should
+  issue `POST .../save` before navigating to `.../next`. A commit with both
+  signals shifts the investigation to delivery of the incoming document's
+  `load` and the wrapper's wait. The wrapper snapshot is taken after failure
+  and can include a late result.
 - The [page program suite](../packages/opencode-plugins/src/automation/page/native-programs.test.ts)
   runs the shipped automation programs on an offline Chromium page. The
   `cdp` and `webkit` labels identify the program under test. `domTest` skips
