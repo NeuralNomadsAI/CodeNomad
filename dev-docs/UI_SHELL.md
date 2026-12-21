@@ -201,6 +201,12 @@ shows cache and compaction counts, renders recent prompt and signed-delta steps
 with Kit charts, distinguishes `Unavailable` from empty sessions, and maps all
 errors to localized `contextUsage.*` strings.
 
+For a late response, compare the two cases in the
+[inspector fixture](../packages/rune-app/src/shell/context_inspector/tests.rs).
+With generation 2 open, `poll` discards a buffered result from generation 1
+even for the same session. A generation 2 request bound to `other-session`
+also fails the target check. Both leave `data` empty.
+
 ## Exporting a session as JSON
 
 Choose **Export conversation (JSON)** in the
@@ -222,9 +228,10 @@ through two exports of `ses-1`:
    independent of the history loaded on screen.
 
 **If the picker answers late**, check `pick_file` before tracing disk I/O.
-The callback must match the pending picker token, the
-[input scope](../packages/rune-app/src/screen.rs) and the
-[backend, workspace, session and connection](../crates/codenomad-client/src/backend.rs).
+The callback must match the pending picker token and the
+[input scope](../packages/rune-app/src/screen.rs). The dialog and the
+context inspector share [`matches_active_session_read_target`](../packages/rune-app/src/shell/session_target.rs):
+the base URL, workspace, session and connection must still match.
 The fixture renews the scope while the picker is open. Returning `stale.json`
 leaves its original bytes intact. This check precedes the asynchronous
 [file write](../packages/rune-app/src/platform/mod.rs).
