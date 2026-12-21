@@ -7,11 +7,11 @@ use rune_theme_codenomad::{
 };
 use std::borrow::Cow;
 
-pub(crate) fn tree(s: &State, width: f32, touch: bool) -> El {
-    layout::with_source_palette(|| tree_content(s, width, touch))
+pub(crate) fn tree(s: &State, width: f32, touch: bool, hoist_overlays: Option<&mut Vec<El>>) -> El {
+    layout::with_source_palette(|| tree_content(s, width, touch, hoist_overlays))
 }
 
-fn tree_content(s: &State, width: f32, touch: bool) -> El {
+fn tree_content(s: &State, width: f32, touch: bool, hoist_overlays: Option<&mut Vec<El>>) -> El {
     let Some(ui) = &s.files else {
         return rune::el();
     };
@@ -19,22 +19,28 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let active_locale = crate::strings::locale();
     let rtl = rune_theme_codenomad::catalogue::direction(active_locale) == "rtl";
     let directory = ui.tree.directory();
+    let hosted = hoist_overlays.is_some();
+    let scroll_panel = hosted && files_panel::scrolls_panel();
     let search_bar = super::content_search::bar(s, ui, touch, rtl);
     let validation = super::content_search::validation_error(ui, rtl);
     if ui.content_search.shows_results_pane() {
-        let surface = rune::col()
-            .full_width()
-            .remaining()
+        let surface = files_panel::body_column(scroll_panel)
             .key("files-panel")
             .child(search_bar)
             .children(validation)
-            .child(super::content_search::results_pane(s, ui, touch, rtl));
+            .child(super::content_search::results_pane(
+                s,
+                ui,
+                touch,
+                rtl,
+                scroll_panel,
+            ));
         let surface = if ui.shell_managed {
             surface
         } else {
             surface.reading_surface()
         };
-        return workspace_tree::with_actions(surface, Vec::new())
+        return files_panel::checkout_container(surface, Vec::new(), hosted, scroll_panel)
             .key(format!("workspace-checkout-{directory}"));
     }
     let count = ui.rows.len();
@@ -167,12 +173,16 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     .focus_group()
     .label(t("filesPanel.workspace"))
     .virtual_rows_version(rows_version);
-    let overlays: Vec<El> = ui
-        .shell_managed
-        .then(|| super::actions::open_overlay(s, ui, width, touch))
-        .flatten()
-        .into_iter()
-        .collect();
+    let mut local_overlays = Vec::new();
+    if ui.shell_managed
+        && let Some(menu) = super::actions::open_overlay(s, ui, width, touch)
+    {
+        if let Some(target) = hoist_overlays {
+            target.push(menu);
+        } else {
+            local_overlays.push(menu);
+        }
+    }
     let mut status = Vec::new();
     if let Some((success, message)) = &ui.actions.notice {
         status.push(if *success {
@@ -210,22 +220,25 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         tree,
         status,
     );
-    let surface = rune::col()
-        .full_width()
-        .remaining()
+    let surface = files_panel::body_column(scroll_panel)
         .key("files-panel")
         .child(search_bar)
         .children(validation)
         .children(super::content_search::saved_results_bar(s, ui, touch, rtl))
-        .child(
-            files_panel::saved_scroll::<State>("workspace-tree-scroll", &ui.tree_scroll)
-                .child(contents)
-                .hover_scrollbar(),
-        );
+        .child(files_panel::viewport(
+            files_panel::saved_scroll::<State>(
+                "workspace-tree-scroll",
+                &ui.tree_scroll,
+                scroll_panel,
+            )
+            .child(contents),
+            scroll_panel,
+        ));
     let surface = if ui.shell_managed {
         surface
     } else {
         surface.reading_surface()
     };
-    workspace_tree::with_actions(surface, overlays).key(format!("workspace-checkout-{directory}"))
+    files_panel::checkout_container(surface, local_overlays, hosted, scroll_panel)
+        .key(format!("workspace-checkout-{directory}"))
 }

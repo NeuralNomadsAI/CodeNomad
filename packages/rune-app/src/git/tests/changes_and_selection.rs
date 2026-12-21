@@ -181,7 +181,9 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
     let mut rt = Runtime::new(
         s,
         |s, _| {
-            crate::strings::with_locale("en", || super::super::view::panel(s, 360.0, rune::el()))
+            crate::strings::with_locale("en", || {
+                super::super::view::panel(s, 360.0, rune::el(), Vec::new())
+            })
         },
         (360.0, 480.0),
         Env::new(true, 1.0),
@@ -261,7 +263,7 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
 #[test]
 fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
     use codenomad_client::git::Commit;
-    use rune::{Env, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     let mut s = crate::init();
     let mut owner = ui();
@@ -307,7 +309,7 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
         |s, cx| {
             rune_theme_codenomad::layout::render(cx, |_| {
                 crate::strings::with_locale("en", || {
-                    super::super::view::panel(s, 360.0, rune::el())
+                    super::super::view::panel(s, 360.0, rune::el(), Vec::new())
                 })
             })
         },
@@ -316,15 +318,40 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
     );
     rt.frame(0.0);
 
+    let tab_to = |rt: &mut Runtime<crate::State>, target: &str, shift: bool| {
+        for _ in 0..120 {
+            if rt.presented_focus_key() == Some(target) {
+                return;
+            }
+            let ev = KeyEvent {
+                key: Key::Tab,
+                mods: Mods {
+                    shift,
+                    ..Mods::default()
+                },
+            };
+            rt.key(ev.clone());
+            rt.key_up(ev);
+            rt.frame(0.0);
+        }
+        assert_eq!(rt.presented_focus_key(), Some(target));
+    };
+
+    // Changes: internal Tab across the list reveals and activates the last row.
+    let first_change = Id {
+        section: Section::Unstaged,
+        path: "file-00.rs".into(),
+    };
     let last_change = Id {
         section: Section::Unstaged,
         path: "file-19.rs".into(),
     };
     rt.update({
-        let key = last_change.key();
+        let key = first_change.key();
         move |_, tx| tx.focus(&key, true)
     });
     rt.frame(0.0);
+    tab_to(&mut rt, &last_change.key(), false);
     rt.click(&last_change.key());
     assert!(
         rt.state
@@ -336,16 +363,14 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
             .is_selected(&last_change)
     );
 
-    rt.update(|_, tx| tx.scroll_into_view("git-mode-segment2"));
-    rt.frame(0.0);
+    // Commits: Shift+Tab returns to mode controls, then internal Tab reaches the last commit.
+    tab_to(&mut rt, "git-mode-segment1", true);
     rt.click("git-mode-segment2");
     assert_eq!(rt.state.git.owner.as_ref().unwrap().mode, Mode::History);
     let commit_key = format!("git-commit-{head}");
-    rt.update({
-        let key = commit_key.clone();
-        move |_, tx| tx.focus(&key, true)
-    });
+    rt.update(|_, tx| tx.focus("git-filter", true));
     rt.frame(0.0);
+    tab_to(&mut rt, &commit_key, false);
     rt.click(&commit_key);
     assert_eq!(
         rt.state
@@ -370,6 +395,7 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
             .is_none()
     );
 
+    // Anchored picker overlay stays unclipped outside the outer scroller.
     rt.update(|_, tx| tx.scroll_into_view("git-worktree-trigger"));
     rt.frame(0.0);
     rt.click("git-worktree-trigger");
@@ -378,6 +404,7 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
     assert!(!rt.state.git.owner.as_ref().unwrap().picker);
     assert_eq!(rt.state.git.owner.as_ref().unwrap().slug, "other");
 
+    // Uninitialized folder: Tab reveals Initialize Git inside the single outer scroller.
     rt.update(|s, _| {
         let owner = s.git.owner.as_mut().unwrap();
         owner.mode = Mode::Changes;
@@ -403,8 +430,9 @@ fn small_height_files_panel_reaches_changes_commits_and_git_init_actions() {
     });
     rt.frame(0.0);
     assert!(rt.state.git.owner.as_ref().unwrap().can_mutate());
-    rt.update(|_, tx| tx.scroll_into_view("git-init"));
+    rt.update(|_, tx| tx.focus("git-mode-segment1", true));
     rt.frame(0.0);
+    tab_to(&mut rt, "git-init", false);
     rt.click("git-init");
     assert_eq!(
         rt.state.git.owner.as_ref().unwrap().requests.mutation,

@@ -62,8 +62,7 @@ fn focus_result(s: &mut State, indices: impl Iterator<Item = usize>, tx: &mut Tx
     ui.content_search.selected = Some(index);
     let key = format!("files-content-search-result-{index}");
     tx.focus_when_shown(&key, true);
-    files_panel::reveal_viewport(tx, SCROLL_KEY);
-    tx.scroll_into_view_in(SCROLL_KEY, key);
+    files_panel::reveal_item(tx, key);
     true
 }
 
@@ -207,7 +206,7 @@ pub(super) fn saved_results_bar(s: &State, ui: &Ui, touch: bool, rtl: bool) -> O
     ))
 }
 
-pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
+pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool, scroll_panel: bool) -> El {
     let scope = s.input_scope.clone();
     let header = if ui.content_search.busy() {
         search_theme::loading_bar(
@@ -359,9 +358,11 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
         }
     }
 
-    rune::col().full_width().remaining().child(header).child(
-        files_panel::saved_scroll::<State>(SCROLL_KEY, &ui.content_search.scroll)
-            .child(body)
-            .hover_scrollbar(),
-    )
+    files_panel::body_column(scroll_panel)
+        .child(header)
+        .child(files_panel::viewport(
+            files_panel::saved_scroll::<State>(SCROLL_KEY, &ui.content_search.scroll, scroll_panel)
+                .child(body),
+            scroll_panel,
+        ))
 }
