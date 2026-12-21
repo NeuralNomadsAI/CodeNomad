@@ -39,11 +39,12 @@ fn projects_automation_and_strips_internal_fields() {
         "status": "active",
         "trigger": { "type": "every", "every": "15 minutes", "tz": "Europe/Paris" },
         "tz": "Europe/Paris",
-        "action": { "type": "prompt", "prompt": "Check", "to": { "session": "ses_abc" } },
+        "action": { "type": "prompt", "prompt": "Check", "to": { "subagent": "reviewer", "model": "google/gemini-helium#high" } },
         "runCount": 36,
         "nextDueAt": "2026-11-28T21:38:00.000Z",
         "lastRunAt": 1700000000000i64,
         "lastOutcome": "fired",
+        "timeout": "5 minutes",
         "time": { "created": 1700000000000i64, "updated": 1700000005000i64 },
         "secret": "drop-me"
     });
@@ -51,6 +52,9 @@ fn projects_automation_and_strips_internal_fields() {
     assert_eq!(projected.session_id.as_deref(), Some("ses_abc"));
     assert_eq!(projected.automation["id"], "aut_watch_1");
     assert_eq!(projected.automation["runCount"], 36);
+    assert_eq!(projected.automation["action"]["target"]["subagent"], "reviewer");
+    assert_eq!(projected.automation["action"]["target"]["model"], "google/gemini-helium#high");
+    assert_eq!(projected.automation["timeout"], "5 minutes");
     assert!(projected.automation["nextDueAt"].as_f64().is_some());
     assert!(projected.automation.get("secret").is_none());
 }

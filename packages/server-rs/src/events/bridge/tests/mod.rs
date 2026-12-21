@@ -43,6 +43,7 @@ fn lanes_follow_the_reference_event_keys() {
     let key = |event: Value| lane(&event);
     assert_eq!(key(json!({"type":"session.text.delta","data":{"sessionID":"ses_a"}})), "session:ses_a");
     assert_eq!(key(json!({"type":"form.created","data":{"form":{"sessionID":"ses_a"}}})), "session:ses_a");
+    assert_eq!(key(json!({"type":"experimental.job.updated","data":{"info":{"id":"job_1","sessionID":"ses_job"}}})), "session:ses_job");
     assert_eq!(key(json!({"type":"pty.updated","data":{"info":{"id":"pty_1"}}})), "pty:pty_1");
     assert_eq!(key(json!({"type":"shell.created","data":{"id":"sh_1"}})), "shell:sh_1");
     let located = |dir: &str| json!({"type":"file.edited","location":{"directory":dir},"data":{"sessionID":"global"}});

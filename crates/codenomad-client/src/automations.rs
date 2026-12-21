@@ -122,6 +122,7 @@ pub enum AutomationAction {
         prompt: String,
         target_session: Option<String>,
         target_subagent: Option<String>,
+        target_model: Option<String>,
     },
     Code {
         code: String,
@@ -145,6 +146,7 @@ pub struct SessionAutomation {
     pub last_outcome: Option<AutomationOutcome>,
     pub last_output: Option<String>,
     pub expires: Option<f64>,
+    pub timeout: Option<String>,
     pub state_json: Option<String>,
     /// A run is in progress (OpenCode 2.4.6 and later report it).
     pub running: bool,
@@ -478,6 +480,7 @@ pub fn parse_automation(value: &Value) -> Option<SessionAutomation> {
             prompt: act["prompt"].as_str()?.to_owned(),
             target_session: act["target"]["session"].as_str().map(str::to_owned),
             target_subagent: act["target"]["subagent"].as_str().map(str::to_owned),
+            target_model: act["target"]["model"].as_str().map(str::to_owned),
         },
         "code" => AutomationAction::Code {
             code: act["code"].as_str()?.to_owned(),
@@ -503,6 +506,7 @@ pub fn parse_automation(value: &Value) -> Option<SessionAutomation> {
             .and_then(AutomationOutcome::parse),
         last_output: value["lastOutput"].as_str().map(str::to_owned),
         expires: value["expires"].as_f64().filter(|n| n.is_finite()),
+        timeout: value["timeout"].as_str().map(str::to_owned),
         state_json: value["stateJson"].as_str().map(str::to_owned),
         running: value["running"].as_bool().unwrap_or(false),
         created_at,
@@ -599,7 +603,8 @@ mod tests {
             "status": status,
             "trigger": { "type": "every", "every": "15 minutes" },
             "tz": "Europe/Paris",
-            "action": { "type": "prompt", "prompt": "Ping" },
+            "action": { "type": "prompt", "prompt": "Ping", "target": { "subagent": "reviewer", "model": "google/gemini-helium" } },
+            "timeout": "90 seconds",
             "runCount": 3,
             "nextDueAt": due,
             "lastOutcome": outcome,
@@ -628,6 +633,10 @@ mod tests {
         sort_live(&mut live);
         let ids: Vec<&str> = live.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec!["aut_fail", "aut_soon", "aut_late", "aut_paused"]);
+        assert_eq!(live[0].timeout.as_deref(), Some("90 seconds"));
+        assert!(
+            matches!(&live[0].action, AutomationAction::Prompt { target_model: Some(m), .. } if m == "google/gemini-helium")
+        );
     }
 
     #[test]

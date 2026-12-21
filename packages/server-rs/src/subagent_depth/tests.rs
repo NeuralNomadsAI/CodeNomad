@@ -493,3 +493,20 @@ fn host_replacement_is_atomic_and_fenced() {
     assert!(targets.len() == 2 && targets[1].io.ends_with("opencode.jsonc") && targets[1].exists);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn global_location_exposes_nested_opencode_when_present() {
+    let dir = crate::shared::test_dir("depth-global-nested").to_string_lossy().into_owned();
+    std::fs::write(Style::host().join(&dir, "opencode.json"), "{}").unwrap();
+    let absent = resolve_targets(Style::host(), &dir, &dir, &[], false).unwrap();
+    assert_eq!(absent.len(), 1);
+    assert!(!absent[0].project);
+    let nested_dir = Style::host().join(&dir, ".opencode");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    std::fs::write(Style::host().join(&nested_dir, "opencode.jsonc"), "{}").unwrap();
+    let present = resolve_targets(Style::host(), &dir, &dir, &[], false).unwrap();
+    assert_eq!(present.len(), 2);
+    assert!(!present[0].project && present[0].io.ends_with("opencode.json"));
+    assert!(present[1].project && present[1].exists && present[1].io.ends_with("opencode.jsonc"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
