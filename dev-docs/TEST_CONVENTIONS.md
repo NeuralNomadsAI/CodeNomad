@@ -33,9 +33,11 @@ bun test --timeout 60000 ./packages/opencode-plugins/src/automation/page/native-
   a failure to observe `traverse`, a missing `load`, a wrong `reload` flag and
   a mismatch between the two visit signals. The case sets a 15-second test
   timeout and a 3-second Playwright page default. On a timeout waiting for the
-  next `load`, compare the guest's click or submit, requests and navigation
-  commit with the wrapper's visit signals. For example, `#save-link` should
-  issue `POST .../save` before navigating to `.../next`. A commit with both
+  next `load`, compare the guest's input, requests and navigation commit
+  with the wrapper's visit signals. Both frames fit the controls without
+  scrolling. For `#save`, look for `pointerdown`, `click` and `submit`;
+  `#save-link` goes straight from `click` to the save. Both issue
+  `POST .../save` before navigating to `.../next`. A commit with both
   signals shifts the investigation to delivery of the incoming document's
   `load` and the wrapper's wait. The wrapper snapshot is taken after failure
   and can include a late result.
