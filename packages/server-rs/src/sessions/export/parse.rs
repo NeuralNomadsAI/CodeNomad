@@ -7,7 +7,7 @@ use axum::{Json, http::StatusCode as Status};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 
-use crate::{Error, error};
+use crate::{Error, error, fs_util::node_path::Style};
 
 pub const MAX_SESSION_EXPORT_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const MAX_UPSTREAM_EXPORT_BYTES: usize = MAX_SESSION_EXPORT_BYTES + 4 * 1024;
@@ -61,6 +61,24 @@ pub(super) fn parse_sanitize_query(raw: Option<&str>) -> Result<bool, Error> {
     }
 }
 
+fn normalize_directory(style: Style, raw: &str) -> String {
+    let mut s = if style == Style::Win32 { raw.replace('\\', "/") } else { raw.to_owned() };
+    while s.len() > 1 && s.ends_with('/') {
+        if style == Style::Win32 && s.len() == 3 && s.as_bytes()[1] == b':' {
+            break;
+        }
+        s.pop();
+    }
+    if style == Style::Win32 { s.to_ascii_lowercase() } else { s }
+}
+
+fn reveals_cleartext_directory(exported: &str, expected: &str) -> bool {
+    let style = Style::host();
+    let exported_norm = normalize_directory(style, exported);
+    let expected_norm = normalize_directory(style, expected);
+    exported_norm == expected_norm || (expected_norm.len() > 1 && exported_norm.contains(&expected_norm))
+}
+
 /// Validates and extracts the unwrapped `{ "info", "messages" }` JSON bytes from OpenCode's
 /// `{ "data": ... }` response without dropping unknown fields.
 pub(super) fn unwrap_and_validate(
@@ -90,8 +108,14 @@ pub(super) fn unwrap_and_validate(
         return Err(invalid());
     }
     // `sanitize=true` rewrites `info.location.directory` to a redacted path; scope for sanitized
-    // exports is established strictly from the authoritative `/api/session/{id}` record.
-    if !sanitize && transfer.info.location.directory != expected_directory {
+    // exports is established strictly from the authoritative `/api/session/{id}` record. If
+    // upstream ignores `sanitize=true` and returns the cleartext directory, fail closed rather
+    // than returning an unredacted payload as sanitized.
+    if sanitize {
+        if reveals_cleartext_directory(&transfer.info.location.directory, expected_directory) {
+            return Err(error(Status::BAD_GATEWAY, "Session export was not sanitized"));
+        }
+    } else if transfer.info.location.directory != expected_directory {
         return Err(error(Status::BAD_GATEWAY, "Session export location mismatch"));
     }
     if !transfer.messages.get().trim_start().starts_with('[') {

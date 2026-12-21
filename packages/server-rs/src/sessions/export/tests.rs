@@ -323,6 +323,16 @@ async fn never_retries_sanitized_failure_in_plaintext_and_maps_errors_and_mismat
     let (status, _, _) = call_route(app, &wid.to_string(), "ses_ok", None).await;
     assert_eq!(status, Status::BAD_GATEWAY);
     let _ = std::fs::remove_dir_all(&dir);
+
+    // Upstream ignores sanitize=true and returns cleartext directory -> 502 (never saved as sanitized).
+    let (app, wid, dir, _) = setup_fixture("session-export-unsanitized-leak", |d| {
+        d.export_body = Some(sample_transfer("ses_ok", "proj_alpha", &d.session_dir, false));
+    })
+    .await;
+    let (status, _, bytes) = call_route(app, &wid.to_string(), "ses_ok", Some("sanitize=true")).await;
+    assert_eq!(status, Status::BAD_GATEWAY);
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["error"], "Session export was not sanitized");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
