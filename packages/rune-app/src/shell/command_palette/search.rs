@@ -84,14 +84,14 @@ pub(super) struct PreparedQuery {
     tokens: Vec<QueryTerm>,
 }
 
-enum QueryParse {
+pub(super) enum QueryParse {
     Empty,
     NoMatch,
     Ready(PreparedQuery),
 }
 
 impl PreparedQuery {
-    fn parse(locale: &str, raw_query: &str) -> QueryParse {
+    pub(super) fn parse(locale: &str, raw_query: &str) -> QueryParse {
         if raw_query.len() > MAX_RAW_QUERY_BYTES {
             return QueryParse::NoMatch;
         }

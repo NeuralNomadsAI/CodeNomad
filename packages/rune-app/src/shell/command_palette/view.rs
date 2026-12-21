@@ -1,7 +1,8 @@
 use super::{
-    CLOSE_KEY, FIELD, actions, blocked_by_higher_modal, close, commands::Category, execute_by_id,
-    handle_key, item_key, palette_open, prune_confirm_open, resolved_selection, toggle,
-    visible_commands,
+    CLOSE_KEY, FIELD, actions, blocked_by_higher_modal, close, execute_by_entry, handle_key,
+    palette_open, prune_confirm_open,
+    targets::{Group, resolve_selection},
+    toggle, visible_entries,
 };
 use crate::{
     State, screen, settings,
@@ -45,9 +46,9 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         .unwrap_or_else(|| s.input_scope.clone());
     let render_locale = locale();
     let title = t("commandPalette.title");
-    let items = visible_commands(s);
-    let selected = resolved_selection(&items, palette.selected_id);
-    let active_descendant = selected.map(|index| item_key(items[index].id));
+    let items = visible_entries(s);
+    let selected = resolve_selection(&items, palette.selected.as_ref());
+    let active_descendant = selected.map(|index| items[index].row_key());
     let search_field = layout::hinted_field(&palette.query, t("commandPalette.searchPlaceholder"))
         .label(t("commandPalette.searchPlaceholder"))
         .input_mode(QUERY_INPUT_MODE)
@@ -64,7 +65,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             }
         })
         .on_change(screen::action_tx(&scope, |s, tx| {
-            s.command_palette.selected_id = None;
+            s.command_palette.selected = None;
             s.command_palette.ignore_pointer_hover = true;
             tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
         }))
@@ -93,18 +94,20 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         );
     } else {
         let shortcut_budget = theme::shortcut_width_budget(palette.viewport.0);
-        let mut active_category: Option<Category> = None;
+        let mut active_group: Option<Group> = None;
         for (index, item) in items.iter().enumerate() {
-            if active_category != Some(item.category) {
-                active_category = Some(item.category);
-                rows.push(theme::category_heading(item.category.label()));
+            if active_group != Some(item.group) {
+                active_group = Some(item.group);
+                rows.push(theme::category_heading(item.group.label()));
             }
-            let id = item.id;
+            let row_key = item.row_key();
+            let hover_id = item.id.clone();
+            let press_id = item.id.clone();
             let shortcut = item.shortcut(s);
             let hover_scope = scope.clone();
             let press_scope = scope.clone();
             let mut row_el = theme::command_row(
-                item_key(id),
+                row_key,
                 item.label.as_ref(),
                 item.description.as_deref(),
                 shortcut.as_deref(),
@@ -116,19 +119,20 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                         && s.current_scope(&hover_scope)
                         && !s.command_palette.ignore_pointer_hover
                     {
-                        s.command_palette.selected_id = Some(id);
+                        s.command_palette.selected = Some(hover_id.clone());
                     }
                 },
                 move |s: &mut State, tx| {
                     if s.current_scope(&press_scope) {
                         with_locale(render_locale, || {
-                            execute_by_id(s, id, tx);
+                            execute_by_entry(s, &press_id, tx);
                         });
                     }
                 },
             );
             if !item.disabled {
                 let move_scope = scope.clone();
+                let move_id = item.id.clone();
                 row_el = row_el.on_pointer_move(move |s: &mut State, p| {
                     if !s.current_scope(&move_scope) {
                         return;
@@ -137,7 +141,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                     if s.command_palette.last_pointer_pos != Some(pos) {
                         s.command_palette.last_pointer_pos = Some(pos);
                         s.command_palette.ignore_pointer_hover = false;
-                        s.command_palette.selected_id = Some(id);
+                        s.command_palette.selected = Some(move_id.clone());
                     }
                 });
             }
@@ -154,7 +158,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         clear_label,
         screen::action_tx(&scope, |s, tx| {
             s.command_palette.query = rune::TextEdit::new("");
-            s.command_palette.selected_id = None;
+            s.command_palette.selected = None;
             s.command_palette.ignore_pointer_hover = true;
             tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
             tx.focus(FIELD, tx.focus_visible());

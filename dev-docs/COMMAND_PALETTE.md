@@ -1,6 +1,13 @@
 # Command Palette
 
-The Command Palette (`packages/rune-app/src/shell/command_palette/`) discovers and executes scoped application commands, Settings navigation actions and quick preference toggles using the shared chrome in `crates/rune-theme-codenomad/src/shell/command_palette.rs`.
+The Command Palette (`packages/rune-app/src/shell/command_palette/`) discovers and executes scoped application commands, Settings navigation actions, quick preference toggles and navigation to already-loaded sessions across open authorized tabs using the shared chrome in `crates/rune-theme-codenomad/src/shell/command_palette.rs`.
+
+## Loaded-session targets
+
+- `packages/rune-app/src/workspace/state/session_targets.rs` provides read-only enumeration (`visit_loaded_session_targets`) and activation-time revalidation (`open_session_target`) over loaded, unarchived sessions belonging to open authorized project tabs in the current window. It reuses `strip::entry_stopped`, `strip::nested_open_tab_directories`, `catalogue::families::{exact_key, path_within_or_equal}` and `Ui::entry_can_change_session` without cloning session lists or issuing network reads.
+- Enumeration skips blank, SideCar, deferred-closing, stopped, unrestored (`cache.is_none()`), `background_only`, unauthenticated, attestation-revoked and server-mismatch tabs, enforces `settings::multi_backend` and host server-support flags for saved servers, and excludes archived sessions (and descendants of archived roots), deleting sessions, local draft IDs and `ses_cn_schedule_*` internal sessions.
+- Each target carries an opaque `SessionTarget` binding `tab_key`, `occurrence`, `workspace_id`, `folder`, `backend_id`, `backend_url`, `server_id` and `session_id` so duplicate folder occurrences and identical `ses_…` IDs across distinct servers stay isolated.
+- `open_session_target` revalidates authorization, target identity, placement, non-modal confirmation guards and `hooks::modal_open`, advances `s.notifications.supersede_navigation()`, routes through `tabs::select_destination` and `hooks::launcher_choose_destination`, and protects composer drafts, dirty file editors and open confirmations.
 
 ## Settings navigation targets
 
@@ -21,19 +28,21 @@ Settings section entries carry `settings.title` as search context and their sect
 
 ## Search and ranking
 
-`packages/rune-app/src/shell/command_palette/search.rs` implements bounded ranking over `(FieldRole, &str)` fields (`Primary`, `Alias`, `Secondary`, `Context`) via `PreparedQuery`, `SearchScratch` and `rank_indices`:
+`packages/rune-app/src/shell/command_palette/search.rs` implements bounded ranking over `(FieldRole, &str)` fields (`Primary`, `Alias`, `Secondary`, `Context`) via `PreparedQuery`, `SearchScratch`, `rank_scored` and `rank_indices`. `packages/rune-app/src/shell/command_palette/targets.rs` unifies commands and loaded-session targets (and serves as the `Group` / `EntryId` extension point for future file targets) into one list ranked through `search::rank_scored`:
 
-- **Empty query**: whitespace-only input returns items in canonical category order with category headings.
-- **Category grouping during search**: matching categories are ordered by their highest-ranked result (ties preserve canonical category order), and matches within each category are ordered by rank so every matching category heading appears once and keyboard navigation follows the exact displayed order.
+- **Empty query**: whitespace-only input returns commands only in canonical category order with category headings.
+- **Session targets on non-empty valid queries**: `targets::visible_entries` pre-filters borrowed `LoadedSessionCandidate` rows from `workspace::visit_loaded_session_targets` and ranks matching commands and sessions together under a distinct localized `commandPalette.category.sessions` group. Queries containing a `ses_…` token (or exact session ID) promote the session ID to `FieldRole::Primary` and show the ID in the row detail; visible homonyms also append the ID alongside the disambiguated project/server label.
+- **Category grouping during search**: matching groups are ordered by their highest-ranked result (ties preserve canonical order), and matches within each group are ordered by rank so every matching heading appears once and keyboard navigation follows the exact displayed order.
 - **Unicode matching**: contiguous matching delegates to Rune Kit's `Fold::for_language(locale)`, `FoldSearcher::find_into` and reusable `FoldScratch` (re-exported from `crates/rune-theme-codenomad/src/shell/command_palette.rs`), providing Unicode full case folding, Turkic dotted/dotless `I`, NFC/NFD equivalence, asymmetric accent folding, ligatures and width normalization with exact source byte ranges.
 - **Multi-word matching**: splits on whitespace (AND across tokens, in any order) and boosts matches of the whitespace-collapsed full query without penalizing phrases on negative subsequence scores.
-- **Ranking order**: prioritizes `Exact` > `Prefix` > `WordPrefix` > `Substring` > `Subsequence`, and `Primary` (label) > `Alias` (keywords) > `Secondary` (description) > `Context` (category and Settings parent context). Subsequence matching runs only on `Primary` and `Alias` fields and delegates directly to Rune Kit's `score_combobox_match`.
+- **Ranking order**: prioritizes `Exact` > `Prefix` > `WordPrefix` > `Substring` > `Subsequence`, and `Primary` (label) > `Alias` (keywords) > `Secondary` (description) > `Context` (category, project/server and Settings parent context). Subsequence matching runs only on `Primary` and `Alias` fields and delegates directly to Rune Kit's `score_combobox_match`.
 - **Bounds and stability**: raw queries over `MAX_RAW_QUERY_BYTES` (512, checked before trimming), trimmed queries over `MAX_QUERY_BYTES` (256), `MAX_QUERY_CHARS` (128) or `MAX_QUERY_TOKENS` (12), or non-empty queries with no match (including lone combining marks) return empty so activation stays inert. Fields are bounded to `MAX_FIELD_BYTES` (512) on UTF-8 boundaries, and subsequence queries are capped at 64 characters. Ties preserve canonical input order.
 
 ## Keyboard, shortcuts and accessibility
 
-- Typing updates the filtered list and `activeDescendant` on the search input without executing any command. Activation requires explicit `Enter` (non-repeat, when focus is outside the close button) or a pointer click on an enabled row.
+- Typing updates the filtered list and `activeDescendant` on the search input without executing any command or issuing network requests. Activation requires explicit `Enter` (non-repeat, when focus is outside the close button) or a pointer click on an enabled row.
+- Selection is keyed by stable `EntryId` (command ID or full `SessionTarget`). If an explicitly selected target disappears before activation, `resolve_selection` returns `None` so `Enter` stays inert instead of falling back to another action.
 - When the top search result is a disabled exact match, default selection stays on that row so `Enter` remains inert instead of implicitly running another command.
 - `ArrowDown`, `ArrowUp`, `Home`, `End` navigate all visible rows (including disabled rows so their states remain reachable) and suppress stale hover updates under a stationary pointer. Disabled rows stay inert on `Enter` and click.
 - Effective shortcuts resolve live through `settings::shortcut_label`, reflect overrides and disabled bindings, and expose assistive metadata through `El::shortcut_hint` while keeping row accessible names independent of the binding.
-- Regression coverage lives in `packages/rune-app/src/shell/command_palette/search_tests.rs`, alongside `tests.rs`, `behavior_tests.rs` and `p0_tests.rs`.
+- Regression coverage lives in `packages/rune-app/src/workspace/state/tests/session_targets.rs`, `packages/rune-app/src/shell/command_palette/target_tests.rs`, `search_tests.rs`, `tests.rs`, `behavior_tests.rs` and `p0_tests.rs`.

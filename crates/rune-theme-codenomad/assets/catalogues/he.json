@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "מופע",
   "commandPalette.category.other": "אחר",
   "commandPalette.category.session": "סשן",
+  "commandPalette.category.sessions": "סשנים פתוחים",
   "commandPalette.category.system": "מערכת",
   "commandPalette.description": "חיפוש והפעלה של פקודות",
   "commandPalette.empty": "לא נמצאו פקודות עבור \"{query}\"",

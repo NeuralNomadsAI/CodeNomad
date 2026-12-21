@@ -58,7 +58,11 @@ impl CommandItem {
         (!label.is_empty()).then_some(label)
     }
 
-    fn rank(&self, query: &PreparedQuery, scratch: &mut SearchScratch) -> Option<MatchRank> {
+    pub(super) fn rank(
+        &self,
+        query: &PreparedQuery,
+        scratch: &mut SearchScratch,
+    ) -> Option<MatchRank> {
         let mut fields = Vec::with_capacity(8);
         fields.push((FieldRole::Primary, self.label.as_ref()));
         for kw in self

@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "Instanz",
   "commandPalette.category.other": "Andere",
   "commandPalette.category.session": "Sitzung",
+  "commandPalette.category.sessions": "Offene Sitzungen",
   "commandPalette.category.system": "System",
   "commandPalette.description": "Befehle suchen und ausführen",
   "commandPalette.empty": "Keine Befehle für \"{query}\" gefunden",

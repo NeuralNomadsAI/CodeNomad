@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "Экземпляр",
   "commandPalette.category.other": "Другое",
   "commandPalette.category.session": "Сессия",
+  "commandPalette.category.sessions": "Открытые сессии",
   "commandPalette.category.system": "Система",
   "commandPalette.description": "Поиск и запуск команд",
   "commandPalette.empty": "Команды по запросу \"{query}\" не найдены",

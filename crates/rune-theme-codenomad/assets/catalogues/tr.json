@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "Örnek",
   "commandPalette.category.other": "Diğer",
   "commandPalette.category.session": "Oturum",
+  "commandPalette.category.sessions": "Açık oturumlar",
   "commandPalette.category.system": "Sistem",
   "commandPalette.description": "Komutları ara ve çalıştır",
   "commandPalette.empty": "\"{query}\" için komut bulunamadı",

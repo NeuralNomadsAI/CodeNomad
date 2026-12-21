@@ -217,13 +217,25 @@ fn keyboard_navigation_wraps_and_executes_real_commands_with_guards() {
     assert!(ids.len() >= 5);
 
     send_key(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.last().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.last().copied()
+    );
     send_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.first().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.first().copied()
+    );
     send_key(&mut rt, Key::End, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.last().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.last().copied()
+    );
     send_key(&mut rt, Key::Home, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, ids.first().copied());
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        ids.first().copied()
+    );
 
     // Filter to "Next Tab" and press Enter -> switches active tab and closes palette.
     rt.paste("Next Tab");
@@ -473,10 +485,10 @@ fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_saf
     );
     send_key(&mut rt, Key::Down, Mods::default());
     assert!(is_open(&rt.state));
-    let before = rt.state.command_palette.selected_id;
+    let before = rt.state.command_palette.selected_command_id();
     send_key(&mut rt, Key::Down, Mods::default());
     assert!(is_open(&rt.state));
-    assert_ne!(rt.state.command_palette.selected_id, before);
+    assert_ne!(rt.state.command_palette.selected_command_id(), before);
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!is_open(&rt.state));
 
@@ -573,7 +585,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // ArrowDown updates activeDescendant to the second row.
     send_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(second_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(second_id)
+    );
     assert_eq!(
         search_active_descendant(&rt).as_deref(),
         Some(second_key.as_str()),
@@ -582,7 +597,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // End reveals the last row inside the list viewport and updates activeDescendant.
     send_key(&mut rt, Key::End, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(last_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(last_id)
+    );
     let last_el_after_end = rt
         .elements()
         .into_iter()
@@ -605,7 +623,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // Home scrolls back to the top and updates activeDescendant to the first row.
     send_key(&mut rt, Key::Home, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(first_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(first_id)
+    );
     let first_el_after_home = rt
         .elements()
         .into_iter()
@@ -622,7 +643,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
 
     // ArrowUp wraps to the last row and scrolls it into view; ArrowDown wraps back to the first.
     send_key(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(last_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(last_id)
+    );
     let last_el_after_wrap = rt
         .elements()
         .into_iter()
@@ -633,7 +657,10 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
         "ArrowUp wrap must reveal the last row"
     );
     send_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.command_palette.selected_id, Some(first_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(first_id)
+    );
     let first_el_after_wrap = rt
         .elements()
         .into_iter()
@@ -713,7 +740,10 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
         .expect("second enabled command row visible");
     rt.pointer_move(px, py);
     settle(&mut rt);
-    assert_eq!(rt.state.command_palette.selected_id, Some(second_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(second_id)
+    );
     assert_eq!(
         search_active_descendant(&rt).as_deref(),
         Some(second_key.as_str())
@@ -726,7 +756,7 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
         rt.frame(1.0 / 60.0);
     }
     assert_eq!(
-        rt.state.command_palette.selected_id,
+        rt.state.command_palette.selected_command_id(),
         Some(last_id),
         "scroll-retargeted hover under a stationary pointer must not overwrite End selection"
     );
@@ -739,7 +769,10 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
     // A duplicate pointer event at the exact same coordinates must still not steal selection.
     rt.pointer_move(px, py);
     settle(&mut rt);
-    assert_eq!(rt.state.command_palette.selected_id, Some(last_id));
+    assert_eq!(
+        rt.state.command_palette.selected_command_id(),
+        Some(last_id)
+    );
 
     // Genuine pointer movement onto a scrolled-in enabled row re-enables hover selection.
     let scrolled_enabled = enabled
@@ -758,7 +791,7 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
     rt.pointer_move(mx, my);
     settle(&mut rt);
     assert_eq!(
-        rt.state.command_palette.selected_id,
+        rt.state.command_palette.selected_command_id(),
         Some(scrolled_enabled.id),
         "moving the pointer after scrolling to End must select the row under the moved cursor"
     );
@@ -773,7 +806,7 @@ fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection()
         rt.frame(1.0 / 60.0);
     }
     assert_eq!(
-        rt.state.command_palette.selected_id,
+        rt.state.command_palette.selected_command_id(),
         Some(first_id),
         "stationary pointer must not override Home selection after scrolling back to top"
     );
