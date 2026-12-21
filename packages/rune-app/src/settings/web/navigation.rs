@@ -68,21 +68,25 @@ pub(super) fn compact_touch(touch: bool) -> bool {
 }
 
 pub(in crate::settings) fn open_section(s: &mut State, requested: Section) {
-    let panel = &mut s.settings.web;
-    if panel.is_closing() {
+    if s.settings.web.is_closing() {
         return;
     }
-    panel.deferred_open = None;
     let (allowed, defer_local) = {
         let prefs = s.settings.shared.borrow();
-        let allowed = panel.can_open_section(&prefs, requested);
+        let allowed = if requested == Section::Stats {
+            super::super::stats::supported_in_state(s, &prefs)
+        } else {
+            s.settings.web.can_open_section(&prefs, requested)
+        };
         let defer = !allowed
             && matches!(requested, Section::Remote | Section::OpenCode)
             && prefs.backend.is_some()
-            && !panel.scope.local_unsupported(&prefs)
-            && !panel.scope.local_failed(&prefs);
+            && !s.settings.web.scope.local_unsupported(&prefs)
+            && !s.settings.web.scope.local_failed(&prefs);
         (allowed, defer)
     };
+    let panel = &mut s.settings.web;
+    panel.deferred_open = None;
     let target = resolve_requested_section(requested, allowed);
     if target != panel.section
         && (panel.config_files.busy()

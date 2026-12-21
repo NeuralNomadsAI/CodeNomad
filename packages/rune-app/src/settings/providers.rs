@@ -65,10 +65,25 @@ impl Target {
         }
     }
 
+    pub(super) fn capture_backend<'a>(
+        s: &'a State,
+        prefs: &'a super::Preferences,
+    ) -> Option<&'a Backend> {
+        if let Some(l) = s.screen.launcher() {
+            l.project.as_ref()?;
+            l.connection.as_ref()
+        } else {
+            prefs.backend.as_ref()
+        }
+    }
+
     pub fn capture(s: &State) -> Option<Self> {
-        let (backend, workspace, session, owned_tab, observed, host_online, native_online) =
+        let backend = {
+            let prefs = s.settings.shared.borrow();
+            Self::capture_backend(s, &prefs)?.clone()
+        };
+        let (workspace, session, owned_tab, observed, host_online, native_online) =
             if let Some(l) = s.screen.launcher() {
-                let backend = l.connection.clone()?;
                 let workspace = l.project.as_ref()?.id.clone();
                 let session = s
                     .workspace
@@ -88,7 +103,6 @@ impl Target {
                     .and_then(|watch| watch.native_connected(&workspace))
                     .unwrap_or(true);
                 (
-                    backend,
                     workspace,
                     session,
                     true,
@@ -97,7 +111,6 @@ impl Target {
                     native_online,
                 )
             } else {
-                let backend = super::bound_backend(s)?;
                 let (workspace, session) = (backend.workspace.clone(), backend.session.clone());
                 let prefs = s.settings.shared.borrow();
                 let transport_lost = prefs.is_transport_lost();
@@ -117,7 +130,6 @@ impl Target {
                 };
                 let native_online = prefs.is_native_stream_online(&workspace);
                 (
-                    backend,
                     workspace,
                     (!session.is_empty()).then_some(session),
                     false,

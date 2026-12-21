@@ -310,6 +310,7 @@ fn settings_navigation_commands_are_localized_and_deduplicated() {
     for locale in SUPPORTED_LOCALES {
         strings::with_locale(locale, || {
             let items = commands::collect(&s);
+            let entries = visible_entries_for_query(&s, "");
             let mut seen = HashSet::new();
             for item in &items {
                 assert!(
@@ -352,7 +353,13 @@ fn settings_navigation_commands_are_localized_and_deduplicated() {
                 ) {
                     assert_eq!(item.category, commands::Category::System);
                     assert_eq!(item.shortcut_id, None);
-                    assert_eq!(item.shortcut(&s), None);
+                    assert_eq!(
+                        entries
+                            .iter()
+                            .find(|entry| entry.command_id() == Some(id))
+                            .and_then(|entry| entry.shortcut(&s)),
+                        None
+                    );
                 }
             }
         });
@@ -567,10 +574,270 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
         json!({ "open-about": [{ "key": "F7" }] }),
     );
     let about = strings::with_locale("en", || {
-        commands::collect(&rt_shortcut.state)
+        visible_entries_for_query(&rt_shortcut.state, "")
             .into_iter()
-            .find(|c| c.id == "open-about")
+            .find(|c| c.command_id() == Some("open-about"))
             .unwrap()
     });
     assert_eq!(about.shortcut(&rt_shortcut.state).as_deref(), Some("F7"));
+}
+
+#[test]
+fn search_only_settings_sections_keep_empty_catalog_unchanged_and_localize_across_locales() {
+    let mut s = workspace_state(1);
+    let expected_ids: Vec<&str> = settings::PaletteSection::ALL
+        .into_iter()
+        .map(settings::PaletteSection::nav_key)
+        .collect();
+    assert_eq!(
+        expected_ids,
+        [
+            "settings-conversation",
+            "settings-hotkeys",
+            "settings-missions",
+            "settings-stats",
+            "settings-advanced",
+        ]
+    );
+
+    // Explicit query parameter is authoritative, never s.command_palette.query.text.
+    s.command_palette.query_for_test("stats");
+    strings::with_locale("en", || {
+        assert!(commands::collect_search_settings_sections(&s, "").is_empty());
+        assert!(commands::collect_search_settings_sections(&s, "   \t  ").is_empty());
+    });
+    s.command_palette.query_for_test("");
+
+    for locale in SUPPORTED_LOCALES {
+        strings::with_locale(locale, || {
+            let base = commands::collect(&s);
+            let base_ids: HashSet<&str> = base.iter().map(|item| item.id).collect();
+            for &id in &expected_ids {
+                assert!(
+                    !base_ids.contains(id),
+                    "search-only `{id}` must stay out of empty catalog in locale {locale}"
+                );
+            }
+
+            let sections = commands::collect_search_settings_sections(&s, "q");
+            let ids: Vec<&str> = sections.iter().map(|item| item.id).collect();
+            assert_eq!(ids, expected_ids);
+
+            let settings_title = strings::t("settings.title");
+            let mut scratch = search::SearchScratch::default();
+            for (item, section) in sections.iter().zip(settings::PaletteSection::ALL) {
+                assert!(!base_ids.contains(item.id));
+                assert_eq!(item.label.as_ref(), section.label());
+                assert!(
+                    !item.label.is_empty()
+                        && !item.label.starts_with("settings.")
+                        && !item.label.starts_with("commands."),
+                    "unlocalized label for `{}` in {locale}: {:?}",
+                    item.id,
+                    item.label
+                );
+                assert_eq!(item.context, Some(settings_title));
+                assert_eq!(item.category, commands::Category::System);
+                assert_eq!(item.shortcut_id, None);
+                assert!(!item.disabled);
+
+                let combined = format!("{settings_title} {}", section.label());
+                let search::QueryParse::Ready(prepared) =
+                    search::PreparedQuery::parse(locale, &combined)
+                else {
+                    panic!("expected ready query for `{combined}` in {locale}");
+                };
+                assert!(
+                    item.rank(&prepared, &mut scratch).is_some(),
+                    "`{}` must match `{combined}` in {locale}",
+                    item.id
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn search_only_settings_sections_respect_target_and_stats_guards_on_collect_and_execute() {
+    let mut bare = init();
+    let mut tx = rune::Tx::default();
+    strings::with_locale("en", || {
+        assert!(commands::collect_search_settings_sections(&bare, "stats").is_empty());
+    });
+    for section in settings::PaletteSection::ALL {
+        commands::execute(&mut bare, section.nav_key(), &mut tx);
+        assert!(
+            !settings::has_window(&bare),
+            "`{}` must stay inert without workspace or bound backend",
+            section.nav_key()
+        );
+    }
+
+    let expected_panes = [
+        ("settings-conversation", "conversation"),
+        ("settings-hotkeys", "hotkeys"),
+        ("settings-missions", "missions"),
+        ("settings-stats", "stats"),
+        ("settings-advanced", "advanced"),
+    ];
+    for (id, pane) in expected_panes {
+        let mut s = workspace_state(1);
+        commands::execute(&mut s, id, &mut tx);
+        assert!(settings::has_window(&s), "`{id}` should open Settings");
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        assert_eq!(settings::preferences_requested(&s), Some(pane));
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        let _ = pane;
+        settings::close(&mut s);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::State;
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            thread,
+        };
+
+        let attest_with = |capabilities_json: &'static str| -> State {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}/", listener.local_addr().unwrap());
+            let body = format!(
+                r#"{{"apiContract":1,"serverId":"palette-stats","capabilities":{capabilities_json}}}"#
+            );
+            let handle = thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 2048];
+                    let _ = stream.read(&mut buf);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+            let mut s = workspace_state(1);
+            let backend = Backend::unauthenticated(&base).unwrap();
+            let _ = crate::platform::block_on(backend.attest_server());
+            let _ = handle.join();
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend.clone());
+            }
+            settings::fixture_backend(&mut s, backend);
+            s
+        };
+
+        let mut without_stats = attest_with(r#"["history-prefetch"]"#);
+        strings::with_locale("en", || {
+            let ids: Vec<&str> =
+                commands::collect_search_settings_sections(&without_stats, "stats")
+                    .into_iter()
+                    .map(|c| c.id)
+                    .collect();
+            assert!(!ids.contains(&"settings-stats"));
+            assert_eq!(
+                ids,
+                [
+                    "settings-conversation",
+                    "settings-hotkeys",
+                    "settings-missions",
+                    "settings-advanced",
+                ]
+            );
+            assert!(
+                !visible_entries_for_query(&without_stats, "stats")
+                    .iter()
+                    .any(|entry| entry.command_id() == Some("settings-stats"))
+            );
+        });
+        commands::execute(&mut without_stats, "settings-stats", &mut tx);
+        assert!(
+            !settings::has_window(&without_stats),
+            "unsupported Stats must stay inert on execute instead of opening General"
+        );
+
+        let mut with_stats = attest_with(r#"["service-usage"]"#);
+        strings::with_locale("en", || {
+            let ids: Vec<&str> = commands::collect_search_settings_sections(&with_stats, "stats")
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+            assert!(ids.contains(&"settings-stats"));
+            assert!(
+                visible_entries_for_query(&with_stats, "stats")
+                    .iter()
+                    .any(|entry| entry.command_id() == Some("settings-stats"))
+            );
+        });
+        commands::execute(&mut with_stats, "settings-stats", &mut tx);
+        assert!(settings::has_window(&with_stats));
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        assert_eq!(settings::preferences_requested(&with_stats), Some("stats"));
+        settings::close(&mut with_stats);
+    }
+
+    // End-to-end palette search: empty query omits search-only sections, non-empty search ranks
+    // and activates them via Enter and pointer click.
+    let s = workspace_state(1);
+    strings::with_locale("en", || {
+        let empty = visible_entries_for_query(&s, "");
+        for section in settings::PaletteSection::ALL {
+            assert!(
+                !empty
+                    .iter()
+                    .any(|entry| entry.command_id() == Some(section.nav_key())),
+                "empty palette must omit `{}`",
+                section.nav_key()
+            );
+        }
+        for (query, expected_id) in [
+            ("settings chat", "settings-conversation"),
+            ("keyboard shortcuts", "settings-hotkeys"),
+            ("missions", "settings-missions"),
+            ("settings stats", "settings-stats"),
+            ("advanced", "settings-advanced"),
+        ] {
+            let matches = visible_entries_for_query(&s, query);
+            assert_groups_contiguous(&matches);
+            assert_eq!(
+                matches.first().and_then(PaletteEntry::command_id),
+                Some(expected_id),
+                "query `{query}` should rank `{expected_id}` first"
+            );
+        }
+    });
+
+    let mut rt_enter = runtime(workspace_state(1));
+    send_key(&mut rt_enter, Key::Command('p'), primary_mods(true));
+    rt_enter.paste("missions");
+    settle(&mut rt_enter);
+    assert_eq!(
+        search_active_descendant(&rt_enter).as_deref(),
+        Some(item_key("settings-missions").as_str())
+    );
+    send_key(&mut rt_enter, Key::Enter, Mods::default());
+    assert!(!is_open(&rt_enter.state));
+    assert!(settings::has_window(&rt_enter.state));
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    assert_eq!(
+        settings::preferences_requested(&rt_enter.state),
+        Some("missions")
+    );
+    settings::close(&mut rt_enter.state);
+
+    let mut rt_click = runtime(workspace_state(1));
+    send_key(&mut rt_click, Key::Command('p'), primary_mods(true));
+    rt_click.paste("settings stats");
+    settle(&mut rt_click);
+    assert!(!settings::has_window(&rt_click.state));
+    click(&mut rt_click, &item_key("settings-stats"));
+    assert!(!is_open(&rt_click.state));
+    assert!(settings::has_window(&rt_click.state));
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    assert_eq!(
+        settings::preferences_requested(&rt_click.state),
+        Some("stats")
+    );
+    settings::close(&mut rt_click.state);
 }

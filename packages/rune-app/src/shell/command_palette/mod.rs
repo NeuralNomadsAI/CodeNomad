@@ -378,7 +378,7 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
     tx.instant();
 }
 
-pub(super) fn execute_by_entry(s: &mut State, id: &EntryId, tx: &mut Tx) -> bool {
+fn execute_by_entry(s: &mut State, id: &EntryId, tx: &mut Tx) -> bool {
     let items = visible_entries(s);
     let Some(item) = items.into_iter().find(|item| &item.id == id) else {
         return false;

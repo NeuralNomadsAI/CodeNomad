@@ -66,7 +66,7 @@ Search for `sstrf` in the [file-search fixture](../packages/rune-app/src/shell/c
 
 ## Settings navigation targets
 
-Settings navigation entries dispatch through the existing `settings::open_*` handlers in `packages/rune-app/src/settings/window.rs`, which route to the native Preferences window on desktop (`open_window` -> `view::navigation::apply_requested_section`) and the inline Settings panel on WebAssembly and mobile (`web::navigation::open_section`). Both hosts apply their own unsaved-draft, busy-state and section-support guards.
+Settings navigation entries dispatch through `settings::open_*` and `settings::open_palette_section` in `packages/rune-app/src/settings/window.rs`, which route to the native Preferences window on desktop (`open_window` -> `view::navigation::apply_requested_section`) and the inline Settings panel on WebAssembly and mobile (`web::navigation::open_section`). Both hosts apply their own unsaved-draft, busy-state and section-support guards.
 
 | Command ID | Handler | Section | Availability / capability guard | Shortcut ID |
 | --- | --- | --- | --- | --- |
@@ -78,8 +78,13 @@ Settings navigation entries dispatch through the existing `settings::open_*` han
 | `open-sidecars` | `settings::open_sidecars` | `Section::SideCars` | Workspace or bound backend | None |
 | `switch-to-info` | `settings::open_opencode` | `Section::OpenCode` | Workspace or bound backend; disabled without `opencode-admin` | `switch-to-info` |
 | `open-about` | `shortcuts::open_about` (`settings::open_info`) | `Section::Info` | Always available | `open-about` |
+| `settings-conversation` | `settings::open_palette_section` | `Section::Conversation` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` | None |
+| `settings-hotkeys` | `settings::open_palette_section` | `Section::Shortcuts` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` | None |
+| `settings-missions` | `settings::open_palette_section` | `Section::Missions` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` | None |
+| `settings-stats` | `settings::open_palette_section` | `Section::Stats` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` (`service-usage` on the `Target::capture_backend` / `prefs.backend` target, revalidated in collection and execution) | None |
+| `settings-advanced` | `settings::open_palette_section` | `Section::Advanced` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` | None |
 
-Settings section entries carry `settings.title` as search context and their section label as an alias when the displayed command label differs, so queries combining Settings and section names resolve cleanly without duplicate commands.
+Settings section entries carry `settings.title` as search context and their section label as an alias when the displayed command label differs, so queries combining Settings and section names resolve cleanly without duplicate commands. The five search-only entries come from the opaque `settings::PaletteSection::ALL` list (`packages/rune-app/src/settings/responsive.rs`), are appended in `targets::visible_entries_for_query` only on `QueryParse::Ready` via `commands::collect_search_settings_sections(s, query)`, keep the empty-query catalog unchanged, and leave `HostSupport`-gated **Servers** and **Config Files** outside this direct search set.
 
 ## Search and ranking
 

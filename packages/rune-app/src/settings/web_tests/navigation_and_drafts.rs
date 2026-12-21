@@ -1,6 +1,7 @@
 use super::super::{
-    responsive::{SECTION_PICKER_TRIGGER_KEY, Section},
+    responsive::{PaletteSection, SECTION_PICKER_TRIGGER_KEY, Section},
     web::{finish_server_open, open, open_section, pairing_required},
+    window::can_open_palette_section,
 };
 use super::{click_key, inline_runtime, press_escape};
 
@@ -257,4 +258,120 @@ fn inline_panel_finish_server_or_sidecar_open_guards_dirty_drafts() {
     click_key(&mut rt, "file-decision-confirm");
     assert!(!rt.state.settings.web.shown());
     assert!(!rt.state.settings.web.general.dirty());
+}
+
+#[test]
+fn inline_panel_palette_sections_open_directly_and_preserve_dirty_guards() {
+    let mut rt = inline_runtime((411.0, 890.0));
+    for section in PaletteSection::ALL {
+        assert!(
+            can_open_palette_section(&rt.state, section),
+            "{section:?} should be openable on inline Settings"
+        );
+        rt.update(|s, _| open_section(s, section.section()));
+        rt.frame(0.02);
+        assert!(rt.state.settings.web.shown());
+        assert_eq!(rt.state.settings.web.section, section.section());
+        assert!(rt.find(section.section().pane_key()).is_some());
+    }
+
+    // Dirty palette draft still guards direct section opening.
+    rt.update(|s, _| open_section(s, Section::General));
+    rt.frame(0.02);
+    click_key(&mut rt, "palette-new");
+    assert!(rt.state.settings.web.general.dirty());
+    rt.update(|s, _| open_section(s, Section::Advanced));
+    rt.frame(0.02);
+    assert_eq!(rt.state.settings.web.section, Section::General);
+    assert_eq!(
+        rt.state.settings.web.pending_section,
+        Some(Section::Advanced)
+    );
+    assert!(rt.state.settings.web.general.dirty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn inline_panel_stats_revalidates_against_active_project_backend() {
+    use crate::files::test_http::{Http, wait};
+    use crate::platform;
+    use serde_json::json;
+
+    let stats = PaletteSection::from_nav_key(Section::Stats.nav_key()).unwrap();
+    let (http_with_stats, http_no_stats) = platform::block_on(async {
+        let with_stats = Http::new().await;
+        let backend = with_stats.backend.clone();
+        let attest = tokio::spawn(async move { backend.attest_server().await.unwrap() });
+        with_stats
+            .accept()
+            .await
+            .reply(
+                200,
+                json!({"apiContract": 1, "serverId": "with-stats", "capabilities": ["service-usage"]}),
+            )
+            .await;
+        assert_eq!(wait(attest).await.unwrap(), "with-stats");
+
+        let no_stats = Http::new().await;
+        let backend = no_stats.backend.clone();
+        let attest = tokio::spawn(async move { backend.attest_server().await.unwrap() });
+        no_stats
+            .accept()
+            .await
+            .reply(
+                200,
+                json!({"apiContract": 1, "serverId": "no-stats", "capabilities": []}),
+            )
+            .await;
+        assert_eq!(wait(attest).await.unwrap(), "no-stats");
+        (with_stats, no_stats)
+    });
+
+    let mut rt = inline_runtime((411.0, 890.0));
+    rt.state
+        .settings
+        .shared
+        .borrow_mut()
+        .bind(Some(http_with_stats.backend.clone()));
+    rt.state.settings.shared.borrow_mut().fixture();
+    rt.state.settings.shared.borrow_mut().fixture_locale("en");
+
+    // Capture a project with service-usage first so provider_target is populated.
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.connection = Some(http_with_stats.backend.clone());
+    launcher.project = Some(crate::catalog::Project {
+        id: "proj-stats".into(),
+        path: "/tmp/stats".into(),
+        temporary: false,
+    });
+    rt.state.screen = crate::screen::Screen::Launcher(Box::new(launcher));
+    assert!(can_open_palette_section(&rt.state, stats));
+    rt.update(|s, _| open_section(s, Section::Stats));
+    rt.frame(0.02);
+    assert_eq!(rt.state.settings.web.section, Section::Stats);
+
+    // Switch active project to a backend without service-usage while stale provider_target remains.
+    if let Some(launcher) = rt.state.screen.launcher_mut() {
+        launcher.connection = Some(http_no_stats.backend.clone());
+    }
+    rt.state.settings.web.shown = false;
+    rt.state.settings.web.section = Section::General;
+    assert!(!can_open_palette_section(&rt.state, stats));
+    rt.update(|s, _| open_section(s, Section::Stats));
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.settings.web.section,
+        Section::General,
+        "Stats open must revalidate against the active project backend instead of stale provider_target"
+    );
+
+    // Switching back to the service-usage backend makes Stats openable again immediately.
+    if let Some(launcher) = rt.state.screen.launcher_mut() {
+        launcher.connection = Some(http_with_stats.backend.clone());
+    }
+    rt.state.settings.web.shown = false;
+    assert!(can_open_palette_section(&rt.state, stats));
+    rt.update(|s, _| open_section(s, Section::Stats));
+    rt.frame(0.02);
+    assert_eq!(rt.state.settings.web.section, Section::Stats);
 }

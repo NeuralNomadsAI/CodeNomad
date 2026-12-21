@@ -1,6 +1,6 @@
 use super::{
     actions,
-    search::{self, FieldRole, MatchRank, PreparedQuery, SearchScratch},
+    search::{FieldRole, MatchRank, PreparedQuery, SearchScratch},
 };
 use crate::{
     State, launcher,
@@ -103,6 +103,31 @@ fn static_item(
         shortcut_id,
         disabled,
     }
+}
+
+fn has_settings_target(s: &State) -> bool {
+    s.workspace.is_some() || settings::bound_backend(s).is_some()
+}
+
+pub(super) fn collect_search_settings_sections(s: &State, query: &str) -> Vec<CommandItem> {
+    if query.trim().is_empty() || !has_settings_target(s) {
+        return Vec::new();
+    }
+    let settings_context = Some(t("settings.title"));
+    settings::PaletteSection::ALL
+        .into_iter()
+        .filter(|&section| settings::can_open_palette_section(s, section))
+        .map(|section| CommandItem {
+            id: section.nav_key(),
+            label: Cow::Borrowed(section.label()),
+            description: None,
+            keywords: Cow::Borrowed(""),
+            context: settings_context,
+            category: Category::System,
+            shortcut_id: None,
+            disabled: false,
+        })
+        .collect()
 }
 
 pub(super) fn collect(s: &State) -> Vec<CommandItem> {
@@ -505,7 +530,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             false,
         ));
     }
-    let has_settings_target = has_workspace || settings::bound_backend(s).is_some();
+    let has_settings_target = has_settings_target(s);
     if has_settings_target {
         let settings_context = Some(t("settings.title"));
         items.push(static_item(
@@ -752,6 +777,14 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         "toggle-fullscreen" if crate::platform::titlebar::available() => {
             crate::platform::titlebar::toggle_full_screen(tx);
         }
-        _ => super::behavior::execute(s, id),
+        _ => {
+            if let Some(section) = settings::PaletteSection::from_nav_key(id) {
+                if has_settings_target(s) {
+                    settings::open_palette_section(s, section);
+                }
+            } else {
+                super::behavior::execute(s, id);
+            }
+        }
     }
 }
