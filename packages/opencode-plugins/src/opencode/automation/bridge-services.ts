@@ -25,6 +25,22 @@ export type QuotaRetryResponse =
   | { decision: "retry"; delayMs: number }
   | { decision: "stop" }
 
+export interface DirectPublishCommand {
+  threadId?: string
+  title?: string
+  label?: string
+  missionId?: string
+  kind?: "info" | "update" | "question" | "decision"
+  text: string
+  choices?: ReadonlyArray<{ id: string; label: string }>
+  sourceRef?: { kind: string; id: string; version?: string }
+  clientMessageId?: string
+}
+
+export interface DirectReadCommand {
+  threadId?: string
+}
+
 /** Discover independently of desktop capabilities; never pick between owning backends. */
 export async function sendMemoryInput(sessionID: string, command: MemoryOperation, signal?: AbortSignal): Promise<MemoryResult> {
   return sendMemoryBridge(sessionID, "memory-input", command, signal) as Promise<MemoryResult>
@@ -34,16 +50,28 @@ export async function requestMemoryContext(sessionID: string, signal?: AbortSign
   return sendMemoryBridge(sessionID, "memory-context", undefined, signal) as Promise<MemoryInstructionContext>
 }
 
-async function probeOwner(operation: "quota-retry" | "memory-context" | "memory-input",
+export async function sendDirectPublish(sessionID: string, command: DirectPublishCommand, signal?: AbortSignal): Promise<unknown> {
+  return sendDirectBridge(sessionID, "direct-publish", command, signal)
+}
+
+export async function sendDirectRead(sessionID: string, command?: DirectReadCommand, signal?: AbortSignal): Promise<unknown> {
+  return sendDirectBridge(sessionID, "direct-read", command, signal)
+}
+
+async function probeOwner(operation: "quota-retry" | "memory-context" | "memory-input" | "direct-publish" | "direct-read",
   sessionID: string, signal?: AbortSignal): Promise<DiscoveredBridgeRegistration | "conflict" | "unowned" | "unreadable"> {
   signal?.throwIfAborted()
   const active = await registrations({ strict: true }, signal).catch(() => [])
   signal?.throwIfAborted()
   if (!active.length) return "unreadable"
   // Context and quota routes verify ownership themselves on a single backend.
-  if (active.length === 1 && operation !== "memory-input") return active[0]
-  const mode = operation === "quota-retry" ? "quota-probe" : "memory-probe"
-  const timeout = mode === "memory-probe" ? OWNERSHIP_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS
+  if (active.length === 1 && operation !== "memory-input" && operation !== "direct-publish") return active[0]
+  const mode = operation === "quota-retry"
+    ? "quota-probe"
+    : operation === "direct-publish" || operation === "direct-read"
+      ? "direct-probe"
+      : "memory-probe"
+  const timeout = mode === "memory-probe" || mode === "direct-probe" ? OWNERSHIP_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS
   let owner: DiscoveredBridgeRegistration | undefined
   for (let index = 0; index < active.length; index += PROBE_CONCURRENCY) {
     signal?.throwIfAborted()
@@ -54,7 +82,7 @@ async function probeOwner(operation: "quota-retry" | "memory-context" | "memory-
       if (probe.status === "rejected") return "unreadable"
       const { status, body } = probe.value
       // Older bridges also returned 400/404 when ownership could not be verified.
-      if (body?.owned === false && (mode === "quota-probe" ? status === 404 : status === 400 && body.code === "invalid")) continue
+      if (body?.owned === false && (mode === "memory-probe" ? status === 400 && body.code === "invalid" : status === 404)) continue
       if (status !== 200 || (body?.result as { available?: unknown } | undefined)?.available !== true) return "unreadable"
       if (owner) return "conflict"
       owner = batch[i]
@@ -99,6 +127,26 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
     const codes: MemoryErrorCode[] = ["disabled", "full", "conflict", "invalid", "unreadable", "git_unavailable", "malformed"]
     const code = codes.find(code => code === response.body.code) ?? "unreadable"
     throw new MemoryError(code, code === "full" ? "Memory is full. Merge or delete entries before retrying." : `Memory operation failed: ${code}`, response.body.titles)
+  }
+  return response.body.result
+}
+
+async function sendDirectBridge(
+  sessionID: string,
+  mode: "direct-publish" | "direct-read",
+  command?: DirectPublishCommand | DirectReadCommand,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const target = await probeOwner(mode, sessionID, signal)
+  if (typeof target === "string") {
+    throw new Error(target === "conflict"
+      ? "Direct channel requires a single owning CodeNomad backend"
+      : "No owning CodeNomad backend is reachable for this session")
+  }
+  const response = await callBridge(target, { mode, sessionID, ...(command ? { command } : {}) }, REQUEST_TIMEOUT_MS, signal)
+  if (response.status !== 200) {
+    const detail = typeof response.body?.error === "string" ? response.body.error : `HTTP ${response.status}`
+    throw new Error(detail)
   }
   return response.body.result
 }

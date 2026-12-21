@@ -76,6 +76,7 @@ pub struct App {
     pub live_voice: crate::speech::live::LiveVoiceGateway,
     pub panel_plugin_data: crate::extensions::PluginDataStore,
     pub memory_sync: crate::memory::SyncState,
+    pub direct: crate::direct::DirectState,
 }
 
 pub struct ActiveCursor {
@@ -208,6 +209,7 @@ impl App {
         watches: watch::Watches,
     ) -> Self {
         let remote_control = crate::remote_control::Manager::new(&data);
+        let direct = crate::direct::DirectState::new(&data);
         let events = Arc::new(events::Hub::default());
         let integration_catalog = crate::plugin_controls::catalog::CatalogSource::new(
             Some(data.join("integrations-catalog.json")),
@@ -239,6 +241,7 @@ impl App {
             live_voice: Default::default(),
             panel_plugin_data: Default::default(),
             memory_sync: Default::default(),
+            direct,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
             auth,

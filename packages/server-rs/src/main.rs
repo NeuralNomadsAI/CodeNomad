@@ -9,6 +9,7 @@ mod bench;
 mod bundled_plugins;
 mod config;
 mod diagnostics;
+mod direct;
 mod events;
 mod extensions;
 mod files;
@@ -240,6 +241,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         .merge(storage::routes())
         .merge(settings::routes())
         .merge(memory::routes())
+        .merge(direct::routes())
         .merge(subagent_depth::routes())
         .merge(opencode_settings::routes())
         .merge(plugin_controls::routes())

@@ -29,6 +29,7 @@ start at the last result you can confirm.
 - [Session environment](SESSION_ENVIRONMENT.md): server-only execution-host snapshots, fresh profile reads at admission and fail-closed per-send synchronization.
 - [Prompt delivery](PROMPT_DELIVERY.md): trace Send from the composer to OpenCode, distinguish local backpressure from the inbox and resolve conflicting delivery evidence.
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.
+- [Direct channel](DIRECT_CHANNEL.md): canonical session-bound threads, idempotent round-trip delivery, typed client contract and `tools.codenomad.direct`.
 - [Session recovery](SESSION_RECOVERY.md): reconciling saved activity with native state and [restoring drafts and attachments across desktop windows](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
 - [Cache refresh conventions](CACHE_REFRESH_CONVENTIONS.md): display snapshots, invalidation and authoritative mutation reads.
 
