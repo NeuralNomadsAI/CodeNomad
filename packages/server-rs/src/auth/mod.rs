@@ -387,7 +387,8 @@ fn wants_html(headers: &HeaderMap) -> bool {
 pub async fn admit(State(app): State<Shared>, req: Request, next: Next) -> Result<Response, Error> {
     let no_store_account = remote::is_no_store_account_path(req.uri().path());
     let no_store_always = crate::auth_types::is_integrations_path(req.uri().path())
-        || crate::auth_types::is_direct_path(req.uri().path());
+        || crate::auth_types::is_direct_path(req.uri().path())
+        || crate::auth_types::is_push_path(req.uri().path());
     match admit_inner(app, req, next).await {
         Ok(mut response) => {
             if no_store_always || (no_store_account && !response.status().is_success()) {
@@ -646,6 +647,7 @@ pub async fn logout(
     if channel.is_some() {
         if let Some(Extension(remote::BrowserDevice(id))) = browser {
             app.previews.revoke_device(id);
+            app.push.revoke_device(id);
         }
         return Ok(([(header::SET_COOKIE, devices::clear_cookie())], Json(json!({"ok":true}))).into_response());
     }
@@ -727,6 +729,7 @@ pub async fn set_password(
             keep
         });
     }
+    app.push.revoke_local();
     drop(_writing);
     (
         [(header::SET_COOKIE, app.auth.session_cookie("", Some(0)))],

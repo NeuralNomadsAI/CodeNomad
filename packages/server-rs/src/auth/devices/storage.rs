@@ -111,6 +111,7 @@ pub(super) async fn flush_preview_revocations(app: &Shared, devices: &Arc<Lock<D
         }
         for id in revoked_devices {
             app.previews.revoke_device(id);
+            app.push.revoke_device(id);
         }
     }
 }
@@ -538,6 +539,7 @@ pub(super) async fn exchange_async(
         if let Some(id) = evicted {
             devices.lock().unwrap().drop_principal(id);
             app.previews.revoke_device(id);
+            app.push.revoke_device(id);
         }
         approval::changed(&app);
         Ok(Ok((public, token)))

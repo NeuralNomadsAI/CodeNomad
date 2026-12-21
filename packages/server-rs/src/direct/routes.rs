@@ -400,6 +400,12 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                 .map_err(map_store_error)?;
             if !outcome.deduplicated {
                 emit_thread_updated(app, &outcome.thread);
+                crate::push::notify_direct_message(
+                    app,
+                    &outcome.thread.id,
+                    &outcome.thread.target.session_id,
+                    &outcome.message.id,
+                );
             }
             Ok(Json(json!({
                 "result": {

@@ -45,6 +45,7 @@ mod prompt_receipt;
 pub mod prompt_recovery;
 pub mod prompt_shell;
 pub mod provider_usage;
+pub mod push;
 pub mod recovery;
 pub mod runtime;
 pub mod search;

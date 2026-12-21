@@ -494,6 +494,32 @@ impl DirectState {
         inner.threads = next_threads;
         Ok((out, true))
     }
+
+    /// Returns true if `message_id` in `thread_id` is still unread or awaiting a human reply
+    /// (used by Web Push dispatch to suppress stale alerts after another device handled the thread).
+    pub fn has_unhandled_message(&self, thread_id: &str, message_id: &str) -> bool {
+        let mut slot = self.store.lock().unwrap();
+        let Ok(inner) = self.load_locked(&mut slot) else { return false };
+        let Some(thread) = inner.threads.iter().find(|t| t.id == thread_id) else { return false };
+        let Some(msg_pos) = thread.messages.iter().position(|m| m.id == message_id && m.sender == Sender::Agent) else {
+            return false;
+        };
+        let unread = match thread
+            .last_read_message_id
+            .as_deref()
+            .and_then(|cur| thread.messages.iter().position(|m| m.id == cur))
+        {
+            Some(read_pos) => msg_pos > read_pos,
+            None => true,
+        };
+        if !unread {
+            return false;
+        }
+        // If any delivered user reply arrived after `msg_pos`, treat as already handled.
+        !thread.messages[msg_pos + 1..].iter().any(|m| {
+            m.sender == Sender::User && m.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
+        })
+    }
 }
 
 fn recompute_needs_reply(messages: &[DirectMessage]) -> bool {
