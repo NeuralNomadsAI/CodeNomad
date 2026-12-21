@@ -53,6 +53,7 @@ start at the last result you can confirm.
 - [Rune web and mobile](RUNE_WEB.md): shared-platform contract, WebAssembly browser bundle, browser capabilities and mobile qualification requirements.
 - [Rune release workflow](RUNE_SWITCHOVER.md): development, preview and stable release branches and verification.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
+- Session sidebar: [why an archived parent stays visible](UI_SHELL.md#why-an-archived-parent-stays-visible) and [how older sessions load](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions).
 - Background Shells: [which processes belong to the workspace](OPENCODE_COMPATIBILITY.md#background-shell-inventory) and [how to follow output and stop a process](UI_SHELL.md#following-a-background-shell).
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.

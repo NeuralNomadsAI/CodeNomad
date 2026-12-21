@@ -37,6 +37,31 @@ The [selection fixtures](../packages/rune-app/src/launcher/cold_selection_occurr
 check the draft and reading position across a round trip, cancellation
 before binding and a stale ticket arriving after a newer selection.
 
+## Why an archived parent stays visible
+
+In the [sidebar fixture](../packages/rune-app/src/shell/sidebar/tests/tree_and_archive.rs),
+`ses_arch_live_root` is archived. Its child `ses_arch_live_child` is working.
+The parent stays visible even with its children collapsed. Other archived
+roots disappear despite having unarchived children.
+
+Start at [`compute_visible_rows`](../packages/rune-app/src/shell/sidebar/projection.rs)
+and check `show_search`:
+
+- **Ordinary tree.** `project_node` passes the archived flag down to
+  descendants. Selection, [live activity and pending input](../packages/rune-app/src/workspace/state/idle_markers/api.rs)
+  keep a branch reachable. The function propagates `branch_live` and
+  `branch_needs_input` back up to the root before deciding which rows to
+  show. A deep permission request can therefore keep its ancestors visible.
+  Expansion determines whether the child rows themselves appear.
+- **Search and filters.** `collect_filter_candidates` tests each session's
+  own archive flag. In the archive filter fixture, opening the filter bar
+  with **Unarchived sessions** hides the selected archived session
+  `ses_active_arch`. Choose **Archived sessions** to see it again.
+
+If an older root such as `ses_m26` is missing, first check whether
+[the next page arrived](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions).
+The fixture receives that root only on the `older-page` request.
+
 ## Adding a child session to favorites
 
 Mark a child as a favorite while a sidebar refresh is in flight. If the

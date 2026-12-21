@@ -142,6 +142,33 @@ Witnesses:
 [preview_and_reading.rs](../packages/rune-app/src/git/tests/preview_and_reading.rs),
 [owner_move_reconnect.rs](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs).
 
+## Restoring a sidebar branch when its parent arrives late
+
+Open `deep-child` before `root-page2` arrives. In the
+[expansion fixture](../packages/rune-app/src/shell/session_actions/tests/dialogs_and_expansion.rs),
+the first lookup leaves the parent closed. The
+[next page](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions)
+adds the parent without changing `listing_epoch`. Why does expansion run again?
+
+[`expand_ancestors_for_active`](../packages/rune-app/src/shell/session_actions/filters.rs)
+tracks the target ID, session revision, root and linked list lengths and
+child index version. A new revision can trigger another lookup even when
+the list length stays constant. Once the path reaches a listed root,
+refreshing that list alone leaves a manual collapse intact.
+
+The same fixture starts another path at `child` under a provisional `parent`.
+Collapse `parent`, switch projects and return after `root` appears in the
+linked list. Only `root` opens. The lookup skips the previously known
+part of the path.
+
+For activity-driven expansion, compare the
+[working child and restore cases](../packages/rune-app/src/shell/sidebar/tests/tree_and_archive.rs).
+`expand_active_branches` can open a visible selected branch on a new child
+status. Repeating the same status leaves a manual collapse intact.
+[`poll`](../packages/rune-app/src/shell/session_actions/poll.rs) saves changes
+to the [active tab's view](../packages/rune-app/src/workspace/state/persistence_state.rs).
+Restoring saved expansion IDs can reopen a branch without a new activity event.
+
 ## Multi-window and write authority
 
 See [client-state capture checkpoints](CACHE_REFRESH_CONVENTIONS.md#client-state-capture-checkpoints)

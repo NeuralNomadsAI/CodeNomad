@@ -230,6 +230,31 @@ switches restore the active position. Invalidation drops the session on delete o
 ([multi-window](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)),
 and expires a bound preview on `HistoryFence` expiry or revert.
 
+### Loading older sidebar sessions
+
+In the [paging fixture](../packages/rune-app/src/shell/sidebar/tests/paging_and_shell.rs),
+page two returns HTTP 500. `root-1` stays visible and the client stops
+after one request for that page. Once the server recovers, **Retry** brings
+back both `root-1` and `root-2`.
+
+1. [`poll`](../packages/rune-app/src/shell/session_actions/poll.rs) takes
+   the next cursor and requests a background read, leaving the sidebar
+   interactive. An open search with a nonempty query or a catalogue refresh
+   prevents a new automatic page request.
+2. Before appending rows, the client checks the project ID, connection
+   generation, `listing_epoch` and expected cursor. The
+   [launcher](../packages/rune-app/src/launcher/sessions/listing.rs)
+   records the consumed cursor and appends unseen IDs. Compare these rows
+   with [the visible tree](UI_SHELL.md#why-an-archived-parent-stays-visible).
+3. [Retry](../packages/rune-app/src/shell/sidebar/view.rs) requests the
+   first page again. Applying it advances `listing_epoch`, resetting the
+   automatic page count and cursor history. Page two can use the same cursor.
+
+Check the [automatic limits](../packages/rune-app/src/shell/session_actions/mod.rs)
+if paging stops without an error: 128 background pages, 16 MiB of IDs and
+titles, or a repeated cursor fingerprint. The launcher also applies its
+own 1,000-page and 24 MiB limits.
+
 ## Agent conventions
 
 - Keep selected transcript reads and mutations independent of secondary
