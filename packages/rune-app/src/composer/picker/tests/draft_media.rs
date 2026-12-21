@@ -70,6 +70,14 @@ fn exposes_only_current_draft_media_and_preserves_other_mentions_and_slash_comma
         ];
     });
 
+    // Render chips while the picker is closed, then open `@`: the picker holds only `Weak<[u8]>`
+    // refs and must add no strong `Arc` owners.
+    rt.frame(0.0);
+    let strong_before = [
+        Arc::strong_count(&img_bytes),
+        Arc::strong_count(&audio_bytes),
+        Arc::strong_count(&video_bytes),
+    ];
     rt.paste("@");
     crate::strings::with_locale("en", || {
         rt.frame(0.0);
@@ -108,10 +116,15 @@ fn exposes_only_current_draft_media_and_preserves_other_mentions_and_slash_comma
     } else {
         panic!("expected media entry first");
     }
-    // Picker holds only Weak refs: Arc strong count stays 2 (local + draft) and sole_owner_bytes matches.
-    assert_eq!(Arc::strong_count(&img_bytes), 2);
-    assert_eq!(Arc::strong_count(&audio_bytes), 2);
-    assert_eq!(Arc::strong_count(&video_bytes), 2);
+    assert_eq!(
+        [
+            Arc::strong_count(&img_bytes),
+            Arc::strong_count(&audio_bytes),
+            Arc::strong_count(&video_bytes),
+        ],
+        strong_before,
+        "opening the @ picker must add no strong Arc owners"
+    );
 
     // Querying `@.` shows workspace root, never draft media.
     rt.paste(".");
@@ -127,8 +140,7 @@ fn exposes_only_current_draft_media_and_preserves_other_mentions_and_slash_comma
 
     // Capabilities off (`attachments_supported == false`) hides media entries.
     rt.update(|s, _| {
-        s.draft = TextEdit::new("@");
-        s.draft.set_caret(1);
+        s.draft.replace_text("@");
         s.composer.picker.set_attachments_supported(false);
         s.composer
             .picker
@@ -147,8 +159,7 @@ fn exposes_only_current_draft_media_and_preserves_other_mentions_and_slash_comma
     rt.update(|s, _| {
         s.composer.picker.set_attachments_supported(true);
         s.composer.picker.add_test_command("review");
-        s.draft = TextEdit::new("/rev");
-        s.draft.set_caret(4);
+        s.draft.replace_text("/rev");
         s.composer
             .picker
             .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
@@ -184,11 +195,11 @@ fn selects_reuses_markers_and_computes_utf16_file_mention_after_expansion_and_pa
                 text: Arc::from("🦀 decoy [Image #1] expanded"),
             },
         ];
-        // Build draft with literal decoy `[Image #1]`, long paste `[pasted #1]`, and `@./src/main.rs`.
-        s.draft = TextEdit::new("See ");
-        s.draft.set_caret(s.draft.text.len());
-        crate::composer::literal::paste(&mut s.draft, "[Image #1]");
-        s.draft.insert(" [pasted #1] @./src/main.rs ");
+        // Build draft with literal decoy `[Image #1]` (bytes 4..14), long paste `[pasted #1]`,
+        // and `@./src/main.rs`, keeping composer focus intact and leaving trailing text unmarked.
+        s.draft
+            .replace_text("See [Image #1] [pasted #1] @./src/main.rs ");
+        crate::composer::literal::restore(&mut s.draft, &[4..14]);
     });
 
     // Mention the pasted image via `@pasted` -> reuses `[Image #1]` without duplicating attachment.
@@ -414,8 +425,7 @@ fn supports_native_restore_excludes_lost_parts_handles_removal_and_recall() {
     let (cmd_tx, cmd_rx) = bounded(2);
     rt.state.commands = Some(cmd_tx);
     rt.update(|s, _| {
-        s.draft = TextEdit::new("inspect ");
-        s.draft.set_caret(s.draft.text.len());
+        s.draft.replace_text("inspect ");
         s.composer.draft.attachments.push(media_device(
             "recalled.png",
             "image/png",
@@ -433,7 +443,7 @@ fn supports_native_restore_excludes_lost_parts_handles_removal_and_recall() {
 
     rt.update(|s, tx| assert!(crate::composer::recall::step(s, true, true, tx)));
     assert_eq!(rt.state.composer.draft.attachments.len(), 1);
-    rt.paste(" @recalled");
+    rt.paste("@recalled");
     rt.frame(0.0);
     let recalled_names: Vec<&str> = rt
         .state
@@ -472,10 +482,8 @@ fn supports_native_restore_excludes_lost_parts_handles_removal_and_recall() {
             .draft
             .attachments
             .push(media_device("pic.png", "image/png", b"PIC", None));
-        s.draft = TextEdit::new("Keep ");
-        s.draft.set_caret(s.draft.text.len());
-        crate::composer::literal::paste(&mut s.draft, "[Image #1]");
-        s.draft.insert(" and ");
+        s.draft.replace_text("Keep [Image #1] and ");
+        crate::composer::literal::restore(&mut s.draft, &[5..15]);
     });
     rt.paste("@pic");
     rt.frame(0.0);
