@@ -32,6 +32,7 @@ export const CATEGORY_COLORS: Record<NotifyCategory, string> = {
   session_alert: "#e65100",
   workaround_suggested: "#f9a825",
   mitigation_applied: "#00897b",
+  channels: "#5c6bc0",
 }
 
 /** Category display labels — fills missing entries from NOTIFY_CATEGORY_LABELS */
@@ -51,6 +52,7 @@ export const PANEL_CATEGORY_LABELS: Record<NotifyCategory, string> = {
   session_alert: "Session Alert",
   workaround_suggested: "Workaround",
   mitigation_applied: "Mitigation",
+  channels: "Channels",
 }
 
 // ==================== Utilities ====================
