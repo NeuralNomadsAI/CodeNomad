@@ -343,6 +343,9 @@ export async function checkNotifications(page, ui, ctx) {
   const toast = controls.getByRole('status',{name:'Fixture toast',exact:true})
   await toast.waitFor({state:'attached'})
   assert.equal(await toast.getAttribute('aria-description'),message)
+  assert.equal(await toast.getAttribute('aria-live'),'off')
+  assert.equal(await page.locator('[aria-live="polite"]').filter({hasText:message}).count(),1)
+  assert.equal(await page.locator('[aria-live="assertive"]').filter({hasText:message}).count(),0)
   const bubble = toast.getByText(message,{exact:true})
   await bubble.waitFor({state:'attached'})
   const unreadBell = 'More actions · 1 unread'
@@ -358,6 +361,24 @@ export async function checkNotifications(page, ui, ctx) {
   assert.equal(await bubble.count(),0)
   assert.equal(await bell.count(),1,'Expiration leaves the history entry unread')
   assert.equal(await favicon.getAttribute('href'),unreadIcon)
+
+  const errorMessage = 'Urgent failure from the fixture'
+  const errorEnvelope = {type:'instance.event',instanceId:project.id,event:{
+    id:'toast-error-fixture',type:'tui.toast.show',data:{title:'Fixture error',message:errorMessage,variant:'error',duration:2000},
+  }}
+  stream.write(`data: ${JSON.stringify(errorEnvelope)}\n\n`)
+  const alertLive = page.locator('[role="alert"][aria-live="assertive"][aria-atomic="true"]').filter({hasText:errorMessage})
+  await alertLive.waitFor({state:'attached'})
+  assert.equal(await alertLive.textContent(),`Fixture error\n${errorMessage}`)
+  const errorToast = controls.getByRole('alert',{name:'Fixture error',exact:true})
+  await errorToast.waitFor({state:'attached'})
+  assert.equal(await errorToast.getAttribute('aria-description'),errorMessage)
+  assert.equal(await errorToast.getAttribute('aria-live'),'off')
+  assert.equal(await page.locator('[aria-live="polite"]').filter({hasText:errorMessage}).count(),0)
+  assert.equal(await page.locator('[aria-live="assertive"]').filter({hasText:errorMessage}).count(),1)
+  const twoUnreadBell = 'More actions · 2 unread'
+  await controls.getByRole('button',{name:twoUnreadBell,exact:true}).waitFor({state:'attached'})
+  await errorToast.waitFor({state:'detached',timeout:4000})
 
   await click('Settings')
   await section('Notifications')
@@ -406,8 +427,8 @@ export async function checkNotifications(page, ui, ctx) {
   assert.equal(ctx.notifyFocused,true)
   assert.equal(ctx.streams.size,1,'Notifications keeps the single multiplexed EventSource')
   await click('Close settings')
-  await click(unreadBell)
-  await clickMenuItem('Notification History · 1 unread')
+  await click(twoUnreadBell)
+  await clickMenuItem('Notification History · 2 unread')
   await click('Mark all read')
   assert.equal(await favicon.getAttribute('href'),originalIcon)
   console.log(JSON.stringify({fixture:'notifications-preferences',cells:27,permissionGesture:true,foregroundSaved:true,bubbleAnnounced:true,bubbleExpired:true,accessibleUnread:true,faviconRestored:true}))

@@ -4,8 +4,6 @@ mod view;
 use super::Target;
 use crate::{State, settings::notification_routing::Route};
 use rune::{Tx, WakeKey};
-#[cfg(target_arch = "wasm32")]
-use rune_theme_codenomad::layout;
 use rune_theme_codenomad::shell::notices as theme;
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 pub(super) use view::invoke_update;
@@ -269,20 +267,15 @@ impl Inbox {
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
-    fn announcement(&self) -> Option<String> {
+    fn announce_pending(&self, tx: &mut Tx) {
         if self.opened {
-            return None;
+            return;
         }
-        let mut pending = self
-            .toasts
-            .entries()
-            .iter()
-            .filter(|entry| !entry.options.announced.replace(true))
-            .map(|entry| format!("{}\n{}", entry.options.title, entry.options.body))
-            .peekable();
-        pending.peek()?;
-        // A transaction keeps one announcement. Preserve every new bubble in that update.
-        Some(pending.collect::<Vec<_>>().join("\n"))
+        for entry in self.toasts.entries() {
+            if !entry.options.announced.replace(true) {
+                theme::announce(tx, entry.options.variant, announcement_text(&entry.options));
+            }
+        }
     }
 
     #[cfg(test)]
@@ -519,6 +512,17 @@ fn maybe_load_fixture(s: &State, inbox: &mut Inbox) -> bool {
     true
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
+fn announcement_text(record: &Record) -> String {
+    let title = record.title.trim();
+    let body = record.body.trim();
+    match (title.is_empty(), body.is_empty()) {
+        (true, _) => record.body.clone(),
+        (false, true) => record.title.clone(),
+        (false, false) => format!("{}\n{}", record.title, record.body),
+    }
+}
+
 pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut inbox = std::mem::take(&mut s.notifications.in_app);
     #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
@@ -543,9 +547,7 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     inbox.sync_wake(tx);
     #[cfg(target_arch = "wasm32")]
-    if let Some(announcement) = inbox.announcement() {
-        layout::announce_polite(tx, announcement);
-    }
+    inbox.announce_pending(tx);
     let changed = seeded || prior != (inbox.history.len(), inbox.toasts.entries().len());
     s.notifications.in_app = inbox;
     if changed {
