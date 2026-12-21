@@ -505,16 +505,20 @@ pub(super) fn view<S: 'static>(
         col()
             .full_width()
             .separate(Space::Sm)
-            .child(chrome::setting_row_with_info(
-                title,
-                Some(info),
-                rune_theme_codenomad::selection_controls::Switch::new(title, !next)
-                    .disabled(!enabled)
-                    .on_toggle(move |s| set(s, Some(next)))
-                    .build(),
-            ))
+            .child(
+                chrome::setting_row_with_info(
+                    title,
+                    Some(info),
+                    rune_theme_codenomad::selection_controls::Switch::new(title, !next)
+                        .disabled(!enabled)
+                        .on_toggle(move |s| set(s, Some(next)))
+                        .build(),
+                )
+                .key("memory-toggle-row"),
+            )
             .children(setting.failed.then(|| {
                 layout::action_row()
+                    .key("memory-error-actions")
                     .child(rune_theme_codenomad::feedback::inline_error(t(
                         "settings.memory.error.unavailable",
                     )))

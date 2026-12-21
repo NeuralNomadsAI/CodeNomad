@@ -305,6 +305,7 @@ pub(super) fn server_selector_view<S: 'static>(
     status
         .remote
         .selector_view(prefs, servers_support, shared, layers, access)
+        .map(|card| card.key("opencode-server-card"))
 }
 
 pub(super) fn remote_status_view<S: 'static>(
@@ -312,7 +313,10 @@ pub(super) fn remote_status_view<S: 'static>(
     prefs: &Preferences,
     access: fn(&mut S) -> &mut Status,
 ) -> El {
-    status.remote.status_card_view(prefs, access)
+    status
+        .remote
+        .status_card_view(prefs, access)
+        .key("opencode-remote-status-card")
 }
 
 pub(super) fn executable_view<S: 'static>(
@@ -322,14 +326,17 @@ pub(super) fn executable_view<S: 'static>(
     wake: Option<rune::Waker>,
     access: fn(&mut S) -> &mut Status,
 ) -> El {
-    status.executable.view(
-        prefs,
-        shared,
-        status.value.as_ref(),
-        status.service_flight.is_some(),
-        wake,
-        access,
-    )
+    status
+        .executable
+        .view(
+            prefs,
+            shared,
+            status.value.as_ref(),
+            status.service_flight.is_some(),
+            wake,
+            access,
+        )
+        .key("opencode-executable-card")
 }
 
 pub(super) fn login_start_view<S: 'static>(
@@ -339,12 +346,15 @@ pub(super) fn login_start_view<S: 'static>(
     wake: Option<rune::Waker>,
     access: fn(&mut S) -> &mut Status,
 ) -> El {
-    status.login_start.view_target(
-        status.active_transport_generation(prefs).is_some(),
-        shared,
-        wake,
-        access,
-    )
+    status
+        .login_start
+        .view_target(
+            status.active_transport_generation(prefs).is_some(),
+            shared,
+            wake,
+            access,
+        )
+        .key("opencode-login-start-card")
 }
 
 pub(super) fn logs_action_view<S: 'static>(

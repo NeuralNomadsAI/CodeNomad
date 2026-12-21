@@ -432,7 +432,7 @@ pub(in crate::settings) fn view<S: 'static>(
             .key("opencode-troubleshooting"),
         );
     }
-    chrome::card(card)
+    chrome::card(card).key("opencode-setup-card")
 }
 
 fn version(label: &str, value: Option<&str>) -> El {

@@ -167,14 +167,10 @@ impl State {
         )
         .key("mission-depth-info");
 
-        let mut card = col()
-            .full_width()
-            .separate(Space::Sm)
-            .child(chrome::picker_row(
-                t("missions.depth.label"),
-                Some(info),
-                picker,
-            ));
+        let mut card = col().full_width().separate(Space::Sm).child(
+            chrome::picker_row(t("missions.depth.label"), Some(info), picker)
+                .key("mission-depth-row"),
+        );
 
         if self
             .snapshot
@@ -211,14 +207,16 @@ impl State {
         }
         if self.error || self.phase == Phase::Uncertain {
             card = card.child(
-                layout::action_row().child(
-                    chrome::secondary_action(
-                        t("missions.depth.refresh"),
-                        !active || self.busy() || !has_target,
-                        refresh,
-                    )
-                    .key("mission-depth-refresh"),
-                ),
+                layout::action_row()
+                    .key("mission-depth-refresh-actions")
+                    .child(
+                        chrome::secondary_action(
+                            t("missions.depth.refresh"),
+                            !active || self.busy() || !has_target,
+                            refresh,
+                        )
+                        .key("mission-depth-refresh"),
+                    ),
             );
         }
 

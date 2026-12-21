@@ -385,6 +385,7 @@ impl Controls {
         let key_shared = shared.clone();
         let contrast_shared = shared.clone();
         col()
+            .key("general-appearance")
             .full_width()
             .on_key(move |s: &mut S, event, tx| {
                 if event.mods != rune::Mods::default() || access(s).picker.get().is_some() {
