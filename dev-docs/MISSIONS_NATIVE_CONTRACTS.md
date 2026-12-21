@@ -32,7 +32,7 @@ If a role looks stale, check two separate lookups:
    [`bumpReadEpoch`](../packages/opencode-plugins/src/missions-v3/store-ownership.ts)
    tries to replace the marker, then to remove it if replacement fails.
    A missing marker can be initialized before a scan. If reading the marker
-   fails after retries, the context hook hides all Mission tools for that turn.
+   fails, the context hook hides all Mission tools for that turn.
 2. **Which parent should be checked?** [`resolveSessionContext`](../packages/opencode-plugins/src/missions-v3/runtime-idle.ts)
    can reuse a parent ID while checking its owner against the current
    snapshot. In the move test, `session.moved` arrives as `session.get`
