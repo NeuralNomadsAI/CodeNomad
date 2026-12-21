@@ -17,9 +17,8 @@ mod round32_and_form_input;
 mod round9_regressions;
 mod tab_order_and_bounds;
 
-use super::find_a11y as find_node;
 use super::form_view::{actions, fields};
-use crate::{State, agent_api::Form, agent_forms};
+use crate::{State, agent_api::Form, agent_forms, test_ui::find_node};
 use rune::{Cx, El, Key, KeyEvent, Mods, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
 

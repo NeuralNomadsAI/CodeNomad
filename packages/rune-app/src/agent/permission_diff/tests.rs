@@ -1,6 +1,6 @@
 mod purge_and_paging;
 
-use super::super::{Handle, PendingJob, Result, Ui, find_a11y, focused_control_key};
+use super::super::{Handle, PendingJob, Result, Ui, focused_control_key};
 use super::ReviewLoadTarget;
 use crate::{
     State,
@@ -8,6 +8,7 @@ use crate::{
         Action, ArtifactPublishReview, ArtifactVisibility, AutomationPayload, AutomationReview,
         AutomationTrigger, FormsSnapshot, Permission, PermissionDiff, PermissionReviewDetail,
     },
+    test_ui::find_node,
 };
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
@@ -733,7 +734,7 @@ fn guarded_review_load_anchors_focus_preserves_modality_and_respects_refusal_and
 
 fn a11y_scroll(rt: &Runtime<State>, key: &str) -> (f64, f64) {
     let tree = rt.accessibility_json();
-    let node = find_a11y(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
+    let node = find_node(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
     let scroll = &node["scroll"];
     (
         scroll[1]
@@ -764,7 +765,7 @@ fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling()
     };
     let assert_region = |rt: &Runtime<State>, key: &str, name: &str, pending_id: &str| {
         let tree = rt.accessibility_json();
-        let node = find_a11y(&tree, key).unwrap_or_else(|| panic!("missing region {key}"));
+        let node = find_node(&tree, key).unwrap_or_else(|| panic!("missing region {key}"));
         assert_eq!(node["role"], "region");
         assert_eq!(node["name"], name);
         assert_eq!(
@@ -850,7 +851,7 @@ fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling()
     let diff_max = assert_region(
         &drt,
         "permission-diff-source-diff_keys",
-        "Requested diff · src/main.rs",
+        "Requested diff · main.rs",
         "diff_keys",
     );
     drt.update(|_, tx| tx.focus("permission-diff-next", true));
