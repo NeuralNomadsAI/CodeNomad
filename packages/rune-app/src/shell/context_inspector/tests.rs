@@ -151,8 +151,7 @@ fn gauge_never_reads_in_background_and_opens_on_demand_with_focus_return() {
         req.reply(200, sample_usage("session", 200_000)).await;
 
         settle_until(&notify, "context usage loaded", || {
-            let mut tx = Tx::default();
-            crate::shell::poll(&mut rt.state, &mut tx);
+            rt.frame(1.0 / 60.0);
             rt.state.shell.context_inspector.data.is_some()
         })
         .await;
@@ -258,8 +257,7 @@ fn distinguishes_unavailable_capability_from_empty_session_and_unknown_limit_and
         )
         .await;
         settle_until(&notify, "501 settled", || {
-            let mut tx = Tx::default();
-            crate::shell::poll(&mut rt.state, &mut tx);
+            rt.frame(1.0 / 60.0);
             !rt.state.shell.context_inspector.is_loading()
         })
         .await;
@@ -274,8 +272,7 @@ fn distinguishes_unavailable_capability_from_empty_session_and_unknown_limit_and
         let req = http.accept().await;
         req.reply(200, empty_usage("session")).await;
         settle_until(&notify, "empty settled", || {
-            let mut tx = Tx::default();
-            crate::shell::poll(&mut rt.state, &mut tx);
+            rt.frame(1.0 / 60.0);
             !rt.state.shell.context_inspector.is_loading()
         })
         .await;
@@ -290,8 +287,7 @@ fn distinguishes_unavailable_capability_from_empty_session_and_unknown_limit_and
         req.reply(500, json!({ "error": "SECRET_EMPTY_FOLLOWUP" }))
             .await;
         settle_until(&notify, "error after empty settled", || {
-            let mut tx = Tx::default();
-            crate::shell::poll(&mut rt.state, &mut tx);
+            rt.frame(1.0 / 60.0);
             !rt.state.shell.context_inspector.is_loading()
         })
         .await;
@@ -311,8 +307,7 @@ fn distinguishes_unavailable_capability_from_empty_session_and_unknown_limit_and
         let req = http.accept().await;
         req.reply(200, sample_usage("session", 0)).await;
         settle_until(&notify, "unknown limit settled", || {
-            let mut tx = Tx::default();
-            crate::shell::poll(&mut rt.state, &mut tx);
+            rt.frame(1.0 / 60.0);
             !rt.state.shell.context_inspector.is_loading()
         })
         .await;
@@ -327,8 +322,7 @@ fn distinguishes_unavailable_capability_from_empty_session_and_unknown_limit_and
         req.reply(500, json!({ "error": "SECRET_INTERNAL_STACKTRACE" }))
             .await;
         settle_until(&notify, "error settled", || {
-            let mut tx = Tx::default();
-            crate::shell::poll(&mut rt.state, &mut tx);
+            rt.frame(1.0 / 60.0);
             !rt.state.shell.context_inspector.is_loading()
         })
         .await;
@@ -365,8 +359,7 @@ fn rtl_and_touch_mobile_inspector_opens_and_closes_accessibly() {
         let req = http.accept().await;
         req.reply(200, sample_usage("session", 200_000)).await;
         settle_until(&notify, "hebrew mobile loaded", || {
-            let mut tx = Tx::default();
-            crate::shell::poll(&mut rt.state, &mut tx);
+            rt.frame(1.0 / 60.0);
             rt.state.shell.context_inspector.data.is_some()
         })
         .await;
