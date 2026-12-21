@@ -136,7 +136,7 @@ Two checks happen at different times:
 
 If the response arrives after another action, inspect the pending section:
 
-- **Manual navigation.** Select **Info** while Servers is pending.
+- **Manual navigation.** Select another available section while Servers is pending.
   [Desktop navigation](../packages/rune-app/src/settings/view/navigation.rs)
   clears `deferred_open`. A different backend binding also invalidates
   the request. When an active section falls back to General, the
