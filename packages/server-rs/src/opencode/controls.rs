@@ -12,8 +12,7 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use serde_json::{Value, json, value::RawValue};
-use sha2::{Digest, Sha256};
+use serde_json::{Value, json};
 use std::{
     fmt,
     io::{self, BufReader, Read},
@@ -29,7 +28,17 @@ mod denial;
 #[rustfmt::skip]
 #[path = "../../../../crates/codenomad-client/src/agent_permissions/native_patch.rs"]
 mod native_patch;
-use native_patch::{files_patch, json_string, nonempty};
+mod review;
+// This module follows the client workspace's rustfmt settings.
+#[rustfmt::skip]
+#[path = "../../../../crates/codenomad-client/src/agent_permissions/review_projection.rs"]
+mod review_projection;
+#[cfg(test)]
+mod review_tests;
+
+pub(crate) use review::ReviewCheck;
+use review::{NonNullIgnoredSeed, PendingReviewMetadata, project_permission_source, verify_pending_review};
+pub(crate) use review_projection::{REVIEW_V2_HEADER, is_valid_review_proof_v2};
 
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "M: Deserialize<'de>"))]
@@ -101,21 +110,23 @@ where
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PermissionReceiptFields<M> {
+pub(super) struct PermissionReceiptFields<M> {
     #[serde(default)]
     id: Value,
     #[serde(rename = "sessionID", default)]
     session_id: Value,
     #[serde(default)]
-    action: Value,
+    pub(super) action: Value,
     #[serde(default)]
     message: Value,
     #[serde(default)]
-    resources: Value,
+    pub(super) resources: Value,
+    #[serde(default, skip_serializing)]
+    pub(super) save: Option<Value>,
     #[serde(default)]
     source: Value,
-    #[serde(skip_serializing)]
-    metadata: Option<M>,
+    #[serde(default, skip_serializing)]
+    pub(super) metadata: Option<M>,
 }
 
 const PERMISSION_BYTES: usize = 128 * 1024 * 1024;
@@ -141,16 +152,19 @@ async fn read_control_json<T: DeserializeOwned + Send + 'static>(
     .map_err(|_| upstream_error())?
 }
 
-async fn read_pending_permission<M: DeserializeOwned + Send + 'static>(
+async fn read_pending_permission(
     response: reqwest::Response,
     request: &str,
     session: &str,
-    expected: Option<&str>,
-    fingerprint: fn(&M) -> Option<String>,
+    review: ReviewCheck<'_>,
 ) -> Result<Value, Error> {
     let status = response.status();
-    let wire_limit = if expected.is_some() { PERMISSION_BYTES as u64 } else { 2 * 1024 * 1024 };
-    let JsonObject(permission) = read_control_json::<JsonObject<PendingPermission<M>>>(response, wire_limit).await?;
+    let wire_limit = match review {
+        ReviewCheck::Reject | ReviewCheck::Legacy(None) => 2 * 1024 * 1024,
+        ReviewCheck::V2 { .. } | ReviewCheck::V1(_) | ReviewCheck::Legacy(Some(_)) => PERMISSION_BYTES as u64,
+    };
+    let JsonObject(permission) =
+        read_control_json::<JsonObject<PendingPermission<PendingReviewMetadata>>>(response, wire_limit).await?;
     let missing = || permission_missing(request);
     if status == Status::NOT_FOUND && permission.tag == "PermissionNotFoundError" {
         return Err(missing());
@@ -162,16 +176,7 @@ async fn read_pending_permission<M: DeserializeOwned + Send + 'static>(
     if row.id != request || row.session_id != session {
         return Err(missing());
     }
-    if let Some(expected) = expected {
-        let current = row
-            .metadata
-            .as_ref()
-            .map_or_else(|| Some("none".into()), fingerprint)
-            .map(|patch| format!("{:x}", Sha256::digest(format!("{session}\0{request}\0{patch}"))));
-        if current.as_deref() != Some(expected) {
-            return Err((Status::CONFLICT, Json(json!({"error":"permission_diff_changed"}))));
-        }
-    }
+    verify_pending_review(&row, session, request, review)?;
     Ok(json!(row))
 }
 
@@ -205,18 +210,15 @@ pub(crate) async fn permission_source(
     request: &str,
 ) -> Result<Vec<u8>, Error> {
     let bytes = super::read_bytes(response, PERMISSION_BYTES).await.map_err(|_| upstream_error())?;
-    let (row, bytes) = tokio::task::spawn_blocking(move || {
-        let JsonObject(body) = serde_json::from_slice::<JsonObject<PendingPermission<IgnoredAny>>>(&bytes)
-            .map_err(|_| upstream_error())?;
-        Ok::<_, Error>((body.data, bytes))
-    })
-    .await
-    .map_err(|_| upstream_error())??;
-    let JsonObject(row) = row.ok_or_else(|| upstream_error())?;
-    if row.session_id != session || row.id != request {
-        return Err(permission_missing(request));
-    }
-    Ok(bytes)
+    let session = session.to_owned();
+    let request = request.to_owned();
+    tokio::task::spawn_blocking(move || project_permission_source(&bytes, &session, &request))
+        .await
+        .map_err(|_| upstream_error())?
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn present_value<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
@@ -247,18 +249,51 @@ struct PermissionSummary {
     metadata: Option<PatchSummary>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize)]
 struct PatchSummary {
-    #[serde(rename = "partID", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "partID", skip_serializing_if = "Option::is_none")]
     part_id_upper: Option<Value>,
-    #[serde(rename = "partId", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "partId", skip_serializing_if = "Option::is_none")]
     part_id_camel: Option<Value>,
     #[serde(skip_serializing)]
-    diff: Option<IgnoredAny>,
+    has_patch: bool,
     #[serde(skip_serializing)]
-    files: Option<IgnoredAny>,
-    #[serde(rename = "codenomadPatchDeferred", skip_deserializing)]
+    automation: bool,
+    #[serde(skip_serializing)]
+    unattended: bool,
+    #[serde(rename = "codenomadPatchDeferred")]
     deferred: bool,
+    #[serde(rename = "codenomadReviewDeferred", skip_serializing_if = "is_false")]
+    review_deferred: bool,
+}
+
+impl<'de> Deserialize<'de> for PatchSummary {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct PatchSummaryVisitor;
+        impl<'de> Visitor<'de> for PatchSummaryVisitor {
+            type Value = PatchSummary;
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("permission summary metadata")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = PatchSummary::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "partID" => out.part_id_upper = Some(map.next_value::<Value>()?),
+                        "partId" => out.part_id_camel = Some(map.next_value::<Value>()?),
+                        "diff" | "files" => out.has_patch |= map.next_value_seed(NonNullIgnoredSeed)?,
+                        "automation" => out.automation |= map.next_value_seed(NonNullIgnoredSeed)?,
+                        "unattended" => out.unattended |= map.next_value_seed(NonNullIgnoredSeed)?,
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_map(PatchSummaryVisitor)
+    }
 }
 
 pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, session: &str) -> Result<Value, Error> {
@@ -276,49 +311,17 @@ pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, s
         if row.session != session {
             return Err(upstream_error());
         }
+        let is_artifact = row.action.as_str() == Some("artifact_publish");
+        let has_automation = row.metadata.as_ref().is_some_and(|m| m.automation || m.unattended);
         if let Some(metadata) = &mut row.metadata {
-            metadata.deferred = metadata.diff.is_some() || metadata.files.is_some();
+            metadata.deferred = metadata.has_patch;
+            metadata.review_deferred = is_artifact || has_automation;
+        } else if is_artifact {
+            row.metadata = Some(PatchSummary { review_deferred: true, ..PatchSummary::default() });
         }
         rows.push(row);
     }
     Ok(json!({"data": rows}))
-}
-
-#[derive(Deserialize)]
-struct PatchFields {
-    diff: Option<Box<RawValue>>,
-    files: Option<Box<RawValue>>,
-    #[serde(rename = "filePath")]
-    file_path: Option<Box<RawValue>>,
-    path: Option<Box<RawValue>>,
-}
-
-#[derive(Deserialize)]
-#[serde(transparent)]
-struct PatchProof(#[serde(deserialize_with = "optional_object")] Option<PatchFields>);
-
-impl PatchProof {
-    fn fingerprint(&self) -> Option<String> {
-        let Some(fields) = self.0.as_ref() else { return Some("none".into()) };
-        let diff = fields.diff.as_deref().and_then(json_string).transpose().ok()?.filter(|text| nonempty(text));
-        let (text, path) = if let Some(text) = diff {
-            let path = fields
-                .file_path
-                .as_deref()
-                .and_then(json_string)
-                .or_else(|| fields.path.as_deref().and_then(json_string))
-                .transpose()
-                .ok()?;
-            (text, path)
-        } else if let Some(files) = &fields.files {
-            let Some(patch) = files_patch(files).ok()? else { return Some("none".into()) };
-            patch
-        } else {
-            return Some("none".into());
-        };
-        let path = path.map_or_else(|| "-".into(), |path| format!("{:x}", Sha256::digest(path.as_bytes())));
-        Some(format!("{:x}:{path}", Sha256::digest(text.as_bytes())))
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -405,7 +408,7 @@ impl Control<'_> {
         app: &App,
         endpoint: &Endpoint,
         session: &str,
-        expected_diff: Option<&str>,
+        review: ReviewCheck<'_>,
         compact_rejection: bool,
         budget: &ProofReadBudget,
     ) -> Result<Option<Value>, Error> {
@@ -421,7 +424,7 @@ impl Control<'_> {
             .extend(["api", "session", session, kind, request]);
         budget
             .get(&app.native, endpoint, url, |response| async move {
-                Ok(self.pending_response(response, request, session, expected_diff, compact_rejection).await)
+                Ok(self.pending_response(response, request, session, review, compact_rejection).await)
             })
             .await
             .map_err(|_| upstream_error())?
@@ -432,7 +435,7 @@ impl Control<'_> {
         response: reqwest::Response,
         request: &str,
         session: &str,
-        expected_diff: Option<&str>,
+        review: ReviewCheck<'_>,
         compact_rejection: bool,
     ) -> Result<Option<Value>, Error> {
         let status = response.status();
@@ -440,13 +443,7 @@ impl Control<'_> {
             if compact_rejection && status.is_success() {
                 return read_denial(response, request, session).await.map(Some);
             }
-            return if let Some(expected) = expected_diff {
-                read_pending_permission(response, request, session, Some(expected), PatchProof::fingerprint)
-                    .await
-                    .map(Some)
-            } else {
-                read_pending_permission::<IgnoredAny>(response, request, session, None, |_| None).await.map(Some)
-            };
+            return read_pending_permission(response, request, session, review).await.map(Some);
         }
         let missing = json!({"_tag":"FormNotFoundError","id":request,
             "message":"Question is no longer pending for this session"});
@@ -480,10 +477,10 @@ impl Control<'_> {
 
 #[test]
 fn a_missing_diff_has_no_path_identity() {
-    let proof: PatchProof = serde_json::from_str(r#"{"diff":"","path":"\uD800"}"#).unwrap();
-    assert_eq!(proof.fingerprint().as_deref(), Some("none"));
-    let proof: PatchProof = serde_json::from_str(r#"{"diff":"+new","path":"\uD800"}"#).unwrap();
-    assert!(proof.fingerprint().is_none());
+    let proof: PendingReviewMetadata = serde_json::from_str(r#"{"diff":"","path":"\uD800"}"#).unwrap();
+    assert_eq!(proof.patch.fingerprint().as_deref(), Some("none"));
+    let proof: PendingReviewMetadata = serde_json::from_str(r#"{"diff":"+new","path":"\uD800"}"#).unwrap();
+    assert!(proof.patch.fingerprint().is_none());
 }
 
 #[test]

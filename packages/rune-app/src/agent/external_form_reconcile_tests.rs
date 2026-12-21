@@ -572,8 +572,11 @@ fn assert_external_draft_reconciled_after_renewal(
             message: String::new(),
             tool: None,
             diff: None,
+            save: vec!["*".into()],
             can_save: true,
             supported: true,
+            detail: None,
+            review_v2: false,
         });
     } else {
         live.forms.push(Form {

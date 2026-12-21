@@ -213,7 +213,9 @@ pub(crate) fn focused_control_key(
     }
     if let Some(p) = a.permissions.iter().find(|p| p.id == a.selected) {
         if key == "reject"
-            || (p.supported && (key == "allow_once" || (key == "allow_always" && p.can_save)))
+            || (p.supported
+                && p.detail.is_none()
+                && (key == "allow_once" || (key == "allow_always" && p.can_save)))
         {
             return Some((key.to_string(), None));
         }

@@ -326,8 +326,11 @@ fn assert_cold_close_before_inventories(form: bool, mode: ColdCloseMode) {
                 message: String::new(),
                 tool: None,
                 diff: None,
+                save: vec!["*".into()],
                 can_save: true,
                 supported: true,
+                detail: None,
+                review_v2: false,
             }]));
         }
         s.agent = Some(agent);

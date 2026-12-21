@@ -395,9 +395,12 @@ fn transient_session_refresh_failure_keeps_known_session_sendable_and_retries_un
         resources: vec![],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     }];
     ui.reply_permission("perm_retry".into(), "once");
     let act_gen = match perm_rx.try_recv().unwrap() {

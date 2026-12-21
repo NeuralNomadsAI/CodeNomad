@@ -280,7 +280,10 @@ fn projection_cache_invalidates_on_pending_forget_confirmed_absent_selection_ren
         resources: vec![],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     s.agent = Some(agent);
     let (with_perm, _) = rows(&s);

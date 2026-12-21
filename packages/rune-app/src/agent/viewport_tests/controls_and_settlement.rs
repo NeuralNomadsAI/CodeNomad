@@ -32,7 +32,10 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
                     .collect(),
                 message: String::new(),
                 supported: true,
+                save: vec!["*".into()],
                 can_save: true,
+                detail: None,
+                review_v2: false,
             });
             ui.reasons.insert(ui.selected.clone(), TextEdit::new(""));
             let mut rt = runtime(state, size);
@@ -149,7 +152,10 @@ fn settlement_during_edit(permission: bool) {
             resources: vec!["/synthetic".into()],
             message: String::new(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
+            detail: None,
+            review_v2: false,
         });
         ui.reasons.insert(ui.selected.clone(), TextEdit::new(""));
         key = "reason-settled_pending";
@@ -235,7 +241,10 @@ fn late_editor_event_cannot_change_a_replacement_session_with_the_same_request_i
         resources: vec![],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons
         .insert(ui.selected.clone(), TextEdit::new("first session"));
@@ -285,7 +294,10 @@ fn multiple_pending_requests_show_navigation_controls() {
             resources: vec!["/synthetic/a".into()],
             message: String::new(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
+            detail: None,
+            review_v2: false,
         });
         ui.reasons.insert(id.into(), TextEdit::new(""));
     }

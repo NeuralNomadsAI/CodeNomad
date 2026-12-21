@@ -214,7 +214,10 @@ pub(super) fn ultra_short_touch_drag_cases_14_to_17() {
         resources: (0..12).map(|i| format!("/synthetic/err-{i}.rs")).collect(),
         message: "Approve synthetic edit with error banner".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-err".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (360.0, 260.0), Env::new(false, 1.0));
@@ -364,7 +367,10 @@ pub(super) fn ultra_short_touch_drag_cases_14_to_17() {
         resources: vec!["/synthetic/wrap.rs".into()],
         message: "Approve synthetic wrap".into(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     ui.reasons.insert("perm-wrap".into(), TextEdit::new(""));
     ui.error = true;

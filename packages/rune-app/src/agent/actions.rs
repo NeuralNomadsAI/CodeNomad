@@ -152,6 +152,7 @@ impl Ui {
             "once" | "always" => {
                 !self.permissions_locked()
                     && permission.supported
+                    && permission.detail.is_none()
                     && (decision != "always" || permission.can_save)
                     && match &permission.diff {
                         None => true,
@@ -184,10 +185,10 @@ impl Ui {
             && !self.handle.session_id.is_empty()
             && permission.session_id != self.handle.session_id)
             .then(|| permission.session_id.clone());
-        let diff = if decision == "reject" {
+        let review = if decision == "reject" {
             None
         } else {
-            permission.diff.clone()
+            Some(permission.review())
         };
         let message = if decision == "reject" {
             self.reasons
@@ -198,7 +199,7 @@ impl Ui {
             String::new()
         };
         let acted_id = id.clone();
-        let action = Action::Permission(id, decision.into(), message, diff, target_session);
+        let action = Action::Permission(id, decision.into(), message, review, target_session);
         let generation = self.permissions_lane.generation.wrapping_add(1);
         let started = codenomad_client::stream::pending_observation();
         let sender = self

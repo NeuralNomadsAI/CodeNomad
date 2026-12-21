@@ -204,9 +204,12 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
         resources: vec!["git status".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     });
     ui.reply_permission("live_perm".into(), "once");
     assert!(matches!(

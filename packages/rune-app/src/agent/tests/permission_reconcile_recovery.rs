@@ -33,9 +33,12 @@ fn failed_external_permission_reply_and_refresh_controls_invalidate_stale_deferr
         resources: vec!["src/main.rs".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: Some(PermissionDiff::Deferred),
+        detail: None,
+        review_v2: false,
     };
     ui.apply_forms(
         Some(FormsSnapshot {
@@ -197,9 +200,12 @@ fn external_permission_reconcile_clears_error_on_recovery_unlocks_on_exhausted_r
         resources: vec!["git status".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     };
     let perm_b = mk_perm("perm_b", "ses_b");
     let perm_c = mk_perm("perm_c", "ses_c");
@@ -423,9 +429,12 @@ fn failed_own_permission_reply_invalidates_only_acted_loaded_detail() {
         resources: vec!["src/own.rs".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: Some(PermissionDiff::Deferred),
+        detail: None,
+        review_v2: false,
     };
     let perm_ext = Permission {
         id: "perm_ext".into(),
@@ -434,9 +443,12 @@ fn failed_own_permission_reply_invalidates_only_acted_loaded_detail() {
         resources: vec!["src/ext.rs".into()],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: Some(ext_diff.clone()),
+        detail: None,
+        review_v2: false,
     };
     ui.apply_permissions(Some(vec![perm_own.clone()]));
     ui.apply_forms(

@@ -54,12 +54,44 @@ dock's controls reachable.
 - For a paged permission diff, reaching the last page or successfully copying
   the full diff satisfies review. A change to the diff fingerprint resets review;
   asynchronous copy completion stays with its original review identity
-  (`packages/rune-app/src/agent/permission_diff.rs`). Rune sends the reviewed
-  diff fingerprint bound to the session and request IDs. The proxy requires
-  it for `v1` review approvals and returns HTTP 409 `permission_diff_changed`
-  if it differs from the current pending diff
-  (`crates/codenomad-client/src/agent_api/actions.rs`,
-  `packages/server-rs/src/opencode/controls.rs`).
+  (`packages/rune-app/src/agent/permission_diff.rs`).
+- Permission detail reads (`GET .../session/:session/permission/:id`) and
+  summarized lists (`GET .../session/:session/permission` with
+  `x-codenomad-permission-diff: summary-v1`) emit
+  `x-codenomad-permission-review: v2`, forwarded across the multi-backend relay
+  only for those exact session-scoped GET routes
+  (`packages/server-rs/src/opencode_proxy/dispatch.rs`,
+  `packages/server-rs/src/previews/backend/relay.rs`). The server strips
+  unqualified metadata keys (including `metadata.input` and raw MCP arguments)
+  from permission details and emits typed, bounded projections for two guarded
+  categories (`crates/codenomad-client/src/agent_permissions/review_projection.rs`,
+  `packages/server-rs/src/opencode/controls/review.rs`):
+  - **Unattended automations** (`metadata.automation` + `metadata.unattended: true`):
+    `name` (≤ 512 B), temporal `trigger` (`at` | `every` | `cron`, ≤ 256 B) with
+    optional `tz` (≤ 128 B), and either exact `command` (≤ 256 KiB) or exact
+    `code` (≤ 256 KiB) with declared `tools` (≤ 128 items, ≤ 256 B each).
+  - **`artifact_publish`**: `title` (≤ 512 B), `provider` (≤ 256 B),
+    `destination` (≤ 1,024 B), and `visibility` (`local` | `private` | `public`),
+    requiring `resources` to equal `["{destination}:{visibility}"]` and optional
+    `save` to be empty or equal to that exact target.
+  List summaries defer guarded categories (`codenomadReviewDeferred: true`) for
+  explicit detail consultation. Incomplete, ambiguous, over-ceiling, event-triggered,
+  or extra-key guarded requests project as `codenomadReviewUnavailable: true`
+  (`PermissionReviewDetail::Unavailable`), blocking `once`/`always` while
+  preserving `reject` by exact `(session, id)`.
+- Before `POST .../permission/:id/reply`, `Backend::agent_action` re-reads the
+  owning session queue (and detail when deferred or guarded) and verifies exact
+  equality of `action`, `resources`, `save`, `diff`, and `detail`
+  (`crates/codenomad-client/src/agent_api/actions.rs`). For `v2` servers it sends
+  `x-codenomad-permission-review: v2` with a `v2:<sha256>` proof bound to
+  `(session, request_id, action, resources, save, diff, detail)` in
+  `x-codenomad-permission-diff`. Guarded categories fail closed without `v2` on
+  both client and server (HTTP 409 `permission_review_required` for `v1`/legacy
+  approvals, HTTP 409 `permission_review_changed` on any decisive mutation, zero
+  automatic replay), while ordinary permissions remain compatible with `v1` diff
+  proofs (`permission_diff_changed`). Rune keeps dock approvals closed on guarded
+  `PermissionReviewDetail` requests while preserving `reject`. Durable receipts
+  exclude `metadata` and `save`.
 
 ## Replying to a native Form
 

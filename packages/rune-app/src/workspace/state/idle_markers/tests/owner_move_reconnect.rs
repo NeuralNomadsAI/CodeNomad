@@ -131,8 +131,11 @@ fn closing_child_tab_flushes_settlements_and_live_requests_before_removal() {
             message: String::new(),
             tool: None,
             diff: None,
+            save: vec!["*".into()],
             can_save: true,
             supported: true,
+            detail: None,
+            review_v2: false,
         }]));
         agent.resolve_request(true, "frm_done");
         s.agent = Some(agent);
