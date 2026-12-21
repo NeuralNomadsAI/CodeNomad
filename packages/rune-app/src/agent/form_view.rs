@@ -136,12 +136,12 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         if show_heading {
             body = body.child(form_controls::field_heading(&field_name, required));
         }
-        if let Some(desc) = field_desc {
-            body = body.child(if is_question {
-                form_controls::question_prompt_markdown(desc)
-            } else {
-                form_controls::question_prompt(desc)
-            });
+        if is_question {
+            if let Some(raw_desc) = text::raw_field_description(field) {
+                body = body.child(form_controls::question_prompt_markdown(raw_desc));
+            }
+        } else if let Some(desc) = field_desc {
+            body = body.child(form_controls::question_prompt(desc));
         }
         let group_key = agent_forms::field_group_key(key);
         let container_key = agent_forms::field_container_key(key);

@@ -889,34 +889,54 @@ fn scalar_question_custom_editor_is_multiline_and_keeps_guard_ime_and_multiselec
     );
 }
 
-fn has_a11y_role(tree: &rune::rune_json::Value, role: &str) -> bool {
+fn find_a11y_role<'a>(
+    tree: &'a rune::rune_json::Value,
+    role: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if tree["role"] == role {
-        return true;
+        return Some(tree);
     }
     tree["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| find_a11y_role(child, role))
+}
+
+fn has_a11y_action(node: &rune::rune_json::Value, action: &str) -> bool {
+    node["actions"]
         .as_array()
-        .is_some_and(|children| children.iter().any(|child| has_a11y_role(child, role)))
+        .is_some_and(|actions| actions.iter().any(|a| a == action))
 }
 
 #[test]
 fn verified_question_renders_safe_prompt_markdown_and_keeps_shortcuts_while_unmarked_form_stays_plain()
  {
+    let mount_prompt = |id: &str, desc: &str, kind: Option<FormKind>| {
+        runtime_with_channels(
+            |ui| {
+                let mut field = single_choice_field("q0");
+                field["description"] = json!(desc);
+                let mut form = question_form(id, vec![field]);
+                form.kind = kind;
+                ui.forms = vec![form];
+                crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                ui.selected = id.into();
+            },
+            view_en,
+        )
+    };
+
     let safe_desc = "Choose mode:\n\n- [ ] Use `fast` or **deep**";
-    let (mut rt, _perm_rx, form_rx) = runtime_with_channels(
-        |ui| {
-            let mut field = single_choice_field("q0");
-            field["description"] = json!(safe_desc);
-            ui.forms = vec![question_form("q-md", vec![field])];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-md".into();
-        },
-        view_en,
-    );
+    let (mut rt, _perm_rx, form_rx) = mount_prompt("q-md", safe_desc, Some(FormKind::Question));
     let tree = rt.accessibility_json();
     let fields = a11y_node(&tree, "pending-fields").expect("pending-fields");
-    assert!(has_a11y_role(fields, "list"));
-    assert!(has_a11y_role(fields, "checkbox"));
-    assert!(!has_a11y_role(fields, "link"));
+    assert!(find_a11y_role(fields, "list").is_some());
+    let task = find_a11y_role(fields, "check-box").expect("read-only task check-box");
+    assert!(
+        !has_a11y_action(task, "click") && !has_a11y_action(task, "focus"),
+        "rendered Question task checkbox must stay read-only"
+    );
+    assert!(find_a11y_role(fields, "link").is_none());
 
     // Keyboard choice shortcuts remain unaffected with rendered Markdown above the options.
     let fast_key = crate::agent_forms::string_option_key("q0", "fast");
@@ -932,21 +952,19 @@ fn verified_question_renders_safe_prompt_markdown_and_keeps_shortcuts_while_unma
         other => panic!("expected Question Answer, got {}", other.is_ok()),
     }
 
-    // Verified Question with unsafe link syntax falls back to verbatim plain text without link role.
-    let unsafe_desc = "**See** [docs](https://example.com/guide)";
-    let (rt_fallback, _, _) = runtime_with_channels(
-        |ui| {
-            let mut field = single_choice_field("q0");
-            field["description"] = json!(unsafe_desc);
-            ui.forms = vec![question_form("q-md-fallback", vec![field])];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "q-md-fallback".into();
-        },
-        view_en,
-    );
+    // Verified Question preserves leading indentation before admission (4-space indented code block).
+    let (rt_indented, _, _) =
+        mount_prompt("q-md-indent", "    cargo test", Some(FormKind::Question));
+    let indent_tree = rt_indented.accessibility_json();
+    let indent_fields = a11y_node(&indent_tree, "pending-fields").expect("pending-fields");
+    assert!(find_a11y_role(indent_fields, "code").is_some());
+
+    // Verified Question with unsafe link + leading spaces falls back to exact untrimmed raw text.
+    let unsafe_desc = "    **See** [docs](https://example.com/guide)  ";
+    let (rt_fallback, _, _) = mount_prompt("q-md-fallback", unsafe_desc, Some(FormKind::Question));
     let fb_tree = rt_fallback.accessibility_json();
     let fb_fields = a11y_node(&fb_tree, "pending-fields").expect("pending-fields");
-    assert!(!has_a11y_role(fb_fields, "link"));
+    assert!(find_a11y_role(fb_fields, "link").is_none());
     assert!(
         rt_fallback
             .elements()
@@ -955,22 +973,11 @@ fn verified_question_renders_safe_prompt_markdown_and_keeps_shortcuts_while_unma
     );
 
     // Unmarked Form (kind: None) with identical Markdown keeps plain text unchanged.
-    let (rt_plain, _, _) = runtime_with_channels(
-        |ui| {
-            let mut field = single_choice_field("q0");
-            field["description"] = json!(safe_desc);
-            let mut unmarked = question_form("f-md-plain", vec![field]);
-            unmarked.kind = None;
-            ui.forms = vec![unmarked];
-            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
-            ui.selected = "f-md-plain".into();
-        },
-        view_en,
-    );
+    let (rt_plain, _, _) = mount_prompt("f-md-plain", safe_desc, None);
     let plain_tree = rt_plain.accessibility_json();
     let plain_fields = a11y_node(&plain_tree, "pending-fields").expect("pending-fields");
-    assert!(!has_a11y_role(plain_fields, "list"));
-    assert!(!has_a11y_role(plain_fields, "checkbox"));
+    assert!(find_a11y_role(plain_fields, "list").is_none());
+    assert!(find_a11y_role(plain_fields, "check-box").is_none());
     assert!(
         rt_plain
             .elements()

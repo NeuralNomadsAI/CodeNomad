@@ -59,36 +59,16 @@ pub fn question_prompt_markdown(prompt: &str) -> El {
 
 fn question_markdown_style(kit: &rune_kit::Kit, dark: bool) -> rune_kit::MarkdownStyle {
     let t = tokens(dark);
-    let body = t.text(TextRole::UiSmall);
-    let heading = rune::TextStyle::new(body.size + 1.0, t.number("font-weight-semibold").px())
-        .lh((body.size + 1.0) * t.number("line-height-tight").px());
-    let sub_heading =
-        rune::TextStyle::new(body.size, t.number("font-weight-semibold").px()).lh(body.line_height);
-    let code_size = (body.size - 0.5).max(11.0);
-    let code_font = rune::TextStyle::new(code_size, t.number("font-weight-regular").px())
-        .lh((code_size * t.number("line-height-normal").px()).round())
-        .mono();
+    let heading = t.text(TextRole::Title);
     (*markdown::with_prose_accent(ProseAccent::Assistant, || {
         markdown::prose_style(kit, dark, false)
     }))
-    .body_font(body)
+    .body_font(t.text(TextRole::UiSmall))
+    .code_block_font(t.text(TextRole::MonoSmall))
     .heading_font(1, heading)
     .heading_font(2, heading)
-    .heading_font(3, sub_heading)
-    .heading_font(4, sub_heading)
-    .heading_margin(1, 6.0, 2.0)
-    .heading_margin(2, 6.0, 2.0)
-    .heading_margin(3, 4.0, 2.0)
-    .heading_margin(4, 4.0, 2.0)
-    .paragraph_margin(0.0, 6.0)
-    .list(20.0, 4.0)
-    .list_margin(4.0, 4.0)
-    .code_margin(6.0, 6.0)
-    .code_block_padding(8.0, 6.0)
-    .code_block_font(code_font)
-    .inline_code_font(code_size / body.size, t.number("font-weight-regular").px())
-    .quote_margin(4.0, 4.0)
-    .rule_margin(6.0, 6.0)
+    .heading_font(3, heading)
+    .heading_font(4, heading)
 }
 
 fn admit_question_markdown(prompt: &str) -> bool {
@@ -162,63 +142,23 @@ fn admit_question_markdown(prompt: &str) -> bool {
 }
 
 fn may_contain_markdown(src: &str) -> bool {
-    let bytes = src.as_bytes();
-    let len = bytes.len();
-    let mut i = 0usize;
-    let mut at_line_start = true;
-    while i < len {
-        let b = bytes[i];
-        if matches!(b, b'`' | b'*' | b'_' | b'~') {
-            return true;
-        }
-        if at_line_start {
-            at_line_start = false;
-            let mut j = i;
-            let mut spaces = 0usize;
-            while j < len && bytes[j] == b' ' && spaces < 4 {
-                spaces += 1;
-                j += 1;
-            }
-            if spaces == 4 {
-                return true;
-            }
-            if j < len {
-                let next = bytes.get(j + 1).copied();
-                let sep_or_eol = next.is_none_or(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r'));
-                match bytes[j] {
-                    b'\t' | b'>' => return true,
-                    b'#' if sep_or_eol || next == Some(b'#') => return true,
-                    b'+' if sep_or_eol => return true,
-                    b'-' if sep_or_eol || next == Some(b'-') => return true,
-                    b'=' if sep_or_eol || next == Some(b'=') => return true,
-                    b'0'..=b'9' => {
-                        let mut k = j;
-                        while k < len && k - j < 9 && bytes[k].is_ascii_digit() {
-                            k += 1;
-                        }
-                        if k < len
-                            && matches!(bytes[k], b'.' | b')')
-                            && bytes
-                                .get(k + 1)
-                                .is_none_or(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
-                        {
-                            return true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if j > i {
-                i = j;
-                continue;
-            }
-        }
-        if matches!(b, b'\n' | b'\r') {
-            at_line_start = true;
-        }
-        i += 1;
+    if src.as_bytes().iter().any(|&b| {
+        matches!(
+            b,
+            b'`' | b'*' | b'_' | b'~' | b'#' | b'>' | b'-' | b'+' | b'=' | b'\t'
+        )
+    }) {
+        return true;
     }
-    false
+    src.lines().any(|line| {
+        line.starts_with("    ")
+            || (line
+                .trim_start_matches(' ')
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+                && line.contains(['.', ')']))
+    })
 }
 
 fn has_math_delimiter(src: &str) -> bool {
@@ -244,11 +184,22 @@ fn admit_fence_info(info: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    if trimmed.contains(|c: char| c.is_whitespace() || c == ',') {
+    if trimmed.len() > 24 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(lower.as_str(), "c#" | "f#") {
+        return true;
+    }
+    if !trimmed.as_bytes()[0].is_ascii_alphabetic()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+'))
+    {
         return false;
     }
     !matches!(
-        trimmed.to_ascii_lowercase().as_str(),
+        lower.as_str(),
         "mermaid" | "math" | "latex" | "tex" | "diff" | "patch"
     )
 }
@@ -259,30 +210,33 @@ mod tests {
     use crate::form_controls::primary_button;
     use rune::{Cx, Env, Key, KeyEvent, Runtime, col};
 
-    fn collect_roles_and_names(
-        tree: &rune::rune_json::Value,
-        roles: &mut Vec<String>,
-        names: &mut Vec<String>,
+    fn nodes_with_role<'a>(
+        tree: &'a rune::rune_json::Value,
+        role: &str,
+        out: &mut Vec<&'a rune::rune_json::Value>,
     ) {
-        if let Some(role) = tree["role"].as_str() {
-            roles.push(role.to_owned());
-        }
-        if let Some(name) = tree["name"].as_str() {
-            names.push(name.to_owned());
+        if tree["role"] == role {
+            out.push(tree);
         }
         if let Some(children) = tree["children"].as_array() {
             for child in children {
-                collect_roles_and_names(child, roles, names);
+                nodes_with_role(child, role, out);
             }
         }
     }
 
+    fn has_action(node: &rune::rune_json::Value, action: &str) -> bool {
+        node["actions"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|a| a == action))
+    }
+
     #[test]
     fn admission_accepts_safe_markdown_and_rejects_plain_unsafe_or_oversized_prompts() {
-        // Plain and simply punctuated prompts stay on the plain-text fast path.
         for plain in [
             "",
             "Pick a deployment target.",
+            "Pick one. Then submit.",
             "#1: Use -1 or +2 for v1.2 (default)?",
             "Compare foo_bar and baz_qux before continuing.",
             "2026: select option A or B",
@@ -294,7 +248,6 @@ mod tests {
             );
         }
 
-        // Admitted sober Markdown constructs.
         for safe in [
             "Use **fast** or *deep* mode.",
             "Run `cargo check` before deploying.",
@@ -304,7 +257,9 @@ mod tests {
             "1. First step\n2. Second step",
             "> Important note\n\nContinue?",
             "```rust\nfn main() {}\n```",
-            "Snippet:\n\n    cargo test",
+            "```c++\nint main() {}\n```",
+            "```c#\nclass A {}\n```",
+            "    cargo test",
         ] {
             assert!(
                 admit_question_markdown(safe),
@@ -312,7 +267,6 @@ mod tests {
             );
         }
 
-        // Unsafe, lossy, unmeasured, or special-renderer constructs fall back to plain text.
         for rejected in [
             "**See** [docs](https://example.com)",
             "**Open** <https://example.com>",
@@ -327,6 +281,10 @@ mod tests {
             "```diff\n-old\n+new\n```",
             "```math\nx + y\n```",
             "```rust title=\"main.rs\"\nfn main() {}\n```",
+            "```rust{1-3}\nfn main() {}\n```",
+            "```ts:src/app.ts\nexport {}\n```",
+            "```rust=10\nfn main() {}\n```",
+            "```rust#note\nfn main() {}\n```",
             "**Cost** $$x + y$$",
             "**Formula** \\(x + 1\\)",
             &format!("{}> deep", "> ".repeat(MAX_NESTING_DEPTH + 1)),
@@ -356,7 +314,6 @@ mod tests {
             })
         }
 
-        // Safe Markdown renders structured heading, list, and inert task checkbox without stealing Tab.
         let mut rt = Runtime::new(
             App {
                 prompt: "# Scope\n\n- [ ] Check `src/lib.rs`\n- Use **safe** mode".into(),
@@ -367,34 +324,38 @@ mod tests {
         );
         rt.frame(0.0);
         let tree = rt.accessibility_json();
-        let (mut roles, mut names) = (Vec::new(), Vec::new());
-        collect_roles_and_names(&tree, &mut roles, &mut names);
-        assert!(roles.iter().any(|r| r == "heading"));
-        assert!(roles.iter().any(|r| r == "list"));
-        assert!(roles.iter().any(|r| r == "checkbox"));
-        assert!(!roles.iter().any(|r| r == "link"));
+        let (mut headings, mut lists, mut tasks, mut links) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        nodes_with_role(&tree, "heading", &mut headings);
+        nodes_with_role(&tree, "list", &mut lists);
+        nodes_with_role(&tree, "check-box", &mut tasks);
+        nodes_with_role(&tree, "link", &mut links);
+        assert_eq!(headings.len(), 1);
+        assert_eq!(lists.len(), 1);
+        assert_eq!(tasks.len(), 1);
+        assert!(links.is_empty());
+        assert!(
+            !has_action(tasks[0], "click") && !has_action(tasks[0], "focus"),
+            "task checkbox must be read-only without click or focus actions"
+        );
         rt.key(KeyEvent::from(Key::Tab));
         rt.frame(1.0 / 60.0);
         let mut focused = None;
         rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
         assert_eq!(focused.as_deref(), Some("next-btn"));
 
-        // Unsafe link + HTML comment falls back verbatim with no link role.
-        let unsafe_prompt = "**See** [docs](https://example.com/secret) <!-- keep -->";
+        // Unsafe link + HTML comment with leading whitespace falls back verbatim with no link role.
+        let unsafe_prompt = "    **See** [docs](https://example.com/secret) <!-- keep -->";
         rt.update(|s, _| s.prompt = unsafe_prompt.into());
         rt.frame(2.0 / 60.0);
         let tree = rt.accessibility_json();
-        let (mut roles, mut names) = (Vec::new(), Vec::new());
-        collect_roles_and_names(&tree, &mut roles, &mut names);
+        let mut links = Vec::new();
+        nodes_with_role(&tree, "link", &mut links);
+        assert!(links.is_empty());
         assert!(
-            !roles
+            rt.elements()
                 .iter()
-                .any(|r| r == "link" || r == "list" || r == "heading")
-        );
-        assert!(
-            names
-                .iter()
-                .any(|n| n.contains("https://example.com/secret") && n.contains("<!-- keep -->")),
+                .any(|e| e.text.as_deref() == Some(unsafe_prompt)),
             "fallback must preserve full raw prompt text verbatim"
         );
 
@@ -406,9 +367,9 @@ mod tests {
         rt.update(|s, _| s.prompt = oversized.clone());
         rt.frame(3.0 / 60.0);
         let tree = rt.accessibility_json();
-        let (mut roles, mut names) = (Vec::new(), Vec::new());
-        collect_roles_and_names(&tree, &mut roles, &mut names);
-        assert!(!roles.iter().any(|r| r == "heading" || r == "list"));
+        let mut lists = Vec::new();
+        nodes_with_role(&tree, "list", &mut lists);
+        assert!(lists.is_empty());
         assert!(
             rt.elements()
                 .iter()
