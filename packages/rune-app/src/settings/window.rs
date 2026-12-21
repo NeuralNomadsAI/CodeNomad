@@ -1,7 +1,8 @@
+use super::responsive::Section;
 #[cfg(any(target_arch = "wasm32", mobile))]
 use super::web;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
-use super::{Preferences, memory, notification_settings, providers, responsive::Section, view};
+use super::{Preferences, memory, notification_settings, providers, view};
 use crate::State;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use crate::strings;
@@ -45,6 +46,13 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
     }
 }
 
+pub(super) fn open_section(s: &mut State, section: Section) {
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    open_window(s, Some(section));
+    #[cfg(any(target_arch = "wasm32", mobile))]
+    web::open_section(s, section);
+}
+
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 fn open(s: &mut State) {
     s.shell.leave_project();
@@ -59,17 +67,11 @@ pub(crate) fn open_preferences(s: &mut State) {
 }
 
 pub(crate) fn open_providers(s: &mut State) {
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    open_window(s, Some(Section::Providers));
-    #[cfg(any(target_arch = "wasm32", mobile))]
-    web::open_providers(s);
+    open_section(s, Section::Providers);
 }
 
 pub(crate) fn open_remote(s: &mut State) {
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    open_window(s, Some(Section::Remote));
-    #[cfg(any(target_arch = "wasm32", mobile))]
-    web::open_remote(s);
+    open_section(s, Section::Remote);
 }
 
 pub(crate) fn open_sidecars(s: &mut State) {
@@ -83,38 +85,23 @@ pub(crate) fn open_sidecars(s: &mut State) {
             Target::Remote(server.profile.id.clone())
         });
     s.settings.shared.borrow_mut().sidecar_request = Some(target);
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    open_window(s, Some(Section::SideCars));
-    #[cfg(any(target_arch = "wasm32", mobile))]
-    web::open_sidecars(s);
+    open_section(s, Section::SideCars);
 }
 
 pub(crate) fn open_opencode(s: &mut State) {
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    open_window(s, Some(Section::OpenCode));
-    #[cfg(any(target_arch = "wasm32", mobile))]
-    web::open_opencode(s);
+    open_section(s, Section::OpenCode);
 }
 
 pub(crate) fn open_info(s: &mut State) {
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    open_window(s, Some(Section::Info));
-    #[cfg(any(target_arch = "wasm32", mobile))]
-    web::open_info(s);
+    open_section(s, Section::Info);
 }
 
 pub(crate) fn open_notifications(s: &mut State) {
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    open_window(s, Some(Section::Notifications));
-    #[cfg(any(target_arch = "wasm32", mobile))]
-    web::open_notifications(s);
+    open_section(s, Section::Notifications);
 }
 
 pub(crate) fn open_voice(s: &mut State) {
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    open_window(s, Some(Section::Voice));
-    #[cfg(any(target_arch = "wasm32", mobile))]
-    web::open_voice(s);
+    open_section(s, Section::Voice);
 }
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]

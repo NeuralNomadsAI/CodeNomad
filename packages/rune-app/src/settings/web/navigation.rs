@@ -67,36 +67,7 @@ pub(super) fn compact_touch(touch: bool) -> bool {
     touch && cfg!(any(mobile, test))
 }
 
-pub(in crate::settings) fn open_providers(s: &mut State) {
-    open_section(s, Section::Providers);
-}
-
-pub(in crate::settings) fn open_remote(s: &mut State) {
-    open_section(s, Section::Remote);
-}
-
-pub(in crate::settings) fn open_sidecars(s: &mut State) {
-    open_section(s, Section::SideCars);
-}
-
-pub(in crate::settings) fn open_opencode(s: &mut State) {
-    open_section(s, Section::OpenCode);
-}
-
-pub(in crate::settings) fn open_info(s: &mut State) {
-    open_section(s, Section::Info);
-}
-
-pub(in crate::settings) fn open_notifications(s: &mut State) {
-    open_section(s, Section::Notifications);
-}
-
-#[cfg(any(target_arch = "wasm32", mobile))]
-pub(in crate::settings) fn open_voice(s: &mut State) {
-    open_section(s, Section::Voice);
-}
-
-fn open_section(s: &mut State, requested: Section) {
+pub(in crate::settings) fn open_section(s: &mut State, requested: Section) {
     let panel = &mut s.settings.web;
     if panel.is_closing() {
         return;

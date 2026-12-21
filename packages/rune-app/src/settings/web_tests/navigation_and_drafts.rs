@@ -1,9 +1,6 @@
 use super::super::{
     responsive::{SECTION_PICKER_TRIGGER_KEY, Section},
-    web::{
-        finish_server_open, open, open_info, open_notifications, open_opencode, open_providers,
-        open_remote, open_sidecars, pairing_required,
-    },
+    web::{finish_server_open, open, open_section, pairing_required},
 };
 use super::{click_key, inline_runtime, press_escape};
 
@@ -77,28 +74,28 @@ fn inline_panel_opens_switches_sections_and_dismisses_in_order_on_back_escape() 
     assert!(rt.find("embedded-preferences").is_none());
 
     // Direct entrypoints open the inline panel at each requested section.
-    rt.update(|s, _| open_notifications(s));
+    rt.update(|s, _| open_section(s, Section::Notifications));
     rt.frame(0.02);
     assert!(rt.state.settings.web.shown());
     assert_eq!(rt.state.settings.web.section, Section::Notifications);
     assert!(rt.find("notifications").is_some());
 
-    rt.update(|s, _| open_providers(s));
+    rt.update(|s, _| open_section(s, Section::Providers));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::Providers);
     assert!(rt.find("providers").is_some());
 
-    rt.update(|s, _| open_sidecars(s));
+    rt.update(|s, _| open_section(s, Section::SideCars));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::SideCars);
     assert!(rt.find("sidecars").is_some());
 
-    rt.update(|s, _| open_info(s));
+    rt.update(|s, _| open_section(s, Section::Info));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::Info);
     assert!(rt.find("info").is_some());
 
-    rt.update(|s, _| open_remote(s));
+    rt.update(|s, _| open_section(s, Section::Remote));
     rt.frame(0.02);
     assert!(rt.state.settings.web.shown());
     #[cfg(not(target_arch = "wasm32"))]
@@ -106,7 +103,7 @@ fn inline_panel_opens_switches_sections_and_dismisses_in_order_on_back_escape() 
     #[cfg(target_arch = "wasm32")]
     assert_eq!(rt.state.settings.web.section, Section::General);
 
-    rt.update(|s, _| open_opencode(s));
+    rt.update(|s, _| open_section(s, Section::OpenCode));
     rt.frame(0.02);
     assert!(rt.state.settings.web.shown());
     #[cfg(not(target_arch = "wasm32"))]
@@ -140,7 +137,7 @@ fn inline_panel_dirty_palette_guard_protects_edits_on_section_switch_and_back_es
     assert!(rt.state.settings.web.general.dirty());
 
     // Switching section while dirty prompts discard confirmation instead of losing edits.
-    rt.update(|s, _| open_info(s));
+    rt.update(|s, _| open_section(s, Section::Info));
     rt.frame(0.02);
     assert_eq!(rt.state.settings.web.section, Section::General);
     assert_eq!(rt.state.settings.web.pending_section, Some(Section::Info));
@@ -170,7 +167,7 @@ fn inline_panel_dirty_palette_guard_protects_edits_on_section_switch_and_back_es
 fn inline_panel_touch_targets_and_poll_lifecycle_work_without_separate_window() {
     let mut rt = inline_runtime((411.0, 890.0));
     rt.set_touch_controls(true);
-    rt.update(|s, _| open_info(s));
+    rt.update(|s, _| open_section(s, Section::Info));
     rt.frame(1.0);
     rt.frame(2.0);
     rt.frame(3.0);

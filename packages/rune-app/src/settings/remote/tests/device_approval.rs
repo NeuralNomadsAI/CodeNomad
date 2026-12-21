@@ -37,7 +37,7 @@ fn browser_device_approval_can_approve_and_refuse_without_host_authority() {
             prefs.bind(Some(backend.clone()));
             prefs.main_wake = Some(s.wake.clone());
             drop(prefs);
-            crate::settings::web::open_remote(s);
+            crate::settings::web::open_section(s, crate::settings::responsive::Section::Remote);
         });
         async fn wait_for(rt: &mut Runtime<crate::State>, backend: &Backend, key: &str) {
             for _ in 0..100 {
