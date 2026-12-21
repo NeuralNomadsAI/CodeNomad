@@ -150,15 +150,6 @@ impl SavedRules {
         self.failure.map(SavedFailure::message_key)
     }
 
-    fn auth_error_for(&self, workspace_id: &str) -> bool {
-        self.open
-            && self.failure == Some(SavedFailure::Unauthorized)
-            && self
-                .bound
-                .as_ref()
-                .is_some_and(|bound| bound.backend.workspace == workspace_id)
-    }
-
     fn matches_target(&self, target: &BorrowedTarget<'_>) -> bool {
         self.bound
             .as_ref()
@@ -269,15 +260,14 @@ impl SavedRules {
                 return (changed, None);
             }
             PollPlan::HoldAuthError => {
-                let cleared_read = self.read.take().is_some();
-                let cleared_snapshot = self.snapshot.take().is_some();
-                if cleared_snapshot {
+                changed |= self.cancel_inflight();
+                if self.snapshot.take().is_some() {
                     self.version = self.version.wrapping_add(1);
-                }
-                if cleared_read || cleared_snapshot {
                     changed = true;
                 }
-                self.dirty = false;
+                changed |= self.failure != Some(SavedFailure::Unauthorized);
+                self.failure = Some(SavedFailure::Unauthorized);
+                self.dirty = self.open;
                 return (changed, None);
             }
             PollPlan::Revoked => {
@@ -414,17 +404,9 @@ pub(super) fn has_section(s: &State) -> bool {
         let Some(launcher) = s.screen.launcher() else {
             return false;
         };
-        let Some(project) = launcher
-            .project
-            .as_ref()
-            .filter(|project| !project.id.is_empty())
-        else {
-            return false;
-        };
-        if launcher.authentication_required {
-            return s.status_permissions.saved.auth_error_for(&project.id);
-        }
-        return launcher.connection.is_some();
+        return !launcher.authentication_required
+            && launcher.connection.is_some()
+            && launcher.project.as_ref().is_some_and(|p| !p.id.is_empty());
     }
     s.status_permissions
         .backend
@@ -434,6 +416,10 @@ pub(super) fn has_section(s: &State) -> bool {
 }
 
 fn resolve_target_ref(s: &State) -> TargetState<'_> {
+    // Managed renewal can leave the conversation mounted with its old connection.
+    if crate::shell::shortcuts::authentication_required(s) {
+        return TargetState::AuthRequired;
+    }
     let switch_pending = s.screen.launcher().is_some_and(|launcher| launcher.pending)
         || crate::launcher::pending_selection(s).is_some();
 
@@ -448,13 +434,6 @@ fn resolve_target_ref(s: &State) -> TargetState<'_> {
         else {
             return TargetState::None;
         };
-        if launcher.authentication_required {
-            return if s.status_permissions.saved.auth_error_for(&project.id) {
-                TargetState::AuthRequired
-            } else {
-                TargetState::None
-            };
-        }
         let Some(conn) = launcher.connection.as_ref() else {
             return TargetState::None;
         };

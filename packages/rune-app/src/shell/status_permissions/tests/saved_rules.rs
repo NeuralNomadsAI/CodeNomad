@@ -614,6 +614,40 @@ fn saved_rules_refusal_clears_displayed_rules_and_keeps_all_error_categories_dis
 }
 
 #[test]
+fn saved_rules_clear_and_block_reloads_while_authentication_keeps_chat_mounted() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = launcher_project_state(&http.backend);
+        s.show_chat();
+        crate::workspace::bound(&mut s, &http.backend);
+        crate::git::connected_placed(&mut s, &http.backend, "root");
+        s.status_permissions.bind(&http.backend);
+        s.status_permissions.online(true);
+        s.status_permissions.saved.fixture_loaded(
+            http.backend.clone(),
+            None,
+            SavedPermissions {
+                project_id: "proj_auth".into(),
+                items: vec![],
+            },
+        );
+        s.screen.launcher_mut().unwrap().authentication_required = true;
+        s.status_permissions.saved.retry();
+        let plan = saved::inspect_for_poll(&s);
+        s.status_permissions
+            .saved
+            .apply_poll(true, plan, &s.reads, &s.wake);
+        assert!(s.status_permissions.saved.snapshot.is_none());
+        assert!(!s.status_permissions.saved.loading());
+        assert_eq!(
+            s.status_permissions.saved.error_key(),
+            Some("permissions.saved.unauthorized")
+        );
+        http.quiet().await;
+    });
+}
+
+#[test]
 fn saved_rules_preserve_conversation_permission_mode_state_and_controls() {
     platform::block_on(async {
         let http = Http::new().await;
