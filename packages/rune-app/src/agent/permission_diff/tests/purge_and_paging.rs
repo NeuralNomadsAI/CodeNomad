@@ -318,8 +318,7 @@ fn guarded_detail_purges_at_source_on_visit_offline_scope_missing_reject_and_rep
         ))
         .is_ok()
     );
-    rt.update(|s, _| s.agent.as_mut().unwrap().poll());
-    rt.frame(0.02);
+    poll_agent(&mut rt);
     assert!(!rt.accessibility_json().to_string().contains(secret));
 
     // 4. External refresh (apply_forms & owner read) never grafts stale guarded detail.
@@ -622,16 +621,15 @@ fn tab_stash_revokes_guarded_detail_and_rendered_identity_without_affecting_park
         .is_ok()
     );
     rt.update(|s, tx| crate::workspace::select(s, "tab-0", tx));
-    rt.update(|s, _| {
-        let ui = s.agent.as_mut().unwrap();
-        ui.poll();
+    poll_agent(&mut rt);
+    {
+        let ui = rt.state.agent.as_ref().unwrap();
         assert_eq!(
             ui.permissions[0].detail,
             Some(PermissionReviewDetail::Deferred)
         );
         assert_eq!(ui.permissions[0].diff, None);
-    });
-    rt.frame(0.02);
+    }
     assert!(!rt.accessibility_json().to_string().contains(secret));
 
     // 4. Offscreen purge (mark_offline) also forgets displayed permission identity before repaint.
