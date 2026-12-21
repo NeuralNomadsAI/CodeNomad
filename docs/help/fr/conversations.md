@@ -33,6 +33,12 @@ Dans la recherche de sessions, choisissez **Favoris uniquement**. **Afficher …
 
 Les fenêtres reliées au même serveur CodeNomad et ouvertes sur le même dossier partagent les favoris. Le nettoyage préserve les favoris et leurs ancêtres ; la suppression explicite reste possible.
 
+## Exporter une conversation {#export-conversation}
+
+Ouvrez la conversation, puis choisissez **Exporter la conversation (JSON)** dans la **Palette de commandes**. L’option **Masquer une partie des données sensibles** est cochée par défaut. Les identifiants, sous-chemins et permissions peuvent rester visibles. Vérifiez le fichier avant de le partager. Si vous décochez cette option, il peut contenir des messages privés, des commandes et des secrets.
+
+Choisissez **Exporter**, puis sélectionnez la destination ou, sur le Web, **Télécharger le JSON**. Le fichier contient les messages enregistrés par OpenCode, y compris ceux hors de l’historique visible. Les réponses, commandes shell et compactages en cours sont exclus. Les exports de plus de 32 Mio sont refusés.
+
 ## Archiver et restaurer {#archive}
 
 Choisissez **Archiver la session** dans les actions d’une ligne pour conserver son historique tout en retirant sa branche inactive de la navigation normale. La conversation sélectionnée et les conversations en cours de travail ou attendant une réponse restent accessibles. L’archivage n’arrête pas le travail, ne supprime aucun message et ne change pas l’état d’archivage propre aux sous-sessions.
