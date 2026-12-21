@@ -290,6 +290,8 @@ async fn scope_project_resolves_root_project_and_never_accepts_caller_project_id
         format!("from={from}&to={to}&timezone=UTC&project=other"),
         format!("from={from}&to={to}&timezone=UTC&scope=project&projectID=other"),
         format!("from={from}&to={to}&timezone=UTC&scope=project&projectId=other"),
+        format!("from={from}&to={to}&timezone=UTC&location[project_id]=other"),
+        format!("from={from}&to={to}&timezone=UTC&location[project][id]=other"),
     ] {
         let (status, cc, _) = call_read(app.clone(), &wid.to_string(), Some(&forbidden)).await;
         assert_eq!(status, Status::FORBIDDEN);

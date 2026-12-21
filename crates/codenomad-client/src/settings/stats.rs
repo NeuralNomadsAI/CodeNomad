@@ -569,6 +569,8 @@ pub async fn fresh_filtered(
         .map_err(|err| {
             if err.is::<OversizedResponse>() {
                 StatsError::TooLarge
+            } else if err.is::<reqwest::Error>() {
+                StatsError::Transport("Statistics response stream failed".into())
             } else {
                 StatsError::UnexpectedResponse
             }

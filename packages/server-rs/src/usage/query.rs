@@ -80,16 +80,7 @@ pub(super) fn timezone(value: Option<&str>) -> Option<String> {
 }
 
 fn is_forbidden_project_key(key: &str) -> bool {
-    matches!(
-        key,
-        "project"
-            | "projectID"
-            | "projectId"
-            | "project_id"
-            | "location[project]"
-            | "location[projectID]"
-            | "location[projectId]"
-    )
+    matches!(key, "project" | "projectID" | "projectId" | "project_id") || key.starts_with("location[project")
 }
 
 pub(super) fn parse_read_query(raw: Option<&str>) -> Result<ReadQuery, Error> {
