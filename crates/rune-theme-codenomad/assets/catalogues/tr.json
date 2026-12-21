@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "Provider'ları yönet",
   "modelSelector.none": "Yok",
   "modelSelector.placeholder.search": "Model ara...",
+  "modelSelector.section.favorites": "Favoriler",
+  "modelSelector.section.recent": "Son kullanılanlar",
   "modelSelector.trigger.ariaLabel": "Model: {model}, sağlayıcı: {provider}, Kimlik: {id}",
   "modelSelector.trigger.primary": "Model: {model}",
   "modelSelector.unavailableModel": "{model} (kullanılamıyor)",

@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "Gérer les fournisseurs",
   "modelSelector.none": "Aucun",
   "modelSelector.placeholder.search": "Rechercher des modèles...",
+  "modelSelector.section.favorites": "Favoris",
+  "modelSelector.section.recent": "Récents",
   "modelSelector.trigger.ariaLabel": "Modèle : {model}, fournisseur : {provider}, identifiant : {id}",
   "modelSelector.trigger.primary": "Modèle : {model}",
   "modelSelector.unavailableModel": "{model} (indisponible)",

@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "Управление провайдерами",
   "modelSelector.none": "Нет",
   "modelSelector.placeholder.search": "Поиск моделей…",
+  "modelSelector.section.favorites": "Избранное",
+  "modelSelector.section.recent": "Недавние",
   "modelSelector.trigger.ariaLabel": "Модель: {model}, провайдер: {provider}, ID: {id}",
   "modelSelector.trigger.primary": "Модель: {model}",
   "modelSelector.unavailableModel": "{model} (недоступна)",

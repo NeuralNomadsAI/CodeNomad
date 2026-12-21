@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "प्रदायकहरू व्यवस्थापन गर्नुहोस्",
   "modelSelector.none": "कुनै छैन",
   "modelSelector.placeholder.search": "मोडेलहरू खोज्नुहोस्...",
+  "modelSelector.section.favorites": "मनपर्ने",
+  "modelSelector.section.recent": "हालका",
   "modelSelector.trigger.ariaLabel": "मोडेल: {model}, प्रदायक: {provider}, आईडी: {id}",
   "modelSelector.trigger.primary": "मोडेल: {model}",
   "modelSelector.unavailableModel": "{model} (उपलब्ध छैन)",

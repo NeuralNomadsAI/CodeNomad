@@ -44,7 +44,7 @@ When a quota runs out, the session header shows **Quota exhausted** and a countd
 
 1. Choose **Manage models** beside a model provider.
 2. Search by name or ID and toggle each model with its checkbox. **Show all** and **Hide all** change visibility for the provider's entire selector list.
-3. In a conversation's **Model** selector, search by model name, provider name or `provider_id/model_id`, and use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering. While a search query is entered, the favorites-only toggle is disabled (clear the search to switch it) and the current model remains shown.
+3. In a conversation's **Model** selector, search by model name, provider name or `provider_id/model_id`, and use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering. When the search field is empty and favorites-only filtering is off, eligible models appear once under **Favorites**, then **Recent** (most recently chosen first), then their provider groups; hidden or absent models are omitted and an unavailable current model stays in its provider group. While a search query is entered, the favorites-only toggle is disabled (clear the search to switch it) and the current model remains shown.
 4. Use **Thinking** in the composer for variants the selected model exposes.
 
 Visibility and favorites organize CodeNomad's selectors; they do not uninstall models, remove credentials or prevent other OpenCode clients from using them. Thinking selects a model variant for subsequent sends, not the visibility of reasoning already in the transcript. Restore hidden models with **Manage models → Show all**.
