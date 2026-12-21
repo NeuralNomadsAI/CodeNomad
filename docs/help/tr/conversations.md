@@ -33,6 +33,12 @@ Oturum aramasında **Yalnızca favoriler** seçeneğini kullanın. Gizli eşleş
 
 Aynı CodeNomad sunucusunda aynı klasörü açan pencereler favorileri paylaşır. Oturum temizliği favorileri ve üst oturumlarını korur; açıkça silmek yine mümkündür.
 
+## Konuşmayı dışa aktarma {#export-conversation}
+
+Konuşmayı açın ve **Komut Paleti** içinde **Konuşmayı dışa aktar (JSON)** seçeneğini belirleyin. **Hassas verileri kısmen gizle** varsayılan olarak işaretlidir. Kimlikler, alt yollar ve izinler görünür kalabilir. Dosyayı paylaşmadan önce kontrol edin. İşareti kaldırırsanız dosya özel mesajlar, komutlar ve gizli bilgiler içerebilir.
+
+**Dışa aktar** seçeneğini ve ardından kayıt konumunu seçin. Web’de **JSON indir** seçeneğini kullanın. Dosya, görünür geçmişin dışındakiler de dahil olmak üzere OpenCode’un kaydetmeyi tamamladığı mesajları içerir. Devam eden yanıtlar, kabuk komutları ve sıkıştırmalar dışarıda bırakılır. 32 MiB üzerindeki dışa aktarma işlemleri reddedilir.
+
 ## Arşivleme ve geri yükleme {#archive}
 
 Geçmişi koruyup etkin olmayan dalı normal listeden gizlemek için satır eylemlerinden **Oturumu arşivle** seçeneğini kullanın. Seçili konuşma, çalışan işler ve yanıt bekleyen soruları olan konuşmalar erişilebilir kalır. Arşivleme işi durdurmaz, mesajları silmez ve alt oturumların kendi arşiv durumlarını değiştirmez.

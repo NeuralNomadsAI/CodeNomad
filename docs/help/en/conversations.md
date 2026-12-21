@@ -33,6 +33,12 @@ In session search, choose **Favorites only**. **Show … hidden matches** enable
 
 Windows on the same CodeNomad backend share favorites for the same opened folder. Session cleanup keeps favorites and their ancestors; you can still delete them explicitly.
 
+## Export a conversation {#export-conversation}
+
+Open the conversation, then choose **Export conversation (JSON)** in the **Command Palette**. **Partially redact sensitive data** starts checked. IDs, subpaths and permissions may remain visible. Review the file before sharing it. If you clear this option, the file can include private messages, commands and secrets.
+
+Choose **Export**, then select a destination or, on the web, choose **Download JSON**. The file contains the messages OpenCode has finished recording, including those outside the visible history. In-progress replies, shell commands and compactions are omitted. Exports over 32 MiB are refused.
+
 ## Archive and restore {#archive}
 
 Choose **Archive session** in a session row's actions to keep its history while removing its idle branch from normal browsing. The selected conversation and conversations with running work or pending questions remain reachable. Archiving does not stop work, delete messages or change subsessions' own archive flags.
