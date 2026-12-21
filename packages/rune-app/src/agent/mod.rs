@@ -1,5 +1,6 @@
 //! Session-owned controls. Session, permissions, forms, model catalogue and stop use separate HTTP lanes.
 mod actions;
+mod dock_keys;
 mod drafts;
 mod focus;
 pub(crate) mod form_view;

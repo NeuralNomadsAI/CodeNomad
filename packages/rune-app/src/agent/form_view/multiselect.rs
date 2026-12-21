@@ -57,18 +57,8 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
             multi_locked,
             checkbox_invalid,
             crate::screen::action(ctx.scope, move |s: &mut State| {
-                if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
-                    a.note_question_interaction(&id.0);
-                    if let Some(d) = a.drafts.get_mut(&id)
-                        && (d.custom.focused || d.custom_was_focused)
-                    {
-                        d.custom.focused = false;
-                        d.custom_was_focused = true;
-                    }
-                    a.reconcile_custom_focus();
-                    if let Some(d) = a.drafts.get_mut(&id) {
-                        d.toggle(&value)
-                    }
+                if let Some(a) = s.agent.as_mut() {
+                    a.toggle_multiselect_option(&id.0, &id.1, &value, false);
                 }
             }),
         ));
@@ -97,18 +87,8 @@ pub(super) fn render_multiselect(ctx: &FieldContext<'_>) -> El {
                 multi_locked,
                 checkbox_invalid,
                 crate::screen::action(ctx.scope, move |s: &mut State| {
-                    if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
-                        a.note_question_interaction(&id.0);
-                        if let Some(d) = a.drafts.get_mut(&id)
-                            && (d.custom.focused || d.custom_was_focused)
-                        {
-                            d.custom.focused = false;
-                            d.custom_was_focused = true;
-                        }
-                        a.reconcile_custom_focus();
-                        if let Some(d) = a.drafts.get_mut(&id) {
-                            d.toggle_preserved_custom(&value)
-                        }
+                    if let Some(a) = s.agent.as_mut() {
+                        a.toggle_multiselect_option(&id.0, &id.1, &value, true);
                     }
                 }),
             ));

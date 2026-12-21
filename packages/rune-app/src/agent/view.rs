@@ -3,7 +3,7 @@ use crate::{
     agent_api::FormOwner,
     strings::{locale, t},
 };
-use rune::{Cx, El, Key, KeyEvent, Tx, col, text};
+use rune::{Cx, El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue, form_controls,
     icon_button::{IconButton, IconButtonProfile},
@@ -122,222 +122,6 @@ pub(crate) fn any_agent_composing(s: &State) -> bool {
                     .values()
                     .any(|d| d.edit.is_composing() || d.custom.is_composing())
         })
-}
-
-fn in_text_field(s: &State, tx: &Tx) -> bool {
-    let focused = tx.focused();
-    if matches!(focused, Some("input" | "file-editor"))
-        || focused.is_some_and(|key| {
-            key.starts_with("field-") || key.starts_with("custom-") || key.starts_with("reason-")
-        })
-        || super::focused_field_key(s).is_some()
-    {
-        return true;
-    }
-    #[cfg(target_arch = "wasm32")]
-    if focused
-        .and_then(|key| key.strip_prefix("input-"))
-        .is_some_and(|epoch| epoch.parse().ok() == Some(s.web_composer_input_epoch))
-    {
-        return true;
-    }
-    false
-}
-
-fn step_pending_request(s: &mut State, forward: bool) -> bool {
-    let Some(a) = s.agent.as_mut() else {
-        return false;
-    };
-    let ids = a.ids();
-    if ids.len() <= 1 {
-        return false;
-    }
-    let current = ids.iter().position(|id| *id == a.selected).unwrap_or(0);
-    let next = if forward {
-        (current + 1).min(ids.len() - 1)
-    } else {
-        current.saturating_sub(1)
-    };
-    if next != current {
-        a.step_request(ids[next].clone());
-    }
-    true
-}
-
-fn handle_dock_preview_key(
-    s: &mut State,
-    scope: &std::rc::Rc<()>,
-    rtl: bool,
-    event: &KeyEvent,
-    tx: &mut Tx,
-) -> bool {
-    if !s.current_scope(scope)
-        || s.screen.is_launcher()
-        || crate::shell::shortcuts::modal_open(s)
-        || crate::shell::shortcuts::overlay_open(s)
-        || crate::shell::shortcuts::any_editor_composing(s)
-    {
-        return false;
-    }
-    if let Some(handled) =
-        super::question_keys::handle_preview_key(s, event, in_text_field(s, tx), tx)
-    {
-        return handled;
-    }
-    if tx.key_repeat() {
-        return false;
-    }
-    let Some(a) = s.agent.as_ref() else {
-        return false;
-    };
-    if a.picker {
-        return false;
-    }
-    let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
-    let selected_form = a.forms.iter().find(|f| f.id == a.selected).map(|f| {
-        (
-            f.id.clone(),
-            crate::agent_forms::answer(f, &a.drafts).is_ok(),
-        )
-    });
-    if selected_permission.is_none() && selected_form.is_none() {
-        return false;
-    }
-
-    let primary_mod = event.mods.ctrl || event.mods.cmd;
-    if !a.dock_collapsed
-        && primary_mod
-        && !event.mods.alt
-        && !event.mods.shift
-        && !event.mods.logo
-        && event.key == Key::Enter
-    {
-        if let Some(permission) = selected_permission {
-            let id = permission.id.clone();
-            let reason_focused = a.reasons.get(&id).is_some_and(|e| e.focused)
-                || tx.focus_within(&format!("reason-{id}"));
-            let decision = if reason_focused { "reject" } else { "once" };
-            let sent = s
-                .agent
-                .as_mut()
-                .is_some_and(|a| a.reply_permission(id, decision));
-            if sent {
-                tx.focus("pending-toggle", tx.focus_visible());
-            }
-            return sent;
-        }
-        if let Some((id, valid)) = selected_form {
-            if !a.forms_locked() && valid {
-                if let Some(a) = s.agent.as_mut() {
-                    a.answer_form(&id);
-                }
-                tx.focus("pending-toggle", tx.focus_visible());
-                return true;
-            }
-            return false;
-        }
-    }
-
-    if event.mods.alt
-        && !primary_mod
-        && !event.mods.shift
-        && !event.mods.logo
-        && matches!(event.key, Key::Left | Key::Right)
-    {
-        let forward = if rtl {
-            event.key == Key::Left
-        } else {
-            event.key == Key::Right
-        };
-        return step_pending_request(s, forward);
-    }
-
-    false
-}
-
-fn handle_dock_key(s: &mut State, scope: &std::rc::Rc<()>, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.current_scope(scope)
-        || s.screen.is_launcher()
-        || crate::shell::shortcuts::modal_open(s)
-        || crate::shell::shortcuts::overlay_open(s)
-        || crate::shell::shortcuts::any_editor_composing(s)
-    {
-        return false;
-    }
-    if super::question_keys::handle_key(s, event, in_text_field(s, tx), tx) {
-        return true;
-    }
-    if tx.key_repeat() {
-        return false;
-    }
-    let Some(a) = s.agent.as_ref() else {
-        return false;
-    };
-    if a.picker {
-        return false;
-    }
-    let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
-    let selected_form = a
-        .forms
-        .iter()
-        .find(|f| f.id == a.selected)
-        .map(|f| f.id.clone());
-    if selected_permission.is_none() && selected_form.is_none() {
-        return false;
-    }
-
-    let primary_mod = event.mods.ctrl || event.mods.cmd;
-    if in_text_field(s, tx) || primary_mod || event.mods.alt || event.mods.logo {
-        return false;
-    }
-
-    if !event.mods.shift {
-        match &event.key {
-            Key::Text(ch) if ch == "[" => return step_pending_request(s, false),
-            Key::Text(ch) if ch == "]" => return step_pending_request(s, true),
-            _ => {}
-        }
-    }
-
-    if a.dock_collapsed {
-        return false;
-    }
-
-    if let Some(permission) = selected_permission {
-        let decision = match &event.key {
-            Key::Text(ch) if !event.mods.shift && (ch == "y" || ch == "a") => Some("once"),
-            Key::Text(ch) if event.mods.shift && ch == "A" => Some("always"),
-            Key::Text(ch) if !event.mods.shift && (ch == "n" || ch == "d") => Some("reject"),
-            Key::Escape if !event.mods.shift => Some("reject"),
-            _ => None,
-        };
-        if let Some(decision) = decision {
-            let id = permission.id.clone();
-            let sent = s
-                .agent
-                .as_mut()
-                .is_some_and(|a| a.reply_permission(id, decision));
-            if sent {
-                tx.focus("pending-toggle", tx.focus_visible());
-            }
-            return sent;
-        }
-        return false;
-    }
-
-    if let Some(id) = selected_form
-        && !a.forms_locked()
-        && !event.mods.shift
-        && event.key == Key::Escape
-    {
-        if let Some(a) = s.agent.as_mut() {
-            a.cancel_form(id);
-        }
-        tx.focus("pending-toggle", tx.focus_visible());
-        return true;
-    }
-
-    false
 }
 
 pub(crate) fn offline_status(a: &super::Ui) -> Option<El> {
@@ -626,8 +410,8 @@ pub fn view(
                 body = body.child(interruption::dock_body().child(row));
             }
         } else {
-            a.observe_rendered_question(selected_form);
             let (content, footer) = if let Some(p) = selected_permission {
+                a.clear_rendered_question();
                 let header = if p.action.is_empty() {
                     form_controls::form_title(t("permissionApproval.kind.permission"))
                         .key("form-eyebrow")
@@ -725,8 +509,11 @@ pub fn view(
                 let actions = form_controls::actions_row(buttons);
                 (panel, actions)
             } else if let Some(f) = selected_form {
-                crate::agent_form_view::form_panel(s, f)
+                let (panel, actions, supported) = super::form_view::form_panel_with_support(s, f);
+                a.observe_rendered_question(Some(f), supported);
+                (panel, actions)
             } else {
+                a.clear_rendered_question();
                 (rune::el(), rune::el())
             };
             let mut inner = interruption::dock_body();
@@ -777,9 +564,11 @@ pub fn view(
     let rtl = catalogue::direction(locale()) == "rtl";
     interruption::panel_host(
         body.on_key_preview(move |s: &mut State, event, tx| {
-            handle_dock_preview_key(s, &preview_scope, rtl, event, tx)
+            super::dock_keys::handle_preview_key(s, &preview_scope, rtl, event, tx)
         })
-        .on_key(move |s: &mut State, event, tx| handle_dock_key(s, &key_scope, event, tx))
+        .on_key(move |s: &mut State, event, tx| {
+            super::dock_keys::handle_key(s, &key_scope, event, tx)
+        })
         .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
             let Some(a) = s.agent.as_ref() else {
                 tx.live_only();

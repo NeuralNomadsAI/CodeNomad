@@ -1,142 +1,124 @@
-//! Arrival guard, Question classification, and rendered-request fingerprinting for the
+//! Arrival guard, Question provenance boundary, and exact rendered-request identity for the
 //! interruption dock.
 
 use super::super::Ui;
-use crate::{
-    agent_api::{Form, FormOwner},
-    agent_forms::{self, Drafts},
-};
+use crate::agent_api::{Form, FormOwner, ToolSource};
+use serde_json::Value;
 
 /// Newly shown or replaced Questions ignore submit keys (`Enter`, `Ctrl+Enter`/`Cmd+Enter`,
 /// and single-question single-choice `1–9` auto-submit) for 800 ms unless the user first
 /// interacts inside the dock.
 pub(super) const ARRIVAL_SUBMIT_GUARD_SECS: f64 = 0.8;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct RenderedQuestion {
-    pub(super) id: String,
-    pub(super) fingerprint: u64,
+#[derive(Clone, Debug, PartialEq)]
+struct QuestionIdentity {
+    id: String,
+    owner: FormOwner,
+    tool: Option<ToolSource>,
+    title: String,
+    fields: Vec<Value>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-enum ArrivalGuard {
-    #[default]
-    Idle,
-    PendingClock {
-        key: RenderedQuestion,
-    },
-    Guarding {
-        key: RenderedQuestion,
-        until: f64,
-    },
-    Ready {
-        key: RenderedQuestion,
-    },
-}
-
-impl ArrivalGuard {
-    fn key(&self) -> Option<&RenderedQuestion> {
-        match self {
-            Self::Idle => None,
-            Self::PendingClock { key } | Self::Guarding { key, .. } | Self::Ready { key } => {
-                Some(key)
-            }
+impl QuestionIdentity {
+    fn from_form(form: &Form) -> Self {
+        Self {
+            id: form.id.clone(),
+            owner: form.owner.clone(),
+            tool: form.tool.clone(),
+            title: form.title.clone(),
+            fields: form.fields.clone(),
         }
+    }
+
+    fn matches(&self, form: &Form) -> bool {
+        self.id == form.id
+            && self.owner == form.owner
+            && self.tool == form.tool
+            && self.title == form.title
+            && self.fields == form.fields
     }
 }
 
 #[derive(Default)]
 pub(in crate::agent) struct QuestionKeyGuard {
-    rendered: Option<RenderedQuestion>,
-    arrival: ArrivalGuard,
+    active: Option<QuestionIdentity>,
+    shown_at: Option<f64>,
+    interacted: bool,
 }
 
 impl QuestionKeyGuard {
-    fn observe_rendered(&mut self, next: Option<RenderedQuestion>) {
-        match next {
-            None => {
-                self.rendered = None;
-                self.arrival = ArrivalGuard::Idle;
-            }
-            Some(key) => {
-                if self.arrival.key() != Some(&key) {
-                    self.arrival = ArrivalGuard::PendingClock { key: key.clone() };
-                }
-                self.rendered = Some(key);
-            }
+    fn clear(&mut self) {
+        self.active = None;
+        self.shown_at = None;
+        self.interacted = false;
+    }
+
+    fn observe_rendered(&mut self, form: Option<&Form>, supported: bool) {
+        let Some(form) = form.filter(|f| supported && is_question_form(f)) else {
+            self.clear();
+            return;
+        };
+        if self.active.as_ref().is_some_and(|cur| cur.matches(form)) {
+            return;
         }
+        self.active = Some(QuestionIdentity::from_form(form));
+        self.shown_at = None;
+        self.interacted = false;
     }
 
     fn stamp_clock(&mut self, now: f64) {
-        if !now.is_finite() {
-            return;
-        }
-        match &self.arrival {
-            ArrivalGuard::PendingClock { key } => {
-                self.arrival = ArrivalGuard::Guarding {
-                    key: key.clone(),
-                    until: now + ARRIVAL_SUBMIT_GUARD_SECS,
-                };
-            }
-            ArrivalGuard::Guarding { key, until } if now >= *until => {
-                self.arrival = ArrivalGuard::Ready { key: key.clone() };
-            }
-            _ => {}
+        if self.active.is_some() && self.shown_at.is_none() && now.is_finite() {
+            self.shown_at = Some(now);
         }
     }
 
     fn note_interacted_id(&mut self, form_id: &str) {
-        if let Some(rendered) = self.rendered.as_ref().filter(|r| r.id == form_id).cloned() {
-            self.arrival = ArrivalGuard::Ready { key: rendered };
+        if self.active.as_ref().is_some_and(|cur| cur.id == form_id) {
+            self.interacted = true;
         }
     }
 
-    fn note_interacted_rendered(&mut self) {
-        if let Some(rendered) = self.rendered.clone() {
-            self.arrival = ArrivalGuard::Ready { key: rendered };
+    fn note_interacted_active(&mut self) {
+        if self.active.is_some() {
+            self.interacted = true;
         }
     }
 
-    fn matches_rendered(&self, key: &RenderedQuestion) -> bool {
-        self.rendered.as_ref() == Some(key)
+    fn matches_rendered(&self, form: &Form) -> bool {
+        self.active.as_ref().is_some_and(|cur| cur.matches(form))
     }
 
-    fn allow_submit_key(&mut self, key: &RenderedQuestion, now: f64) -> bool {
-        if !self.matches_rendered(key) || !now.is_finite() {
+    fn allow_submit_key(&mut self, form: &Form, now: f64) -> bool {
+        if !self.matches_rendered(form) || !now.is_finite() {
             return false;
         }
-        match &self.arrival {
-            ArrivalGuard::Ready { key: cur } if cur == key => true,
-            ArrivalGuard::Guarding { key: cur, until } if cur == key && now >= *until => {
-                self.arrival = ArrivalGuard::Ready { key: key.clone() };
+        if self.interacted {
+            return true;
+        }
+        match self.shown_at {
+            Some(start) if now >= start + ARRIVAL_SUBMIT_GUARD_SECS => {
+                self.interacted = true;
                 true
             }
-            ArrivalGuard::Guarding { key: cur, until } if cur == key && now < *until => false,
-            _ => {
-                self.arrival = ArrivalGuard::Guarding {
-                    key: key.clone(),
-                    until: now + ARRIVAL_SUBMIT_GUARD_SECS,
-                };
+            Some(_) => false,
+            None => {
+                self.shown_at = Some(now);
                 false
             }
         }
     }
 
     fn forget(&mut self, form_id: &str) {
-        if self.rendered.as_ref().is_some_and(|r| r.id == form_id) {
-            self.rendered = None;
-        }
-        if self.arrival.key().is_some_and(|k| k.id == form_id) {
-            self.arrival = ArrivalGuard::Idle;
+        if self.active.as_ref().is_some_and(|cur| cur.id == form_id) {
+            self.clear();
         }
     }
 }
 
-/// Identifies OpenCode's native `question` tool Form strictly from fields available on
-/// `agent_api::Form` (which preserves `infer_websearch` and `tool`, not raw `metadata.kind`).
+/// Single provenance boundary for native OpenCode Questions.
 ///
-/// Excludes Web Search / provider Forms, global/project Forms (MCP elicitations), non-tool
-/// Forms, external/hidden/conditional Forms, and non-question field types.
+/// Once `agent_api::Form` projects `metadata.kind`, replace this structural check with that
+/// marker without touching key dispatch callers.
 pub(super) fn is_question_form(form: &Form) -> bool {
     if form.infer_websearch
         || matches!(form.owner, FormOwner::Global(_))
@@ -158,78 +140,15 @@ pub(super) fn is_question_form(form: &Form) -> bool {
     })
 }
 
-fn fnv_write(hash: &mut u64, bytes: &[u8]) {
-    for &b in bytes {
-        *hash ^= u64::from(b);
-        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    *hash ^= 0xff;
-    *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-}
-
-fn question_fingerprint(form: &Form) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    fnv_write(&mut hash, form.id.as_bytes());
-    match &form.owner {
-        FormOwner::Session => fnv_write(&mut hash, b"session"),
-        FormOwner::OtherSession(sid) => {
-            fnv_write(&mut hash, b"other");
-            fnv_write(&mut hash, sid.as_bytes());
-        }
-        FormOwner::Global(_) => fnv_write(&mut hash, b"global"),
-    }
-    fnv_write(&mut hash, form.title.as_bytes());
-    fnv_write(&mut hash, &(form.fields.len() as u64).to_le_bytes());
-    for field in &form.fields {
-        fnv_write(
-            &mut hash,
-            field["key"].as_str().unwrap_or_default().as_bytes(),
-        );
-        fnv_write(
-            &mut hash,
-            field["type"].as_str().unwrap_or_default().as_bytes(),
-        );
-        fnv_write(
-            &mut hash,
-            &[
-                u8::from(field["required"] == true),
-                u8::from(field["custom"] == true),
-                u8::from(field["hidden"] == true),
-            ],
-        );
-        let options = agent_forms::normalized_options(field);
-        fnv_write(&mut hash, &(options.len() as u64).to_le_bytes());
-        for option in options {
-            fnv_write(&mut hash, option.value.as_bytes());
-            fnv_write(&mut hash, option.label.unwrap_or_default().as_bytes());
-            fnv_write(&mut hash, option.description.unwrap_or_default().as_bytes());
-        }
-    }
-    hash
-}
-
-pub(super) fn rendered_question(form: &Form, drafts: &Drafts) -> Option<RenderedQuestion> {
-    if !is_question_form(form) {
-        return None;
-    }
-    let eval = agent_forms::evaluate_form(form, drafts);
-    if !eval.supported || eval.has_unanswerable_active || eval.has_invalid_hidden_active {
-        return None;
-    }
-    Some(RenderedQuestion {
-        id: form.id.clone(),
-        fingerprint: question_fingerprint(form),
-    })
-}
-
 impl Ui {
-    pub(in crate::agent) fn observe_rendered_question(&self, form: Option<&Form>) {
-        let next = form.and_then(|f| rendered_question(f, &self.drafts));
-        self.question_guard.borrow_mut().observe_rendered(next);
+    pub(in crate::agent) fn observe_rendered_question(&self, form: Option<&Form>, supported: bool) {
+        self.question_guard
+            .borrow_mut()
+            .observe_rendered(form, supported);
     }
 
     pub(in crate::agent) fn clear_rendered_question(&self) {
-        self.question_guard.borrow_mut().observe_rendered(None);
+        self.question_guard.borrow_mut().clear();
     }
 
     pub(in crate::agent) fn stamp_question_arrival(&self, now: f64) {
@@ -240,16 +159,16 @@ impl Ui {
         self.question_guard.borrow_mut().note_interacted_id(form_id);
     }
 
-    pub(super) fn note_question_interaction_rendered(&self) {
-        self.question_guard.borrow_mut().note_interacted_rendered();
+    pub(super) fn note_question_interaction_active(&self) {
+        self.question_guard.borrow_mut().note_interacted_active();
     }
 
-    pub(super) fn rendered_question_matches(&self, key: &RenderedQuestion) -> bool {
-        self.question_guard.borrow().matches_rendered(key)
+    pub(super) fn rendered_question_matches(&self, form: &Form) -> bool {
+        self.question_guard.borrow().matches_rendered(form)
     }
 
-    pub(super) fn allow_question_submit_key(&self, key: &RenderedQuestion, now: f64) -> bool {
-        self.question_guard.borrow_mut().allow_submit_key(key, now)
+    pub(super) fn allow_question_submit_key(&self, form: &Form, now: f64) -> bool {
+        self.question_guard.borrow_mut().allow_submit_key(form, now)
     }
 
     pub(in crate::agent) fn forget_question_guard(&self, form_id: &str) {

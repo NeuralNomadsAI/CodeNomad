@@ -1,20 +1,23 @@
 //! Question-choice keyboard ergonomics for the interruption dock.
 //!
 //! Matches OpenCode v2.6.6 (`packages/core/src/tool/plugin/question.ts` and
-//! `packages/desktop/crates/session-view/src/dock/question/`) within what CodeNomad's
-//! `agent_api::Form` exposes without modifying the client/server crates.
+//! `packages/desktop/crates/session-view/src/dock/question/`) while keeping all provenance
+//! decisions in [`guard::is_question_form`].
 
 mod guard;
 
 pub(super) use guard::QuestionKeyGuard;
 
-use super::Ui;
+use super::{
+    Ui,
+    focus::{FocusedChoice, focused_form_choice, focused_form_field_index},
+};
 use crate::{
     State,
     agent_api::Form,
     agent_forms::{self, Draft, Drafts},
 };
-use guard::{RenderedQuestion, rendered_question};
+use guard::is_question_form;
 use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
 
@@ -28,117 +31,6 @@ fn digit_option(event: &KeyEvent) -> Option<usize> {
         return None;
     }
     Some((ch as usize) - ('1' as usize))
-}
-
-enum FocusedChoice {
-    Radio {
-        field_idx: usize,
-        field_key: String,
-        value: String,
-    },
-    Checkbox {
-        field_idx: usize,
-        field_key: String,
-        value: String,
-        preserved_custom: bool,
-    },
-}
-
-fn focused_choice(form: &Form, drafts: &Drafts, focused: Option<&str>) -> Option<FocusedChoice> {
-    let focused = focused?;
-    for (field_idx, field) in form.fields.iter().enumerate() {
-        let Some(field_key) = field["key"].as_str() else {
-            continue;
-        };
-        let options = agent_forms::normalized_options(field);
-        match field["type"].as_str() {
-            Some("string") => {
-                if let Some(option) = options
-                    .into_iter()
-                    .find(|o| agent_forms::string_option_key(field_key, o.value) == focused)
-                {
-                    return Some(FocusedChoice::Radio {
-                        field_idx,
-                        field_key: field_key.to_owned(),
-                        value: option.value.to_owned(),
-                    });
-                }
-            }
-            Some("multiselect") => {
-                if let Some(option) = options
-                    .into_iter()
-                    .find(|o| agent_forms::multi_option_key(field_key, o.value) == focused)
-                {
-                    return Some(FocusedChoice::Checkbox {
-                        field_idx,
-                        field_key: field_key.to_owned(),
-                        value: option.value.to_owned(),
-                        preserved_custom: false,
-                    });
-                }
-                if let Some(raw) = drafts
-                    .get(&(form.id.clone(), field_key.to_owned()))
-                    .and_then(|d| {
-                        d.preserved_custom
-                            .iter()
-                            .take(64)
-                            .find(|raw| agent_forms::multi_option_key(field_key, raw) == focused)
-                    })
-                {
-                    return Some(FocusedChoice::Checkbox {
-                        field_idx,
-                        field_key: field_key.to_owned(),
-                        value: raw.clone(),
-                        preserved_custom: true,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn focused_field_index(form: &Form, drafts: &Drafts, focused: Option<&str>) -> Option<usize> {
-    let focused = focused?;
-    for (field_idx, field) in form.fields.iter().enumerate() {
-        let Some(field_key) = field["key"].as_str() else {
-            continue;
-        };
-        if focused == agent_forms::field_group_key(field_key)
-            || focused == agent_forms::field_container_key(field_key)
-            || focused == agent_forms::clear_option_key(field_key)
-        {
-            return Some(field_idx);
-        }
-        let options = agent_forms::normalized_options(field);
-        let in_options = match field["type"].as_str() {
-            Some("string") => options.iter().any(|o| {
-                agent_forms::string_option_key(field_key, o.value) == focused
-                    || (o.description.is_some()
-                        && agent_forms::option_desc_reveal_key(field_key, o.value) == focused)
-            }),
-            Some("multiselect") => {
-                options.iter().any(|o| {
-                    agent_forms::multi_option_key(field_key, o.value) == focused
-                        || (o.description.is_some()
-                            && agent_forms::option_desc_reveal_key(field_key, o.value) == focused)
-                }) || drafts
-                    .get(&(form.id.clone(), field_key.to_owned()))
-                    .is_some_and(|d| {
-                        d.preserved_custom
-                            .iter()
-                            .take(64)
-                            .any(|raw| agent_forms::multi_option_key(field_key, raw) == focused)
-                    })
-            }
-            _ => false,
-        };
-        if in_options {
-            return Some(field_idx);
-        }
-    }
-    None
 }
 
 fn field_focus_key(field: &Value, draft: Option<&Draft>) -> Option<String> {
@@ -198,57 +90,18 @@ fn can_submit_by_enter(form: &Form, drafts: &Drafts) -> bool {
     true
 }
 
-fn toggle_multiselect_choice(
-    a: &mut Ui,
-    form_id: &str,
-    field_key: &str,
-    value: &str,
-    preserved_custom: bool,
-) -> bool {
-    let identity = (form_id.to_owned(), field_key.to_owned());
-    let Some(oversized) = a
-        .drafts
-        .get(&identity)
-        .map(|d| d.oversized_multiselect_default)
-    else {
-        return false;
-    };
-    if oversized {
-        return false;
-    }
-    if let Some(d) = a.drafts.get_mut(&identity)
-        && (d.custom.focused || d.custom_was_focused)
-    {
-        d.custom.focused = false;
-        d.custom_was_focused = true;
-    }
-    a.reconcile_custom_focus();
-    let Some(d) = a.drafts.get_mut(&identity) else {
-        return false;
-    };
-    if preserved_custom {
-        d.toggle_preserved_custom(value);
-    } else {
-        d.toggle(value);
-    }
-    true
-}
-
 fn focus_and_reveal(key: String, tx: &mut Tx) {
     tx.focus(key.clone(), true);
     tx.scroll_into_view(key);
 }
 
-fn advance_to_question(a: &Ui, form: &Form, next_idx: usize, tx: &mut Tx) {
-    let Some(next_field) = form.fields.get(next_idx) else {
-        return;
-    };
+fn next_question_focus_key(a: &Ui, form_id: &str, next_idx: usize) -> Option<String> {
+    let form = a.forms.iter().find(|f| f.id == form_id)?;
+    let next_field = form.fields.get(next_idx)?;
     let next_draft = next_field["key"]
         .as_str()
         .and_then(|key| a.drafts.get(&(form.id.clone(), key.to_owned())));
-    if let Some(target_key) = field_focus_key(next_field, next_draft) {
-        focus_and_reveal(target_key, tx);
-    }
+    field_focus_key(next_field, next_draft)
 }
 
 fn is_interaction_key(event: &KeyEvent, in_text: bool) -> bool {
@@ -283,27 +136,20 @@ fn is_interaction_key(event: &KeyEvent, in_text: bool) -> bool {
     ) || matches!(&event.key, Key::Text(ch) if ch == " ")
 }
 
-struct ActiveQuestion {
-    form: Form,
-    rendered_key: RenderedQuestion,
-    rendered_matches: bool,
-    locked: bool,
-}
-
-fn active_question(s: &State) -> Option<ActiveQuestion> {
-    let a = s.agent.as_ref()?;
+fn selected_question(a: &Ui) -> Option<&Form> {
     if a.dock_collapsed || a.permissions.iter().any(|p| p.id == a.selected) {
         return None;
     }
-    let form = a.forms.iter().find(|f| f.id == a.selected)?;
-    let rendered_key = rendered_question(form, &a.drafts)?;
-    let rendered_matches = a.rendered_question_matches(&rendered_key);
-    Some(ActiveQuestion {
-        form: form.clone(),
-        rendered_key,
-        rendered_matches,
-        locked: a.forms_locked(),
-    })
+    a.forms
+        .iter()
+        .find(|f| f.id == a.selected && is_question_form(f))
+}
+
+fn submit_selected_form(s: &mut State, form_id: &str, tx: &mut Tx) {
+    if let Some(a) = s.agent.as_mut() {
+        a.answer_form(form_id);
+    }
+    tx.focus("pending-toggle", tx.focus_visible());
 }
 
 /// Handles Question-specific preview keys (`Ctrl+Enter`/`Cmd+Enter` arrival guard,
@@ -314,17 +160,12 @@ pub(super) fn handle_preview_key(
     in_text: bool,
     tx: &mut Tx,
 ) -> Option<bool> {
-    let ActiveQuestion {
-        form,
-        rendered_key,
-        rendered_matches,
-        locked,
-    } = active_question(s)?;
+    let a = s.agent.as_ref()?;
+    let form = selected_question(a)?;
+    let rendered_matches = a.rendered_question_matches(form);
 
     if !tx.key_repeat() && rendered_matches && is_interaction_key(event, in_text) {
-        if let Some(a) = s.agent.as_ref() {
-            a.note_question_interaction_rendered();
-        }
+        a.note_question_interaction_active();
         return None;
     }
 
@@ -338,24 +179,14 @@ pub(super) fn handle_preview_key(
         if tx.key_repeat() || !rendered_matches {
             return Some(true);
         }
-        let valid = s
-            .agent
-            .as_ref()
-            .is_some_and(|a| agent_forms::answer(&form, &a.drafts).is_ok());
-        if locked || !valid {
-            return Some(false);
-        }
-        let allowed = s
-            .agent
-            .as_ref()
-            .is_some_and(|a| a.allow_question_submit_key(&rendered_key, tx.clock()));
-        if !allowed {
+        if a.forms_locked() || agent_forms::answer(form, &a.drafts).is_err() {
             return Some(true);
         }
-        if let Some(a) = s.agent.as_mut() {
-            a.answer_form(&form.id);
+        if !a.allow_question_submit_key(form, tx.clock()) {
+            return Some(true);
         }
-        tx.focus("pending-toggle", tx.focus_visible());
+        let form_id = form.id.clone();
+        submit_selected_form(s, &form_id, tx);
         return Some(true);
     }
 
@@ -363,21 +194,21 @@ pub(super) fn handle_preview_key(
         return None;
     }
 
-    let choice = focused_choice(&form, &s.agent.as_ref()?.drafts, tx.focused())?;
-    if tx.key_repeat() || !rendered_matches || locked {
+    let choice = focused_form_choice(form, &a.drafts, tx.focused())?;
+    if tx.key_repeat() || !rendered_matches || a.forms_locked() {
         return Some(true);
     }
 
+    let form_id = form.id.clone();
+    let field_count = form.fields.len();
+
     if event.mods.shift {
         if let Some(a) = s.agent.as_mut() {
-            a.note_question_interaction_rendered();
             match choice {
                 FocusedChoice::Radio {
                     field_key, value, ..
                 } => {
-                    if let Some(d) = a.drafts.get_mut(&(form.id.clone(), field_key)) {
-                        d.choose_option(&value);
-                    }
+                    a.choose_form_option(&form_id, &field_key, &value);
                 }
                 FocusedChoice::Checkbox {
                     field_key,
@@ -385,7 +216,7 @@ pub(super) fn handle_preview_key(
                     preserved_custom,
                     ..
                 } => {
-                    toggle_multiselect_choice(a, &form.id, &field_key, &value, preserved_custom);
+                    a.toggle_multiselect_option(&form_id, &field_key, &value, preserved_custom);
                 }
             }
         }
@@ -397,26 +228,26 @@ pub(super) fn handle_preview_key(
             *field_idx
         }
     };
-    if field_idx + 1 < form.fields.len() {
-        if let Some(a) = s.agent.as_mut() {
-            a.note_question_interaction_rendered();
+    if field_idx + 1 < field_count {
+        let next_focus = if let Some(a) = s.agent.as_mut() {
+            a.note_question_interaction_active();
             if let FocusedChoice::Radio {
                 field_key, value, ..
             } = choice
-                && let Some(d) = a.drafts.get_mut(&(form.id.clone(), field_key))
             {
-                d.choose_option(&value);
+                a.choose_form_option(&form_id, &field_key, &value);
             }
-            advance_to_question(a, &form, field_idx + 1, tx);
+            next_question_focus_key(a, &form_id, field_idx + 1)
+        } else {
+            None
+        };
+        if let Some(key) = next_focus {
+            focus_and_reveal(key, tx);
         }
         return Some(true);
     }
 
-    let allowed = s
-        .agent
-        .as_ref()
-        .is_some_and(|a| a.allow_question_submit_key(&rendered_key, tx.clock()));
-    if !allowed {
+    if !a.allow_question_submit_key(form, tx.clock()) {
         return Some(true);
     }
 
@@ -424,16 +255,91 @@ pub(super) fn handle_preview_key(
         if let FocusedChoice::Radio {
             field_key, value, ..
         } = choice
-            && let Some(d) = a.drafts.get_mut(&(form.id.clone(), field_key))
         {
-            d.choose_option(&value);
+            a.choose_form_option(&form_id, &field_key, &value);
         }
-        if can_submit_by_enter(&form, &a.drafts) {
-            a.answer_form(&form.id);
+        let can_submit = a
+            .forms
+            .iter()
+            .find(|f| f.id == form_id)
+            .is_some_and(|f| can_submit_by_enter(f, &a.drafts));
+        if can_submit {
+            a.answer_form(&form_id);
             tx.focus("pending-toggle", tx.focus_visible());
         }
     }
     Some(true)
+}
+
+enum DigitPlan {
+    JumpCustom {
+        form_id: String,
+        custom_key: String,
+    },
+    ToggleMulti {
+        form_id: String,
+        field_key: String,
+        value: String,
+        option_key: String,
+    },
+    PickSingle {
+        form_id: String,
+        field_key: String,
+        value: String,
+        option_key: String,
+        field_idx: usize,
+        field_count: usize,
+    },
+}
+
+fn plan_digit_key(
+    a: &Ui,
+    form: &Form,
+    digit_idx: usize,
+    focused: Option<&str>,
+) -> Option<DigitPlan> {
+    let target_idx = focused_form_field_index(form, &a.drafts, focused)
+        .or_else(|| (form.fields.len() == 1).then_some(0))?;
+    let field = form.fields.get(target_idx)?;
+    let field_key = field["key"].as_str()?;
+    let options = agent_forms::normalized_options(field);
+    let allow_custom = field["custom"] == true;
+    let is_multi = field["type"] == "multiselect";
+
+    if digit_idx == options.len() && allow_custom {
+        if is_multi
+            && a.drafts
+                .get(&(form.id.clone(), field_key.to_owned()))
+                .is_some_and(|d| d.oversized_multiselect_default)
+        {
+            return None;
+        }
+        return Some(DigitPlan::JumpCustom {
+            form_id: form.id.clone(),
+            custom_key: agent_forms::custom_editor_key(field_key),
+        });
+    }
+
+    let value = options.get(digit_idx)?.value.to_owned();
+    if is_multi {
+        let option_key = agent_forms::multi_option_key(field_key, &value);
+        return Some(DigitPlan::ToggleMulti {
+            form_id: form.id.clone(),
+            field_key: field_key.to_owned(),
+            value,
+            option_key,
+        });
+    }
+
+    let option_key = agent_forms::string_option_key(field_key, &value);
+    Some(DigitPlan::PickSingle {
+        form_id: form.id.clone(),
+        field_key: field_key.to_owned(),
+        value,
+        option_key,
+        field_idx: target_idx,
+        field_count: form.fields.len(),
+    })
 }
 
 /// Handles Question-specific bubbled keys (`1–9` choice/custom selection and bare `Enter`
@@ -443,129 +349,105 @@ pub(super) fn handle_key(s: &mut State, event: &KeyEvent, in_text: bool, tx: &mu
     if in_text || primary_mod || event.mods.alt || event.mods.logo {
         return false;
     }
-    let Some(active) = active_question(s) else {
+    let Some(a) = s.agent.as_ref() else {
         return false;
     };
+    let Some(form) = selected_question(a) else {
+        return false;
+    };
+    let rendered_matches = a.rendered_question_matches(form);
+    let locked = a.forms_locked();
 
     if let Some(digit_idx) = digit_option(event) {
-        return handle_digit_key(s, &active, digit_idx, tx);
+        if tx.key_repeat() || !rendered_matches || locked {
+            return true;
+        }
+        let Some(plan) = plan_digit_key(a, form, digit_idx, tx.focused()) else {
+            return false;
+        };
+        match plan {
+            DigitPlan::JumpCustom {
+                form_id,
+                custom_key,
+            } => {
+                a.note_question_interaction(&form_id);
+                focus_and_reveal(custom_key, tx);
+                return true;
+            }
+            DigitPlan::ToggleMulti {
+                form_id,
+                field_key,
+                value,
+                option_key,
+            } => {
+                let Some(a) = s.agent.as_mut() else {
+                    return false;
+                };
+                if !a.toggle_multiselect_option(&form_id, &field_key, &value, false) {
+                    return false;
+                }
+                focus_and_reveal(option_key, tx);
+                return true;
+            }
+            DigitPlan::PickSingle {
+                form_id,
+                field_key,
+                value,
+                option_key,
+                field_idx,
+                field_count,
+            } => {
+                if field_count == 1 {
+                    if !a.allow_question_submit_key(form, tx.clock()) {
+                        return true;
+                    }
+                    if let Some(a) = s.agent.as_mut() {
+                        a.choose_form_option(&form_id, &field_key, &value);
+                        let valid = a
+                            .forms
+                            .iter()
+                            .find(|f| f.id == form_id)
+                            .is_some_and(|f| agent_forms::answer(f, &a.drafts).is_ok());
+                        if valid {
+                            a.answer_form(&form_id);
+                            tx.focus("pending-toggle", tx.focus_visible());
+                        } else {
+                            focus_and_reveal(option_key, tx);
+                        }
+                    }
+                    return true;
+                }
+                let next_focus = if let Some(a) = s.agent.as_mut() {
+                    a.choose_form_option(&form_id, &field_key, &value);
+                    if field_idx + 1 < field_count {
+                        next_question_focus_key(a, &form_id, field_idx + 1).or(Some(option_key))
+                    } else {
+                        Some(option_key)
+                    }
+                } else {
+                    None
+                };
+                if let Some(key) = next_focus {
+                    focus_and_reveal(key, tx);
+                }
+                return true;
+            }
+        }
     }
 
     if event.key == Key::Enter && !event.mods.shift {
-        if tx.key_repeat() || !active.rendered_matches || active.locked {
+        if tx.key_repeat() || !rendered_matches || locked {
             return true;
         }
-        let allowed = s
-            .agent
-            .as_ref()
-            .is_some_and(|a| a.allow_question_submit_key(&active.rendered_key, tx.clock()));
-        if !allowed {
+        if !a.allow_question_submit_key(form, tx.clock()) {
             return true;
         }
-        if let Some(a) = s.agent.as_mut()
-            && can_submit_by_enter(&active.form, &a.drafts)
-        {
-            a.answer_form(&active.form.id);
-            tx.focus("pending-toggle", tx.focus_visible());
-            return true;
+        if can_submit_by_enter(form, &a.drafts) {
+            let form_id = form.id.clone();
+            submit_selected_form(s, &form_id, tx);
         }
+        return true;
     }
 
     false
-}
-
-fn handle_digit_key(s: &mut State, active: &ActiveQuestion, digit_idx: usize, tx: &mut Tx) -> bool {
-    let form = &active.form;
-    if tx.key_repeat() || !active.rendered_matches || active.locked {
-        return true;
-    }
-    let target_idx = {
-        let Some(a) = s.agent.as_ref() else {
-            return false;
-        };
-        focused_field_index(form, &a.drafts, tx.focused())
-            .or_else(|| (form.fields.len() == 1).then_some(0))
-    };
-    let Some(target_idx) = target_idx else {
-        return false;
-    };
-    let Some(field) = form.fields.get(target_idx) else {
-        return false;
-    };
-    let Some(field_key) = field["key"].as_str() else {
-        return false;
-    };
-    let options = agent_forms::normalized_options(field);
-    let option_count = options.len();
-    let allow_custom = field["custom"] == true;
-    let is_multi = field["type"] == "multiselect";
-
-    if digit_idx == option_count && allow_custom {
-        let Some(a) = s.agent.as_ref() else {
-            return false;
-        };
-        if is_multi
-            && a.drafts
-                .get(&(form.id.clone(), field_key.to_owned()))
-                .is_some_and(|d| d.oversized_multiselect_default)
-        {
-            return false;
-        }
-        a.note_question_interaction_rendered();
-        focus_and_reveal(agent_forms::custom_editor_key(field_key), tx);
-        return true;
-    }
-
-    let Some(option) = options.get(digit_idx) else {
-        return false;
-    };
-    let value = option.value.to_owned();
-
-    if is_multi {
-        let Some(a) = s.agent.as_mut() else {
-            return false;
-        };
-        if !toggle_multiselect_choice(a, &form.id, field_key, &value, false) {
-            return false;
-        }
-        a.note_question_interaction_rendered();
-        focus_and_reveal(agent_forms::multi_option_key(field_key, &value), tx);
-        return true;
-    }
-
-    if form.fields.len() == 1 {
-        let allowed = s
-            .agent
-            .as_ref()
-            .is_some_and(|a| a.allow_question_submit_key(&active.rendered_key, tx.clock()));
-        if !allowed {
-            return true;
-        }
-        if let Some(a) = s.agent.as_mut() {
-            a.note_question_interaction_rendered();
-            if let Some(d) = a.drafts.get_mut(&(form.id.clone(), field_key.to_owned())) {
-                d.choose_option(&value);
-            }
-            if agent_forms::answer(form, &a.drafts).is_ok() {
-                a.answer_form(&form.id);
-                tx.focus("pending-toggle", tx.focus_visible());
-            } else {
-                focus_and_reveal(agent_forms::string_option_key(field_key, &value), tx);
-            }
-        }
-        return true;
-    }
-
-    if let Some(a) = s.agent.as_mut() {
-        a.note_question_interaction_rendered();
-        if let Some(d) = a.drafts.get_mut(&(form.id.clone(), field_key.to_owned())) {
-            d.choose_option(&value);
-        }
-        if target_idx + 1 < form.fields.len() {
-            advance_to_question(a, form, target_idx + 1, tx);
-        } else {
-            focus_and_reveal(agent_forms::string_option_key(field_key, &value), tx);
-        }
-    }
-    true
 }

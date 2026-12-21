@@ -36,13 +36,21 @@ struct FieldContext<'a> {
 }
 
 pub fn form_panel(s: &State, form: &Form) -> (El, El) {
+    let (body, actions, _) = form_panel_with_support(s, form);
+    (body, actions)
+}
+
+pub(super) fn form_panel_with_support(s: &State, form: &Form) -> (El, El, bool) {
     let Some(a) = s.agent.as_ref() else {
-        return (rune::el(), rune::el());
+        return (rune::el(), rune::el(), false);
     };
     let eval = agent_forms::evaluate_form(form, &a.drafts);
+    let supported =
+        eval.supported && !eval.has_unanswerable_active && !eval.has_invalid_hidden_active;
     (
         fields_with_eval(s, form, &eval),
         actions_with_eval(s, form, eval.can_answer),
+        supported,
     )
 }
 
