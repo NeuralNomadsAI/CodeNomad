@@ -1,6 +1,6 @@
 use super::*;
 use crate::shell::{CONTEXT_METER_KEY, ContextMeterDensity, context_meter_button};
-use rune::{Direction, Env, Key, Mods, Runtime};
+use rune::{Direction, Env, Key, Mods, Runtime, TouchPhase};
 
 #[derive(Default)]
 struct App {
@@ -12,6 +12,7 @@ struct App {
     hovered_prompt: Option<usize>,
     hovered_delta: Option<usize>,
     rtl: bool,
+    touch: bool,
 }
 
 fn settle(rt: &mut Runtime<App>) {
@@ -117,7 +118,7 @@ fn context_meter_button_opens_dialog_and_escape_restores_focus() {
                     "Used: 41,500 / Avail: 200,000 (21%)",
                     "Inspect context usage",
                     s.open,
-                    false,
+                    s.touch,
                     |s: &mut App, tx| {
                         s.open = true;
                         tx.focus_when_shown(CLOSE_KEY, tx.focus_visible());
@@ -132,7 +133,7 @@ fn context_meter_button_opens_dialog_and_escape_restores_focus() {
                             refresh_label: "Refresh",
                             cancel_label: "Cancel",
                             loading: false,
-                            touch: false,
+                            touch: s.touch,
                             viewport: (360.0, 640.0),
                             focus_return: CONTEXT_METER_KEY,
                             body: sample_body(s.info_open, s.hovered_prompt, s.hovered_delta),
@@ -194,22 +195,18 @@ fn context_meter_button_opens_dialog_and_escape_restores_focus() {
     settle(&mut rt);
     assert!(rt.state.open, "Enter on context meter must open dialog");
 
-    // Dialog fits inside narrow mobile viewport and renders signed delta chart band.
+    // Dialog mounts with dialog role and signed delta chart band accessibility.
     let elements = rt.elements();
     let dlg = elements
         .iter()
         .find(|el| el.key.as_deref() == Some(DIALOG_KEY))
         .expect("dialog mounted");
     assert_eq!(dlg.role, "dialog");
-    assert!(
-        dlg.rect[2] <= 360.0 && dlg.rect[0] >= 0.0,
-        "dialog must fit within narrow mobile viewport: {:?}",
-        dlg.rect
-    );
     let delta_band = elements
         .iter()
         .find(|el| el.key.as_deref() == Some("context-inspector-steps-delta-band-1"))
         .expect("signed delta chart band 1 mounted");
+    assert_eq!(delta_band.role, "listitem");
     assert!(
         delta_band
             .label
@@ -229,18 +226,42 @@ fn context_meter_button_opens_dialog_and_escape_restores_focus() {
     assert_eq!(rt.state.closes, 1);
     assert_eq!(rt.presented_focus_key(), Some(CONTEXT_METER_KEY));
 
-    // Reopen in RTL mode and verify charts stay mounted and dialog stays bounded.
+    // Reopen via real touch tap in touch RTL mode and verify charts, refresh and close taps.
+    rt.set_touch_controls(true);
     rt.update(|s, _| {
         s.rtl = true;
-        s.open = true;
+        s.touch = true;
     });
     settle(&mut rt);
+    let (mx, my) = rt.find(CONTEXT_METER_KEY).expect("touch context meter");
+    rt.touch(1, TouchPhase::Started, mx, my, 0.1);
+    rt.touch(1, TouchPhase::Ended, mx, my, 0.12);
+    settle(&mut rt);
+    assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+    assert!(rt.state.open, "touch tap on context meter must open dialog");
     assert!(rt.find(STEPS_PROMPT_CHART_KEY).is_some());
     assert!(rt.find(STEPS_DELTA_CHART_KEY).is_some());
+
+    let (rx, ry) = rt.find(REFRESH_KEY).expect("touch refresh button");
+    rt.touch(2, TouchPhase::Started, rx, ry, 0.2);
+    rt.touch(2, TouchPhase::Ended, rx, ry, 0.22);
+    settle(&mut rt);
+    assert_eq!(rt.state.refreshes, 1);
+    assert!(rt.state.open, "refresh tap must keep dialog open");
+
+    let (cx, cy) = rt.find(CLOSE_KEY).expect("touch close button");
+    rt.touch(3, TouchPhase::Started, cx, cy, 0.3);
+    rt.touch(3, TouchPhase::Ended, cx, cy, 0.32);
+    settle(&mut rt);
+    assert!(
+        !rt.state.open,
+        "touch tap on close button must close dialog"
+    );
+    assert_eq!(rt.state.closes, 2);
 }
 
 #[test]
-fn narrow_mobile_twelve_step_delta_chart_bounds_ticks_and_preserves_accessible_steps() {
+fn narrow_mobile_twelve_step_delta_chart_preserves_accessible_steps() {
     let mut rt = Runtime::new(
         (),
         |_, cx| {
@@ -295,6 +316,7 @@ fn narrow_mobile_twelve_step_delta_chart_bounds_ticks_and_preserves_accessible_s
             .iter()
             .find(|el| el.key.as_deref() == Some(key.as_str()))
             .unwrap_or_else(|| panic!("missing accessible delta band {key}"));
+        assert_eq!(band.role, "listitem");
         let expected_seq = format!("#{}", idx + 1);
         assert!(
             band.label

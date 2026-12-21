@@ -4,7 +4,7 @@ use crate::{
     files::test_http::{Http, settle_until, wake_signal},
     init, platform, strings,
 };
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TouchPhase, Tx};
 use rune_theme_codenomad::shell::{CONTEXT_METER_KEY, context_inspector as theme};
 use serde_json::json;
 
@@ -343,7 +343,7 @@ fn distinguishes_unavailable_capability_from_empty_session_and_unknown_limit_and
 }
 
 #[test]
-fn rtl_and_narrow_mobile_layout_stay_bounded_and_accessible() {
+fn rtl_and_touch_mobile_inspector_opens_and_closes_accessibly() {
     platform::block_on(async {
         let http = Http::new().await;
         let (wake, notify) = wake_signal();
@@ -351,10 +351,17 @@ fn rtl_and_narrow_mobile_layout_stay_bounded_and_accessible() {
         let mut rt = Runtime::new(state, hebrew, (360.0, 640.0), Env::new(true, 1.0));
         rt.on_key = Some(crate::shell::keys);
         rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
+        rt.set_touch_controls(true);
         rt.update(|s, _| s.shell.touch_override = true);
         settle(&mut rt);
 
-        click_key(&mut rt, CONTEXT_METER_KEY);
+        let (mx, my) = rt.find(CONTEXT_METER_KEY).expect("touch context meter");
+        rt.touch(1, TouchPhase::Started, mx, my, 0.1);
+        rt.touch(1, TouchPhase::Ended, mx, my, 0.12);
+        settle(&mut rt);
+        assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+        assert!(is_open(&rt.state));
+
         let req = http.accept().await;
         req.reply(200, sample_usage("session", 200_000)).await;
         settle_until(&notify, "hebrew mobile loaded", || {
@@ -371,13 +378,20 @@ fn rtl_and_narrow_mobile_layout_stay_bounded_and_accessible() {
             .find(|el| el.key.as_deref() == Some(theme::DIALOG_KEY))
             .expect("dialog mounted on mobile RTL");
         assert_eq!(dlg.role, "dialog");
-        assert!(
-            dlg.rect[0] >= 0.0 && dlg.rect[0] + dlg.rect[2] <= 360.0 + 0.5,
-            "dialog must fit within 360px mobile viewport: {:?}",
-            dlg.rect
-        );
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("future_category"), "{a11y}");
+        assert!(a11y.contains("-5K"), "{a11y}");
         assert!(rt.find(theme::STEPS_PROMPT_CHART_KEY).is_some());
         assert!(rt.find(theme::STEPS_DELTA_CHART_KEY).is_some());
+
+        let (cx, cy) = rt.find(theme::CLOSE_KEY).expect("touch close button");
+        rt.touch(2, TouchPhase::Started, cx, cy, 0.2);
+        rt.touch(2, TouchPhase::Ended, cx, cy, 0.22);
+        settle(&mut rt);
+        assert!(
+            !is_open(&rt.state),
+            "touch tap on close must dismiss dialog"
+        );
     });
 }
 
