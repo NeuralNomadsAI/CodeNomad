@@ -1,5 +1,29 @@
 # Custom keyboard shortcuts
 
+## Can one Escape stop the next turn?
+
+With the default bindings, try the three cases in the
+[shortcut test](../packages/rune-app/src/shell/shortcuts_tests/active_catalog.rs):
+
+1. **Idle, prompt focused.** Escape runs `prompt-blur`. The prompt loses focus.
+2. **Running.** The first press of `session-abort` records `escape_abort_at`.
+   Holding Escape generates repeats, which cannot confirm the stop. A second
+   press within one second calls
+   [`interrupt`](../packages/rune-app/src/composer/actions/send.rs).
+   A later press starts a new confirmation window.
+3. **The turn ends after one press.** As soon as the
+   [draft poll](../packages/rune-app/src/composer/actions/recover_draft.rs)
+   observes an idle session, it clears the timestamp, even with no draft
+   check pending. The next turn then needs two presses of its own.
+
+If Escape does something else, check which handler took the key. The
+[composer](../packages/rune-app/src/composer/view/input.rs) handles Shell
+mode and live voice before checking for an abort. Both the composer and
+[shell dispatcher](../packages/rune-app/src/shell/shortcuts.rs) use
+[`is_session_busy`](../packages/rune-app/src/composer/shortcuts.rs).
+In a conversation with placement resolved, either a running phase or a
+running agent is enough to keep the stop shortcut active.
+
 ## Agent conventions
 
 - Rune-rendered menus and Command Palette options expose effective bindings through `MenuItem::shortcut` or `El::shortcut_hint`, independently of the visible hint budget. `primitives::shortcut_keys` converts the display separator ` / ` to a space for assistive technology. Keep action names and descriptions independent of the binding.
