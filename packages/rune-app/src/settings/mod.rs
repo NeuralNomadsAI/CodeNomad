@@ -224,6 +224,8 @@ pub(crate) struct Hooks {
         &mut rune::Tx,
     ),
     pub(crate) refresh_chat_for_filter_change: fn(&mut State),
+    pub(crate) unbind_pictures_for_connection:
+        fn(&mut State, &codenomad_client::http::Http) -> bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) forget_saved_transcripts: fn(&mut State, bool),
     #[cfg(not(target_arch = "wasm32"))]

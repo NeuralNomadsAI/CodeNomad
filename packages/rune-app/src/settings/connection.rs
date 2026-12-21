@@ -179,7 +179,8 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
         }
         if expired.client.relayed() {
             drop(prefs);
-            crate::workspace::unbind_pictures_for_connection(s, &expired.client);
+            let unbind = s.settings.hooks.unbind_pictures_for_connection;
+            unbind(s, &expired.client);
             s.session_snapshots.clear();
             if let Some(launcher) = s.screen.launcher_mut() {
                 launcher.clear_pending_warm_preview(None);
@@ -214,7 +215,8 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             !pin_mismatch && launcher.start_managed_renewal(expired)
         });
         drop(prefs);
-        crate::workspace::unbind_pictures_for_connection(s, &expired.client);
+        let unbind = s.settings.hooks.unbind_pictures_for_connection;
+        unbind(s, &expired.client);
         s.session_snapshots.clear();
         if let Some(launcher) = s.screen.launcher_mut() {
             launcher.clear_pending_warm_preview(None);
