@@ -17,6 +17,7 @@ mod reading;
 mod resize;
 mod search_and_copy;
 mod server;
+mod small_height;
 mod tree;
 mod workspace_actions;
 

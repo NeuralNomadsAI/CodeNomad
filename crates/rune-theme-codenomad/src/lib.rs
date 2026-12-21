@@ -22,6 +22,7 @@ pub mod empty_state;
 pub(crate) mod favorite_star;
 pub mod feedback;
 pub mod file_row_actions;
+pub mod files_panel;
 pub mod floating_window;
 pub mod form_controls;
 mod generated_layout;

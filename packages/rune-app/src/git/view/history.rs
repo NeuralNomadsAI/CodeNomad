@@ -22,7 +22,7 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
     )
     .build();
     let filter_bar = theme::filter_bar(filter_input).key("git-filter-bar");
-    let mut body = theme::saved_scroll::<State>("git-history-list", &ui.history_scroll);
+    let mut body = files_panel::saved_scroll::<State>("git-history-list", &ui.history_scroll);
     let filter = (!ui.filter.text.is_empty()).then(|| ui.filter.text.to_lowercase());
     let has_commits = ui
         .history
@@ -101,9 +101,7 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         body =
             body.child(theme::note(t("instanceInfo.loading"), "status").key("git-history-loading"));
     }
-    col()
-        .full_width()
-        .remaining()
+    files_panel::pane_column()
         .child(filter_bar)
         .child(body.hover_scrollbar())
 }

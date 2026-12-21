@@ -6,7 +6,7 @@ use crate::{
 };
 use rune::{El, Key, Mods, TextEdit, Tx};
 use rune_theme_codenomad::{
-    catalogue, document_reader as theme,
+    catalogue, files_panel,
     layout::{self, Layout},
     workspace_tree::search as search_theme,
 };
@@ -69,6 +69,7 @@ fn focus_result(s: &mut State, indices: impl Iterator<Item = usize>, tx: &mut Tx
 fn return_to_input(tx: &mut Tx) {
     if tx.by_keys() || tx.focus_visible() {
         tx.focus(INPUT_KEY, true);
+        tx.scroll_into_view(INPUT_KEY);
     }
     tx.instant();
 }
@@ -336,6 +337,7 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
                             Key::Up => {
                                 if !focus_result(s, (0..index).rev(), tx) {
                                     tx.focus(INPUT_KEY, true);
+                                    tx.scroll_into_view(INPUT_KEY);
                                 }
                                 true
                             }
@@ -343,6 +345,7 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
                             Key::End => focus_result(s, (0..total).rev(), tx),
                             Key::Escape => {
                                 tx.focus(INPUT_KEY, true);
+                                tx.scroll_into_view(INPUT_KEY);
                                 true
                             }
                             _ => false,
@@ -358,10 +361,9 @@ pub(super) fn results_pane(s: &State, ui: &Ui, touch: bool, rtl: bool) -> El {
         }
     }
 
-    rune::col().full_width().remaining().child(header).child(
-        ui.content_search
-            .scroll
-            .apply::<State>(theme::viewport(body, true), SCROLL_KEY)
+    files_panel::pane_column().child(header).child(
+        files_panel::saved_scroll::<State>(SCROLL_KEY, &ui.content_search.scroll)
+            .child(body)
             .hover_scrollbar(),
     )
 }

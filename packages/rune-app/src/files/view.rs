@@ -21,7 +21,7 @@ pub(super) use actions::{
 };
 pub(crate) use attach::attach_path_to_composer;
 use search::{is_find_shortcut, open_search};
-pub(crate) use tree::tree;
+pub(crate) use tree::{tree, tree_with_overlays};
 
 pub fn toggle(s: &State) -> El {
     let Some(ui) = &s.files else {

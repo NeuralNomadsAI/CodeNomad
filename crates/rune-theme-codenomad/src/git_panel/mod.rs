@@ -10,7 +10,7 @@ mod history;
 #[cfg(test)]
 mod tests;
 
-pub use crate::primitives::{ScrollBookmark, saved_scroll, scroll};
+pub use crate::primitives::{ScrollBookmark, scroll};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use changes::{
     change_section_button, file_item, file_listbox, file_row, file_row_actions, filter_bar,
@@ -45,18 +45,8 @@ pub(crate) fn selector_width(panel: f32) -> f32 {
     crate::primitives::panel_inner_width(panel)
 }
 
-pub fn panel() -> El {
-    col()
-        .full_height()
-        .fill(tokens(dark()).color("surface-secondary"))
-}
-
 pub fn dock(panel: El, width: f32) -> El {
     panel.w(width).min_w(width).max_w(width)
-}
-
-pub fn with_overlays(panel: El, overlays: Vec<El>) -> El {
-    rune_kit::root(panel, overlays)
 }
 
 pub fn conversation_column() -> El {

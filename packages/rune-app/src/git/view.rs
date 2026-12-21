@@ -16,7 +16,7 @@ use crate::{
 use codenomad_client::git::{Repository, Section};
 use rune::{El, Tx, col, el, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, git_panel as theme,
+    Space, TextRole, catalogue, files_panel, git_panel as theme,
     git_panel::ButtonLook::{Neutral, SubmitWithIcon},
     layout::{self, Layout},
 };
@@ -28,7 +28,7 @@ const MODE_NAMES: [&str; 3] = [
     "filesPanel.commits",
 ];
 
-pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
+pub(crate) fn panel(s: &State, width: f32, workspace: El, mut overlay: Vec<El>) -> El {
     let Some(ui) = &s.git.owner else {
         return workspace;
     };
@@ -41,7 +41,6 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
     });
     let selector =
         theme::fit_modes(&MODE_NAMES.map(t), title, mode, width, set_mode).key("git-mode");
-    let mut overlay = Vec::new();
     let can_retry_detached = !ui.online
         && s.screen
             .launcher()
@@ -90,12 +89,7 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
     if ui.mode == Mode::Changes && ui.changes.ready() {
         tools = tools.child(theme::count(file_count(ui.changes.count())).key("git-count"));
     }
-    let mut panel = theme::panel()
-        .key("git-panel")
-        .role("region")
-        .label(title)
-        .child(context)
-        .child(tools);
+    let mut panel = files_panel::panel(title).child(context).child(tools);
     let mode_lanes: &[Lane] = if ui.repository() == Repository::Uninitialized {
         &[Lane::Worktrees]
     } else {
@@ -164,7 +158,10 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             Mode::Workspace => el(),
         }
     };
-    theme::dock(theme::with_overlays(panel.child(body), overlay), width)
+    theme::dock(
+        files_panel::with_overlays(panel.child(body), overlay),
+        width,
+    )
 }
 
 pub(crate) fn discard_overlay(s: &State) -> Option<El> {

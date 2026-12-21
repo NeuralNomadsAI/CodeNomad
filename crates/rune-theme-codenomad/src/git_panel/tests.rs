@@ -21,7 +21,7 @@ fn scroll_returns_to_last_offset_after_the_view_unmounts() {
         );
         if !test.hidden {
             root = root.child(
-                saved_scroll::<Test>("list", &test.bookmark)
+                crate::primitives::saved_scroll::<Test>("list", &test.bookmark)
                     .children((0..100).map(|n| text(format!("entry {n}")))),
             );
         }

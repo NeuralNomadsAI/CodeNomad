@@ -37,7 +37,7 @@ pub(super) fn view_with_width(s: &crate::State, width: f32) -> rune::El {
                             rune::el(),
                         )),
                 )
-                .child(crate::git::panel(s, width, rune::el())),
+                .child(crate::git::panel(s, width, rune::el(), Vec::new())),
         );
     rune_theme_codenomad::layout::with_overlays(
         base,

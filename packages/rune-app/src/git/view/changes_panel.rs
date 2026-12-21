@@ -5,7 +5,7 @@ use crate::git::{
 };
 
 pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
-    let mut body = theme::saved_scroll::<State>("git-changes-body", &ui.changes_scroll)
+    let mut body = files_panel::saved_scroll::<State>("git-changes-body", &ui.changes_scroll)
         .on_drawn_layout_tx(action(s, |s, bounds, _| {
             if let Some(ui) = &mut s.git.owner {
                 ui.body_bounds = bounds;

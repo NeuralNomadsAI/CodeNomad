@@ -1,22 +1,24 @@
 use super::{
-    El, Layout, Preview, State, Ui, action, file_count, handler, preview_button, t, theme,
+    El, Layout, Preview, State, Ui, action, file_count, files_panel, handler, preview_button, t,
+    theme,
 };
 use crate::git::Source;
 
 pub(super) fn view(s: &State, ui: &Ui) -> El {
-    let mut body = theme::saved_scroll::<State>("git-history-detail", &ui.detail_scroll).child(
-        theme::history_back(
-            t("filesPanel.commits"),
-            handler(s, |ui, tx| {
-                let id = ui.history.selected.clone();
-                ui.back_to_history();
-                if let Some(id) = id {
-                    tx.focus(format!("git-commit-{id}"), tx.focus_visible());
-                }
-            }),
-        )
-        .key("git-history-back"),
-    );
+    let mut body = files_panel::saved_scroll::<State>("git-history-detail", &ui.detail_scroll)
+        .child(
+            theme::history_back(
+                t("filesPanel.commits"),
+                handler(s, |ui, tx| {
+                    let id = ui.history.selected.clone();
+                    ui.back_to_history();
+                    if let Some(id) = id {
+                        tx.focus(format!("git-commit-{id}"), tx.focus_visible());
+                    }
+                }),
+            )
+            .key("git-history-back"),
+        );
     if let Some(details) = &ui.history.details {
         body = body.child(
             theme::history_summary(
