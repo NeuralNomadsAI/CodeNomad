@@ -1,10 +1,9 @@
 //! Browser/PWA Web Push (VAPID) subscription settings in Settings -> Notifications.
 use super::super::{Preferences, notification_settings::Permission};
 use crate::{State, backend::Backend, strings::t};
-use codenomad_client::{
-    Receiver, TryRecvError, bounded,
-    push::{PushPreferences, PushStatus},
-};
+#[cfg(any(target_arch = "wasm32", test))]
+use codenomad_client::push::PushPreferences;
+use codenomad_client::{Receiver, TryRecvError, bounded, push::PushStatus};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
@@ -16,7 +15,9 @@ use rune_theme_codenomad::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PushCapability {
     Supported,
+    #[cfg(any(target_arch = "wasm32", test))]
     IosHomeScreen,
+    #[cfg(any(target_arch = "wasm32", test))]
     Unsupported,
 }
 
@@ -253,6 +254,7 @@ impl WebPushState {
         let mut content = col().full_width().separate(Space::Sm).child(heading);
 
         match cap {
+            #[cfg(any(target_arch = "wasm32", test))]
             PushCapability::IosHomeScreen => {
                 content = content.child(
                     text(t("settings.notifications.push.iosHomeScreen"))
@@ -261,6 +263,7 @@ impl WebPushState {
                         .wrap(),
                 );
             }
+            #[cfg(any(target_arch = "wasm32", test))]
             PushCapability::Unsupported => {
                 content = content.child(
                     text(t("settings.notifications.push.unavailable"))
