@@ -32,7 +32,7 @@ Workspace `.html` and `.htm` files open as a rendered preview. Use **Show source
 3. Press **Enter** or choose **Search** to run the search. Choose **Cancel** while searching to stop it.
 4. Select a result row to open that file in the source reader at the matching 1-based line.
 
-Results count matching lines (up to 100 lines per search), rather than individual occurrences within a line. Each row highlights matched spans inside a bounded 400-byte line excerpt; an excerpt may be shortened even when the search itself is not truncated. When the scan budget or the 100-line limit stops the search early, CodeNomad shows a truncation notice.
+Results count matching lines (up to 100 lines per search), rather than individual occurrences within a line. Each row highlights matched spans inside a 400-byte line excerpt budget (which can expand to fit a longer first match); an excerpt may still be shortened even when the search itself is not truncated. When the scan budget or the 100-line limit stops the search early, CodeNomad shows a truncation notice.
 
 Opening a result keeps your composer draft, unsaved file drafts, the Workspace file tree, and the search results intact when you close the reader. Use **Back to files** to return to the file tree while keeping your results available under **Show results**, or **Clear search** to clear the query and results. If the connected server does not support text search or is busy, CodeNomad reports that text search is unavailable without falling back to a local scan. In-file search (**Ctrl/Cmd+F** inside an open file) stays separate.
 

@@ -15,8 +15,18 @@ fn settle_shell(rt: &mut Runtime<State>) {
 fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     let ev = KeyEvent { key, mods };
     rt.key(ev.clone());
+    rt.frame(0.02);
     rt.key_up(ev);
     rt.frame(0.02);
+    rt.frame(0.02);
+}
+
+fn inner_search_input_focused(rt: &Runtime<State>) -> bool {
+    rt.elements().into_iter().any(|el| {
+        el.focused
+            && el.path.contains("files-content-search-input")
+            && el.key.as_deref() == Some("input")
+    })
 }
 
 fn no_session_project_runtime(http: &http::Http) -> Runtime<State> {
@@ -99,7 +109,7 @@ fn workspace_content_search_works_without_session_opens_1_based_line_and_preserv
         assert_eq!(crate::workspace::active_session(&rt.state), None);
         assert!(rt.find("files-content-search-input").is_some());
 
-        // Type literal Unicode query with significant space, toggle Match case, submit via Enter.
+        // Type literal Unicode query with significant space, toggle Match case, submit explicitly.
         click(&mut rt, "files-content-search-input");
         rt.paste("café ");
         rt.frame(0.02);
@@ -119,6 +129,10 @@ fn workspace_content_search_works_without_session_opens_1_based_line_and_preserv
         assert!(rt.state.files.as_ref().unwrap().content_search.busy());
         assert!(rt.find("files-content-search-loading").is_some());
         assert!(rt.find("files-content-search-cancel").is_some());
+        assert!(
+            rt.find("workspace-tree").is_none(),
+            "hidden file tree must not be constructed while results pane is shown"
+        );
 
         let search_req = http.accept().await;
         assert!(
@@ -237,6 +251,128 @@ fn workspace_content_search_works_without_session_opens_1_based_line_and_preserv
         click(&mut rt, "files-content-search-show-results");
         settle_shell(&mut rt);
         assert!(rt.find("files-content-search-result-0").is_some());
+    });
+}
+
+#[test]
+fn focus_targets_inner_kit_input_and_editing_or_case_toggle_invalidates_stale_results() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = no_session_project_runtime(&http);
+
+        click(&mut rt, "files-content-search-input");
+        rt.paste("alpha");
+        rt.frame(0.02);
+        press(&mut rt, Key::Enter, Mods::default());
+        rt.frame(0.02);
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "items": [{
+                        "path": "notes.txt",
+                        "line": 1,
+                        "text": "alpha line",
+                        "submatches": [{"start": 0, "end": 5}]
+                    }],
+                    "truncated": false
+                }),
+            )
+            .await;
+        settle_content_search(&mut rt).await;
+
+        // Down from input moves to result 0; Up and Escape return focus to the inner Kit input.
+        click(&mut rt, "files-content-search-input");
+        assert!(inner_search_input_focused(&rt));
+        press(&mut rt, Key::Down, Mods::default());
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|el| el.focused && el.key.as_deref() == Some("files-content-search-result-0"))
+        );
+        press(&mut rt, Key::Up, Mods::default());
+        assert!(
+            inner_search_input_focused(&rt),
+            "Up from first result must focus the inner Kit text input"
+        );
+
+        press(&mut rt, Key::Down, Mods::default());
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(
+            inner_search_input_focused(&rt),
+            "Escape from result must focus the inner Kit text input"
+        );
+
+        // Editing the query invalidates old results without auto-searching and keeps input focused.
+        rt.paste("2");
+        rt.frame(0.02);
+        settle_shell(&mut rt);
+        assert!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .content_search
+                .result()
+                .is_none()
+        );
+        assert!(rt.find("files-content-search-result-0").is_none());
+        assert!(rt.find("workspace-tree").is_some());
+        http.quiet().await;
+
+        // Re-search, then toggle Match case: stale results clear without auto-searching.
+        press(&mut rt, Key::Enter, Mods::default());
+        rt.frame(0.02);
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "items": [{
+                        "path": "notes.txt",
+                        "line": 2,
+                        "text": "alpha2 line",
+                        "submatches": [{"start": 0, "end": 6}]
+                    }],
+                    "truncated": false
+                }),
+            )
+            .await;
+        settle_content_search(&mut rt).await;
+        assert!(rt.find("files-content-search-result-0").is_some());
+
+        click(&mut rt, "files-content-search-case");
+        settle_shell(&mut rt);
+        assert!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .content_search
+                .result()
+                .is_none()
+        );
+        assert!(rt.find("workspace-tree").is_some());
+        http.quiet().await;
+
+        // Clear button clears the query and returns focus directly to the inner Kit text input.
+        click(&mut rt, "files-content-search-clear");
+        settle_shell(&mut rt);
+        assert!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .content_search
+                .query
+                .text
+                .is_empty()
+        );
+        assert!(
+            inner_search_input_focused(&rt),
+            "Clear button must return focus to the inner Kit text input"
+        );
     });
 }
 

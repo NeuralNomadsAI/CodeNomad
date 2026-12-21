@@ -4,6 +4,13 @@ use codenomad_client::transport::WorkspaceEvent;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
+fn ready_ui(http: &http::Http, instance: &str) -> crate::files::Ui {
+    let mut ui = http.ui(Store::default(), instance);
+    ui.panel = true;
+    ui.host_width = Some(1000.0);
+    ui
+}
+
 async fn settle_search(ui: &mut crate::files::Ui) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while ui.content_search.busy() {
@@ -52,10 +59,11 @@ fn query_validation_preserves_spaces_rejects_multiline_and_over_512_utf8_bytes()
 fn explicit_submit_sends_unicode_query_case_flag_limit_100_and_counts_lines_only() {
     crate::platform::block_on(async {
         let http = http::Http::new().await;
-        let mut ui = http.ui(Store::default(), "content-search-basic");
+        let mut ui = ready_ui(&http, "content-search-basic");
 
-        // Editing query alone never starts a request.
+        // Editing query or toggling case never starts a request automatically.
         ui.content_search.query = TextEdit::new("  café  ");
+        ui.content_search.on_query_changed();
         ui.content_search.toggle_case_sensitive();
         assert!(!ui.content_search.busy());
         http.quiet().await;
@@ -89,8 +97,7 @@ fn explicit_submit_sends_unicode_query_case_flag_limit_100_and_counts_lines_only
             request.header
         );
 
-        // One line with 3 submatches counts as 1 line, not 3 occurrences.
-        // Excerpt may be shorter than the source line even when truncated is false.
+        // Overlapping submatches are rejected by codenomad-client as UnexpectedResponse.
         request
             .reply(
                 200,
@@ -108,7 +115,6 @@ fn explicit_submit_sends_unicode_query_case_flag_limit_100_and_counts_lines_only
                 }),
             )
             .await;
-        // Overlapping submatches above are rejected by codenomad-client as UnexpectedResponse.
         settle_search(&mut ui).await;
         assert_eq!(
             ui.content_search.error(),
@@ -116,7 +122,7 @@ fn explicit_submit_sends_unicode_query_case_flag_limit_100_and_counts_lines_only
         );
         assert!(ui.content_search.result().is_none());
 
-        // Now send a valid single line with 3 disjoint submatches.
+        // One line with 3 disjoint submatches counts as 1 line, never 3 occurrences.
         assert!(ui.submit_content_search());
         let request = http.accept().await;
         request
@@ -146,10 +152,203 @@ fn explicit_submit_sends_unicode_query_case_flag_limit_100_and_counts_lines_only
 }
 
 #[test]
+fn query_edit_and_case_toggle_cancel_inflight_clear_stale_results_and_never_auto_search() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = ready_ui(&http, "content-search-invalidate");
+
+        // 1. Editing text while a search is in flight cancels it and refuses late responses.
+        ui.content_search.query = TextEdit::new("alpha");
+        assert!(ui.submit_content_search());
+        let inflight = http.accept().await;
+        ui.content_search.query = TextEdit::new("beta");
+        assert!(ui.content_search.on_query_changed());
+        assert!(!ui.content_search.busy());
+        assert!(!ui.content_search.shows_results_pane());
+        inflight.disconnected().await;
+        http.quiet().await;
+
+        // 2. Direct query text mismatch while in flight is rejected in poll() without publishing.
+        assert!(ui.submit_content_search());
+        let mismatched = http.accept().await;
+        mismatched
+            .reply(
+                200,
+                json!({
+                    "items": [{
+                        "path": "beta.rs",
+                        "line": 2,
+                        "text": "beta",
+                        "submatches": [{"start": 0, "end": 4}]
+                    }],
+                    "truncated": false
+                }),
+            )
+            .await;
+        ui.content_search.query = TextEdit::new("gamma");
+        assert!(ui.poll(20.0));
+        assert!(!ui.content_search.busy());
+        assert!(ui.content_search.result().is_none());
+
+        // 3. Settled results survive a no-op on_query_changed, then clear on real edit or case toggle.
+        assert!(ui.submit_content_search());
+        let settled_req = http.accept().await;
+        settled_req
+            .reply(
+                200,
+                json!({
+                    "items": [{
+                        "path": "gamma.rs",
+                        "line": 5,
+                        "text": "gamma",
+                        "submatches": [{"start": 0, "end": 5}]
+                    }],
+                    "truncated": false
+                }),
+            )
+            .await;
+        settle_search(&mut ui).await;
+        assert!(!ui.content_search.on_query_changed());
+        assert!(ui.content_search.result().is_some());
+
+        ui.content_search.toggle_case_sensitive();
+        assert!(ui.content_search.case_sensitive);
+        assert!(ui.content_search.result().is_none());
+        assert!(!ui.content_search.shows_results_pane());
+        http.quiet().await;
+
+        // 4. Case toggle while a search is in flight cancels it without re-submitting.
+        assert!(ui.submit_content_search());
+        let case_req = http.accept().await;
+        ui.content_search.toggle_case_sensitive();
+        assert!(!ui.content_search.busy());
+        case_req.disconnected().await;
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn stale_result_id_cannot_open_replacement_search_row() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = ready_ui(&http, "content-search-result-id");
+
+        ui.content_search.query = TextEdit::new("first");
+        assert!(ui.submit_content_search());
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "items": [{
+                        "path": "first.rs",
+                        "line": 10,
+                        "text": "first",
+                        "submatches": [{"start": 0, "end": 5}]
+                    }],
+                    "truncated": false
+                }),
+            )
+            .await;
+        settle_search(&mut ui).await;
+        let first_id = ui.content_search.settled().unwrap().id;
+
+        ui.content_search.query = TextEdit::new("second");
+        assert!(ui.submit_content_search());
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "items": [{
+                        "path": "second.rs",
+                        "line": 22,
+                        "text": "second",
+                        "submatches": [{"start": 0, "end": 6}]
+                    }],
+                    "truncated": false
+                }),
+            )
+            .await;
+        settle_search(&mut ui).await;
+        let second_id = ui.content_search.settled().unwrap().id;
+        assert_ne!(first_id, second_id);
+
+        assert!(!ui.open_content_search_result(first_id, "/private", 0));
+        assert!(ui.reader.target().is_none());
+
+        assert!(ui.open_content_search_result(second_id, "/private", 0));
+        assert_eq!(
+            ui.reader.target().map(|t| t.path.as_str()),
+            Some("second.rs")
+        );
+    });
+}
+
+#[test]
+fn hiding_or_going_offline_cancels_inflight_preserves_settled_results_and_blocks_preview() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = ready_ui(&http, "content-search-visibility");
+
+        // Ui::show(false) cancels an in-flight search.
+        ui.content_search.query = TextEdit::new("needle");
+        assert!(ui.submit_content_search());
+        let hidden_req = http.accept().await;
+        ui.show(false);
+        assert!(!ui.content_search.busy());
+        assert!(!ui.submit_content_search());
+        hidden_req.disconnected().await;
+
+        // Show again, settle results, then hide and re-show: settled results survive.
+        ui.show(true);
+        assert!(ui.submit_content_search());
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "items": [{
+                        "path": "kept.rs",
+                        "line": 7,
+                        "text": "needle",
+                        "submatches": [{"start": 0, "end": 6}]
+                    }],
+                    "truncated": false
+                }),
+            )
+            .await;
+        settle_search(&mut ui).await;
+        let settled_id = ui.content_search.settled().unwrap().id;
+
+        ui.show(false);
+        assert!(ui.content_search.result().is_some());
+        assert!(!ui.open_content_search_result(settled_id, "/private", 0));
+        assert!(ui.reader.target().is_none());
+
+        ui.show(true);
+        assert!(ui.content_search.shows_results_pane());
+        assert_eq!(ui.content_search.result().unwrap().items.len(), 1);
+
+        // Going offline blocks preview and submit while preserving settled results.
+        ui.online(false);
+        assert!(ui.content_search.result().is_some());
+        assert!(!ui.submit_content_search());
+        assert!(!ui.open_content_search_result(settled_id, "/private", 0));
+        assert!(ui.reader.target().is_none());
+
+        // Back online: preview opening succeeds again.
+        ui.online(true);
+        assert!(ui.open_content_search_result(settled_id, "/private", 0));
+        assert_eq!(ui.reader.target().map(|t| t.path.as_str()), Some("kept.rs"));
+    });
+}
+
+#[test]
 fn cancel_aborts_inflight_request_and_ignores_late_responses() {
     crate::platform::block_on(async {
         let http = http::Http::new().await;
-        let mut ui = http.ui(Store::default(), "content-search-cancel");
+        let mut ui = ready_ui(&http, "content-search-cancel");
         ui.content_search.query = TextEdit::new("needle");
         assert!(ui.submit_content_search());
         assert!(ui.content_search.busy());
@@ -160,7 +359,7 @@ fn cancel_aborts_inflight_request_and_ignores_late_responses() {
         assert_eq!(ui.content_search.query.text, "needle");
         first.disconnected().await;
 
-        // Superseding an in-flight search discards a late response for the first request.
+        // Superseding an in-flight search drops the old receiver and ignores late replies.
         assert!(ui.submit_content_search());
         let old = http.accept().await;
         ui.content_search.query = TextEdit::new("second");
@@ -208,7 +407,7 @@ fn directory_and_backend_changes_isolate_results_and_fence_late_responses() {
     crate::platform::block_on(async {
         let http_a = http::Http::new().await;
         let http_b = http::Http::new().await;
-        let mut ui = http_a.ui(Store::default(), "content-search-isolation");
+        let mut ui = ready_ui(&http_a, "content-search-isolation");
         ui.content_search.query = TextEdit::new("token");
 
         // Switch worktree while request is in flight: cancels old request and clears results.
@@ -254,7 +453,7 @@ fn directory_and_backend_changes_isolate_results_and_fence_late_responses() {
             deleted: false,
             temporary_retained: false,
         });
-        assert!(!ui.content_search.can_submit(true, ui.stopped));
+        assert!(!ui.content_search.can_submit(ui.actions_ready()));
     });
 }
 
@@ -262,7 +461,7 @@ fn directory_and_backend_changes_isolate_results_and_fence_late_responses() {
 fn absent_capability_reports_typed_unavailable_without_fallback() {
     crate::platform::block_on(async {
         let http = http::Http::new().await;
-        let mut ui = http.ui(Store::default(), "content-search-unavailable");
+        let mut ui = ready_ui(&http, "content-search-unavailable");
         ui.content_search.query = TextEdit::new("needle");
 
         for (status, body, expected) in [

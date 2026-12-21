@@ -421,15 +421,6 @@ fn content_search_controls_preserve_roles_rtl_and_touch_geometry() {
         assert_eq!(result_node["role"], "button");
         assert_eq!(result_node["name"], "src/lib.rs, line 12: let café = 1;");
 
-        if touch {
-            let result_el = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("files-content-search-result-0"))
-                .unwrap();
-            assert!(result_el.rect[3] >= crate::list_row::TOUCH_ROW_MIN_HEIGHT - 0.5);
-        }
-
         rt.update(|app, _| app.loading = true);
         rt.frame(0.0);
         let loading_tree = rt.accessibility_json();

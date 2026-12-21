@@ -19,6 +19,44 @@ use std::ops::Range;
 /// Upper bound on per-line submatch highlight ranges honored by the UI.
 pub const MAX_SUBMATCH_HIGHLIGHTS: usize = 32;
 
+fn dir(rtl: bool) -> Direction {
+    if rtl { Direction::Rtl } else { Direction::Ltr }
+}
+
+fn control_size(touch: bool) -> ControlSize {
+    if touch {
+        ControlSize::Large
+    } else {
+        ControlSize::Small
+    }
+}
+
+fn strip_bar(key: &str, rtl: bool, leading: El, trailing: El) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .full_width()
+        .min_w(0.0)
+        .dir(dir(rtl))
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Xs).px())
+        .gap(t.space(Space::Sm).px())
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .border_layout()
+        .key(key)
+        .child(leading)
+        .child(trailing)
+}
+
+fn muted_status_text(label: &str) -> El {
+    text(label)
+        .text_role(TextRole::Small)
+        .color(tokens(layout::dark()).color("text-muted"))
+        .truncate()
+        .min_w(0.0)
+        .shrink()
+}
+
 /// Filters and caps submatch byte ranges to sorted, disjoint, non-empty, valid
 /// UTF-8 boundaries within `text`. Used strictly for visual highlighting.
 pub fn submatch_ranges(text_slice: &str, submatches: &[Range<usize>]) -> Vec<Range<usize>> {
@@ -73,8 +111,7 @@ pub fn bar<S: 'static>(
     on_toggle_case: impl Fn(&mut S, &mut Tx) + 'static,
     on_submit: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
+    let t = tokens(layout::dark());
     layout::with_touch_controls(spec.touch, || {
         let case_btn = IconButton::toggle(
             &workspace_tree::icons::CASE_SENSITIVE,
@@ -108,11 +145,7 @@ pub fn bar<S: 'static>(
             .build();
         let mut container = col()
             .full_width()
-            .dir(if spec.rtl {
-                Direction::Rtl
-            } else {
-                Direction::Ltr
-            })
+            .dir(dir(spec.rtl))
             .px(t.space(Space::Md).px())
             .py(t.space(Space::Sm).px())
             .role("search")
@@ -132,7 +165,7 @@ pub fn validation_error(message: &str, rtl: bool) -> El {
     let t = tokens(layout::dark());
     col()
         .full_width()
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
+        .dir(dir(rtl))
         .px(t.space(Space::Md).px())
         .pb(t.space(Space::Xs).px())
         .child(feedback::inline_error(message).key("files-content-search-validation-error"))
@@ -145,40 +178,16 @@ pub fn saved_results_bar<S: 'static>(
     rtl: bool,
     on_show: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let size = if touch {
-        ControlSize::Large
-    } else {
-        ControlSize::Small
-    };
-    row()
-        .full_width()
-        .min_w(0.0)
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .gap(t.space(Space::Sm).px())
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .key("files-content-search-saved-bar")
-        .child(
-            text(count_label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .truncate()
-                .min_w(0.0)
-                .grow(1.0)
-                .shrink(),
-        )
-        .child(
-            Button::ghost(show_label)
-                .control_size(size)
-                .key("files-content-search-show-results")
-                .on_press_tx(on_show)
-                .build(),
-        )
+    strip_bar(
+        "files-content-search-saved-bar",
+        rtl,
+        muted_status_text(count_label).grow(1.0),
+        Button::ghost(show_label)
+            .control_size(control_size(touch))
+            .key("files-content-search-show-results")
+            .on_press_tx(on_show)
+            .build(),
+    )
 }
 
 pub fn loading_bar<S: 'static>(
@@ -190,54 +199,34 @@ pub fn loading_bar<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let size = if touch {
-        ControlSize::Large
-    } else {
-        ControlSize::Small
-    };
-    row()
-        .full_width()
+    let leading = row()
         .min_w(0.0)
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .gap(t.space(Space::Sm).px())
+        .grow(1.0)
+        .shrink()
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .key("files-content-search-summary")
+        .gap(t.space(Space::Xs).px())
         .child(
-            row()
-                .min_w(0.0)
-                .grow(1.0)
-                .shrink()
-                .center_y()
-                .gap(t.space(Space::Xs).px())
-                .child(
-                    LoadingIndicator::spinner()
-                        .size(LoaderSize::Small)
-                        .color(t.color("text-muted"))
-                        .key("files-content-search-spinner")
-                        .build_for(dark),
-                )
-                .child(
-                    text(searching_label)
-                        .text_role(TextRole::Small)
-                        .color(t.color("text-muted"))
-                        .role("status")
-                        .key("files-content-search-loading")
-                        .truncate()
-                        .min_w(0.0)
-                        .shrink(),
-                ),
+            LoadingIndicator::spinner()
+                .size(LoaderSize::Small)
+                .color(t.color("text-muted"))
+                .key("files-content-search-spinner")
+                .build_for(dark),
         )
         .child(
-            Button::secondary(cancel_label)
-                .control_size(size)
-                .key("files-content-search-cancel")
-                .on_press_tx(on_cancel)
-                .build(),
-        )
+            muted_status_text(searching_label)
+                .role("status")
+                .key("files-content-search-loading"),
+        );
+    strip_bar(
+        "files-content-search-summary",
+        rtl,
+        leading,
+        Button::secondary(cancel_label)
+            .control_size(control_size(touch))
+            .key("files-content-search-cancel")
+            .on_press_tx(on_cancel)
+            .build(),
+    )
 }
 
 pub fn summary_bar<S: 'static>(
@@ -247,51 +236,30 @@ pub fn summary_bar<S: 'static>(
     rtl: bool,
     on_back: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let size = if touch {
-        ControlSize::Large
-    } else {
-        ControlSize::Small
-    };
-    let status = match count_label {
-        Some(label) => text(label)
-            .text_role(TextRole::Small)
-            .color(t.color("text-muted"))
+    let leading = match count_label {
+        Some(label) => muted_status_text(label)
             .role("status")
             .key("files-content-search-count")
-            .truncate()
-            .min_w(0.0)
-            .grow(1.0)
-            .shrink(),
+            .grow(1.0),
         None => rune::el().grow(1.0).min_w(0.0),
     };
-    row()
-        .full_width()
-        .min_w(0.0)
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .gap(t.space(Space::Sm).px())
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .key("files-content-search-summary")
-        .child(status)
-        .child(
-            Button::ghost(back_label)
-                .control_size(size)
-                .key("files-content-search-back")
-                .on_press_tx(on_back)
-                .build(),
-        )
+    strip_bar(
+        "files-content-search-summary",
+        rtl,
+        leading,
+        Button::ghost(back_label)
+            .control_size(control_size(touch))
+            .key("files-content-search-back")
+            .on_press_tx(on_back)
+            .build(),
+    )
 }
 
 pub fn truncated_note(message: &str, rtl: bool) -> El {
     let t = tokens(layout::dark());
     col()
         .full_width()
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
+        .dir(dir(rtl))
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Xs).px())
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
@@ -308,14 +276,9 @@ pub fn error_block<S: 'static>(
     on_retry: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let size = if touch {
-        ControlSize::Large
-    } else {
-        ControlSize::Small
-    };
     let mut block = col()
         .full_width()
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
+        .dir(dir(rtl))
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .gap(t.space(Space::Sm).px())
@@ -324,7 +287,7 @@ pub fn error_block<S: 'static>(
         block = block.child(
             layout::action_row().child(
                 Button::secondary(label)
-                    .control_size(size)
+                    .control_size(control_size(touch))
                     .disabled(retry_disabled)
                     .key("files-content-search-retry")
                     .on_press_tx(on_retry)
@@ -371,11 +334,7 @@ pub fn result_row<S: 'static>(
     let header = row()
         .full_width()
         .min_w(0.0)
-        .dir(if row_spec.rtl {
-            Direction::Rtl
-        } else {
-            Direction::Ltr
-        })
+        .dir(dir(row_spec.rtl))
         .center_y()
         .gap(t.space(Space::Xs).px())
         .child(
@@ -448,7 +407,7 @@ pub fn results_list(rows: Vec<El>, aria_label: &str, rtl: bool) -> El {
     col()
         .full_width()
         .min_w(0.0)
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
+        .dir(dir(rtl))
         .role("list")
         .label(aria_label)
         .key("files-content-search-results")

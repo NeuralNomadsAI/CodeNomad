@@ -32,7 +32,7 @@ Workspace'teki `.html` ve `.htm` dosyaları işlenmiş bir önizleme olarak aç�
 3. Aramayı başlatmak için **Enter** tuşuna basın veya **Ara** öğesini seçin. Arama sırasında durdurmak için **İptal** öğesini seçin.
 4. Dosyayı kaynak okuyucuda 1 tabanlı eşleşen satırda açmak için bir sonuç satırı seçin.
 
-Sonuçlar bir satırdaki tekil eşleşmeleri değil, eşleşen satır sayısını (arama başına en fazla 100 satır) sayar. Her satır, en fazla 400 bayt ile sınırlı bir alıntı içinde eşleşen kısımları vurgular; aramanın kendisi kısaltılmamış olsa bile satır alıntısı kısaltılabilir. Tarama bütçesi veya 100 satır sınırı aramayı erken durdurursa CodeNomad bir kısaltma bildirimi gösterir.
+Sonuçlar bir satırdaki tekil eşleşmeleri değil, eşleşen satır sayısını (arama başına en fazla 100 satır) sayar. Her satır, 400 baytlık alıntı bütçesi içinde (daha uzun bir ilk eşleşmeyi sığdırmak için genişletilebilir) eşleşen kısımları vurgular; aramanın kendisi kısaltılmamış olsa bile satır alıntısı yine de kısaltılabilir. Tarama bütçesi veya 100 satır sınırı aramayı erken durdurursa CodeNomad bir kısaltma bildirimi gösterir.
 
 Bir sonucu açmak, okuyucuyu kapattığınızda ileti taslağınızı, kaydedilmemiş dosya taslaklarını, **Çalışma alanı** dosya ağacını ve arama sonuçlarını korur. Sonuçlarınızı **Sonuçları göster** altında saklayarak dosya ağacına dönmek için **Dosyalara dön** düğmesini, sorguyu ve sonuçları temizlemek için **Aramayı temizle** düğmesini kullanın. Bağlı sunucu metin aramasını desteklemiyorsa veya meşgulse CodeNomad yerel taramaya geri dönmeden aramanın kullanılamadığını bildirir. Açık dosya içi arama (**Ctrl/Cmd+F**) ayrı kalır.
 

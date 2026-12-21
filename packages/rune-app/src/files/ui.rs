@@ -224,7 +224,7 @@ impl Ui {
         }
         if !show {
             self.tree_scroll.retain_for_remount();
-            self.content_search.retain_scroll();
+            self.content_search.hide();
         }
         self.panel = show;
         self.demand();
@@ -664,12 +664,9 @@ impl Ui {
         }
         self.reader
             .activate(self.active && !self.document.writing());
-        changed |= self.content_search.poll(
-            &self.backend,
-            self.tree.directory(),
-            self.online,
-            self.stopped,
-        );
+        changed |=
+            self.content_search
+                .poll(&self.backend, self.tree.directory(), self.actions_ready());
         changed |= self.reader.poll(now);
         changed |= self.document.poll(&mut self.reader);
         changed |= self

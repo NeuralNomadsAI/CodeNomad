@@ -78,7 +78,7 @@ pub(in crate::files) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(ui) = s.files.as_mut() else {
         return false;
     };
-    let visible = ui.tree_visible();
+    let visible = ui.tree_visible() && !ui.content_search.shows_results_pane();
     let gone = ui
         .actions
         .open

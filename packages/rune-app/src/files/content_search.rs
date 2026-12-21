@@ -3,7 +3,7 @@ use crate::platform::{
     reads::{Reads, cancellable},
 };
 use codenomad_client::{
-    Receiver, Sender, Wake,
+    Receiver, Sender, TryRecvError, Wake,
     backend::Backend,
     bounded,
     files::{ContentSearchResult, FileError, MAX_CONTENT_SEARCH_QUERY_BYTES},
@@ -87,6 +87,7 @@ pub fn validate_query(query: &str) -> Option<ContentSearchError> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettledSearch {
+    pub id: u64,
     pub query: String,
     pub case_sensitive: bool,
     pub directory: String,
@@ -119,19 +120,19 @@ impl SettledSearch {
 }
 
 struct Pending {
-    id: u64,
     cancel: Sender<()>,
-}
-
-struct Response {
-    id: u64,
-    generation: u64,
+    response: Receiver<Result<ContentSearchResult>>,
     workspace: String,
     base: String,
     directory: String,
     query: String,
     case_sensitive: bool,
-    result: Result<ContentSearchResult>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancel.close();
+    }
 }
 
 /// Scoped, cancellable project text search state for Files -> Workspace.
@@ -141,39 +142,34 @@ pub struct ContentSearch {
     pub results_open: bool,
     pub selected: Option<usize>,
     pub scroll: ScrollBookmark,
+    last_query: String,
     directory: String,
     backend_workspace: String,
     backend_base: String,
     pending: Option<Pending>,
     settled: Option<SettledSearch>,
     error: Option<ContentSearchError>,
-    sequence: u64,
-    generation: u64,
-    incoming: Receiver<Response>,
-    out: Sender<Response>,
+    next_result_id: u64,
     reads: Reads,
     wake: Wake,
 }
 
 impl ContentSearch {
     pub fn new(backend: &Backend, directory: String, reads: Reads, wake: Wake) -> Self {
-        let (out, incoming) = bounded(8);
         Self {
             query: TextEdit::new(""),
             case_sensitive: false,
             results_open: false,
             selected: None,
             scroll: ScrollBookmark::default(),
+            last_query: String::new(),
             directory,
             backend_workspace: backend.workspace.clone(),
             backend_base: backend.base.clone(),
             pending: None,
             settled: None,
             error: None,
-            sequence: 0,
-            generation: 0,
-            incoming,
-            out,
+            next_result_id: 0,
             reads,
             wake,
         }
@@ -187,8 +183,8 @@ impl ContentSearch {
         validate_query(&self.query.text)
     }
 
-    pub fn can_submit(&self, online: bool, stopped: bool) -> bool {
-        online && !stopped && !self.query.text.is_empty() && self.validation_error().is_none()
+    pub fn can_submit(&self, ready: bool) -> bool {
+        ready && !self.query.text.is_empty() && self.validation_error().is_none()
     }
 
     pub fn settled(&self) -> Option<&SettledSearch> {
@@ -215,8 +211,39 @@ impl ContentSearch {
         !self.query.text.is_empty() || self.busy() || self.settled.is_some() || self.error.is_some()
     }
 
+    fn reset_results(&mut self) {
+        self.pending = None;
+        self.settled = None;
+        self.error = None;
+        self.selected = None;
+        self.results_open = false;
+        self.scroll = ScrollBookmark::default();
+    }
+
+    fn cancel_inflight(&mut self) {
+        self.pending = None;
+        if self.settled.is_none() && self.error.is_none() {
+            self.results_open = false;
+        }
+    }
+
+    /// Invalidates any active search or stale results when the query text actually changed,
+    /// without starting a new request automatically.
+    pub fn on_query_changed(&mut self) -> bool {
+        if self.query.text == self.last_query {
+            return false;
+        }
+        self.last_query.clone_from(&self.query.text);
+        let had_state = self.busy() || self.settled.is_some() || self.error.is_some();
+        self.reset_results();
+        had_state
+    }
+
+    /// Toggles case sensitivity and invalidates any active search or stale results
+    /// without starting a new request automatically.
     pub fn toggle_case_sensitive(&mut self) {
         self.case_sensitive = !self.case_sensitive;
+        self.reset_results();
     }
 
     pub fn show_files(&mut self) {
@@ -230,74 +257,59 @@ impl ContentSearch {
         }
     }
 
-    pub fn retain_scroll(&mut self) {
+    pub fn hide(&mut self) {
         self.scroll.retain_for_remount();
-    }
-
-    fn cancel_pending(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            pending.cancel.close();
-        }
-        self.generation = self.generation.wrapping_add(1);
+        self.cancel_inflight();
     }
 
     pub fn cancel(&mut self) {
-        self.cancel_pending();
-        if self.settled.is_none() && self.error.is_none() {
-            self.results_open = false;
-        }
+        self.cancel_inflight();
     }
 
     pub fn clear(&mut self) {
-        self.cancel_pending();
         self.query = TextEdit::new("");
-        self.settled = None;
-        self.error = None;
-        self.selected = None;
-        self.results_open = false;
-        self.scroll = ScrollBookmark::default();
+        self.last_query.clear();
+        self.reset_results();
     }
 
-    pub fn submit(
-        &mut self,
-        backend: &Backend,
-        directory: &str,
-        online: bool,
-        stopped: bool,
-    ) -> bool {
-        if !self.can_submit(online, stopped) {
+    pub fn submit(&mut self, backend: &Backend, directory: &str, ready: bool) -> bool {
+        if !self.can_submit(ready) {
             return false;
         }
+        self.last_query.clone_from(&self.query.text);
         if self.directory != directory
             || self.backend_workspace != backend.workspace
             || self.backend_base != backend.base
         {
-            self.settled = None;
-            self.error = None;
-            self.selected = None;
-            self.scroll = ScrollBookmark::default();
             self.directory = directory.to_owned();
             self.backend_workspace = backend.workspace.clone();
             self.backend_base = backend.base.clone();
+            self.reset_results();
         }
-        self.cancel_pending();
-        self.sequence += 1;
-        let id = self.sequence;
-        let generation = self.generation;
-        let (cancel, cancelled) = bounded(1);
-        self.pending = Some(Pending { id, cancel });
+        self.pending = None;
         self.error = None;
         self.results_open = true;
 
-        let backend = backend.clone();
-        let reads = self.reads.clone();
-        let out = self.out.clone();
-        let wake = self.wake.clone();
+        let (cancel, cancelled) = bounded(1);
+        let (out, response) = bounded(1);
         let workspace = backend.workspace.clone();
         let base = backend.base.clone();
         let directory = directory.to_owned();
         let query = self.query.text.clone();
         let case_sensitive = self.case_sensitive;
+        self.pending = Some(Pending {
+            cancel,
+            response,
+            workspace,
+            base,
+            directory: directory.clone(),
+            query: query.clone(),
+            case_sensitive,
+        });
+
+        let backend = backend.clone();
+        let reads = self.reads.clone();
+        let wake = self.wake.clone();
         platform::spawn(async move {
             let result = cancellable(&cancelled, async {
                 let _slot = reads.visible(&cancelled).await?;
@@ -314,86 +326,67 @@ impl ContentSearch {
             })
             .await
             .flatten();
-            if let Some(result) = result {
-                let response = Response {
-                    id,
-                    generation,
-                    workspace,
-                    base,
-                    directory,
-                    query,
-                    case_sensitive,
-                    result,
-                };
-                if out.send(response).await.is_ok() {
-                    wake();
-                }
+            if let Some(result) = result
+                && out.send(result).await.is_ok()
+            {
+                wake();
             }
         });
         true
     }
 
-    pub fn poll(
-        &mut self,
-        backend: &Backend,
-        active_directory: &str,
-        online: bool,
-        stopped: bool,
-    ) -> bool {
-        let mut changed = false;
-        for _ in 0..8 {
-            let Ok(response) = self.incoming.try_recv() else {
-                break;
-            };
-            if stopped
-                || !online
-                || self.pending.as_ref().map(|pending| pending.id) != Some(response.id)
-                || response.generation != self.generation
-                || response.workspace != backend.workspace
-                || response.base != backend.base
-                || response.directory != active_directory
-            {
-                continue;
-            }
-            self.pending = None;
-            match response.result {
-                Ok(result) => {
-                    self.settled = Some(SettledSearch {
-                        query: response.query,
-                        case_sensitive: response.case_sensitive,
-                        directory: response.directory,
-                        result,
-                    });
-                    self.error = None;
-                    self.selected = None;
-                    self.scroll = ScrollBookmark::default();
-                }
-                Err(error) => {
-                    self.settled = None;
-                    self.error = Some(ContentSearchError::from_client_error(&error));
-                    self.selected = None;
-                    self.scroll = ScrollBookmark::default();
-                }
-            }
-            changed = true;
+    pub fn poll(&mut self, backend: &Backend, active_directory: &str, ready: bool) -> bool {
+        let Some(pending) = self.pending.as_ref() else {
+            return false;
+        };
+        if !ready
+            || pending.workspace != backend.workspace
+            || pending.base != backend.base
+            || pending.directory != active_directory
+            || pending.query != self.query.text
+            || pending.case_sensitive != self.case_sensitive
+        {
+            self.cancel_inflight();
+            return true;
         }
-        if !self.incoming.is_empty() {
-            (self.wake)();
+        match pending.response.try_recv() {
+            Ok(result) => {
+                let pending = self.pending.take().expect("pending checked above");
+                match result {
+                    Ok(data) => {
+                        self.next_result_id += 1;
+                        self.settled = Some(SettledSearch {
+                            id: self.next_result_id,
+                            query: pending.query,
+                            case_sensitive: pending.case_sensitive,
+                            directory: pending.directory,
+                            result: data,
+                        });
+                        self.error = None;
+                    }
+                    Err(error) => {
+                        self.settled = None;
+                        self.error = Some(ContentSearchError::from_client_error(&error));
+                    }
+                }
+                self.selected = None;
+                self.scroll = ScrollBookmark::default();
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Closed) => {
+                self.cancel_inflight();
+                true
+            }
         }
-        changed
     }
 
     pub fn switch_directory(&mut self, directory: String) {
         if self.directory == directory {
             return;
         }
-        self.cancel_pending();
         self.directory = directory;
-        self.settled = None;
-        self.error = None;
-        self.selected = None;
-        self.results_open = false;
-        self.scroll = ScrollBookmark::default();
+        self.reset_results();
     }
 
     pub fn rebind_backend(&mut self, backend: &Backend, connection_changed: bool) {
@@ -403,38 +396,25 @@ impl ContentSearch {
         {
             return;
         }
-        self.cancel_pending();
         self.backend_workspace = backend.workspace.clone();
         self.backend_base = backend.base.clone();
-        self.settled = None;
-        self.error = None;
-        self.selected = None;
-        self.results_open = false;
-        self.scroll = ScrollBookmark::default();
+        self.reset_results();
     }
 
     pub fn activate(&mut self, active: bool) {
         if !active {
-            self.scroll.retain_for_remount();
-            if self.busy() {
-                self.cancel();
-            }
+            self.hide();
         }
     }
 
     pub fn online(&mut self, online: bool) {
-        if !online && self.busy() {
-            self.cancel();
+        if !online {
+            self.cancel_inflight();
         }
     }
 
     pub fn stop(&mut self) {
-        self.cancel_pending();
-        self.settled = None;
-        self.error = None;
-        self.selected = None;
-        self.results_open = false;
-        self.scroll = ScrollBookmark::default();
+        self.reset_results();
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -448,30 +428,17 @@ impl ContentSearch {
         if freed == 0 {
             return 0;
         }
-        self.cancel_pending();
-        self.settled = None;
-        self.error = None;
-        self.selected = None;
-        self.results_open = false;
-        self.scroll = ScrollBookmark::default();
+        self.reset_results();
         freed
-    }
-}
-
-impl Drop for ContentSearch {
-    fn drop(&mut self) {
-        self.cancel_pending();
     }
 }
 
 impl super::Ui {
     pub fn submit_content_search(&mut self) -> bool {
-        if self.content_search.submit(
-            &self.backend,
-            self.tree.directory(),
-            self.is_online(),
-            self.stopped,
-        ) {
+        if self
+            .content_search
+            .submit(&self.backend, self.tree.directory(), self.actions_ready())
+        {
             self.tree_scroll.retain_for_remount();
             return true;
         }
@@ -486,14 +453,24 @@ impl super::Ui {
         self.content_search.clear();
     }
 
-    pub fn open_content_search_result(&mut self, directory: &str, index: usize) -> bool {
-        if self.stopped || self.tree.directory() != directory {
+    pub fn open_content_search_result(
+        &mut self,
+        result_id: u64,
+        directory: &str,
+        index: usize,
+    ) -> bool {
+        if !self.actions_ready() || self.tree.directory() != directory {
             return false;
         }
         let Some((path, line)) = self
             .content_search
             .settled()
-            .filter(|settled| settled.directory == directory)
+            .filter(|settled| {
+                settled.id == result_id
+                    && settled.directory == directory
+                    && settled.query == self.content_search.query.text
+                    && settled.case_sensitive == self.content_search.case_sensitive
+            })
             .and_then(|settled| settled.result.items.get(index))
             .map(|item| (item.path.clone(), item.line))
         else {
