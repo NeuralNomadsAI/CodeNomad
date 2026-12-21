@@ -8,6 +8,7 @@ use crate::{
         Action, ArtifactPublishReview, ArtifactVisibility, AutomationPayload, AutomationReview,
         AutomationTrigger, FormsSnapshot, Permission, PermissionDiff, PermissionReviewDetail,
     },
+    test_ui::find_node,
 };
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
@@ -138,10 +139,17 @@ fn runtime_for_session(
 }
 
 fn click(rt: &mut Runtime<State>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
+    let target = if key.starts_with("reason-") {
+        format!("{key}/scroll/input")
+    } else {
+        key.to_owned()
+    };
+    rt.update(|_, tx| {
+        tx.scroll_into_view(key.to_owned());
+        tx.instant();
+    });
     rt.frame(0.02);
+    rt.click(&target);
 }
 
 fn recv_detail(
@@ -159,8 +167,33 @@ fn recv_detail(
         }) if target_session.as_deref() == expected_session && id == expected_id => {
             (generation, request_id, cancelled)
         }
-        _ => panic!("expected PermissionDetail for {expected_id}"),
+        _ => panic!("expected PermissionDetail({expected_session:?}, {expected_id})"),
     }
+}
+
+fn complete_permissions_read(
+    rt: &mut Runtime<State>,
+    perm_rx: &Receiver<PendingJob>,
+    out: &Sender<Result>,
+    rows: Vec<Permission>,
+) {
+    let expected_gen = rt.state.agent.as_ref().unwrap().permissions_lane.generation;
+    let Ok(PendingJob::Read(generation)) = perm_rx.try_recv() else {
+        panic!("expected PendingJob::Read({expected_gen})");
+    };
+    assert_eq!(generation, expected_gen);
+    assert!(
+        out.try_send(Result::PermissionRead(
+            Some(crate::agent_api::PermissionList {
+                rows,
+                truncated: false,
+            }),
+            generation,
+        ))
+        .is_ok()
+    );
+    poll_agent(rt);
+    assert!(perm_rx.try_recv().is_err());
 }
 
 fn external_snapshot(rows: Vec<Permission>) -> FormsSnapshot {
@@ -190,6 +223,13 @@ fn apply_detail(
     rt.frame(0.02);
 }
 
+fn poll_agent(rt: &mut Runtime<State>) {
+    rt.update(|s, _| {
+        s.agent.as_mut().unwrap().poll();
+    });
+    rt.frame(0.02);
+}
+
 fn load_target_for(ui: &Ui, id: &str) -> ReviewLoadTarget {
     let perm = ui.permissions.iter().find(|p| p.id == id).unwrap();
     ReviewLoadTarget {
@@ -211,7 +251,7 @@ fn deferred_guarded_detail_loads_only_on_explicit_demand_and_renders_typed_proje
     let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
         ui.apply_permissions(Some(vec![auto, plain_diff]));
     });
-    rt.update(|s, _| s.agent.as_mut().unwrap().poll());
+    poll_agent(&mut rt);
     assert!(
         perm_rx.try_recv().is_err(),
         "deferred guarded permission must not auto-fetch detail"
@@ -582,4 +622,253 @@ fn guarded_projections_keep_approvals_closed_while_preserving_reject_shortcuts_a
         Ok(PendingJob::Act(Action::Permission(pid, decision, msg, None, None), _))
             if pid == "g_reason" && decision == "reject" && msg == "no"
     ));
+}
+
+#[test]
+fn guarded_review_load_anchors_focus_preserves_modality_and_respects_refusal_and_typing() {
+    use rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR;
+
+    let focus_state = |rt: &mut Runtime<State>| {
+        let mut state = (None, false);
+        rt.update(|_, tx| state = (tx.focused().map(str::to_owned), tx.focus_visible()));
+        state
+    };
+    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.02);
+    };
+
+    let loaded = loaded_auto(
+        "per_code",
+        "ses_own",
+        "code",
+        AutomationTrigger::Every {
+            every: "1h".into(),
+            tz: Some("UTC".into()),
+        },
+        AutomationPayload::Code {
+            code: "await tools.check()\n".repeat(1_000).into(),
+            tools: vec!["read".into()],
+        },
+    );
+    let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(vec![deferred_code_auto("per_code", "ses_own")]));
+    });
+
+    // Authority refusal keeps focus on the button without dispatching a read.
+    rt.update(|s, tx| {
+        s.agent.as_mut().unwrap().permissions_lane.trailing = true;
+        tx.focus("permission-review-load", true);
+    });
+    rt.frame(0.02);
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(perm_rx.try_recv().is_err());
+    assert_eq!(
+        focus_state(&mut rt),
+        (Some("permission-review-load".into()), true)
+    );
+    rt.update(|s, tx| {
+        s.agent.as_mut().unwrap().permissions_lane.trailing = false;
+        rune_theme_codenomad::layout::clear_focus(tx);
+    });
+    rt.frame(0.02);
+
+    // Pointer launch anchors on the title with pointer modality; keys on the anchor never decide.
+    click(&mut rt, "permission-review-load");
+    let (gen1, req1, _) = recv_detail(&perm_rx, None, "per_code");
+    assert_eq!(
+        focus_state(&mut rt),
+        (Some(FORM_FOCUS_ANCHOR.into()), false)
+    );
+    assert!(!rt.state.agent.as_ref().unwrap().reasons["per_code"].focused);
+    for (key, mods) in [
+        (Key::Enter, Mods::default()),
+        (Key::Text(" ".into()), Mods::default()),
+        (
+            Key::Enter,
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        ),
+    ] {
+        press(&mut rt, key, mods);
+        assert!(perm_rx.try_recv().is_err());
+    }
+
+    // Keyboard Retry preserves focus-visible on the anchor and keeps reading controls reachable.
+    apply_detail(&mut rt, "per_code", gen1, req1, None);
+    rt.update(|_, tx| tx.focus("permission-review-retry", true));
+    rt.frame(0.02);
+    press(&mut rt, Key::Enter, Mods::default());
+    let (gen2, req2, _) = recv_detail(&perm_rx, None, "per_code");
+    assert_eq!(focus_state(&mut rt), (Some(FORM_FOCUS_ANCHOR.into()), true));
+    apply_detail(&mut rt, "per_code", gen2, req2, Some(loaded.clone()));
+    rt.frame(0.02);
+    assert_eq!(focus_state(&mut rt), (Some(FORM_FOCUS_ANCHOR.into()), true));
+    assert!(rt.find("permission-review-next").is_some());
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(
+        focus_state(&mut rt),
+        (Some("permission-review-copy".into()), true)
+    );
+
+    // A late detail response never steals focus from a reject-reason field being typed into.
+    rt.update(|s, _| s.agent.as_mut().unwrap().set_dock_collapsed(true));
+    rt.frame(0.02);
+    rt.update(|s, _| s.agent.as_mut().unwrap().set_dock_collapsed(false));
+    rt.frame(0.02);
+    rt.frame(0.02);
+    click(&mut rt, "permission-review-load");
+    let (gen3, req3, _) = recv_detail(&perm_rx, None, "per_code");
+    click(&mut rt, "reason-per_code");
+    press(&mut rt, Key::Text("x".into()), Mods::default());
+    assert!(rt.state.agent.as_ref().unwrap().reasons["per_code"].focused);
+    apply_detail(&mut rt, "per_code", gen3, req3, Some(loaded));
+    assert!(rt.state.agent.as_ref().unwrap().reasons["per_code"].focused);
+    assert_eq!(
+        rt.state.agent.as_ref().unwrap().reasons["per_code"].text,
+        "x"
+    );
+}
+
+fn a11y_scroll(rt: &Runtime<State>, key: &str) -> (f64, f64) {
+    let tree = rt.accessibility_json();
+    let node = find_node(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
+    let scroll = &node["scroll"];
+    (
+        scroll[1]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing scroll y for {key}: {scroll}")),
+        scroll[2]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing scroll max for {key}: {scroll}")),
+    )
+}
+
+#[test]
+fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling() {
+    use rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR;
+
+    let focus_key = |rt: &mut Runtime<State>| {
+        let mut key = None;
+        rt.update(|_, tx| key = tx.focused().map(str::to_owned));
+        key
+    };
+    let press = |rt: &mut Runtime<State>, key: Key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        rt.settle_all();
+        rt.frame(0.02);
+    };
+    let assert_region = |rt: &Runtime<State>, key: &str, name: &str, pending_id: &str| {
+        let tree = rt.accessibility_json();
+        let node = find_node(&tree, key).unwrap_or_else(|| panic!("missing region {key}"));
+        assert_eq!(node["role"], "region");
+        assert_eq!(node["name"], name);
+        assert_eq!(
+            focused_control_key(&rt.state, Some(key)),
+            Some((key.into(), Some(format!("pending-content-{pending_id}"))))
+        );
+        let (y, max) = a11y_scroll(rt, key);
+        assert_eq!(y, 0.0);
+        assert!(max > 0.0);
+        max
+    };
+
+    let perm = loaded_auto(
+        "per_keys",
+        "ses_own",
+        "code",
+        AutomationTrigger::Every {
+            every: "1h".into(),
+            tz: Some("UTC".into()),
+        },
+        AutomationPayload::Code {
+            code: "await tools.check()\n".repeat(1_000).into(),
+            tools: (1..=24).map(|i| format!("tool_{i}")).collect(),
+        },
+    );
+    let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(vec![perm]));
+    });
+
+    let tools_max = assert_region(&rt, "permission-review-tools", "Tools", "per_keys");
+    let code_max = assert_region(&rt, "permission-review-source-per_keys", "Code", "per_keys");
+
+    rt.update(|_, tx| tx.focus(FORM_FOCUS_ANCHOR, true));
+    rt.frame(0.02);
+    press(&mut rt, Key::Tab);
+    assert_eq!(
+        focus_key(&mut rt).as_deref(),
+        Some("permission-review-tools")
+    );
+    press(&mut rt, Key::PageDown);
+    let tools_paged = a11y_scroll(&rt, "permission-review-tools").0;
+    assert!(tools_paged > 0.0);
+    press(&mut rt, Key::End);
+    assert_eq!(a11y_scroll(&rt, "permission-review-tools").0, tools_max);
+    press(&mut rt, Key::Home);
+    assert_eq!(a11y_scroll(&rt, "permission-review-tools").0, 0.0);
+
+    for expected in [
+        "permission-review-copy",
+        "permission-review-next",
+        "permission-review-source-per_keys",
+    ] {
+        press(&mut rt, Key::Tab);
+        assert_eq!(focus_key(&mut rt).as_deref(), Some(expected));
+    }
+    press(&mut rt, Key::PageDown);
+    let paged = a11y_scroll(&rt, "permission-review-source-per_keys").0;
+    assert!(paged > 0.0);
+    press(&mut rt, Key::Down);
+    let stepped = a11y_scroll(&rt, "permission-review-source-per_keys").0;
+    assert!(stepped > paged);
+    press(&mut rt, Key::End);
+    let bottom = a11y_scroll(&rt, "permission-review-source-per_keys").0;
+    assert_eq!(bottom, code_max);
+    assert!(bottom > stepped);
+    press(&mut rt, Key::PageUp);
+    assert!(a11y_scroll(&rt, "permission-review-source-per_keys").0 < bottom);
+    press(&mut rt, Key::Home);
+    assert_eq!(a11y_scroll(&rt, "permission-review-source-per_keys").0, 0.0);
+    assert!(perm_rx.try_recv().is_err());
+
+    press(&mut rt, Key::Tab);
+    assert!(rt.state.agent.as_ref().unwrap().reasons["per_keys"].focused);
+
+    let mut diff_perm = base_permission("diff_keys", "ses_own", "edit");
+    diff_perm.diff = Some(PermissionDiff::Source {
+        text: "-old\n+new\n".repeat(1_500).into(),
+        path: Some("src/main.rs".into()),
+    });
+    let (mut drt, diff_rx, _) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(vec![diff_perm]));
+    });
+    let diff_max = assert_region(
+        &drt,
+        "permission-diff-source-diff_keys",
+        "Requested diff · main.rs",
+        "diff_keys",
+    );
+    drt.update(|_, tx| tx.focus("permission-diff-next", true));
+    drt.frame(0.02);
+    press(&mut drt, Key::Tab);
+    assert_eq!(
+        focus_key(&mut drt).as_deref(),
+        Some("permission-diff-source-diff_keys")
+    );
+    press(&mut drt, Key::End);
+    assert_eq!(
+        a11y_scroll(&drt, "permission-diff-source-diff_keys").0,
+        diff_max
+    );
+    press(&mut drt, Key::Home);
+    assert_eq!(a11y_scroll(&drt, "permission-diff-source-diff_keys").0, 0.0);
+    assert!(diff_rx.try_recv().is_err());
+    press(&mut drt, Key::Tab);
+    assert!(drt.state.agent.as_ref().unwrap().reasons["diff_keys"].focused);
 }

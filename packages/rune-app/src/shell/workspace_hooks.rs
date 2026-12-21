@@ -108,6 +108,7 @@ pub(crate) fn workspace_hooks() -> &'static ShellHooks {
 static SETTINGS_HOOKS: crate::settings::Hooks = crate::settings::Hooks {
     apply_sidecar_preview_events: super::apply_sidecar_preview_events,
     refresh_chat_for_filter_change: crate::chat::reader::refresh_for_filter_change,
+    unbind_pictures_for_connection: crate::workspace::unbind_pictures_for_connection,
     #[cfg(not(target_arch = "wasm32"))]
     forget_saved_transcripts: crate::chat::session_cache::forget_saved,
     #[cfg(not(target_arch = "wasm32"))]

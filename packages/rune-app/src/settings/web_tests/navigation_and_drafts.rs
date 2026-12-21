@@ -6,17 +6,8 @@ use super::super::{
 use super::{click_key, inline_runtime, press_escape};
 
 fn bounds_by_key(tree: &rune::rune_json::Value, key: &str) -> [f64; 4] {
-    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-            .find_map(|child| find(child, key))
-    }
-    let node = find(tree, key).unwrap_or_else(|| panic!("missing key `{key}` in a11y tree"));
+    let node = crate::test_ui::find_node(tree, key)
+        .unwrap_or_else(|| panic!("missing key `{key}` in a11y tree"));
     let rect = node
         .get("bounds")
         .and_then(|v| v.as_array())
@@ -442,14 +433,15 @@ fn inline_panel_defers_host_sections_and_invalidates_on_pairing_epoch_failure_an
     assert_eq!(rt.state.settings.web.section, Section::Servers);
     assert!(rt.state.settings.web.deferred_open.is_none());
 
-    // 2. Warm panel on Info requesting deferred ConfigFiles stays on Info while probing and
-    // stays on Info (no silent jump to General) if HostSupport reports support absent.
+    // 2. Warm panel on Conversation requesting deferred ConfigFiles stays on Conversation while
+    // probing and stays on Conversation (no silent jump to General) if HostSupport reports support
+    // absent.
     let http_unsup = Http::attested("srv-inline", &["config-files"]);
     let (mut rt_unsup, ready_unsup) = setup_inline(http_unsup.backend.clone());
-    rt_unsup.update(|s, _| open_section(s, Section::Info));
-    assert_eq!(rt_unsup.state.settings.web.section, Section::Info);
+    rt_unsup.update(|s, _| open_section(s, Section::Conversation));
+    assert_eq!(rt_unsup.state.settings.web.section, Section::Conversation);
     rt_unsup.update(|s, _| open_section(s, Section::ConfigFiles));
-    assert_eq!(rt_unsup.state.settings.web.section, Section::Info);
+    assert_eq!(rt_unsup.state.settings.web.section, Section::Conversation);
     assert!(rt_unsup.state.settings.web.deferred_open.is_some());
     settle_inline_meta(
         &mut rt_unsup,
@@ -463,7 +455,7 @@ fn inline_panel_defers_host_sections_and_invalidates_on_pairing_epoch_failure_an
             "capabilities": []
         }),
     );
-    assert_eq!(rt_unsup.state.settings.web.section, Section::Info);
+    assert_eq!(rt_unsup.state.settings.web.section, Section::Conversation);
     assert!(rt_unsup.state.settings.web.deferred_open.is_none());
     assert!(!can_open_palette_section(&rt_unsup.state, config));
     assert!(!can_open_palette_section(&rt_unsup.state, servers));
@@ -471,7 +463,7 @@ fn inline_panel_defers_host_sections_and_invalidates_on_pairing_epoch_failure_an
     // 3. HostSupport HTTP failure invalidates deferred_open without changing section.
     let http_fail = Http::attested("srv-inline", &["config-files"]);
     let (mut rt_fail, ready_fail) = setup_inline(http_fail.backend.clone());
-    rt_fail.update(|s, _| open_section(s, Section::Info));
+    rt_fail.update(|s, _| open_section(s, Section::Conversation));
     rt_fail.update(|s, _| open_section(s, Section::ConfigFiles));
     assert!(rt_fail.state.settings.web.deferred_open.is_some());
     settle_inline_meta(
@@ -481,7 +473,7 @@ fn inline_panel_defers_host_sections_and_invalidates_on_pairing_epoch_failure_an
         500,
         serde_json::json!({"error": "down"}),
     );
-    assert_eq!(rt_fail.state.settings.web.section, Section::Info);
+    assert_eq!(rt_fail.state.settings.web.section, Section::Conversation);
     assert!(rt_fail.state.settings.web.deferred_open.is_none());
     assert!(!can_open_palette_section(&rt_fail.state, config));
 

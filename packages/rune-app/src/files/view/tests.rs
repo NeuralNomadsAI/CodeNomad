@@ -1,6 +1,7 @@
 use super::*;
 use crate::files::test_http as http;
 use crate::files::{document::store::Store, ui::Row};
+use crate::test_ui::find_node as accessible;
 use codenomad_client::files::{Entry, EntryKind};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::time::{Duration, Instant};
@@ -56,18 +57,6 @@ fn shell_runtime_with(
         rt.update(|s, _| crate::shell::sync(s));
     }
     rt
-}
-fn accessible<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"] == key {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|node| accessible(node, key))
 }
 fn click(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));

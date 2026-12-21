@@ -492,21 +492,10 @@ fn streaming_session_keeps_sidebar_switchable_recovers_from_502_and_blocks_activ
     };
     settle(&mut rt);
 
-    fn find_a11y<'a>(
-        tree: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if tree["key"] == key {
-            return Some(tree);
-        }
-        tree["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_a11y(child, key))
-    }
     let is_disabled = |rt: &Runtime<State>, key: &str| {
         let tree = rt.accessibility_json();
-        let node = find_a11y(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
+        let node = crate::test_ui::find_node(&tree, key)
+            .unwrap_or_else(|| panic!("missing a11y node {key}"));
         node["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|s| s == "disabled"))

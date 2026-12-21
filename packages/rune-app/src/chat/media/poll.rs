@@ -224,7 +224,7 @@ impl Pictures {
         if self
             .hover
             .as_ref()
-            .is_some_and(|(anchor, _)| !self.images.contains_key(anchor))
+            .is_some_and(|hover| !self.images.contains_key(&hover.key))
         {
             self.hover = None;
         }
@@ -349,7 +349,7 @@ impl Pictures {
         budget: usize,
     ) -> bool {
         let preview_key = self.preview.as_ref().map(PreviewSession::current_key);
-        let hover_key = self.hover.as_ref().map(|(anchor, _)| anchor.as_str());
+        let hover_key = self.hover.as_ref().map(|hover| hover.key.as_str());
         let mut bytes_by_id = HashMap::new();
         let mut protected_ids = HashSet::new();
         let mut offscreen_by_id: HashMap<_, (u64, Vec<String>)> = HashMap::new();

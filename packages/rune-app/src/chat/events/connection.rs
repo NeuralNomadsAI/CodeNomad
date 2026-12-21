@@ -274,6 +274,14 @@ pub(super) fn handle_reconnecting(s: &mut State, stream_lost: bool) {
 }
 
 pub(super) fn handle_history_invalidated(s: &mut State) {
+    reset_history(s, false);
+}
+
+pub(super) fn handle_session_deleted(s: &mut State) {
+    reset_history(s, true);
+}
+
+fn reset_history(s: &mut State, unbind_pictures: bool) {
     chat::session_cache::invalidate_current(s);
     if let Some((_, ws, ses)) = s
         .transcript_display
@@ -289,7 +297,11 @@ pub(super) fn handle_history_invalidated(s: &mut State) {
     s.transcript_display.receipts.clear();
     s.transcript_display.children.clear();
     s.transcript_display.tool_clock.reset();
-    s.transcript_display.pictures.clear();
+    if unbind_pictures {
+        s.transcript_display.pictures.unbind();
+    } else {
+        s.transcript_display.pictures.clear();
+    }
     if let Some(reader) = &mut s.reader {
         reader.revoke_prefetch();
     }
@@ -319,7 +331,7 @@ pub(super) fn handle_workspace_missing(s: &mut State) {
     }
     s.transcript_display.children.clear();
     s.transcript_display.tool_clock.reset();
-    s.transcript_display.pictures.clear();
+    s.transcript_display.pictures.unbind();
     s.transcript_display.queue.clear();
     s.transcript_display.usage_family.close();
     #[cfg(target_arch = "wasm32")]
@@ -394,7 +406,6 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
     s.transcript_display.tool_clock.pause();
     s.transcript_display.receipts.clear();
     s.transcript_display.children.clear();
-    s.transcript_display.pictures.clear();
     s.transcript_display.usage_family.close();
     #[cfg(target_arch = "wasm32")]
     if !platform::pairing::required(s) {
@@ -475,7 +486,7 @@ pub(super) fn suspend_preserving_page_retry(s: &mut State) {
         .paging
         .as_ref()
         .map(|(_, edge)| *edge);
-    chat::reader::suspend(s);
+    chat::reader::suspend_unbound(s);
     if let Some(edge) = pending_edge.or(saved_retry) {
         s.transcript_display.timeline.page_retry = Some(edge);
         s.history_error = true;
@@ -489,6 +500,7 @@ pub(crate) fn on_pairing_lost(s: &mut State) {
     crate::timeline::go_offline(s);
     chat::reader::cancel_page(s);
     s.transcript_display.reading_mut().discard_passage();
+    s.transcript_display.pictures.unbind();
     s.composer.voice.cancel_dictation();
     s.composer.live_voice.dismiss();
     s.composer.device.cancel();

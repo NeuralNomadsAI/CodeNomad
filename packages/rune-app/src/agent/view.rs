@@ -148,7 +148,7 @@ pub fn view(
     }
     let scope = s.input_scope.clone();
     let collapsed = pending && a.dock_collapsed;
-    let mut body = interruption::panel(cx, false, pending, a.error, collapsed);
+    let (mut body, pane_max_h) = interruption::panel(cx, false, pending, a.error, collapsed);
     let error_row = a.error.then(|| {
         rune_theme_codenomad::layout::action_row()
             .key("agent-error-row")
@@ -448,11 +448,12 @@ pub fn view(
                             .key("permission-message"),
                     );
                 }
-                if let Some(review) = super::permission_diff::permission_review::view(a, &scope, p)
+                if let Some(review) =
+                    super::permission_diff::permission_review::view(a, &scope, p, pane_max_h)
                 {
                     panel = panel.child(review);
                 }
-                if let Some(diff) = super::permission_diff::view(a, &scope, p) {
+                if let Some(diff) = super::permission_diff::view(a, &scope, p, pane_max_h) {
                     panel = panel.child(diff);
                 }
                 let id = p.id.clone();

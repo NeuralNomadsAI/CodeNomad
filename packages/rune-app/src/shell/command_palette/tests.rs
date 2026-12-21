@@ -4,7 +4,9 @@ use crate::{
     backend::Backend,
     catalog::{Project, Session},
     gallery::shell::fixture,
-    init, settings, strings, workspace,
+    init, settings, strings,
+    test_ui::find_node as find_a11y_by_key,
+    workspace,
 };
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
@@ -843,19 +845,6 @@ fn search_field_uses_search_input_mode_and_disables_autofill() {
         search_active_descendant(&rt).as_deref(),
         Some(item_key("next-instance").as_str())
     );
-}
-
-fn find_a11y_by_key<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y_by_key(child, key))
 }
 
 #[test]

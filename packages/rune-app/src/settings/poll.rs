@@ -51,12 +51,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let expired_backend = shared.observe_authentication_backend();
     let expired_sidecar_owner = expired_backend.as_ref().map(|b| b.client_id.clone());
     let mut expired = false;
+    let mut unbind_expired_client: Option<codenomad_client::http::Http> = None;
     let mut renewing = false;
     #[cfg(not(target_arch = "wasm32"))]
     let mut direct_auth_expired: Option<Backend> = None;
     #[cfg(not(target_arch = "wasm32"))]
     let mut home_auth_expired: Option<Backend> = None;
     if let Some(expired_backend) = expired_backend {
+        unbind_expired_client = Some(expired_backend.client.clone());
         let pin_mismatch = expired_backend.client.tls_pin_mismatch();
         if let Some(launcher) = s.screen.launcher_mut() {
             if launcher
@@ -314,6 +316,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let sidecar_preview_events = shared.take_sidecar_preview_events();
     let sidecars_changed = !sidecar_preview_events.is_empty();
     drop(shared);
+    let pictures_unbound = unbind_expired_client
+        .is_some_and(|client| super::revoke_pictures_for_connection(s, &client));
     sync_window_filter(s);
     let apply_sidecar_events = s.settings.hooks.apply_sidecar_preview_events;
     apply_sidecar_events(s, expired_sidecar_owner, sidecar_preview_events, tx);
@@ -459,6 +463,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | changed
         | startup_changed
         | expired
+        | pictures_unbound
         | filters_changed
         | transcript_changed
         | diff_changed

@@ -111,7 +111,46 @@ Settings navigation entries dispatch through `settings::open_*` and `settings::o
 | `settings-config-files` | `settings::open_palette_section` | `Section::ConfigFiles` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` (attested, verified, non-relayed `Launcher::host()` matching `prefs.backend`, and `Http::supports("config-files")`, plus inline `HostSupport` when already resolved; revalidated in collection and execution) | None |
 | `settings-advanced` | `settings::open_palette_section` | `Section::Advanced` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` | None |
 
-Settings section entries carry `settings.title` as search context and their section label as an alias when the displayed command label differs, so queries combining Settings and section names resolve cleanly without duplicate commands. The seven search-only entries come from the opaque `settings::PaletteSection::ALL` list (`packages/rune-app/src/settings/responsive.rs`), are appended in `targets::visible_entries_for_query` only on `QueryParse::Ready` via `commands::collect_search_settings_sections(s, query)`, and keep the empty-query catalog unchanged. **Servers** and **Config Files** open the Settings host once without palette network calls and defer switching through `host_support::DeferredOpen` on both desktop `view::Window` and inline `web::Panel` until the existing `HostSupport` `/api/meta` check settles, invalidating stale intents on replacement, reopen, manual navigation, close, `binding_epoch` or owner change, pairing/auth loss, failure, or absent support while preserving current sections, drafts and confirmations.
+Settings commands use `settings.title` as search context and include the
+section label as an alias when it differs from the command label.
+For `QueryParse::Ready`, `visible_entries_for_query` calls
+`collect_search_settings_sections` to consider the seven entries in
+[`PaletteSection::ALL`](../packages/rune-app/src/settings/responsive.rs).
+
+### Why did Preferences open on General instead of Servers?
+
+Follow `srv-home` in the [desktop fixtures](../packages/rune-app/src/settings/view/tests/mobile_responsive.rs).
+Two checks happen at different times:
+
+1. **While searching and on activation**, [`can_open_palette_section`](../packages/rune-app/src/settings/window.rs)
+   checks the host and the Preferences backend against the same verified
+   connection. It uses existing metadata. A relayed project connection
+   cannot supply the host's authority. **Servers** requires `multiBackend`
+   and `allows_servers()`; **Config Files** requires `config-files`.
+2. **When Preferences opens**, its own [`HostSupport`](../packages/rune-app/src/settings/host_support.rs)
+   can still be waiting for `GET /api/meta`. On a cold open, General is
+   selected with Memory inactive. `DeferredOpen` records the requested
+   section, backend client ID and binding epoch. With `serversUsable: true`
+   the fixture enters Servers. In a separate run, `serversUsable: false`
+   and `capabilities: ["config-files"]` still allow Config Files.
+
+If the response arrives after another action, inspect the pending section:
+
+- **Manual navigation.** Select another available section while Servers is pending.
+  [Desktop navigation](../packages/rune-app/src/settings/view/navigation.rs)
+  clears `deferred_open`. A different backend binding also invalidates
+  the request. When an active section falls back to General, the
+  [window poll](../packages/rune-app/src/settings/view/lifecycle.rs) checks
+  data profile visibility after the Config Files, Stats and Servers checks.
+- **Unsaved palette.** Create a color palette while waiting. Once the host
+  allows Servers, `pending_section` holds the destination during discard
+  confirmation. Cancel to stay on General with the draft intact and
+  Memory visible.
+- **Inline Settings.** In the [Web and mobile fixture](../packages/rune-app/src/settings/web_tests/navigation_and_drafts.rs),
+  open **Chat** (`Section::Conversation`), then request Config Files.
+  A successful response lacking `config-files` and an HTTP 500 both
+  leave Chat selected. The [inline poll](../packages/rune-app/src/settings/web/poll.rs)
+  also drops a pending request when pairing is lost.
 
 ## Search and ranking
 
@@ -121,9 +160,42 @@ Settings section entries carry `settings.title` as search context and their sect
 - **Session and file targets on non-empty valid queries**: `targets::visible_entries` prepares the query once, scores each command and each borrowed `LoadedSessionCandidate` once, keeps all matching commands intact, retains up to `MAX_SESSION_RESULTS` (100) highest-ranked sessions across the window in a bounded heap (preserving exact matches and canonical active-tab-first tie order) under `commandPalette.category.sessions`, and appends live validated matches from `files::FileSearch` under `Group::Files` (`commandPalette.category.files`) at the end in exact server order. Queries containing a `ses_…` token (or exact session ID) promote the session ID to `FieldRole::Primary` and show the ID in the row detail; visible homonyms are detected in one pass and append the ID alongside the disambiguated project/server label.
 - **Category grouping during search**: matching command and session groups are ordered by their highest-ranked result (ties preserve canonical order), matches within each group are ordered by rank, and `Group::Files` always trails at the end in server order so every matching heading appears once and keyboard navigation follows the exact displayed order.
 - **Unicode matching**: contiguous matching delegates to Rune Kit's `Fold::for_language(locale)`, `FoldSearcher::find_into` and reusable `FoldScratch` (re-exported from `crates/rune-theme-codenomad/src/shell/command_palette.rs`), providing Unicode full case folding, Turkic dotted/dotless `I`, NFC/NFD equivalence, asymmetric accent folding, ligatures and width normalization with exact source byte ranges.
-- **Multi-word matching**: splits on whitespace (AND across tokens, in any order), prefers contiguous matches over fuzzy subsequences (including contiguous label/alias plus description/context combinations ahead of fuzzy primary/alias subsequences), and boosts contiguous matches of the whitespace-collapsed full query while using full-query subsequence scores only as a non-negative order tie-breaker.
-- **Ranking order**: prioritizes `Exact` > `Prefix` > `WordPrefix` > `Substring` > `Subsequence`, and `Primary` (label) > `Alias` (keywords) > `Secondary` (description) > `Context` (category, project/server and Settings parent context). Subsequence matching runs only on `Primary` and `Alias` fields and delegates directly to Rune Kit's `score_combobox_match`.
+- **Matching**: every word must match a field, in any order. `single_bucket` weighs field role and match kind together. An exact alias outranks a label prefix, while a label prefix outranks an exact description. Only labels and aliases allow subsequences, through Rune Kit's `score_combobox_match`.
 - **Bounds and stability**: raw queries over `MAX_RAW_QUERY_BYTES` (512, checked before trimming), trimmed queries over `MAX_QUERY_BYTES` (256), `MAX_QUERY_CHARS` (128) or `MAX_QUERY_TOKENS` (12), or non-empty queries with no match (including lone combining marks) return empty so activation stays inert. Fields are bounded to `MAX_FIELD_BYTES` (512) on UTF-8 boundaries, and subsequence queries are capped at 64 characters. Ties preserve canonical input order.
+
+### Why does “stats parametres” select Stats?
+
+In the [French search cases](../packages/rune-app/src/shell/command_palette/search_tests.rs),
+both `stats parametres` and `paramètres stats` rank `settings-stats`
+first among commands. Check three decisions separately:
+
+1. **Is the command present?** An empty query omits search-only sections.
+   For a valid search, [command collection](../packages/rune-app/src/shell/command_palette/commands.rs)
+   requires a workspace or bound backend. With an attested backend, check
+   [`supported_in_state`](../packages/rune-app/src/settings/stats.rs):
+   the captured target takes precedence over the Preferences backend.
+   The fixture with only `history-prefetch` omits Stats. The one with
+   `service-usage` includes it.
+2. **Why does Stats rank first?** The [French catalogue](../crates/rune-theme-codenomad/assets/catalogues/fr.json)
+   supplies `Stats` as the label and `Paramètres` as the settings context.
+   [`score_fields`](../packages/rune-app/src/shell/command_palette/search.rs)
+   gives contiguous matches across label and context a `multi_bucket`
+   of 5. Matching both words in a label with a subsequence scores 3.
+   In `stats alpha`, `Stats report` with context `Alpha` therefore beats
+   `Alpha status updates`, where `stats` skips the `u` in `status`.
+   Reversing the words gives the same order. A contiguous match for the
+   whole phrase can raise the rank further.
+
+   To isolate `best_field_match`, search for `updates stats` across two
+   rows labelled `Status updates`. On the row with context `Stats`, the
+   exact context match for `stats` wins over the subsequence in its own
+   label. That row ranks above the one with context `Other`.
+3. **Can the selection open?** In the English click fixture, typing
+   `settings stats` leaves Preferences closed. Clicking the row calls
+   [`open_palette_section`](../packages/rune-app/src/settings/window.rs),
+   which checks support again. On desktop the supported case requests
+   the `stats` pane. Directly executing the same command against the
+   `history-prefetch`-only backend leaves Preferences closed.
 
 ## Keyboard, shortcuts and accessibility
 

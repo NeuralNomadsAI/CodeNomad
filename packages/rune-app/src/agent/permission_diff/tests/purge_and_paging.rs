@@ -190,11 +190,14 @@ fn guarded_detail_purges_at_source_on_visit_offline_scope_missing_reject_and_rep
     };
 
     // 1. Collapse, refresh, and visiting another request purge loaded detail and guarded diff.
-    let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
-        ui.apply_permissions(Some(vec![
+    let queue_rows = || {
+        vec![
             deferred_shell_auto("a1", "ses_own"),
             base_permission("a2", "ses_own", "read"),
-        ]));
+        ]
+    };
+    let (mut rt, perm_rx, out) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(queue_rows()));
     });
     click(&mut rt, "permission-review-load");
     let (generation, request_id, _) = recv_detail(&perm_rx, None, "a1");
@@ -227,11 +230,8 @@ fn guarded_detail_purges_at_source_on_visit_offline_scope_missing_reject_and_rep
             Some(PermissionReviewDetail::Deferred)
         );
         assert_eq!(ui.permissions[0].diff, None);
-        ui.permissions_lane.reading = false;
-        ui.permissions_lane.trailing = false;
     });
-    let _ = perm_rx.try_recv();
-    rt.frame(0.02);
+    complete_permissions_read(&mut rt, &perm_rx, &out, queue_rows());
     let after_refresh = rt.accessibility_json().to_string();
     assert!(!after_refresh.contains(secret) && !after_refresh.contains(secret_diff));
     click(&mut rt, "permission-review-load");
@@ -271,13 +271,7 @@ fn guarded_detail_purges_at_source_on_visit_offline_scope_missing_reject_and_rep
     let after_offline = rt.accessibility_json().to_string();
     assert!(!after_offline.contains(secret) && !after_offline.contains(secret_diff));
 
-    rt.update(|s, _| {
-        let ui = s.agent.as_mut().unwrap();
-        ui.permissions_lane.known = true;
-        ui.permissions_lane.reading = false;
-        ui.permissions_lane.trailing = false;
-    });
-    rt.frame(0.02);
+    complete_permissions_read(&mut rt, &perm_rx, &out, queue_rows());
     click(&mut rt, "permission-review-load");
     let (_gen_sc, _req_sc, cancel_sc) = recv_detail(&perm_rx, None, "a1");
     rt.update(|s, _| s.agent.as_mut().unwrap().mark_scope_missing());
@@ -318,8 +312,7 @@ fn guarded_detail_purges_at_source_on_visit_offline_scope_missing_reject_and_rep
         ))
         .is_ok()
     );
-    rt.update(|s, _| s.agent.as_mut().unwrap().poll());
-    rt.frame(0.02);
+    poll_agent(&mut rt);
     assert!(!rt.accessibility_json().to_string().contains(secret));
 
     // 4. External refresh (apply_forms & owner read) never grafts stale guarded detail.
@@ -622,16 +615,15 @@ fn tab_stash_revokes_guarded_detail_and_rendered_identity_without_affecting_park
         .is_ok()
     );
     rt.update(|s, tx| crate::workspace::select(s, "tab-0", tx));
-    rt.update(|s, _| {
-        let ui = s.agent.as_mut().unwrap();
-        ui.poll();
+    poll_agent(&mut rt);
+    {
+        let ui = rt.state.agent.as_ref().unwrap();
         assert_eq!(
             ui.permissions[0].detail,
             Some(PermissionReviewDetail::Deferred)
         );
         assert_eq!(ui.permissions[0].diff, None);
-    });
-    rt.frame(0.02);
+    }
     assert!(!rt.accessibility_json().to_string().contains(secret));
 
     // 4. Offscreen purge (mark_offline) also forgets displayed permission identity before repaint.

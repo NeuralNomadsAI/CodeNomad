@@ -113,6 +113,14 @@ impl Display {
     }
 
     pub(in crate::chat) fn suspend_rendered(&mut self) {
+        self.suspend_rendered_inner(false);
+    }
+
+    pub(in crate::chat) fn suspend_rendered_unbound(&mut self) {
+        self.suspend_rendered_inner(true);
+    }
+
+    fn suspend_rendered_inner(&mut self, unbind_pictures: bool) {
         self.messages.suspend();
         self.queue.suspend();
         self.diffs = Default::default();
@@ -122,7 +130,11 @@ impl Display {
         self.task_deliveries.get_mut().clear();
         self.tool_clock.reset();
         self.usage_family.close();
-        self.pictures.clear();
+        if unbind_pictures {
+            self.pictures.unbind();
+        } else {
+            self.pictures.clear();
+        }
         self.receipts.suspend();
         self.active.task_anchors.clear();
         self.focused_key = None;
@@ -187,7 +199,7 @@ impl Display {
         self.task_deliveries.get_mut().clear();
         self.tool_clock.reset();
         self.usage_family = Default::default();
-        self.pictures.clear();
+        self.pictures.unbind();
         self.receipts.clear();
         self.diffs = Default::default();
         self.focused_key = None;
@@ -230,7 +242,7 @@ impl Display {
             self.task_deliveries.get_mut().clear();
             self.tool_clock.reset();
             self.usage_family.close();
-            self.pictures.clear();
+            self.pictures.unbind();
             self.receipts.clear();
             self.diffs = Default::default();
             self.focused_key = None;

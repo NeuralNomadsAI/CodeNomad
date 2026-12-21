@@ -6,9 +6,9 @@ mod status_badges;
 mod tree_and_archive;
 
 use crate::{
-    State, backend::Backend, catalog::Session, gallery::shell::fixture, init, strings, workspace,
+    State, backend::Backend, catalog::Session, gallery::shell::fixture, init, strings,
+    test_ui::find_node, workspace,
 };
-use rune::rune_json::Value;
 use rune::{Cx, El, Runtime};
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
@@ -26,20 +26,6 @@ fn click(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(rt);
-}
-
-fn find_node<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    if value.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(value);
-    }
-    if let Some(children) = value.get("children").and_then(Value::as_array) {
-        for child in children {
-            if let Some(found) = find_node(child, key) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
 
 fn test_backend(project_id: &str, session_id: &str) -> Backend {

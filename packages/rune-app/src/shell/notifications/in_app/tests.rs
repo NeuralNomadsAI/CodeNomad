@@ -172,6 +172,15 @@ fn opening_history_pauses_screen_only_bubbles() {
     assert_eq!(inbox.unread(), 0);
 }
 
+fn take_inbox_announcements(inbox: &Inbox) -> Vec<(String, theme::LiveRegion)> {
+    fn empty_view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        rune::el()
+    }
+    let mut rt = rune::Runtime::new((), empty_view, (320.0, 200.0), rune::Env::new(false, 1.0));
+    rt.update(|_, tx| inbox.announce_pending(tx));
+    rt.take_announcements()
+}
+
 #[test]
 fn screen_toasts_use_their_own_deadline_and_announce_once_in_order() {
     let mut inbox = Inbox::default();
@@ -182,27 +191,121 @@ fn screen_toasts_use_their_own_deadline_and_announce_once_in_order() {
         history: true,
         system: false,
     };
+    let history_only = Route {
+        screen: false,
+        ..route
+    };
     inbox.push("Info", "First", None, &route, BubbleOptions::Default);
     inbox.push("Info", "Second", None, &route, BubbleOptions::Toast(1_800));
     inbox.push(
         "Info",
         "History only",
         None,
-        &Route {
-            screen: false,
-            ..route
-        },
+        &history_only,
         BubbleOptions::Default,
     );
-    assert_eq!(inbox.announcement(), None);
+    assert!(take_inbox_announcements(&inbox).is_empty());
     inbox.resume_bubbles(start);
     assert_eq!(inbox.next_expiration(), Some(start + 1.8));
     assert_eq!(
-        inbox.announcement().as_deref(),
-        Some("Info\nFirst\nInfo\nSecond")
+        take_inbox_announcements(&inbox),
+        vec![
+            ("Info\nFirst".to_owned(), theme::LiveRegion::Polite),
+            ("Info\nSecond".to_owned(), theme::LiveRegion::Polite),
+        ]
     );
-    assert_eq!(inbox.announcement(), None);
+    assert!(take_inbox_announcements(&inbox).is_empty());
     assert_eq!(inbox.unread(), 3);
+
+    // Mixed variants: Error is assertive, others polite, preserving order and identical repeats.
+    fn push_variant(
+        inbox: &mut Inbox,
+        variant: theme::Variant,
+        title: &str,
+        body: &str,
+        route: &Route,
+    ) {
+        inbox.push_variant_with_action(
+            title,
+            body,
+            variant,
+            None,
+            false,
+            None,
+            route,
+            BubbleOptions::Default,
+        );
+    }
+    for (variant, title, body) in [
+        (theme::Variant::Info, "Info", "First polite"),
+        (theme::Variant::Error, "Error", "Urgent error"),
+        (theme::Variant::Warning, "Warning", "Second polite"),
+    ] {
+        push_variant(&mut inbox, variant, title, body, &route);
+    }
+    assert_eq!(
+        take_inbox_announcements(&inbox),
+        vec![
+            (
+                "Error\nUrgent error".to_owned(),
+                theme::LiveRegion::Assertive
+            ),
+            ("Info\nFirst polite".to_owned(), theme::LiveRegion::Polite),
+            (
+                "Warning\nSecond polite".to_owned(),
+                theme::LiveRegion::Polite
+            ),
+        ]
+    );
+    for (variant, title, body) in [
+        (theme::Variant::Success, "Success", "Done"),
+        (theme::Variant::Error, "Error", "Same error"),
+        (theme::Variant::Error, "Error", "Same error"),
+    ] {
+        push_variant(&mut inbox, variant, title, body, &route);
+    }
+    assert_eq!(
+        take_inbox_announcements(&inbox),
+        vec![
+            ("Error\nSame error".to_owned(), theme::LiveRegion::Assertive),
+            ("Error\nSame error".to_owned(), theme::LiveRegion::Assertive),
+            ("Success\nDone".to_owned(), theme::LiveRegion::Polite),
+        ]
+    );
+    assert!(take_inbox_announcements(&inbox).is_empty());
+
+    // Identical repeat across updates, blank title, history-only and hidden-screen errors.
+    push_variant(
+        &mut inbox,
+        theme::Variant::Error,
+        "Error",
+        "Same error",
+        &route,
+    );
+    push_variant(&mut inbox, theme::Variant::Info, "   ", "Body only", &route);
+    assert_eq!(
+        take_inbox_announcements(&inbox),
+        vec![
+            ("Error\nSame error".to_owned(), theme::LiveRegion::Assertive),
+            ("Body only".to_owned(), theme::LiveRegion::Polite),
+        ]
+    );
+    push_variant(
+        &mut inbox,
+        theme::Variant::Error,
+        "History",
+        "Silent",
+        &history_only,
+    );
+    inbox.pause_bubbles(start);
+    push_variant(&mut inbox, theme::Variant::Error, "Hidden", "Wait", &route);
+    assert!(take_inbox_announcements(&inbox).is_empty());
+    inbox.resume_bubbles(start);
+    assert_eq!(
+        take_inbox_announcements(&inbox),
+        vec![("Hidden\nWait".to_owned(), theme::LiveRegion::Assertive)]
+    );
+    assert!(take_inbox_announcements(&inbox).is_empty());
 }
 
 #[test]

@@ -1,5 +1,8 @@
 use super::*;
-use crate::files::test_http::{Http, settle_until, wake_signal};
+use crate::{
+    files::test_http::{Http, settle_until, wake_signal},
+    test_ui::find_node as find_a11y_node,
+};
 use rune::{Env, Runtime};
 use rune_theme_codenomad::layout;
 use serde_json::{Value, json};
@@ -19,26 +22,6 @@ fn sample_shell(id: &str, command: &str, status: &str) -> ShellInfo {
         started_at: Some(1_700_000_000_000),
         completed_at: None,
     }
-}
-
-fn find_a11y_node<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node.get("key").and_then(rune::rune_json::Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    if let Some(children) = node
-        .get("children")
-        .and_then(rune::rune_json::Value::as_array)
-    {
-        for child in children {
-            if let Some(found) = find_a11y_node(child, key) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
 
 fn is_focused(rt: &Runtime<State>, key: &str) -> bool {

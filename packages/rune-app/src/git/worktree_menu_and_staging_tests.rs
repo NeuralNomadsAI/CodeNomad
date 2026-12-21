@@ -1,6 +1,6 @@
 //! Behavioral tests for Git worktree menu and Changes staging.
 use super::{Lane, Mode, Ui, Value};
-use crate::{State, backend::Backend, platform::reads::Reads};
+use crate::{State, backend::Backend, platform::reads::Reads, test_ui::find_node};
 use codenomad_client::{
     git::{Change, Repository, Status, Worktree, Worktrees},
     http::Http,
@@ -8,16 +8,6 @@ use codenomad_client::{
 use rune::rune_json::Value as Json;
 use rune::{Cx, El, Env, Runtime};
 use std::sync::Arc;
-
-fn find_node<'a>(tree: &'a Json, key: &str) -> Option<&'a Json> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_node(child, key))
-}
 
 fn has_state(node: &Json, state: &str) -> bool {
     node["states"]

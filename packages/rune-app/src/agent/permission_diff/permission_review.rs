@@ -100,14 +100,12 @@ fn save_scope_card(save: &[String]) -> Option<El> {
     Some(card.build())
 }
 
-fn render_tools(tools: &[String]) -> El {
+fn render_tools(tools: &[String], pane_max_h: f32) -> El {
+    let label = t("permissionApproval.review.tools");
     let mut section = col()
         .full_width()
         .separate(Space::Xxs)
-        .child(form_controls::field_heading(
-            t("permissionApproval.review.tools"),
-            false,
-        ));
+        .child(form_controls::field_heading(label, false));
     if tools.is_empty() {
         return section.child(
             form_controls::field_description(t("permissionApproval.review.noTools"))
@@ -118,7 +116,7 @@ fn render_tools(tools: &[String]) -> El {
     if tools.len() > INLINE_TOOLS_LIMIT {
         let content = tool_card::search_code(&joined, "", false, true, None);
         section = section.child(
-            tool_card::tool_pane(content, false)
+            tool_card::readable_tool_pane(content, false, label, pane_max_h)
                 .key("permission-review-tools")
                 .hover_scrollbar(),
         );
@@ -139,6 +137,7 @@ fn render_automation(
     scope: &Rc<()>,
     permission: &Permission,
     review: &AutomationReview,
+    pane_max_h: f32,
 ) -> El {
     let mut card = Card::inset()
         .key("permission-review-automation")
@@ -163,7 +162,7 @@ fn render_automation(
         ));
 
     if let AutomationPayload::Code { tools, .. } = &review.payload {
-        card = card.child(render_tools(tools));
+        card = card.child(render_tools(tools, pane_max_h));
     }
 
     let mut section = col().full_width().separate(Space::Sm).child(card.build());
@@ -196,6 +195,7 @@ fn render_automation(
         permission.target_session(agent.session_id()),
         paged,
         source,
+        pane_max_h,
         PagedFrameSpec {
             slot: PagedSlot::Payload,
             heading,
@@ -260,19 +260,32 @@ fn load_button(
     disabled: bool,
     key: &'static str,
 ) -> El {
-    layout::button(
+    let focus_anchor = if target.summary.action.is_empty() {
+        "pending-toggle"
+    } else {
+        form_controls::FORM_FOCUS_ANCHOR
+    };
+    layout::button_tx(
         label,
         disabled,
-        crate::screen::action(scope, move |s| {
-            if let Some(agent) = &mut s.agent {
-                agent.request_permission_review_detail(&target);
+        crate::screen::action_tx(scope, move |s, tx| {
+            if let Some(agent) = &mut s.agent
+                && agent.request_permission_review_detail(&target)
+                && tx.focus_within(key)
+            {
+                tx.focus(focus_anchor, tx.focus_visible() || tx.by_keys());
             }
         }),
     )
     .key(key)
 }
 
-pub(in crate::agent) fn view(agent: &Ui, scope: &Rc<()>, permission: &Permission) -> Option<El> {
+pub(in crate::agent) fn view(
+    agent: &Ui,
+    scope: &Rc<()>,
+    permission: &Permission,
+    pane_max_h: f32,
+) -> Option<El> {
     let detail = permission.detail.as_ref()?;
     let mut section = col().full_width().separate(Space::Sm);
     if let Some(save) = save_scope_card(&permission.save) {
@@ -335,7 +348,7 @@ pub(in crate::agent) fn view(agent: &Ui, scope: &Rc<()>, permission: &Permission
                 }
             }
             PermissionReviewDetail::Automation(review) => {
-                render_automation(agent, scope, permission, review)
+                render_automation(agent, scope, permission, review, pane_max_h)
             }
             PermissionReviewDetail::ArtifactPublish(review) => render_artifact_publish(review),
             PermissionReviewDetail::Unavailable => form_controls::field_error(

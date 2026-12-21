@@ -24,19 +24,6 @@ fn fixture_sidecar(id: &str, name: &str, status: SideCarStatus) -> SideCar {
     }
 }
 
-fn find_a11y<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
-}
-
 fn start_sidecar_mock_server() -> (
     crate::backend::Backend,
     Arc<Mutex<Vec<serde_json::Value>>>,
@@ -310,7 +297,8 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
             .expect("docs subtitle");
         assert_eq!(docs_sub.text.as_deref(), Some("SideCar"));
         let a11y = rt.accessibility_json();
-        let proxy_row = find_a11y(&a11y, "recent-sidecar-proxy").expect("proxy recent row");
+        let proxy_row =
+            crate::test_ui::find_node(&a11y, "recent-sidecar-proxy").expect("proxy recent row");
         assert!(
             proxy_row["states"]
                 .as_array()

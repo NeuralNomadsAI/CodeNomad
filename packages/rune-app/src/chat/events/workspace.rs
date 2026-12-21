@@ -168,7 +168,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
                 s.status_permissions.online(false);
                 s.status_services.location_moved();
                 s.status_usage.disconnect();
-                chat::reader::suspend(s);
+                chat::reader::suspend_unbound(s);
                 if let Some(reader) = &mut s.reader {
                     reader.revoke_prefetch();
                 }

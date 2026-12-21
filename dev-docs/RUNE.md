@@ -275,6 +275,67 @@ the displayed target as well as the text in the editor.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
 
+### When attachment names appear before their thumbnails
+
+In the [binding tests](../packages/rune-app/src/chat/media/binding_tests.rs),
+`m_visible` already contains `alpha.png` and `beta.png` when the conversation
+first renders. Keep the viewport still. Compare the two `prefetched_visible_attachments`
+cases: one delivers `Event::Connected` after the first frame, the other
+renders several frames after switching from `ses_prev` to `ses_short`.
+
+1. **Before connection**, expect zero `session-attachment` reads.
+   [Switching sessions](../packages/rune-app/src/chat/actions/lifecycle.rs)
+   unbinds the previous backend. For a deferred attachment,
+   [`attachment_chip`](../packages/rune-app/src/chat/media/view.rs) can
+   show the filename immediately. It installs `on_visible` only when
+   `presentation_active` and `can_observe` both hold. A pending session
+   selection also blocks reads.
+2. **On connection**, [`handle_connected`](../packages/rune-app/src/chat/events/connection.rs)
+   renews the input scope and binds the backend. In
+   [`observation_key`](../packages/rune-app/src/chat/media.rs), the scope,
+   binding generation and observation flag join the image storage key.
+   The new key lets Rune report visibility again at the same scroll position.
+   The callback checks the scope and generation before starting a read.
+3. **After connection**, look for both `-enlarge` buttons and exactly two
+   attachment requests for `ses_short/m_visible`, one each for ordinals
+   `0` and `1`. A request for `ses_prev` points to a stale binding;
+   one for `m_offscreen` means the fixture fetched `off.png` outside the viewport.
+
+For a reconnect, follow `terminal_ruptures_block_stale_reads_and_resume_after_real_bind`.
+Clear the attachment log and close the incoming channel. The log stays
+empty until a fresh connection triggers both reads again.
+
+#### Which tabs lose access when a connection expires?
+
+In the [two-server fixture](../packages/rune-app/src/chat/media/binding_tests.rs),
+tabs 0 and 1 share a connection to `srv-a`. Tab 2 uses `srv-b`. Both
+servers call the workspace `owned` and the session `ses_short`. Clear
+both attachment logs and expire tab 0 while tab 2 is active.
+
+1. Compare the picture backend with the expired client using
+   [`same_connection`](../crates/codenomad-client/src/http/auth.rs).
+   [`authentication_required`](../packages/rune-app/src/settings/connection.rs)
+   requests revocation before comparing the expired client with the current
+   connection. Check that tab 2 keeps both enlargement buttons
+   without a fresh read. Revisit tabs 1 and 0: expect zero reads on A.
+2. Repeat with tab 1 active. [`poll_cached`](../packages/rune-app/src/workspace/state/observation.rs)
+   parks the active tab while processing tab 0. [Settings](../packages/rune-app/src/settings/mod.rs)
+   records the expired client during that interval. When the
+   [workspace poll](../packages/rune-app/src/workspace/state/polling.rs)
+   restores the workspace, `resume_workspace_picture_unbinds` repeats the
+   check across the active transcript, cached tabs and stashed temporary tab.
+   Inspect tab 1 for any remaining `-enlarge` buttons.
+3. Replace A's client while tab 0 is cached. In
+   [`renew_connection`](../packages/rune-app/src/workspace/state/lifecycle.rs),
+   follow `rebind_after_send` for the saved session. Expect zero reads on
+   the old connection and two visible attachments after the new binding.
+
+For a catalogue `Stopped` event, inspect
+[`unbind_stopped_pictures`](../packages/rune-app/src/workspace/state/panel_state/detached.rs).
+It matches the workspace ID and, when available, the catalogue connection.
+Check the picture binding directly: `deliver_detached_events` also reports
+events handled by Git, Files and status services.
+
 ### Switching images while a read is pending
 
 Open `First.png` with **Enter** in the [navigation tests](../packages/rune-app/src/chat/media/navigation_tests.rs).
@@ -492,12 +553,47 @@ leaves the current draft and its notices alone.
 
 ### How does a draft media mention attach?
 
-Open the [draft media fixture](../packages/rune-app/src/composer/picker/tests/draft_media.rs).
-[`composer/draft_media.rs`](../packages/rune-app/src/composer/draft_media.rs) exposes only non-empty `image/*`, `audio/*` and `video/*` `Attachment::Device` entries already in the current draft (picked, pasted, dropped, restored or recalled), keeping `Weak<[u8]>` references so byte buffers are never cloned and `sole_owner_bytes` stays exact. Text snapshots, project files, external history and missing restored parts stay excluded.
+Start with two files named `photo.png` in the
+[draft media fixture](../packages/rune-app/src/composer/picker/tests/draft_media.rs).
+Type `@photo`. **Tab** completes `@photo.png` and leaves the picker open.
+Highlight `photo.png (#2)`, swap the two attachments, then press **Enter**.
+The bytes `SECOND_PNG` now occupy the first slot and receive `[Image #1]`.
+The row number distinguishes names. The marker number comes from the
+unused numbers for that media kind.
 
-Selecting an entry reuses its canonical unique marker (`[Image #N]`, `[Audio #N]` or `[Video #N]`) or allocates the next unused number in place without adding a second `Attachment::Device`. **Tab** completes without allocating a marker; **Shift+Enter** inserts the marker without creating `Attachment::Path`. Picker identity tracks name, MIME, canonical and raw token, pointer and occurrence so replacements or shared-`Arc` duplicates never redirect keyboard selection.
+[`DraftMedia::find_in_draft`](../packages/rune-app/src/composer/draft_media.rs)
+checks the buffer identity, length, occurrence, name, MIME, kind and raw
+token. The picker holds `Weak<[u8]>` references to non-empty image, audio
+and video device attachments in the current draft. Removing the selected
+file before activation leaves the typed query intact. Selecting an existing
+file reuses its unique canonical marker or allocates one in place.
+**Shift+Enter** inserts the marker without adding a path attachment.
 
-At send time, [`draft/submission.rs`](../packages/rune-app/src/composer/draft/submission.rs) matches each unique canonical token through [`tokens::mention_span`](../packages/rune-app/src/composer/tokens.rs) on the final projected text (after path resolution and long-paste expansion), skipping literal spans, expanded pastes and spans already claimed by an earlier file, and writes its UTF-16 `Prompt::File.mention`. Non-canonical or duplicated restored tokens never produce a mention or delete prose on chip removal; partial-selection `delete_mention` keeps a device attachment only when an intact occurrence survives outside the deleted span.
+#### Which occurrence reaches the prompt?
+
+In the `msg_media` case, inspect `prompt.text` after
+[`Draft::prepare`](../packages/rune-app/src/composer/draft/submission.rs)
+resolves paths and expands the long paste:
+
+```text
+See [Image #1] 🦀 decoy [Image #1] expanded ./src/main.rs [Image #1], [Audio #1] [Video #1] [Image #1]
+```
+
+The first marker is literal text. The second belongs to the expanded
+paste. [`mention_span`](../packages/rune-app/src/composer/tokens.rs) skips
+both and any range already claimed by another file. The third marker
+starts at UTF-8 byte 60. The image's `mention` uses UTF-16 code units:
+`start: 58`, `end: 68` (exclusive). The crab takes four UTF-8 bytes and
+two UTF-16 units. The last marker reuses the same image. The prompt has
+four files: image, audio, video and the project file.
+
+Compare `msg_safe`: two restored images claim `[Image #1]`, one claims
+`hello`, and another claims an audio marker. All four files have
+`mention: None`. Removing a contested or invalid marker's attachment
+leaves the prose intact. For a valid marker repeated twice,
+[`delete_mention`](../packages/rune-app/src/composer/draft.rs) keeps the
+attachment when only the first occurrence is deleted. Extending that
+selection into the second occurrence detaches it.
 
 ### Pasting into a changing draft
 

@@ -27,6 +27,7 @@ use gallery::{Gallery, PictureFetch, PreviewItem, PreviewSession};
 pub(in crate::chat) use poll::poll_in_view;
 pub(crate) use poll::reconcile_preview;
 pub use view::attachment_chip;
+pub(in crate::chat) use view::presentation_active;
 pub(super) use view::{preview, tool, tool_file_owner};
 
 const CONCURRENT: usize = 2;
@@ -40,6 +41,22 @@ pub(super) enum LocalImageState {
     Failed,
 }
 
+struct HoverPreview {
+    key: String,
+    anchor: String,
+    label: String,
+}
+
+impl HoverPreview {
+    fn new(key: impl Into<String>, anchor: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            anchor: anchor.into(),
+            label: label.into(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Pictures {
     backend: Option<Backend>,
@@ -51,9 +68,10 @@ pub(crate) struct Pictures {
     waiting: VecDeque<String>,
     preview: Option<PreviewSession>,
     zoom: attachment::ImageZoom,
-    hover: Option<(String, String)>,
+    hover: Option<HoverPreview>,
     full_res: Option<FullResLoad>,
     access_tick: u64,
+    bind_gen: u64,
     state_revision: u64,
 }
 
@@ -102,7 +120,7 @@ fn entry_in_view(entry: &Entry, view: Option<(&Clock, [f32; 4])>) -> bool {
 }
 
 impl Pictures {
-    pub(super) fn register_gallery_item(&self, item: PreviewItem) -> (Gallery, usize) {
+    fn register_gallery_item(&self, item: PreviewItem) -> (Gallery, usize) {
         let mut stack = self.gallery_stack.borrow_mut();
         if let Some(slot) = stack.last_mut() {
             let gallery = slot.get_or_insert_with(|| Rc::new(RefCell::new(Vec::new())));
@@ -117,6 +135,57 @@ impl Pictures {
     pub(crate) fn bind(&mut self, backend: Backend) {
         self.clear();
         self.backend = Some(backend);
+    }
+
+    pub(crate) fn unbind(&mut self) {
+        let had_backend = self.backend.take().is_some();
+        let has_state = !self.images.is_empty()
+            || !self.waiting.is_empty()
+            || !self.local_rects.borrow().is_empty()
+            || self.cache.is_some()
+            || self.preview.is_some()
+            || self.hover.is_some()
+            || self.full_res.is_some();
+        if had_backend || has_state {
+            self.clear();
+        }
+    }
+
+    pub(crate) fn unbind_if(&mut self, matches: impl FnOnce(&Backend) -> bool) -> bool {
+        if self.backend.as_ref().is_some_and(matches) {
+            self.unbind();
+            return true;
+        }
+        false
+    }
+
+    pub(in crate::chat) fn can_observe(&self, source: &PictureSource) -> bool {
+        match source {
+            PictureSource::Unavailable => false,
+            PictureSource::Attachment(_) | PictureSource::Deferred(_) => self.backend.is_some(),
+            PictureSource::Inline(_) | PictureSource::Http(_) => true,
+        }
+    }
+
+    pub(in crate::chat) fn bind_gen(&self) -> u64 {
+        self.bind_gen
+    }
+
+    pub(in crate::chat) fn observation_key(
+        &self,
+        storage_key: &str,
+        scope: &Rc<()>,
+        observing: bool,
+    ) -> String {
+        let mut stamp = DefaultHasher::new();
+        (
+            storage_key,
+            self.bind_gen,
+            Rc::as_ptr(scope) as usize,
+            observing,
+        )
+            .hash(&mut stamp);
+        format!("{storage_key}-{:x}", stamp.finish())
     }
 
     #[cfg(test)]
@@ -147,6 +216,7 @@ impl Pictures {
             entry.visible = false;
         }
         if changed {
+            self.bind_gen = self.bind_gen.wrapping_add(1);
             self.state_revision = self.state_revision.wrapping_add(1);
         }
     }
@@ -159,6 +229,7 @@ impl Pictures {
         self.preview = None;
         self.hover = None;
         self.full_res = None;
+        self.bind_gen = self.bind_gen.wrapping_add(1);
         self.state_revision = self.state_revision.wrapping_add(1);
     }
 
@@ -233,6 +304,8 @@ fn source_key_with_origin(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod authority_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod binding_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod navigation_tests;
 #[cfg(test)]

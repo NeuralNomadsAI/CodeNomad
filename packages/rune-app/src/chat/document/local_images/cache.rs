@@ -31,8 +31,7 @@ pub(super) enum BlockImageDep {
 }
 
 fn live_frame_stamp(s: &State, conversation: Conversation<'_>) -> FrameStamp {
-    if matches!(conversation, Conversation::None) || crate::launcher::pending_selection(s).is_some()
-    {
+    if matches!(conversation, Conversation::None) || !crate::chat::media::presentation_active(s) {
         return FrameStamp {
             active: false,
             candidates: (0, 0, 0, 0, false),

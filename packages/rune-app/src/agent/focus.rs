@@ -219,24 +219,27 @@ pub(crate) fn focused_control_key(
         {
             return Some((key.to_string(), None));
         }
-        if matches!(
+        if (matches!(
             key,
             "permission-diff-retry"
                 | "permission-diff-copy"
                 | "permission-diff-previous"
                 | "permission-diff-next"
-        ) && p.diff.is_some()
+        ) || key.strip_prefix("permission-diff-source-") == Some(p.id.as_str()))
+            && p.diff.is_some()
         {
             return Some((key.to_string(), Some(format!("pending-content-{}", p.id))));
         }
-        if matches!(
+        if (matches!(
             key,
             "permission-review-load"
                 | "permission-review-retry"
                 | "permission-review-copy"
                 | "permission-review-previous"
                 | "permission-review-next"
-        ) && p.detail.is_some()
+                | "permission-review-tools"
+        ) || key.strip_prefix("permission-review-source-") == Some(p.id.as_str()))
+            && p.detail.is_some()
         {
             return Some((key.to_string(), Some(format!("pending-content-{}", p.id))));
         }

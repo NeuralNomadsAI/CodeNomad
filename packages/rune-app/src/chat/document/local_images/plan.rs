@@ -21,6 +21,8 @@ pub(in super::super) enum SlotStamp {
 
 pub(super) struct Slot {
     pub(super) key: String,
+    pub(super) obs_key: String,
+    pub(super) observe: bool,
     pub(super) source: PictureSource,
     pub(super) mime: String,
     pub(super) lease: Rc<()>,
@@ -35,6 +37,7 @@ pub(in super::super) struct Plan {
     pub(super) child: Option<Rc<str>>,
     pub(super) sentinel: Option<Image>,
     pub(super) clip: ActiveClip,
+    pub(super) bind_gen: u64,
     pub(in super::super) stamp: Vec<(String, String, SlotStamp)>,
     pub(in super::super) sentinel_ready: bool,
 }
@@ -86,6 +89,7 @@ impl Plan {
             child: None,
             sentinel: None,
             clip,
+            bind_gen: 0,
             stamp: Vec::new(),
             sentinel_ready: false,
         }
@@ -178,6 +182,7 @@ impl Plan {
         let sentinel = self.sentinel;
         let clip = self.clip;
         let child = self.child;
+        let bind_gen = self.bind_gen;
         let images = move |src: &str| {
             let slots = lookup_slots.borrow();
             let slot = slots.get(src)?.front()?;
@@ -209,12 +214,23 @@ impl Plan {
                 };
                 let Slot {
                     key,
+                    obs_key,
+                    observe,
                     source,
                     mime,
                     lease,
                     drawn,
                     ..
                 } = slot;
+                // Rune Kit stamps a positional `bN` key on the root element returned by `image_frame`.
+                // Keep the source-scoped key and live clip-gate handlers on a child so Pictures
+                // re-evaluates live image and pane clip geometry on every admission/reconnect and
+                // replacing a failed source at the same path fires a fresh visibility event on screen.
+                if !observe {
+                    return col()
+                        .full_width()
+                        .child(content.key(obs_key).drawn_rect_into(&drawn));
+                }
                 let layout_drawn = drawn.clone();
                 let layout_clip = clip.clone();
                 let layout_scope = scope.clone();
@@ -227,17 +243,16 @@ impl Plan {
                 let visible_drawn = drawn.clone();
                 let visible_clip = clip.clone();
                 let scope = scope.clone();
-                let target = key.clone();
-                // Rune Kit stamps a positional `bN` key on the root element returned by `image_frame`.
-                // Keep the source-scoped key and live clip-gate handlers on a child so Pictures
-                // re-evaluates live image and pane clip geometry on every admission/reconnect and
-                // replacing a failed source at the same path fires a fresh visibility event on screen.
+                let target = key;
                 col().full_width().child(
                     content
-                        .key(key)
+                        .key(obs_key)
                         .drawn_rect_into(&drawn)
                         .on_drawn_layout_tx(move |s: &mut State, _, tx| {
-                            if s.current_scope(&layout_scope) {
+                            if s.current_scope(&layout_scope)
+                                && s.transcript_display.pictures.bind_gen() == bind_gen
+                                && crate::chat::media::presentation_active(s)
+                            {
                                 let rect = layout_drawn.get();
                                 if rect[2] > 0.0
                                     && rect[3] > 0.0
@@ -260,6 +275,8 @@ impl Plan {
                         })
                         .on_visible(move |s: &mut State, visible, tx| {
                             if s.current_scope(&scope)
+                                && s.transcript_display.pictures.bind_gen() == bind_gen
+                                && crate::chat::media::presentation_active(s)
                                 && s.transcript_display.pictures.local_visibility(
                                     &target,
                                     &source,

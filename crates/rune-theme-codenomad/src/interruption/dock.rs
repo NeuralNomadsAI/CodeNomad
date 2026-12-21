@@ -295,7 +295,14 @@ pub fn dock_body() -> El {
         .padding(gap)
 }
 
-pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collapsed: bool) -> El {
+/// Builds the dock panel alongside the maximum height available to `pending-content-*` at the cap.
+pub fn panel<S>(
+    cx: &Cx<S>,
+    picker: bool,
+    pending: bool,
+    has_error: bool,
+    collapsed: bool,
+) -> (El, f32) {
     let t = tokens(layout::dark());
     let gap = t.space(Space::Sm).px();
     let control = t.metric("button", "minHeight").px();
@@ -312,7 +319,7 @@ pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collap
         root = root.gap(gap).padding(gap);
     }
     if !picker && !pending {
-        return root;
+        return (root, input_minimum());
     }
     let error = if has_error {
         measured(cx, "agent-error-row", control)
@@ -322,7 +329,7 @@ pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collap
     if pending && collapsed && !picker {
         let header = measured(cx, "pending-header", control + gap);
         let desired = header + if has_error { error + gap * 2.0 } else { 0.0 };
-        return root.h(desired);
+        return (root.h(desired), input_minimum());
     }
     let header = if pending {
         measured(cx, "pending-header", control + gap)
@@ -341,12 +348,8 @@ pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collap
     };
     let regions = usize::from(picker) + usize::from(pending);
     let sections = usize::from(has_error) + usize::from(pending) * 2 + usize::from(picker) * 2;
-    let minimum = header
-        + error
-        + footer
-        + search
-        + input_minimum() * regions as f32
-        + gap * (sections + 1) as f32;
+    let chrome = header + error + footer + search + gap * (sections + 1) as f32;
+    let minimum = chrome + input_minimum() * regions as f32;
     let session = measured(cx, "session-stack", minimum);
     let shell = measured(cx, "application-shell", session);
     let window = finite_positive(cx.window_size().1).map_or(shell, |height| height.max(shell));
@@ -364,8 +367,8 @@ pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collap
     };
     let desired =
         minimum + (natural_fields + natural_models - input_minimum() * regions as f32).max(0.0);
-    root = root.h(desired.min(bound));
-    root
+    let content_cap = (bound - chrome).floor().max(input_minimum());
+    (root.h(desired.min(bound)), content_cap)
 }
 
 /// Full-width host wrapping an active interruption/picker panel so both mount and layout hooks run.

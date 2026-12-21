@@ -177,6 +177,7 @@ pub(crate) fn conversation_authentication(
 }
 
 pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::Backend) -> bool {
+    super::revoke_pictures_for_connection(s, &expired.client);
     let pin_mismatch = expired.client.tls_pin_mismatch();
     let mut prefs = s.settings.shared.borrow_mut();
     let current = match s.screen.launcher() {

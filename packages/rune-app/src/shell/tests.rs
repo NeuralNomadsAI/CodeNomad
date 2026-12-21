@@ -1,5 +1,5 @@
 use crate::{State, gallery::shell::fixture, init, strings};
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, rune_json::Value as A11y};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))

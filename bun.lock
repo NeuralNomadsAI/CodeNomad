@@ -21,7 +21,7 @@
     },
     "packages/opencode-plugins": {
       "name": "@codenomad/opencode-plugins",
-      "version": "2.0.4",
+      "version": "2.0.5",
       "dependencies": {
         "@opencode/client": "2.6.6",
         "@opencode/schema": "2.6.6",

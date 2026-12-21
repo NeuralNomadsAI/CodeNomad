@@ -523,21 +523,9 @@ mod tests {
         assert!(rt.find("mission-task-tsk-0").is_some());
         assert!(rt.find("mission-task-rail-tsk-0").is_some());
         assert!(rt.find("mission-task-tsk-2399").is_none());
-        fn find_a11y<'a>(
-            node: &'a rune::rune_json::Value,
-            key: &str,
-        ) -> Option<&'a rune::rune_json::Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_a11y(child, key))
-        }
         let first_a11y = rt.accessibility_json();
-        let first_task =
-            find_a11y(&first_a11y, "mission-task-select-tsk-0").expect("first task treeitem");
+        let first_task = crate::test_ui::find_node(&first_a11y, "mission-task-select-tsk-0")
+            .expect("first task treeitem");
         assert_eq!(first_task["role"], "tree-item");
         assert_eq!(first_task["level"], 1);
         assert_eq!(first_task["position"], 1);
@@ -550,8 +538,8 @@ mod tests {
         assert!(rt.find("mission-task-tsk-2399").is_some());
         assert!(rt.find("mission-task-tsk-0").is_none());
         let last_a11y = rt.accessibility_json();
-        let last_task =
-            find_a11y(&last_a11y, "mission-task-select-tsk-2399").expect("last task treeitem");
+        let last_task = crate::test_ui::find_node(&last_a11y, "mission-task-select-tsk-2399")
+            .expect("last task treeitem");
         assert_eq!(last_task["level"], 1);
         assert_eq!(last_task["position"], 2400);
         assert_eq!(last_task["setSize"], 2400);

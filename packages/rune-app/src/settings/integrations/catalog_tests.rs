@@ -7,6 +7,7 @@ use crate::{
     files::test_http::Http,
     settings::providers::Target,
     strings::{t, with_locale},
+    test_ui::find_node as find_by_key,
 };
 use codenomad_client::settings::integrations::{
     CatalogState, CatalogStatus, IntegrationApp, IntegrationFamily, IntegrationPlugin,
@@ -30,16 +31,6 @@ fn count_key(node: &Value, key: &str) -> usize {
         .map(|children| children.iter().map(|c| count_key(c, key)).sum())
         .unwrap_or(0);
     here + kids
-}
-
-fn find_by_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node["key"].as_str() == Some(key) {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_by_key(child, key))
 }
 
 fn find_by_name<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {

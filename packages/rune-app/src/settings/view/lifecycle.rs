@@ -25,7 +25,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
             s.start_gallery_backend(&wake);
             let mut prefs = s.shared.borrow_mut();
-            prefs.show_memory(s.should_show_general_memory());
+            let show_memory = s.should_show_general_memory();
+            s.memory_deferred = s.section == Section::General && !show_memory;
+            prefs.show_memory(show_memory);
             if prefs.backend.is_some() {
                 prefs.refresh();
             }
@@ -148,11 +150,16 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 } else {
                     false
                 };
-                let memory_restored =
-                    s.should_show_general_memory() && prefs.restore_general_memory();
-                if memory_restored && let Some(wake) = &prefs.window_wake {
-                    wake();
-                }
+                let memory_restored = if s.memory_deferred && s.should_show_general_memory() {
+                    s.memory_deferred = false;
+                    let restored = prefs.restore_general_memory();
+                    if restored && let Some(wake) = &prefs.window_wake {
+                        wake();
+                    }
+                    restored
+                } else {
+                    false
+                };
                 let servers_support = s.servers_support(&prefs);
                 if let Some(wake) = prefs.window_wake.clone() {
                     let capable = s.host_support.config_files(&prefs);
@@ -235,9 +242,6 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         s.section == Section::Voice && s.confirm_close.is_none() && !s.closing,
                     )
                 });
-                let data_profiles_changed = prefs.window_wake.clone().is_some_and(|wake| {
-                    s.data_profiles.poll(s.should_show_general_memory(), &wake)
-                });
                 let leave_servers = s.section == Section::Servers
                     && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));
                 if leave_servers {
@@ -245,6 +249,11 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     s.section = Section::General;
                     prefs.show_memory(true);
                 }
+                let show_data_profiles = s.should_show_general_memory();
+                let data_profiles_changed = prefs
+                    .window_wake
+                    .clone()
+                    .is_some_and(|wake| s.data_profiles.poll(show_data_profiles, &wake));
                 let servers_changed = s.servers.poll(
                     &mut prefs,
                     s.section == Section::Servers && s.confirm_close.is_none() && !s.closing,

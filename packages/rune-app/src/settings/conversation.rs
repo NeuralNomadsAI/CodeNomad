@@ -179,19 +179,6 @@ pub(super) fn row_label(row: Row) -> &'static str {
 fn conversation_pickers_expose_accessible_value_without_encoding_name() {
     use rune::{Env, Runtime};
 
-    fn a11y_node<'a>(
-        node: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| a11y_node(child, key))
-    }
-
     struct Harness {
         prefs: Preferences,
         open: Option<Row>,
@@ -221,7 +208,8 @@ fn conversation_pickers_expose_accessible_value_without_encoding_name() {
     rt.frame(0.02);
 
     let tree = rt.accessibility_json();
-    let groups = a11y_node(&tree, "transcript-toolGroupVisibility-trigger").unwrap();
+    let groups =
+        crate::test_ui::find_node(&tree, "transcript-toolGroupVisibility-trigger").unwrap();
     let expected_name = crate::strings::with_locale("en", || {
         catalogue::format(
             locale(),

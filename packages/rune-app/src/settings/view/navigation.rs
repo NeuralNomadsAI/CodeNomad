@@ -18,10 +18,11 @@ impl Window {
             && self.after_palette_save.is_none()
     }
 
-    pub(super) fn sync_general_memory(&self) {
-        if !self.should_show_general_memory() {
+    pub(super) fn sync_general_memory(&mut self) {
+        if !self.memory_deferred || !self.should_show_general_memory() {
             return;
         }
+        self.memory_deferred = false;
         let mut prefs = self.shared.borrow_mut();
         if prefs.restore_general_memory()
             && let Some(wake) = &prefs.window_wake
@@ -218,6 +219,7 @@ impl Window {
         if self.section != Section::General && !self.memory_editor.has_unsaved() {
             self.memory_editor.close();
         }
+        self.memory_deferred = false;
         prefs.show_memory(self.section == Section::General);
         self.memory_help.clear();
         if self.section != Section::Providers {

@@ -1,20 +1,10 @@
-use crate::{Phase, State, transport::Command};
-use rune::{Env, Key, KeyEvent, Mods, Runtime, rune_json::Value};
+use crate::{Phase, State, test_ui::find_node as node, transport::Command};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 mod attachments_and_alerts;
 mod footer_and_resize;
 mod model_picker_and_thinking;
 mod selectors_and_streaming;
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
-}
 
 fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     rt.elements()
