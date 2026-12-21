@@ -69,7 +69,34 @@ session outside the owned project after the environment PUT stops that POST.
 
 - `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
 - The floating panel (bottom sheet on mobile viewports `<= 720 px`) integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry, and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
-- Live updates arrive via `WorkspaceEvent::DirectThreadUpdated` (`crates/codenomad-client/src/stream/routing.rs`, `settings/watch.rs`, `launcher/stream.rs`, `settings/connection.rs`), preserving each updated `thread_id` so invalidating thread B refreshes the inbox list and clears `last_read_sent` only for B without reloading or resetting read state for an unrelated active thread A (full reconnects/overflows still trigger a complete invalidation). `list_threads` and `get_thread` run through `platform::reads` (`visible` when open, `background` when closed) with cancellation on thread switch, inbox return, panel close, or backend change so opening thread B never waits behind a slow read for thread A.
+
+### Switching threads during a read
+
+In the [single-slot fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
+`dth_a` takes the only shared read slot and the server holds its response.
+Select `dth_b`. [`open_thread`](../packages/rune-app/src/shell/direct.rs)
+drops A's pending request. The [cancellable read](../packages/rune-app/src/shell/direct/sync.rs)
+releases the slot so B can load while the server still holds A's response.
+Returning to the inbox, closing the panel or changing backends also
+cancels the detail read.
+
+Compare that switch with a [`DirectThreadUpdated` event](../crates/codenomad-client/src/stream/routing.rs).
+Follow the thread ID through the [settings watch](../crates/codenomad-client/src/settings/watch.rs)
+or [launcher stream](../packages/rune-app/src/launcher/stream.rs).
+[Preferences](../packages/rune-app/src/settings/preferences/mod.rs) groups
+updates by backend connection.
+
+- **B changes while A is open.** Refresh the inbox and clear B's
+  `last_read_sent`. A keeps its detail and read position.
+- **A changes during its own read.** Let the read finish. `thread_dirty`
+  requests one follow-up for A.
+- **Full invalidation on this connection.** Clear all `last_read_sent`
+  entries and refresh the open thread. A full invalidation for another
+  connection leaves this inbox alone.
+
+The list uses [visible or background reads](../packages/rune-app/src/platform/reads.rs)
+according to whether the panel is open. A [push click](WEB_PUSH.md#following-a-push-alert-into-direct)
+can select a thread before its summary reaches the list.
 
 ### A new message arrives before the read receipt
 
