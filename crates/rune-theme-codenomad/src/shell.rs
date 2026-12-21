@@ -1,6 +1,7 @@
 //! Geometry shared by the application bar and conversation panels.
 pub mod blank_cleanup;
 pub mod command_palette;
+pub mod context_inspector;
 pub mod dialogs;
 pub mod direct;
 pub mod directory_browser;
@@ -24,9 +25,9 @@ use crate::{
     tokens,
 };
 pub use header_tabs::{
-    ContextMeterDensity, PanelTabsInteraction, RIGHT_PANEL_TABS_SCROLL_KEY, connection_indicator,
-    context_meter, panel_tabs, panel_tabs_in_direction, panel_tabs_interactive,
-    panel_tabs_interactive_with_badges, right_panel_header,
+    CONTEXT_METER_KEY, ContextMeterDensity, PanelTabsInteraction, RIGHT_PANEL_TABS_SCROLL_KEY,
+    connection_indicator, context_meter, context_meter_button, panel_tabs, panel_tabs_in_direction,
+    panel_tabs_interactive, panel_tabs_interactive_with_badges, right_panel_header,
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};

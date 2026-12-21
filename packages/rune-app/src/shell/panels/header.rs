@@ -229,7 +229,7 @@ pub(super) fn header(
         };
         let mut top_actions = Vec::with_capacity(6);
         if project || active_conversation {
-            top_actions.push(context_meter(s, meter_density));
+            top_actions.push(context_meter(s, meter_density, touch));
         }
         top_actions.push(shell::spacer().key("session-header-spacer-left"));
         if let Some(pill) = header_status_pill(s, false) {
@@ -273,7 +273,7 @@ pub(super) fn header(
     } else {
         (shell::ContextMeterDensity::DialOnly, false)
     };
-    let meter = (project || active_conversation).then(|| context_meter(s, meter_density));
+    let meter = (project || active_conversation).then(|| context_meter(s, meter_density, touch));
     let show_center_title = !left_open && !title.is_empty();
     let title_row = show_center_title.then(|| shell::header_active_title(title).key("chat-title"));
     let status_pill = header_status_pill(s, !crate::breakpoints::is_narrow_viewport(row_budget));
@@ -361,7 +361,7 @@ fn context_avail_tokens(s: &State) -> Option<u64> {
     })
 }
 
-fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
+fn context_meter(s: &State, density: shell::ContextMeterDensity, touch: bool) -> El {
     let (used, avail) = if s.screen.is_launcher() {
         (0, None)
     } else {
@@ -407,15 +407,32 @@ fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
         ),
         None => format!("{used_label}: {used_exact} / {avail_label}: {avail_exact}"),
     };
-    shell::context_meter(
-        used_label,
-        &used_compact,
-        avail_label,
-        &avail_compact,
-        ratio,
-        density,
-        &tooltip,
-    )
+    if super::super::context_inspector::can_open(s) {
+        let scope = s.input_scope.clone();
+        shell::context_meter_button(
+            used_label,
+            &used_compact,
+            avail_label,
+            &avail_compact,
+            ratio,
+            density,
+            &tooltip,
+            strings::t("contextUsage.actions.open"),
+            super::super::context_inspector::is_open(s),
+            touch,
+            crate::screen::action_tx(&scope, super::super::context_inspector::toggle),
+        )
+    } else {
+        shell::context_meter(
+            used_label,
+            &used_compact,
+            avail_label,
+            &avail_compact,
+            ratio,
+            density,
+            &tooltip,
+        )
+    }
 }
 
 fn connection_dot(s: &State) -> shell::ServiceDot {

@@ -1,6 +1,14 @@
 //! Conversation header indicators (context usage meter and connection indicator).
-use crate::{Length, Space, TextRole, layout, status_dot::ServiceDot, tokens};
-use rune::{El, Icon, el, icon, row, text};
+use crate::{
+    Length, Space, TextRole, layout,
+    primitives::{TxAction, enter_or_space_action},
+    status_dot::ServiceDot,
+    tokens,
+};
+use rune::{Cursor, El, HasPopup, Icon, Tx, el, icon, row, text};
+use std::rc::Rc;
+
+pub const CONTEXT_METER_KEY: &str = "context-meter";
 
 const DIAL_SIZE: f32 = 22.0;
 const DIAL_DIAMETER: f32 = 18.0;
@@ -209,15 +217,14 @@ fn sector_icon(ratio: f32) -> Option<&'static Icon> {
     Some(&SECTORS[step - 1])
 }
 
-pub fn context_meter(
+fn context_meter_parts(
     used_label: &str,
     used_value: &str,
     available_label: &str,
     available_value: &str,
     ratio: Option<f32>,
     density: ContextMeterDensity,
-    tooltip: &str,
-) -> El {
+) -> (El, Option<El>, f32) {
     let t = tokens(layout::dark());
     let sector = ratio.and_then(|value| {
         let glyph = sector_icon(value)?;
@@ -314,14 +321,86 @@ pub fn context_meter(
     } else {
         t.space(Space::Sm).px()
     };
+    (dial, values, gap)
+}
+
+pub fn context_meter(
+    used_label: &str,
+    used_value: &str,
+    available_label: &str,
+    available_value: &str,
+    ratio: Option<f32>,
+    density: ContextMeterDensity,
+    tooltip: &str,
+) -> El {
+    let (dial, values, gap) = context_meter_parts(
+        used_label,
+        used_value,
+        available_label,
+        available_value,
+        ratio,
+        density,
+    );
     row()
-        .key("context-meter")
+        .key(CONTEXT_METER_KEY)
         .center_y()
         .gap(gap)
         .label(tooltip)
         .help(tooltip)
         .child(dial)
         .children(values)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn context_meter_button<S: 'static>(
+    used_label: &str,
+    used_value: &str,
+    available_label: &str,
+    available_value: &str,
+    ratio: Option<f32>,
+    density: ContextMeterDensity,
+    tooltip: &str,
+    action_label: &str,
+    open: bool,
+    touch: bool,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let (dial, values, gap) = context_meter_parts(
+        used_label,
+        used_value,
+        available_label,
+        available_value,
+        ratio,
+        density,
+    );
+    let press: TxAction<S> = Rc::new(on_press);
+    let click = press.clone();
+    let mut trigger = row()
+        .key(CONTEXT_METER_KEY)
+        .center_y()
+        .gap(gap)
+        .role("button")
+        .label(format!("{action_label}: {tooltip}"))
+        .help(tooltip)
+        .has_popup(HasPopup::Dialog)
+        .expanded(open)
+        .controls(super::super::context_inspector::DIALOG_KEY)
+        .cursor(Cursor::Pointer)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("focus-ring-color"),
+        )
+        .child(dial)
+        .children(values)
+        .on_press(move |s: &mut S, tx: &mut Tx| click(s, tx))
+        .on_key(enter_or_space_action(press));
+    if touch {
+        let side = t.length(Length::TouchTarget).px();
+        trigger = trigger.min_w(side).min_h(side).justify_center();
+    }
+    trigger
 }
 
 pub fn connection_indicator(state: ServiceDot, label: &str, show_label: bool) -> El {
