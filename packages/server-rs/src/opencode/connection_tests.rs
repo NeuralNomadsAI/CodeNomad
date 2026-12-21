@@ -17,6 +17,13 @@ use super::{
     daemon::Endpoint,
 };
 
+/// Keep the port reserved without listening so another fixture cannot accept the request.
+pub(super) fn non_listening_socket() -> tokio::net::TcpSocket {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    socket
+}
+
 impl Native {
     pub(crate) fn test_connection(address: SocketAddr) -> Self {
         let url = Url::parse(&format!("http://{address}")).unwrap();
@@ -321,16 +328,15 @@ mod adopt_tests {
         let client = Client::builder().no_proxy().build().unwrap();
 
         // 1. Fresh connection refused must not classify as stale socket or retry.
-        let dead = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead = non_listening_socket();
         let dead_addr = dead.local_addr().unwrap();
-        drop(dead);
         let connect_err =
             crate::opencode::send_idempotent_with_retry(client.get(format!("http://{dead_addr}/api/model")))
                 .await
                 .expect_err("closed port must fail");
         assert!(
             !crate::opencode::is_stale_reused_socket_error(&connect_err),
-            "connect refused must not classify as stale reused socket: {connect_err}"
+            "connect refused must not classify as stale reused socket: {connect_err:?}"
         );
 
         // 2. Request timeout must never retry.
