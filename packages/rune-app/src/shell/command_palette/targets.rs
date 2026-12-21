@@ -39,15 +39,20 @@ pub(super) enum EntryId {
     Session(SessionTarget),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Selection {
     /// Default selection not yet pinned for the current query (e.g. `query_for_test`).
-    #[default]
     Pending,
     /// Pinned to a specific rendered or navigated target; never falls back if missing.
     Pinned(EntryId),
     /// Current query matched nothing when evaluated; async arrivals never hijack Enter.
     Empty,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Self::Pending
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
