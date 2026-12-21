@@ -445,7 +445,7 @@ impl Pictures {
 
     pub(super) fn drop_unused_full_res(&mut self) {
         let preview_key = self.preview.as_ref().map(PreviewSession::current_key);
-        let hover_key = self.hover.as_ref().map(|(anchor, _)| anchor.as_str());
+        let hover_key = self.hover.as_ref().map(|hover| hover.key.as_str());
         if let Some(slot) = self.full_res.as_ref()
             && preview_key != Some(slot.key.as_str())
             && hover_key != Some(slot.key.as_str())

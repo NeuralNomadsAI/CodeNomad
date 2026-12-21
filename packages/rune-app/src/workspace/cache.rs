@@ -161,9 +161,14 @@ impl Cache {
             .add_unique_inline_usage(seen, self.composer.recall.is_some())
     }
 
+    pub(super) fn pictures_mut(&mut self) -> &mut crate::chat::Pictures {
+        &mut self.transcript_display.pictures
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub(super) fn revoke_pairing(&mut self) {
         self.composer.picker.set_attachments_supported(false);
+        self.transcript_display.pictures.unbind();
         if let Some(reader) = &self.reader {
             reader.revoke();
         }
@@ -606,7 +611,7 @@ impl Cache {
             .is_some_and(agent::Ui::has_unsaved_form_drafts)
     }
 
-    pub(super) fn disconnect_dead_workspace(&mut self, workspace_id: &str) {
+    pub(crate) fn disconnect_dead_workspace(&mut self, workspace_id: &str) {
         if let Some(commands) = self.commands.take() {
             commands.close();
         }
@@ -616,6 +621,7 @@ impl Cache {
         self.conversation_stream_connected = false;
         self.stream_offline = true;
         self.paging = false;
+        self.transcript_display.pictures.unbind();
         self.shell_panels.disconnect_dead_workspace(workspace_id);
         if let Some(agent) = &mut self.agent {
             agent.mark_scope_missing();

@@ -14,7 +14,7 @@ pub(crate) mod links;
 mod media;
 #[cfg(all(feature = "test-support", target_arch = "wasm32"))]
 pub(crate) use media::browser_fixture as images_fixture;
-pub(crate) use media::reconcile_preview;
+pub(crate) use media::{Pictures, reconcile_preview};
 pub(crate) mod message_actions;
 pub(crate) mod queue;
 pub(crate) mod reader;
