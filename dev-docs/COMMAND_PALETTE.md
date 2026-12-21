@@ -135,14 +135,20 @@ first among commands. Check three decisions separately:
    the captured target takes precedence over the Preferences backend.
    The fixture with only `history-prefetch` omits Stats. The one with
    `service-usage` includes it.
-2. **Which fields match?** The [French catalogue](../crates/rune-theme-codenomad/assets/catalogues/fr.json)
+2. **Why does Stats rank first?** The [French catalogue](../crates/rune-theme-codenomad/assets/catalogues/fr.json)
    supplies `Stats` as the label and `Paramètres` as the settings context.
-   For a multi-word query, [`best_field_match`](../packages/rune-app/src/shell/command_palette/search.rs)
-   prefers a contiguous match for each word, even when a label also
-   matches that word as a subsequence. Compare `stats alpha`: `Stats report`
-   with context `Alpha` ranks above `Alpha status updates`, where `stats`
-   skips the `u` in `status`. Reversing the words gives the same order.
-   A contiguous match for the whole phrase can raise the rank further.
+   [`score_fields`](../packages/rune-app/src/shell/command_palette/search.rs)
+   gives contiguous matches across label and context a `multi_bucket`
+   of 5. Matching both words in a label with a subsequence scores 3.
+   In `stats alpha`, `Stats report` with context `Alpha` therefore beats
+   `Alpha status updates`, where `stats` skips the `u` in `status`.
+   Reversing the words gives the same order. A contiguous match for the
+   whole phrase can raise the rank further.
+
+   To isolate `best_field_match`, search for `updates stats` across two
+   rows labelled `Status updates`. On the row with context `Stats`, the
+   exact context match for `stats` wins over the subsequence in its own
+   label. That row ranks above the one with context `Other`.
 3. **Can the selection open?** In the English click fixture, typing
    `settings stats` leaves Preferences closed. Clicking the row calls
    [`open_palette_section`](../packages/rune-app/src/settings/window.rs),
