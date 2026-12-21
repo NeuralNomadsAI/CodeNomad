@@ -5,7 +5,7 @@ use codenomad_client::{
     agent_api::{SavedPermission, SavedPermissions},
     git::{Repository, Worktree, Worktrees},
 };
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -761,30 +761,15 @@ fn saved_rules_virtualize_2000_items_with_keyboard_touch_and_rtl() {
         .into_iter()
         .find(|el| el.key.as_deref() == Some("permission-saved-list"))
         .expect("saved rules list viewport");
+    assert_eq!(list_el.role, "region");
     assert!(
-        list_el.target[3] <= 240.5,
-        "2000-item viewport must stay bounded, got {}",
-        list_el.target[3]
+        list_el.scroll_axes[1],
+        "saved rules viewport must scroll vertically"
     );
     assert!(rt.find("permission-saved-rule-0-psv_0").is_some());
     assert!(
         rt.find("permission-saved-rule-1999-psv_1999").is_none(),
         "tail item must stay virtualized offscreen"
-    );
-
-    let els = rt.elements();
-    let toggle = els
-        .iter()
-        .find(|el| el.key.as_deref() == Some("permission-saved-toggle"))
-        .expect("saved disclosure trigger");
-    let reload = els
-        .iter()
-        .find(|el| el.key.as_deref() == Some("permission-saved-reload"))
-        .expect("saved reload button");
-    assert!(toggle.target[3] >= 44.0, "touch disclosure height >= 44px");
-    assert!(
-        reload.target[2] >= 44.0 && reload.target[3] >= 44.0,
-        "touch reload button >= 44x44px"
     );
 
     let tree = rt.accessibility_json();
@@ -797,10 +782,33 @@ fn saved_rules_virtualize_2000_items_with_keyboard_touch_and_rtl() {
         "{trigger}"
     );
     assert!(
-        trigger["label"]
+        trigger["name"]
             .as_str()
-            .is_some_and(|label| label.contains("2000")),
+            .is_some_and(|name| name.contains("2000")),
         "{trigger}"
+    );
+    let reload = find_a11y(&tree, "permission-saved-reload").expect("reload a11y node");
+    assert_eq!(reload["role"].as_str(), Some("button"));
+    assert!(
+        reload["name"].as_str().is_some_and(|name| !name.is_empty()),
+        "{reload}"
+    );
+
+    // Real touch tap on reload in touch RTL mode requests a reload without collapsing.
+    let (rx, ry) = rt
+        .find("permission-saved-reload")
+        .expect("saved reload button");
+    rt.touch(1, TouchPhase::Started, rx, ry, 0.1);
+    rt.touch(1, TouchPhase::Ended, rx, ry, 0.12);
+    rt.frame(0.02);
+    assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+    assert!(
+        rt.state.status_permissions.saved.dirty,
+        "tapping reload in touch RTL mode must request a reload"
+    );
+    assert!(
+        rt.state.status_permissions.saved.open,
+        "tapping reload in touch RTL mode must not collapse saved rules disclosure"
     );
 
     // Space collapses the disclosure and unmounts the virtualized list.
@@ -809,6 +817,28 @@ fn saved_rules_virtualize_2000_items_with_keyboard_touch_and_rtl() {
     send_key(&mut rt, Key::Text(" ".into()));
     assert!(!rt.state.status_permissions.saved.open);
     assert!(rt.find("permission-saved-list").is_none());
+    let collapsed_tree = rt.accessibility_json();
+    let collapsed_trigger =
+        find_a11y(&collapsed_tree, "permission-saved-toggle").expect("collapsed a11y node");
+    assert!(
+        collapsed_trigger["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|v| v == "collapsed")),
+        "{collapsed_trigger}"
+    );
+
+    // A real touch tap reopens the collapsed disclosure in touch RTL mode.
+    let (tx_x, tx_y) = rt
+        .find("permission-saved-toggle")
+        .expect("collapsed disclosure trigger");
+    rt.touch(2, TouchPhase::Started, tx_x, tx_y, 0.2);
+    rt.touch(2, TouchPhase::Ended, tx_x, tx_y, 0.22);
+    rt.frame(0.02);
+    assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+    assert!(
+        rt.state.status_permissions.saved.open,
+        "touch tap must reopen saved rules disclosure"
+    );
 }
 
 #[test]

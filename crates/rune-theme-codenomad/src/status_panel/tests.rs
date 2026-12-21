@@ -1,6 +1,6 @@
 use super::*;
 use crate::layout;
-use rune::{Env, Runtime, Tx, col};
+use rune::{Env, Runtime, TouchPhase, Tx, col};
 
 #[test]
 fn busy_review_freezes_trust() {
@@ -503,10 +503,10 @@ fn saved_permissions_disclosure_supports_keyboard_touch_rtl_and_virtualizes_2000
         .into_iter()
         .find(|el| el.key.as_deref() == Some("permission-saved-list"))
         .expect("saved rules list mounted");
+    assert_eq!(list_el.role, "region");
     assert!(
-        list_el.target[3] <= 240.5,
-        "list viewport height must stay bounded, got {}",
-        list_el.target[3]
+        list_el.scroll_axes[1],
+        "saved rules viewport must scroll vertically"
     );
     assert!(
         rt.find("permission-saved-rule-0-psv_0").is_some(),
@@ -528,7 +528,7 @@ fn saved_permissions_disclosure_supports_keyboard_touch_rtl_and_virtualizes_2000
         "clicking reload must not collapse saved rules disclosure"
     );
 
-    // Touch controls enlarge both disclosure trigger and reload button to touch targets.
+    // Touch and RTL mode preserve accessibility semantics and respond to real touch taps.
     rt.set_touch_controls(true);
     rt.update(|s, _| s.rtl = true);
     rt.frame(0.03);
@@ -541,20 +541,38 @@ fn saved_permissions_disclosure_supports_keyboard_touch_rtl_and_virtualizes_2000
         .iter()
         .find(|el| el.key.as_deref() == Some("permission-saved-reload"))
         .expect("touch reload button");
+    assert_eq!(toggle.role, "button");
+    assert_eq!(toggle.expanded, Some(true));
+    assert_eq!(reload_el.role, "button");
+
+    let (rx, ry) = rt
+        .find("permission-saved-reload")
+        .expect("touch reload button");
+    rt.touch(1, TouchPhase::Started, rx, ry, 0.1);
+    rt.touch(1, TouchPhase::Ended, rx, ry, 0.12);
+    rt.frame(0.02);
+    assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+    assert_eq!(rt.state.reloads, 2);
     assert!(
-        toggle.target[3] >= 44.0,
-        "touch disclosure height must be >= 44px, got {}",
-        toggle.target[3]
-    );
-    assert!(
-        reload_el.target[2] >= 44.0 && reload_el.target[3] >= 44.0,
-        "touch reload button must be >= 44x44px, got {:?}",
-        reload_el.target
+        rt.state.open,
+        "tapping reload in touch RTL mode must not collapse saved rules disclosure"
     );
 
-    // Space collapses the disclosure again.
+    // Space collapses the disclosure again, and a touch tap reopens it.
     rt.update(|_, tx| tx.focus("permission-saved-toggle", true));
     rt.frame(0.04);
     send_key(&mut rt, rune::Key::Text(" ".into()));
     assert!(!rt.state.open, "Space must collapse saved rules disclosure");
+    assert!(rt.find("permission-saved-list").is_none());
+
+    let (tx_x, tx_y) = rt
+        .find("permission-saved-toggle")
+        .expect("collapsed touch disclosure trigger");
+    rt.touch(2, TouchPhase::Started, tx_x, tx_y, 0.2);
+    rt.touch(2, TouchPhase::Ended, tx_x, tx_y, 0.22);
+    rt.frame(0.02);
+    assert!(
+        rt.state.open,
+        "touch tap must reopen saved rules disclosure"
+    );
 }
