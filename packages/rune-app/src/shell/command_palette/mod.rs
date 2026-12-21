@@ -6,6 +6,9 @@ mod commands;
 mod export;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod p0_tests;
+mod search;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;
 mod view;

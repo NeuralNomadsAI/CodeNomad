@@ -11,6 +11,12 @@ use rune::{El, KeyEvent, ScrollSpec, Tx, col, row, text};
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
 
+/// Delegates bounded subsequence scoring to Rune Kit's combobox matcher (`score_combobox_match`).
+/// Callers must pass already-lowercased (and folded) query and value strings.
+pub fn score_subsequence(folded_query: &str, folded_value: &str) -> Option<i32> {
+    rune_kit::headless::score_combobox_match(folded_query, folded_value)
+}
+
 const MODAL_MAX_WIDTH: f32 = 672.0;
 const MODAL_BORDER_X: f32 = 2.0;
 const MIN_ROW_TEXT_WIDTH: f32 = 180.0;

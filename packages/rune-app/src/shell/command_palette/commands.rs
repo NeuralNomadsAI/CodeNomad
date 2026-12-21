@@ -1,11 +1,14 @@
-use super::actions;
+use super::{
+    actions,
+    search::{self, FieldRole, MatchRank, PreparedQuery},
+};
 use crate::{
     State, launcher,
     platform::workspace_open::{Editor, WorkspaceTarget},
     settings,
     shell::{
-        directory_browser, launcher_replaces_project, notifications, shortcuts, sidebar, temporary,
-        workspace_open, worktree_dialogs,
+        directory_browser, host_supports_remote_control, launcher_replaces_project, notifications,
+        shortcuts, sidebar, temporary, workspace_open, worktree_dialogs,
     },
     strings::{locale, t},
     workspace,
@@ -49,6 +52,7 @@ pub(super) struct CommandItem {
     pub label: Cow<'static, str>,
     pub description: Option<Cow<'static, str>>,
     pub keywords: Cow<'static, str>,
+    pub context: Option<&'static str>,
     pub category: Category,
     pub shortcut_id: Option<&'static str>,
     pub disabled: bool,
@@ -61,25 +65,25 @@ impl CommandItem {
         (!label.is_empty()).then_some(label)
     }
 
-    fn matches(&self, needle: &str) -> bool {
-        if self.label.to_lowercase().contains(needle) {
-            return true;
-        }
-        if self
-            .description
-            .as_deref()
-            .is_some_and(|desc| desc.to_lowercase().contains(needle))
-        {
-            return true;
-        }
-        if self.category.label().to_lowercase().contains(needle) {
-            return true;
-        }
-        self.keywords
+    fn rank(&self, query: &PreparedQuery) -> Option<MatchRank> {
+        let mut fields = Vec::with_capacity(8);
+        fields.push((FieldRole::Primary, self.label.as_ref()));
+        for kw in self
+            .keywords
             .split(',')
             .map(str::trim)
             .filter(|kw| !kw.is_empty())
-            .any(|kw| kw.to_lowercase().contains(needle))
+        {
+            fields.push((FieldRole::Alias, kw));
+        }
+        if let Some(desc) = self.description.as_deref().filter(|d| !d.is_empty()) {
+            fields.push((FieldRole::Secondary, desc));
+        }
+        fields.push((FieldRole::Context, self.category.label()));
+        if let Some(context) = self.context.filter(|c| !c.is_empty()) {
+            fields.push((FieldRole::Context, context));
+        }
+        query.score_fields(&fields)
     }
 }
 
@@ -97,6 +101,7 @@ fn static_item(
         label: Cow::Borrowed(label),
         description: description.map(Cow::Borrowed),
         keywords: Cow::Borrowed(keywords),
+        context: None,
         category,
         shortcut_id,
         disabled,
@@ -193,6 +198,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                     &[("editor", name)],
                 ))),
                 keywords: Cow::Owned(format!("{name},{editor_keywords}")),
+                context: None,
                 category: Category::Instance,
                 shortcut_id: Some(editor.command_id()),
                 disabled: !can_open_workspace,
@@ -226,15 +232,20 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             .launcher()
             .and_then(|l| l.connection.as_ref())
             .is_some_and(|backend| backend.client.supports("opencode-admin"));
-        items.push(static_item(
-            "switch-to-info",
-            t("settings.opencode.logs.title"),
-            Some(t("settings.opencode.logs.info")),
-            t("commands.instanceInfo.keywords"),
-            Category::Instance,
-            Some("switch-to-info"),
-            !opencode_admin,
-        ));
+        items.push(CommandItem {
+            id: "switch-to-info",
+            label: Cow::Borrowed(t("settings.opencode.logs.title")),
+            description: Some(Cow::Borrowed(t("settings.opencode.logs.info"))),
+            keywords: Cow::Owned(format!(
+                "{},{}",
+                t("settings.nav.opencode"),
+                t("commands.instanceInfo.keywords")
+            )),
+            context: Some(t("settings.title")),
+            category: Category::Instance,
+            shortcut_id: Some("switch-to-info"),
+            disabled: !opencode_admin,
+        });
     }
     if launcher_replaces_project(s)
         && s.screen
@@ -347,6 +358,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 "/compact,{}",
                 t("commands.compactSession.keywords")
             )),
+            context: None,
             category: Category::Session,
             shortcut_id: Some("compact"),
             disabled: !actions::can_compact(s),
@@ -374,6 +386,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             label: Cow::Borrowed(t("commands.undoLastMessage.label")),
             description: Some(Cow::Borrowed(t("commands.undoLastMessage.description"))),
             keywords: Cow::Owned(format!("/undo,{}", t("commands.undoLastMessage.keywords"))),
+            context: None,
             category: Category::Session,
             shortcut_id: Some("undo"),
             disabled: !actions::can_undo(s),
@@ -383,6 +396,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             label: Cow::Borrowed(t("commands.redoLastMessage.label")),
             description: Some(Cow::Borrowed(t("commands.redoLastMessage.description"))),
             keywords: Cow::Owned(format!("/redo,{}", t("commands.redoLastMessage.keywords"))),
+            context: None,
             category: Category::Session,
             shortcut_id: Some("redo"),
             disabled: !actions::can_redo(s),
@@ -494,16 +508,74 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             false,
         ));
     }
-    if has_workspace || settings::bound_backend(s).is_some() {
+    let has_settings_target = has_workspace || settings::bound_backend(s).is_some();
+    if has_settings_target {
+        let settings_context = Some(t("settings.title"));
         items.push(static_item(
             "open-settings",
             t("settings.title"),
             None,
-            t("commands.openAbout.keywords"),
+            t("commands.openSettings.keywords"),
             Category::System,
             None,
             false,
         ));
+        items.push(CommandItem {
+            id: "open-notification-settings",
+            label: Cow::Borrowed(t("commands.openNotificationSettings.label")),
+            description: Some(Cow::Borrowed(t(
+                "commands.openNotificationSettings.description",
+            ))),
+            keywords: Cow::Owned(format!(
+                "{},{}",
+                t("settings.nav.notifications"),
+                t("commands.openNotificationSettings.keywords")
+            )),
+            context: settings_context,
+            category: Category::System,
+            shortcut_id: None,
+            disabled: false,
+        });
+        items.push(CommandItem {
+            id: "open-voice-settings",
+            label: Cow::Borrowed(t("voice.live.settings")),
+            description: Some(Cow::Borrowed(t("commands.openVoiceSettings.description"))),
+            keywords: Cow::Owned(format!(
+                "{},{}",
+                t("settings.nav.voice"),
+                t("commands.openVoiceSettings.keywords")
+            )),
+            context: settings_context,
+            category: Category::System,
+            shortcut_id: None,
+            disabled: false,
+        });
+        if host_supports_remote_control(s) {
+            items.push(CommandItem {
+                id: "open-remote",
+                label: Cow::Borrowed(t("settings.nav.remote")),
+                description: Some(Cow::Borrowed(t("remoteAccess.title"))),
+                keywords: Cow::Owned(format!(
+                    "{},{}",
+                    t("instanceTabs.remote.title"),
+                    t("commands.openRemote.keywords")
+                )),
+                context: settings_context,
+                category: Category::System,
+                shortcut_id: None,
+                disabled: false,
+            });
+        }
+        items.push(CommandItem {
+            id: "open-providers",
+            label: Cow::Borrowed(t("settings.nav.providers")),
+            description: Some(Cow::Borrowed(t("settings.providers.title"))),
+            keywords: Cow::Borrowed(t("commands.openProviders.keywords")),
+            context: settings_context,
+            category: Category::System,
+            shortcut_id: None,
+            disabled: false,
+        });
     }
     if crate::platform::titlebar::available() {
         items.push(static_item(
@@ -551,50 +623,55 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             false,
         ));
     }
-    if has_workspace || settings::bound_backend(s).is_some() {
-        items.push(static_item(
-            "open-sidecars",
-            t("settings.nav.sidecars"),
-            Some(t("sidecars.settings.listTitle")),
-            t("commands.openSidecars.keywords"),
-            Category::System,
-            None,
-            false,
-        ));
+    if has_settings_target {
+        items.push(CommandItem {
+            id: "open-sidecars",
+            label: Cow::Borrowed(t("settings.nav.sidecars")),
+            description: Some(Cow::Borrowed(t("sidecars.settings.listTitle"))),
+            keywords: Cow::Borrowed(t("commands.openSidecars.keywords")),
+            context: Some(t("settings.title")),
+            category: Category::System,
+            shortcut_id: None,
+            disabled: false,
+        });
     }
-    items.push(static_item(
-        "open-about",
-        t("commands.openAbout.label"),
-        Some(t("commands.openAbout.description")),
-        t("commands.openAbout.keywords"),
-        Category::System,
-        Some("open-about"),
-        false,
-    ));
+    items.push(CommandItem {
+        id: "open-about",
+        label: Cow::Borrowed(t("commands.openAbout.label")),
+        description: Some(Cow::Borrowed(t("commands.openAbout.description"))),
+        keywords: Cow::Owned(format!(
+            "{},{}",
+            t("settings.nav.info"),
+            t("commands.openAbout.keywords")
+        )),
+        context: Some(t("settings.title")),
+        category: Category::System,
+        shortcut_id: Some("open-about"),
+        disabled: false,
+    });
 
     items
 }
 
 pub(super) fn filter(query: &str, items: Vec<CommandItem>) -> Vec<CommandItem> {
-    let trimmed = query.trim().to_lowercase();
-    let filtered: Vec<CommandItem> = if trimmed.is_empty() {
-        items
-    } else {
-        items
-            .into_iter()
-            .filter(|item| item.matches(&trimmed))
-            .collect()
-    };
-    let mut ordered = Vec::with_capacity(filtered.len());
+    let mut canonical = Vec::with_capacity(items.len());
     for category in Category::ORDER {
-        ordered.extend(
-            filtered
+        canonical.extend(
+            items
                 .iter()
                 .filter(|item| item.category == category)
                 .cloned(),
         );
     }
-    ordered
+    if query.trim().is_empty() {
+        return canonical;
+    }
+    let indices = search::rank_indices(query, &canonical, |prepared, item| item.rank(prepared));
+    let mut slots: Vec<Option<CommandItem>> = canonical.into_iter().map(Some).collect();
+    indices
+        .into_iter()
+        .filter_map(|index| slots.get_mut(index).and_then(Option::take))
+        .collect()
 }
 
 pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
@@ -685,6 +762,14 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         "open-notifications" => notifications::open_history(s, tx),
         "open-direct" => crate::shell::direct::open_inbox(s, tx),
         "open-settings" => settings::open_preferences(s),
+        "open-notification-settings" => settings::open_notifications(s),
+        "open-voice-settings" => settings::open_voice(s),
+        "open-remote" => {
+            if host_supports_remote_control(s) {
+                settings::open_remote(s);
+            }
+        }
+        "open-providers" => settings::open_providers(s),
         "open-help" => shortcuts::open_help_home(s, tx),
         "open-sponsor" => shortcuts::open_sponsor_page(s, tx),
         "open-about" => shortcuts::open_about(s),
