@@ -14,6 +14,8 @@ impl Ui {
         self.online = false;
         self.permissions_lane.known = false;
         self.forms_lane.known = false;
+        self.permission_detail_job = None;
+        self.purge_permission_detail(None, super::permission_diff::DetailPurge::Guarded);
         self.sync_pending_known();
     }
 
@@ -44,6 +46,7 @@ impl Ui {
     }
 
     pub(crate) fn mark_scope_missing(&mut self) {
+        self.purge_permission_detail(None, super::permission_diff::DetailPurge::All);
         self.permission_reviews.clear();
         self.permission_detail_job = None;
         self.permission_detail_loaded = None;

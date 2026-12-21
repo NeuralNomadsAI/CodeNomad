@@ -145,9 +145,12 @@ fn permission_notice_survives_a_queued_diff_read() {
         let Ok(job) = requests.try_recv() else { break };
         let detail = with_diff("one", "-old\n+new\n");
         let result = match job {
-            PendingJob::PermissionDetail(_, id, generation) => {
-                Result::PermissionDetail(id, generation, Some(detail))
-            }
+            PendingJob::PermissionDetail {
+                id,
+                generation,
+                request_id,
+                ..
+            } => Result::PermissionDetail(id, generation, request_id, Some(detail)),
             PendingJob::Read(generation) => {
                 Result::Permissions(Some(vec![detail, permission("two", true)]), generation)
             }

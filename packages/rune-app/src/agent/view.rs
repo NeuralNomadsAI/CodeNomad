@@ -396,7 +396,7 @@ pub fn view(
             toggle_tooltip,
             on_toggle: Rc::new(crate::screen::action(&scope, |s: &mut State| {
                 if let Some(a) = s.agent.as_mut() {
-                    a.dock_collapsed = !a.dock_collapsed;
+                    a.set_dock_collapsed(!a.dock_collapsed);
                     a.selected_explicit = true;
                 }
             })),
@@ -447,6 +447,10 @@ pub fn view(
                             .selectable(true)
                             .key("permission-message"),
                     );
+                }
+                if let Some(review) = super::permission_diff::permission_review::view(a, &scope, p)
+                {
+                    panel = panel.child(review);
                 }
                 if let Some(diff) = super::permission_diff::view(a, &scope, p) {
                     panel = panel.child(diff);

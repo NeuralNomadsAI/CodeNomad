@@ -163,24 +163,40 @@ fn deferred_permission_source_follows_selection_without_locking_denial() {
         assert!(!ui.can_reply_permission(&ui.permissions[0], "once"));
         ui.select_request("two".into());
     });
-    let generation = match replies.try_recv() {
-        Ok(PendingJob::PermissionDetail(_, id, generation)) if id == "one" => generation,
+    let (generation, request_id) = match replies.try_recv() {
+        Ok(PendingJob::PermissionDetail {
+            id,
+            generation,
+            request_id,
+            ..
+        }) if id == "one" => (generation, request_id),
         _ => panic!("expected detail request for the first selected permission"),
     };
     rt.update(|s, _| {
         let ui = s.agent.as_mut().unwrap();
-        ui.apply_permission_detail("one".into(), generation, Some(with_diff("one", &patch)));
+        ui.apply_permission_detail(
+            "one".into(),
+            generation,
+            request_id,
+            Some(with_diff("one", &patch)),
+        );
         ui.request_permission_detail();
         assert_eq!(ui.permissions[1].diff, Some(PermissionDiff::Deferred));
     });
-    let generation = match replies.try_recv() {
-        Ok(PendingJob::PermissionDetail(_, id, generation)) if id == "two" => generation,
+    let (generation, request_id) = match replies.try_recv() {
+        Ok(PendingJob::PermissionDetail {
+            id,
+            generation,
+            request_id,
+            ..
+        }) if id == "two" => (generation, request_id),
         _ => panic!("expected detail request for the second selected permission"),
     };
     rt.update(|s, _| {
         s.agent.as_mut().unwrap().apply_permission_detail(
             "two".into(),
             generation,
+            request_id,
             Some(with_diff("two", &patch)),
         );
     });

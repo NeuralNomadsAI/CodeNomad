@@ -53,18 +53,20 @@ impl Ui {
         true
     }
 
+    pub(crate) fn set_dock_collapsed(&mut self, collapsed: bool) {
+        self.dock_collapsed = collapsed;
+        if collapsed {
+            self.purge_permission_detail(None, permission_diff::DetailPurge::Guarded);
+        }
+    }
+
     pub fn select_request(&mut self, id: String) {
         if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
             self.mission_question = None;
             self.selected_explicit = true;
             if self.selected != id {
-                if let Some(loaded) = self.permission_detail_loaded.take()
-                    && let Some(previous) = self.permissions.iter_mut().find(|p| p.id == loaded)
-                {
-                    previous.diff = Some(PermissionDiff::Deferred);
-                }
+                self.unload_selected_permission_detail();
                 self.selected = id;
-                self.permission_detail_failed = None;
                 self.request_permission_detail();
             }
         }
@@ -73,12 +75,12 @@ impl Ui {
     pub(crate) fn step_request(&mut self, id: String) {
         let external = self.is_external_request(&id);
         self.select_request(id);
-        self.dock_collapsed = external;
+        self.set_dock_collapsed(external);
     }
 
     pub(crate) fn open_request(&mut self, id: String) {
         self.select_request(id);
-        self.dock_collapsed = false;
+        self.set_dock_collapsed(false);
     }
 
     pub(crate) fn focus_session_request(&mut self, session_id: &str) -> bool {
@@ -213,9 +215,10 @@ impl Ui {
         {
             return false;
         }
-        self.pending_permission_mutation_id = Some(acted_id);
+        self.pending_permission_mutation_id = Some(acted_id.clone());
         self.permissions_lane.generation = generation;
         self.permissions_lane.started = started;
+        self.purge_permission_detail(Some(&acted_id), permission_diff::DetailPurge::Guarded);
         self.attention.invalidate_kind(0);
         self.permissions_lane.busy = true;
         self.permissions_lane.hint_during_job = false;
@@ -486,6 +489,16 @@ impl Ui {
             if self.permission_detail_loaded.as_deref() == Some(id) {
                 self.permission_detail_loaded = None;
             }
+            if self
+                .permission_detail_job
+                .as_ref()
+                .is_some_and(|job| job.id == id)
+            {
+                self.permission_detail_job = None;
+            }
+            if self.permission_detail_failed.as_deref() == Some(id) {
+                self.permission_detail_failed = None;
+            }
         }
         if removed_any {
             self.pending_mutation_rev = self.pending_mutation_rev.wrapping_add(1);
@@ -496,7 +509,8 @@ impl Ui {
     pub(super) fn reconcile_selected(&mut self) {
         let ids = self.ids();
         if ids.is_empty() {
-            self.dock_collapsed = false;
+            self.unload_selected_permission_detail();
+            self.set_dock_collapsed(false);
             self.selected_explicit = false;
             self.selected.clear();
             return;
@@ -525,10 +539,11 @@ impl Ui {
         let next = in_scope_first
             .or_else(|| ids.first().cloned())
             .unwrap_or_default();
-        self.dock_collapsed = self.is_external_request(&next);
+        self.unload_selected_permission_detail();
+        let external = self.is_external_request(&next);
         self.selected_explicit = false;
         self.selected = next;
-        self.permission_detail_failed = None;
+        self.set_dock_collapsed(external);
         self.request_permission_detail();
     }
 }

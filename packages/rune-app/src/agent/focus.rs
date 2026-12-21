@@ -229,6 +229,17 @@ pub(crate) fn focused_control_key(
         {
             return Some((key.to_string(), Some(format!("pending-content-{}", p.id))));
         }
+        if matches!(
+            key,
+            "permission-review-load"
+                | "permission-review-retry"
+                | "permission-review-copy"
+                | "permission-review-previous"
+                | "permission-review-next"
+        ) && p.detail.is_some()
+        {
+            return Some((key.to_string(), Some(format!("pending-content-{}", p.id))));
+        }
         if !p.action.is_empty() && key == rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR {
             return Some((key.to_string(), Some(format!("pending-content-{}", p.id))));
         }
