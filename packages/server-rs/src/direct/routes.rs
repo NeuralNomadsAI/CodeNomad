@@ -50,6 +50,7 @@ fn map_store_error(err: StoreError) -> Error {
         StoreError::NotFound(msg) => crate::error(Status::NOT_FOUND, msg),
         StoreError::Forbidden(msg) => crate::error(Status::FORBIDDEN, msg),
         StoreError::Invalid(msg) => crate::error(Status::BAD_REQUEST, msg),
+        StoreError::Conflict(msg) => crate::error(Status::CONFLICT, msg),
         StoreError::Io(detail) => {
             eprintln!("direct thread storage failed: {detail}");
             crate::error(Status::INTERNAL_SERVER_ERROR, "Direct thread storage failed")

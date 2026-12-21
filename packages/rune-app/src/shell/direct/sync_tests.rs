@@ -336,3 +336,413 @@ fn preferences_bind_preserves_other_backend_updates_and_agent_hint_respects_peer
         s.shell.direct.list_in_flight = None;
     });
 }
+
+#[test]
+fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
+    use super::submit_draft_reply;
+    use codenomad_client::direct::{
+        DeliveryState, DeliveryStatus, DirectMessage, Error, Sender, SourceRef,
+    };
+    use rune::edit::TextEdit;
+
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    let sr1 = SourceRef {
+        kind: "visa".into(),
+        id: "Q1".into(),
+        version: Some("v1".into()),
+    };
+    let sr2 = SourceRef {
+        kind: "visa".into(),
+        id: "Q2".into(),
+        version: Some("v1".into()),
+    };
+    let q1 = agent_msg(
+        "dth_q",
+        "dmsg_q1",
+        MessageKind::Question,
+        "Confirm step 1?",
+        vec![],
+        Some(sr1.clone()),
+    );
+    let q2 = agent_msg(
+        "dth_q",
+        "dmsg_q2",
+        MessageKind::Question,
+        "Confirm step 2?",
+        vec![],
+        Some(sr2.clone()),
+    );
+
+    rt.update(|s, tx| {
+        let backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        s.shell.direct.bound = Some(backend.clone());
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend);
+        }
+        s.shell.direct.opened = true;
+        s.shell.direct.view = View::Thread("dth_q".into());
+        s.shell
+            .direct
+            .apply_thread(make_thread("dth_q", "Orion", 1, vec![q1.clone()]));
+        s.shell
+            .direct
+            .drafts
+            .insert("dth_q".into(), TextEdit::new("OK"));
+
+        // 1. Send "OK" for Q1, simulate transport failure (Q1 NOT persisted on server).
+        submit_draft_reply(s, tx);
+        let req1 = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        assert_eq!(req1.in_reply_to.as_deref(), Some("dmsg_q1"));
+        assert_eq!(req1.source_ref.as_ref(), Some(&sr1));
+        let cid1 = req1.client_message_id.clone();
+
+        let (err_tx, err_rx) = codenomad_client::bounded(1);
+        err_tx.try_send(Err(Error::Unavailable)).unwrap();
+        s.shell
+            .direct
+            .send_in_flight
+            .get_mut("dth_q")
+            .unwrap()
+            .rx = err_rx;
+        poll(s, tx);
+        assert!(s.shell.direct.send_error.is_some());
+
+        // 2. Genuine retry of Q1 with same text, target, and sourceRef reuses cid1.
+        submit_draft_reply(s, tx);
+        let req_retry = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        assert_eq!(req_retry.client_message_id, cid1);
+        assert_eq!(req_retry.in_reply_to.as_deref(), Some("dmsg_q1"));
+        assert_eq!(req_retry.source_ref.as_ref(), Some(&sr1));
+
+        let (err_tx2, err_rx2) = codenomad_client::bounded(1);
+        err_tx2.try_send(Err(Error::Unavailable)).unwrap();
+        s.shell
+            .direct
+            .send_in_flight
+            .get_mut("dth_q")
+            .unwrap()
+            .rx = err_rx2;
+        poll(s, tx);
+
+        // 3. Q1 was NOT recorded, then Q2 arrives: sending identical "OK" targets Q2 with a NEW cid.
+        s.shell.direct.apply_thread(make_thread(
+            "dth_q",
+            "Orion",
+            2,
+            vec![q1.clone(), q2.clone()],
+        ));
+        submit_draft_reply(s, tx);
+        let req_q2_unrecorded = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        assert_eq!(req_q2_unrecorded.in_reply_to.as_deref(), Some("dmsg_q2"));
+        assert_eq!(req_q2_unrecorded.source_ref.as_ref(), Some(&sr2));
+        assert_ne!(
+            req_q2_unrecorded.client_message_id, cid1,
+            "new reply to Q2 must not reuse Q1's failed clientMessageId when Q1 was not recorded"
+        );
+        let cid_q2 = req_q2_unrecorded.client_message_id.clone();
+
+        // 4. Simulate transport failure AFTER the server already recorded Q2's reply, followed by
+        //    a thread refresh containing that persisted reply and a new Q3.
+        let (err_tx3, err_rx3) = codenomad_client::bounded(1);
+        err_tx3.try_send(Err(Error::Unavailable)).unwrap();
+        s.shell
+            .direct
+            .send_in_flight
+            .get_mut("dth_q")
+            .unwrap()
+            .rx = err_rx3;
+        poll(s, tx);
+        assert!(s.shell.direct.pending_retry_client_id.contains_key("dth_q"));
+
+        let persisted_q2_reply = DirectMessage {
+            id: "dmsg_u2".into(),
+            thread_id: "dth_q".into(),
+            sender: Sender::User,
+            kind: MessageKind::Reply,
+            text: "OK".into(),
+            choices: vec![],
+            in_reply_to: Some("dmsg_q2".into()),
+            choice_id: None,
+            source_ref: Some(sr2.clone()),
+            client_message_id: Some(cid_q2.clone()),
+            device_id: None,
+            created_at: 2_000,
+            delivery: Some(DeliveryState {
+                status: DeliveryStatus::Delivered,
+                opencode_message_id: "msg_persisted_2".into(),
+                delivered_at: Some(2_001),
+                error: None,
+                attempts: 1,
+            }),
+        };
+        let q3 = agent_msg(
+            "dth_q",
+            "dmsg_q3",
+            MessageKind::Question,
+            "Confirm step 3?",
+            vec![],
+            Some(sr1.clone()),
+        );
+        s.shell.direct.apply_thread(make_thread(
+            "dth_q",
+            "Orion",
+            1,
+            vec![q1.clone(), q2.clone(), persisted_q2_reply.clone(), q3],
+        ));
+        assert!(
+            !s.shell.direct.pending_retry_client_id.contains_key("dth_q"),
+            "apply_thread must retire pending retry once its clientMessageId is persisted"
+        );
+        assert_eq!(
+            s.shell
+                .direct
+                .drafts
+                .get("dth_q")
+                .map(|d| d.text.as_str()),
+            Some(""),
+            "apply_thread must clear the untouched matching draft once persisted"
+        );
+        assert!(
+            s.shell.direct.send_error.is_none(),
+            "apply_thread must clear stale send error once the reply is delivered"
+        );
+
+        s.shell
+            .direct
+            .drafts
+            .insert("dth_q".into(), TextEdit::new("OK"));
+        submit_draft_reply(s, tx);
+        let req_q3 = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        assert_eq!(req_q3.in_reply_to.as_deref(), Some("dmsg_q3"));
+        assert_ne!(
+            req_q3.client_message_id, cid_q2,
+            "replying after persisted Q2 reply must use a fresh clientMessageId"
+        );
+
+        // 5. Server 409 Conflict clears the conflicting clientMessageId and dispatches a refresh.
+        s.shell.direct.thread_in_flight = None;
+        let (conflict_tx, conflict_rx) = codenomad_client::bounded(1);
+        conflict_tx.try_send(Err(Error::Conflict)).unwrap();
+        s.shell
+            .direct
+            .send_in_flight
+            .get_mut("dth_q")
+            .unwrap()
+            .rx = conflict_rx;
+        poll(s, tx);
+        assert!(!s.shell.direct.pending_retry_client_id.contains_key("dth_q"));
+        assert_eq!(
+            s.shell
+                .direct
+                .thread_in_flight
+                .as_ref()
+                .map(|f| f.thread_id.as_str()),
+            Some("dth_q"),
+            "409 Conflict must trigger a thread refresh on the same poll tick"
+        );
+
+        // 6. Free-form reply (no unanswered question, in_reply_to = None) also reconciles via
+        //    apply_thread so a later identical free-form message gets a fresh clientMessageId.
+        s.shell.direct.apply_thread(make_thread(
+            "dth_q",
+            "Orion",
+            0,
+            vec![agent_msg(
+                "dth_q",
+                "dmsg_info",
+                MessageKind::Info,
+                "Heads up",
+                vec![],
+                None,
+            )],
+        ));
+        s.shell
+            .direct
+            .drafts
+            .insert("dth_q".into(), TextEdit::new("OK"));
+        submit_draft_reply(s, tx);
+        let free1 = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        assert!(free1.in_reply_to.is_none());
+        let (err_free_tx, err_free_rx) = codenomad_client::bounded(1);
+        err_free_tx.try_send(Err(Error::Unavailable)).unwrap();
+        s.shell
+            .direct
+            .send_in_flight
+            .get_mut("dth_q")
+            .unwrap()
+            .rx = err_free_rx;
+        poll(s, tx);
+        s.shell.direct.apply_thread(make_thread(
+            "dth_q",
+            "Orion",
+            0,
+            vec![DirectMessage {
+                client_message_id: Some(free1.client_message_id.clone()),
+                in_reply_to: None,
+                source_ref: None,
+                ..persisted_q2_reply
+            }],
+        ));
+        s.shell
+            .direct
+            .drafts
+            .insert("dth_q".into(), TextEdit::new("OK"));
+        submit_draft_reply(s, tx);
+        let free2 = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        assert_ne!(
+            free2.client_message_id, free1.client_message_id,
+            "second identical free-form message after persisted first reply must use a fresh clientMessageId"
+        );
+        s.shell.direct.send_in_flight.clear();
+        s.shell.direct.thread_in_flight = None;
+        s.shell.direct.list_in_flight = None;
+
+        // 7. A refreshed snapshot showing DeliveryStatus::Pending must NOT retire pending draft
+        //    or choice retry IDs, whereas Failed retires the draft (inline Retry takes over) while
+        //    keeping send_error and keeping pending_choice_client_id.
+        let choice_q = agent_msg(
+            "dth_p",
+            "dmsg_cp1",
+            MessageKind::Decision,
+            "Approve?",
+            vec![codenomad_client::direct::Choice {
+                id: "approve".into(),
+                label: "Approve".into(),
+            }],
+            Some(sr1.clone()),
+        );
+        s.shell.direct.view = View::Thread("dth_p".into());
+        s.shell
+            .direct
+            .apply_thread(make_thread("dth_p", "Orion", 1, vec![choice_q.clone()]));
+        s.shell
+            .direct
+            .drafts
+            .insert("dth_p".into(), TextEdit::new("Yes"));
+        submit_draft_reply(s, tx);
+        let p_req = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        let p_cid = p_req.client_message_id.clone();
+        let choice_key = ("dth_p".to_owned(), "dmsg_cp1".to_owned(), "approve".to_owned());
+        s.shell
+            .direct
+            .pending_choice_client_id
+            .insert(choice_key.clone(), "cid-choice-pending".into());
+
+        // 7a. apply_thread arrives while send_in_flight is STILL active -> defers reconciliation
+        //     until send settles, then reconciles on transport failure.
+        let pending_msg = DirectMessage {
+            id: "dmsg_up1".into(),
+            thread_id: "dth_p".into(),
+            sender: Sender::User,
+            kind: MessageKind::Reply,
+            text: "Yes".into(),
+            choices: vec![],
+            in_reply_to: Some("dmsg_cp1".into()),
+            choice_id: None,
+            source_ref: Some(sr1.clone()),
+            client_message_id: Some(p_cid.clone()),
+            device_id: None,
+            created_at: 3_000,
+            delivery: Some(DeliveryState {
+                status: DeliveryStatus::Pending,
+                opencode_message_id: "msg_pending_1".into(),
+                delivered_at: None,
+                error: None,
+                attempts: 0,
+            }),
+        };
+        let pending_choice_msg = DirectMessage {
+            id: "dmsg_uc1".into(),
+            client_message_id: Some("cid-choice-pending".into()),
+            choice_id: Some("approve".into()),
+            ..pending_msg.clone()
+        };
+        s.shell.direct.apply_thread(make_thread(
+            "dth_p",
+            "Orion",
+            1,
+            vec![
+                choice_q.clone(),
+                pending_msg.clone(),
+                pending_choice_msg.clone(),
+            ],
+        ));
+        assert!(s.shell.direct.pending_retry_client_id.contains_key("dth_p"));
+        let (p_err_tx, p_err_rx) = codenomad_client::bounded(1);
+        p_err_tx.try_send(Err(Error::Unavailable)).unwrap();
+        s.shell
+            .direct
+            .send_in_flight
+            .get_mut("dth_p")
+            .unwrap()
+            .rx = p_err_rx;
+        poll(s, tx);
+        // DeliveryStatus::Pending must preserve pending_retry_client_id, draft, send_error, and choice ID.
+        assert!(
+            s.shell.direct.pending_retry_client_id.contains_key("dth_p"),
+            "Pending snapshot must preserve pending_retry_client_id for idempotent retry"
+        );
+        assert_eq!(
+            s.shell.direct.drafts.get("dth_p").map(|d| d.text.as_str()),
+            Some("Yes")
+        );
+        assert!(s.shell.direct.send_error.is_some());
+        assert!(
+            s.shell
+                .direct
+                .pending_choice_client_id
+                .contains_key(&choice_key),
+            "Pending choice snapshot must preserve pending_choice_client_id"
+        );
+
+        // 7b. Transitioning the persisted messages to Failed retires the draft retry ID (inline
+        //     Retry button takes over) while preserving send_error and pending_choice_client_id.
+        let mut failed_msg = pending_msg.clone();
+        failed_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Failed;
+        let mut failed_choice_msg = pending_choice_msg.clone();
+        failed_choice_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Failed;
+        s.shell.direct.apply_thread(make_thread(
+            "dth_p",
+            "Orion",
+            1,
+            vec![choice_q.clone(), failed_msg, failed_choice_msg],
+        ));
+        assert!(!s.shell.direct.pending_retry_client_id.contains_key("dth_p"));
+        assert_eq!(
+            s.shell.direct.drafts.get("dth_p").map(|d| d.text.as_str()),
+            Some("")
+        );
+        assert!(
+            s.shell.direct.send_error.is_some(),
+            "Failed snapshot must keep send_error visible"
+        );
+        assert!(
+            s.shell
+                .direct
+                .pending_choice_client_id
+                .contains_key(&choice_key),
+            "Failed choice snapshot must retain pending_choice_client_id for choice re-click retry"
+        );
+
+        // 7c. Once choice transitions to Delivered, pending_choice_client_id is retired.
+        let mut delivered_choice_msg = pending_choice_msg;
+        delivered_choice_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Delivered;
+        s.shell.direct.apply_thread(make_thread(
+            "dth_p",
+            "Orion",
+            0,
+            vec![choice_q, delivered_choice_msg],
+        ));
+        assert!(
+            !s.shell
+                .direct
+                .pending_choice_client_id
+                .contains_key(&choice_key),
+            "Delivered choice snapshot must retire pending_choice_client_id"
+        );
+
+        s.shell.direct.send_in_flight.clear();
+        s.shell.direct.thread_in_flight = None;
+        s.shell.direct.list_in_flight = None;
+    });
+}

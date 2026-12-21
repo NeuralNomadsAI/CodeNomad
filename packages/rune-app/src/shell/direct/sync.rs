@@ -125,7 +125,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .direct
                         .pending_retry_client_id
                         .get(&tid)
-                        .is_some_and(|(_, pending_cid)| pending_cid == &flight.client_message_id);
+                        .is_some_and(|pending| {
+                            pending.client_message_id == flight.client_message_id
+                        });
                     if matched_draft {
                         s.shell.direct.pending_retry_client_id.remove(&tid);
                         if let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
@@ -152,7 +154,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.shell
                         .direct
                         .pending_retry_client_id
-                        .retain(|_, (_, cid)| cid != &flight.client_message_id);
+                        .retain(|_, pending| pending.client_message_id != flight.client_message_id);
                 }
                 s.shell.direct.apply_thread(resp.thread);
                 if !delivered {
@@ -173,8 +175,25 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     && let Some(backend) = current.as_ref()
                 {
                     crate::shell::handle_unauthorized(s, backend);
+                } else if err == Error::Conflict {
+                    s.shell
+                        .direct
+                        .pending_retry_client_id
+                        .retain(|_, pending| pending.client_message_id != flight.client_message_id);
+                    s.shell
+                        .direct
+                        .pending_choice_client_id
+                        .retain(|_, cid| cid != &flight.client_message_id);
+                    if active_backend(s).is_some() {
+                        if matches!(&s.shell.direct.view, View::Thread(active) if active == &tid) {
+                            s.shell.direct.thread_dirty = Some(tid.clone());
+                        } else {
+                            s.shell.direct.list_dirty = true;
+                        }
+                    }
                 }
-                s.shell.direct.send_error = Some((tid, "direct.error.send"));
+                s.shell.direct.send_error = Some((tid.clone(), "direct.error.send"));
+                s.shell.direct.reconcile_pending_with_cached_thread(&tid);
                 changed = true;
             }
             Ok(_) => {}
@@ -182,7 +201,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.shell.direct.send_in_flight.insert(tid, flight);
             }
             Err(TryRecvError::Closed) => {
-                s.shell.direct.send_error = Some((tid, "direct.error.send"));
+                s.shell.direct.send_error = Some((tid.clone(), "direct.error.send"));
+                s.shell.direct.reconcile_pending_with_cached_thread(&tid);
                 changed = true;
             }
         }

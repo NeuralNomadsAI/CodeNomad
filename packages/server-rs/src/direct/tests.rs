@@ -24,29 +24,33 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug)]
-struct PromptCall {
-    session_id: String,
-    directory: Option<String>,
-    body: Value,
+pub(super) struct PromptCall {
+    pub(super) session_id: String,
+    pub(super) directory: Option<String>,
+    pub(super) body: Value,
 }
 
 #[derive(Default)]
-struct FakeOpenCodeState {
-    prompts: Mutex<Vec<PromptCall>>,
-    env_puts: Mutex<Vec<String>>,
-    recorded_ids: Mutex<Vec<(String, String)>>,
-    override_session_dir: Mutex<Option<String>>,
-    relocate_after_env_put: Mutex<Option<String>>,
-    reconcile_payload_override: Mutex<Option<Value>>,
-    supervised_session: AtomicBool,
-    switch_to_supervised_after_env_put: AtomicBool,
-    fail_next_prompt_after_record: AtomicBool,
-    fail_next_prompt_before_record: AtomicBool,
-    unmarked_missing_404: AtomicBool,
-    prompt_delay_ms: AtomicUsize,
+pub(super) struct FakeOpenCodeState {
+    pub(super) prompts: Mutex<Vec<PromptCall>>,
+    pub(super) env_puts: Mutex<Vec<String>>,
+    pub(super) recorded_ids: Mutex<Vec<(String, String)>>,
+    pub(super) override_session_dir: Mutex<Option<String>>,
+    pub(super) relocate_after_env_put: Mutex<Option<String>>,
+    pub(super) override_created_at: Mutex<Option<u64>>,
+    pub(super) change_created_at_after_env_put: Mutex<Option<u64>>,
+    pub(super) env_put_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    pub(super) prompt_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    pub(super) reconcile_payload_override: Mutex<Option<Value>>,
+    pub(super) supervised_session: AtomicBool,
+    pub(super) switch_to_supervised_after_env_put: AtomicBool,
+    pub(super) fail_next_prompt_after_record: AtomicBool,
+    pub(super) fail_next_prompt_before_record: AtomicBool,
+    pub(super) unmarked_missing_404: AtomicBool,
+    pub(super) prompt_delay_ms: AtomicUsize,
 }
 
-async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::PathBuf, tokio::task::JoinHandle<()>) {
+pub(super) async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::PathBuf, tokio::task::JoinHandle<()>) {
     let root = crate::shared::test_dir("direct-channel");
     let opened = root.join("workspace");
     fs::create_dir_all(&opened).unwrap();
@@ -71,10 +75,17 @@ async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::PathBuf, tokio
                         .clone()
                         .unwrap_or_else(|| dir_a.to_string_lossy().into_owned());
                     match id.as_str() {
-                        "ses_orion_a" | "ses_orion_b" => {
+                        "ses_orion_a"
+                        | "ses_orion_b"
+                        | "ses_orion_guard_idem"
+                        | "ses_orion_guard_fence"
+                        | "ses_orion_guard_drift"
+                        | "ses_orion_guard_deleted" => {
+                            let created =
+                                fake_session.override_created_at.lock().unwrap().unwrap_or(1_700_000_000_000u64);
                             let mut data = json!({
                                 "id": id,
-                                "time": { "created": 1_700_000_000_000u64 },
+                                "time": { "created": created },
                                 "location": { "directory": dir },
                             });
                             if fake_session.supervised_session.load(Ordering::SeqCst) {
@@ -106,8 +117,16 @@ async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::PathBuf, tokio
                 let fake_env = fake_env.clone();
                 async move {
                     fake_env.env_puts.lock().unwrap().push(id);
+                    let gate = fake_env.env_put_gate.lock().unwrap().take();
+                    if let Some((entered, release)) = gate {
+                        let _ = entered.send(());
+                        let _ = release.await;
+                    }
                     if let Some(foreign_dir) = fake_env.relocate_after_env_put.lock().unwrap().take() {
                         *fake_env.override_session_dir.lock().unwrap() = Some(foreign_dir);
+                    }
+                    if let Some(next_created) = fake_env.change_created_at_after_env_put.lock().unwrap().take() {
+                        *fake_env.override_created_at.lock().unwrap() = Some(next_created);
                     }
                     if fake_env.switch_to_supervised_after_env_put.swap(false, Ordering::SeqCst) {
                         fake_env.supervised_session.store(true, Ordering::SeqCst);
@@ -146,6 +165,11 @@ async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::PathBuf, tokio
                     let delay = fake_post.prompt_delay_ms.load(Ordering::Relaxed);
                     if delay > 0 {
                         tokio::time::sleep(Duration::from_millis(delay as u64)).await;
+                    }
+                    let gate = fake_post.prompt_gate.lock().unwrap().take();
+                    if let Some((entered, release)) = gate {
+                        let _ = entered.send(());
+                        let _ = release.await;
                     }
                     let directory = headers
                         .get("x-opencode-directory")
@@ -220,7 +244,7 @@ async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::PathBuf, tokio
     (app, fake, opened, server)
 }
 
-async fn call_route(
+pub(super) async fn call_route(
     app: &Shared,
     method: Method,
     path: &str,
