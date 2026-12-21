@@ -888,3 +888,109 @@ fn scalar_question_custom_editor_is_multiline_and_keeps_guard_ime_and_multiselec
         "a b"
     );
 }
+
+fn find_a11y_role<'a>(
+    tree: &'a rune::rune_json::Value,
+    role: &str,
+) -> Option<&'a rune::rune_json::Value> {
+    if tree["role"] == role {
+        return Some(tree);
+    }
+    tree["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| find_a11y_role(child, role))
+}
+
+fn has_a11y_action(node: &rune::rune_json::Value, action: &str) -> bool {
+    node["actions"]
+        .as_array()
+        .is_some_and(|actions| actions.iter().any(|a| a == action))
+}
+
+#[test]
+fn verified_question_renders_safe_prompt_markdown_and_keeps_shortcuts_while_unmarked_form_stays_plain()
+ {
+    let mount_prompt = |id: &str, desc: &str, kind: Option<FormKind>| {
+        runtime_with_channels(
+            |ui| {
+                let mut field = single_choice_field("q0");
+                field["description"] = json!(desc);
+                let mut form = question_form(id, vec![field]);
+                form.kind = kind;
+                ui.forms = vec![form];
+                crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+                ui.selected = id.into();
+            },
+            view_en,
+        )
+    };
+
+    let safe_desc = "Choose mode:\n\n- [ ] Use `fast` or **deep**";
+    let (mut rt, _perm_rx, form_rx) = mount_prompt("q-md", safe_desc, Some(FormKind::Question));
+    let tree = rt.accessibility_json();
+    let fields = a11y_node(&tree, "pending-fields").expect("pending-fields");
+    assert!(find_a11y_role(fields, "list").is_some());
+    let task = find_a11y_role(fields, "check-box").expect("read-only task check-box");
+    assert!(
+        !has_a11y_action(task, "click") && !has_a11y_action(task, "focus"),
+        "rendered Question task checkbox must stay read-only"
+    );
+    assert!(find_a11y_role(fields, "link").is_none());
+
+    // Keyboard choice shortcuts remain unaffected with rendered Markdown above the options.
+    let fast_key = crate::agent_forms::string_option_key("q0", "fast");
+    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
+    rt.frame(0.85);
+    send_key(&mut rt, Key::Text("1".into()), Mods::default());
+    match form_rx.try_recv() {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
+            assert_eq!(id, "q-md");
+            assert_eq!(answer, json!({"q0": "fast"}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
+        }
+        other => panic!("expected Question Answer, got {}", other.is_ok()),
+    }
+
+    // Verified Question preserves leading indentation before admission (4-space indented code
+    // block), and same-ID replacement with unsafe link + 2 leading spaces invalidates memo and
+    // falls back to exact untrimmed raw text.
+    let (mut rt_replace, _, _) =
+        mount_prompt("q-md-same", "    cargo test", Some(FormKind::Question));
+    let indent_tree = rt_replace.accessibility_json();
+    let indent_fields = a11y_node(&indent_tree, "pending-fields").expect("pending-fields");
+    assert!(find_a11y_role(indent_fields, "code").is_some());
+
+    let unsafe_desc = "  **See** [docs](https://example.com/guide)  ";
+    rt_replace.update(|s, _| {
+        let a = s.agent.as_mut().unwrap();
+        let mut field = single_choice_field("q0");
+        field["description"] = json!(unsafe_desc);
+        a.forms = vec![question_form("q-md-same", vec![field])];
+        crate::agent_forms::seed(&a.forms, &mut a.drafts);
+    });
+    rt_replace.frame(0.02);
+    let fb_tree = rt_replace.accessibility_json();
+    let fb_fields = a11y_node(&fb_tree, "pending-fields").expect("pending-fields");
+    assert!(find_a11y_role(fb_fields, "code").is_none());
+    assert!(find_a11y_role(fb_fields, "link").is_none());
+    assert!(
+        rt_replace
+            .elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(unsafe_desc))
+    );
+
+    // Unmarked Form (kind: None) with identical Markdown keeps plain text unchanged.
+    let (rt_plain, _, _) = mount_prompt("f-md-plain", safe_desc, None);
+    let plain_tree = rt_plain.accessibility_json();
+    let plain_fields = a11y_node(&plain_tree, "pending-fields").expect("pending-fields");
+    assert!(find_a11y_role(plain_fields, "list").is_none());
+    assert!(find_a11y_role(plain_fields, "check-box").is_none());
+    assert!(
+        rt_plain
+            .elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(safe_desc))
+    );
+}

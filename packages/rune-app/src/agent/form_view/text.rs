@@ -159,6 +159,12 @@ pub(super) fn field_description(field: &serde_json::Value) -> Option<&str> {
         .filter(|desc| !desc.is_empty())
 }
 
+pub(super) fn raw_field_description(field: &serde_json::Value) -> Option<&str> {
+    field["description"]
+        .as_str()
+        .filter(|desc| !desc.trim().is_empty())
+}
+
 fn is_websearch_provider_form(form: &Form) -> bool {
     if !form.infer_websearch || form.fields.len() != 1 {
         return false;

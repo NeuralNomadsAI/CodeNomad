@@ -136,7 +136,20 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         if show_heading {
             body = body.child(form_controls::field_heading(&field_name, required));
         }
-        if let Some(desc) = field_desc {
+        if is_question {
+            if let Some(raw_desc) = text::raw_field_description(field) {
+                let prompt_key = format!(
+                    "question-prompt:{}:{}:{}:{key}",
+                    form.id.len(),
+                    form.id,
+                    key.len()
+                );
+                body = body.child(form_controls::question_prompt_markdown(
+                    &prompt_key,
+                    raw_desc,
+                ));
+            }
+        } else if let Some(desc) = field_desc {
             body = body.child(form_controls::question_prompt(desc));
         }
         let group_key = agent_forms::field_group_key(key);

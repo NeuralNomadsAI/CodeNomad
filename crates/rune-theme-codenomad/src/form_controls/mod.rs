@@ -3,6 +3,7 @@ mod buttons;
 mod clamp;
 mod fields;
 mod options;
+mod prompt_markdown;
 #[cfg(test)]
 #[path = "../form_controls_tests.rs"]
 mod tests;
@@ -20,6 +21,7 @@ pub use options::{
     OPTION_DESCRIPTION_INITIAL_CHARS, OPTION_DESCRIPTION_REVEAL_STEP, checkbox_group,
     checkbox_option, option_description_window, radio_group, radio_option,
 };
+pub use prompt_markdown::question_prompt_markdown;
 pub use text_edit::{
     bounded_textarea, build_text_input, build_textarea, form_number_input, form_text_input,
     form_textarea, question_custom_textarea,

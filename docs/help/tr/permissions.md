@@ -25,6 +25,8 @@ OpenCode soruları, Formları ve izin istekleri, konuşma dökümündeki bekleye
 
 Genişletilmiş yerel bir soruda metin alanları dışındayken `1`–`9` bir seçenek seçer: tek sorulu tek seçimde rakam hemen gönderir, çoklu seçimde seçeneği açıp kapatır ve sonraki numara özel yanıt alanına odaklanır. `Shift+Enter` göndermeden seçer veya değiştirir; `Enter` ilerler ya da her sorunun yanıtı olduğunda gönderir. Tek seçimli bir sorunun özel yanıt alanında `Enter` ve `Shift+Enter` yeni satır ekler, `Ctrl+Enter` / `Cmd+Enter` ise herhangi bir alandan gönderir. Bir soru geldikten, değiştikten veya yeniden açıldıktan sonraki 800 ms boyunca klavyeyle gönderme yoksayılır; panel içinde daha önce bilinçli bir etkileşim yapılırsa bu koruma erken kalkar. İşaretçi kontrolleri, izinler ve diğer Formlar değişmeden kalır.
 
+Yerel soru metinleri 10.000 karaktere kadar salt okunur basit Markdown (vurgu, listeler, alıntılar, satır içi kod ve düz kod blokları) olarak gösterilir; etkileşimli bağlantılar, onay kutuları veya harici medya olmadan düz metin olarak seçilip kopyalanabilir. Bağlantı, görsel, tablo, ham HTML, diyagram içeren veya daha uzun metinler eksiksiz düz metin olarak gösterilir; diğer Formlar düz metin olarak kalır.
+
 Kısmi yanıtlar ve ret taslakları çalışan istemcide kuyruk yenilemeleri ve konuşma değişimleri boyunca korunur. Bunlar gönderilmiş karar veya istemci verileri temizlendikten sonra kurtarma garantisi değildir.
 
 Bazı Formlar, tarayıcı akışı için **Harici formu aç** sağlar. Açılan sayfayı başarılı bir yanıt olarak değerlendirmek yerine isteğin talimatlarını izleyin ve durumuna geri dönün. Rastgele sağlayıcı/yetkilendirme Formlarının mutlaka konuşma eserleri olması gerekmez.
