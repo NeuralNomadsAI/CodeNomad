@@ -329,6 +329,28 @@ obstructing parent or to undo a staged deletion if a worktree entry occupies
 that path
 (`packages/rune-app/src/git/actions.rs`, `packages/server-rs/src/git/discard.rs`).
 
+## Why does a complete search return part of a line?
+
+`truncated` describes the search across files and matching lines. Each
+line has a separate excerpt budget. In the [server tests](../packages/server-rs/src/files/content_search/tests.rs),
+`src/a.txt` has two matching lines. With `limit=2`, both fit and
+`truncated` is false. With `limit=1`, the [scanner](../packages/server-rs/src/files/content_search/scan.rs)
+finds a second matching line, omits it and sets `truncated` to true.
+
+To check a highlight, slice the returned `text` using the half-open UTF-8
+byte ranges in `submatches`. In `long_line_excerpt_stays_utf8_bounded_and_includes_full_match`,
+`NEEDLE` starts after 220 copies of `é` (440 bytes). The
+[matcher](../packages/server-rs/src/files/content_search/matcher.rs)
+keeps 120 bytes of leading context in this example. The range in the
+excerpt is `120..126`. Use `path` and the one-based `line` to locate the
+source line.
+
+Case conversion can change the byte count too. In `İi`, lowercasing `İ`
+produces `i` plus a combining dot. A case-insensitive search for `i` skips
+that partial match and returns `2..3` for the final `i`. The
+[client decoder](../crates/codenomad-client/src/files/content_search.rs)
+rejects ranges that split a UTF-8 character or overlap a previous match.
+
 ## Backend boundaries
 
 - List, preview, search and Git requests use the occurrence's backend.
@@ -406,12 +428,12 @@ that path
   identities prevent loop or duplicate traversal. VCS directories (`.git`,
   `.hg`, `.svn`), default ignored build/dependency directories, `.ignore`
   rules, and project `.gitignore` rules (when `respectGitignore` is enabled)
-  are excluded. Explicit ceilings cap concurrency (4 in-flight searches,
-  returning 503 with `Retry-After: 1` when saturated), scanned files (10,000),
-  scanned bytes (64 MiB), visited directories (5,000), duration (5 s), response
-  size (512 KiB), excerpt length (400 bytes, expanded to cover a longer match),
-  and submatches per line (32), with drop cancellation and `truncated: true`
-  when exploration or results stop at any ceiling. Each match returns a
+  are excluded. Four searches can run at once; saturation returns 503 with
+  `Retry-After: 1`. Dropping a request signals cancellation. `truncated: true`
+  indicates that a scan budget (10,000 files, 64 MiB, 5,000 directories or
+  5 s), the response budget (512 KiB) or the result limit stopped the scan.
+  Each line contributes up to 32 matches within an excerpt of 400 bytes,
+  expanded to fit a longer first match. Each matching line returns a
   preview-valid relative `path`, 1-based `line` (initial UTF-8 BOM stripped;
   `\r\n`, `\n` and `\r` each count as one line break), a terminator-free UTF-8
   `text` excerpt, and sorted disjoint non-empty UTF-8 byte ranges `submatches`
