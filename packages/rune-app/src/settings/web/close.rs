@@ -37,6 +37,7 @@ pub(super) fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         || panel.sidecars.busy()
         || prefs.memory.has_pending_entry_write()
     {
+        panel.sync_general_memory(prefs);
         return;
     }
     panel.general.settle_save(prefs);
@@ -202,21 +203,28 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     }
     if panel.confirm_config_close {
         panel.confirm_config_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.confirm_palette_close {
         panel.confirm_palette_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.confirm_memory_close {
         panel.confirm_memory_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.save_warning {
         acknowledge_save_warning(s);
         return true;
     }
-    if panel.pending_section.take().is_some() || panel.general.dismiss_overlay() {
+    if panel.pending_section.take().is_some() {
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
+        return true;
+    }
+    if panel.general.dismiss_overlay() {
         return true;
     }
     if panel.section == Section::OpenCode && panel.opencode.dismiss_overlays() {

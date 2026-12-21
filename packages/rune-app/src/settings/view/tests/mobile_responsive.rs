@@ -839,22 +839,29 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
     rt_close.update(|s, tx| s.request_close(tx));
     assert!(rt_close.state.deferred_open.is_none());
     assert_eq!(rt_close.state.confirm_close, Some(CloseConfirm::Memory));
+    assert!(!rt_close.state.shared.borrow().memory.visible);
     rt_close.state.shared.borrow_mut().open_section = Some(Section::ConfigFiles);
     rt_close.update(|s, tx| {
         lifecycle::spec().poll.unwrap()(s, 0.0, tx);
     });
     assert!(rt_close.state.deferred_open.is_none());
     assert_eq!(rt_close.state.confirm_close, Some(CloseConfirm::Memory));
+    assert!(!rt_close.state.shared.borrow().memory.visible);
+    press_key(&mut rt_close, Key::Escape);
+    assert!(rt_close.state.confirm_close.is_none());
+    assert_eq!(rt_close.state.section, Section::General);
+    assert!(rt_close.state.shared.borrow().memory.visible);
 
-    // Dirty palette draft prompts discard confirmation once HostSupport confirms Servers instead
-    // of losing edits.
+    // Cold deferred Servers with a dirty palette draft prompts discard confirmation without
+    // eager General Memory reads, then restores Memory visibility if the user cancels.
     let http_dirty = Http::attested("srv-home", &["config-files"]);
-    let (mut rt_dirty, ready_dirty) = setup_window(Section::General, http_dirty.backend.clone());
+    let (mut rt_dirty, ready_dirty) = setup_window(Section::Servers, http_dirty.backend.clone());
+    assert!(rt_dirty.state.deferred_open.is_some());
+    assert!(!rt_dirty.state.shared.borrow().memory.visible);
     rt_dirty.frame(0.0);
     rt_dirty.frame(0.02);
     click_key(&mut rt_dirty, "palette-new");
     assert!(rt_dirty.state.general.dirty());
-    rt_dirty.state.shared.borrow_mut().open_section = Some(Section::Servers);
     settle_host_meta(
         &mut rt_dirty,
         &http_dirty,
@@ -871,4 +878,11 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
     assert_eq!(rt_dirty.state.section, Section::General);
     assert_eq!(rt_dirty.state.pending_section, Some(Section::Servers));
     assert!(rt_dirty.state.general.dirty());
+    assert!(!rt_dirty.state.shared.borrow().memory.visible);
+    rt_dirty.frame(0.02);
+    click_key(&mut rt_dirty, "file-decision-cancel");
+    assert!(rt_dirty.state.pending_section.is_none());
+    assert_eq!(rt_dirty.state.section, Section::General);
+    assert!(rt_dirty.state.general.dirty());
+    assert!(rt_dirty.state.shared.borrow().memory.visible);
 }

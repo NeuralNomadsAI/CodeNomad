@@ -517,18 +517,44 @@ fn inline_panel_defers_host_sections_and_invalidates_on_pairing_epoch_failure_an
     let (mut rt_reopen, _) = setup_inline(http_misc.backend.clone());
     rt_reopen.update(|s, _| open_section(s, Section::ConfigFiles));
     assert!(rt_reopen.state.settings.web.deferred_open.is_some());
+    assert!(!rt_reopen.state.settings.shared.borrow().memory.visible);
     rt_reopen.update(|s, _| open(s));
     assert!(rt_reopen.state.settings.web.deferred_open.is_none());
+    assert!(rt_reopen.state.settings.shared.borrow().memory.visible);
+    // Open panel with an unacknowledged save warning preserves it across open/open_section calls.
+    rt_reopen.state.settings.web.save_warning = true;
+    rt_reopen.update(|s, _| open_section(s, Section::Info));
+    assert!(rt_reopen.state.settings.web.save_warning);
+    assert_eq!(rt_reopen.state.settings.web.section, Section::General);
+    rt_reopen.update(|s, _| open(s));
+    assert!(rt_reopen.state.settings.web.save_warning);
 
-    // Dirty palette draft prompts discard confirmation once HostSupport confirms ConfigFiles.
+    // Cold deferred ConfigFiles cancelled via guarded close restores General Memory visibility.
+    let (mut rt_close, _) = setup_inline(http_misc.backend.clone());
+    rt_close.update(|s, _| open_section(s, Section::ConfigFiles));
+    assert!(rt_close.state.settings.web.deferred_open.is_some());
+    assert!(!rt_close.state.settings.shared.borrow().memory.visible);
+    rt_close.frame(0.02);
+    click_key(&mut rt_close, "palette-new");
+    press_escape(&mut rt_close);
+    assert!(rt_close.state.settings.web.deferred_open.is_none());
+    assert!(rt_close.state.settings.web.confirm_palette_close);
+    assert!(!rt_close.state.settings.shared.borrow().memory.visible);
+    press_escape(&mut rt_close);
+    assert!(!rt_close.state.settings.web.confirm_palette_close);
+    assert_eq!(rt_close.state.settings.web.section, Section::General);
+    assert!(rt_close.state.settings.shared.borrow().memory.visible);
+
+    // Cold deferred ConfigFiles with dirty palette prompts discard without eager General Memory
+    // reads, then restores Memory visibility when the user cancels.
     let http_dirty = Http::attested("srv-inline", &["config-files"]);
     let (mut rt_dirty, ready_dirty) = setup_inline(http_dirty.backend.clone());
-    rt_dirty.update(|s, _| open(s));
+    rt_dirty.update(|s, _| open_section(s, Section::ConfigFiles));
+    assert!(rt_dirty.state.settings.web.deferred_open.is_some());
+    assert!(!rt_dirty.state.settings.shared.borrow().memory.visible);
     rt_dirty.frame(0.02);
     click_key(&mut rt_dirty, "palette-new");
     assert!(rt_dirty.state.settings.web.general.dirty());
-    rt_dirty.update(|s, _| open_section(s, Section::ConfigFiles));
-    assert!(rt_dirty.state.settings.web.deferred_open.is_some());
     assert!(rt_dirty.state.settings.web.pending_section.is_none());
     settle_inline_meta(
         &mut rt_dirty,
@@ -549,4 +575,11 @@ fn inline_panel_defers_host_sections_and_invalidates_on_pairing_epoch_failure_an
         Some(Section::ConfigFiles)
     );
     assert!(rt_dirty.state.settings.web.general.dirty());
+    assert!(!rt_dirty.state.settings.shared.borrow().memory.visible);
+    rt_dirty.frame(0.02);
+    click_key(&mut rt_dirty, "file-decision-cancel");
+    assert!(rt_dirty.state.settings.web.pending_section.is_none());
+    assert_eq!(rt_dirty.state.settings.web.section, Section::General);
+    assert!(rt_dirty.state.settings.web.general.dirty());
+    assert!(rt_dirty.state.settings.shared.borrow().memory.visible);
 }

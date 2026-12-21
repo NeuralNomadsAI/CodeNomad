@@ -252,11 +252,16 @@ impl Panel {
                 }
             }
         }
+        let memory_restored = paired && self.sync_general_memory(prefs);
+        if memory_restored {
+            wake();
+        }
         picker_closed
             | drain_settled
             | editor
             | palette_settled
             | scope_changed
+            | memory_restored
             | environment
             | opencode
             | missions
@@ -297,7 +302,7 @@ impl Panel {
         let shown = self.shown && paired;
         let mut changed = self.scope.poll(prefs, wake, shown);
         if !shown {
-            if !paired && self.clear_deferred_open(prefs, self.shown) {
+            if !paired && self.deferred_open.take().is_some() {
                 changed = true;
             }
         } else if let Some(deferred) = self.deferred_open.as_ref() {
@@ -313,12 +318,12 @@ impl Panel {
             match outcome {
                 DeferredOutcome::Pending => {}
                 DeferredOutcome::Invalid => {
-                    self.clear_deferred_open(prefs, true);
+                    self.deferred_open = None;
                     changed = true;
                 }
                 DeferredOutcome::Ready(requested) => {
                     self.deferred_open = None;
-                    self.transition_to_section(prefs, requested, true);
+                    self.transition_to_section(prefs, requested);
                     self.narrow.close_picker();
                     changed = true;
                 }

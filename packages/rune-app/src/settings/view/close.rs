@@ -65,6 +65,7 @@ impl Window {
             {
                 self.cancel_close_main();
             }
+            self.sync_general_memory();
             return;
         }
         {

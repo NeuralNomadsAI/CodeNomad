@@ -9,19 +9,30 @@ impl Window {
         prefs.window_wake.is_some() && self.host_support.can_defer(prefs, section)
     }
 
-    fn sync_general_memory(&self, had_deferred: bool) {
-        if had_deferred
+    pub(super) fn should_show_general_memory(&self) -> bool {
+        self.section == Section::General
             && self.deferred_open.is_none()
-            && self.section == Section::General
             && !self.closing
+            && self.confirm_close.is_none()
+            && self.pending_section.is_none()
+            && self.after_palette_save.is_none()
+    }
+
+    pub(super) fn sync_general_memory(&self) {
+        if !self.should_show_general_memory() {
+            return;
+        }
+        let mut prefs = self.shared.borrow_mut();
+        if prefs.restore_general_memory()
+            && let Some(wake) = &prefs.window_wake
         {
-            self.shared.borrow_mut().show_memory(true);
+            wake();
         }
     }
 
     fn clear_deferred_open(&mut self) {
-        let had = self.deferred_open.take().is_some();
-        self.sync_general_memory(had);
+        self.deferred_open = None;
+        self.sync_general_memory();
     }
 
     fn confirmation_or_write_blocked(&self) -> bool {
@@ -57,13 +68,13 @@ impl Window {
         self.switch_section(target);
     }
 
-    fn transition_to_section(&mut self, target: Section, had_deferred: bool) -> bool {
+    fn transition_to_section(&mut self, target: Section) -> bool {
         if target == self.section {
-            self.sync_general_memory(had_deferred);
+            self.sync_general_memory();
             return true;
         }
         if self.switch_blocked(target) {
-            self.sync_general_memory(had_deferred);
+            self.sync_general_memory();
             return false;
         }
         self.commit_section_switch(target);
@@ -71,11 +82,11 @@ impl Window {
     }
 
     pub(super) fn apply_requested_section(&mut self, requested: Section) -> bool {
-        let had_deferred = self.deferred_open.take().is_some();
+        self.deferred_open = None;
         if self.confirmation_or_write_blocked()
             || self.shared.borrow().memory.has_pending_entry_write()
         {
-            self.sync_general_memory(had_deferred);
+            self.sync_general_memory();
             return false;
         }
         if matches!(
@@ -95,17 +106,17 @@ impl Window {
         };
         if let Some(deferred) = deferred {
             if self.switch_blocked(deferred.section()) {
-                self.sync_general_memory(had_deferred);
+                self.sync_general_memory();
                 return false;
             }
             self.deferred_open = Some(deferred);
             return true;
         }
         if !allowed && matches!(requested, Section::Servers | Section::ConfigFiles) {
-            self.sync_general_memory(had_deferred);
+            self.sync_general_memory();
             return false;
         }
-        self.transition_to_section(resolve_requested_section(requested, allowed), had_deferred)
+        self.transition_to_section(resolve_requested_section(requested, allowed))
     }
 
     pub(super) fn settle_deferred_open(&mut self) -> bool {
@@ -135,7 +146,7 @@ impl Window {
             DeferredOutcome::Ready(requested) => {
                 self.deferred_open = None;
                 self.narrow.close_picker();
-                self.transition_to_section(requested, true);
+                self.transition_to_section(requested);
                 true
             }
         }
@@ -145,11 +156,11 @@ impl Window {
         let Some(candidate) = Section::from_nav_key(key) else {
             return;
         };
-        let had_deferred = self.deferred_open.take().is_some();
+        self.deferred_open = None;
         if matches!(candidate, Section::Servers | Section::ConfigFiles)
             && !self.can_open_section(&self.shared.borrow(), candidate)
         {
-            self.sync_general_memory(had_deferred);
+            self.sync_general_memory();
             return;
         }
         let next = if candidate == Section::Stats
@@ -176,7 +187,7 @@ impl Window {
                 || self.memory_editor.has_unsaved()
                 || self.shared.borrow().memory.has_pending_entry_write())
         {
-            self.sync_general_memory(had_deferred);
+            self.sync_general_memory();
             return;
         }
         if next != self.section {
@@ -184,7 +195,7 @@ impl Window {
         } else if !self.is_narrow() {
             self.switch_section(next);
         } else {
-            self.sync_general_memory(had_deferred);
+            self.sync_general_memory();
         }
     }
 

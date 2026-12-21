@@ -26,7 +26,14 @@ fn toggle(s: &mut State) {
 }
 
 pub(in crate::settings) fn open(s: &mut State) {
+    if s.settings.web.is_closing() {
+        return;
+    }
     s.settings.web.deferred_open = None;
+    if s.settings.web.shown && s.settings.web.confirmation_or_close_blocked() {
+        (s.wake)();
+        return;
+    }
     open_panel(s);
 }
 
@@ -39,10 +46,11 @@ fn open_panel(s: &mut State) {
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.missions.capture_opener(opener, target.as_ref());
     prefs.provider_target = target;
+    let was_shown = s.settings.web.shown;
     #[cfg(mobile)]
     {
         prefs.memory.bind_seen(seen_store);
-        if !s.settings.web.shown && prefs.backend.is_some() {
+        if !was_shown && prefs.backend.is_some() {
             prefs.refresh();
         }
     }
@@ -52,18 +60,23 @@ fn open_panel(s: &mut State) {
         .narrow
         .seed_touch(compact_touch(s.shell.touch()));
     s.settings.web.narrow.close_picker();
-    s.settings.web.save_warning = false;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        s.settings.web.closing_drain = None;
+    if !was_shown {
+        s.settings.web.save_warning = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            s.settings.web.closing_drain = None;
+        }
     }
-    let deferring_on_general = s.settings.web.deferred_open.is_some() && !prefs.memory.visible;
-    prefs.show_memory(s.settings.web.section == Section::General && !deferring_on_general);
+    s.settings.web.shown = true;
+    if s.settings.web.section != Section::General {
+        prefs.show_memory(false);
+    } else if s.settings.web.should_show_general_memory() {
+        prefs.show_memory(true);
+    }
     prefs.show_sidecars(s.settings.web.section == Section::SideCars);
     if s.settings.web.section == Section::Notifications {
         s.settings.web.push.mark_dirty();
     }
-    s.settings.web.shown = true;
     (s.wake)();
 }
 
@@ -93,30 +106,21 @@ impl Panel {
                     || (self.section == Section::ConfigFiles && self.config_files.has_confirm())))
     }
 
-    fn sync_general_memory(&self, prefs: &mut Preferences, restore: bool) {
-        if restore && self.deferred_open.is_none() && self.section == Section::General {
-            prefs.show_memory(true);
-        }
+    pub(super) fn should_show_general_memory(&self) -> bool {
+        self.shown
+            && self.section == Section::General
+            && self.deferred_open.is_none()
+            && !self.confirmation_or_close_blocked()
+            && self.after_palette_save.is_none()
     }
 
-    pub(super) fn clear_deferred_open(
-        &mut self,
-        prefs: &mut Preferences,
-        restore_memory: bool,
-    ) -> bool {
-        let had = self.deferred_open.take().is_some();
-        self.sync_general_memory(prefs, had && restore_memory);
-        had
+    pub(super) fn sync_general_memory(&self, prefs: &mut Preferences) -> bool {
+        self.should_show_general_memory() && prefs.restore_general_memory()
     }
 
-    pub(super) fn transition_to_section(
-        &mut self,
-        prefs: &mut Preferences,
-        target: Section,
-        restore_general_memory: bool,
-    ) {
+    pub(super) fn transition_to_section(&mut self, prefs: &mut Preferences, target: Section) {
         if target == self.section {
-            self.sync_general_memory(prefs, restore_general_memory);
+            self.sync_general_memory(prefs);
             return;
         }
         if self.general.busy(prefs) {
@@ -132,6 +136,11 @@ impl Panel {
 
 pub(in crate::settings) fn open_section(s: &mut State, requested: Section) {
     if s.settings.web.is_closing() {
+        return;
+    }
+    if s.settings.web.shown && s.settings.web.confirmation_or_close_blocked() {
+        s.settings.web.deferred_open = None;
+        (s.wake)();
         return;
     }
     let pairing = super::pairing_required(s);
@@ -165,7 +174,7 @@ pub(in crate::settings) fn open_section(s: &mut State, requested: Section) {
             } else if allowed || !matches!(requested, Section::Servers | Section::ConfigFiles) {
                 let target = resolve_requested_section(requested, allowed);
                 if target != panel.section && !panel.editor_or_section_blocked(&prefs, target) {
-                    panel.transition_to_section(&mut prefs, target, false);
+                    panel.transition_to_section(&mut prefs, target);
                 }
             }
         }
@@ -187,7 +196,7 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
     if !panel.shown {
         return;
     }
-    let had_deferred = panel.deferred_open.take().is_some();
+    panel.deferred_open = None;
     if (section == Section::Stats && !super::super::stats::supported(&prefs))
         || (matches!(
             section,
@@ -196,7 +205,7 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
         || (section == Section::ConfigFiles
             && !panel.can_open_section(&prefs, Section::ConfigFiles))
     {
-        panel.sync_general_memory(&mut prefs, had_deferred);
+        panel.sync_general_memory(&mut prefs);
         return;
     }
     if matches!(
@@ -211,15 +220,15 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
             || panel.memory_editor.has_unsaved()
             || prefs.memory.has_pending_entry_write())
     {
-        panel.sync_general_memory(&mut prefs, had_deferred);
+        panel.sync_general_memory(&mut prefs);
         return;
     }
     if section != panel.section {
-        panel.transition_to_section(&mut prefs, section, false);
+        panel.transition_to_section(&mut prefs, section);
     } else if !panel.narrow.is_narrow() {
         apply_web_section(panel, &mut prefs, section);
     } else {
-        panel.sync_general_memory(&mut prefs, had_deferred);
+        panel.sync_general_memory(&mut prefs);
     }
 }
 

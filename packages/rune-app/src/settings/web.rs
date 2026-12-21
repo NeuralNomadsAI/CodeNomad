@@ -174,7 +174,7 @@ impl Panel {
     }
 
     fn local(&self, prefs: &Preferences) -> bool {
-        self.scope.local(prefs)
+        self.scope.is_local(prefs)
     }
 
     fn servers_support(&self, prefs: &Preferences) -> opencode::ServersSupport {
