@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {directory,project,releasePage} from './context.mjs'
+import {directory,fixtureEnvSecret,project,releasePage} from './context.mjs'
 
 export async function checkConfigFiles(page, ui, ctx) {
   const {controls,click,pick,section,visible,mirrorTextbox,focusField,fillField} = ui
@@ -67,11 +67,11 @@ export async function checkConfigFiles(page, ui, ctx) {
   await page.locator('input[type=password]:focus').waitFor({state:'attached'})
   const valueMirror = mirrorTextbox('Variable value')
   await valueMirror.waitFor({state:'detached',timeout:15000})
-  await page.keyboard.insertText('fixture')
+  await page.keyboard.insertText(fixtureEnvSecret)
   await page.keyboard.press('Tab')
   await valueMirror.waitFor({state:'attached',timeout:15000})
-  assert.equal(await valueMirror.evaluate(el => el.textContent?.includes('fixture') || [...el.attributes].some(attr => attr.value.includes('fixture'))),false,'Blurred password mirror must not expose secret value')
-  assert(!(await controls.innerText()).includes('fixture'),'Mirror must never expose secret value')
+  assert.equal(await valueMirror.evaluate((el, secret) => el.textContent?.includes(secret) || [...el.attributes].some(attr => attr.value.includes(secret)), fixtureEnvSecret),false,'Blurred password mirror must not expose secret value')
+  assert(!(await controls.innerText()).includes(fixtureEnvSecret),'Mirror must never expose secret value')
   await controls.getByRole('button',{name:'Add variable',exact:true}).press('Enter')
   await controls.getByRole('button',{name:'CN_FIXTURE',exact:true}).waitFor({state:'attached'})
   assert.deepEqual(ctx.secureEnvVars,['CN_FIXTURE'])
