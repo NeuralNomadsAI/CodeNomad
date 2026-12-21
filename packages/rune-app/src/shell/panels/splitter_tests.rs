@@ -1,5 +1,7 @@
-use crate::{State, catalog::Project, gallery::shell::fixture, init, strings, workspace};
-use rune::rune_json::Value;
+use crate::{
+    State, catalog::Project, gallery::shell::fixture, init, strings,
+    test_ui::find_node as find_a11y, workspace,
+};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::shell::{CENTER_MIN, PANEL_DEFAULT, PANEL_MIN, default_right_panel};
 
@@ -39,16 +41,6 @@ fn panel_width(rt: &Runtime<State>, key: &str) -> f32 {
         .find(|el| el.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("missing panel {key}"))
         .rect[2]
-}
-
-fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")
-        .and_then(Value::as_array)?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
 }
 
 fn project_runtime(size: (f32, f32)) -> Runtime<State> {

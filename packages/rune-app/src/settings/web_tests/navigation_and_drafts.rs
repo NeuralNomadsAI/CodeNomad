@@ -6,17 +6,8 @@ use super::super::{
 use super::{click_key, inline_runtime, press_escape};
 
 fn bounds_by_key(tree: &rune::rune_json::Value, key: &str) -> [f64; 4] {
-    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-            .find_map(|child| find(child, key))
-    }
-    let node = find(tree, key).unwrap_or_else(|| panic!("missing key `{key}` in a11y tree"));
+    let node = crate::test_ui::find_node(tree, key)
+        .unwrap_or_else(|| panic!("missing key `{key}` in a11y tree"));
     let rect = node
         .get("bounds")
         .and_then(|v| v.as_array())

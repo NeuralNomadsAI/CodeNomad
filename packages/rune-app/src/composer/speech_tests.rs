@@ -7,6 +7,7 @@ use crate::{
         mock_dictation_route,
     },
     strings::t,
+    test_ui::find_node,
 };
 use codenomad_client::{bounded, settings::speech::parse_speech_capabilities};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
@@ -21,19 +22,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-fn find_node<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"].as_str() == Some(key) {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_node(child, key))
-}
 
 fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]

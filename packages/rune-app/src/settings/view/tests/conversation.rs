@@ -224,16 +224,6 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
 
 #[test]
 fn ba87_visiting_chat_settings_never_mutates_filters_and_reflects_hidden_thinking() {
-    fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_key(child, key))
-    }
-
     let state = Window {
         section: Section::General,
         ..Window::default()
@@ -290,7 +280,7 @@ fn ba87_visiting_chat_settings_never_mutates_filters_and_reflects_hidden_thinkin
     drop(prefs);
 
     let tree = rt.accessibility_json();
-    let thinking = find_key(&tree, "transcript-showThinkingBlocks-trigger")
+    let thinking = node(&tree, "transcript-showThinkingBlocks-trigger")
         .expect("Thinking combobox in Settings > Chat");
     assert_eq!(
         thinking["value"].as_str(),

@@ -3,7 +3,10 @@ use super::super::{
     missions_regressions::{depth_snapshot_json, drain_location_catalog_and_depth},
     *,
 };
-use crate::settings::{providers::Target, view};
+use crate::{
+    settings::{providers::Target, view},
+    test_ui::find_node,
+};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 fn masked_depth_snapshot_json(directory: &str, expectation: &str) -> Value {
@@ -448,20 +451,6 @@ fn depth_picker_announces_busy_during_save_and_steps_closed_with_arrow_key() {
                 .depth_disabled(true, true, Some("/repo/wt-a"))
         })
         .await;
-
-        fn find_node<'a>(
-            node: &'a rune::rune_json::Value,
-            key: &str,
-        ) -> Option<&'a rune::rune_json::Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find_map(|child| find_node(child, key))
-        }
 
         // Focus closed depth trigger and press ArrowDown -> steps from 3 to 4 without opening popup.
         rt.update(|_, tx| tx.focus("mission-subagent-depth-trigger", true));
