@@ -3,7 +3,7 @@ use crate::{
     agent::{PendingJob, Result},
     agent_api::{
         Action, ArtifactPublishReview, ArtifactVisibility, AutomationPayload, AutomationTrigger,
-        PermissionDiff, PermissionList, PermissionReviewDetail,
+        Form, FormOwner, FormsSnapshot, PermissionDiff, PermissionList, PermissionReviewDetail,
     },
 };
 
@@ -480,4 +480,172 @@ fn guarded_detail_failure_offers_targeted_retry_and_long_payload_isolates_from_d
     assert!(rt.find("permission-review-copy").is_none());
     click(&mut rt, "permission-review-next");
     assert!(rt.accessibility_json().to_string().contains("NUL_END"));
+}
+
+#[test]
+fn tab_stash_revokes_guarded_detail_and_rendered_identity_without_affecting_park_or_drafts() {
+    let secret = "echo SECRET_STASH_CMD";
+    let secret_diff = "+SECRET_STASH_DIFF";
+    let make_loaded = || {
+        let mut perm = loaded_auto(
+            "g1",
+            "ses_own",
+            "shell",
+            AutomationTrigger::Every {
+                every: "30m".into(),
+                tz: Some("UTC".into()),
+            },
+            AutomationPayload::Command(secret.into()),
+        );
+        perm.diff = Some(PermissionDiff::Source {
+            text: secret_diff.into(),
+            path: Some("nightly.sh".into()),
+        });
+        perm
+    };
+    let mut ord = base_permission("ord1", "ses_own", "edit");
+    ord.diff = Some(PermissionDiff::Source {
+        text: "+ordinary_diff".into(),
+        path: Some("lib.rs".into()),
+    });
+    let form = Form {
+        id: "frm_1".into(),
+        title: "Confirm target".into(),
+        fields: vec![serde_json::json!({
+            "key": "note",
+            "type": "string",
+            "title": "Note",
+            "required": true
+        })],
+        tool: None,
+        kind: None,
+        infer_websearch: false,
+        owner: FormOwner::default(),
+    };
+
+    let (mut rt, perm_rx, out) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(vec![deferred_shell_auto("g1", "ses_own"), ord]));
+        ui.apply_forms(Some(FormsSnapshot::complete(vec![form])), None);
+        ui.drafts
+            .get_mut(&("frm_1".into(), "note".into()))
+            .unwrap()
+            .edit
+            .text = "keep-form-draft".into();
+        ui.reasons.get_mut("g1").unwrap().text = "keep-reason".into();
+    });
+    rt.update(|s, _| {
+        let mut ws = crate::workspace::Ui::new();
+        ws.fixture_ready();
+        s.workspace = Some(ws);
+    });
+    rt.frame(0.02);
+
+    click(&mut rt, "permission-review-load");
+    let (generation, request_id, _) = recv_detail(&perm_rx, None, "g1");
+    apply_detail(&mut rt, "g1", generation, request_id, Some(make_loaded()));
+    let loaded_a11y = rt.accessibility_json().to_string();
+    assert!(loaded_a11y.contains(secret) && loaded_a11y.contains(secret_diff));
+    {
+        let ui = rt.state.agent.as_ref().unwrap();
+        assert!(ui.rendered_permission_matches(&ui.permissions[0]));
+    }
+
+    // 1. Temporary observation Cache::park preserves loaded guarded detail and rendered identity.
+    rt.update(|s, _| {
+        let parked = crate::workspace::Cache::park_for_test(s);
+        parked.apply(s);
+    });
+    let ui = rt.state.agent.as_ref().unwrap();
+    assert!(matches!(
+        ui.permissions[0].detail,
+        Some(PermissionReviewDetail::Automation(_))
+    ));
+    assert!(matches!(
+        ui.permissions[0].diff,
+        Some(PermissionDiff::Source { .. })
+    ));
+    assert!(ui.rendered_permission_matches(&ui.permissions[0]));
+
+    // 2. Real tab stash (new_tab -> tabs::stash -> Cache::take -> agent::Ui::suspend_for_stash)
+    //    purges loaded v2 content & rendered identity, even on return to the reused session, while
+    //    preserving ordinary diff, Forms, and drafts.
+    rt.update(|s, tx| crate::workspace::new_tab(s, tx));
+    assert!(rt.state.agent.is_none());
+    rt.update(|s, tx| crate::workspace::select(s, "tab-0", tx));
+    rt.update(|s, _| {
+        let ui = s.agent.as_mut().unwrap();
+        assert_eq!(
+            ui.permissions[0].detail,
+            Some(PermissionReviewDetail::Deferred)
+        );
+        assert_eq!(ui.permissions[0].diff, None);
+        assert!(!ui.has_rendered_request());
+        assert!(!ui.rendered_permission_matches(&ui.permissions[0]));
+        let pre_mount_target = load_target_for(ui, "g1");
+        assert!(!ui.request_permission_review_detail(&pre_mount_target));
+        assert!(matches!(
+            ui.permissions[1].diff,
+            Some(PermissionDiff::Source { ref text, .. }) if text.as_ref() == "+ordinary_diff"
+        ));
+        assert_eq!(ui.forms.len(), 1);
+        assert_eq!(
+            ui.drafts[&("frm_1".into(), "note".into())].edit.text,
+            "keep-form-draft"
+        );
+        assert_eq!(ui.reasons["g1"].text, "keep-reason");
+    });
+    assert!(perm_rx.try_recv().is_err());
+    rt.frame(0.02);
+    let after_return = rt.accessibility_json().to_string();
+    assert!(!after_return.contains(secret) && !after_return.contains(secret_diff));
+    assert!(rt.find("permission-review-load").is_some());
+    {
+        let ui = rt.state.agent.as_ref().unwrap();
+        assert!(ui.rendered_permission_matches(&ui.permissions[0]));
+    }
+
+    // 3. In-flight guarded detail read is cancelled on stash and cannot settle in background or on return.
+    click(&mut rt, "permission-review-load");
+    let (gen_flight, req_flight, cancel_flight) = recv_detail(&perm_rx, None, "g1");
+    rt.update(|s, tx| crate::workspace::select(s, "tab-1", tx));
+    assert!(
+        cancel_flight.is_closed(),
+        "tab stash must cancel in-flight guarded detail read"
+    );
+    assert!(
+        out.try_send(Result::PermissionDetail(
+            "g1".into(),
+            gen_flight,
+            req_flight,
+            Some(make_loaded()),
+        ))
+        .is_ok()
+    );
+    rt.update(|s, tx| crate::workspace::select(s, "tab-0", tx));
+    rt.update(|s, _| {
+        let ui = s.agent.as_mut().unwrap();
+        ui.poll();
+        assert_eq!(
+            ui.permissions[0].detail,
+            Some(PermissionReviewDetail::Deferred)
+        );
+        assert_eq!(ui.permissions[0].diff, None);
+    });
+    rt.frame(0.02);
+    assert!(!rt.accessibility_json().to_string().contains(secret));
+
+    // 4. Offscreen purge (mark_offline) also forgets displayed permission identity before repaint.
+    click(&mut rt, "permission-review-load");
+    let (gen_off, req_off, _) = recv_detail(&perm_rx, None, "g1");
+    apply_detail(&mut rt, "g1", gen_off, req_off, Some(make_loaded()));
+    {
+        let ui = rt.state.agent.as_ref().unwrap();
+        assert!(ui.rendered_permission_matches(&ui.permissions[0]));
+    }
+    rt.update(|s, _| {
+        let ui = s.agent.as_mut().unwrap();
+        ui.mark_offline();
+        assert!(!ui.has_rendered_request());
+        assert!(!ui.rendered_permission_matches(&ui.permissions[0]));
+    });
 }

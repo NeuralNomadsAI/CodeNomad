@@ -386,7 +386,6 @@ fn action(
         if let Some(agent) = &mut s.agent
             && agent.selected == id
             && !agent.dock_collapsed
-            && agent.rendered_permission_matches(&id)
             && let Some(source) = agent
                 .permissions
                 .iter()
@@ -394,6 +393,7 @@ fn action(
                     permission.id == id
                         && permission.target_session(agent.session_id()) == expected_session
                 })
+                .filter(|permission| agent.rendered_permission_matches(permission))
                 .and_then(|permission| slot_source(agent, permission, slot))
             && let Some(review) = agent.permission_reviews.get_mut(&id)
             && let Some(paged) = slot_paged_mut(review, slot)

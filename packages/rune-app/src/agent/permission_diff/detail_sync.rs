@@ -37,7 +37,9 @@ impl Ui {
                 && (!guarded_only || job.kind == DetailKind::GuardedReview)
         }) {
             // Dropping `DetailJob` closes its cancellation sender immediately.
-            self.permission_detail_job = None;
+            if let Some(job) = self.permission_detail_job.take() {
+                self.forget_rendered_request(false, &job.target.id);
+            }
         }
         if let Some(failed_id) = self.permission_detail_failed.as_deref()
             && target_id.is_none_or(|id| failed_id == id)
@@ -51,49 +53,56 @@ impl Ui {
             self.permission_detail_failed = None;
         }
         let mut changed = false;
-        for row in &mut self.permissions {
-            if target_id.is_some_and(|id| row.id != id) {
-                continue;
-            }
-            let was_loaded = self.permission_detail_loaded.as_deref() == Some(row.id.as_str());
-            let (loaded_diff, from_deferred_detail) = self
-                .permission_reviews
-                .get(&row.id)
-                .map_or((LoadedDiff::None, false), |review| {
-                    (review.loaded_diff, review.loaded_from_deferred_detail)
-                });
-            let reset_detail = matches!(
-                row.detail,
-                Some(
-                    PermissionReviewDetail::Automation(_)
-                        | PermissionReviewDetail::ArtifactPublish(_)
-                )
-            ) || (row.detail == Some(PermissionReviewDetail::Unavailable)
-                && (from_deferred_detail || was_loaded));
-            let has_loaded_diff = matches!(
-                row.diff,
-                Some(PermissionDiff::Source { .. } | PermissionDiff::Unavailable)
-            );
-            let reset_diff = has_loaded_diff && (reset_detail || (!guarded_only && was_loaded));
-            if reset_detail {
-                row.detail = Some(PermissionReviewDetail::Deferred);
-                changed = true;
-            }
-            if reset_diff {
-                row.diff = if reset_detail && loaded_diff != LoadedDiff::FromDeferred {
-                    None
-                } else {
-                    Some(PermissionDiff::Deferred)
-                };
-                changed = true;
-            }
-            if was_loaded && (!guarded_only || reset_detail) {
-                self.permission_detail_loaded = None;
-                changed = true;
-            }
-            if reset_detail || (reset_diff && !guarded_only) {
-                self.permission_reviews.remove(&row.id);
-                changed = true;
+        for index in 0..self.permissions.len() {
+            let (reset_detail, reset_diff) = {
+                let row = &mut self.permissions[index];
+                if target_id.is_some_and(|id| row.id != id) {
+                    continue;
+                }
+                let was_loaded = self.permission_detail_loaded.as_deref() == Some(row.id.as_str());
+                let (loaded_diff, from_deferred_detail) = self
+                    .permission_reviews
+                    .get(&row.id)
+                    .map_or((LoadedDiff::None, false), |review| {
+                        (review.loaded_diff, review.loaded_from_deferred_detail)
+                    });
+                let reset_detail = matches!(
+                    row.detail,
+                    Some(
+                        PermissionReviewDetail::Automation(_)
+                            | PermissionReviewDetail::ArtifactPublish(_)
+                    )
+                ) || (row.detail == Some(PermissionReviewDetail::Unavailable)
+                    && (from_deferred_detail || was_loaded));
+                let has_loaded_diff = matches!(
+                    row.diff,
+                    Some(PermissionDiff::Source { .. } | PermissionDiff::Unavailable)
+                );
+                let reset_diff = has_loaded_diff && (reset_detail || (!guarded_only && was_loaded));
+                if reset_detail {
+                    row.detail = Some(PermissionReviewDetail::Deferred);
+                    changed = true;
+                }
+                if reset_diff {
+                    row.diff = if reset_detail && loaded_diff != LoadedDiff::FromDeferred {
+                        None
+                    } else {
+                        Some(PermissionDiff::Deferred)
+                    };
+                    changed = true;
+                }
+                if was_loaded && (!guarded_only || reset_detail) {
+                    self.permission_detail_loaded = None;
+                    changed = true;
+                }
+                if reset_detail || (reset_diff && !guarded_only) {
+                    self.permission_reviews.remove(&row.id);
+                    changed = true;
+                }
+                (reset_detail, reset_diff)
+            };
+            if reset_detail || reset_diff {
+                self.forget_rendered_request(false, &self.permissions[index].id);
             }
         }
         if !guarded_only
@@ -109,6 +118,11 @@ impl Ui {
                 &self.handle.session_id,
             );
         }
+    }
+
+    pub(crate) fn suspend_for_stash(&mut self) {
+        self.purge_permission_detail(None, DetailPurge::Guarded);
+        self.clear_rendered_request();
     }
 
     pub(in crate::agent) fn invalidate_permission_detail(&mut self, target_id: Option<&str>) {
@@ -246,7 +260,6 @@ impl Ui {
             || self.permission_detail_job.is_some()
             || self.permissions_lane.generation != target.generation
             || self.selected != target.id
-            || !self.rendered_permission_matches(&target.id)
         {
             return false;
         }
@@ -254,7 +267,8 @@ impl Ui {
             return false;
         };
         let row = &self.permissions[index];
-        if row.detail != Some(PermissionReviewDetail::Deferred)
+        if !self.rendered_permission_matches(row)
+            || row.detail != Some(PermissionReviewDetail::Deferred)
             || !row.review_v2
             || self.is_own_permission(row) != target.is_own
             || row.target_session(self.session_id()) != target.target_session

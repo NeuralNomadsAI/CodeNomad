@@ -105,9 +105,13 @@ dock's controls reachable.
   normalized `target_session` (plus automation summary fields) so another target
   reusing the same ID invalidates copy and page controls. Guarded details and
   any diff retrieved with them (`LoadedDiff`) are purged immediately at source
-  on dock collapse, switching requests, `refresh_permissions`, `mark_offline`,
-  `mark_scope_missing`, rejection, or replacement, and never enter receipts,
-  window titles, durable state, logs, or notifications. Even with full details
+  on dock collapse, switching requests, tab stash
+  (`workspace/cache.rs::Cache::take` -> `agent::Ui::suspend_for_stash`, never
+  temporary `Cache::park`),
+  `refresh_permissions`, `mark_offline`, `mark_scope_missing`, rejection, or
+  replacement, forgetting the displayed permission identity (while keeping
+  Forms, drafts, and ordinary diffs intact on stash) and never entering
+  receipts, window titles, durable state, logs, or notifications. Even with full details
   displayed, `can_reply_permission` keeps `once` and `always` closed on every
   `PermissionReviewDetail` request while keeping `reject` available.
 
