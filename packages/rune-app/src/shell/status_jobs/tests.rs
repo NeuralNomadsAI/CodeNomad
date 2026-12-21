@@ -126,6 +126,24 @@ fn chat_state_with_session(backend: &Backend) -> State {
     s
 }
 
+fn single_job_json(id: &str, session_id: &str, kind: &str, status: &str) -> serde_json::Value {
+    json!({
+        "jobs": [{
+            "id": id,
+            "sessionId": session_id,
+            "kind": kind,
+            "status": status,
+            "startedMs": 1_700_000_000_000u64
+        }]
+    })
+}
+
+fn render_en(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
+    layout::render(cx, |_| {
+        crate::strings::with_locale("en", || col().full_width().children(view(s)))
+    })
+}
+
 fn poll_visible(s: &mut State, now: f64, status_visible: bool, tx: &mut Tx) -> bool {
     s.status_services.show(status_visible);
     poll(s, now, tx)
@@ -374,10 +392,11 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         rt.frame(2.0);
         assert!(rt.find("status-job-row-job_reopen").is_some());
 
-        // Collapse after populated, receive SessionJobsChanged while folded -> zero GETs;
-        // re-expanding triggers a fresh GET that fetches the updated snapshot.
+        // Collapse after populated: SessionJobsChanged while folded invalidates the cached
+        // snapshot (no stale collapsed summary) and sends zero GETs until explicit reopen.
         click_jobs_trigger(&mut rt);
         assert!(!rt.state.status_services.jobs.expanded);
+        assert!(rt.find("status-section-summary-jobs").is_some());
         rt.update(|s, tx| {
             s.status_services
                 .event(&WorkspaceEvent::SessionJobsChanged {
@@ -386,6 +405,9 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
                 });
             let _ = poll_visible(s, 3.0, true, tx);
         });
+        rt.frame(3.0);
+        assert!(rt.state.status_services.jobs.snapshot.is_none());
+        assert!(rt.find("status-section-summary-jobs").is_none());
         assert!(!rt.state.status_services.jobs.loading());
         http.quiet().await;
 
@@ -417,6 +439,22 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         settle_jobs(&mut rt.state, 4.0, &mut tx).await;
         rt.frame(4.0);
         assert!(rt.find("status-job-row-job_after_fold_change").is_some());
+
+        // Reconnect while folded clears stale summary and sends zero GETs before reopening.
+        click_jobs_trigger(&mut rt);
+        rt.update(|s, tx| {
+            s.status_services
+                .event(&WorkspaceEvent::NativeStreamStatus {
+                    workspace_id: "owned".into(),
+                    connected: true,
+                });
+            let _ = poll_visible(s, 5.0, true, tx);
+        });
+        rt.frame(5.0);
+        assert!(rt.state.status_services.jobs.snapshot.is_none());
+        assert!(rt.find("status-section-summary-jobs").is_none());
+        assert!(!rt.state.status_services.jobs.loading());
+        http.quiet().await;
 
         // No permanent polling even while expanded.
         for later in [8.0, 20.0, 120.0] {
@@ -584,15 +622,34 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         assert!(s.status_services.jobs.expanded);
         assert_eq!(s.status_services.jobs.items().len(), 1);
 
-        // Before poll runs, changing active session_target to ses_2 must already block
-        // displaying ses_1 rows (identity verification before display).
-        s.transcript_display.messages.seed_backend(b2.clone());
-        let render = |s: &State, cx: &mut rune::Cx<State>| {
-            layout::render(cx, |_| {
-                crate::strings::with_locale("en", || col().full_width().children(view(s)))
-            })
-        };
-        let mut rt = Runtime::new(s, render, (360.0, 480.0), Env::new(true, 1.0));
+        // Strict checkout fingerprint on the same session: changing session_directory
+        // (including Some -> None or Some("/repo") -> Some("/repo-other")) must never reuse rows.
+        let mut b1_moved = b1.clone();
+        b1_moved.session_directory = Some("/repo-other".into());
+        s.transcript_display.messages.seed_backend(b1_moved.clone());
+        let mut rt = Runtime::new(s, render_en, (360.0, 480.0), Env::new(true, 1.0));
+        rt.frame(1.05);
+        assert!(
+            rt.find("status-job-row-job_s1").is_none(),
+            "directory change on the same session must hide previous checkout rows"
+        );
+        let mut b1_none_dir = b1.clone();
+        b1_none_dir.session_directory = None;
+        rt.state
+            .transcript_display
+            .messages
+            .seed_backend(b1_none_dir);
+        rt.frame(1.08);
+        assert!(
+            rt.find("status-job-row-job_s1").is_none(),
+            "None session_directory must never act as a wildcard for a bound checkout"
+        );
+
+        // Before poll runs, changing active session_target to ses_2 also blocks ses_1 rows.
+        rt.state
+            .transcript_display
+            .messages
+            .seed_backend(b2.clone());
         rt.frame(1.1);
         assert!(
             rt.find("status-job-row-job_s1").is_none(),
@@ -625,15 +682,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         inflight_old_session
             .reply(
                 200,
-                json!({
-                    "jobs": [{
-                        "id": "job_stale_session",
-                        "sessionId": "ses_2",
-                        "kind": "image",
-                        "status": "running",
-                        "startedMs": 1_700_000_000_000u64
-                    }]
-                }),
+                single_job_json("job_stale_session", "ses_2", "image", "running"),
             )
             .await;
         tokio::task::yield_now().await;
@@ -653,15 +702,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         inflight_old_location
             .reply(
                 200,
-                json!({
-                    "jobs": [{
-                        "id": "job_stale_location",
-                        "sessionId": "ses_3",
-                        "kind": "video",
-                        "status": "running",
-                        "startedMs": 1_700_000_000_000u64
-                    }]
-                }),
+                single_job_json("job_stale_location", "ses_3", "video", "running"),
             )
             .await;
         tokio::task::yield_now().await;
@@ -705,7 +746,7 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
         assert!(!s.status_services.jobs.loading());
         s.screen.launcher_mut().unwrap().pending = false;
 
-        // Authentication required suppresses reads and clears any cached rows.
+        // Authentication required suppresses reads, clears cached rows, and offers no Retry.
         s.status_services.jobs.snapshot = Some(vec![sample_job(
             "job_old",
             "ses_gate",
@@ -723,19 +764,38 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
             s.status_services.jobs.error,
             Some(JobsErrorKind::Unauthorized)
         );
+        let mut rt = Runtime::new(s, render_en, (360.0, 480.0), Env::new(true, 1.0));
+        rt.frame(0.4);
+        assert!(
+            rt.find("status-jobs-retry").is_none(),
+            "Retry must not render while authentication is required"
+        );
         http.quiet().await;
 
-        // Re-authenticating allows the explicit expanded read to run, and hiding cancels mid-flight.
-        s.screen.launcher_mut().unwrap().authentication_required = false;
-        s.status_services.jobs.retry();
-        poll_visible(&mut s, 0.5, true, &mut tx);
-        assert!(s.status_services.jobs.loading());
-        let _inflight = http.accept().await;
-        poll_visible(&mut s, 0.6, false, &mut tx);
+        // Returning to Ready on the same connection without SSE exposes accessible Retry;
+        // activating it via keyboard dispatches one GET, and hiding cancels it mid-flight.
+        rt.state
+            .screen
+            .launcher_mut()
+            .unwrap()
+            .authentication_required = false;
+        rt.frame(0.45);
         assert!(
-            !s.status_services.jobs.loading(),
+            rt.find("status-jobs-retry").is_some(),
+            "accessible Retry must appear after returning to Ready"
+        );
+        rt.update(|_, tx| tx.focus("status-jobs-retry", true));
+        rt.frame(0.46);
+        send_key(&mut rt, Key::Enter);
+        poll_visible(&mut rt.state, 0.5, true, &mut tx);
+        assert!(rt.state.status_services.jobs.loading());
+        let _inflight = http.accept().await;
+        poll_visible(&mut rt.state, 0.6, false, &mut tx);
+        assert!(
+            !rt.state.status_services.jobs.loading(),
             "hiding panel must cancel in-flight visible read"
         );
+        let s = &mut rt.state;
 
         // No owner / no active session target must never improvise a target from a cached binding.
         let mut orphan = crate::init();
@@ -783,11 +843,11 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
         assert!(attest_b.await.unwrap().is_err());
         assert!(backend.client.attestation_revoked());
         assert!(
-            crate::strings::with_locale("en", || view(&s)).is_none(),
+            crate::strings::with_locale("en", || view(s)).is_none(),
             "revoked attestation must never render Background Jobs"
         );
         assert!(!s.status_services.jobs.customizable());
-        poll_visible(&mut s, 0.8, true, &mut tx);
+        poll_visible(s, 0.8, true, &mut tx);
         assert!(!s.status_services.jobs.expanded);
         assert!(!s.status_services.jobs.loading());
         assert!(s.status_services.jobs.snapshot.is_none());
@@ -850,19 +910,8 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
                     session_id: "ses_1".into(),
                 });
         }
-        req.reply(
-            200,
-            json!({
-                "jobs": [{
-                    "id": "job_a",
-                    "sessionId": "ses_1",
-                    "kind": "video",
-                    "status": "running",
-                    "startedMs": 1_700_000_000_000u64
-                }]
-            }),
-        )
-        .await;
+        req.reply(200, single_job_json("job_a", "ses_1", "video", "running"))
+            .await;
         settle_jobs(&mut s, after_window, &mut tx).await;
         assert_eq!(s.status_services.jobs.items().len(), 1);
 
@@ -883,19 +932,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
         poll_visible(&mut s, 3.0, true, &mut tx);
         http.accept()
             .await
-            .reply(
-                200,
-                json!({
-                    "jobs": [{
-                        "id": "job_a",
-                        "sessionId": "ses_1",
-                        "kind": "video",
-                        "status": "completed",
-                        "startedMs": 1_700_000_000_000u64,
-                        "completedMs": 1_700_000_002_000u64
-                    }]
-                }),
-            )
+            .reply(200, single_job_json("job_a", "ses_1", "video", "completed"))
             .await;
         settle_jobs(&mut s, 3.0, &mut tx).await;
         assert!(s.status_services.jobs.error.is_none());

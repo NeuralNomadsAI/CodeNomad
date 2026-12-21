@@ -27,6 +27,23 @@ pub(crate) enum JobsErrorKind {
     Failed,
 }
 
+fn same_checkout_scope(
+    bound: &Backend,
+    workspace: &str,
+    session: &str,
+    connection: &Backend,
+) -> bool {
+    is_valid_session_scope(bound)
+        && is_valid_session_ids(workspace, session)
+        && !connection.client.attestation_revoked()
+        && !connection.client.server_identity_mismatch()
+        && bound.base == connection.base
+        && bound.workspace == workspace
+        && bound.session == session
+        && bound.client.same_connection(&connection.client)
+        && bound.session_directory == connection.session_directory
+}
+
 pub(super) enum JobsTarget<'a> {
     None,
     AuthBlocked,
@@ -89,25 +106,19 @@ impl JobsPanel {
 
     pub(super) fn matches_target_ref(&self, target: TargetRef<'_>) -> bool {
         self.backend.as_ref().is_some_and(|prev| {
-            target.matches(prev)
-                && is_valid_session_scope(prev)
-                && !target.connection().client.attestation_revoked()
-                && !target.connection().client.server_identity_mismatch()
-                && (prev.session_directory.is_none()
-                    || target.connection().session_directory.is_none()
-                    || prev.session_directory == target.connection().session_directory)
+            same_checkout_scope(
+                prev,
+                target.workspace(),
+                target.session(),
+                target.connection(),
+            )
         })
     }
 
     fn same_scope(&self, next: &Backend) -> bool {
-        is_valid_session_scope(next)
-            && self.backend.as_ref().is_some_and(|prev| {
-                is_valid_session_scope(prev)
-                    && prev.same_session_scope(next)
-                    && (prev.session_directory.is_none()
-                        || next.session_directory.is_none()
-                        || prev.session_directory == next.session_directory)
-            })
+        self.backend
+            .as_ref()
+            .is_some_and(|prev| same_checkout_scope(prev, &next.workspace, &next.session, next))
     }
 
     fn reset_scope(&mut self, backend: Option<Backend>, online: bool) {
@@ -140,11 +151,6 @@ impl JobsPanel {
         }
         if !self.same_scope(backend) {
             self.reset_scope(Some(backend.clone()), self.online);
-        } else if let Some(prev) = &mut self.backend
-            && prev.session_directory.is_none()
-            && backend.session_directory.is_some()
-        {
-            prev.session_directory = backend.session_directory.clone();
         }
     }
 
@@ -172,11 +178,7 @@ impl JobsPanel {
     }
 
     pub(crate) fn location_moved(&mut self) {
-        let backend = self.backend.take().map(|mut b| {
-            b.session_directory = None;
-            b
-        });
-        self.reset_scope(backend, self.online);
+        self.reset_scope(None, self.online);
     }
 
     pub(crate) fn show(&mut self, visible: bool) {
@@ -211,7 +213,8 @@ impl JobsPanel {
     }
 
     pub(crate) fn retry(&mut self) {
-        if self.backend.is_none()
+        if !self.backend.as_ref().is_some_and(is_valid_session_scope)
+            || self.is_unsupported()
             || !self.online
             || !self.visible
             || !self.expanded
@@ -231,17 +234,23 @@ impl JobsPanel {
     }
 
     pub(crate) fn note_changed(&mut self, workspace_id: &str, session_id: &str) {
-        if self
-            .backend
-            .as_ref()
-            .is_some_and(|b| b.workspace == workspace_id && b.session == session_id)
-        {
+        if self.backend.as_ref().is_some_and(|b| {
+            is_valid_session_scope(b) && b.workspace == workspace_id && b.session == session_id
+        }) {
             if self.error == Some(JobsErrorKind::Unavailable) {
                 self.error = None;
             }
             if self.expanded {
                 self.dirty = true;
                 self.pending_event_coalesce = true;
+            } else {
+                // Never retain a stale collapsed summary after a targeted invalidation;
+                // stay idle (zero GET) until the user explicitly re-expands.
+                self.snapshot = None;
+                self.page = 0;
+                self.dirty = false;
+                self.pending_event_coalesce = false;
+                self.scheduled_wake = None;
             }
         }
     }
@@ -253,8 +262,14 @@ impl JobsPanel {
         }
         self.pending_event_coalesce = false;
         self.scheduled_wake = None;
-        if self.expanded && self.backend.is_some() {
-            self.dirty = true;
+        if self.expanded {
+            if self.backend.as_ref().is_some_and(is_valid_session_scope) {
+                self.dirty = true;
+            }
+        } else {
+            self.snapshot = None;
+            self.page = 0;
+            self.dirty = false;
         }
     }
 
@@ -461,7 +476,9 @@ pub(super) fn resolve_target(s: &State) -> JobsTarget<'_> {
     if crate::chat::reader::placement_pending(s)
         || crate::git::placement_unconfirmed(s)
         || crate::launcher::pending_selection(s).is_some()
-        || s.screen.launcher().is_some_and(|l| l.pending)
+        || s.screen
+            .launcher()
+            .is_some_and(crate::launcher::Launcher::blocks_prompt)
     {
         return JobsTarget::Pending;
     }

@@ -282,6 +282,57 @@ pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, re
     trigger.on_key(move |_: &mut S, event, tx| scroll_key(scroll.as_deref(), event, tx))
 }
 
+/// Summary hint that opens on hover or keyboard focus like `passive_summary` and also supports
+/// touch tap, click, Enter, Space and Escape while reusing `scroll_key` for both focus and pin.
+pub(super) fn interactive_summary<S: 'static>(
+    key: &str,
+    trigger: El,
+    body: &str,
+    reason: &str,
+) -> El {
+    let Some(hints) = current_hints() else {
+        let trigger = trigger.help(body);
+        return if reason.is_empty() {
+            trigger
+        } else {
+            trigger.help_row(reason)
+        };
+    };
+    let paragraphs = [("", body), ("", reason)];
+    let count = if reason.is_empty() { 1 } else { 2 };
+    let (trigger, scroll) = hint::<S>(
+        key,
+        trigger,
+        &hints,
+        &paragraphs[..count],
+        HintKind::Summary,
+    );
+    let press_key = key.to_owned();
+    let press_hints = hints.clone();
+    let key_id = key.to_owned();
+    let key_hints = hints.clone();
+    let toggle: crate::primitives::TxAction<S> = Rc::new(move |_: &mut S, _: &mut Tx| {
+        key_hints.toggle(&key_id);
+    });
+    let dismiss: Option<crate::primitives::TxAction<S>> = scroll.is_some().then(|| {
+        let dismiss_hints = hints.clone();
+        Rc::new(move |_: &mut S, _: &mut Tx| {
+            dismiss_hints.dismiss();
+        }) as crate::primitives::TxAction<S>
+    });
+    let key_handler = crate::primitives::enter_space_or_escape_action(toggle, dismiss);
+    trigger
+        .on_press(move |_: &mut S, tx: &mut Tx| {
+            press_hints.toggle(&press_key);
+            if press_hints.pinned(&press_key) {
+                tx.focus(&press_key, false);
+            }
+        })
+        .on_key(move |s: &mut S, event, tx| {
+            scroll_key(scroll.as_deref(), event, tx) || key_handler(s, event, tx)
+        })
+}
+
 /// A rich description for a row whose primary action already opens its own detail view.
 pub(crate) fn row_hint<S: 'static>(
     key: &str,

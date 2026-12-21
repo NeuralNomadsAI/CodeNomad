@@ -141,8 +141,12 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
             }
             Some(_) => {
                 if let Some(err_kind) = panel.error {
-                    let retryable =
-                        matches!(err_kind, JobsErrorKind::Failed | JobsErrorKind::TooLarge);
+                    let retryable = matches!(
+                        err_kind,
+                        JobsErrorKind::Failed
+                            | JobsErrorKind::TooLarge
+                            | JobsErrorKind::Unauthorized
+                    );
                     let retry = retryable.then(|| {
                         let scope = s.input_scope.clone();
                         (

@@ -15,7 +15,7 @@ use crate::{
     list_row::{RowFocusRing, apply_focus_ring},
     loading, tokens,
 };
-use rune::{El, Key, Mods, TextStyle, Tx, col, row, text};
+use rune::{El, TextStyle, Tx, col, row, text};
 
 const PROGRESS_BAR_HEIGHT: f32 = 6.0;
 
@@ -303,9 +303,8 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
     } else {
         job.tooltip_detail
     };
-    let hints = super::overlays::current_hints();
 
-    let mut card = apply_focus_ring(
+    let card = apply_focus_ring(
         col()
             .key(&row_key)
             .full_width()
@@ -328,73 +327,19 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
         RowFocusRing::Default,
     );
 
-    if let Some(hints) = hints.clone() {
-        let press_key = row_key.clone();
-        card = card.on_press(move |_: &mut S, tx: &mut Tx| {
-            hints.toggle(&press_key);
-            if hints.pinned(&press_key) {
-                tx.focus(&press_key, false);
-            }
-        });
-    }
-
-    let mut row_el = super::overlays::passive_summary::<S>(
+    super::overlays::interactive_summary::<S>(
         &row_key,
         card,
         job.tooltip_heading,
         job.tooltip_detail,
-    );
-
-    if let Some(hints) = hints {
-        let key_id = row_key.clone();
-        let scroll_id = format!("{row_key}-content-scroll");
-        row_el = row_el.on_key(move |_: &mut S, event, tx| {
-            if event.mods != Mods::default() {
-                return false;
-            }
-            match &event.key {
-                Key::Enter => {
-                    if !tx.key_repeat() {
-                        hints.toggle(&key_id);
-                    }
-                    true
-                }
-                Key::Text(ch) if ch == " " => {
-                    if !tx.key_repeat() {
-                        hints.toggle(&key_id);
-                    }
-                    true
-                }
-                Key::Escape if !tx.key_repeat() => hints.dismiss(),
-                Key::Up | Key::PageUp if hints.pinned(&key_id) => {
-                    tx.scroll_page(&scroll_id, -1);
-                    true
-                }
-                Key::Down | Key::PageDown if hints.pinned(&key_id) => {
-                    tx.scroll_page(&scroll_id, 1);
-                    true
-                }
-                Key::Home if hints.pinned(&key_id) => {
-                    tx.scroll_to_y(&scroll_id, 0.0);
-                    true
-                }
-                Key::End if hints.pinned(&key_id) => {
-                    tx.scroll_to_bottom_instant(&scroll_id);
-                    true
-                }
-                _ => false,
-            }
-        });
-    }
-
-    row_el
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::status_panel::{Hints, collect_overlays};
-    use rune::{Env, Runtime, rune_json::Value};
+    use rune::{Env, Key, Mods, Runtime, rune_json::Value};
 
     fn collect_roles<'a>(node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {
         if node.get("role").and_then(Value::as_str) == Some(role) {
