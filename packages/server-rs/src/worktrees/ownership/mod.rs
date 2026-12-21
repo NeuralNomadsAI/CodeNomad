@@ -15,9 +15,7 @@ mod tests;
 
 pub(crate) use git_discovery::shares_common_directory_strict;
 pub use git_discovery::{common_directory, resolve_directory, within};
-use git_discovery::{
-    head_cannot_name_repository, repository_root, shares_common_directory, shares_common_directory_strict,
-};
+use git_discovery::{head_cannot_name_repository, repository_root, shares_common_directory};
 pub(in crate::worktrees) use git_discovery::{strict_common_directory, strict_non_git_canonical, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;

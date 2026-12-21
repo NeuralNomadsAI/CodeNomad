@@ -306,7 +306,8 @@ The route is admitted for remote `GET` requests in
   Upstream `404`/`405`/`501` maps to `501` (`code: "unsupported"`), distinct
   from `503` temporary unavailability and `404` `"Workspace not found"`.
   Post-I/O TOCTOU checks revalidate principal, native endpoint, workspace record,
-  and directory ownership proof before returning `{ projectId, items }`.
+  directory ownership proof, and any shared Git checkout ancestry before
+  returning `{ projectId, items }`.
 - `crates/codenomad-client/src/agent_api/saved_permissions.rs` exposes
   `Backend::saved_permissions(directory: Option<&str>) -> Result<SavedPermissions>`
   and re-exports `SavedPermissions`, `SavedPermission`, `SavedPermissionsError`,

@@ -80,14 +80,13 @@ fn is_forbidden_scope_key(key: &str) -> bool {
         "projectID"
             | "projectId"
             | "project"
-            | "location[project]"
-            | "location[projectID]"
-            | "location[projectId]"
             | "workspace"
             | "workspaceID"
+            | "workspaceId"
             | "location[workspace]"
             | "location[workspaceID]"
-    )
+            | "location[workspaceId]"
+    ) || key.starts_with("location[project")
 }
 
 pub(super) fn parse_query(raw: Option<&str>) -> Result<Option<String>, Error> {
