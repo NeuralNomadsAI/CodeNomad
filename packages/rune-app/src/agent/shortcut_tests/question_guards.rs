@@ -511,6 +511,9 @@ fn macos_cmd_logo_works_for_questions_and_forms_while_windows_logo_never_submits
         },
         view_en,
     );
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_text("pasted-mac");
+    rt.use_clipboard(&clipboard);
     let custom_key = crate::agent_forms::custom_editor_key("q0");
     rt.update(|_, tx| tx.focus(custom_key.clone(), true));
     rt.frame(0.02);
@@ -519,8 +522,11 @@ fn macos_cmd_logo_works_for_questions_and_forms_while_windows_logo_never_submits
     send_key(&mut rt, Key::Enter, mac_cmd);
     assert!(form_rx.try_recv().is_err());
 
-    // macOS Cmd+V (cmd + logo) in custom text input lifts the guard immediately.
+    // macOS Cmd+V (cmd + logo) in custom text input lifts the guard immediately; on macOS,
+    // the memory clipboard settles the real paste request synchronously before later keys.
     send_key(&mut rt, Key::Command('v'), mac_cmd);
+    assert!(!rt.has_pending_paste());
+    rt.frame(0.0);
 
     // Windows Logo+Enter and Ctrl+Logo+Enter never submit.
     send_key(&mut rt, Key::Enter, win_logo);
@@ -529,10 +535,15 @@ fn macos_cmd_logo_works_for_questions_and_forms_while_windows_logo_never_submits
 
     // macOS Cmd+Enter submits after the Cmd+V interaction lifted the guard.
     send_key(&mut rt, Key::Enter, mac_cmd);
+    let expected_answer = if cfg!(target_os = "macos") {
+        json!({"q0": "pasted-mac"})
+    } else {
+        json!({})
+    };
     assert!(matches!(
         form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, _, _, _, Some(FormKind::Question)), _))
-            if id == "q-mac"
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
+            if id == "q-mac" && answer == expected_answer
     ));
 
     // Non-Question Form accepts macOS Cmd+Enter while rejecting standalone Logo and Ctrl+Logo.
