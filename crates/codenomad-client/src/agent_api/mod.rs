@@ -19,8 +19,8 @@ pub use saved_permissions::{
     MAX_SAVED_PERMISSIONS_ITEMS, SavedPermission, SavedPermissions, SavedPermissionsError,
 };
 pub use types::{
-    Action, Form, FormLocation, FormOwner, FormReplyOutcome, FormsSnapshot, Model, ModelLimit,
-    Permission, PermissionDiff, PermissionDiffPath, Snapshot, ToolSource,
+    Action, Form, FormKind, FormLocation, FormOwner, FormReplyOutcome, FormsSnapshot, Model,
+    ModelLimit, Permission, PermissionDiff, PermissionDiffPath, Snapshot, ToolSource,
 };
 
 const CONTROL_READ_BUDGET: Duration = Duration::from_secs(15);

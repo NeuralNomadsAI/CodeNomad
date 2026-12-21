@@ -313,6 +313,7 @@ fn assert_cold_close_before_inventories(form: bool, mode: ColdCloseMode) {
                 title: "Q".into(),
                 fields: vec![],
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: FormOwner::Session,
             }]);

@@ -130,6 +130,7 @@ fn numeric_form_fields_render_as_single_line_inputs() {
                     json!({"key": "ratio", "type": "number", "title": "Ratio"}),
                 ],
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: FormOwner::default(),
             }];

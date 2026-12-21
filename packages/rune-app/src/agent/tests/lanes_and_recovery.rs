@@ -221,6 +221,7 @@ fn permission_events_never_invalidate_or_starve_in_flight_forms_read() {
             title: "Question".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
         }])),

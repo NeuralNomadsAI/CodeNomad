@@ -19,6 +19,13 @@ dock's controls reachable.
 - Explicit request selection stays in place while the request is pending.
   Automatic selection prefers the active conversation and its family over
   unrelated requests (`packages/rune-app/src/agent/actions.rs`).
+- Native Forms project only typed metadata markers without retaining raw
+  `metadata` JSON (`crates/codenomad-client/src/agent_api/decode.rs`).
+  `Form.kind` is `Some(FormKind::Question)` only for session-owned Forms
+  (`FormOwner::Session` or `FormOwner::OtherSession(_)`) whose `metadata.kind`
+  equals `"question"` with verified tool provenance (`ToolSource` or valid
+  `metadata.tool.{messageID,id}`), and `None` otherwise. `Form.infer_websearch`
+  independently matches `metadata.kind == "websearch.provider"`.
 - Collapse keeps the request open. Reply and cancel use the captured owning
   session or a global Form's exact native Location. Per-kind generations
   and settlement tombstones guard refreshes; a failed submission reads its

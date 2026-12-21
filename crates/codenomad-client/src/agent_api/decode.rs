@@ -1,5 +1,6 @@
 use super::types::{
-    Form, FormLocation, FormOwner, Model, ModelLimit, Permission, target, tool_source,
+    Form, FormKind, FormLocation, FormOwner, Model, ModelLimit, Permission, ToolSource, target,
+    tool_source,
 };
 use crate::history::{Result, valid_id};
 use serde_json::{Value, json};
@@ -124,6 +125,28 @@ pub(super) fn parse_form_location(
     })
 }
 
+fn valid_tool_call_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 512 && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn has_question_tool_provenance(metadata: &Value, tool: Option<&ToolSource>) -> bool {
+    if tool.is_some_and(|source| valid_tool_call_id(&source.call)) {
+        return true;
+    }
+    let Some(tool_obj) = metadata.get("tool").and_then(Value::as_object) else {
+        return false;
+    };
+    let valid_message = tool_obj
+        .get("messageID")
+        .and_then(Value::as_str)
+        .is_some_and(valid_id);
+    let valid_call = tool_obj
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(valid_tool_call_id);
+    valid_message && valid_call
+}
+
 fn decode_form_row(
     row: &Value,
     owner: FormOwner,
@@ -159,12 +182,21 @@ fn decode_form_row(
         explicit(&["id", "callID", "callId"]),
     )
     .or_else(|| tool_source(row));
+    let kind = (!matches!(owner, FormOwner::Global(_))
+        && metadata
+            .as_object()
+            .and_then(|map| map.get("kind"))
+            .and_then(Value::as_str)
+            == Some("question")
+        && has_question_tool_provenance(metadata, tool.as_ref()))
+    .then_some(FormKind::Question);
     Ok(Form {
         id,
         title,
         fields: fields.clone(),
-        infer_websearch: metadata["kind"] == "websearch.provider",
         tool,
+        kind,
+        infer_websearch: metadata["kind"] == "websearch.provider",
         owner,
     })
 }

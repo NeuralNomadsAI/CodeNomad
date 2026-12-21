@@ -500,6 +500,7 @@ mod tests {
                 title: "Q".into(),
                 fields: vec![],
                 tool: None,
+                kind: None,
                 infer_websearch: false,
             }]);
             scan.external_item_directories

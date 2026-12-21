@@ -8,6 +8,7 @@ use serde_json::json;
 fn native_questions_keep_typed_defaults_conditions_and_validation() {
     let form = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form_one".into(),
@@ -253,6 +254,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
             title: String::new(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
         }])),
@@ -300,6 +302,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
             title: String::new(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
         }])),

@@ -10,6 +10,7 @@ use serde_json::json;
 fn question_form_deduplicates_header_uses_compact_clear_and_single_line_custom_input() {
     let form = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: crate::agent_api::FormOwner::Session,
         id: "form-single-choice".into(),
@@ -89,6 +90,7 @@ fn question_form_exposes_native_radio_checkbox_states_localized_names_and_mutati
         crate::strings::with_locale(locale, || {
             let form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-m12".into(),
@@ -362,6 +364,7 @@ fn option_keys_do_not_alias_and_keep_value_identity_across_reorders_and_replacem
     crate::strings::with_locale("en", || {
         let form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-alias".into(),
@@ -470,6 +473,7 @@ fn multiple_untitled_fields_render_distinct_visible_localized_captions_and_descr
         crate::strings::with_locale(locale, || {
             let form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-untitled".into(),

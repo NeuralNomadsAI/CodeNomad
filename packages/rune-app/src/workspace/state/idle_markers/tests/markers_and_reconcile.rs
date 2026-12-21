@@ -356,6 +356,7 @@ fn inactive_sessions_track_pending_permissions_forms_and_reconcile_with_agent() 
         title: "Question".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
     });
 

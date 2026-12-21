@@ -31,6 +31,7 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     }));
     ui.forms.push(Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-r2m1".into(),
@@ -389,6 +390,7 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     ui.selected = "form-33".into();
     let form_33 = Form {
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: Default::default(),
         id: "form-33".into(),

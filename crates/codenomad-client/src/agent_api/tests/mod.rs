@@ -8,6 +8,7 @@ use std::sync::{
 use std::time::Duration;
 
 mod control_tests;
+mod form_decode_tests;
 mod forms_reconcile_tests;
 mod pending_scan_tests;
 mod pending_split_tests;

@@ -11,6 +11,7 @@ fn round30_crlf_paste_cap_ime_preedit_cap_rejected_empty_clear_and_ampm_datetime
         // instead of silently truncating to 15,360 valid units.
         let crlf_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r30-crlf".into(),
@@ -65,6 +66,7 @@ fn round30_crlf_paste_cap_ime_preedit_cap_rejected_empty_clear_and_ampm_datetime
         // frame (even without poll) and in stored state via Agent::poll, as well as after commit.
         let ime_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r30-ime".into(),
@@ -148,6 +150,7 @@ fn round30_crlf_paste_cap_ime_preedit_cap_rejected_empty_clear_and_ampm_datetime
         // until the user explicitly clicks Clear to omit the field.
         let rej_empty_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r30-rej-empty".into(),
@@ -255,6 +258,7 @@ fn round30_crlf_paste_cap_ime_preedit_cap_rejected_empty_clear_and_ampm_datetime
         // `"2026-11-26 13:00 PM GMT"` are still rejected.
         let ampm_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r30-ampm".into(),
@@ -334,6 +338,7 @@ fn round31_short_offset_datetime_and_exact_20k_multiselect_default() {
         // `"11/27/2026 14:30:00+00"` must keep Answer enabled and submit verbatim.
         let dt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r31-dt".into(),
@@ -394,6 +399,7 @@ fn round31_short_offset_datetime_and_exact_20k_multiselect_default() {
         let exact_20k = "a".repeat(20_000);
         let multi_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r31-20k".into(),

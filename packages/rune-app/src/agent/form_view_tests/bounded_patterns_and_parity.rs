@@ -10,6 +10,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // 1. Nested empty-repeat pattern completes cleanly in bounded time without freezing.
         let dos_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r12-dos".into(),
@@ -31,6 +32,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // (`2026-11-26T25:00` rejected, `2026-11-26T14:30` and `2026-11-26T14:30:00+02:00` accepted).
         let parity_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r12-parity".into(),
@@ -86,6 +88,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // its condition is false, and fails closed once activated.
         let cond_bad_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r12-cond-bad".into(),
@@ -145,6 +148,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // `minItems: 3`.
         let hidden_rt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r12-hidden-rt".into(),
@@ -200,6 +204,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         sixty_five.push(json!({"value": "internal_prod", "label": "Internal Prod 65"}));
         let opaque_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r12-opaque".into(),
@@ -246,6 +251,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // and preserve comma-containing defaults verbatim.
         let custom_label_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r12-custom-labels".into(),
@@ -321,6 +327,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         //     or backslash escaping (`Doe\, Jane`) submit as a single item and promote cleanly.
         let r13_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r13".into(),
@@ -436,6 +443,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         let huge_class = format!("[{}]{{256}}", "a".repeat(2500));
         let huge_class_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r13-class-dos".into(),
@@ -451,6 +459,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         let dense_class = format!("[{}]{{256}}", "a".repeat(1200));
         let dense_class_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r13-class-ast".into(),
@@ -469,6 +478,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // genuinely malformed lookahead syntax still fails closed.
         let lookahead_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r14-lookahead".into(),
@@ -499,6 +509,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
 
         let bad_lookahead_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r14-bad-lookahead".into(),
@@ -521,6 +532,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // path space (`https://example.com/a b`) all pass, while invalid host/date-time fail.
         let fmt_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r14-formats".into(),
@@ -590,6 +602,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // `when.neq`, whereas explicit `default: []` submits `[]` and triggers `when.neq`.
         let absent_hidden_ms = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r14-hidden-absent".into(),
@@ -631,6 +644,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
 
         let explicit_empty_ms = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r14-hidden-empty".into(),
@@ -664,6 +678,7 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
         // and `Acme "West"`), matching Solid's comma-separated split.
         let quote_ms_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r14-quotes".into(),

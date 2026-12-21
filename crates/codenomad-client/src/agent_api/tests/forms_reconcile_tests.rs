@@ -330,6 +330,7 @@ fn reconcile_other_session_form_owner_retires_settled_form_and_preserves_sibling
             title: "Child".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: FormOwner::OtherSession("ses_child".into()),
         },
@@ -338,6 +339,7 @@ fn reconcile_other_session_form_owner_retires_settled_form_and_preserves_sibling
             title: "Sibling".into(),
             fields: vec![],
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: FormOwner::OtherSession("ses_sibling".into()),
         },
@@ -452,6 +454,7 @@ fn reconcile_unscoped_global_none_form_retires_on_authoritative_empty_and_fallba
         title: "Unscoped".into(),
         fields: vec![],
         tool: None,
+        kind: None,
         infer_websearch: false,
         owner: FormOwner::Global(None),
     }];

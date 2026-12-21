@@ -13,6 +13,7 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         // and required choice groups expose requiredness both visibly (*) and accessibly ("required").
         let form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r6-a11y".into(),
@@ -120,6 +121,7 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         // its wire value appears in custom text (for both multiselect and string-with-options).
         let id_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r6-ident".into(),
@@ -260,6 +262,7 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         // while a hidden required string keeps submitting its internal default.
         let prov_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r6-prov".into(),
@@ -384,6 +387,7 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         // participates in focused_control_key lookup, and preserves focus across promotion.
         let max1_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r6-max1".into(),
@@ -448,6 +452,7 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         // keeps keyboard focus on that exact option rather than shifting to the second one.
         let promo_form = Form {
             tool: None,
+            kind: None,
             infer_websearch: false,
             owner: Default::default(),
             id: "form-r7-promo".into(),
@@ -531,6 +536,7 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         ] {
             let imp_form = Form {
                 tool: None,
+                kind: None,
                 infer_websearch: false,
                 owner: Default::default(),
                 id: "form-r6-impossible".into(),
