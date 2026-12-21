@@ -6,6 +6,9 @@ mod commands;
 mod export;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod p0_tests;
+mod search;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -200,6 +203,9 @@ fn resolved_selection(
         && let Some(index) = items.iter().position(|item| item.id == id)
     {
         return Some(index);
+    }
+    if items[0].disabled && items[0].exact_match {
+        return Some(0);
     }
     items.iter().position(|item| !item.disabled).or(Some(0))
 }

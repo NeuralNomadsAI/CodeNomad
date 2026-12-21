@@ -4,7 +4,8 @@ use rune_theme_codenomad::{info_trigger, status_panel};
 
 use super::super::right_panel_customize::{
     self, CORE_STATUS_SECTION_IDS, SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL,
-    SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
+    SECTION_JOBS, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE,
+    SECTION_TOKENS,
 };
 
 const TOKENS_INFO_KEY: &str = "tokens";
@@ -45,6 +46,7 @@ fn section_id_from_key(section_key: &'static str) -> &'static str {
         "status-permissions" => SECTION_PERMISSIONS,
         "status-provider-usage" | "status-usage" => SECTION_PROVIDER_USAGE,
         "status-background-processes" => SECTION_BACKGROUND_PROCESSES,
+        "status-jobs" => SECTION_JOBS,
         "status-mcp" => SECTION_MCP,
         "status-plugins" => SECTION_PLUGINS,
         other => other.strip_prefix("status-").unwrap_or(other),
@@ -142,6 +144,11 @@ pub(super) fn customizable_section_ids(s: &State) -> Vec<&'static str> {
         || (attached && status_supports(s, "background-shells"))
     {
         ids.push(SECTION_BACKGROUND_PROCESSES);
+    }
+    if !s.status_services.jobs.is_unsupported()
+        && (s.status_services.jobs.customizable() || has_session || attached)
+    {
+        ids.push(SECTION_JOBS);
     }
     if attached || s.status_services.attached() {
         ids.push(SECTION_MCP);
@@ -254,6 +261,9 @@ pub(super) fn status_sections(s: &State) -> Vec<(&'static str, El)> {
     }
     if let Some(el) = super::super::status_background_shells::view(s) {
         section_entries.push((SECTION_BACKGROUND_PROCESSES, el));
+    }
+    if let Some(el) = super::super::status_jobs::view(s) {
+        section_entries.push((SECTION_JOBS, el));
     }
     if let Some(el) = super::super::status_services::view_mcp(s) {
         section_entries.push((SECTION_MCP, el));

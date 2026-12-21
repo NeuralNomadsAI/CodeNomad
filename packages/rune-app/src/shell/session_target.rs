@@ -1,5 +1,5 @@
 //! Shared active-session read target resolution for on-demand session reads
-//! (context usage inspector and session JSON export).
+//! (context usage inspector, session JSON export and session background jobs).
 use crate::{
     State,
     backend::Backend,
@@ -7,21 +7,34 @@ use crate::{
     workspace,
 };
 
-struct TargetRef<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct TargetRef<'a> {
     connection: &'a Backend,
     workspace: &'a str,
     session: &'a str,
 }
 
-impl TargetRef<'_> {
-    fn matches(&self, bound: &Backend) -> bool {
+impl<'a> TargetRef<'a> {
+    pub(crate) fn connection(&self) -> &'a Backend {
+        self.connection
+    }
+
+    pub(crate) fn workspace(&self) -> &'a str {
+        self.workspace
+    }
+
+    pub(crate) fn session(&self) -> &'a str {
+        self.session
+    }
+
+    pub(crate) fn matches(&self, bound: &Backend) -> bool {
         self.connection.base == bound.base
             && self.workspace == bound.workspace
             && self.session == bound.session
             && self.connection.client.same_connection(&bound.client)
     }
 
-    fn to_backend(&self) -> Backend {
+    pub(crate) fn to_backend(&self) -> Backend {
         let mut backend = self.connection.clone();
         if backend.workspace != self.workspace {
             backend.workspace = self.workspace.to_owned();
@@ -130,6 +143,10 @@ pub(crate) fn has_active_session_read_target(s: &State) -> bool {
 
 pub(crate) fn matches_active_session_read_target(s: &State, bound: &Backend) -> bool {
     resolve(s).is_some_and(|target| target.matches(bound))
+}
+
+pub(crate) fn active_session_read_target_ref(s: &State) -> Option<TargetRef<'_>> {
+    resolve(s)
 }
 
 pub(crate) fn active_session_read_target(s: &State) -> Option<Backend> {

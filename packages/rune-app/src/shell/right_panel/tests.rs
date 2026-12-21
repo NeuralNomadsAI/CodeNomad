@@ -1,5 +1,5 @@
 use super::super::right_panel_customize::{
-    SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_MCP,
+    SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_JOBS, SECTION_MCP,
     SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
 };
 use super::*;
@@ -297,6 +297,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
         },
         provider_usage::Usage,
         session_goal::{Goal, GoalStatus},
+        session_jobs::{SessionJob, SessionJobKind, SessionJobStatus},
     };
     use rune::{Env, Runtime};
     use rune_theme_codenomad::layout;
@@ -332,6 +333,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
 
         let mut empty = crate::init();
         empty.show_chat();
+        empty.transcript_display.messages.seed_backend(b.clone());
         empty.status_services.customize.popover_open = true;
         empty.status_services.bind(&b);
         empty.status_services.online(true);
@@ -381,6 +383,17 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
                 "empty section `{hidden_key}` must stay hidden in Status tab"
             );
         }
+        // Background Jobs keeps its folded disclosure trigger reachable while empty.
+        assert!(
+            els.iter()
+                .any(|el| el.key.as_deref() == Some("status-section-header-jobs")),
+            "empty Background Jobs section must keep its folded trigger reachable"
+        );
+        assert!(
+            els.iter()
+                .all(|el| el.key.as_deref() != Some("status-jobs-list")),
+            "folded Background Jobs section must not mount its list"
+        );
         // Customize popover still exposes Goal, Automations, and all other customizable sections.
         for section_id in [
             SECTION_GOAL,
@@ -389,6 +402,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             SECTION_PERMISSIONS,
             SECTION_PROVIDER_USAGE,
             SECTION_BACKGROUND_PROCESSES,
+            SECTION_JOBS,
             SECTION_MCP,
             SECTION_PLUGINS,
         ] {
@@ -404,6 +418,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
         // its summary.
         let mut pop = crate::init();
         pop.show_chat();
+        pop.transcript_display.messages.seed_backend(b.clone());
         let (mut reader, _lane) = crate::chat::reader::Reader::open();
         reader.install(false);
         pop.reader = Some(reader);
@@ -505,6 +520,17 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
             started_at: Some(1_700_000_000_000),
             completed_at: None,
         }];
+        pop.status_services.jobs.expanded = false;
+        pop.status_services.jobs.snapshot = Some(vec![SessionJob {
+            id: "job_1".into(),
+            session_id: "ses_clean".into(),
+            kind: SessionJobKind::Subagent,
+            status: SessionJobStatus::Running,
+            title: Some("Audit".into()),
+            started_ms: 1_700_000_000_000,
+            completed_ms: None,
+            progress: None,
+        }]);
         pop.status_services.set_test_mcp(
             false,
             Some(McpSnapshot {
@@ -579,6 +605,7 @@ fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_su
                 SECTION_BACKGROUND_PROCESSES,
                 "1 Running",
             ),
+            ("status-jobs", SECTION_JOBS, "1 running"),
             ("status-mcp", SECTION_MCP, "1/2"),
             ("status-plugins", SECTION_PLUGINS, "1"),
         ] {

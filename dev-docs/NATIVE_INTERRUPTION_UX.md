@@ -115,6 +115,27 @@ Witnesses in
 For permission requests, trace [review of the exact patch](RUNE.md#reviewing-a-permission-patch)
 before following the [decision receipt](#transcript-history).
 
+### The same Form ID now describes a different request
+
+The [client fixture](../crates/codenomad-client/src/agent_api/tests/form_decode_tests.rs)
+keeps `frm_same`, session `ses_q`, title `Questions`, fields and answer
+`{"q0":"A"}` constant. Only the metadata returned by the owning session
+changes. Count requests to `POST .../form/frm_same/reply`:
+
+| Answer prepared for | Live Form on recheck | Cumulative POSTs |
+|---|---|---:|
+| Question | `kind: "question"` with tool `msg_1` / `call_1` | 1 |
+| Ordinary Form | Same verified Question | 1 |
+| Question | Metadata removed | 1 |
+| Question | `kind: "question"` alone, without tool provenance | 1 |
+| Ordinary Form | Metadata removed | 2 |
+
+If the count stays at one, inspect the [decoder](../crates/codenomad-client/src/agent_api/decode.rs)
+before looking for a failed HTTP write. Both `agent_form_action` and
+`agent_action` [compare the captured kind](../crates/codenomad-client/src/agent_api/actions.rs)
+with the freshly decoded kind alongside the ID and fields. In the last
+row the fixture submits a matching ordinary answer explicitly.
+
 ## Question choice keyboard shortcuts
 
 [`question_keys`](../packages/rune-app/src/agent/question_keys/mod.rs) and its

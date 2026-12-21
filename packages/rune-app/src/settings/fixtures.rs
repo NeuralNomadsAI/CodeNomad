@@ -19,6 +19,7 @@ pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
     s.settings.window.as_ref()?;
     Some(match s.settings.shared.borrow().open_section {
         Some(responsive::Section::Info) => "info",
+        Some(responsive::Section::Providers) => "providers",
         Some(responsive::Section::Remote) => "remote",
         Some(responsive::Section::Notifications) => "notifications",
         Some(responsive::Section::Voice) => "voice",

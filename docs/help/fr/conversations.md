@@ -142,6 +142,14 @@ Un objectif appartient à sa conversation : les sous-sessions et les bifurcation
 
 Seules les automations appartenant à la conversation active s’affichent. La suppression est définitive et n’annule pas le travail déjà effectué. Sans automation, ou avec un service OpenCode qui n’expose pas l’API d’automation, le bloc n’apparaît pas.
 
+## Suivre les tâches en arrière-plan de la session {#background-jobs}
+
+1. Ouvrez **Statut** dans le panneau droit lorsqu’une conversation est active et dépliez **Tâches en arrière-plan**, distinct de **Shells en arrière-plan** lié au worktree.
+2. Chaque ligne affiche une tâche d’arrière-plan hors shell (**Sous-agent**, **Image**, **Vidéo** ou **Mode Code**) avec son état (**En cours**, **Terminée**, **Échec** ou **Annulée**), son titre, une barre de progression réelle lorsqu’elle est transmise, la phase ou le message d’état et le temps restant estimé pendant l’exécution. Survolez une ligne, donnez-lui le focus, appuyez sur `Entrée` ou `Espace`, ou touchez-la pour lire ses détails complets bornés.
+3. Au-delà de 32 tâches, utilisez **Page précédente** et **Page suivante** pour parcourir toute la liste. Repliez **Tâches en arrière-plan**, masquez la section ou changez son ordre depuis **Personnaliser le panneau droit**.
+
+Cette section est en lecture seule et ne propose aucun contrôle d’arrêt ou d’annulation. Elle démarre repliée, charge uniquement lorsque vous la dépliez pour la conversation active, se replie lors d’un changement de conversation, s’actualise sur les événements de mise à jour des tâches tant qu’elle est dépliée, affiche **Aucune tâche en arrière-plan.** lorsqu’elle est vide et propose **Réessayer** en cas d’erreur temporaire de lecture. Si un service OpenCode n’expose pas cette route, la section reste masquée.
+
 ## Bifurquer, annuler et récupérer une exécution échouée {#fork-errors}
 
 L’annulation remet le texte d’origine dans le composeur, à la place du brouillon, et arrête d’abord une réponse en cours. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.

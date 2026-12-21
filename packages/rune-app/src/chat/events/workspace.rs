@@ -19,7 +19,8 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
         }
         event @ (WorkspaceEvent::IntegrationsChanged { .. }
         | WorkspaceEvent::IntegrationCatalogChanged { .. }
-        | WorkspaceEvent::ShellExited { .. }) => {
+        | WorkspaceEvent::ShellExited { .. }
+        | WorkspaceEvent::SessionJobsChanged { .. }) => {
             s.status_services.event(&event);
         }
         event @ WorkspaceEvent::SessionGoalChanged { .. } => {

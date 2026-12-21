@@ -11,6 +11,7 @@ mod automations;
 mod customize;
 mod extensions;
 mod goal;
+mod jobs;
 pub(crate) mod overlays;
 mod plugins;
 mod saved_permissions;
@@ -34,6 +35,10 @@ pub use extensions::{
     extension_note, extension_removal, extension_review, extension_row, extension_toolbar,
 };
 pub use goal::{GoalLine, goal_collapsed_summary, goal_line_with_prefix, goal_section_row};
+pub use jobs::{
+    JobRow, JobRowTone, job_row, jobs_empty, jobs_error_row, jobs_list, jobs_loading,
+    jobs_pagination,
+};
 pub use overlays::{Hints, collect_overlays};
 pub use plugins::{
     PluginMenuTrigger, PluginStateTone, compact_icon_action, plugin_action, plugin_actions,

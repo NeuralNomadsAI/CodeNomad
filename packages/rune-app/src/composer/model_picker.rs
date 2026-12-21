@@ -1,4 +1,5 @@
-//! Floating anchored model picker overlay with deduplicated base models grouped by provider.
+//! Floating anchored model picker overlay with deduplicated base models grouped into favorites,
+//! recent choices, and provider sections.
 use crate::{Phase, State, screen, strings::t};
 use rune::{El, Key, KeyEvent, Tx, col};
 use rune_theme_codenomad::{Space, composer::model_picker, layout::Layout};
@@ -281,6 +282,17 @@ fn is_favorite(favorites: &HashSet<(&str, &str)>, provider_id: &str, model_id: &
     !provider_id.is_empty() && !model_id.is_empty() && favorites.contains(&(provider_id, model_id))
 }
 
+fn recent_rank(
+    ranks: &HashMap<(&str, &str), usize>,
+    provider_id: &str,
+    model_id: &str,
+) -> Option<usize> {
+    if provider_id.is_empty() || model_id.is_empty() {
+        return None;
+    }
+    ranks.get(&(provider_id, model_id)).copied()
+}
+
 fn matches_query(model: &BaseModel, query: &str) -> bool {
     query.is_empty() || model.search_haystack.contains(query)
 }
@@ -321,6 +333,7 @@ fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mu
         agent.close_picker();
     }
     s.composer.model_picker_active = None;
+    s.composer.model_picker_id = None;
     if focus_trigger {
         tx.focus("composer-model-selector", focus_visible);
     }
@@ -330,32 +343,100 @@ fn model_visible(s: &State, model: &BaseModel) -> bool {
     crate::settings::is_model_visible(s, &model.provider_id, &model.model_id)
 }
 
+struct PickerFilter<'a> {
+    query: &'a str,
+    favorites: &'a HashSet<(&'a str, &'a str)>,
+    recents: &'a [(String, String)],
+    filter_favorites: bool,
+    current_pair: Option<(&'a str, &'a str)>,
+}
+
+fn push_provider_group<'a>(
+    groups: &mut Vec<(&'a str, Vec<usize>)>,
+    group_index: &mut HashMap<&'a str, usize>,
+    heading: &'a str,
+    idx: usize,
+) {
+    if let Some(&g_idx) = group_index.get(heading) {
+        groups[g_idx].1.push(idx);
+    } else {
+        let g_idx = groups.len();
+        groups.push((heading, vec![idx]));
+        group_index.insert(heading, g_idx);
+    }
+}
+
 fn visible_groups<'a>(
     all: &'a [BaseModel],
     visible_indices: &[usize],
-    query: &str,
-    favorites: &HashSet<(&str, &str)>,
-    filter_favorites: bool,
-    current_pair: Option<(&str, &str)>,
+    filter: &PickerFilter<'_>,
 ) -> Vec<(&'a str, Vec<usize>)> {
+    if filter.query.is_empty() && !filter.filter_favorites {
+        let mut recent_ranks: HashMap<(&str, &str), usize> =
+            HashMap::with_capacity(filter.recents.len());
+        for (rank, (provider_id, model_id)) in filter.recents.iter().enumerate() {
+            if !provider_id.is_empty() && !model_id.is_empty() {
+                recent_ranks
+                    .entry((provider_id.as_str(), model_id.as_str()))
+                    .or_insert(rank);
+            }
+        }
+        let mut favorite_items = Vec::new();
+        let mut recent_items: Vec<(usize, usize)> = Vec::new();
+        let mut provider_groups: Vec<(&'a str, Vec<usize>)> = Vec::new();
+        let mut group_index: HashMap<&'a str, usize> = HashMap::new();
+        for &idx in visible_indices {
+            let m = &all[idx];
+            if !m.unavailable && is_favorite(filter.favorites, &m.provider_id, &m.model_id) {
+                favorite_items.push(idx);
+            } else if !m.unavailable
+                && let Some(rank) = recent_rank(&recent_ranks, &m.provider_id, &m.model_id)
+            {
+                recent_items.push((rank, idx));
+            } else {
+                push_provider_group(
+                    &mut provider_groups,
+                    &mut group_index,
+                    m.provider_heading.as_str(),
+                    idx,
+                );
+            }
+        }
+        recent_items.sort_unstable_by_key(|&(rank, _)| rank);
+        let mut groups = Vec::with_capacity(
+            usize::from(!favorite_items.is_empty())
+                + usize::from(!recent_items.is_empty())
+                + provider_groups.len(),
+        );
+        if !favorite_items.is_empty() {
+            groups.push((t("modelSelector.section.favorites"), favorite_items));
+        }
+        if !recent_items.is_empty() {
+            groups.push((
+                t("modelSelector.section.recent"),
+                recent_items.into_iter().map(|(_, idx)| idx).collect(),
+            ));
+        }
+        groups.extend(provider_groups);
+        return groups;
+    }
+
     let mut groups: Vec<(&'a str, Vec<usize>)> = Vec::new();
     let mut group_index: HashMap<&'a str, usize> = HashMap::new();
     for &idx in visible_indices {
         let m = &all[idx];
-        let in_mode = !filter_favorites
-            || is_favorite(favorites, &m.provider_id, &m.model_id)
-            || current_pair == Some((m.provider_id.as_str(), m.model_id.as_str()));
-        if !in_mode || !matches_query(m, query) {
+        let in_mode = !filter.filter_favorites
+            || is_favorite(filter.favorites, &m.provider_id, &m.model_id)
+            || filter.current_pair == Some((m.provider_id.as_str(), m.model_id.as_str()));
+        if !in_mode || !matches_query(m, filter.query) {
             continue;
         }
-        let heading = m.provider_heading.as_str();
-        if let Some(&g_idx) = group_index.get(heading) {
-            groups[g_idx].1.push(idx);
-        } else {
-            let g_idx = groups.len();
-            groups.push((heading, vec![idx]));
-            group_index.insert(heading, g_idx);
-        }
+        push_provider_group(
+            &mut groups,
+            &mut group_index,
+            m.provider_heading.as_str(),
+            idx,
+        );
     }
     groups
 }
@@ -459,13 +540,22 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
             visible_indices.push(idx);
         }
     }
+    let filter_favorites = favorites_only && has_favorites;
+    let recents_vec = if query.is_empty() && !filter_favorites {
+        crate::settings::recent_models(s)
+    } else {
+        Vec::new()
+    };
     let groups = visible_groups(
         &all,
         &visible_indices,
-        &query,
-        &favorites,
-        favorites_only && has_favorites,
-        current_pair,
+        &PickerFilter {
+            query: &query,
+            favorites: &favorites,
+            recents: &recents_vec,
+            filter_favorites,
+            current_pair,
+        },
     );
     let flat = flat_choices(&all, &groups);
     let active_default = flat
@@ -477,7 +567,8 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         })
         .unwrap_or(0);
     let highlighted = highlighted_model(s, &all, &flat, active_default);
-    let active_descendant = flat.get(highlighted).map(|&idx| all[idx].row_key.clone());
+    let highlighted_model_idx = flat.get(highlighted).copied();
+    let active_descendant = highlighted_model_idx.map(|idx| all[idx].row_key.clone());
 
     let toggle_scope = scope.clone();
     let search_active = !query.is_empty();
@@ -521,41 +612,50 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 || (current_pair.is_none() && Some(&item.reference) == agent.current.as_ref());
             let is_highlighted = !item.unavailable && highlighted == flat_index;
             let favorite = is_favorite(&favorites, &item.provider_id, &item.model_id);
-            let trailing =
-                (!item.unavailable && !item.provider_id.is_empty() && !item.model_id.is_empty())
-                    .then(|| {
-                        let fav_scope = scope.clone();
-                        let fav_models = Rc::clone(&all);
-                        let fav_label = if favorite {
-                            t("modelSelector.favorite.remove")
+            let trailing = (!item.unavailable
+                && !item.provider_id.is_empty()
+                && !item.model_id.is_empty())
+            .then(|| {
+                let fav_scope = scope.clone();
+                let fav_models = Rc::clone(&all);
+                let fav_label = if favorite {
+                    t("modelSelector.favorite.remove")
+                } else {
+                    t("modelSelector.favorite.add")
+                };
+                model_picker::model_favorite_button(
+                    item.fav_key.clone(),
+                    fav_label,
+                    favorite,
+                    move |s: &mut State, tx| {
+                        if !s.current_scope(&fav_scope) {
+                            return;
+                        }
+                        let target = &fav_models[model_idx];
+                        if s.composer.model_picker_active.is_some()
+                            && s.composer.model_picker_id.is_none()
+                            && let Some(idx) = highlighted_model_idx
+                        {
+                            let current = &fav_models[idx];
+                            s.composer.model_picker_id =
+                                Some((current.provider_id.clone(), current.model_id.clone()));
+                        }
+                        let was_favorites_only = crate::settings::model_favorites_only(s);
+                        crate::settings::toggle_favorite_model(
+                            s,
+                            &target.provider_id,
+                            &target.model_id,
+                        );
+                        if was_favorites_only
+                            && tx.focused().is_some_and(|k| k.starts_with("model-fav-"))
+                        {
+                            tx.focus("model-search", tx.focus_visible());
                         } else {
-                            t("modelSelector.favorite.add")
-                        };
-                        model_picker::model_favorite_button(
-                            item.fav_key.clone(),
-                            fav_label,
-                            favorite,
-                            move |s: &mut State, tx| {
-                                if !s.current_scope(&fav_scope) {
-                                    return;
-                                }
-                                let target = &fav_models[model_idx];
-                                let was_favorites_only = crate::settings::model_favorites_only(s);
-                                crate::settings::toggle_favorite_model(
-                                    s,
-                                    &target.provider_id,
-                                    &target.model_id,
-                                );
-                                if was_favorites_only
-                                    && tx.focused().is_some_and(|k| k.starts_with("model-fav-"))
-                                {
-                                    tx.focus("model-search", tx.focus_visible());
-                                } else {
-                                    tx.live_only();
-                                }
-                            },
-                        )
-                    });
+                            tx.live_only();
+                        }
+                    },
+                )
+            });
             let press_models = Rc::clone(&all);
             let hover_models = Rc::clone(&all);
             let press_scope = scope.clone();
@@ -674,6 +774,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
             {
                 *agent.search = rune::TextEdit::new("");
                 s.composer.model_picker_active = None;
+                s.composer.model_picker_id = None;
                 tx.focus("model-search", tx.focus_visible());
             }
         },

@@ -440,3 +440,418 @@ fn native_thinking_survives_preferences_refresh() {
         );
     }
 }
+
+fn has_state(n: &rune::rune_json::Value, state: &str) -> bool {
+    n["states"]
+        .as_array()
+        .is_some_and(|states| states.iter().any(|item| item == state))
+}
+
+fn chosen_model(jobs: &codenomad_client::Receiver<crate::agent::Job>) -> Option<serde_json::Value> {
+    std::iter::from_fn(|| jobs.try_recv().ok()).find_map(|job| match job {
+        crate::agent::Job::PickModel(model, _, _) => Some(model),
+        _ => None,
+    })
+}
+
+fn recents_agent_ui() -> (
+    crate::agent::Ui,
+    codenomad_client::Receiver<crate::agent::Job>,
+) {
+    use crate::agent_api::Model;
+
+    let (handle, jobs_rx, _confirm) = crate::agent::Handle::test_with_jobs();
+    let mut ui = crate::agent::Ui::new(handle);
+    ui.fixture_ready();
+    ui.provider_names
+        .insert("anthropic".into(), "Anthropic".into());
+    ui.provider_names.insert("google".into(), "Google".into());
+    ui.provider_names.insert("openai".into(), "OpenAI".into());
+    ui.models = vec![
+        Model {
+            reference: json!({"providerID": "anthropic", "id": "claude-opus"}),
+            label: "Anthropic · Claude Opus".into(),
+            included: true,
+            limit: None,
+        },
+        Model {
+            reference: json!({"providerID": "anthropic", "id": "claude-sonnet"}),
+            label: "Anthropic · Claude Sonnet".into(),
+            included: true,
+            limit: None,
+        },
+        Model {
+            reference: json!({"providerID": "google", "id": "gemini-hidden"}),
+            label: "Google · Gemini Hidden".into(),
+            included: true,
+            limit: None,
+        },
+        Model {
+            reference: json!({"providerID": "google", "id": "gemini-pro"}),
+            label: "Google · Gemini Pro".into(),
+            included: true,
+            limit: None,
+        },
+        Model {
+            reference: json!({"providerID": "openai", "id": "gpt-5"}),
+            label: "OpenAI · GPT-5".into(),
+            included: true,
+            limit: None,
+        },
+    ];
+    ui.current = Some(json!({"providerID": "anthropic", "id": "claude-opus"}));
+    (ui, jobs_rx)
+}
+
+fn open_ready_model_picker(rt: &mut rune::Runtime<crate::State>) {
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.busy = false;
+            a.fixture_ready();
+        }
+    });
+    rt.frame(0.02);
+    click(rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.fixture_ready();
+        }
+    });
+    rt.frame(0.02);
+}
+
+#[test]
+fn model_picker_groups_favorites_then_recents_then_providers_without_duplicates() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (ui, jobs) = recents_agent_ui();
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::fixture_config_doc(
+            s,
+            json!({
+                "settings": {
+                    "modelVisibility": {
+                        "google": { "hiddenModelIds": ["gemini-hidden"] }
+                    }
+                }
+            }),
+        );
+        crate::settings::fixture_state(
+            s,
+            json!({
+                "models": {
+                    "favorites": [
+                        {"providerId": "openai", "modelId": "gpt-5"},
+                        {"providerId": "google", "modelId": "gemini-hidden"},
+                        {"providerId": "removed", "modelId": "ghost-fav"}
+                    ],
+                    "recents": [
+                        {"providerId": "openai", "modelId": "gpt-5"},
+                        {"providerId": "google", "modelId": "gemini-pro"},
+                        {"providerId": "anthropic", "modelId": "claude-sonnet"},
+                        {"providerId": "google", "modelId": "gemini-hidden"},
+                        {"providerId": "removed", "modelId": "ghost-recent"},
+                        {"providerId": "google", "modelId": "gemini-pro"}
+                    ]
+                }
+            }),
+        );
+    });
+
+    open_ready_model_picker(&mut rt);
+
+    let elements = rt.elements();
+    for excluded in [
+        json!({"providerID": "google", "id": "gemini-hidden"}),
+        json!({"providerID": "removed", "id": "ghost-fav"}),
+        json!({"providerID": "removed", "id": "ghost-recent"}),
+    ] {
+        let key = format!("model-{excluded}");
+        assert!(
+            rt.find(&key).is_none(),
+            "hidden or absent model must never be resurrected: {key}"
+        );
+    }
+
+    for reference in [
+        json!({"providerID": "openai", "id": "gpt-5"}),
+        json!({"providerID": "google", "id": "gemini-pro"}),
+        json!({"providerID": "anthropic", "id": "claude-sonnet"}),
+        json!({"providerID": "anthropic", "id": "claude-opus"}),
+    ] {
+        let key = format!("model-{reference}");
+        assert_eq!(
+            elements
+                .iter()
+                .filter(|el| el.key.as_deref() == Some(key.as_str()))
+                .count(),
+            1,
+            "each visible provider/model pair must appear once: {key}"
+        );
+    }
+
+    let fav_heading = crate::strings::t("modelSelector.section.favorites");
+    let recent_heading = crate::strings::t("modelSelector.section.recent");
+    assert!(
+        elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(fav_heading))
+    );
+    assert!(
+        elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(recent_heading))
+    );
+    assert!(
+        elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Anthropic · anthropic"))
+    );
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some("OpenAI · openai"))
+    );
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Google · google"))
+    );
+
+    // Keyboard order matches displayed sections: Favorites -> Recents (newest first) -> Providers.
+    // Active default is claude-opus (index 3), so Down wraps to 0 (gpt-5).
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "openai", "id": "gpt-5"}))
+    );
+
+    open_ready_model_picker(&mut rt);
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "google", "id": "gemini-pro"}))
+    );
+
+    open_ready_model_picker(&mut rt);
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "anthropic", "id": "claude-sonnet"}))
+    );
+
+    open_ready_model_picker(&mut rt);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "anthropic", "id": "claude-opus"}))
+    );
+
+    // No empty Favorites or Recent sections when only hidden or absent entries exist.
+    rt.update(|s, _| {
+        crate::settings::fixture_state(
+            s,
+            json!({
+                "models": {
+                    "favorites": [{"providerId": "google", "modelId": "gemini-hidden"}],
+                    "recents": [{"providerId": "removed", "modelId": "ghost-recent"}]
+                }
+            }),
+        );
+    });
+    open_ready_model_picker(&mut rt);
+    let elements = rt.elements();
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(fav_heading)),
+        "ineligible favorites must not render an empty Favorites section"
+    );
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(recent_heading)),
+        "ineligible recents must not render an empty Recent section"
+    );
+}
+
+#[test]
+fn model_picker_preserves_keyboard_identity_across_star_toggle_and_filters() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (ui, jobs) = recents_agent_ui();
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::fixture_state(
+            s,
+            json!({
+                "models": {
+                    "favorites": [],
+                    "recents": [
+                        {"providerId": "openai", "modelId": "gpt-5"},
+                        {"providerId": "anthropic", "modelId": "claude-sonnet"}
+                    ]
+                }
+            }),
+        );
+    });
+
+    // Order: Recents [gpt-5 (0), claude-sonnet (1)], Anthropic [claude-opus (2)], Google [...].
+    open_ready_model_picker(&mut rt);
+    press_key(&mut rt, Key::Up);
+    click(&mut rt, "model-fav-anthropic/claude-opus");
+    rt.update(|_, tx| tx.focus("model-search", true));
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "anthropic", "id": "claude-sonnet"})),
+        "starring another model must keep the highlighted model identity intact"
+    );
+
+    // Order: Favorites [claude-opus (0)], Recents [gpt-5 (1), claude-sonnet (2)], Google [...].
+    open_ready_model_picker(&mut rt);
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Down);
+    click(&mut rt, "model-fav-anthropic/claude-sonnet");
+    rt.update(|_, tx| tx.focus("model-search", true));
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "anthropic", "id": "claude-sonnet"})),
+        "starring the highlighted model itself must preserve its identity on activation"
+    );
+
+    // Favorites-only mode keeps provider grouping, excludes non-favorite recents, and keeps current.
+    let fav_heading = crate::strings::t("modelSelector.section.favorites");
+    let recent_heading = crate::strings::t("modelSelector.section.recent");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.current = Some(json!({"providerID": "google", "id": "gemini-pro"}));
+        }
+        crate::settings::set_model_favorites_only(s, true);
+    });
+    open_ready_model_picker(&mut rt);
+    let elements = rt.elements();
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(fav_heading))
+    );
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(recent_heading))
+    );
+    assert!(
+        rt.find(&format!(
+            "model-{}",
+            json!({"providerID": "openai", "id": "gpt-5"})
+        ))
+        .is_none(),
+        "favorites-only mode must exclude non-favorite recents"
+    );
+    assert!(
+        rt.find(&format!(
+            "model-{}",
+            json!({"providerID": "anthropic", "id": "claude-opus"})
+        ))
+        .is_some()
+    );
+    assert!(
+        rt.find(&format!(
+            "model-{}",
+            json!({"providerID": "google", "id": "gemini-pro"})
+        ))
+        .is_some(),
+        "favorites-only mode must preserve the current-model exception"
+    );
+
+    // Search in full list uses provider grouping without Favorites or Recent sections.
+    rt.update(|s, _| {
+        crate::settings::set_model_favorites_only(s, false);
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("gpt-5");
+        }
+    });
+    rt.frame(0.02);
+    let elements = rt.elements();
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(fav_heading))
+    );
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(recent_heading))
+    );
+    assert!(
+        rt.find(&format!(
+            "model-{}",
+            json!({"providerID": "openai", "id": "gpt-5"})
+        ))
+        .is_some()
+    );
+}
+
+#[test]
+fn model_picker_keeps_unavailable_current_on_disabled_provider_row() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (mut ui, jobs) = recents_agent_ui();
+    ui.current = Some(json!({"providerID": "openai", "id": "retired-1"}));
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::fixture_state(
+            s,
+            json!({
+                "models": {
+                    "favorites": [{"providerId": "openai", "modelId": "retired-1"}],
+                    "recents": [{"providerId": "openai", "modelId": "retired-1"}]
+                }
+            }),
+        );
+    });
+
+    open_ready_model_picker(&mut rt);
+
+    let fav_heading = crate::strings::t("modelSelector.section.favorites");
+    let recent_heading = crate::strings::t("modelSelector.section.recent");
+    let elements = rt.elements();
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(fav_heading))
+    );
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some(recent_heading))
+    );
+
+    let retired_key = format!(
+        "model-{}",
+        json!({"providerID": "openai", "id": "retired-1"})
+    );
+    assert!(rt.find(&retired_key).is_some());
+    assert!(rt.find("model-fav-openai/retired-1").is_none());
+    let tree = rt.accessibility_json();
+    let retired = node(&tree, &retired_key).expect("unavailable current row");
+    assert!(
+        has_state(retired, "disabled"),
+        "unavailable current model must remain non-activatable"
+    );
+
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "anthropic", "id": "claude-opus"})),
+        "Enter must skip the unavailable current row and choose the first available model"
+    );
+}

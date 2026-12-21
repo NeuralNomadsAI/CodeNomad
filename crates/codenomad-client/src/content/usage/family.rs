@@ -70,6 +70,12 @@ impl FamilyChange {
     }
 }
 
+enum FamilyScope {
+    Project(String),
+    Directory(String),
+    Default,
+}
+
 impl Backend {
     /// Totals only: a native child-list limit and continuation are scoped to each parent.
     pub async fn family_usage(&self) -> Result<FamilySnapshot> {
@@ -78,6 +84,30 @@ impl Backend {
             Err("session family timed out".into())
         })
         .await
+    }
+
+    async fn family_scope(&self, project: &str) -> Result<FamilyScope> {
+        if project == "global" {
+            return Ok(FamilyScope::Default);
+        }
+        let worktrees = self.git_worktrees(false).await?;
+        match worktrees.repository {
+            crate::git::Repository::Git => Ok(FamilyScope::Project(project.to_owned())),
+            crate::git::Repository::Uninitialized | crate::git::Repository::NoGit => {
+                let root = worktrees
+                    .trees
+                    .iter()
+                    .find(|tree| tree.slug == "root")
+                    .ok_or("missing workspace root directory")?;
+                let directory = root
+                    .service_directory
+                    .as_deref()
+                    .unwrap_or(&root.directory)
+                    .to_owned();
+                Ok(FamilyScope::Directory(directory))
+            }
+            crate::git::Repository::Unknown => Err("inconclusive worktree inventory".into()),
+        }
     }
 
     async fn read_family_usage(&self) -> Result<FamilySnapshot> {
@@ -95,6 +125,7 @@ impl Backend {
         if root["id"] != self.session {
             return Err("session family root mismatch".into());
         }
+        let scope = self.family_scope(project).await?;
         let url = format!(
             "{}workspaces/{}/instance/api/session",
             self.base, self.workspace
@@ -125,6 +156,7 @@ impl Backend {
                     let client = self.client.clone();
                     let parent = parent.clone();
                     let cursor = cursor.clone();
+                    let scope = &scope;
                     async move {
                         let request = client.get(&url);
                         let request = if let Some(cursor) = &cursor {
@@ -132,10 +164,14 @@ impl Backend {
                         } else {
                             let request =
                                 request.query(&[("parentID", parent.as_str()), ("limit", "100")]);
-                            if project != "global" {
-                                request.query(&[("project", project)])
-                            } else {
-                                request
+                            match scope {
+                                FamilyScope::Project(project) => {
+                                    request.query(&[("project", project.as_str())])
+                                }
+                                FamilyScope::Directory(directory) => {
+                                    request.query(&[("directory", directory.as_str())])
+                                }
+                                FamilyScope::Default => request,
                             }
                         };
                         read_json(request.send().await?.error_for_status()?).await
@@ -385,7 +421,17 @@ fn family_usage_reads_interleaved_parent_cursors_concurrently() {
                 let first = head.lines().next().unwrap_or("");
                 let body = if first.starts_with("GET /workspaces/ws1/instance/api/session/root ") {
                     json!({"data": {"id": "root", "projectID": "proj"}}).to_string()
-                } else if first.contains("parentID=root&") {
+                } else if first.starts_with("GET /api/workspaces/ws1/worktrees?fresh=false ") {
+                    json!({
+                        "isGitRepo": true,
+                        "worktrees": [{
+                            "slug": "root",
+                            "directory": "/repo",
+                            "serviceDirectory": "/repo"
+                        }]
+                    })
+                    .to_string()
+                } else if first.contains("parentID=root&") && first.contains("project=proj") {
                     json!({
                         "data": [
                             {"id": "p1", "parentID": "root", "projectID": "proj", "tokens": {"input": 10}},

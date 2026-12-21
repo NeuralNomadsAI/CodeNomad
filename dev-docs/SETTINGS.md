@@ -30,9 +30,9 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 | Remote Access | `remote.rs`, `remote/`: host tunnel lifecycle, web preview permission, paired devices, one-time pairing links and QR codes. `remote/direct.rs` manages saved listening mode, advertised addresses and password; it rechecks the auth state after password settlement. On restart, the server applies the saved mode only for a native-parent launch with HTTPS, `--host-from-config` and no address override (`packages/server-rs/src/host/cli.rs`). Standalone deployments choose their listen address at launch with `--host` or `CLI_HOST`, subject to `CODENOMAD_LOCKED_HOST`. See [Remote Control](REMOTE_CONTROL.md). |
 | Servers | `servers.rs`, `host_support.rs`: saved server profiles, offline SSH alias saves and TLS consent on certificate-trust failures. Rune echoes `X-CodeNomad-Server-Profiles-Revision` on saved-profile PATCHes only if the authoritative UI-state read supplied it. Under the write lock, the server returns 409 for a supplied revision that mismatches `ui.remoteServers`. The `saved-profile-open` flow hands the selected destination to the originating project window. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership). |
 | OpenCode | `opencode.rs`, `opencode/`: its server selector is independent of the current project. Status, installation, service actions and Launch at startup use the chosen local host or an admitted saved server. [Executable selection](OPENCODE_RUNTIME_SETUP.md#selecting-and-removing-a-local-executable) and log level apply to the local target. Desktop Preferences can also [view a paired server's log](REMOTE_CONTROL.md#opencode-log-access). `switch-to-info` opens this section. Launch at startup uses `GET`/`POST /api/opencode/login-start` in `packages/server-rs/src/opencode/login_start.rs`, with `login_start_windows.rs` for Windows tasks and `login_start_posix.rs` for macOS and Linux. The Windows task can launch an already-configured WSL executable in its distribution. See [Start OpenCode at login](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login). |
-| Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
+| Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. The composer model picker (`composer/model_picker.rs`) reads `settings::model_favorites`, `settings::recent_models` and `settings::hidden_models` directly to group eligible visible favorites, then recent choices (most recently chosen first, deduplicated without resurrecting hidden or absent models while keeping an unavailable current model on its non-activatable provider row), ahead of provider sections when search is empty and favorites-only filtering is inactive. Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
 | Missions | `missions/`: profile defaults, deletion preference, saved configurations and subagent depth. Catalog and depth reads use the captured conversation Location when bound; conditional saves reread on conflict. See [Missions](MISSIONS.md). |
-| Stats | `stats.rs`, `stats/{controls,dates,state,view}.rs`: defaults to service-wide usage (`Entire service`, `Tools: None`, unanchored latest period) via `owner`/`cached`/`fresh` on the captured project's backend; cancels reads on attachment loss or hidden web document and revalidates on return. Switching **Scope** (`Entire service` / `Current project`), **Tools** (`None` / `Summary` / `Detail` with per-tool median duration) or stepping across non-overlapping bounded 7/30/90/365-day `[from, to)` windows reads through `crates/codenomad-client/src/settings/stats.rs::fresh_filtered` (`GET /api/workspaces/{id}/service-usage`, `<= 366` days, `Cache-Control: no-store`, up to `8 MiB`, `2 000` models and `2 000` tools) outside the global display cache and saved default period; **Next period** keeps the captured window anchor when returning to offset `0` until **Latest** is explicitly chosen. Replies are fenced to the active scope, tools mode, `[from, to)` window and owner proof; `401`, `403` (including `"global"` scope refusal without service fallback) and `413` (`TooLarge`) clear displayed figures. Model and tool tables render in 25-row pages across all returned items (up to `2 000`) with **First**, **Previous**, **Next** and **Last** controls and clamp on snapshot shrink. |
+| Stats | `stats.rs`, `stats/{controls,dates,state,view}.rs`: [period navigation](#returning-to-the-same-stats-period) and [project and tool filters](#reading-project-stats-without-changing-the-saved-period) use the captured project's backend. Reads cancel on attachment loss or a hidden web document and revalidate on return. Model and tool tables use 25-row pages with **First**, **Previous**, **Next** and **Last** controls and clamp the page when the list shrinks. |
 | SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. [Unconfirmed writes](#when-a-sidecar-disappears-after-delete) block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
 | Config Files | `config_files.rs`, `config_files/syntax.rs`: server catalogue IDs, a dirty-draft guard and JSON/JSONC diagnostics. Trace [the server's destination and version checks](architecture.md#saving-an-opencode-configuration-file) and [draft recovery](#recovering-a-config-files-draft). |
 | Advanced | `advanced.rs`, `advanced/`: blank-session cleanup, unseen subagent markers, Files whitespace, provider balance, follow behavior, desktop second-launch focus, and host execution environment. |
@@ -51,6 +51,39 @@ Background Shells and OpenCode logs share the viewport-clamped, non-modal dragga
 Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the localized sponsor page. Keep listener addresses, paths, credentials and conversation data out of bug-report prefills.
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
+
+## Returning to the same Stats period
+
+Open **Stats** with **Entire service**, **Tools → None** and a seven-day
+period. Once the figures appear, choose **Previous period** and then
+**Next period**. Even if a minute passes between clicks, the end time
+matches the original snapshot. Choose **Latest** to bring it up to date.
+
+1. **Previous period** captures the displayed snapshot's `range.to` as
+   `window_anchor_to`. Without a snapshot or an existing anchor,
+   [`effective_anchor`](../packages/rune-app/src/settings/stats/controls.rs)
+   uses the current time. For an end time `T`, the
+   [window calculation](../packages/rune-app/src/settings/stats/state.rs)
+   moves from `[T − 7 days, T)` to `[T − 14 days, T − 7 days)`.
+   The shared boundary belongs to the newer period. Each day spans
+   86,400,000 milliseconds.
+2. **Next period** returns `window_offset` to zero and keeps the anchor.
+   The [dashboard](../packages/rune-app/src/settings/stats.rs) still calls
+   `fresh_filtered`, so the saved service period stays untouched. In the
+   [navigation fixture](../packages/rune-app/src/settings/stats/tests.rs),
+   even a clock 500 seconds past `T` yields the original range. The same
+   round trip covers 7, 30, 90 and 365 days.
+3. **Latest** clears the anchor. With the original settings this restores
+   the default `owner`/`cached`/`fresh` path. If **Current project** is
+   selected or **Tools** is set to **Summary** or **Detail**, the next
+   read uses a rolling range and keeps the filters. Choosing a period
+   length also resets the anchor.
+
+For keyboard navigation, follow the [focus handlers](../packages/rune-app/src/settings/stats/view.rs).
+In the [keyboard fixture](../packages/rune-app/src/settings/stats/view_tests.rs),
+pressing **Enter** on **Next period** at offset one disables that button
+and moves focus to **Latest**. Pressing **Enter** again returns focus to
+**Previous period**.
 
 ## Reading project Stats without changing the saved period
 
@@ -84,6 +117,14 @@ stays empty.
    `Summary` reports zero calls. Only `Detail` supplies per-tool rows.
    The failed edit counts even though its median duration is absent.
    The server fixture returns `413 too_large` for 2,001 tool rows.
+
+Check the request scope, tool mode, exact range and owner proof before
+publishing a reply. In `filtered_replies_are_fenced_to_active_scope_tools_range_and_owner`,
+a late owner response identifying `root-b` clears the figures already
+accepted for `root-a`. Responses with `401`, `403` or `413` also clear the
+display. The route sets `Cache-Control: no-store` and limits the interval
+to 366 days and the native Stats response to 8 MiB, 2,000 models and
+2,000 tool rows.
 
 ## Why is Subagent depth disabled in the global configuration directory?
 

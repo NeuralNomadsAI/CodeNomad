@@ -54,6 +54,7 @@ start at the last result you can confirm.
 - [Rune web and mobile](RUNE_WEB.md): shared-platform contract, WebAssembly browser bundle, browser capabilities and mobile qualification requirements.
 - [Rune release workflow](RUNE_SWITCHOVER.md): development, preview and stable release branches and verification.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
+- [Command Palette](COMMAND_PALETTE.md): Settings navigation targets, bounded ranked search, effective shortcuts and explicit activation.
 - Session sidebar: [why an archived parent stays visible](UI_SHELL.md#why-an-archived-parent-stays-visible) and [how older sessions load](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions).
 - Activity badges: [mark a session tree as read](UI_SHELL.md#marking-a-session-tree-as-read) and [check why a badge returned](SESSION_RECOVERY.md#display-acknowledgement).
 - Notifications: [verify a question or completion](architecture.md#checking-a-question-or-completion-before-notifying), [check delivery settings](SETTINGS.md#when-a-notification-waits-for-settings) and [follow a click back to the conversation](architecture.md#following-a-notification-back-to-its-conversation).

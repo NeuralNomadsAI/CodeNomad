@@ -72,6 +72,9 @@ async function exercise(run) {
       stream.write(native('session.usage.updated', {tokens: {input: 40, output: 12}, cost: 0.02}))
       stream.write(native('session.usage.updated', {sessionID: 'grandchild', tokens: {input: 21}, cost: 0.018}))
       res.writeHead(204).end()
+    } else if (pathname === '/api/workspaces/workspace/worktrees') {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({isGitRepo: true, worktrees: [{slug: 'root', directory: '/trial', serviceDirectory: '/trial'}]}))
     } else if (pathname.endsWith('/api/session')) {
       const parent = searchParams.get('parentID')
       const cursor = searchParams.get('cursor')

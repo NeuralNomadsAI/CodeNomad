@@ -3,7 +3,7 @@
 use super::{
     extensions_view::{extension_section, scoped},
     model::{
-        SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_MCP,
+        SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_JOBS, SECTION_MCP,
         SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS, tab_id,
     },
     persistence::{current, mutate, reset},
@@ -30,6 +30,7 @@ pub(crate) fn section_label(id: &str) -> &'static str {
         SECTION_PERMISSIONS => "permissions.title",
         SECTION_PROVIDER_USAGE => "providerUsage.title",
         SECTION_BACKGROUND_PROCESSES => "instanceShell.rightPanel.sections.backgroundProcesses",
+        SECTION_JOBS => "jobStatus.title",
         SECTION_MCP => "instanceShell.rightPanel.sections.mcp",
         SECTION_PLUGINS => "instanceShell.rightPanel.sections.plugins",
         _ => "instanceShell.rightPanel.tabs.status",
