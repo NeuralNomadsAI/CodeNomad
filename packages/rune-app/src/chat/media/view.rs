@@ -82,7 +82,16 @@ pub(super) fn item_authorized(
     }
 }
 
+pub(super) fn presentation_active(s: &State) -> bool {
+    !s.screen.is_launcher()
+        && crate::launcher::pending_selection(s).is_none()
+        && !s.launcher_replaces_project()
+}
+
 pub(super) fn current_preview_authorized(s: &State, session: &PreviewSession) -> bool {
+    if !presentation_active(s) {
+        return false;
+    }
     let Some(item) = session.current_item() else {
         return false;
     };
@@ -106,6 +115,9 @@ pub(super) fn current_preview_authorized(s: &State, session: &PreviewSession) ->
 }
 
 fn open_enlarged(s: &mut State, gallery: &Gallery, index: usize, anchor: &str) {
+    if !presentation_active(s) {
+        return;
+    }
     let items = gallery.borrow().clone();
     let Some(item) = items.get(index) else {
         return;
@@ -158,6 +170,10 @@ fn handle_preview_key(s: &mut State, rtl: bool, event: &rune::KeyEvent, tx: &mut
     };
     if !s.transcript_display.pictures.preview_open() {
         return false;
+    }
+    if !presentation_active(s) {
+        s.transcript_display.pictures.dismiss_overlays();
+        return true;
     }
     if s.transcript_display.pictures.zoom.owns_escape() {
         return true;
@@ -373,7 +389,7 @@ pub fn attachment_chip(
     download_button: Option<El>,
 ) -> El {
     let key = source_key(&key, source, mime);
-    let preview = crate::launcher::pending_selection(s).is_some();
+    let preview = !presentation_active(s);
     let entry = (!preview)
         .then(|| {
             s.transcript_display
@@ -445,7 +461,7 @@ pub fn attachment_chip(
     if ready.is_some() && !preview {
         let (anchor, label, scope) = (key.clone(), name.to_owned(), s.input_scope.clone());
         chip = chip.on_hover_change(move |s: &mut State, inside, tx| {
-            if !s.current_scope(&scope) || crate::launcher::pending_selection(s).is_some() {
+            if !s.current_scope(&scope) || !presentation_active(s) {
                 return;
             }
             let pictures = &mut s.transcript_display.pictures;
@@ -475,7 +491,7 @@ pub fn attachment_chip(
     );
     chip.key(key).on_visible(move |s: &mut State, visible, tx| {
         if s.current_scope(&scope)
-            && crate::launcher::pending_selection(s).is_none()
+            && presentation_active(s)
             && s.transcript_display.pictures.visibility_with_scale(
                 &target,
                 &request,
@@ -530,7 +546,7 @@ fn view_on_platform_with_owner(
     web: bool,
 ) -> El {
     let key = source_key(&key, source, mime);
-    let preview = crate::launcher::pending_selection(s).is_some();
+    let preview = !presentation_active(s);
     let entry = (!preview)
         .then(|| {
             s.transcript_display
@@ -641,7 +657,7 @@ fn view_on_platform_with_owner(
         );
         let (anchor, label, scope) = (key.clone(), name.to_owned(), s.input_scope.clone());
         content = content.on_hover_change(move |s: &mut State, inside, _| {
-            if !s.current_scope(&scope) || crate::launcher::pending_selection(s).is_some() {
+            if !s.current_scope(&scope) || !presentation_active(s) {
                 return;
             }
             let pictures = &mut s.transcript_display.pictures;
@@ -671,7 +687,7 @@ fn view_on_platform_with_owner(
         .key(key)
         .on_visible(move |s: &mut State, visible, tx| {
             if s.current_scope(&scope)
-                && crate::launcher::pending_selection(s).is_none()
+                && presentation_active(s)
                 && s.transcript_display.pictures.visibility(
                     &target,
                     &request,
@@ -695,6 +711,9 @@ pub(super) fn external_url(source: &PictureSource, unavailable: bool, web: bool)
 }
 
 pub(in crate::chat) fn preview(s: &State, reduced_motion: bool) -> Option<El> {
+    if !presentation_active(s) {
+        return None;
+    }
     let pictures = &s.transcript_display.pictures;
     if let Some(session) = &pictures.preview {
         if !current_preview_authorized(s, session) {

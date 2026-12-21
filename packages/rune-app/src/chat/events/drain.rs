@@ -282,7 +282,12 @@ pub(super) fn drain_chat(
         changed = true;
     }
     changed |= chat::reader::settle_discarded_inbox(s);
-    if chat::media::poll_in_view(s) {
+    let media_changed = if visible {
+        chat::media::poll_in_view(s)
+    } else {
+        s.transcript_display.pictures.dismiss_overlays()
+    };
+    if media_changed {
         let before = s.revision;
         s.revision += 1;
         s.transcript_display

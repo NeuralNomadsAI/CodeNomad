@@ -18,6 +18,9 @@ use std::{
 };
 
 fn run_preview_pass(s: &mut State, include_gallery_poll: bool) -> bool {
+    if !super::view::presentation_active(s) {
+        return s.transcript_display.pictures.dismiss_overlays();
+    }
     let view = Some((
         &s.transcript_display.tool_clock,
         s.tool_diff_preferences.history_bounds.get(),

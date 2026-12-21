@@ -396,12 +396,22 @@ impl Pictures {
                 }
             }
         }
-        if let Some(key) = ensure_upgrade {
-            self.ensure_full_res(&key);
-        }
         if drop_unused {
             self.drop_unused_full_res();
         }
+        if let Some(key) = ensure_upgrade
+            && self.ensure_full_res(&key)
+        {
+            changed |= self.poll_full_res(reads, wake, stamp, epochs_ok, verify_item);
+        }
+        changed
+    }
+
+    pub(crate) fn dismiss_overlays(&mut self) -> bool {
+        let mut changed = false;
+        changed |= self.preview.take().is_some();
+        changed |= self.hover.take().is_some();
+        changed |= self.full_res.take().is_some();
         changed
     }
 
