@@ -1,9 +1,13 @@
 use super::super::*;
 use crate::catalog::Project;
 use crate::files::test_http::{Http, Request, settle_until, wake_signal};
-use codenomad_client::agent_api::{SavedPermission, SavedPermissions};
+use codenomad_client::{
+    agent_api::{SavedPermission, SavedPermissions},
+    git::{Repository, Worktree, Worktrees},
+};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
+use std::collections::HashSet;
 
 fn render_en(s: &State, cx: &mut rune::Cx<State>) -> El {
     layout::render(cx, |_| {
@@ -108,6 +112,7 @@ fn saved_rules_stay_folded_without_io_and_work_without_a_session_via_launcher_pr
         assert!(rt.find("permission-saved-toggle").is_some());
         assert!(rt.find("permission-saved-list").is_none());
         assert!(!rt.state.status_permissions.saved.open);
+        assert!(rt.state.status_permissions.saved.is_idle());
         assert!(!rt.state.status_permissions.settling());
         assert!(!rt.state.status_permissions.writing());
         http.quiet().await;
@@ -215,13 +220,13 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
         .await;
         assert!(rt.state.status_permissions.saved.loading());
 
-        // Folding cancels the in-flight visible read immediately.
+        // Folding cancels the in-flight visible read immediately on the wire.
         click_key(&mut rt, "permission-saved-toggle");
         assert!(!rt.state.status_permissions.saved.open);
         assert!(!rt.state.status_permissions.saved.loading());
         first_req.disconnected().await;
 
-        // Re-open and load wt-feature rule, then verify a late mismatched response ID is ignored.
+        // Re-open and load wt-feature rule.
         click_key(&mut rt, "permission-saved-toggle");
         rt.update(|s, tx| {
             assert!(poll(s, tx));
@@ -255,69 +260,38 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
             done
         })
         .await;
-        assert_eq!(
-            rt.state
-                .status_permissions
-                .saved
-                .snapshot
-                .as_ref()
-                .map(|snap| snap.items[0].id.as_str()),
-            Some("psv_wt1")
-        );
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("permission-saved-rule-0-psv_wt1").is_some());
 
-        // Inject a late reply carrying an outdated request ID: must be discarded cleanly.
+        // Start a reload on wt-feature and hold it open while switching target to wt-next.
+        click_key(&mut rt, "permission-saved-reload");
         rt.update(|s, tx| {
-            s.status_permissions.saved.inject_reply_for_test(
-                10,
-                9,
-                backend.clone(),
-                Some("/repo/wt-feature".into()),
-                Ok(SavedPermissions {
-                    project_id: "proj_stale".into(),
-                    items: vec![SavedPermission {
-                        id: "psv_stale".into(),
-                        action: "edit".into(),
-                        resource: "*".into(),
-                        created_ms: 1,
-                        updated_ms: 1,
-                    }],
-                }),
-            );
             assert!(poll(s, tx));
         });
-        assert_eq!(
-            rt.state
-                .status_permissions
-                .saved
-                .snapshot
-                .as_ref()
-                .map(|snap| snap.items[0].id.as_str()),
-            Some("psv_wt1"),
-            "late response with stale request id must never replace active rules"
-        );
+        let late_req = accept_saved(
+            &http,
+            "GET /api/workspaces/owned/permission/saved?directory=%2Frepo%2Fwt-feature HTTP/",
+        )
+        .await;
 
-        // Unconfirmed worktree placement hold clears stale rules and never falls back to root.
-        let hold = crate::git::PlacementHold {
-            members: std::collections::HashSet::from(["ses_wt".into()]),
-            answered: true,
-        };
-        rt.update(|s, tx| {
-            crate::git::connected_placed(s, &backend, "wt-feature");
-            crate::git::hold_placement(s, hold.clone());
-            let _ = poll(s, tx);
-        });
-        assert!(rt.state.status_permissions.saved.snapshot.is_none());
-        assert!(!rt.state.status_permissions.saved.loading());
-        http.quiet().await;
-
-        // Releasing placement on a moved worktree queries the new exact worktree directory.
+        // Switch target before poll(): render must stop showing wt-feature's snapshot immediately.
         let mut moved = backend.clone();
         moved.session_directory = Some("/repo/wt-next".into());
-        rt.update(|s, tx| {
-            crate::git::release_placement(s, &backend.base, &hold);
-            crate::git::connected_placed(s, &moved, "wt-next");
+        rt.update(|s, _| {
             s.status_permissions.bind(&moved);
             s.status_permissions.online(true);
+        });
+        rt.frame(0.05);
+        assert!(
+            rt.find("permission-saved-rule-0-psv_wt1").is_none(),
+            "stale rules from previous worktree must not render before next poll"
+        );
+        assert!(rt.find("permission-saved-loading").is_some());
+
+        // Polling drops the old receiver/cancels late_req and dispatches wt-next.
+        rt.update(|s, tx| {
             assert!(poll(s, tx));
         });
         let req_wt2 = accept_saved(
@@ -325,8 +299,37 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
             "GET /api/workspaces/owned/permission/saved?directory=%2Frepo%2Fwt-next HTTP/",
         )
         .await;
+
+        // Attempt a late reply on the abandoned wt-feature request; wt-next must remain isolated.
+        let _ = late_req
+            .try_reply(
+                200,
+                json!({
+                    "projectId": "proj_stale",
+                    "items": [{
+                        "id": "psv_stale",
+                        "action": "edit",
+                        "resource": "*",
+                        "createdMs": 1,
+                        "updatedMs": 1
+                    }]
+                }),
+            )
+            .await;
         req_wt2
-            .reply(200, json!({ "projectId": "proj_wt", "items": [] }))
+            .reply(
+                200,
+                json!({
+                    "projectId": "proj_wt",
+                    "items": [{
+                        "id": "psv_wt2",
+                        "action": "edit",
+                        "resource": "docs/*",
+                        "createdMs": 2,
+                        "updatedMs": 2
+                    }]
+                }),
+            )
             .await;
         settle_until(&notify, "wt-next rules load", || {
             let mut done = false;
@@ -337,15 +340,56 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
             done
         })
         .await;
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("permission-saved-rule-0-psv_wt2").is_some());
+        assert!(rt.find("permission-saved-rule-0-psv_stale").is_none());
+
+        // Unconfirmed worktree placement hold clears rules and never falls back to root.
+        let hold = crate::git::PlacementHold {
+            members: HashSet::from(["ses_wt".into()]),
+            answered: true,
+        };
+        rt.update(|s, tx| {
+            crate::git::connected_placed(s, &moved, "wt-next");
+            crate::git::hold_placement(s, hold.clone());
+            let _ = poll(s, tx);
+        });
+        assert!(rt.state.status_permissions.saved.snapshot.is_none());
+        assert!(!rt.state.status_permissions.saved.loading());
+        http.quiet().await;
+
+        // Removing the conversation's linked worktree checkout refuses locally without root fallback.
+        rt.update(|s, tx| {
+            crate::git::release_placement(s, &moved.base, &hold);
+            crate::git::fixture_inventory(
+                s,
+                Worktrees {
+                    repository: Repository::Git,
+                    trees: vec![Worktree {
+                        slug: "root".into(),
+                        label: None,
+                        directory: "/repo".into(),
+                        service_directory: None,
+                        branch: Some("main".into()),
+                        head: None,
+                        missing: false,
+                    }],
+                    default_directory: None,
+                    non_removable: HashSet::new(),
+                },
+            );
+            let _ = poll(s, tx);
+        });
+        rt.frame(0.08);
+        assert!(rt.state.status_permissions.saved.snapshot.is_none());
         assert_eq!(
-            rt.state
-                .status_permissions
-                .saved
-                .snapshot
-                .as_ref()
-                .map(|snap| snap.items.len()),
-            Some(0)
+            rt.state.status_permissions.saved.error_key(),
+            Some("permissions.saved.workspaceUnavailable")
         );
+        assert!(rt.find("permission-saved-error").is_some());
+        assert!(rt.find("permission-saved-empty").is_none());
         http.quiet().await;
     });
 }
@@ -402,8 +446,7 @@ fn saved_rules_refusal_clears_displayed_rules_and_keeps_all_error_categories_dis
         }
         assert!(rt.find("permission-saved-rule-0-psv_1").is_some());
 
-        // 2. Reload returns 403 Forbidden (even with "global" in server text): must clear rules
-        //    and show a generic access-denied message without inferring global scope.
+        // 2. Reload returns every distinct failure category; each clears rules and never shows empty.
         let cases: &[(u16, serde_json::Value, &str, &str)] = &[
             (
                 403,
@@ -492,6 +535,32 @@ fn saved_rules_refusal_clears_displayed_rules_and_keeps_all_error_categories_dis
                     "Forbidden copy must stay generic without inferring global scope"
                 );
             }
+            if *status == 401 {
+                assert!(
+                    rt.state
+                        .screen
+                        .launcher()
+                        .is_some_and(|launcher| launcher.authentication_required),
+                    "401 must trigger shell::handle_unauthorized"
+                );
+                // Re-polling while authentication_required stays true preserves the auth message.
+                rt.update(|s, tx| {
+                    let _ = poll(s, tx);
+                });
+                rt.frame(0.08);
+                assert_eq!(
+                    rt.state.status_permissions.saved.error_key(),
+                    Some("permissions.saved.unauthorized")
+                );
+                assert!(rt.find("permission-saved-error").is_some());
+                // Simulate re-authentication before continuing to the remaining error cases.
+                rt.update(|s, _| {
+                    if let Some(launcher) = s.screen.launcher_mut() {
+                        launcher.authentication_required = false;
+                    }
+                });
+                rt.frame(0.09);
+            }
             assert!(rt.find("permission-saved-retry").is_some());
         }
 
@@ -535,25 +604,106 @@ fn saved_rules_refusal_clears_displayed_rules_and_keeps_all_error_categories_dis
 }
 
 #[test]
+fn saved_rules_preserve_conversation_permission_mode_state_and_controls() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, notify) = wake_signal();
+        let mut backend = http.backend.clone();
+        backend.session = "ses_mode".into();
+        let attest_backend = backend.clone();
+        let attestation = tokio::spawn(async move { attest_backend.attest_server().await });
+        let meta = http.accept().await;
+        assert!(meta.header.starts_with("GET /api/meta HTTP/"));
+        meta.reply(
+            200,
+            json!({"serverId":"srv-mode", "apiContract":1, "capabilities":["conversation-permissions"]}),
+        )
+        .await;
+        attestation.await.unwrap().unwrap();
+
+        let mut s = launcher_project_state(&backend);
+        s.wake = wake;
+        s.show_chat();
+        crate::workspace::bound(&mut s, &backend);
+        s.status_permissions.bind(&backend);
+        s.status_permissions.online(true);
+        s.status_permissions.confirmed = Some(Snapshot {
+            mode: Mode::Supervised,
+            root: None,
+        });
+        s.status_permissions.dirty = false;
+
+        let mut rt = Runtime::new(s, render_en, (360.0, 520.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            crate::shell::toggle_panel(s, 1, tx);
+            crate::workspace::set_right_panel_tab(s, crate::workspace::RightPanelTab::Status);
+            s.status_permissions.visible = true;
+            s.status_permissions.dirty = false;
+        });
+        rt.frame(0.01);
+
+        // Both permission-mode toggle and folded saved-rules disclosure render together.
+        assert!(rt.find("permission-mode").is_some());
+        assert!(rt.find("permission-mode-info").is_some());
+        assert!(rt.find("permission-saved-toggle").is_some());
+
+        // Expanding saved rules and hitting 403 must leave conversation mode intact.
+        click_key(&mut rt, "permission-saved-toggle");
+        rt.update(|s, tx| {
+            assert!(poll(s, tx));
+        });
+        let req = accept_saved(&http, "GET /api/workspaces/owned/permission/saved HTTP/").await;
+        req.reply(403, json!({ "error": "Denied" })).await;
+        settle_until(&notify, "saved rules 403 beside mode", || {
+            let mut done = false;
+            rt.update(|s, tx| {
+                let _ = poll(s, tx);
+                done = !s.status_permissions.saved.loading();
+            });
+            done
+        })
+        .await;
+        rt.frame(0.03);
+
+        assert_eq!(
+            rt.state
+                .status_permissions
+                .confirmed
+                .as_ref()
+                .map(|snap| snap.mode),
+            Some(Mode::Supervised)
+        );
+        assert!(rt.state.status_permissions.available());
+        assert!(!rt.state.status_permissions.settling());
+        assert!(!rt.state.status_permissions.writing());
+        assert!(rt.find("permission-mode").is_some());
+        assert!(rt.find("permission-saved-error").is_some());
+        http.quiet().await;
+    });
+}
+
+#[test]
 fn saved_rules_virtualize_2000_items_with_keyboard_touch_and_rtl() {
     let mut backend = platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap();
     backend.workspace = "owned".into();
     let mut s = launcher_project_state(&backend);
-    s.status_permissions.saved.open = true;
-    s.status_permissions.saved.visible = true;
-    s.status_permissions.saved.snapshot = Some(SavedPermissions {
-        project_id: "proj_big".into(),
-        items: (0..2_000)
-            .map(|i| SavedPermission {
-                id: format!("psv_{i}"),
-                action: "edit".into(),
-                resource: format!("packages/pkg_{i}/src/**"),
-                created_ms: i as u64,
-                updated_ms: i as u64,
-            })
-            .collect(),
-    });
-    s.status_permissions.saved.version = 1;
+    s.status_permissions.saved.fixture_loaded(
+        backend,
+        None,
+        SavedPermissions {
+            project_id: "proj_big".into(),
+            items: (0..2_000)
+                .map(|i| SavedPermission {
+                    id: format!("psv_{i}"),
+                    action: "edit".into(),
+                    resource: format!("packages/pkg_{i}/src/**"),
+                    created_ms: i as u64,
+                    updated_ms: i as u64,
+                })
+                .collect(),
+        },
+    );
 
     let mut rt = Runtime::new(s, render_he, (360.0, 520.0), Env::new(true, 1.0));
     rt.set_touch_controls(true);
