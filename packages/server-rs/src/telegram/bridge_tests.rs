@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     model, run, store,
-    tests::{VALID_TOKEN, call_tg_route, setup},
+    tests::{VALID_TOKEN, VALID_TOKEN_BOT2, call_tg_route, setup},
 };
 use crate::{
     auth::Principal,
@@ -37,7 +37,8 @@ async fn bidirectional_mirror_choices_swipe_reply_idempotency_and_echo_suppressi
     assert!(matches!(
         h.app
             .telegram
-            .try_complete_pairing(
+            .try_complete_pairing_at_epoch(
+                None,
                 &normalized,
                 model::PairedChat {
                     chat_id: 4242,
@@ -166,7 +167,6 @@ async fn bidirectional_mirror_choices_swipe_reply_idempotency_and_echo_suppressi
     assert!(prompts[1].body["text"].as_str().unwrap().contains("visa:V-43@v1"));
 
     // Replay same (chat_id, message_id) update -> idempotent, still 2 prompts.
-    let polls_now = h.tg.poll_count.load(Ordering::SeqCst);
     h.tg.push_update(json!({
         "update_id": 13,
         "message": {
@@ -177,7 +177,7 @@ async fn bidirectional_mirror_choices_swipe_reply_idempotency_and_echo_suppressi
             "text": "Ship it"
         }
     }));
-    h.tg.wait_polls_after(polls_now + 2).await;
+    h.tg.wait_offset_past(13).await;
     assert_eq!(h.oc.prompts.lock().unwrap().len(), 2);
     let thread_after_q2 = h.app.direct.get_thread(&tid).unwrap();
     assert_eq!(thread_after_q2.messages.last().unwrap().in_reply_to.as_deref(), Some(q2_id.as_str()));
@@ -229,7 +229,8 @@ async fn ambiguity_fails_closed_topic_binding_isolates_and_unpair_revokes_in_fli
     let normalized = model::normalize_pairing_code(&challenge.code).unwrap();
     h.app
         .telegram
-        .try_complete_pairing(
+        .try_complete_pairing_at_epoch(
+            None,
             &normalized,
             model::PairedChat {
                 chat_id: -100999,
@@ -355,6 +356,330 @@ async fn ambiguity_fails_closed_topic_binding_isolates_and_unpair_revokes_in_fli
         1,
         "unpairing mid-flight must cancel chat Principal and block POST /prompt"
     );
+
+    stop.cancel();
+    assert!(worker.await.unwrap());
+}
+
+#[tokio::test]
+async fn shutdown_revokes_in_flight_delivery_and_preserves_interrupted_update_offset() {
+    let h = setup("tg-shutdown-revoke").await;
+    let principal = Principal(CancellationToken::new());
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run(h.app.clone(), stop.clone()));
+
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        "/api/telegram/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+
+    let (challenge, _) = h.app.telegram.issue_pairing_code(model::now_ms()).unwrap();
+    let normalized = model::normalize_pairing_code(&challenge.code).unwrap();
+    h.app
+        .telegram
+        .try_complete_pairing_at_epoch(
+            None,
+            &normalized,
+            model::PairedChat {
+                chat_id: 7771,
+                chat_type: "private".into(),
+                title: None,
+                username: Some("owner".into()),
+                paired_by_user_id: 7771,
+                paired_at: model::now_ms(),
+            },
+            model::now_ms(),
+        )
+        .unwrap();
+
+    let tid = direct::bridge(
+        &h.app,
+        "direct-publish",
+        "ses_tg_shutdown",
+        Some(json!({ "title": "ShutdownTest", "kind": "question", "text": "Wait?" })),
+    )
+    .await
+    .unwrap()
+    .0["result"]["thread"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sent = h.tg.wait_sent_count(1).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !h
+        .app
+        .telegram
+        .is_direct_message_mirrored(&tid, h.app.direct.get_thread(&tid).unwrap().messages[0].id.as_str())
+    {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::task::yield_now().await;
+    }
+
+    let (env_entered_tx, env_entered_rx) = tokio::sync::oneshot::channel();
+    let (env_release_tx, env_release_rx) = tokio::sync::oneshot::channel();
+    *h.oc.env_put_gate.lock().unwrap() = Some((env_entered_tx, env_release_rx));
+
+    h.tg.push_update(json!({
+        "update_id": 40,
+        "message": {
+            "message_id": 700,
+            "from": { "id": 7771, "is_bot": false },
+            "chat": { "id": 7771, "type": "private" },
+            "reply_to_message": { "message_id": sent[0].message_id },
+            "text": "Abort on shutdown"
+        }
+    }));
+    tokio::time::timeout(Duration::from_secs(5), env_entered_rx).await.unwrap().unwrap();
+
+    // Cancel server shutdown token while deliver_reply is in flight, then release gate.
+    stop.cancel();
+    env_release_tx.send(()).unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(5), worker).await.unwrap().unwrap());
+    assert!(h.oc.prompts.lock().unwrap().is_empty(), "shutdown must cancel chat Principal before POST /prompt");
+    // Offset must NOT have advanced past the interrupted update (40).
+    let snap_offset = h.app.telegram.status(model::now_ms()).unwrap();
+    assert!(!snap_offset.running);
+    assert_eq!(h.tg.last_observed_offset.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn unauthorized_poll_wakes_immediately_on_rotation_and_bot_switch_clears_pairings() {
+    let h = setup("tg-rotate-wake").await;
+    let principal = Principal(CancellationToken::new());
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run(h.app.clone(), stop.clone()));
+
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        "/api/telegram/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+
+    // Pair a chat and bind a thread under Bot 1.
+    let (challenge, _) = h.app.telegram.issue_pairing_code(model::now_ms()).unwrap();
+    let normalized = model::normalize_pairing_code(&challenge.code).unwrap();
+    h.app
+        .telegram
+        .try_complete_pairing_at_epoch(
+            None,
+            &normalized,
+            model::PairedChat {
+                chat_id: 8001,
+                chat_type: "private".into(),
+                title: None,
+                username: Some("owner".into()),
+                paired_by_user_id: 8001,
+                paired_at: model::now_ms(),
+            },
+            model::now_ms(),
+        )
+        .unwrap();
+    let tid = direct::bridge(
+        &h.app,
+        "direct-publish",
+        "ses_tg_rotate",
+        Some(json!({ "title": "Rotate", "kind": "update", "text": "Hi" })),
+    )
+    .await
+    .unwrap()
+    .0["result"]["thread"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        &format!("/api/telegram/bindings/{tid}"),
+        principal.clone(),
+        false,
+        Some(json!({ "chatId": 8001 })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+
+    // Force Bot 1 polling to receive 401 Unauthorized -> worker pauses with running=false & last_error.
+    let old_epoch = h.app.telegram.config_epoch();
+    h.tg.fail_updates_unauthorized.store(true, Ordering::SeqCst);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let s = h.app.telegram.status(model::now_ms()).unwrap();
+        if !s.running && s.last_error.is_some() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "worker did not pause on Unauthorized");
+        tokio::task::yield_now().await;
+    }
+
+    // Rotate to a DIFFERENT bot (Bot 2): must clear paired_chats/bindings/default_chat_id,
+    // wake poll_loop immediately, clear last_error, and ignore stale epoch mutations.
+    h.tg.fail_updates_unauthorized.store(false, Ordering::SeqCst);
+    let (st, _, rotated) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        "/api/telegram/config",
+        principal,
+        false,
+        Some(json!({ "botToken": VALID_TOKEN_BOT2, "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    assert_eq!(rotated["botId"], 777000333);
+    assert!(rotated["pairedChats"].as_array().unwrap().is_empty(), "switching bot must clear old paired chats");
+    assert!(rotated["bindings"].as_array().unwrap().is_empty(), "switching bot must clear old bindings");
+    assert!(rotated["defaultChatId"].is_null());
+
+    // Stale offset advance from old epoch must be ignored.
+    h.app.telegram.advance_update_offset(old_epoch, 9999).unwrap();
+    assert_eq!(h.app.telegram.poll_snapshot().unwrap().unwrap().last_update_id, None);
+
+    // Worker wakes immediately and processes update_id=50 under Bot 2.
+    h.tg.push_update(json!({
+        "update_id": 50,
+        "message": {
+            "message_id": 750,
+            "from": { "id": 8001, "is_bot": false },
+            "chat": { "id": 8001, "type": "private" },
+            "text": "Should be ignored because Bot 2 is unpaired"
+        }
+    }));
+    h.tg.wait_offset_past(50).await;
+    let recovered = h.app.telegram.status(model::now_ms()).unwrap();
+    assert!(recovered.running && recovered.last_error.is_none());
+    assert!(h.oc.prompts.lock().unwrap().is_empty());
+
+    stop.cancel();
+    assert!(worker.await.unwrap());
+}
+
+#[tokio::test]
+async fn unmatched_reply_to_rebound_root_and_other_bot_commands_fail_closed() {
+    let h = setup("tg-fail-closed").await;
+    let principal = Principal(CancellationToken::new());
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run(h.app.clone(), stop.clone()));
+
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        "/api/telegram/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true, "autoMirrorNewThreads": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+
+    let (challenge, _) = h.app.telegram.issue_pairing_code(model::now_ms()).unwrap();
+    let normalized = model::normalize_pairing_code(&challenge.code).unwrap();
+    h.app
+        .telegram
+        .try_complete_pairing_at_epoch(
+            None,
+            &normalized,
+            model::PairedChat {
+                chat_id: -100888,
+                chat_type: "supergroup".into(),
+                title: Some("MultiBot".into()),
+                username: None,
+                paired_by_user_id: 901,
+                paired_at: model::now_ms(),
+            },
+            model::now_ms(),
+        )
+        .unwrap();
+
+    // Publish ONE thread A auto-mirrored to root chat.
+    let q = direct::bridge(
+        &h.app,
+        "direct-publish",
+        "ses_tg_fc_a",
+        Some(json!({ "title": "Solo", "kind": "question", "text": "Only thread" })),
+    )
+    .await
+    .unwrap()
+    .0;
+    let tid = q["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let mid = q["result"]["message"]["id"].as_str().unwrap().to_owned();
+    h.tg.wait_sent_count(1).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !h.app.telegram.is_direct_message_mirrored(&tid, &mid) {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::task::yield_now().await;
+    }
+
+    // 1. Explicit reply_to_message pointing to an unknown/evicted ID must fail closed even with 1 thread.
+    h.tg.push_update(json!({
+        "update_id": 60,
+        "message": {
+            "message_id": 800,
+            "from": { "id": 901, "is_bot": false },
+            "chat": { "id": -100888, "type": "supergroup" },
+            "reply_to_message": { "message_id": 99999 },
+            "text": "Reply to unknown message"
+        }
+    }));
+    let sent = h.tg.wait_sent_count(2).await;
+    assert!(sent[1].text.contains("Reply directly to a specific CodeNomad message"));
+    assert!(h.oc.prompts.lock().unwrap().is_empty());
+
+    // 2. Rebind thread A away from chat root to topic 42 -> plain text in chat root must fail closed.
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        &format!("/api/telegram/bindings/{tid}"),
+        principal,
+        false,
+        Some(json!({ "chatId": -100888, "messageThreadId": 42 })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+
+    h.tg.push_update(json!({
+        "update_id": 61,
+        "message": {
+            "message_id": 801,
+            "from": { "id": 901, "is_bot": false },
+            "chat": { "id": -100888, "type": "supergroup" },
+            "text": "Plain text in root after rebind"
+        }
+    }));
+    let sent = h.tg.wait_sent_count(3).await;
+    assert!(sent[2].text.contains("Reply directly to a specific CodeNomad message"));
+    assert!(h.oc.prompts.lock().unwrap().is_empty());
+
+    // 3. Slash command addressed to @other_bot is ignored; @cn_synth_bot is answered.
+    h.tg.push_update(json!({
+        "update_id": 62,
+        "message": {
+            "message_id": 802,
+            "from": { "id": 901, "is_bot": false },
+            "chat": { "id": -100888, "type": "supergroup" },
+            "text": "/threads@other_bot"
+        }
+    }));
+    h.tg.push_update(json!({
+        "update_id": 63,
+        "message": {
+            "message_id": 803,
+            "from": { "id": 901, "is_bot": false },
+            "chat": { "id": -100888, "type": "supergroup" },
+            "text": "/threads@cn_synth_bot"
+        }
+    }));
+    let sent = h.tg.wait_sent_count(4).await;
+    assert!(sent[3].text.contains("Solo"));
+    assert_eq!(sent[3].reply_to, Some(803));
 
     stop.cancel();
     assert!(worker.await.unwrap());

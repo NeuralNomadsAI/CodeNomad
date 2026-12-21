@@ -1,7 +1,7 @@
 //! Background supervisor for the native Telegram bridge:
 //! 1. Immediate sequential outbound mirroring (Direct -> Telegram) with echo suppression.
 //! 2. Cancellable long-polling loop (Telegram -> Direct) with one-time pairing, strict sender
-//!    authorization, fail-closed routing, and full Direct delivery/guard reuse.
+//!    authorization, fail-closed routing, epoch fencing, and full Direct delivery/guard reuse.
 use std::time::Duration;
 
 use serde_json::json;
@@ -13,7 +13,10 @@ use super::{
         PairedChat, TELEGRAM_TEXT_UTF16_LIMIT, now_ms, parse_pairing_command, parse_slash_command, sanitize_label,
         truncate_utf16,
     },
-    store::{CallbackTarget, InboundRoute, MirroredMessage, OutboundEvent, PairingOutcome, random_callback_token},
+    store::{
+        CallbackTarget, InboundRoute, MirroredMessage, OutboundEvent, PairingOutcome, PollSnapshot,
+        random_callback_token,
+    },
 };
 use crate::{
     Shared,
@@ -42,9 +45,18 @@ pub async fn run(app: Shared, stop: CancellationToken) -> bool {
     let Some(outbound_rx) = app.telegram.take_outbound_rx() else {
         return true;
     };
+    app.telegram.attach_shutdown(stop.clone());
+    let revoke_on_stop = {
+        let app = app.clone();
+        let stop = stop.clone();
+        async move {
+            stop.cancelled().await;
+            app.telegram.revoke_all_principals();
+        }
+    };
     let outbound = outbound_loop(app.clone(), outbound_rx, stop.clone());
     let inbound = poll_loop(app.clone(), stop.clone());
-    tokio::join!(outbound, inbound);
+    tokio::join!(revoke_on_stop, outbound, inbound);
     app.telegram.revoke_all_principals();
     true
 }
@@ -61,17 +73,17 @@ async fn outbound_loop(app: Shared, mut rx: tokio::sync::mpsc::Receiver<Outbound
         };
         match ev {
             OutboundEvent::DirectMessage { thread_id, message_id } => {
-                mirror_direct_message(&app, &thread_id, &message_id).await;
+                mirror_direct_message(&app, &thread_id, &message_id, &stop).await;
             }
         }
     }
 }
 
-async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str) {
-    if app.telegram.is_direct_message_mirrored(thread_id, message_id) {
+async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, stop: &CancellationToken) {
+    if stop.is_cancelled() || app.telegram.is_direct_message_mirrored(thread_id, message_id) {
         return;
     }
-    let Some((token, chat_id, message_thread_id)) = app.telegram.resolve_outbound_target(thread_id) else {
+    let Some(target) = app.telegram.resolve_outbound_target(thread_id) else {
         return;
     };
     let Ok(thread) = app.direct.get_thread(thread_id) else {
@@ -105,8 +117,8 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str) 
             keyboard.push(vec![InlineButton { text: choice.label.clone(), callback_data }]);
             callbacks.push(CallbackTarget {
                 token: tok,
-                chat_id,
-                message_thread_id,
+                chat_id: target.chat_id,
+                message_thread_id: target.message_thread_id,
                 thread_id: thread.id.clone(),
                 direct_message_id: message.id.clone(),
                 choice_id: choice.id.clone(),
@@ -117,38 +129,48 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str) 
     }
 
     let registered_tokens: Vec<String> = callbacks.iter().map(|c| c.token.clone()).collect();
-    if !callbacks.is_empty() && app.telegram.register_callback_tokens(callbacks).is_err() {
-        return;
+    if !callbacks.is_empty() {
+        match app.telegram.register_callback_tokens(target.epoch, target.chat_id, callbacks) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => return,
+        }
     }
 
     let test_base = app.telegram.test_api_base();
     match api::send_message(
-        &token,
+        &target.bot_token,
         SendMessageParams {
-            chat_id,
-            message_thread_id,
+            chat_id: target.chat_id,
+            message_thread_id: target.message_thread_id,
             text: &text,
             reply_to_message_id: None,
             inline_keyboard: keyboard,
         },
         test_base.as_deref(),
+        stop,
     )
     .await
     {
         Ok(sent) => {
-            let _ = app.telegram.record_mirrored_message(MirroredMessage {
-                chat_id,
-                telegram_message_id: sent.message_id,
-                message_thread_id,
-                thread_id: thread.id.clone(),
-                direct_message_id: message.id.clone(),
-                is_agent: message.sender == Sender::Agent,
-                source_ref: message.source_ref.clone(),
-            });
+            let _ = app.telegram.record_mirrored_message(
+                target.epoch,
+                MirroredMessage {
+                    chat_id: target.chat_id,
+                    telegram_message_id: sent.message_id,
+                    message_thread_id: target.message_thread_id,
+                    thread_id: thread.id.clone(),
+                    direct_message_id: message.id.clone(),
+                    is_agent: message.sender == Sender::Agent,
+                    source_ref: message.source_ref.clone(),
+                },
+            );
+        }
+        Err(ApiError::Cancelled) => {
+            app.telegram.remove_callback_tokens(&registered_tokens);
         }
         Err(err) => {
             app.telegram.remove_callback_tokens(&registered_tokens);
-            app.telegram.set_last_error(Some(err.summary()));
+            app.telegram.set_last_error_for_epoch(target.epoch, Some(err.summary()));
         }
     }
 }
@@ -169,6 +191,8 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
         if stop.is_cancelled() {
             break;
         }
+        // Register wakeup BEFORE reading `poll_snapshot()` and reuse `&mut wake` across every
+        // select branch in this cycle so concurrent config updates can never lose a wakeup.
         let wake = app.telegram.wake.notified();
         tokio::pin!(wake);
         wake.as_mut().enable();
@@ -184,8 +208,9 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
                 }
             }
             Err(err) => {
+                eprintln!("telegram bridge storage read failed: {err:?}");
                 app.telegram.set_running(false);
-                app.telegram.set_last_error(Some(format!("Telegram store error: {err:?}")));
+                app.telegram.set_last_error(Some("Telegram bridge storage unavailable".to_owned()));
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
@@ -195,7 +220,7 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
             }
         };
 
-        app.telegram.set_running(true);
+        app.telegram.set_running_for_epoch(snap.epoch, true);
         let cycle_cancel = stop.child_token();
         let test_base = app.telegram.test_api_base();
         let poll_timeout = app.telegram.poll_timeout_secs();
@@ -209,6 +234,7 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
             }
             _ = &mut wake => {
                 cycle_cancel.cancel();
+                consecutive_errors = 0;
                 continue;
             }
             res = api::get_updates(&snap.bot_token, offset, poll_timeout, test_base.as_deref(), &cycle_cancel) => res,
@@ -217,40 +243,50 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
         match poll_res {
             Ok(updates) => {
                 consecutive_errors = 0;
-                app.telegram.set_poll_ok(now_ms());
+                app.telegram.set_poll_ok_for_epoch(snap.epoch, now_ms());
                 for update in updates {
-                    if stop.is_cancelled() {
+                    if stop.is_cancelled() || app.telegram.config_epoch() != snap.epoch {
                         break;
                     }
                     let update_id = update.update_id;
-                    handle_update(&app, &snap.bot_token, update).await;
-                    let _ = app.telegram.advance_update_offset(update_id);
+                    handle_update(&app, &snap, update, &stop).await;
+                    if !stop.is_cancelled() {
+                        let _ = app.telegram.advance_update_offset(snap.epoch, update_id);
+                    }
                 }
             }
             Err(ApiError::Cancelled) => {
                 continue;
             }
             Err(ApiError::Unauthorized(msg)) => {
-                app.telegram.set_last_error(Some(msg));
-                app.telegram.set_running(false);
+                if app.telegram.config_epoch() != snap.epoch {
+                    consecutive_errors = 0;
+                    continue;
+                }
+                app.telegram.set_last_error_for_epoch(snap.epoch, Some(msg));
+                app.telegram.set_running_for_epoch(snap.epoch, false);
                 emit_status_updated(&app);
-                // Pause until the user updates the token or stops the server.
+                // Pause until config changes (reuse pre-enabled `&mut wake` so no wakeup is lost).
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
-                    _ = app.telegram.wake.notified() => {
+                    _ = &mut wake => {
                         consecutive_errors = 0;
                     }
                 }
             }
             Err(err) => {
-                app.telegram.set_last_error(Some(err.summary()));
+                if app.telegram.config_epoch() != snap.epoch {
+                    consecutive_errors = 0;
+                    continue;
+                }
+                app.telegram.set_last_error_for_epoch(snap.epoch, Some(err.summary()));
                 let wait = BACKOFF_SECS[consecutive_errors.min(BACKOFF_SECS.len() - 1)];
                 consecutive_errors = consecutive_errors.saturating_add(1);
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
-                    _ = app.telegram.wake.notified() => {
+                    _ = &mut wake => {
                         consecutive_errors = 0;
                     }
                     _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
@@ -261,17 +297,17 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
     app.telegram.set_running(false);
 }
 
-async fn handle_update(app: &Shared, token: &str, update: TgUpdate) {
+async fn handle_update(app: &Shared, snap: &PollSnapshot, update: TgUpdate, stop: &CancellationToken) {
     if let Some(cb) = update.callback_query {
-        handle_callback_query(app, token, cb).await;
+        handle_callback_query(app, snap, cb, stop).await;
         return;
     }
     if let Some(msg) = update.message {
-        handle_message(app, token, msg).await;
+        handle_message(app, snap, msg, stop).await;
     }
 }
 
-async fn handle_callback_query(app: &Shared, token: &str, cb: TgCallbackQuery) {
+async fn handle_callback_query(app: &Shared, snap: &PollSnapshot, cb: TgCallbackQuery, stop: &CancellationToken) {
     if cb.from.is_bot {
         return;
     }
@@ -282,17 +318,18 @@ async fn handle_callback_query(app: &Shared, token: &str, cb: TgCallbackQuery) {
     let Some(principal) = app.telegram.principal_for_authorized_sender(chat_id, cb.from.id) else {
         return;
     };
+    let token = &snap.bot_token;
     let test_base = app.telegram.test_api_base();
     let Some(raw_data) = cb.data.as_deref() else {
-        let _ = api::answer_callback_query(token, &cb.id, Some("Invalid action"), test_base.as_deref()).await;
+        let _ = api::answer_callback_query(token, &cb.id, Some("Invalid action"), test_base.as_deref(), stop).await;
         return;
     };
     let Some(tok) = raw_data.strip_prefix(CALLBACK_PREFIX) else {
-        let _ = api::answer_callback_query(token, &cb.id, Some("Unknown action"), test_base.as_deref()).await;
+        let _ = api::answer_callback_query(token, &cb.id, Some("Unknown action"), test_base.as_deref(), stop).await;
         return;
     };
     let Some(target) = app.telegram.lookup_callback_token(tok) else {
-        let _ = api::answer_callback_query(token, &cb.id, Some("Action expired"), test_base.as_deref()).await;
+        let _ = api::answer_callback_query(token, &cb.id, Some("Action expired"), test_base.as_deref(), stop).await;
         return;
     };
     // Bind callback tokens strictly to the chat they were minted for.
@@ -309,8 +346,9 @@ async fn handle_callback_query(app: &Shared, token: &str, cb: TgCallbackQuery) {
                 && m.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
         });
         if answered_by_other {
-            let _ = api::answer_callback_query(token, &cb.id, Some("Already answered"), test_base.as_deref()).await;
-            let _ = api::clear_inline_keyboard(token, chat_id, msg.message_id, test_base.as_deref()).await;
+            let _ =
+                api::answer_callback_query(token, &cb.id, Some("Already answered"), test_base.as_deref(), stop).await;
+            let _ = api::clear_inline_keyboard(token, chat_id, msg.message_id, test_base.as_deref(), stop).await;
             return;
         }
     }
@@ -328,26 +366,28 @@ async fn handle_callback_query(app: &Shared, token: &str, cb: TgCallbackQuery) {
         Ok(outcome) => {
             let delivered = outcome.message.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered);
             if delivered {
-                let _ = api::answer_callback_query(token, &cb.id, Some("Sent"), test_base.as_deref()).await;
-                let _ = api::clear_inline_keyboard(token, chat_id, msg.message_id, test_base.as_deref()).await;
+                let _ = api::answer_callback_query(token, &cb.id, Some("Sent"), test_base.as_deref(), stop).await;
+                let _ = api::clear_inline_keyboard(token, chat_id, msg.message_id, test_base.as_deref(), stop).await;
             } else {
                 let _ = api::answer_callback_query(
                     token,
                     &cb.id,
                     Some("Could not deliver reply; try again"),
                     test_base.as_deref(),
+                    stop,
                 )
                 .await;
             }
         }
         Err(_) => {
             let _ =
-                api::answer_callback_query(token, &cb.id, Some("Could not deliver reply"), test_base.as_deref()).await;
+                api::answer_callback_query(token, &cb.id, Some("Could not deliver reply"), test_base.as_deref(), stop)
+                    .await;
         }
     }
 }
 
-async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
+async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop: &CancellationToken) {
     let Some(from) = msg.from else {
         return;
     };
@@ -361,10 +401,12 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
     if trimmed.is_empty() {
         return;
     }
+    let token = &snap.bot_token;
+    let bot_username = snap.bot_username.as_deref();
     let test_base = app.telegram.test_api_base();
 
     // 1. Check one-time pairing command (`/pair <CODE>` or `/start <CODE>`).
-    if let Some(normalized_code) = parse_pairing_command(trimmed) {
+    if let Some(normalized_code) = parse_pairing_command(trimmed, bot_username) {
         let chat = PairedChat {
             chat_id: msg.chat.id,
             chat_type: msg.chat.kind.clone(),
@@ -373,7 +415,7 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
             paired_by_user_id: from.id,
             paired_at: now_ms(),
         };
-        match app.telegram.try_complete_pairing(&normalized_code, chat, now_ms()) {
+        match app.telegram.try_complete_pairing_at_epoch(Some(snap.epoch), &normalized_code, chat, now_ms()) {
             Ok(PairingOutcome::Paired(_)) => {
                 emit_status_updated(app);
                 let _ = api::send_message(
@@ -386,6 +428,7 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
                         inline_keyboard: Vec::new(),
                     },
                     test_base.as_deref(),
+                    stop,
                 )
                 .await;
             }
@@ -400,12 +443,11 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
                         inline_keyboard: Vec::new(),
                     },
                     test_base.as_deref(),
+                    stop,
                 )
                 .await;
             }
-            Ok(PairingOutcome::NoChallenge | PairingOutcome::InvalidOrExpired) | Err(_) => {
-                // Stay silent on invalid/unsolicited codes to avoid aiding bot probing.
-            }
+            Ok(PairingOutcome::NoChallenge | PairingOutcome::InvalidOrExpired) | Err(_) => {}
         }
         return;
     }
@@ -415,65 +457,58 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
         return;
     };
 
-    // 3. Handle paired slash commands.
-    if let Some(cmd) = parse_slash_command(trimmed) {
-        match cmd.as_str() {
-            "/threads" => {
-                let summary = format_thread_list(app);
-                let _ = api::send_message(
-                    token,
-                    SendMessageParams {
-                        chat_id: msg.chat.id,
-                        message_thread_id: msg.message_thread_id,
-                        text: &summary,
-                        reply_to_message_id: Some(msg.message_id),
-                        inline_keyboard: Vec::new(),
-                    },
-                    test_base.as_deref(),
-                )
-                .await;
-            }
-            "/unpair" => {
-                if app.telegram.unpair_chat(msg.chat.id, now_ms()).is_ok() {
-                    emit_status_updated(app);
+    // 3. Handle paired slash commands (respecting `@botname` in multi-bot groups).
+    if trimmed.starts_with('/') {
+        if let Some(cmd) = parse_slash_command(trimmed, bot_username) {
+            match cmd.as_str() {
+                "/threads" => {
+                    let summary = format_thread_list(app);
                     let _ = api::send_message(
                         token,
                         SendMessageParams {
                             chat_id: msg.chat.id,
                             message_thread_id: msg.message_thread_id,
-                            text: "Unpaired from CodeNomad Direct channel.",
+                            text: &summary,
                             reply_to_message_id: Some(msg.message_id),
                             inline_keyboard: Vec::new(),
                         },
                         test_base.as_deref(),
+                        stop,
                     )
                     .await;
                 }
+                "/unpair" => {
+                    if app.telegram.unpair_chat(msg.chat.id, now_ms()).is_ok() {
+                        emit_status_updated(app);
+                        let _ = api::send_message(
+                            token,
+                            SendMessageParams {
+                                chat_id: msg.chat.id,
+                                message_thread_id: msg.message_thread_id,
+                                text: "Unpaired from CodeNomad Direct channel.",
+                                reply_to_message_id: Some(msg.message_id),
+                                inline_keyboard: Vec::new(),
+                            },
+                            test_base.as_deref(),
+                            stop,
+                        )
+                        .await;
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
         return;
     }
 
     // 4. Route inbound reply fail-closed to a canonical Direct thread.
     let reply_to_tg = msg.reply_to_message.as_ref().map(|r| r.message_id);
-    let route = match app.telegram.resolve_inbound_route(msg.chat.id, msg.message_thread_id, reply_to_tg) {
-        InboundRoute::SoleMirroredThread { thread_id } => {
-            // Guard against a second concurrent thread whose outbound mirror has not yet settled.
-            let multiple_for_chat = app.direct.list_summaries().is_ok_and(|list| {
-                list.iter()
-                    .filter(|s| {
-                        app.telegram
-                            .resolve_outbound_target(&s.id)
-                            .is_some_and(|(_, cid, mtid)| cid == msg.chat.id && mtid == msg.message_thread_id)
-                    })
-                    .count()
-                    > 1
-            });
-            if multiple_for_chat { InboundRoute::Ambiguous } else { InboundRoute::SoleMirroredThread { thread_id } }
-        }
-        other => other,
-    };
+    let route = verify_unique_active_target(
+        app,
+        msg.chat.id,
+        msg.message_thread_id,
+        app.telegram.resolve_inbound_route(msg.chat.id, msg.message_thread_id, reply_to_tg),
+    );
     let (thread_id, mut in_reply_to, mut source_ref) = match route {
         InboundRoute::ExactMessage { thread_id, in_reply_to, source_ref } => (thread_id, in_reply_to, source_ref),
         InboundRoute::DedicatedBinding { thread_id } | InboundRoute::SoleMirroredThread { thread_id } => {
@@ -490,6 +525,7 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
                     inline_keyboard: Vec::new(),
                 },
                 test_base.as_deref(),
+                stop,
             )
             .await;
             return;
@@ -517,6 +553,7 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
                 inline_keyboard: Vec::new(),
             },
             test_base.as_deref(),
+            stop,
         )
         .await;
         return;
@@ -545,6 +582,7 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
                         inline_keyboard: Vec::new(),
                     },
                     test_base.as_deref(),
+                    stop,
                 )
                 .await;
             }
@@ -560,10 +598,42 @@ async fn handle_message(app: &Shared, token: &str, msg: TgMessage) {
                     inline_keyboard: Vec::new(),
                 },
                 test_base.as_deref(),
+                stop,
             )
             .await;
         }
     }
+}
+
+/// Fail-closed verification that a non-swipe reply (`SoleMirroredThread`, or chat-root
+/// `DedicatedBinding`) still maps uniquely to `thread_id` among active Direct threads.
+fn verify_unique_active_target(
+    app: &Shared,
+    chat_id: i64,
+    message_thread_id: Option<i64>,
+    route: InboundRoute,
+) -> InboundRoute {
+    let candidate = match &route {
+        InboundRoute::SoleMirroredThread { thread_id } => Some(thread_id.as_str()),
+        InboundRoute::DedicatedBinding { thread_id } if message_thread_id.is_none() => Some(thread_id.as_str()),
+        _ => None,
+    };
+    let Some(expected_tid) = candidate else {
+        return route;
+    };
+    let Ok(summaries) = app.direct.list_summaries() else {
+        return InboundRoute::Ambiguous;
+    };
+    let matching: Vec<&str> = summaries
+        .iter()
+        .filter(|s| {
+            app.telegram
+                .resolve_outbound_target(&s.id)
+                .is_some_and(|t| t.chat_id == chat_id && t.message_thread_id == message_thread_id)
+        })
+        .map(|s| s.id.as_str())
+        .collect();
+    if matching.len() == 1 && matching[0] == expected_tid { route } else { InboundRoute::Ambiguous }
 }
 
 fn latest_unanswered_question(thread: &DirectThread) -> Option<&DirectMessage> {

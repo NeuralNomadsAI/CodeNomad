@@ -3,7 +3,7 @@ use std::{
     fs,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
@@ -24,6 +24,7 @@ use super::*;
 use crate::{App, Shared, Workspace, auth, auth::Principal, direct, opencode::Native};
 
 pub(super) const VALID_TOKEN: &str = "999000111:SYNTHETIC_TEST_TOKEN_ABCDEF123456";
+pub(super) const VALID_TOKEN_BOT2: &str = "777000333:SYNTHETIC_BOT2_TOKEN_ZYXWVU987654";
 const INVALID_TOKEN: &str = "888000222:SYNTHETIC_INVALID_TOKEN_XYZ987654";
 
 #[derive(Clone, Debug)]
@@ -53,6 +54,8 @@ pub(super) struct FakeTelegramState {
     cleared_markups: Mutex<Vec<(i64, i64)>>,
     clear_notify: Notify,
     pub(super) poll_count: AtomicI64,
+    pub(super) last_observed_offset: AtomicI64,
+    pub(super) fail_updates_unauthorized: AtomicBool,
     poll_notify: Notify,
 }
 
@@ -69,6 +72,8 @@ impl Default for FakeTelegramState {
             cleared_markups: Mutex::new(Vec::new()),
             clear_notify: Notify::new(),
             poll_count: AtomicI64::new(0),
+            last_observed_offset: AtomicI64::new(0),
+            fail_updates_unauthorized: AtomicBool::new(false),
             poll_notify: Notify::new(),
         }
     }
@@ -137,20 +142,21 @@ impl FakeTelegramState {
         .expect("timed out waiting for synthetic Telegram editMessageReplyMarkup")
     }
 
-    pub(super) async fn wait_polls_after(&self, min_count: i64) {
+    pub(super) async fn wait_offset_past(&self, update_id: i64) {
+        let wanted = update_id + 1;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let notified = self.poll_notify.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                if self.poll_count.load(Ordering::SeqCst) >= min_count {
+                if self.last_observed_offset.load(Ordering::SeqCst) >= wanted {
                     return;
                 }
                 notified.await;
             }
         })
         .await
-        .expect("timed out waiting for synthetic Telegram getUpdates poll")
+        .expect("timed out waiting for worker to advance Telegram update offset")
     }
 }
 
@@ -292,6 +298,14 @@ pub(super) async fn setup(name: &str) -> TestHarness {
                                 "result": { "id": 999000111, "is_bot": true, "username": "cn_synth_bot" }
                             })),
                         )
+                    } else if token == VALID_TOKEN_BOT2 {
+                        (
+                            Status::OK,
+                            Json(json!({
+                                "ok": true,
+                                "result": { "id": 777000333, "is_bot": true, "username": "cn_synth_bot2" }
+                            })),
+                        )
                     } else {
                         // Deliberately echo token in description to prove sanitization redacts it.
                         (
@@ -312,13 +326,20 @@ pub(super) async fn setup(name: &str) -> TestHarness {
                 let tg = tg_updates.clone();
                 async move {
                     let token = seg.strip_prefix("bot").unwrap_or("");
-                    if token != VALID_TOKEN {
+                    let token_ok = token == VALID_TOKEN || token == VALID_TOKEN_BOT2;
+                    if !token_ok || tg.fail_updates_unauthorized.load(Ordering::SeqCst) {
+                        tg.poll_count.fetch_add(1, Ordering::SeqCst);
+                        tg.poll_notify.notify_waiters();
                         return (
                             Status::UNAUTHORIZED,
                             Json(json!({ "ok": false, "error_code": 401, "description": "Unauthorized" })),
                         );
                     }
                     let offset = body.get("offset").and_then(Value::as_i64);
+                    if let Some(off) = offset {
+                        tg.last_observed_offset.fetch_max(off, Ordering::SeqCst);
+                        tg.poll_notify.notify_waiters();
+                    }
                     // Wait until an update arrives (or short test timeout expires).
                     let drain_ready = |tg: &FakeTelegramState, offset: Option<i64>| -> Vec<Value> {
                         let mut q = tg.updates.lock().unwrap();
@@ -349,7 +370,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
                 let tg = tg_send.clone();
                 async move {
                     let token = seg.strip_prefix("bot").unwrap_or("");
-                    if token != VALID_TOKEN {
+                    if token != VALID_TOKEN && token != VALID_TOKEN_BOT2 {
                         return (
                             Status::UNAUTHORIZED,
                             Json(json!({ "ok": false, "error_code": 401, "description": "Unauthorized" })),
@@ -620,7 +641,6 @@ async fn one_time_pairing_enforces_single_use_attempts_and_sender_user_id() {
     assert_eq!(status_resp["activePairing"]["remainingAttempts"], model::PAIRING_MAX_ATTEMPTS);
 
     // Wrong code decrements remainingAttempts and stays silent.
-    let base_polls = h.tg.poll_count.load(Ordering::SeqCst);
     h.tg.push_update(json!({
         "update_id": 1,
         "message": {
@@ -630,7 +650,7 @@ async fn one_time_pairing_enforces_single_use_attempts_and_sender_user_id() {
             "text": "/pair CN-WRONG-CODE1"
         }
     }));
-    h.tg.wait_polls_after(base_polls + 2).await;
+    h.tg.wait_offset_past(1).await;
     let st_after_wrong = h.app.telegram.status(model::now_ms()).unwrap();
     assert!(st_after_wrong.paired_chats.is_empty());
     assert_eq!(st_after_wrong.active_pairing.unwrap().remaining_attempts, model::PAIRING_MAX_ATTEMPTS - 1);
@@ -643,7 +663,7 @@ async fn one_time_pairing_enforces_single_use_attempts_and_sender_user_id() {
             "message_id": 11,
             "from": { "id": 7001, "is_bot": false, "username": "alice" },
             "chat": { "id": -1005001, "type": "supergroup", "title": "Ops" },
-            "text": format!("/pair {code}")
+            "text": format!("/PAIR {code}")
         }
     }));
     let sent = h.tg.wait_sent_count(1).await;
@@ -651,7 +671,6 @@ async fn one_time_pairing_enforces_single_use_attempts_and_sender_user_id() {
     assert!(sent[0].text.contains("Paired"));
 
     // Replaying the consumed code from another chat must fail silently.
-    let polls_now = h.tg.poll_count.load(Ordering::SeqCst);
     h.tg.push_update(json!({
         "update_id": 3,
         "message": {
@@ -680,7 +699,7 @@ async fn one_time_pairing_enforces_single_use_attempts_and_sender_user_id() {
             "text": "Bot spoof message"
         }
     }));
-    h.tg.wait_polls_after(polls_now + 2).await;
+    h.tg.wait_offset_past(5).await;
     let final_st = h.app.telegram.status(model::now_ms()).unwrap();
     assert_eq!(final_st.paired_chats.len(), 1);
     assert_eq!(final_st.paired_chats[0].chat_id, -1005001);

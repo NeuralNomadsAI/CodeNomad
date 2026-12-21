@@ -1,7 +1,7 @@
 //! Hardened Telegram Bot API HTTPS client (`https://api.telegram.org`).
-//! Enforces redirect-free transport, bounded JSON responses, clean cancellation,
+//! Reuses one redirect-free HTTP client, enforces bounded JSON responses, clean cancellation,
 //! and strict error sanitization so bot tokens never appear in logs or status fields.
-use std::time::Duration;
+use std::{sync::LazyLock, time::Duration};
 
 use futures_util::StreamExt;
 use reqwest::{Client, Response, StatusCode, redirect::Policy};
@@ -13,6 +13,15 @@ const PRODUCTION_API_BASE: &str = "https://api.telegram.org";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SHORT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_API_RESPONSE_BYTES: usize = 1024 * 1024;
+
+static HTTP_CLIENT: LazyLock<Result<Client, String>> = LazyLock::new(|| {
+    Client::builder()
+        .redirect(Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .no_proxy()
+        .build()
+        .map_err(|e| e.to_string())
+});
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
@@ -126,13 +135,8 @@ struct BotApiEnvelope {
     description: Option<String>,
 }
 
-fn build_client() -> Result<Client, ApiError> {
-    Client::builder()
-        .redirect(Policy::none())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .no_proxy()
-        .build()
-        .map_err(|_| ApiError::Transient("Telegram HTTP client initialization failed".to_owned()))
+fn shared_client() -> Result<&'static Client, ApiError> {
+    HTTP_CLIENT.as_ref().map_err(|_| ApiError::Transient("Telegram HTTP client initialization failed".to_owned()))
 }
 
 fn resolve_base(test_override: Option<&str>) -> String {
@@ -162,7 +166,19 @@ fn sanitize_description(raw: Option<&str>, token: &str) -> String {
     let Some(text) = raw else {
         return "Telegram API request failed".to_owned();
     };
-    let redacted = if token.is_empty() { text.to_owned() } else { text.replace(token, "[redacted]") };
+    let mut redacted = text.to_owned();
+    if !token.is_empty() {
+        redacted = redacted.replace(token, "[redacted]");
+        let encoded_colon = token.replace(':', "%3A");
+        redacted = redacted.replace(&encoded_colon, "[redacted]");
+        let encoded_colon_lower = token.replace(':', "%3a");
+        redacted = redacted.replace(&encoded_colon_lower, "[redacted]");
+        if let Some((_, secret)) = token.split_once(':')
+            && secret.len() >= 8
+        {
+            redacted = redacted.replace(secret, "[redacted]");
+        }
+    }
     let clean: String = redacted.chars().filter(|c| !c.is_control()).take(200).collect();
     if clean.is_empty() { "Telegram API request failed".to_owned() } else { clean }
 }
@@ -202,8 +218,25 @@ async fn read_envelope<T: DeserializeOwned>(response: Response, token: &str) -> 
     }
 }
 
+async fn send_cancellable<T: DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+    token: &str,
+    cancel: &CancellationToken,
+) -> Result<T, ApiError> {
+    let response = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(ApiError::Cancelled),
+        res = request.send() => res.map_err(|e| sanitize_transport_err(&e))?,
+    };
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(ApiError::Cancelled),
+        res = read_envelope(response, token) => res,
+    }
+}
+
 pub async fn get_me(token: &str, test_base: Option<&str>) -> Result<BotUser, ApiError> {
-    let client = build_client()?;
+    let client = shared_client()?;
     let url = method_url(&resolve_base(test_base), token, "getMe");
     let response =
         client.get(url).timeout(SHORT_REQUEST_TIMEOUT).send().await.map_err(|e| sanitize_transport_err(&e))?;
@@ -217,7 +250,7 @@ pub async fn get_updates(
     test_base: Option<&str>,
     cancel: &CancellationToken,
 ) -> Result<Vec<TgUpdate>, ApiError> {
-    let client = build_client()?;
+    let client = shared_client()?;
     let url = method_url(&resolve_base(test_base), token, "getUpdates");
     let mut body = json!({
         "timeout": poll_timeout_secs,
@@ -228,25 +261,16 @@ pub async fn get_updates(
         body["offset"] = json!(off);
     }
     let request_timeout = Duration::from_secs(poll_timeout_secs.saturating_add(15));
-    let fut = client.post(url).timeout(request_timeout).json(&body).send();
-    let response = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(ApiError::Cancelled),
-        res = fut => res.map_err(|e| sanitize_transport_err(&e))?,
-    };
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err(ApiError::Cancelled),
-        res = read_envelope(response, token) => res,
-    }
+    send_cancellable(client.post(url).timeout(request_timeout).json(&body), token, cancel).await
 }
 
 pub async fn send_message(
     token: &str,
     params: SendMessageParams<'_>,
     test_base: Option<&str>,
+    cancel: &CancellationToken,
 ) -> Result<TgSentMessage, ApiError> {
-    let client = build_client()?;
+    let client = shared_client()?;
     let url = method_url(&resolve_base(test_base), token, "sendMessage");
     let mut body = json!({
         "chat_id": params.chat_id,
@@ -267,14 +291,7 @@ pub async fn send_message(
             "inline_keyboard": params.inline_keyboard,
         });
     }
-    let response = client
-        .post(url)
-        .timeout(SHORT_REQUEST_TIMEOUT)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| sanitize_transport_err(&e))?;
-    read_envelope(response, token).await
+    send_cancellable(client.post(url).timeout(SHORT_REQUEST_TIMEOUT).json(&body), token, cancel).await
 }
 
 pub async fn answer_callback_query(
@@ -282,21 +299,15 @@ pub async fn answer_callback_query(
     callback_query_id: &str,
     text: Option<&str>,
     test_base: Option<&str>,
+    cancel: &CancellationToken,
 ) -> Result<(), ApiError> {
-    let client = build_client()?;
+    let client = shared_client()?;
     let url = method_url(&resolve_base(test_base), token, "answerCallbackQuery");
     let mut body = json!({ "callback_query_id": callback_query_id });
     if let Some(t) = text {
         body["text"] = json!(t);
     }
-    let response = client
-        .post(url)
-        .timeout(SHORT_REQUEST_TIMEOUT)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| sanitize_transport_err(&e))?;
-    let _: Value = read_envelope(response, token).await?;
+    let _: Value = send_cancellable(client.post(url).timeout(SHORT_REQUEST_TIMEOUT).json(&body), token, cancel).await?;
     Ok(())
 }
 
@@ -305,21 +316,15 @@ pub async fn clear_inline_keyboard(
     chat_id: i64,
     message_id: i64,
     test_base: Option<&str>,
+    cancel: &CancellationToken,
 ) -> Result<(), ApiError> {
-    let client = build_client()?;
+    let client = shared_client()?;
     let url = method_url(&resolve_base(test_base), token, "editMessageReplyMarkup");
     let body = json!({
         "chat_id": chat_id,
         "message_id": message_id,
         "reply_markup": { "inline_keyboard": [] },
     });
-    let response = client
-        .post(url)
-        .timeout(SHORT_REQUEST_TIMEOUT)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| sanitize_transport_err(&e))?;
-    let _: Value = read_envelope(response, token).await?;
+    let _: Value = send_cancellable(client.post(url).timeout(SHORT_REQUEST_TIMEOUT).json(&body), token, cancel).await?;
     Ok(())
 }

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::{
     api::{self, ApiError},
-    model::{now_ms, validate_bot_token, validate_chat_id, validate_message_thread_id},
+    model::{now_ms, sanitize_label, validate_bot_token, validate_chat_id, validate_message_thread_id},
     store::{ConfigUpdate, StoreError},
     worker::emit_status_updated,
 };
@@ -127,7 +127,7 @@ async fn put_config(
             ApiError::Cancelled => crate::error(Status::SERVICE_UNAVAILABLE, "Verification cancelled"),
         })?;
         principal.live()?;
-        Some((token, me.id, me.username))
+        Some((token, me.id, me.username.as_deref().and_then(sanitize_label)))
     } else {
         None
     };

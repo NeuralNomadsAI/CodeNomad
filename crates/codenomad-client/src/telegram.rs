@@ -219,7 +219,10 @@ pub async fn set_binding(
     thread_id: &str,
     request: &SetBindingRequest,
 ) -> Result<TelegramStatus, Error> {
-    if !valid_thread_id(thread_id) || request.chat_id == 0 {
+    if !valid_thread_id(thread_id)
+        || request.chat_id == 0
+        || request.message_thread_id.is_some_and(|id| id <= 0)
+    {
         return Err(Error::Invalid);
     }
     let url = format!(

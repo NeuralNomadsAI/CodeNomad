@@ -169,13 +169,31 @@ pub struct PairingChallengeInfo {
     pub expires_at: u64,
 }
 
+fn command_targets_this_bot(cmd: &str, bot_username: Option<&str>) -> Option<String> {
+    let (base, target) = match cmd.split_once('@') {
+        Some((b, mention)) => (b, Some(mention)),
+        None => (cmd, None),
+    };
+    if let Some(mention) = target {
+        let Some(expected) = bot_username else {
+            return None;
+        };
+        if !mention.eq_ignore_ascii_case(expected) {
+            return None;
+        }
+    }
+    if base.len() < 2 || !base.starts_with('/') {
+        return None;
+    }
+    Some(base.to_ascii_lowercase())
+}
+
 /// Extracts `<CODE>` from `/pair <CODE>`, `/pair@botname <CODE>`, `/start <CODE>`,
-/// or `/start@botname <CODE>`.
-pub fn parse_pairing_command(text: &str) -> Option<String> {
+/// or `/start@botname <CODE>` (case-insensitive, honoring `@botname` when present).
+pub fn parse_pairing_command(text: &str, bot_username: Option<&str>) -> Option<String> {
     let mut parts = text.trim().split_whitespace();
-    let cmd = parts.next()?;
-    let base_cmd = cmd.split('@').next().unwrap_or(cmd);
-    if !matches!(base_cmd, "/pair" | "/start") {
+    let cmd = command_targets_this_bot(parts.next()?, bot_username)?;
+    if !matches!(cmd.as_str(), "/pair" | "/start") {
         return None;
     }
     let rest: Vec<&str> = parts.collect();
@@ -185,16 +203,9 @@ pub fn parse_pairing_command(text: &str) -> Option<String> {
     normalize_pairing_code(&rest.join(""))
 }
 
-/// Parses a Telegram slash command (e.g. `/threads` or `/unpair@botname`) into its lowercase verb.
-pub fn parse_slash_command(text: &str) -> Option<String> {
-    let trimmed = text.trim();
-    if !trimmed.starts_with('/') {
-        return None;
-    }
-    let first = trimmed.split_whitespace().next()?;
-    let base = first.split('@').next().unwrap_or(first);
-    if base.len() < 2 {
-        return None;
-    }
-    Some(base.to_ascii_lowercase())
+/// Parses a Telegram slash command (e.g. `/threads` or `/unpair@botname`) into its lowercase verb,
+/// ignoring commands addressed to another bot in multi-bot groups.
+pub fn parse_slash_command(text: &str, bot_username: Option<&str>) -> Option<String> {
+    let first = text.trim().split_whitespace().next()?;
+    command_targets_this_bot(first, bot_username)
 }

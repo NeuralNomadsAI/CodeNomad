@@ -4,6 +4,7 @@
 pub mod api;
 pub mod model;
 mod routes;
+mod routing;
 pub mod store;
 mod worker;
 

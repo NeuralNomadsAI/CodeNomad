@@ -1,7 +1,9 @@
 //! Atomic owner-only persistence, one-time pairing verification, thread/chat bindings,
-//! mirrored message/callback indices, and per-chat revocable Principals for Telegram.
+//! mirrored message/callback indices, epoch fencing, and shutdown-linked revocable Principals.
+mod mirror;
+
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -15,9 +17,8 @@ use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use super::model::{
-    MAX_BINDINGS, MAX_CALLBACK_TOKENS, MAX_MIRRORED_DIRECT_IDS, MAX_MIRRORED_MESSAGES, MAX_OUTBOUND_QUEUE,
-    MAX_PAIRED_CHATS, MAX_STORE_BYTES, PAIRING_MAX_ATTEMPTS, PAIRING_TTL_MS, PairedChat, PairingChallengeInfo,
-    PairingPreview, TelegramStatus, ThreadBinding, mask_bot_token,
+    MAX_OUTBOUND_QUEUE, MAX_PAIRED_CHATS, MAX_STORE_BYTES, PAIRING_MAX_ATTEMPTS, PAIRING_TTL_MS, PairedChat,
+    PairingChallengeInfo, PairingPreview, TelegramStatus, ThreadBinding, mask_bot_token, validate_bot_token,
 };
 use crate::{auth::Principal, direct::model::SourceRef, fs_util::private_io, shared::panic_guard::Lock};
 
@@ -125,12 +126,26 @@ impl Default for PersistedStore {
     }
 }
 
-#[derive(Default)]
 struct RuntimeState {
+    config_epoch: u64,
     running: bool,
     last_error: Option<String>,
     last_poll_at: Option<u64>,
+    shutdown: CancellationToken,
     principals: HashMap<i64, Principal>,
+}
+
+impl Default for RuntimeState {
+    fn default() -> Self {
+        Self {
+            config_epoch: 1,
+            running: false,
+            last_error: None,
+            last_poll_at: None,
+            shutdown: CancellationToken::new(),
+            principals: HashMap::new(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -156,10 +171,22 @@ pub enum InboundRoute {
     Ambiguous,
 }
 
-#[derive(Clone, Debug)]
+/// Snapshot of active bot credentials for one poll cycle (intentionally does not derive `Debug`).
+#[derive(Clone)]
 pub struct PollSnapshot {
+    pub epoch: u64,
     pub bot_token: String,
+    pub bot_username: Option<String>,
     pub last_update_id: Option<i64>,
+}
+
+/// Snapshot of resolved outbound target and config epoch for one mirror send.
+#[derive(Clone)]
+pub struct OutboundTarget {
+    pub epoch: u64,
+    pub bot_token: String,
+    pub chat_id: i64,
+    pub message_thread_id: Option<i64>,
 }
 
 pub struct ConfigUpdate {
@@ -225,6 +252,12 @@ impl TelegramState {
         25
     }
 
+    pub(super) fn attach_shutdown(&self, stop: CancellationToken) {
+        let mut rt = self.runtime.lock().unwrap();
+        cancel_all_principals(&mut rt);
+        rt.shutdown = stop;
+    }
+
     pub(super) fn take_outbound_rx(&self) -> Option<mpsc::Receiver<OutboundEvent>> {
         self.outbound_rx.lock().unwrap().take()
     }
@@ -246,10 +279,16 @@ impl TelegramState {
                     if bytes.len() > MAX_STORE_BYTES {
                         return Err(StoreError::Io("telegram bridge store exceeds size bound".into()));
                     }
-                    let parsed: PersistedStore =
+                    let mut parsed: PersistedStore =
                         serde_json::from_slice(&bytes).map_err(|e| StoreError::Io(e.to_string()))?;
                     if parsed.version != STORE_VERSION {
                         return Err(StoreError::Io("unsupported telegram bridge store version".into()));
+                    }
+                    if let Some(ref token) = parsed.bot_token {
+                        match validate_bot_token(token) {
+                            Ok(valid) => parsed.bot_token = Some(valid),
+                            Err(_) => return Err(StoreError::Io("persisted telegram bot token is malformed".into())),
+                        }
                     }
                     parsed
                 }
@@ -320,9 +359,11 @@ impl TelegramState {
         let doc = self.load_locked(&mut slot)?;
         let mut next = doc.clone();
         let mut token_changed = false;
+        let prev_enabled = next.enabled;
 
         if let Some((token, bot_id, bot_username)) = update.bot_token {
-            token_changed = next.bot_token.as_deref() != Some(token.as_str());
+            let bot_switched = next.bot_id.is_some_and(|prev| prev != bot_id);
+            token_changed = next.bot_token.as_deref() != Some(token.as_str()) || bot_switched;
             next.bot_token = Some(token);
             next.bot_id = Some(bot_id);
             next.bot_username = bot_username;
@@ -332,6 +373,11 @@ impl TelegramState {
                 next.mirrored_direct_ids.clear();
                 next.callback_tokens.clear();
                 next.active_pairing = None;
+            }
+            if bot_switched {
+                next.paired_chats.clear();
+                next.bindings.clear();
+                next.default_chat_id = None;
             }
         }
         if let Some(enabled) = update.enabled {
@@ -356,10 +402,14 @@ impl TelegramState {
         *doc = next;
 
         let mut rt = self.runtime.lock().unwrap();
+        let enabled_changed = doc.enabled != prev_enabled;
+        if token_changed || enabled_changed {
+            rt.config_epoch = rt.config_epoch.wrapping_add(1);
+        }
         if token_changed || !doc.enabled {
             cancel_all_principals(&mut rt);
         }
-        if token_changed {
+        if token_changed || (enabled_changed && doc.enabled) {
             rt.last_error = None;
         }
         let status = self.status_from(doc, &rt, now_ms);
@@ -377,7 +427,9 @@ impl TelegramState {
         *doc = next;
 
         let mut rt = self.runtime.lock().unwrap();
+        rt.config_epoch = rt.config_epoch.wrapping_add(1);
         cancel_all_principals(&mut rt);
+        rt.running = false;
         rt.last_error = None;
         rt.last_poll_at = None;
         drop(rt);
@@ -423,14 +475,24 @@ impl TelegramState {
         Ok(())
     }
 
-    pub fn try_complete_pairing(
+    pub fn try_complete_pairing_at_epoch(
         &self,
+        expected_epoch: Option<u64>,
         normalized_code: &str,
         chat: PairedChat,
         now_ms: u64,
     ) -> Result<PairingOutcome, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        if !doc.enabled || doc.bot_token.is_none() {
+            return Ok(PairingOutcome::NoChallenge);
+        }
+        {
+            let rt = self.runtime.lock().unwrap();
+            if expected_epoch.is_some_and(|e| e != rt.config_epoch) || rt.shutdown.is_cancelled() {
+                return Ok(PairingOutcome::NoChallenge);
+            }
+        }
         let Some(challenge) = doc.active_pairing.clone() else {
             return Ok(PairingOutcome::NoChallenge);
         };
@@ -472,7 +534,8 @@ impl TelegramState {
         if let Some(prev) = rt.principals.remove(&chat.chat_id) {
             prev.0.cancel();
         }
-        rt.principals.insert(chat.chat_id, Principal(CancellationToken::new()));
+        let child = rt.shutdown.child_token();
+        rt.principals.insert(chat.chat_id, Principal(child));
         Ok(PairingOutcome::Paired(chat))
     }
 
@@ -498,266 +561,6 @@ impl TelegramState {
             principal.0.cancel();
         }
         Ok(self.status_from(doc, &rt, now_ms))
-    }
-
-    pub fn set_binding(
-        &self,
-        thread_id: String,
-        chat_id: i64,
-        message_thread_id: Option<i64>,
-        now_ms: u64,
-    ) -> Result<TelegramStatus, StoreError> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
-        if !doc.paired_chats.iter().any(|c| c.chat_id == chat_id) {
-            return Err(StoreError::Invalid("chatId must reference a paired Telegram chat"));
-        }
-        let mut next = doc.clone();
-        let existing = next.bindings.iter().position(|b| b.thread_id == thread_id);
-        if existing.is_none() && next.bindings.len() >= MAX_BINDINGS {
-            next.bindings.remove(0);
-        }
-        let binding = ThreadBinding { thread_id, chat_id, message_thread_id, created_at: now_ms };
-        if let Some(idx) = existing {
-            next.bindings[idx] = binding;
-        } else {
-            next.bindings.push(binding);
-        }
-        self.persist(&mut next)?;
-        *doc = next;
-
-        let rt = self.runtime.lock().unwrap();
-        Ok(self.status_from(doc, &rt, now_ms))
-    }
-
-    pub fn remove_binding(&self, thread_id: &str, now_ms: u64) -> Result<TelegramStatus, StoreError> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
-        let mut next = doc.clone();
-        next.bindings.retain(|b| b.thread_id != thread_id);
-        self.persist(&mut next)?;
-        *doc = next;
-
-        let rt = self.runtime.lock().unwrap();
-        Ok(self.status_from(doc, &rt, now_ms))
-    }
-
-    pub(super) fn poll_snapshot(&self) -> Result<Option<PollSnapshot>, StoreError> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
-        if !doc.enabled {
-            return Ok(None);
-        }
-        let Some(ref bot_token) = doc.bot_token else {
-            return Ok(None);
-        };
-        Ok(Some(PollSnapshot { bot_token: bot_token.clone(), last_update_id: doc.last_update_id }))
-    }
-
-    pub(super) fn advance_update_offset(&self, update_id: i64) -> Result<(), StoreError> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
-        if doc.last_update_id.is_some_and(|cur| cur >= update_id) {
-            return Ok(());
-        }
-        let mut next = doc.clone();
-        next.last_update_id = Some(update_id);
-        self.persist(&mut next)?;
-        *doc = next;
-        Ok(())
-    }
-
-    pub(super) fn set_running(&self, running: bool) {
-        self.runtime.lock().unwrap().running = running;
-    }
-
-    pub(super) fn set_poll_ok(&self, now_ms: u64) {
-        let mut rt = self.runtime.lock().unwrap();
-        rt.last_poll_at = Some(now_ms);
-        rt.last_error = None;
-    }
-
-    pub(super) fn set_last_error(&self, err: Option<String>) {
-        self.runtime.lock().unwrap().last_error = err;
-    }
-
-    pub(super) fn revoke_all_principals(&self) {
-        let mut rt = self.runtime.lock().unwrap();
-        cancel_all_principals(&mut rt);
-        rt.running = false;
-    }
-
-    /// Verifies that the bridge is enabled and `(chat_id, from_user_id)` is an authorized paired
-    /// sender, returning a live `Principal` bound to that chat (revoked immediately on unpair,
-    /// disable, token change, or server shutdown).
-    pub(super) fn principal_for_authorized_sender(&self, chat_id: i64, from_user_id: i64) -> Option<Principal> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot).ok()?;
-        if !doc.enabled || doc.bot_token.is_none() {
-            return None;
-        }
-        let authorized = doc.paired_chats.iter().any(|c| c.chat_id == chat_id && c.paired_by_user_id == from_user_id);
-        if !authorized {
-            return None;
-        }
-        let mut rt = self.runtime.lock().unwrap();
-        let entry = rt.principals.entry(chat_id).or_insert_with(|| Principal(CancellationToken::new()));
-        if entry.live().is_err() {
-            *entry = Principal(CancellationToken::new());
-        }
-        Some(entry.clone())
-    }
-
-    pub(super) fn resolve_outbound_target(&self, thread_id: &str) -> Option<(String, i64, Option<i64>)> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot).ok()?;
-        if !doc.enabled {
-            return None;
-        }
-        let token = doc.bot_token.clone()?;
-        if let Some(binding) = doc.bindings.iter().find(|b| b.thread_id == thread_id)
-            && doc.paired_chats.iter().any(|c| c.chat_id == binding.chat_id)
-        {
-            return Some((token, binding.chat_id, binding.message_thread_id));
-        }
-        if doc.auto_mirror_new_threads
-            && let Some(default_chat) = doc.default_chat_id
-            && doc.paired_chats.iter().any(|c| c.chat_id == default_chat)
-        {
-            return Some((token, default_chat, None));
-        }
-        None
-    }
-
-    pub(super) fn is_direct_message_mirrored(&self, thread_id: &str, message_id: &str) -> bool {
-        let mut slot = self.store.lock().unwrap();
-        let Ok(doc) = self.load_locked(&mut slot) else { return false };
-        doc.mirrored_direct_ids.iter().any(|(t, m)| t == thread_id && m == message_id)
-    }
-
-    pub(super) fn register_callback_tokens(&self, items: Vec<CallbackTarget>) -> Result<(), StoreError> {
-        if items.is_empty() {
-            return Ok(());
-        }
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
-        let mut next = doc.clone();
-        next.callback_tokens.extend(items);
-        if next.callback_tokens.len() > MAX_CALLBACK_TOKENS {
-            let excess = next.callback_tokens.len() - MAX_CALLBACK_TOKENS;
-            next.callback_tokens.drain(..excess);
-        }
-        self.persist(&mut next)?;
-        *doc = next;
-        Ok(())
-    }
-
-    pub(super) fn remove_callback_tokens(&self, tokens: &[String]) {
-        if tokens.is_empty() {
-            return;
-        }
-        let mut slot = self.store.lock().unwrap();
-        let Ok(doc) = self.load_locked(&mut slot) else { return };
-        let mut next = doc.clone();
-        next.callback_tokens.retain(|c| !tokens.iter().any(|t| t == &c.token));
-        if self.persist(&mut next).is_ok() {
-            *doc = next;
-        }
-    }
-
-    pub(super) fn lookup_callback_token(&self, token: &str) -> Option<CallbackTarget> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot).ok()?;
-        doc.callback_tokens.iter().find(|c| c.token == token).cloned()
-    }
-
-    pub(super) fn record_mirrored_message(&self, entry: MirroredMessage) -> Result<(), StoreError> {
-        let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
-        let mut next = doc.clone();
-        let key = (entry.thread_id.clone(), entry.direct_message_id.clone());
-        if !next.mirrored_direct_ids.iter().any(|k| k == &key) {
-            next.mirrored_direct_ids.push(key);
-            if next.mirrored_direct_ids.len() > MAX_MIRRORED_DIRECT_IDS {
-                let excess = next.mirrored_direct_ids.len() - MAX_MIRRORED_DIRECT_IDS;
-                next.mirrored_direct_ids.drain(..excess);
-            }
-        }
-        next.mirrored_messages
-            .retain(|m| !(m.chat_id == entry.chat_id && m.telegram_message_id == entry.telegram_message_id));
-        next.mirrored_messages.push(entry);
-        if next.mirrored_messages.len() > MAX_MIRRORED_MESSAGES {
-            let excess = next.mirrored_messages.len() - MAX_MIRRORED_MESSAGES;
-            next.mirrored_messages.drain(..excess);
-        }
-        self.persist(&mut next)?;
-        *doc = next;
-        Ok(())
-    }
-
-    pub(super) fn resolve_inbound_route(
-        &self,
-        chat_id: i64,
-        message_thread_id: Option<i64>,
-        reply_to_tg_msg_id: Option<i64>,
-    ) -> InboundRoute {
-        let mut slot = self.store.lock().unwrap();
-        let Ok(doc) = self.load_locked(&mut slot) else { return InboundRoute::Ambiguous };
-
-        if let Some(reply_id) = reply_to_tg_msg_id
-            && let Some(mirrored) =
-                doc.mirrored_messages.iter().rev().find(|m| m.chat_id == chat_id && m.telegram_message_id == reply_id)
-        {
-            return InboundRoute::ExactMessage {
-                thread_id: mirrored.thread_id.clone(),
-                in_reply_to: mirrored.is_agent.then(|| mirrored.direct_message_id.clone()),
-                source_ref: mirrored.is_agent.then(|| mirrored.source_ref.clone()).flatten(),
-            };
-        }
-
-        // Check unique explicit binding for `(chat_id, message_thread_id)`.
-        let bound: Vec<&str> = doc
-            .bindings
-            .iter()
-            .filter(|b| b.chat_id == chat_id && b.message_thread_id == message_thread_id)
-            .map(|b| b.thread_id.as_str())
-            .collect();
-        if bound.len() == 1 {
-            // A topic binding is dedicated to that thread.
-            // For the chat root (`None`), ensure no other auto-mirrored thread shares it.
-            if message_thread_id.is_some() {
-                return InboundRoute::DedicatedBinding { thread_id: bound[0].to_owned() };
-            }
-            let other_mirrored = doc
-                .mirrored_messages
-                .iter()
-                .any(|m| m.chat_id == chat_id && m.message_thread_id.is_none() && m.thread_id != bound[0]);
-            if !other_mirrored {
-                return InboundRoute::DedicatedBinding { thread_id: bound[0].to_owned() };
-            }
-            return InboundRoute::Ambiguous;
-        }
-        if bound.len() > 1 {
-            return InboundRoute::Ambiguous;
-        }
-
-        // No explicit binding: allow plain text without swipe-reply ONLY when exactly one thread
-        // has been mirrored in this `(chat_id, message_thread_id)` scope (further verified
-        // against active Direct threads by the worker).
-        let mut distinct: HashSet<&str> = HashSet::new();
-        for m in &doc.mirrored_messages {
-            if m.chat_id == chat_id && m.message_thread_id == message_thread_id {
-                distinct.insert(m.thread_id.as_str());
-                if distinct.len() > 1 {
-                    return InboundRoute::Ambiguous;
-                }
-            }
-        }
-        if distinct.len() == 1 {
-            InboundRoute::SoleMirroredThread { thread_id: distinct.into_iter().next().unwrap().to_owned() }
-        } else {
-            InboundRoute::Ambiguous
-        }
     }
 }
 
