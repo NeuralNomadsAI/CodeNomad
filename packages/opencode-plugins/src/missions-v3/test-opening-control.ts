@@ -4,6 +4,7 @@ import { DateTime, Effect } from "effect"
 import { MissionRuntimeV3 } from "./runtime"
 import { missionDocKey } from "./schema"
 import { MissionStoreV3 } from "./store"
+import { readSnapshots } from "./store-ownership"
 import { suspendCalendar, tickArgs, waitUntil, type MockHarness } from "./test-harness"
 
 export const brief = { title: "Review", objective: "Verify" }
@@ -63,6 +64,7 @@ export async function suspendedOpening(h: MockHarness, now: () => number, workBe
 }
 
 export function delayOwnerScan(h: MockHarness) {
+  readSnapshots.clear()
   const { scan } = h.ctx.storage
   Object.assign(h.ctx.storage, { scan: (...args: Parameters<typeof scan>) => {
     Object.assign(h.ctx.storage, { scan })
