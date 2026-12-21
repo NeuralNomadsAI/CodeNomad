@@ -275,9 +275,9 @@ fn tool_images_in_same_response_enlarge_by_click_and_keyboard_skip_unavailable_a
     let mut state = init();
     state.phase = Phase::Ready;
     state.messages = vec![reply_one.into(), reply_two.into()];
-    crate::chat::actions::Display::toggle(&mut state, &tools::tool_key("r1", "c1"));
-    crate::chat::actions::Display::toggle(&mut state, &tools::tool_key("r1", "c3"));
-    crate::chat::actions::Display::toggle(&mut state, &tools::tool_key("r2", "c4"));
+    crate::chat::actions::Display::set_expanded(&mut state, &tools::tool_key("r1", "c1"), true);
+    crate::chat::actions::Display::set_expanded(&mut state, &tools::tool_key("r1", "c3"), true);
+    crate::chat::actions::Display::set_expanded(&mut state, &tools::tool_key("r2", "c4"), true);
 
     let mut rt = Runtime::new(
         state,
