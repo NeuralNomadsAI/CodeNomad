@@ -525,11 +525,11 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
 
         // Remapped session-search to F8 is blocked while the composer picker overlay is open.
         settings::fixture_shortcuts(&rt.state, json!({"session-search": [{"key": "F8"}]}));
-        rt.state.draft = TextEdit::new("@");
-        rt.state
-            .composer
+        let s = &mut rt.state;
+        s.draft = TextEdit::new("@");
+        s.composer
             .picker
-            .changed(&rt.state.draft, &rt.state.reads, &rt.state.wake);
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(rt.state.composer.picker.open());
         send_key(&mut rt, Key::Function(8), Mods::default());
         assert!(!crate::timeline::search::is_open(&rt.state));
