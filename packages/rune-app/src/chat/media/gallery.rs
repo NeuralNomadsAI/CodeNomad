@@ -39,27 +39,21 @@ impl Drop for GalleryScope<'_> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct AuthorityStamp {
     pub(super) revision: u64,
-    pub(super) rows_ptr: usize,
     pub(super) rows_len: usize,
-    pub(super) queue_ptr: usize,
-    pub(super) queue_len: usize,
+    pub(super) children_generation: u64,
+    pub(super) queue_revision: u64,
     pub(super) history_detached: bool,
 }
 
 impl AuthorityStamp {
-    pub(super) fn capture(
-        revision: u64,
-        rows: &[crate::history::Row],
-        queue: &[codenomad_client::inbox::QueuedPrompt],
-        history_detached: bool,
-    ) -> Self {
+    pub(super) fn capture(s: &crate::State) -> Self {
+        let rows = s.transcript_display.messages.visible(&s.messages);
         Self {
-            revision,
-            rows_ptr: rows.as_ptr() as usize,
+            revision: s.revision,
             rows_len: rows.len(),
-            queue_ptr: queue.as_ptr() as usize,
-            queue_len: queue.len(),
-            history_detached,
+            children_generation: s.transcript_display.children.generation(),
+            queue_revision: s.transcript_display.queue.content_revision(),
+            history_detached: s.history_detached,
         }
     }
 }

@@ -43,6 +43,7 @@ impl Children {
                 }
             }
             if removed {
+                children.next_generation();
                 children.evict_unwatched_cache(std::slice::from_ref(&ck.1));
             }
             children
@@ -291,8 +292,11 @@ impl Children {
                                 entry.generation = bump_generation(generation);
                             }
                             ChildUpdate::Failed => {
-                                changed |= !entry.load_error;
-                                entry.load_error = true;
+                                if !entry.load_error {
+                                    changed = true;
+                                    entry.load_error = true;
+                                    entry.generation = bump_generation(generation);
+                                }
                             }
                         }
                     }
@@ -396,6 +400,7 @@ impl Children {
         for ck in mark_unavailable {
             if !self.unavailable.contains(&ck) {
                 self.mark_unavailable(ck);
+                self.next_generation();
                 changed = true;
             }
         }
@@ -499,6 +504,7 @@ impl Children {
             keep
         });
         if !removed.is_empty() {
+            self.next_generation();
             self.evict_unwatched_cache(&removed);
         }
         before != self.entries.len()

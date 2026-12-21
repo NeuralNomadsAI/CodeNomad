@@ -113,6 +113,18 @@ pub(crate) fn prune_committed(s: &mut State) -> bool {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let before_queue = s.transcript_display.queue.content_revision();
+    let before_messages = s.messages.len();
+    let mut changed = poll_inner(s, tx);
+    if s.transcript_display.queue.content_revision() != before_queue
+        || s.messages.len() != before_messages
+    {
+        changed |= super::super::media::reconcile_preview(s);
+    }
+    changed
+}
+
+fn poll_inner(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     if let Some(epoch) = s.transcript_display.queue.pending_sync {
         request_sync(s, epoch, tx);
@@ -197,7 +209,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .transcript_display
                         .reading()
                         .queue_replay_replacement(s.transcript_display.queue.items(), &next);
-                    s.transcript_display.queue.items = next;
+                    s.transcript_display.queue.replace_items(next);
                     s.transcript_display
                         .reading_mut()
                         .note_queue_layout_change(replay_replacement);
@@ -229,7 +241,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .transcript_display
                         .reading()
                         .queue_replay_replacement(s.transcript_display.queue.items(), &next);
-                    s.transcript_display.queue.items = next;
+                    s.transcript_display.queue.replace_items(next);
                     s.transcript_display
                         .reading_mut()
                         .note_queue_layout_change(replay_replacement);

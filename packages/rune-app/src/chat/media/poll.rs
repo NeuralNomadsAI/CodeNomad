@@ -17,12 +17,49 @@ use std::{
     sync::Arc,
 };
 
-pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
+pub(in crate::chat) fn reconcile_preview(s: &mut State) -> bool {
+    if !s.transcript_display.pictures.preview_open() {
+        return false;
+    }
+    let stamp = AuthorityStamp::capture(s);
     let rows = s.transcript_display.messages.visible(&s.messages);
     let queue = s.transcript_display.queue.items();
     let children = &*s.transcript_display.children;
     let history_detached = s.history_detached;
-    let stamp = AuthorityStamp::capture(s.revision, rows, queue, history_detached);
+    let mut verify = |item: &PreviewItem| {
+        super::view::item_authorized(rows, queue, history_detached, children, item)
+    };
+    let mut changed = s.transcript_display.pictures.reconcile_current(
+        stamp,
+        |origin| origin.epochs_current(children),
+        &mut verify,
+    );
+    if s.transcript_display
+        .pictures
+        .preview
+        .as_ref()
+        .is_some_and(|preview| preview.pending.is_some())
+    {
+        changed |= s.transcript_display.pictures.poll_preview_pending(
+            &s.reads,
+            &s.wake,
+            Some((
+                &s.transcript_display.tool_clock,
+                s.tool_diff_preferences.history_bounds.get(),
+            )),
+            stamp,
+            &mut verify,
+        );
+    }
+    changed
+}
+
+pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
+    let stamp = AuthorityStamp::capture(s);
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    let queue = s.transcript_display.queue.items();
+    let children = &*s.transcript_display.children;
+    let history_detached = s.history_detached;
     let mut verify = |item: &PreviewItem| {
         super::view::item_authorized(rows, queue, history_detached, children, item)
     };
