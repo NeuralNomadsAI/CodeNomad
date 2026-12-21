@@ -185,7 +185,7 @@ async fn read_inner(
     principal: Principal,
 ) -> Result<Response, Error> {
     principal.live()?;
-    if query.as_deref().is_some_and(|q| !q.is_empty()) {
+    if query.is_some() {
         return Err(error(Status::BAD_REQUEST, "Session context usage does not accept query parameters"));
     }
     if !valid_session_id(&session_id) {
@@ -246,7 +246,7 @@ async fn read_inner(
                 return Err(error(Status::SERVICE_UNAVAILABLE, "Session context usage unavailable"));
             }
         };
-        if is_upstream_session_not_found(&err_bytes) {
+        if is_upstream_session_not_found(&err_bytes, &session_id) {
             return Err(error(Status::NOT_FOUND, "Session not found"));
         }
         return Err(coded_error(

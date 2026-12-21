@@ -288,6 +288,8 @@ async fn projects_minimal_context_usage_and_strips_sensitive_detail_fields() {
     assert_eq!(body["steps"][1]["delta"], -5000);
 
     // Stripped fields must never leak in the projected JSON.
+    assert!(body.get("prompt").is_none());
+    assert!(body.get("media").is_none());
     let serialized = body.to_string();
     for forbidden in [
         "secret-sys",
@@ -295,10 +297,10 @@ async fn projects_minimal_context_usage_and_strips_sensitive_detail_fields() {
         "TOOL_BODY",
         "secret/path.rs",
         "secret user prompt",
-        "media",
-        "prompt\"",
-        "items\"",
-        "messageID",
+        "\"system\"",
+        "\"tools\"",
+        "\"items\"",
+        "\"messageID\"",
     ] {
         assert!(!serialized.contains(forbidden), "unexpected leak of {forbidden} in {serialized}");
     }
@@ -314,9 +316,11 @@ async fn rejects_query_params_invalid_ids_carriers_and_foreign_sessions() {
     })
     .await;
 
-    let (status, cc, _) = call_route(app.clone(), &wid.to_string(), "ses_ok", Some("includeText=true")).await;
-    assert_eq!(status, Status::BAD_REQUEST);
-    assert_eq!(cc.as_deref(), Some("no-store"));
+    for q in ["includeText=true", ""] {
+        let (status, cc, _) = call_route(app.clone(), &wid.to_string(), "ses_ok", Some(q)).await;
+        assert_eq!(status, Status::BAD_REQUEST, "query {q:?}");
+        assert_eq!(cc.as_deref(), Some("no-store"));
+    }
 
     let (status, _, _) = call_route(app.clone(), &wid.to_string(), "ses_cn_schedule_1", None).await;
     assert_eq!(status, Status::FORBIDDEN);

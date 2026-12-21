@@ -121,7 +121,7 @@ impl std::error::Error for ContextUsageError {}
 impl Backend {
     /// Fetches the projected context-usage summary for `self.workspace` and `self.session`.
     pub async fn session_context_usage(&self) -> Result<SessionContextUsage> {
-        if !valid_id(&self.workspace) || !valid_id(&self.session) || self.session.len() > 512 {
+        if !valid_id(&self.workspace) || !valid_id(&self.session) {
             return Err(ContextUsageError::InvalidRequest(
                 "invalid workspace or session id".into(),
             )
@@ -133,13 +133,16 @@ impl Backend {
             )
             .into());
         }
-        let response = self
+        let request = self
             .client
             .get(format!(
                 "{}api/workspaces/{}/sessions/{}/context/usage",
                 self.base, self.workspace, self.session
             ))
-            .timeout(READ_TIMEOUT)
+            .timeout(READ_TIMEOUT);
+        #[cfg(target_arch = "wasm32")]
+        let request = request.fetch_cache_no_store();
+        let response = request
             .send()
             .await
             .map_err(|err| ContextUsageError::Transport(err.to_string()))?;

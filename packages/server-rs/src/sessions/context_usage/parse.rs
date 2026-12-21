@@ -208,8 +208,9 @@ pub(super) fn project_upstream(bytes: &[u8], expected_session_id: &str) -> Resul
     })
 }
 
-pub(super) fn is_upstream_session_not_found(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(bytes)
-        .ok()
-        .is_some_and(|v| v.get("_tag").and_then(Value::as_str) == Some("SessionNotFoundError"))
+pub(super) fn is_upstream_session_not_found(bytes: &[u8], expected_session_id: &str) -> bool {
+    serde_json::from_slice::<Value>(bytes).ok().is_some_and(|v| {
+        v.get("_tag").and_then(Value::as_str) == Some("SessionNotFoundError")
+            && v.get("sessionID").and_then(Value::as_str).is_none_or(|id| id == expected_session_id)
+    })
 }
