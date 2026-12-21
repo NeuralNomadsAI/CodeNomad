@@ -90,6 +90,7 @@ pub(crate) fn poll_chat(s: &mut State, limit: usize) -> bool {
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn poll_hidden_chat(
     s: &mut State,
     limit: usize,

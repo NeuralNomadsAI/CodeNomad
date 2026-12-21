@@ -93,10 +93,12 @@ use appearance::render_with;
 pub(crate) use appearance::{app_dark, app_locale, render};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use connection::rebind_home_server;
+#[cfg(test)]
+pub(crate) use connection::connection_event;
 pub(crate) use connection::{
-    HostKind, authentication_required, bound_backend, connected, connection_event,
-    connection_event_with_peer, conversation_authentication, invalidate, notification_source,
-    stop_before_conversation, tab_activated,
+    HostKind, authentication_required, bound_backend, connected, connection_event_with_peer,
+    conversation_authentication, invalidate, notification_source, stop_before_conversation,
+    tab_activated,
 };
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 use connection::{provider_changed, provider_stopped};

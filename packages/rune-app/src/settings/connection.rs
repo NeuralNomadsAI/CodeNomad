@@ -312,6 +312,7 @@ fn direct_event_backend(s: &State, affects_preferences: bool) -> Option<crate::b
         })
 }
 
+#[cfg(test)]
 pub(crate) fn connection_event(
     s: &State,
     event: &crate::transport::Event,
