@@ -40,6 +40,34 @@ reach the session.
 - Every paired chat records `pairedByUserId` (the canonical Telegram user ID who redeemed the pairing code). Inbound messages and inline button callbacks are admitted only when the bridge is enabled, the chat is paired, and `from.id == pairedByUserId`.
 - Each paired chat owns a dedicated revocable `Principal`. Unpairing a chat, disabling the bridge, rotating or deleting the bot token, or shutting down the server cancels its `Principal` immediately so any in-flight OpenCode delivery aborts before `POST /prompt`.
 
+### Why is the code active but the copy button gone?
+
+In the [pairing test](../packages/rune-app/src/settings/remote/tests/telegram.rs),
+choose **Create pairing code**. The POST returns the command's code and
+expiry. A later status read can supply the expiry and remaining attempts
+only. Follow `telegram_pairing_code_create_cancel_and_sse_refresh` through
+these two updates:
+
+1. Another request replaces the challenge. The test simulates the
+   [Preferences invalidation](../packages/rune-app/src/settings/preferences/sync.rs)
+   from `telegram.statusUpdated`. On the next status read,
+   [`apply_status`](../packages/rune-app/src/settings/remote/telegram/sync.rs)
+   sees a different `expiresAt` and drops the local code. The
+   [card](../packages/rune-app/src/settings/remote/telegram/chats_view.rs)
+   shows **Remaining attempts** instead of the copyable `/pair` command.
+2. The user redeems the new code. The next status contains the paired chat
+   and no active challenge. The card offers to unpair that chat.
+
+Two other tests in the same file explain what a refresh can change:
+
+- **Close during a save.** Toggle automatic mirroring, close Settings
+  while the PUT is pending, then reopen. [`close`](../packages/rune-app/src/settings/remote/telegram.rs)
+  retains the pending write receiver. The card waits for it to settle
+  before requesting fresh status.
+- **Pairing request returns 502.** The automatic status read succeeds
+  and the action error remains visible. An explicit refresh clears that
+  error and requests status again.
+
 ## Why did the bot ask for a direct reply?
 
 Pairing identifies the sender. Choosing the destination also requires a
