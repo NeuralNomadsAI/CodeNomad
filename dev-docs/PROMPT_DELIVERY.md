@@ -81,6 +81,28 @@ still blocks another creation. An explicit directory refresh clears that hold.
    even if the caller disconnects. The environment PUT and the prompt POST are
    separate writes. Count the POST when investigating duplicate prompts.
 
+### Which attachment limit applies?
+
+Start with the [draft test](../packages/rune-app/src/composer/draft.rs).
+One 20 MiB device file or four 5 MiB files exhaust the draft's byte allowance.
+An extra byte is refused. A project reference still fits because it carries
+a path instead of inline data.
+
+For a 3 MiB device file the
+[composer](../packages/rune-app/src/composer/draft/submission.rs) counts
+4 MiB of base64 before adding the URI prefix, text and other JSON fields.
+The [client](../crates/codenomad-client/src/prompt.rs) checks the entire
+serialized prompt against 32 MiB. `escaped_text_counts_against_the_serialization_budget`
+shows how JSON escaping alone can push a message over its limit.
+
+The [proxy](../packages/server-rs/src/opencode_proxy/request.rs) bounds the
+body first, then checks inline data before resolving the Location. In
+[`data_sizes_follow_javascript_budget`](../packages/server-rs/src/opencode/prompt.rs)
+the server accepts a 6 MiB file against its 20 MiB decoded allowance. Only `data:`
+URIs in `files[].uri` count toward that allowance. Eleven one-byte files
+still trigger HTTP 413 because the count stops at ten. Malformed base64
+such as `data:;base64,abc` triggers HTTP 400.
+
 ### Two places a prompt can wait
 
 | Where | How to recognize it | What happens next |
