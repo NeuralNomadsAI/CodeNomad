@@ -1,50 +1,38 @@
-use super::budget::{DECODED_BUDGET, decoded_bytes_for};
-use crate::content::PictureSource;
+use super::{
+    Pictures,
+    budget::{DECODED_BUDGET, decoded_bytes_for},
+    poll::{decode_full_res, spawn_picture_fetch},
+};
+use crate::{backend::Backend, content::PictureSource};
 use codenomad_client::{Receiver, Sender};
-use rune::Image;
+use rune::{Image, ImageCache};
 use rune_theme_codenomad::attachment;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 pub(super) type Gallery = Rc<RefCell<Vec<PreviewItem>>>;
 
-thread_local! {
-    static GALLERIES: RefCell<Vec<Gallery>> = const { RefCell::new(Vec::new()) };
+/// Lazily scopes presented images within one response or attachment group on the owning `Pictures`.
+pub(in crate::chat) struct GalleryScope<'a> {
+    stack: &'a RefCell<Vec<Option<Gallery>>>,
 }
 
-/// Scopes presented images within one response or attachment group during row build.
-pub(in crate::chat) struct GalleryScope {
-    _private: (),
-}
-
-impl GalleryScope {
-    pub(in crate::chat) fn enter() -> Self {
-        GALLERIES.with(|stack| stack.borrow_mut().push(Rc::new(RefCell::new(Vec::new()))));
-        Self { _private: () }
+impl<'a> GalleryScope<'a> {
+    pub(in crate::chat) fn enter(pictures: &'a Pictures) -> Self {
+        pictures.gallery_stack.borrow_mut().push(None);
+        Self {
+            stack: &pictures.gallery_stack,
+        }
     }
 
-    pub(super) fn ensure() -> Option<Self> {
-        let empty = GALLERIES.with(|stack| stack.borrow().is_empty());
-        empty.then(Self::enter)
-    }
-
-    pub(super) fn register(item: PreviewItem) -> (Gallery, usize) {
-        GALLERIES.with(|stack| {
-            if let Some(gallery) = stack.borrow().last() {
-                let mut items = gallery.borrow_mut();
-                let index = items.len();
-                items.push(item);
-                return (Rc::clone(gallery), index);
-            }
-            (Rc::new(RefCell::new(vec![item])), 0)
-        })
+    pub(super) fn ensure(pictures: &'a Pictures) -> Option<Self> {
+        let empty = pictures.gallery_stack.borrow().is_empty();
+        empty.then(|| Self::enter(pictures))
     }
 }
 
-impl Drop for GalleryScope {
+impl Drop for GalleryScope<'_> {
     fn drop(&mut self) {
-        GALLERIES.with(|stack| {
-            stack.borrow_mut().pop();
-        });
+        self.stack.borrow_mut().pop();
     }
 }
 
@@ -52,7 +40,17 @@ impl Drop for GalleryScope {
 pub(super) struct ChildOwnerCheck {
     pub(super) tool_key: String,
     pub(super) index: usize,
-    pub(super) epochs: Vec<(u64, u64)>,
+    pub(super) chain: Vec<(Option<Rc<str>>, Rc<str>, (u64, u64))>,
+}
+
+impl ChildOwnerCheck {
+    pub(super) fn epochs_current(&self, children: &crate::chat::tools::children::Children) -> bool {
+        self.chain.iter().all(|(parent, id, epoch)| {
+            children
+                .verified_file_steps(parent.as_deref(), id)
+                .is_some_and(|(_, current)| current == *epoch)
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,15 +85,109 @@ impl PreviewItem {
     }
 }
 
+pub(super) struct PictureFetch {
+    pub(super) request: Option<(Sender<()>, Receiver<Option<Arc<Vec<u8>>>>)>,
+    pub(super) image: Option<Image>,
+    pub(super) frames: usize,
+    pub(super) settled: bool,
+}
+
+impl Default for PictureFetch {
+    fn default() -> Self {
+        Self {
+            request: None,
+            image: None,
+            frames: 1,
+            settled: false,
+        }
+    }
+}
+
+pub(super) enum FetchPoll {
+    Idle,
+    Progressed,
+    Ready(Image, usize),
+    Failed,
+}
+
+impl PictureFetch {
+    pub(super) fn waiting_to_start(&self) -> bool {
+        !self.settled && self.request.is_none() && self.image.is_none()
+    }
+
+    pub(super) fn in_flight(&self) -> bool {
+        !self.settled
+            && (self.request.is_some()
+                || self.image.as_ref().is_some_and(|image| !image.is_ready()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn poll(
+        &mut self,
+        media: &PictureSource,
+        mime: &str,
+        child: Option<&Rc<str>>,
+        backend: &Option<Backend>,
+        cache: &mut Option<ImageCache>,
+        reads: &crate::platform::reads::Reads,
+        wake: &rune::Waker,
+    ) -> FetchPoll {
+        if self.settled {
+            return FetchPoll::Idle;
+        }
+        let mut progressed = false;
+        if let Some(bytes) = self
+            .request
+            .as_ref()
+            .and_then(|(_, result)| result.try_recv().ok())
+        {
+            self.request = None;
+            let (image, frames, settled) = decode_full_res(cache, wake, bytes);
+            self.image = image;
+            self.frames = frames;
+            self.settled = settled;
+            if self.settled {
+                return FetchPoll::Failed;
+            }
+            progressed = true;
+        }
+        if self.image.as_ref().is_some_and(Image::is_ready) {
+            let valid = self
+                .image
+                .as_ref()
+                .filter(|image| is_valid_ready_image(image) && validate_decoded(image, self.frames))
+                .cloned();
+            self.settled = true;
+            if let Some(image) = valid {
+                return FetchPoll::Ready(image, self.frames);
+            }
+            self.image = None;
+            return FetchPoll::Failed;
+        }
+        if self.request.is_none() && self.image.is_none() {
+            self.request = Some(spawn_picture_fetch(
+                media.clone(),
+                mime.to_owned(),
+                child,
+                backend.clone(),
+                reads.clone(),
+                wake.clone(),
+            ));
+        }
+        if progressed {
+            FetchPoll::Progressed
+        } else {
+            FetchPoll::Idle
+        }
+    }
+}
+
 pub(super) struct PendingPreviewLoad {
     pub(super) generation: u64,
     pub(super) target_index: usize,
     pub(super) direction: isize,
     pub(super) item: PreviewItem,
-    pub(super) request: Option<(Sender<()>, Receiver<Option<Arc<Vec<u8>>>>)>,
-    pub(super) image: Option<Image>,
-    pub(super) frames: usize,
-    pub(super) settled: bool,
+    pub(super) fetch: PictureFetch,
 }
 
 impl PendingPreviewLoad {
@@ -110,10 +202,7 @@ impl PendingPreviewLoad {
             target_index,
             direction,
             item,
-            request: None,
-            image: None,
-            frames: 1,
-            settled: false,
+            fetch: PictureFetch::default(),
         }
     }
 }
@@ -126,6 +215,7 @@ pub(super) struct PreviewSession {
     pub(super) frames: usize,
     pub(super) pending: Option<PendingPreviewLoad>,
     pub(super) generation: u64,
+    pub(super) verified_revision: u64,
 }
 
 impl PreviewSession {
@@ -146,6 +236,7 @@ impl PreviewSession {
             frames: 1,
             pending: None,
             generation: 1,
+            verified_revision: 0,
         }
     }
 
@@ -172,8 +263,21 @@ impl PreviewSession {
         None
     }
 
-    pub(super) fn has_child_items(&self) -> bool {
-        self.items.iter().any(|item| item.child_owner.is_some())
+    pub(super) fn promote(
+        &mut self,
+        index: usize,
+        image: Image,
+        frames: usize,
+        revision: u64,
+        zoom: &mut attachment::ImageZoom,
+    ) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = None;
+        self.current = index;
+        self.image = image;
+        self.frames = frames;
+        self.verified_revision = revision;
+        zoom.reset();
     }
 }
 

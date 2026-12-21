@@ -840,7 +840,11 @@ fn scaled_chip_decodes_thumbnail_and_upgrades_to_full_res_only_during_preview() 
         Some([64, 32])
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-    while !pictures.full_res.as_ref().is_some_and(|slot| slot.settled) {
+    while !pictures
+        .full_res
+        .as_ref()
+        .is_some_and(|slot| slot.fetch.settled)
+    {
         assert!(std::time::Instant::now() < deadline);
         pictures.poll(&reads, &wake);
         std::thread::yield_now();
@@ -912,10 +916,12 @@ fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
         media: source.clone(),
         child: None,
         mime: "image/png".into(),
-        request: None,
-        image: Some(image),
-        frames: 1,
-        settled: true,
+        fetch: PictureFetch {
+            request: None,
+            image: Some(image),
+            frames: 1,
+            settled: true,
+        },
     });
     s.transcript_display
         .pictures

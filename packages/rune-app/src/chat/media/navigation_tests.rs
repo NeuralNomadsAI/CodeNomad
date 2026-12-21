@@ -2,7 +2,7 @@ use super::{
     Pictures,
     full_res::StepOutcome,
     gallery::{ChildOwnerCheck, PreviewItem},
-    view::reconcile_child_preview,
+    poll_in_view,
 };
 use crate::{Phase, State, chat::tools, content::PictureSource, history, init};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -412,21 +412,40 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 None,
             ),
         ];
-        pictures.enlarge_items(items, 0, "a-enlarge");
+        pictures.enlarge_items(items, 0, "a-enlarge", 0);
         pictures.poll(&reads, &wake);
         // Opening on A.png must not proactively fetch Slow.png.
         http.quiet().await;
 
         // Stepping right starts an on-demand fetch for Slow.png while keeping A.png displayed.
-        assert!(matches!(pictures.step_preview(1), StepOutcome::Pending));
+        assert!(matches!(
+            pictures.step_preview(1, 0, &mut |_| true),
+            StepOutcome::Pending
+        ));
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "A.png");
         pictures.poll(&reads, &wake);
         let slow_req = http.accept().await;
         assert!(slow_req.header.starts_with("GET /slow.png "));
 
-        // Stepping right again before Slow.png responds jumps straight to C.png and cancels the stale request.
+        // Reversing direction back to A.png cancels the in-flight request immediately.
         assert!(matches!(
-            pictures.step_preview(1),
+            pictures.step_preview(-1, 0, &mut |_| true),
+            StepOutcome::Unchanged
+        ));
+        assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "A.png");
+        assert!(pictures.preview.as_ref().unwrap().pending.is_none());
+        slow_req.disconnected().await;
+
+        // Stepping right again starts a fresh fetch, then jumping to C.png cancels it and fences stale reads.
+        assert!(matches!(
+            pictures.step_preview(1, 0, &mut |_| true),
+            StepOutcome::Pending
+        ));
+        pictures.poll(&reads, &wake);
+        let slow_req = http.accept().await;
+        assert!(slow_req.header.starts_with("GET /slow.png "));
+        assert!(matches!(
+            pictures.step_preview(1, 0, &mut |_| true),
             StepOutcome::Switched { .. }
         ));
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "C.png");
@@ -437,6 +456,67 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
         }
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "C.png");
         assert!(pictures.preview.as_ref().unwrap().pending.is_none());
+
+        // Visible entry already fetching in `images` must not trigger a duplicate HTTP fetch on navigation.
+        let shared_url = format!("{base}/shared.png");
+        let src_shared = PictureSource::Http(shared_url.into());
+        let lease_shared = Rc::new(());
+        pictures.visibility(
+            "shared",
+            &src_shared,
+            "image/png",
+            None,
+            &lease_shared,
+            true,
+        );
+        pictures.poll(&reads, &wake);
+        let shared_req = http.accept().await;
+        assert!(shared_req.header.starts_with("GET /shared.png "));
+        let shared_items = vec![
+            PreviewItem::new(
+                "a".into(),
+                "A.png".into(),
+                src_a.clone(),
+                "image/png".into(),
+                None,
+                None,
+            ),
+            PreviewItem::new(
+                "shared".into(),
+                "Shared.png".into(),
+                src_shared,
+                "image/png".into(),
+                None,
+                None,
+            ),
+        ];
+        pictures.enlarge_items(shared_items, 0, "a-enlarge", 0);
+        assert!(matches!(
+            pictures.step_preview(1, 0, &mut |_| true),
+            StepOutcome::Pending
+        ));
+        pictures.poll(&reads, &wake);
+        http.quiet().await;
+        let shared_png = tagged_png_bytes(5);
+        shared_req
+            .send(
+                &format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    shared_png.len()
+                ),
+                &shared_png,
+            )
+            .await;
+        wait(async {
+            loop {
+                pictures.poll(&reads, &wake);
+                if pictures.preview.as_ref().unwrap().current_name() == "Shared.png" {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
 
         // Unavailable remote item skips cleanly to C.png and stays skipped when stepping back.
         let items = vec![
@@ -465,8 +545,11 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
                 None,
             ),
         ];
-        pictures.enlarge_items(items, 0, "a-enlarge");
-        assert!(matches!(pictures.step_preview(1), StepOutcome::Pending));
+        pictures.enlarge_items(items, 0, "a-enlarge", 0);
+        assert!(matches!(
+            pictures.step_preview(1, 0, &mut |_| true),
+            StepOutcome::Pending
+        ));
         pictures.poll(&reads, &wake);
         let fail_req = http.accept().await;
         assert!(fail_req.header.starts_with("GET /missing.png "));
@@ -488,7 +571,7 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
         .await;
         assert!(pictures.preview.as_ref().unwrap().items[1].unavailable);
         assert!(matches!(
-            pictures.step_preview(-1),
+            pictures.step_preview(-1, 0, &mut |_| true),
             StepOutcome::Switched { .. }
         ));
         assert_eq!(pictures.preview.as_ref().unwrap().current_name(), "A.png");
@@ -562,10 +645,12 @@ fn unverified_and_revoked_child_images_are_never_fetched_and_tab_stash_cancels_p
         };
         let owner = super::tool_file_owner(&s, &child_tool_key, 0, "image/png", &child_source)
             .expect("verified child owner");
-        let epochs = owner.epochs;
+        let chain = owner.chain;
 
-        // Ready parent inline image + verified child deferred image in the same preview gallery.
+        // Ready parent inline image + failing remote image + verified child deferred image.
         let src_parent = PictureSource::Inline(tagged_png_b64(1).into());
+        let base = http.backend.base.trim_end_matches('/');
+        let src_missing = PictureSource::Http(format!("{base}/child-skip-missing.png").into());
         let lease_p = Rc::new(());
         s.transcript_display.pictures.visibility(
             "parent",
@@ -594,6 +679,14 @@ fn unverified_and_revoked_child_images_are_never_fetched_and_tab_stash_cancels_p
                 None,
             ),
             PreviewItem::new(
+                "missing".into(),
+                "Missing.png".into(),
+                src_missing,
+                "image/png".into(),
+                None,
+                None,
+            ),
+            PreviewItem::new(
                 "child-img".into(),
                 "Child.png".into(),
                 child_source,
@@ -602,37 +695,76 @@ fn unverified_and_revoked_child_images_are_never_fetched_and_tab_stash_cancels_p
                 Some(ChildOwnerCheck {
                     tool_key: child_tool_key,
                     index: 0,
-                    epochs,
+                    chain,
                 }),
             ),
         ];
         s.transcript_display
             .pictures
-            .enlarge_items(items, 0, "parent-enlarge");
+            .enlarge_items(items, 0, "parent-enlarge", s.revision);
 
-        // Revoke child verification before stepping right: child image must be invalidated without any fetch.
-        s.transcript_display.children.clear();
-        assert!(reconcile_child_preview(&mut s));
+        // Step right onto Missing.png, then revoke child verification before Missing.png fails:
+        // advancing after failure must re-verify and skip the revoked child item without fetching it.
         assert!(matches!(
-            s.transcript_display.pictures.step_preview(1),
-            StepOutcome::Unchanged
-        ));
-        s.transcript_display.pictures.poll(&s.reads, &s.wake);
-        assert_eq!(
             s.transcript_display
                 .pictures
-                .preview
-                .as_ref()
-                .unwrap()
-                .current_name(),
-            "Parent.png"
+                .step_preview(1, s.revision, &mut |_| true),
+            StepOutcome::Pending
+        ));
+        poll_in_view(&mut s);
+        let missing_req = http.accept().await;
+        assert!(
+            missing_req
+                .header
+                .starts_with("GET /child-skip-missing.png ")
         );
-        // Rendering an unverified child deferred image via `media::tool` stays unavailable and emits no enlarge trigger.
-        let unverified = vec![crate::content::Picture {
-            name: Some("Unverified.png".into()),
-            mime: "image/png".into(),
-            source: child_source_for_tool,
-        }];
+        s.transcript_display.children.clear();
+        missing_req
+            .send(
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                &[],
+            )
+            .await;
+        crate::files::test_http::wait(async {
+            loop {
+                poll_in_view(&mut s);
+                if s.transcript_display
+                    .pictures
+                    .preview
+                    .as_ref()
+                    .is_some_and(|p| p.pending.is_none())
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let preview = s.transcript_display.pictures.preview.as_ref().unwrap();
+        assert_eq!(preview.current_name(), "Parent.png");
+        assert!(preview.items[1].unavailable);
+        assert!(preview.items[2].unavailable);
+        http.quiet().await;
+
+        // Rendering unverified child deferred, inline and HTTP images via `media::tool`
+        // keeps all three unavailable with no enlarge triggers and no requests.
+        let unverified = vec![
+            crate::content::Picture {
+                name: Some("UnverifiedDeferred.png".into()),
+                mime: "image/png".into(),
+                source: child_source_for_tool,
+            },
+            crate::content::Picture {
+                name: Some("UnverifiedInline.png".into()),
+                mime: "image/png".into(),
+                source: PictureSource::Inline(tagged_png_b64(2).into()),
+            },
+            crate::content::Picture {
+                name: Some("UnverifiedHttp.png".into()),
+                mime: "image/png".into(),
+                source: PictureSource::Http(format!("{base}/unverified-child.png").into()),
+            },
+        ];
         let mut unverified_rt = Runtime::new(
             (s, child_tool_key_for_tool, unverified),
             |(s, key, pics), _| {
@@ -644,6 +776,7 @@ fn unverified_and_revoked_child_images_are_never_fetched_and_tab_stash_cancels_p
             Env::new(false, 1.0),
         );
         unverified_rt.frame(0.0);
+        poll_in_view(&mut unverified_rt.state.0);
         assert!(
             !unverified_rt
                 .elements()

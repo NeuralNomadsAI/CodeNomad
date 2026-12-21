@@ -67,7 +67,7 @@ pub(in crate::chat) fn message(s: &State, item: &QueuedPrompt, touch: bool) -> E
     }
     let mut files = Vec::new();
     {
-        let _gallery = super::super::media::GalleryScope::enter();
+        let _gallery = super::super::media::GalleryScope::enter(&s.transcript_display.pictures);
         for part in &item.parts {
             match part {
                 Part::Skill(skill) => view = view.child(attachments::skill_chip(skill)),

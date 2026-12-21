@@ -1,9 +1,9 @@
 use super::{
     Entry, FullResLoad, Pictures,
     gallery::{
-        PendingPreviewLoad, PreviewItem, PreviewSession, is_valid_ready_image, validate_decoded,
+        ChildOwnerCheck, FetchPoll, PendingPreviewLoad, PictureFetch, PreviewItem, PreviewSession,
+        is_valid_ready_image,
     },
-    poll::{decode_full_res, spawn_picture_fetch},
 };
 use crate::content::PictureSource;
 use rune::Image;
@@ -42,10 +42,10 @@ fn ready_preview_image(
     if let Some(slot) = full_res
         && slot.key == key
         && slot.media == *media
-        && let Some(image) = slot.image.as_ref()
+        && let Some(image) = slot.fetch.image.as_ref()
         && is_valid_ready_image(image)
     {
-        return Some((image.clone(), slot.frames, true));
+        return Some((image.clone(), slot.fetch.frames, true));
     }
     let entry = images.get(key).filter(|entry| entry.media == *media)?;
     let image = entry
@@ -78,7 +78,7 @@ impl Pictures {
             entry.child.clone(),
             None,
         );
-        self.enlarge_items(vec![item], 0, anchor)
+        self.enlarge_items(vec![item], 0, anchor, 0)
     }
 
     pub(super) fn enlarge_items(
@@ -86,6 +86,7 @@ impl Pictures {
         items: Vec<PreviewItem>,
         current: usize,
         anchor: &str,
+        revision: u64,
     ) -> bool {
         self.hover = None;
         let Some(item) = items.get(current) else {
@@ -113,6 +114,7 @@ impl Pictures {
             frames,
             pending: None,
             generation,
+            verified_revision: revision,
         });
         let wake = if from_full_res {
             false
@@ -123,7 +125,43 @@ impl Pictures {
         wake
     }
 
-    pub(super) fn step_preview(&mut self, dir: isize) -> StepOutcome {
+    pub(super) fn reconcile_current_child(
+        &mut self,
+        revision: u64,
+        epochs_ok: impl FnOnce(&ChildOwnerCheck) -> bool,
+        verify_item: &mut impl FnMut(&PreviewItem) -> bool,
+    ) -> bool {
+        let Some(preview) = self.preview.as_mut() else {
+            return false;
+        };
+        let Some(item) = preview.items.get(preview.current) else {
+            return false;
+        };
+        let Some(check) = item.child_owner.as_ref() else {
+            return false;
+        };
+        if !epochs_ok(check) {
+            self.close_preview();
+            return true;
+        }
+        if preview.verified_revision == revision {
+            return false;
+        }
+        if verify_item(item) {
+            preview.verified_revision = revision;
+            false
+        } else {
+            self.close_preview();
+            true
+        }
+    }
+
+    pub(super) fn step_preview(
+        &mut self,
+        dir: isize,
+        revision: u64,
+        verify_item: &mut impl FnMut(&PreviewItem) -> bool,
+    ) -> StepOutcome {
         let Some(preview) = self.preview.as_mut() else {
             return StepOutcome::Unchanged;
         };
@@ -137,18 +175,18 @@ impl Pictures {
                 preview.pending = None;
                 return StepOutcome::Unchanged;
             }
+            if !verify_item(&preview.items[idx]) {
+                preview.items[idx].unavailable = true;
+                origin = idx;
+                continue;
+            }
             let ready = {
                 let item = &preview.items[idx];
                 ready_preview_image(self.full_res.as_ref(), &self.images, &item.key, &item.media)
             };
             if let Some((image, frames, from_full_res)) = ready {
                 let lookup = preview.items[idx].key.clone();
-                preview.generation = preview.generation.wrapping_add(1);
-                preview.pending = None;
-                preview.current = idx;
-                preview.image = image;
-                preview.frames = frames;
-                self.zoom.reset();
+                preview.promote(idx, image, frames, revision, &mut self.zoom);
                 let wake = if from_full_res {
                     false
                 } else {
@@ -175,50 +213,55 @@ impl Pictures {
             preview.pending = Some(PendingPreviewLoad::new(generation, idx, dir, target));
             return StepOutcome::Pending;
         }
+        if preview
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.direction != dir)
+        {
+            preview.generation = preview.generation.wrapping_add(1);
+            preview.pending = None;
+        }
         StepOutcome::Unchanged
     }
 
-    pub(super) fn invalidate_preview_items(&mut self, invalid: &[usize]) -> bool {
-        let Some(preview) = self.preview.as_mut() else {
-            return false;
-        };
-        let mut changed = false;
-        for &idx in invalid {
-            if let Some(item) = preview.items.get_mut(idx)
-                && !item.unavailable
-            {
-                item.unavailable = true;
-                changed = true;
+    fn advance_after_failure(
+        preview: &mut PreviewSession,
+        failed_index: usize,
+        dir: isize,
+        verify_item: &mut impl FnMut(&PreviewItem) -> bool,
+    ) -> bool {
+        let mut origin = failed_index;
+        while let Some(next) = preview.next_candidate_index(origin, dir) {
+            if next == preview.current {
+                return false;
             }
-        }
-        if invalid.contains(&preview.current) {
-            self.close_preview();
+            if !verify_item(&preview.items[next]) {
+                preview.items[next].unavailable = true;
+                origin = next;
+                continue;
+            }
+            preview.generation = preview.generation.wrapping_add(1);
+            let generation = preview.generation;
+            let item = preview.items[next].clone();
+            preview.pending = Some(PendingPreviewLoad::new(generation, next, dir, item));
             return true;
         }
-        if let Some(pending) = preview.pending.as_ref()
-            && invalid.contains(&pending.target_index)
-        {
-            let failed = pending.target_index;
-            let dir = pending.direction;
-            preview.pending = None;
-            Self::queue_next_pending(preview, failed, dir);
-            changed = true;
-        }
-        changed
+        false
     }
 
-    fn queue_next_pending(preview: &mut PreviewSession, failed_index: usize, dir: isize) -> bool {
-        let Some(next) = preview.next_candidate_index(failed_index, dir) else {
+    fn fail_pending_and_advance(
+        preview: &mut PreviewSession,
+        verify_item: &mut impl FnMut(&PreviewItem) -> bool,
+    ) -> bool {
+        let Some(pending) = preview.pending.take() else {
             return false;
         };
-        if next == preview.current {
-            return false;
+        let failed_index = pending.target_index;
+        let dir = pending.direction;
+        if let Some(slot) = preview.items.get_mut(failed_index) {
+            slot.unavailable = true;
         }
-        preview.generation = preview.generation.wrapping_add(1);
-        let generation = preview.generation;
-        let item = preview.items[next].clone();
-        preview.pending = Some(PendingPreviewLoad::new(generation, next, dir, item));
-        true
+        Self::advance_after_failure(preview, failed_index, dir, verify_item)
     }
 
     pub(super) fn poll_preview_pending(
@@ -226,6 +269,8 @@ impl Pictures {
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
         view: Option<(&crate::chat::tools::duration::Clock, [f32; 4])>,
+        revision: u64,
+        verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         let mut changed = false;
         let mut ensure_upgrade: Option<String> = None;
@@ -240,6 +285,13 @@ impl Pictures {
                     changed = true;
                     break;
                 }
+                if !verify_item(&pending.item) {
+                    changed = true;
+                    if !Self::fail_pending_and_advance(preview, verify_item) {
+                        break;
+                    }
+                    continue;
+                }
                 if let Some((image, frames, from_full_res)) = ready_preview_image(
                     self.full_res.as_ref(),
                     &self.images,
@@ -248,16 +300,20 @@ impl Pictures {
                 ) {
                     let target_index = pending.target_index;
                     let key = pending.item.key.clone();
-                    preview.pending = None;
-                    preview.current = target_index;
-                    preview.image = image;
-                    preview.frames = frames;
-                    self.zoom.reset();
+                    preview.promote(target_index, image, frames, revision, &mut self.zoom);
                     if !from_full_res {
                         ensure_upgrade = Some(key);
                     }
                     drop_unused = true;
                     changed = true;
+                    break;
+                }
+                let full_res_in_flight = self.full_res.as_ref().is_some_and(|slot| {
+                    slot.key == pending.item.key
+                        && slot.media == pending.item.media
+                        && slot.fetch.in_flight()
+                });
+                if full_res_in_flight {
                     break;
                 }
                 let entry_state = self
@@ -273,14 +329,8 @@ impl Pictures {
                         )
                     });
                 if let Some((true, _)) = entry_state {
-                    let failed_index = pending.target_index;
-                    let dir = pending.direction;
-                    preview.pending = None;
-                    if let Some(slot) = preview.items.get_mut(failed_index) {
-                        slot.unavailable = true;
-                    }
                     changed = true;
-                    if !Self::queue_next_pending(preview, failed_index, dir) {
+                    if !Self::fail_pending_and_advance(preview, verify_item) {
                         break;
                     }
                     continue;
@@ -288,62 +338,35 @@ impl Pictures {
                 if let Some((false, true)) = entry_state {
                     break;
                 }
-                if let Some(bytes) = pending
-                    .request
-                    .as_ref()
-                    .and_then(|(_, result)| result.try_recv().ok())
-                {
-                    pending.request = None;
-                    let (image, frames, settled) = decode_full_res(&mut self.cache, wake, bytes);
-                    pending.image = image;
-                    pending.frames = frames;
-                    pending.settled = settled;
-                    changed = true;
-                }
-                if !pending.settled && pending.image.as_ref().is_some_and(Image::is_ready) {
-                    let ok = pending.image.as_ref().is_some_and(|img| {
-                        is_valid_ready_image(img) && validate_decoded(img, pending.frames)
-                    });
-                    if ok && let Some(image) = pending.image.clone() {
+                match pending.fetch.poll(
+                    &pending.item.media,
+                    &pending.item.mime,
+                    pending.item.child.as_ref(),
+                    &self.backend,
+                    &mut self.cache,
+                    reads,
+                    wake,
+                ) {
+                    FetchPoll::Idle => break,
+                    FetchPoll::Progressed => {
+                        changed = true;
+                        break;
+                    }
+                    FetchPoll::Ready(image, frames) => {
                         let target_index = pending.target_index;
-                        let frames = pending.frames;
-                        preview.pending = None;
-                        preview.current = target_index;
-                        preview.image = image;
-                        preview.frames = frames;
-                        self.zoom.reset();
+                        preview.promote(target_index, image, frames, revision, &mut self.zoom);
                         drop_unused = true;
                         changed = true;
                         break;
                     }
-                    pending.image = None;
-                    pending.settled = true;
-                    changed = true;
-                }
-                if pending.settled {
-                    let failed_index = pending.target_index;
-                    let dir = pending.direction;
-                    preview.pending = None;
-                    if let Some(slot) = preview.items.get_mut(failed_index) {
-                        slot.unavailable = true;
+                    FetchPoll::Failed => {
+                        changed = true;
+                        if !Self::fail_pending_and_advance(preview, verify_item) {
+                            break;
+                        }
+                        continue;
                     }
-                    changed = true;
-                    if !Self::queue_next_pending(preview, failed_index, dir) {
-                        break;
-                    }
-                    continue;
                 }
-                if pending.request.is_none() && pending.image.is_none() {
-                    pending.request = Some(spawn_picture_fetch(
-                        pending.item.media.clone(),
-                        pending.item.mime.clone(),
-                        pending.item.child.as_ref(),
-                        self.backend.clone(),
-                        reads.clone(),
-                        wake.clone(),
-                    ));
-                }
-                break;
             }
         }
         if let Some(key) = ensure_upgrade {
@@ -371,17 +394,14 @@ impl Pictures {
             && slot.key == key
             && slot.media == entry.media
         {
-            return !slot.settled && slot.request.is_none() && slot.image.is_none();
+            return slot.fetch.waiting_to_start();
         }
         self.full_res = Some(FullResLoad {
             key: key.to_owned(),
             media: entry.media.clone(),
             child: entry.child.clone(),
             mime: entry.mime.clone(),
-            request: None,
-            image: None,
-            frames: 1,
-            settled: false,
+            fetch: PictureFetch::default(),
         });
         true
     }
@@ -406,48 +426,20 @@ impl Pictures {
         let Some(slot) = self.full_res.as_mut() else {
             return false;
         };
-        let mut changed = false;
-        if let Some(bytes) = slot
-            .request
-            .as_ref()
-            .and_then(|(_, result)| result.try_recv().ok())
-        {
-            slot.request = None;
-            let (image, frames, settled) = decode_full_res(&mut self.cache, wake, bytes);
-            slot.image = image;
-            slot.frames = frames;
-            slot.settled = settled;
-            changed = true;
-        }
-        let mut upgrade_preview = None;
-        if !slot.settled && slot.image.as_ref().is_some_and(Image::is_ready) {
-            if slot
-                .image
-                .as_ref()
-                .is_some_and(|image| !validate_decoded(image, slot.frames))
-            {
-                slot.image = None;
-            } else if let Some(image) = slot
-                .image
-                .as_ref()
-                .filter(|image| is_valid_ready_image(image))
-                .cloned()
-            {
-                upgrade_preview = Some((slot.key.clone(), image, slot.frames));
-            }
-            slot.settled = true;
-            changed = true;
-        }
-        if !slot.settled && slot.request.is_none() && slot.image.is_none() {
-            slot.request = Some(spawn_picture_fetch(
-                slot.media.clone(),
-                slot.mime.clone(),
-                slot.child.as_ref(),
-                self.backend.clone(),
-                reads.clone(),
-                wake.clone(),
-            ));
-        }
+        let (changed, upgrade_preview) = match slot.fetch.poll(
+            &slot.media,
+            &slot.mime,
+            slot.child.as_ref(),
+            &self.backend,
+            &mut self.cache,
+            reads,
+            wake,
+        ) {
+            FetchPoll::Idle => (false, None),
+            FetchPoll::Progressed | FetchPoll::Failed => (true, None),
+            FetchPoll::Ready(image, frames) => (true, Some((slot.key.clone(), image, frames))),
+        };
+        let mut changed = changed;
         if let Some((key, image, frames)) = upgrade_preview
             && let Some(preview) = self.preview.as_mut()
             && preview.pending.is_none()

@@ -5,7 +5,7 @@ use super::{
         picture_limits,
     },
     entry_in_view,
-    gallery::{PreviewSession, validate_decoded},
+    gallery::{PreviewItem, PreviewSession, validate_decoded},
 };
 use crate::{State, backend::Backend, chat::tools::duration::Clock, content::PictureSource};
 use codenomad_client::{Receiver, Sender, bounded};
@@ -18,13 +18,25 @@ use std::{
 };
 
 pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
-    let reconciled = super::view::reconcile_child_preview(s);
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    let children = &*s.transcript_display.children;
+    let revision = s.revision;
+    let mut verify = |item: &PreviewItem| super::view::child_item_authorized(rows, children, item);
+    let reconciled = s.transcript_display.pictures.reconcile_current_child(
+        revision,
+        |check| check.epochs_current(children),
+        &mut verify,
+    );
     reconciled
-        | s.transcript_display.pictures.poll_in_view(
+        | s.transcript_display.pictures.poll_with(
             &s.reads,
             &s.wake,
-            &s.transcript_display.tool_clock,
-            s.tool_diff_preferences.history_bounds.get(),
+            Some((
+                &s.transcript_display.tool_clock,
+                s.tool_diff_preferences.history_bounds.get(),
+            )),
+            revision,
+            &mut verify,
         )
 }
 
@@ -132,24 +144,16 @@ impl Pictures {
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
     ) -> bool {
-        self.poll_with(reads, wake, None)
+        self.poll_with(reads, wake, None, 0, &mut |_| true)
     }
 
-    pub(crate) fn poll_in_view(
-        &mut self,
-        reads: &crate::platform::reads::Reads,
-        wake: &rune::Waker,
-        clock: &Clock,
-        bounds: [f32; 4],
-    ) -> bool {
-        self.poll_with(reads, wake, Some((clock, bounds)))
-    }
-
-    fn poll_with(
+    pub(super) fn poll_with(
         &mut self,
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
         view: Option<(&Clock, [f32; 4])>,
+        revision: u64,
+        verify_item: &mut impl FnMut(&PreviewItem) -> bool,
     ) -> bool {
         self.images
             .retain(|_, entry| entry.lease.strong_count() > 0);
@@ -216,7 +220,7 @@ impl Pictures {
                 changed = true;
             }
         }
-        if self.poll_preview_pending(reads, wake, view) {
+        if self.poll_preview_pending(reads, wake, view, revision, verify_item) {
             changed = true;
         }
         if self.poll_full_res(reads, wake) {
@@ -233,10 +237,21 @@ impl Pictures {
                     || entry.image.as_ref().is_some_and(|image| !image.is_ready())
             })
             .count();
+        let pending_key = self
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.pending.as_ref())
+            .filter(|pending| pending.fetch.in_flight())
+            .map(|pending| pending.item.key.clone());
+        let mut deferred = Vec::new();
         let mut remaining = CONCURRENT.saturating_sub(running);
         while remaining > 0
             && let Some(key) = self.waiting.pop_front()
         {
+            if pending_key.as_deref() == Some(key.as_str()) {
+                deferred.push(key);
+                continue;
+            }
             let Some(entry) = self.images.get_mut(&key).filter(|entry| {
                 entry_in_view(entry, view)
                     && !entry.settled
@@ -254,6 +269,9 @@ impl Pictures {
                 reads.clone(),
                 wake.clone(),
             ));
+        }
+        for key in deferred.into_iter().rev() {
+            self.waiting.push_front(key);
         }
         if changed {
             self.state_revision = self.state_revision.wrapping_add(1);
@@ -305,11 +323,11 @@ impl Pictures {
                 *slot = (*slot).max(bytes);
             }
             if let Some(pending) = &preview.pending
-                && let Some(image) = pending.image.as_ref()
+                && let Some(image) = pending.fetch.image.as_ref()
             {
                 let id = image.id();
                 protected_ids.insert(id);
-                let bytes = decoded_bytes(image, pending.frames);
+                let bytes = decoded_bytes(image, pending.fetch.frames);
                 if bytes > 0 {
                     let slot = bytes_by_id.entry(id).or_insert(0usize);
                     *slot = (*slot).max(bytes);
@@ -317,11 +335,11 @@ impl Pictures {
             }
         }
         if let Some(slot) = &self.full_res
-            && let Some(image) = slot.image.as_ref()
+            && let Some(image) = slot.fetch.image.as_ref()
         {
             let id = image.id();
             protected_ids.insert(id);
-            let bytes = decoded_bytes(image, slot.frames);
+            let bytes = decoded_bytes(image, slot.fetch.frames);
             if bytes > 0 {
                 let entry_bytes = bytes_by_id.entry(id).or_insert(0usize);
                 *entry_bytes = (*entry_bytes).max(bytes);
