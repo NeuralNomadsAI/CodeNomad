@@ -26,14 +26,20 @@ async function freeLoopbackPort(){
   return port
 }
 
-async function waitForLog(file,needle,timeoutMs=2000){
+async function assertLogged(file,expected,timeoutMs=2000){
+  // Independent appendFile calls can finish in a different order than the HTTP replies.
   const end=Date.now()+timeoutMs
-  while(Date.now()<end){
-    const text=await readFile(file,'utf8').catch(()=>'')
-    if(text.includes(needle))return text
+  for(;;){
+    const text=await readFile(file,'utf8').catch(error=>{
+      if(error.code==='ENOENT')return ''
+      throw error
+    })
+    const lines=new Set(text.split('\n'))
+    const missing=expected.filter(line=>!lines.has(line))
+    if(!missing.length)return
+    if(Date.now()>=end)assert.fail(`Missing requests: ${missing.join(', ')}\nObserved:\n${text}`)
     await delay(25)
   }
-  return await readFile(file,'utf8').catch(()=>'')
 }
 
 test('syntheticOpenCode logs 413, handles invalid JSON and 500 without crashing, and keeps serving',async t=>{
@@ -93,13 +99,15 @@ test('syntheticOpenCode logs 413, handles invalid JSON and 500 without crashing,
   assert.equal(ok.status,200)
   assert.deepEqual(await ok.json(),{data:{directory:dir},directory:dir,project:{id:'synthetic_project',canonical:dir,directory:dir}})
 
-  const log=await waitForLog(requests,'200 GET /api/location')
-  assert.match(log,/401 GET \/api\/location/)
-  assert.match(log,/413 POST \/api\/session/)
-  assert.match(log,/400 POST \/api\/session/)
-  assert.match(log,/400 POST \/api\/rpc\/codenomad\.session-pruning\/window/)
-  assert.match(log,/500 POST \/api\/rpc\/codenomad\.session-pruning\/window/)
-  assert.match(log,/400 POST \/api\/session\/ses_short\/prompt/)
+  await assertLogged(requests,[
+    '401 GET /api/location',
+    '413 POST /api/session',
+    '400 POST /api/session',
+    '400 POST /api/rpc/codenomad.session-pruning/window',
+    '500 POST /api/rpc/codenomad.session-pruning/window',
+    '400 POST /api/session/ses_short/prompt',
+    '200 GET /api/location',
+  ])
 })
 
 test('runAndroidNativeServe surfaces spawn errors cleanly without hanging',async t=>{
