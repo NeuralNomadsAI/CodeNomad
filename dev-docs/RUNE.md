@@ -275,6 +275,36 @@ the displayed target as well as the text in the editor.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
 
+### When attachment names appear before their thumbnails
+
+In the [binding tests](../packages/rune-app/src/chat/media/binding_tests.rs),
+`m_visible` already contains `alpha.png` and `beta.png` when the conversation
+first renders. Keep the viewport still. Compare the two `prefetched_visible_attachments`
+cases: one delivers `Event::Connected` after the first frame, the other
+renders several frames after switching from `ses_prev` to `ses_short`.
+
+1. **Before connection**, expect zero `session-attachment` reads.
+   [Switching sessions](../packages/rune-app/src/chat/actions/lifecycle.rs)
+   unbinds the previous backend. For a deferred attachment,
+   [`attachment_chip`](../packages/rune-app/src/chat/media/view.rs) can
+   show the filename immediately. It installs `on_visible` only when
+   `presentation_active` and `can_observe` both hold. A pending session
+   selection also blocks reads.
+2. **On connection**, [`handle_connected`](../packages/rune-app/src/chat/events/connection.rs)
+   renews the input scope and binds the backend. In
+   [`observation_key`](../packages/rune-app/src/chat/media.rs), the scope,
+   binding generation and observation flag join the image storage key.
+   The new key lets Rune report visibility again at the same scroll position.
+   The callback checks the scope and generation before starting a read.
+3. **After connection**, look for both `-enlarge` buttons and exactly two
+   attachment requests for `ses_short/m_visible`, one each for ordinals
+   `0` and `1`. A request for `ses_prev` points to a stale binding;
+   one for `m_offscreen` means the fixture fetched `off.png` outside the viewport.
+
+For a reconnect, follow `terminal_ruptures_block_stale_reads_and_resume_after_real_bind`.
+Clear the attachment log and close the incoming channel. The log stays
+empty until a fresh connection triggers both reads again.
+
 ### Switching images while a read is pending
 
 Open `First.png` with **Enter** in the [navigation tests](../packages/rune-app/src/chat/media/navigation_tests.rs).
