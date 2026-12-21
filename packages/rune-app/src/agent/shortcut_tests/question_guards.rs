@@ -406,7 +406,7 @@ fn bare_enter_never_submits_empty_or_partial_multi_field_question_and_keeps_butt
     let q0_fast = crate::agent_forms::string_option_key("q0", "fast");
     let q1_web = crate::agent_forms::multi_option_key("q1", "web");
 
-    // Bare Enter on container with no answers must not submit {}; it focuses the first unanswered field.
+    // Bare Enter on the actionless form-header anchor must never submit {} or hijack focus.
     rt.update(|_, tx| tx.focus(rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR, true));
     rt.frame(0.02);
     send_key(&mut rt, Key::Enter, Mods::default());
@@ -414,7 +414,10 @@ fn bare_enter_never_submits_empty_or_partial_multi_field_question_and_keeps_butt
         form_rx.try_recv().is_err(),
         "bare Enter on container must never submit an empty multi-field Question"
     );
-    assert_eq!(focused_key(&mut rt).as_deref(), Some(q0_fast.as_str()));
+    assert_eq!(
+        focused_key(&mut rt).as_deref(),
+        Some(rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR)
+    );
 
     // Bare Enter on last multiselect while q0 is unanswered must not submit; it navigates to q0.
     rt.update(|_, tx| tx.focus(q1_web.clone(), true));

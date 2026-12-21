@@ -395,8 +395,11 @@ fn plan_digit_key(
     })
 }
 
-/// Handles Question-specific bubbled keys (`1–9` choice/custom selection and bare `Enter`
-/// from non-button Question containers).
+/// Handles Question-specific bubbled digit shortcuts (`1–9` choice/custom selection).
+///
+/// Bare `Enter` stays scoped to focused choice cards in [`handle_preview_key`] and to the real
+/// `answer-question` button so dock disclosures such as `pending-toggle` and
+/// `pending-external-preview` keep their native `Enter` activation.
 pub(super) fn handle_key(s: &mut State, event: &KeyEvent, in_text: bool, tx: &mut Tx) -> bool {
     let primary_mod = event.mods.ctrl || event.mods.cmd;
     if in_text || primary_mod || event.mods.alt || event.mods.logo {
@@ -486,24 +489,6 @@ pub(super) fn handle_key(s: &mut State, event: &KeyEvent, in_text: bool, tx: &mu
                 return true;
             }
         }
-    }
-
-    if event.key == Key::Enter && !event.mods.shift {
-        if tx.key_repeat() || !rendered_matches || locked {
-            return true;
-        }
-        if !a.allow_question_submit_key(form, tx.clock()) {
-            return true;
-        }
-        if can_submit_by_enter(form, &a.drafts) {
-            let form_id = form.id.clone();
-            submit_selected_form(s, &form_id, tx);
-        } else if let Some(missing) = first_unanswered_index(form, &a.drafts)
-            && let Some(key) = next_question_focus_key(a, &form.id, missing)
-        {
-            focus_and_reveal(key, tx);
-        }
-        return true;
     }
 
     false

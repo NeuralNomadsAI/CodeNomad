@@ -572,3 +572,76 @@ fn same_id_and_size_replacement_accepts_first_key_after_800ms_without_prior_key_
             if id == "q-same-size" && answer == json!({"q0": "fast"})
     ));
 }
+
+#[test]
+fn enter_on_dock_disclosures_toggles_collapse_and_external_preview_without_submitting_ready_question()
+ {
+    let ext_form = Form {
+        id: "ext-1".into(),
+        title: "Project request".into(),
+        fields: vec![json!({
+            "key": "note",
+            "type": "string",
+            "title": "Note",
+            "required": false
+        })],
+        tool: None,
+        kind: None,
+        infer_websearch: false,
+        owner: FormOwner::Global(None),
+    };
+    let (mut rt, perm_rx, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![
+                question_form("q-ready", vec![single_choice_field("q0")]),
+                ext_form,
+            ];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.drafts
+                .get_mut(&("q-ready".into(), "q0".into()))
+                .unwrap()
+                .choose_option("fast");
+            ui.selected = "q-ready".into();
+        },
+        view_en,
+    );
+    rt.frame(0.85);
+
+    // Enter on pending-toggle collapses and re-expands the dock without Answer or Cancel.
+    rt.update(|_, tx| tx.focus("pending-toggle", true));
+    rt.frame(0.02);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.state.agent.as_ref().unwrap().dock_collapsed,
+        "Enter on pending-toggle must collapse the dock"
+    );
+    assert!(
+        perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
+        "Enter on pending-toggle must not submit or cancel a ready Question"
+    );
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        !rt.state.agent.as_ref().unwrap().dock_collapsed,
+        "Enter on collapsed pending-toggle must re-expand the dock"
+    );
+    assert!(perm_rx.try_recv().is_err() && form_rx.try_recv().is_err());
+
+    // Enter on pending-external-preview opens the external request without Answer or Cancel.
+    rt.frame(0.85);
+    rt.update(|_, tx| tx.focus("pending-external-preview", true));
+    rt.frame(0.02);
+    assert_eq!(
+        focused_key(&mut rt).as_deref(),
+        Some("pending-external-preview")
+    );
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        rt.state.agent.as_ref().unwrap().selected,
+        "ext-1",
+        "Enter on pending-external-preview must switch to the external request"
+    );
+    assert!(
+        perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
+        "Enter on pending-external-preview must not submit or cancel a ready Question"
+    );
+}

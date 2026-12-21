@@ -163,10 +163,13 @@ closed choices).
   `'1'..='9'`: it targets the focused field (or the sole field), submitting a
   single-choice sole question after the guard, advancing multi-question radios,
   toggling multiselects, and focusing `custom-{key}` on `n + 1` when `custom` is
-  enabled. On a focused choice card, `Shift+Enter` selects or toggles without
-  submitting; bare `Enter` advances or submits on the last/only question only
-  when every field has an answer (otherwise focusing the first unanswered
-  field). `Submit` keeps deliberate optional submission, `Mod+Enter` accepts
+  enabled. Bare `Enter` acts only on focused choice cards (`focused_form_choice`)
+  and the `Submit` button: on a choice card, `Shift+Enter` selects or toggles
+  without submitting, while bare `Enter` advances or submits on the last/only
+  question only when every field has an answer (otherwise focusing the first
+  unanswered field). Dock disclosures (`pending-toggle`,
+  `pending-external-preview`) and other controls keep their native `Enter`
+  activation, `Submit` keeps deliberate optional submission, `Mod+Enter` accepts
   `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while rejecting standalone
   `logo` on Questions and Forms, and permission shortcuts stay unchanged.
 
