@@ -56,6 +56,32 @@ revoke quota authority and clear the display
 `crates/codenomad-client/src/provider_usage.rs`,
 `packages/rune-app/src/shell/status_usage.rs`).
 
+### Saving the first notification route
+
+Enable History for Copy while `osNotificationsEnabled` is false. The
+[checkbox](../packages/rune-app/src/settings/preferences/notifications.rs)
+can show the pending choice immediately. Compare the first request in the
+[Preferences fixture](../packages/rune-app/src/settings/preferences/tests/notifications.rs)
+with the capabilities confirmed for that server:
+
+- **With `settings-atomic-patches`.** `PATCH /api/storage/config/ui?conditional=atomic-v1`
+  carries just `settings.notificationRouting.copy.history = true`.
+  The [server](../packages/server-rs/src/settings/store.rs) reads the file
+  under the write lock. If the table is absent, it [fills the other cells](../packages/server-rs/src/settings/patches.rs)
+  from the current defaults. In the [server fixture](../packages/server-rs/src/settings/tests/transcript_defaults.rs),
+  System stays off for updates and completed sessions. A later patch
+  disabling Screen for Files preserves History for Copy.
+- **Without it.** Before creating the table, Preferences requests
+  `GET /api/storage/config/ui?authoritative=1`. If that returns 503,
+  Retry reads again before sending a patch. When the fresh document still
+  lacks the table, [`build_patch`](../packages/rune-app/src/settings/preferences/document/runtime/dispatch.rs)
+  starts with [all nine rows](../packages/rune-app/src/settings/notification_routing.rs)
+  and applies the edit. Once the table exists, later edits can send just
+  the changed cells.
+
+For an alert arriving during the save, follow
+[the confirmed configuration](SETTINGS.md#when-a-notification-waits-for-settings).
+
 ### A bulk Git action spans several requests
 
 Select 280 short paths and stage them. In the

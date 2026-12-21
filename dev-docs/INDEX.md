@@ -55,6 +55,7 @@ start at the last result you can confirm.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
 - Session sidebar: [why an archived parent stays visible](UI_SHELL.md#why-an-archived-parent-stays-visible) and [how older sessions load](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions).
 - Activity badges: [mark a session tree as read](UI_SHELL.md#marking-a-session-tree-as-read) and [check why a badge returned](SESSION_RECOVERY.md#display-acknowledgement).
+- Notifications: [verify a question or completion](architecture.md#checking-a-question-or-completion-before-notifying), [check delivery settings](SETTINGS.md#when-a-notification-waits-for-settings) and [follow a click back to the conversation](architecture.md#following-a-notification-back-to-its-conversation).
 - Background Shells: [which processes belong to the workspace](OPENCODE_COMPATIBILITY.md#background-shell-inventory) and [how to follow output and stop a process](UI_SHELL.md#following-a-background-shell).
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
