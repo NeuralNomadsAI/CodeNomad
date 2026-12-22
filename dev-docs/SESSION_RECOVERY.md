@@ -418,8 +418,8 @@ Automatic cleanup and confirmed **Scrub Sessions** share
 drafts, attachments and pending generation. A held slash or shell command
 receipt or a pending conversation rebind also protects the session
 (`packages/rune-app/src/workspace/state/cleanup.rs`). Capturing a newly
-protected draft aborts that session's pending cleanup preflight. Rune waits for the outcome of an
-already dispatched delete
+protected draft aborts that session's pending cleanup preflight. Rune
+waits for the outcome of an already dispatched delete
 (`packages/rune-app/src/workspace/state/drafts/capture.rs`).
 The server verifies exact placement and a
 worktree deletion permit. It excludes favorites, archived sessions, forks,
@@ -476,7 +476,10 @@ prompt alone would exclude that candidate. The outage stops the
 [automatic sweep](../packages/rune-app/src/workspace/state/blank_cleanup/poll.rs).
 [Scrub Sessions](../packages/rune-app/src/shell/blank_cleanup/mod.rs) drops
 waiting candidates and pending deletes, and keeps tracking deletes already
-in flight. A 401 takes priority for authentication recovery.
+in flight. A 401 takes priority for authentication recovery. Compare the
+[deleted candidate](../packages/rune-app/src/shell/blank_cleanup/tests/errors_and_outages.rs):
+a 404 identifying `ses_gone` with `SessionNotFoundError` lets the sweep
+continue to `ses_blank_2`.
 
 If a cleanup POST reached the [server](../packages/server-rs/src/sessions/cleanup.rs),
 look for its own direct native activity read. It checks the candidate ID

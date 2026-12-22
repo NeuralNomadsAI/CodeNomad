@@ -183,7 +183,9 @@ answers whether the failed IDs can safely be omitted. When a project
 search leaves IDs unseen, it also searches the service directories of
 the validated checkouts. Look for `order=asc` at the start of each scope.
 The [eight-page budget](../packages/server-rs/src/opencode_proxy/active_sessions/budgets.rs)
-is shared across scopes and continuations. Finding an owned match or
+is shared across scopes and continuations. With eight or more checkouts,
+`pre_init_directories` stops before the directory queries because the
+project already used at least one page. Finding an owned match or
 running out of pages before the search finishes leaves the
 [scan](../packages/server-rs/src/opencode_proxy/active_sessions/scan.rs)
 unresolved. In the [stalled lookup case](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions.rs),
