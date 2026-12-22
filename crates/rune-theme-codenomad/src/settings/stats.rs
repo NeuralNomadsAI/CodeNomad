@@ -199,9 +199,8 @@ pub fn metric(label: &str, value: String, info: Option<El>, detail: Option<El>) 
         .child(
             row()
                 .center_y()
-                .flex_wrap()
                 .separate(Space::Xs)
-                .child(caption(label))
+                .child(caption(label).shrink().min_w(0.0))
                 .children(info),
         )
         .child(text(value).wrap().text_role(TextRole::Title))
@@ -308,7 +307,8 @@ fn table_row<const N: usize>(cells: [String; N], last_label: Option<String>, hea
             let cell = if header {
                 aria_column_header(col(), accessible, None, None)
             } else if i == 0 {
-                aria_row_header(col(), accessible, None)
+                // The left-to-right name hugs its text, so it starts at the column edge in RTL.
+                aria_row_header(col().items_start(), accessible, None)
             } else {
                 aria_cell(col(), false, None, None).label(accessible)
             };
