@@ -180,6 +180,7 @@ fn enter_toggles_the_files_panel_and_the_preview_eye() {
                 .and_then(|(_, node)| node.toggled())
         };
         let off = pressed(&rt).expect("eye exposes its toggle state");
+        let ticket = rt.state.notifications.navigation_ticket();
         enter(&mut rt, "workspace-actions:file00.txt:pinned:preview");
         assert_eq!(
             rt.state
@@ -192,9 +193,11 @@ fn enter_toggles_the_files_panel_and_the_preview_eye() {
                 .path,
             "file00.txt"
         );
+        assert_eq!(rt.state.notifications.navigation_ticket(), ticket + 1);
         assert_ne!(pressed(&rt), Some(off));
         enter(&mut rt, "workspace-actions:file00.txt:pinned:preview");
         assert!(rt.state.files.as_ref().unwrap().reader.target().is_none());
+        assert_eq!(rt.state.notifications.navigation_ticket(), ticket + 2);
         assert_eq!(pressed(&rt), Some(off));
         http.quiet().await;
     });
