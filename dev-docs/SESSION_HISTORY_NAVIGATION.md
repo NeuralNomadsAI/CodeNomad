@@ -381,10 +381,11 @@ For a disconnect during the reply, the [recovery probe](../packages/rune-app/tes
 and [private OpenCode probe](../packages/rune-app/tests/probes/real_history.rs)
 start above the bottom, verify that Send reaches the end, then scroll
 back to the first loaded row. Measure drift from **that** position.
-The [synthetic fixture](../packages/rune-app/fixtures/recovery-fixture.mjs)
-keeps `message-00400` within half a point through the first delta,
-transport recovery, replay and upstream reconnection. Removing that row
-triggers one fresh `latest` read. Count one prompt across the whole run.
+With the [synthetic fixture](../packages/rune-app/fixtures/recovery-fixture.mjs),
+the probe checks `message-00400` after the first delta, transport recovery,
+replay and upstream reconnection. Each offset must stay within half a point.
+Removing that row triggers one fresh `latest` read. Count one prompt across
+the whole run. The private OpenCode probe checks each sampled frame.
 
 #### The last 60 messages are hidden
 
