@@ -8,7 +8,7 @@ The client, state, and screens in `packages/rune-app` target desktop, browser (`
 
 Desktop capabilities stay isolated behind platform adapters (`packages/rune-app/src/platform/`). Selecting a server folder retains an explicit path on the web. Local process launch belongs to the desktop host. Multi-window, file, notification, and clipboard features report their available capabilities before presenting controls.
 
-The pairing page (`scripts/rune/bundle-web.mjs`) embeds the generated theme and strings for all ten locales and removes the one-time code from the URL fragment before exchange. `packages/rune-app/src/platform/pairing{,_state}.rs` probes authentication on stream loss. `pairingRequired` displays pairing without discarding the open document or draft. Verify and foreground return recheck authentication; successful confirmation reconnects the same conversation and reloads history.
+The pairing page (`scripts/rune/bundle-web.mjs`) embeds the generated theme and strings for all ten locales and removes the one-time code from the URL fragment before exchange. On stream loss, the browser checks [device access](REMOTE_CONTROL.md#admission) and keeps the open document and draft through [pairing recovery](#the-pairing-dialog-appears-after-pairing-in-another-tab).
 
 Host the Rune web bundle on a dedicated origin so browser storage and service-worker scopes stay isolated from other web applications. Before importing `./app.js`, `scripts/rune/web-bootstrap.mjs` (`boot.js`) performs a bounded service-worker self-heal derived from its bundle scope (`new URL('./', import.meta.url).href`): it unregisters only registrations whose absolute `scope` equals that bundle scope and whose worker slots (`active`, `waiting`, `installing`) all resolve to `<scope>sw.js` (excluding any entries in `OWN_SERVICE_WORKERS`). A lingering `<scope>sw.js` `controller` also triggers recovery when no non-legacy registration occupies that scope, lacks a valid absolute `scope`, or references `<scope>sw.js`. When healing with no owned worker registered, it deletes only Workbox's scope-qualified precache entry (`workbox-precache-v2-<scope>`) and reloads at most once per tab behind the `codenomadRuneSwHeal` `sessionStorage` guard. Third-party workers, sibling-path registrations and caches, registrations with missing, malformed, mismatched, or mixed worker slots, and unscoped generic caches (such as `asset-cache` or bare `workbox-precache-v2`) stay untouched. `scripts/rune/web-sw-self-heal.test.mjs` and `scripts/rune/bundle-web.test.mjs` verify this contract across dedicated and shared-origin scenarios.
 
@@ -81,6 +81,31 @@ On touch layouts, fixed project-bar controls use 44 × 44 CSS px targets (`crate
 ## Reproducible verification
 
 `bun packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for mobile tab-bar controls, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
+
+### The pairing dialog appears after pairing in another tab
+
+The original tab can receive a status response issued before the second
+tab paired. Check the order of the two `GET /api/auth/status` responses
+in the [mobile Web fixture](../scripts/rune/web-live.mjs) (`--web-mobile`,
+`phone-dpr1-control`).
+
+1. Revoke the device and hold the first response. [`start_check`](../packages/rune-app/src/platform/pairing.rs)
+   already listens for focus and visibility changes. Pair in the second
+   tab and return to the first. If headless Chromium emits neither signal,
+   the fixture dispatches `focus`. [`request_recheck`](../packages/rune-app/src/platform/pairing_state.rs)
+   queues one follow-up while the first request is in flight.
+2. Release the stale response: `authenticated: false`, `pairingRequired: true`.
+   The dialog opens and `poll` starts the queued check. If the first response
+   already confirms authentication, `settle` cancels the redundant check.
+3. Release the fresh response. [`authenticated: true`](../crates/codenomad-client/src/http/url.rs)
+   clears the dialog. The fixture blocks the event stream until this point
+   to show that returning to the tab can trigger recovery on its own.
+
+If the dialog closes but history stays stale, check `retry_pending` in
+`poll`. Reconnection can wait for the observed workspace tab to become
+active and for pending composer or launcher work to finish. In the fixture,
+`verifyRecovery` checks one new `EventSource`, the latest history for
+`ses_existing`, the original URL and the unchanged draft.
 
 ### A tap on Latest misses after scrolling to the first message
 
