@@ -676,6 +676,7 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
         .native_browser_hold
         .seed_passive_hold_for_test(&tab, backend.clone());
     let closes = parked_host_with_close_counter(&mut s, session, "https://example.test/old");
+    s.preview.sessions.get_mut(session).unwrap().source = Some((&backend).into());
     let doc = s.preview.parked.get_mut(session).unwrap().document_mut();
     doc.registration = "background-view".into();
     doc.ready = true;
