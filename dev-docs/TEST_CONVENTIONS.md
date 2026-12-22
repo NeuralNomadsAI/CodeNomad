@@ -14,6 +14,21 @@ checks the exception in the [child receipt](NATIVE_FIXTURES.md#when-a-fixture-ch
 and omits `GITHUB_ACTIONS` for that child so Bun leaves workflow annotations
 to the parent test.
 
+## An iOS run ends before the simulator tests
+
+Check the job annotation and the last completed step in the
+[iOS workflow](../.github/workflows/rune-ios.yml). A job without a runner
+has an empty step list. A successful **Bundle** still leaves simulator
+startup, unit tests and the connected journey to verify.
+
+On `dev`, [iOS](../.github/workflows/rune-ios.yml),
+[Android](../.github/workflows/rune-android.yml) and
+[native checks](../.github/workflows/rune-native.yml) each keep their active
+run. Within each [concurrency group](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency),
+the next queued run replaces the pending one. Check the commit of the run
+that reached the simulator. On `rune/ios-*`, a new run on the same branch
+can also cancel the active one.
+
 ## A native job stops during restoration
 
 Check the [headless job](../.github/workflows/rune-native.yml) annotation
