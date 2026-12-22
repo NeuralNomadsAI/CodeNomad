@@ -68,6 +68,9 @@ pub(super) fn read_outline_in_tx(
         .as_ref()
         .map(|c| c.through)
         .unwrap_or_else(|| maximum.max(req.known.last().map_or(0, |k| k.through)));
+    if !(0..=MAX_SAFE_INTEGER).contains(&maximum) || !(0..=MAX_SAFE_INTEGER).contains(&through) {
+        return Err(ReadError::Fallback("seq_bounds"));
+    }
 
     let total: i64 = {
         let sql = format!("SELECT count(*) AS value FROM session_message WHERE {where_clause} AND seq<=?");
@@ -79,6 +82,9 @@ pub(super) fn read_outline_in_tx(
         }
         .map_err(|_| map_sql("total_query"))?
     };
+    if !(0..=MAX_SAFE_INTEGER).contains(&total) {
+        return Err(ReadError::Fallback("total_bounds"));
+    }
 
     let mut after = req.cursor.as_ref().map_or(req.start_after, |c| c.after);
     if after >= through {
@@ -158,7 +164,7 @@ pub(super) fn read_outline_in_tx(
         }
 
         let chunk_end = if header_rows.len() == 512 { header_rows.last().unwrap().seq } else { end };
-        let digest = checkpoint_digest(&header_rows, digest_tag, &mut scratch);
+        let digest = checkpoint_digest(&header_rows, digest_tag, &mut scratch).map_err(ReadError::Fallback)?;
         let changed = previous.is_none_or(|p| p.through != chunk_end || p.digest != digest) || chunk_end >= maximum;
 
         if changed {
@@ -175,6 +181,7 @@ pub(super) fn read_outline_in_tx(
                     return Err(ReadError::Cancelled);
                 }
                 let entry = match project_row(
+                    conn,
                     row,
                     split,
                     req.mode,
@@ -193,14 +200,15 @@ pub(super) fn read_outline_in_tx(
                 layout_characters += entry.layout.as_ref().map_or(0, String::len);
 
                 entry_buf.clear();
-                serde_json::to_writer(&mut entry_buf, &entry).expect("serialize entry");
+                serde_json::to_writer(&mut entry_buf, &entry).map_err(|_| ReadError::Fallback("entry_serialize"))?;
                 bytes += entry_buf.len() + 1;
                 nodes += 15 + entry.tool_names.as_ref().map_or(0, Vec::len);
                 if bytes > ENTRY_BYTES || nodes > ENTRY_NODES {
                     if entries.len() > start {
                         let last_seq = entries.last().unwrap().seq;
                         let prefix_len = entries.len() - start;
-                        let prefix_digest = checkpoint_digest(&header_rows[..prefix_len], digest_tag, &mut scratch);
+                        let prefix_digest = checkpoint_digest(&header_rows[..prefix_len], digest_tag, &mut scratch)
+                            .map_err(ReadError::Fallback)?;
                         checkpoints.push(OutlineCheckpointOut {
                             after,
                             through: last_seq,
@@ -244,8 +252,30 @@ enum RowProjection {
     BlockedUnsupported,
 }
 
+/// Returns `true` only when SQLite's own `json_valid(?)` rejects `raw` (so the plugin returns
+/// `blocked: unsupported_storage`). If SQLite accepts `raw` despite a `serde_json` failure (e.g.
+/// deep nesting or exotic numbers), returns `false` so the native reader falls back to the plugin.
+fn sqlite_json_invalid(conn: &Connection, raw: &str, cancelled: &dyn Fn() -> bool) -> Result<bool, ReadError> {
+    match conn.query_row("SELECT json_valid(?)", [raw], |r| r.get::<_, i64>(0)) {
+        Ok(0) => Ok(true),
+        Ok(_) => Ok(false),
+        Err(_) => Err(if cancelled() { ReadError::Cancelled } else { ReadError::Fallback("json_valid_check") }),
+    }
+}
+
+fn check_row_bounds(id: &str, seq: i64) -> Result<(), ReadError> {
+    if !(1..=256).contains(&id.encode_utf16().count()) {
+        return Err(ReadError::Fallback("id_bounds"));
+    }
+    if !(0..=MAX_SAFE_INTEGER).contains(&seq) {
+        return Err(ReadError::Fallback("seq_bounds"));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn project_row(
+    conn: &Connection,
     row: &rusqlite::Row<'_>,
     split: bool,
     mode: super::layout::LayoutMode,
@@ -260,6 +290,7 @@ fn project_row(
         let id: String = row.get(0).map_err(|_| ReadError::Fallback("msg_col"))?;
         let kind: String = row.get(1).map_err(|_| ReadError::Fallback("msg_col"))?;
         let seq: i64 = row.get(2).map_err(|_| ReadError::Fallback("msg_col"))?;
+        check_row_bounds(&id, seq)?;
         if !valid_message_type(&kind) {
             return Err(ReadError::Fallback("unknown_message_type"));
         }
@@ -267,14 +298,17 @@ fn project_row(
             return Ok(RowProjection::Entry(non_assistant_entry(id, seq, kind)));
         }
         let ValueRef::Text(raw_bytes) = row.get_ref(3).map_err(|_| ReadError::Fallback("msg_col"))? else {
-            return Ok(RowProjection::BlockedUnsupported);
+            return Err(ReadError::Fallback("inline_data_not_text"));
         };
         let Ok(raw_str) = std::str::from_utf8(raw_bytes) else {
             return Err(ReadError::Fallback("invalid_utf8"));
         };
         let Ok(parsed) = parse_message_envelope(raw_str, inline_parts) else {
-            return Ok(RowProjection::BlockedUnsupported);
+            return Err(ReadError::Fallback("inline_envelope_json"));
         };
+        if parsed.content_is_object {
+            return Err(ReadError::Fallback("object_content"));
+        }
         return Ok(RowProjection::Entry(build_assistant_entry(
             id,
             seq,
@@ -294,6 +328,7 @@ fn project_row(
     let msg_sid = msg_sid_ref.to_vec();
     let kind: String = row.get(2).map_err(|_| ReadError::Fallback("msg_col"))?;
     let seq: i64 = row.get(3).map_err(|_| ReadError::Fallback("msg_col"))?;
+    check_row_bounds(&id, seq)?;
     if !valid_message_type(&kind) {
         return Err(ReadError::Fallback("unknown_message_type"));
     }
@@ -318,8 +353,14 @@ fn project_row(
     let Ok(raw_str) = std::str::from_utf8(raw_bytes) else {
         return Err(ReadError::Fallback("invalid_utf8"));
     };
-    let Ok(parsed) = parse_message_envelope(raw_str, inline_parts) else {
-        return Ok(RowProjection::BlockedUnsupported);
+    let parsed = match parse_message_envelope(raw_str, inline_parts) {
+        Ok(p) => p,
+        Err(()) => {
+            if sqlite_json_invalid(conn, raw_str, cancelled)? {
+                return Ok(RowProjection::BlockedUnsupported);
+            }
+            return Err(ReadError::Fallback("serde_json_mismatch"));
+        }
     };
 
     combined_parts.clear();
@@ -377,7 +418,13 @@ fn project_row(
         match parse_split_part(p_data_str, p_type, p_call_id) {
             Ok(SplitPartOutcome::Valid(Some(raw_p))) => combined_parts.push(raw_p),
             Ok(SplitPartOutcome::Valid(None)) => {}
-            Ok(SplitPartOutcome::Invalid) | Err(_) => return Ok(RowProjection::BlockedUnsupported),
+            Ok(SplitPartOutcome::Invalid) => return Ok(RowProjection::BlockedUnsupported),
+            Err(()) => {
+                if sqlite_json_invalid(conn, p_data_str, cancelled)? {
+                    return Ok(RowProjection::BlockedUnsupported);
+                }
+                return Err(ReadError::Fallback("serde_json_mismatch"));
+            }
         }
     }
 
@@ -387,6 +434,9 @@ fn project_row(
             || !parsed.all_tail_objects)
     {
         return Ok(RowProjection::BlockedUnsupported);
+    }
+    if part_count == 0 && parsed.content_is_object {
+        return Err(ReadError::Fallback("object_content"));
     }
     combined_parts.append(inline_parts);
     Ok(RowProjection::Entry(build_assistant_entry(

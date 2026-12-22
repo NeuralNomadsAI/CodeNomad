@@ -19,6 +19,7 @@ pub(super) enum RawPart {
 pub(super) struct ParsedMessage {
     pub(super) active: bool,
     pub(super) content_is_array: bool,
+    pub(super) content_is_object: bool,
     pub(super) all_tail_objects: bool,
 }
 
@@ -143,6 +144,7 @@ impl<'de> Visitor<'de> for InlinePartVisitor {
 
 struct ContentFieldOutcome {
     is_array: bool,
+    is_object: bool,
     all_objects: bool,
 }
 struct ContentFieldSeed<'a> {
@@ -172,39 +174,35 @@ impl<'de> Visitor<'de> for ContentFieldVisitor<'_> {
                 self.parts_out.push(p);
             }
         }
-        Ok(ContentFieldOutcome { is_array: true, all_objects })
+        Ok(ContentFieldOutcome { is_array: true, is_object: false, all_objects })
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        while let Some((_, (_, part))) = map.next_entry_seed(std::marker::PhantomData::<IgnoredAny>, InlinePartSeed)? {
-            if let Some(p) = part {
-                self.parts_out.push(p);
-            }
-        }
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(ContentFieldOutcome { is_array: false, is_object: true, all_objects: false })
     }
     fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
     fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
     fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
     fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
     fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
     fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
     fn visit_unit<E>(self) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
     fn visit_none<E>(self) -> Result<Self::Value, E> {
-        Ok(ContentFieldOutcome { is_array: false, all_objects: false })
+        Ok(ContentFieldOutcome { is_array: false, is_object: false, all_objects: false })
     }
 }
 
@@ -255,6 +253,7 @@ impl<'de> Visitor<'de> for MessageEnvelopeVisitor<'_> {
         let mut completed_non_null = false;
         let mut content_seen = false;
         let mut content_is_array = false;
+        let mut content_is_object = false;
         let mut all_tail_objects = false;
         while let Some(key) = map.next_key::<TopKey>()? {
             match key {
@@ -266,6 +265,7 @@ impl<'de> Visitor<'de> for MessageEnvelopeVisitor<'_> {
                     content_seen = true;
                     let outcome = map.next_value_seed(ContentFieldSeed { parts_out: self.inline_parts })?;
                     content_is_array = outcome.is_array;
+                    content_is_object = outcome.is_object;
                     all_tail_objects = outcome.all_objects;
                 }
                 _ => {
@@ -273,9 +273,14 @@ impl<'de> Visitor<'de> for MessageEnvelopeVisitor<'_> {
                 }
             }
         }
-        Ok(ParsedMessage { active: !completed_non_null, content_is_array, all_tail_objects })
+        Ok(ParsedMessage { active: !completed_non_null, content_is_array, content_is_object, all_tail_objects })
     }
-    ignore_non_map_variants!(ParsedMessage { active: true, content_is_array: false, all_tail_objects: false });
+    ignore_non_map_variants!(ParsedMessage {
+        active: true,
+        content_is_array: false,
+        content_is_object: false,
+        all_tail_objects: false
+    });
 }
 
 struct SplitPartSeed<'a> {

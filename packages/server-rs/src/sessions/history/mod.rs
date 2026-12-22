@@ -407,43 +407,45 @@ pub async fn handle(
             // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
             let reserve_bytes =
                 if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
-            if action == "outline" && native::is_eligible(&app, &placement) {
+            if action == "outline" {
                 let mode = if wants_outline_tools(&parts.headers) {
                     native::LayoutMode::Tools
                 } else {
                     native::LayoutMode::Layout
                 };
-                let native_mem = match reserve_mem(reserve_bytes).await {
-                    Some(permit) => Some(permit),
-                    None => return blocked("unavailable"),
-                };
-                match native::try_outline(&app, session, &placement, &input, mode, deadline, native_mem).await {
-                    native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {
-                        let mem = if payload.len() > 32 * 1024 { trim_mem(mem, payload.len()) } else { None };
-                        match placement.latest(&app, &id, session).await {
-                            Ok(newest) if newest.get("revert") != placement.source().get("revert") => {
-                                return blocked("conflict");
-                            }
-                            Ok(newest) => {
-                                if native::confirm_after_read(
-                                    app.native.generation(),
-                                    &ticket,
-                                    db_time_updated,
-                                    &newest,
-                                ) {
-                                    drop(capture_slot);
-                                    return finish_response(payload, mem);
+                if let Some(plan) = native::prepare_outline(&app, session, &placement, &input, mode, deadline).await {
+                    let native_mem = match reserve_mem(reserve_bytes).await {
+                        Some(permit) => Some(permit),
+                        None => return blocked("unavailable"),
+                    };
+                    match native::execute_outline(&app, &placement.endpoint, plan, native_mem).await {
+                        native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {
+                            let mem = if payload.len() > 32 * 1024 { trim_mem(mem, payload.len()) } else { None };
+                            match placement.latest(&app, &id, session).await {
+                                Ok(newest) if newest.get("revert") != placement.source().get("revert") => {
+                                    return blocked("conflict");
                                 }
-                                // Post-read timestamp bracket failed (e.g. daemon on restored backup):
-                                // drop native result and fall back cleanly to the plugin.
-                                drop(mem);
+                                Ok(newest) => {
+                                    if native::confirm_after_read(
+                                        app.native.generation(),
+                                        &ticket,
+                                        db_time_updated,
+                                        &newest,
+                                    ) {
+                                        drop(capture_slot);
+                                        return finish_response(payload, mem);
+                                    }
+                                    // Post-read timestamp bracket failed (e.g. daemon on restored backup):
+                                    // drop native result and fall back cleanly to the plugin.
+                                    drop(mem);
+                                }
+                                Err((Status::CONFLICT, _)) => return blocked("conflict"),
+                                Err(_) => return blocked("unavailable"),
                             }
-                            Err((Status::CONFLICT, _)) => return blocked("conflict"),
-                            Err(_) => return blocked("unavailable"),
                         }
+                        native::NativeOutcome::Cancelled { .. } => return blocked("unavailable"),
+                        native::NativeOutcome::Fallback { mem } => drop(mem),
                     }
-                    native::NativeOutcome::Cancelled { .. } => return blocked("unavailable"),
-                    native::NativeOutcome::Fallback { mem } => drop(mem),
                 }
             }
             let (directory, mut used_cached_readiness, mut slot) =

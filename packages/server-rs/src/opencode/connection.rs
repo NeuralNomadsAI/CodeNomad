@@ -209,10 +209,6 @@ impl Native {
         self.inner.generation.load(Ordering::Acquire)
     }
 
-    pub(crate) fn client_for(&self, endpoint: &Endpoint) -> &Client {
-        self.inner.client_for(endpoint)
-    }
-
     pub fn can_restart(&self) -> bool {
         self.inner.lifecycle.read().unwrap().is_some()
     }

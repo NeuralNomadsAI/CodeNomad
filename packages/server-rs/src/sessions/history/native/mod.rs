@@ -10,13 +10,13 @@ pub(crate) mod project;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
+pub(crate) mod witness;
 
 pub(super) use layout::LayoutMode;
 
 use binding::{
-    BindingCache, EndpointKey, FileIdentity, MESSAGE_HEAD_PREFIX_BYTES, MessageHeadWitness, SessionWitness,
-    channel_from_version, check_after_updated, database_path_from_env, is_loopback_url, parse_message_head_prefix,
-    validate_local_regular_file, verify_message_head, verify_session_row,
+    BindingCache, CachedCandidate, EndpointKey, FileIdentity, channel_from_version, database_path_from_env,
+    is_lasting_fallback, is_loopback_url, validate_local_regular_file,
 };
 use bytes::Bytes;
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
@@ -31,6 +31,10 @@ use std::{
 use storage::{StorageError, detect_split_storage, open_readonly, verify_base_schema};
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
+use witness::{
+    MESSAGE_HEAD_PREFIX_BYTES, MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix,
+    verify_message_head, verify_session_row,
+};
 
 const MAX_OUTLINE_BYTES: usize = 24 * 1024 * 1024;
 const HEAD_WITNESS_TIMEOUT: Duration = Duration::from_secs(3);
@@ -39,6 +43,16 @@ pub(super) struct NativeTicket {
     endpoint_key: EndpointKey,
     canonical_path: PathBuf,
     file_id: FileIdentity,
+    cold_bound: bool,
+}
+
+pub(super) struct OutlinePlan {
+    endpoint_key: EndpointKey,
+    canonical_path: PathBuf,
+    file_id: FileIdentity,
+    witness: SessionWitness,
+    head_witness: Option<MessageHeadWitness>,
+    req: OutlineRequest,
     cold_bound: bool,
 }
 
@@ -66,79 +80,84 @@ fn log_fallback_once(generation: u64, cause: &'static str) {
     }
 }
 
+fn record_fallback(endpoint_key: &EndpointKey, cause: &'static str) {
+    if is_lasting_fallback(cause) {
+        binding_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_candidate(endpoint_key.clone(), CachedCandidate::LastingFallback(cause));
+    }
+    log_fallback_once(endpoint_key.generation, cause);
+}
+
 fn json_i64(value: &Value) -> Option<i64> {
-    if let Some(i) = value.as_i64() {
-        return Some(i);
-    }
-    if let Some(u) = value.as_u64() {
-        return i64::try_from(u).ok();
-    }
-    value.as_f64().filter(|f| f.is_finite() && f.fract() == 0.0).map(|f| f as i64)
+    value
+        .as_i64()
+        .or_else(|| value.as_u64().and_then(|u| i64::try_from(u).ok()))
+        .or_else(|| value.as_f64().filter(|f| f.is_finite() && f.fract() == 0.0).map(|f| f as i64))
 }
 
 fn parse_outline_request(input: &Value, mode: LayoutMode) -> Option<OutlineRequest> {
     let session_id = input.get("sessionID")?.as_str()?.to_owned();
     let cursor = match input.get("cursor") {
         None | Some(Value::Null) => None,
-        Some(obj) => Some(Cursor { after: json_i64(obj.get("after")?)?, through: json_i64(obj.get("through")?)? }),
+        Some(o) => Some(Cursor { after: json_i64(o.get("after")?)?, through: json_i64(o.get("through")?)? }),
     };
-    let start_after = match input.get("after") {
-        None | Some(Value::Null) => -1,
-        Some(v) => json_i64(v)?,
-    };
-    let mut known = Vec::new();
-    if let Some(items) = input.get("known").and_then(Value::as_array) {
-        known.reserve(items.len());
-        for item in items {
-            known.push(KnownCheckpoint {
-                after: json_i64(item.get("after")?)?,
-                through: json_i64(item.get("through")?)?,
-                digest: item.get("digest")?.as_str()?.to_owned(),
-            });
-        }
-    }
+    let start_after = input.get("after").filter(|v| !v.is_null()).map(json_i64).transpose()?.unwrap_or(-1);
+    let known = input
+        .get("known")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|i| {
+                    Some(KnownCheckpoint {
+                        after: json_i64(i.get("after")?)?,
+                        through: json_i64(i.get("through")?)?,
+                        digest: i.get("digest")?.as_str()?.to_owned(),
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
     Some(OutlineRequest { session_id, cursor, start_after, known, mode })
 }
 
-pub(super) fn is_eligible(app: &crate::App, placement: &super::Placement) -> bool {
-    if !app.native.current(&placement.endpoint) {
-        return false;
-    }
-    let generation = app.native.generation();
-    let check = || -> Result<(), &'static str> {
-        if placement.endpoint.pid == 0 || !is_loopback_url(&placement.endpoint.url) {
-            return Err("non_local_or_unattested_endpoint");
-        }
-        let Some(binary) = app.native.binary() else {
-            return Err("no_local_daemon_lifecycle");
-        };
-        if crate::opencode::launch::wsl(&binary) {
-            return Err("wsl_daemon");
-        }
-        if channel_from_version(&placement.endpoint.version).is_none() {
-            return Err("unknown_channel");
-        }
-        Ok(())
-    };
-    match check() {
-        Ok(()) => true,
-        Err(cause) => {
-            log_fallback_once(generation, cause);
-            false
-        }
-    }
-}
-
-async fn resolve_candidate_path(
+async fn resolve_or_cached_candidate(
     app: &crate::App,
     endpoint: &crate::opencode::Endpoint,
+    endpoint_key: &EndpointKey,
 ) -> Result<(PathBuf, FileIdentity), &'static str> {
+    let cached = binding_cache().lock().unwrap_or_else(|e| e.into_inner()).candidate(endpoint_key);
+    match cached {
+        Some(CachedCandidate::LastingFallback(cause)) => return Err(cause),
+        Some(CachedCandidate::Path(canonical_path)) => {
+            let path_for_stat = canonical_path.clone();
+            let file_id = tokio::task::spawn_blocking(move || FileIdentity::read(&path_for_stat))
+                .await
+                .map_err(|_| "candidate_stat_join")?
+                .map_err(|_| "candidate_stat_failed")?;
+            return Ok((canonical_path, file_id));
+        }
+        None => {}
+    }
+
+    if endpoint.pid == 0 || !is_loopback_url(&endpoint.url) {
+        return Err("non_local_or_unattested_endpoint");
+    }
+    let Some(binary) = app.native.binary() else {
+        return Err("no_local_daemon_lifecycle");
+    };
+    if crate::opencode::launch::wsl(&binary) {
+        return Err("wsl_daemon");
+    }
     let Some(channel) = channel_from_version(&endpoint.version) else {
         return Err("unknown_channel");
     };
     let isolated = crate::bench::isolated_opencode();
     let config_path = app.native.config_path();
-    tokio::task::spawn_blocking(move || {
+    let (canonical_path, file_id) = tokio::task::spawn_blocking(move || {
         let env = if isolated {
             std::env::vars().collect()
         } else {
@@ -149,7 +168,13 @@ async fn resolve_candidate_path(
         validate_local_regular_file(&candidate).ok_or("candidate_not_local_regular_file")
     })
     .await
-    .map_err(|_| "candidate_resolve_join")?
+    .map_err(|_| "candidate_resolve_join")??;
+
+    binding_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .set_candidate(endpoint_key.clone(), CachedCandidate::Path(canonical_path.clone()));
+    Ok((canonical_path, file_id))
 }
 
 async fn fetch_message_head(
@@ -223,47 +248,45 @@ impl Drop for InterruptGuard {
     }
 }
 
-/// Attempts a native read-only SQLite outline scan for `outline` requests.
-/// Always returns the caller's `mem` permit so ownership stays bounded across fallback or drop.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn try_outline(
+/// Prepares a native outline read BEFORE reserving response memory. Returns `None` immediately
+/// (with zero config reads, HTTP probes, or memory permits) when a lasting fallback is cached.
+pub(super) async fn prepare_outline(
     app: &crate::App,
     session_id: &str,
     placement: &super::Placement,
     input: &Value,
     mode: LayoutMode,
     deadline: Instant,
-    mem: Option<OwnedSemaphorePermit>,
-) -> NativeOutcome {
+) -> Option<OutlinePlan> {
     let generation = app.native.generation();
     if !app.native.current(&placement.endpoint) {
-        return NativeOutcome::Fallback { mem };
+        return None;
     }
-    let Some(req) = parse_outline_request(input, mode) else {
-        log_fallback_once(generation, "invalid_outline_input");
-        return NativeOutcome::Fallback { mem };
-    };
-    let Some(witness) = SessionWitness::from_placement_source(placement.source()) else {
-        log_fallback_once(generation, "missing_session_witness");
-        return NativeOutcome::Fallback { mem };
-    };
-    if witness.id != session_id {
-        log_fallback_once(generation, "session_id_mismatch");
-        return NativeOutcome::Fallback { mem };
-    }
-    let (canonical_path, file_id) = match resolve_candidate_path(app, &placement.endpoint).await {
-        Ok(found) => found,
-        Err(cause) => {
-            log_fallback_once(generation, cause);
-            return NativeOutcome::Fallback { mem };
-        }
-    };
     let endpoint_key = EndpointKey {
         url: placement.endpoint.url.as_str().to_owned(),
         pid: placement.endpoint.pid,
         version: placement.endpoint.version.clone(),
         generation,
     };
+    let (canonical_path, file_id) = match resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key).await {
+        Ok(found) => found,
+        Err(cause) => {
+            record_fallback(&endpoint_key, cause);
+            return None;
+        }
+    };
+    let Some(req) = parse_outline_request(input, mode) else {
+        log_fallback_once(generation, "invalid_outline_input");
+        return None;
+    };
+    let Some(witness) = SessionWitness::from_placement_source(placement.source()) else {
+        log_fallback_once(generation, "missing_session_witness");
+        return None;
+    };
+    if witness.id != session_id {
+        log_fallback_once(generation, "session_id_mismatch");
+        return None;
+    }
     let cached =
         binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&endpoint_key, &canonical_path, &file_id);
 
@@ -274,20 +297,41 @@ pub(super) async fn try_outline(
             Some(head) => Some(head),
             None => {
                 log_fallback_once(generation, "head_witness_unavailable");
-                return NativeOutcome::Fallback { mem };
+                return None;
             }
         }
     };
+    if !app.native.current(&placement.endpoint) {
+        return None;
+    }
+    Some(OutlinePlan { endpoint_key, canonical_path, file_id, witness, head_witness, req, cold_bound: !cached })
+}
 
+/// Runs the prepared native SQLite outline scan on `spawn_blocking` while owning `mem`.
+/// Always returns the caller's `mem` permit so ownership stays bounded across fallback or drop.
+pub(super) async fn execute_outline(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    plan: OutlinePlan,
+    mem: Option<OwnedSemaphorePermit>,
+) -> NativeOutcome {
     let cancel = CancellationToken::new();
     let interrupt_slot = Arc::new(Mutex::new(None::<rusqlite::InterruptHandle>));
     let guard = InterruptGuard { cancel: cancel.clone(), handle: interrupt_slot.clone() };
-    let path_for_worker = canonical_path.clone();
-    let expected_file_id = file_id.clone();
+
+    let native_conn = app.native.clone();
+    let endpoint_arc = Arc::clone(endpoint);
+    let path_for_worker = plan.canonical_path.clone();
+    let expected_file_id = plan.file_id.clone();
+    let witness = plan.witness;
+    let head_witness = plan.head_witness;
+    let req = plan.req;
 
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn_blocking(move || {
         let result = run_blocking_outline(
+            &native_conn,
+            &endpoint_arc,
             &path_for_worker,
             &expected_file_id,
             &witness,
@@ -303,7 +347,7 @@ pub(super) async fn try_outline(
     drop(guard);
 
     let Some(Ok((outcome, mem))) = joined else {
-        log_fallback_once(generation, "worker_join_failed");
+        log_fallback_once(plan.endpoint_key.generation, "worker_join_failed");
         return NativeOutcome::Fallback { mem: None };
     };
 
@@ -311,13 +355,21 @@ pub(super) async fn try_outline(
         Ok((payload, db_time_updated)) => NativeOutcome::Ready {
             payload,
             db_time_updated,
-            ticket: NativeTicket { endpoint_key, canonical_path, file_id, cold_bound: !cached },
+            ticket: NativeTicket {
+                endpoint_key: plan.endpoint_key,
+                canonical_path: plan.canonical_path,
+                file_id: plan.file_id,
+                cold_bound: plan.cold_bound,
+            },
             mem,
         },
         Err(BlockingError::Cancelled) => NativeOutcome::Cancelled { mem },
         Err(BlockingError::Fallback(cause)) => {
-            binding_cache().lock().unwrap_or_else(|e| e.into_inner()).invalidate(&endpoint_key, &canonical_path);
-            log_fallback_once(generation, cause);
+            binding_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .invalidate(&plan.endpoint_key, &plan.canonical_path);
+            record_fallback(&plan.endpoint_key, cause);
             NativeOutcome::Fallback { mem }
         }
     }
@@ -331,20 +383,15 @@ pub(super) fn confirm_after_read(
     db_time_updated: i64,
     newest_session: &Value,
 ) -> bool {
+    let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
     if !check_after_updated(db_time_updated, newest_session) {
-        binding_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .invalidate(&ticket.endpoint_key, &ticket.canonical_path);
+        cache.invalidate(&ticket.endpoint_key, &ticket.canonical_path);
+        drop(cache);
         log_fallback_once(generation, "session_after_bound_mismatch");
         return false;
     }
     if ticket.cold_bound {
-        binding_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
-            ticket.endpoint_key.clone(),
-            ticket.canonical_path.clone(),
-            ticket.file_id.clone(),
-        );
+        cache.insert(ticket.endpoint_key.clone(), ticket.canonical_path.clone(), ticket.file_id.clone());
     }
     true
 }
@@ -354,7 +401,10 @@ enum BlockingError {
     Fallback(&'static str),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_blocking_outline(
+    native_conn: &crate::opencode::Native,
+    endpoint: &Arc<crate::opencode::Endpoint>,
     path: &std::path::Path,
     expected_file_id: &FileIdentity,
     witness: &SessionWitness,
@@ -366,6 +416,13 @@ fn run_blocking_outline(
     if cancel.is_cancelled() {
         return Err(BlockingError::Cancelled);
     }
+    // Confirm the daemon is still running immediately before opening SQLite so we do not open a
+    // stopped WAL database and trigger transient `-shm` file creation.
+    if !native_conn.current(endpoint)
+        || !u32::try_from(endpoint.pid).is_ok_and(crate::remote_control::lease::is_process_alive)
+    {
+        return Err(BlockingError::Fallback("daemon_not_alive"));
+    }
     let conn = open_readonly(path).map_err(|_| BlockingError::Fallback("sqlite_open_error"))?;
     let current_id = FileIdentity::read(path).map_err(|_| BlockingError::Fallback("file_identity_post_open"))?;
     if &current_id != expected_file_id {
@@ -376,24 +433,22 @@ fn run_blocking_outline(
     if let Ok(mut slot) = interrupt_slot.lock() {
         *slot = Some(handle);
     }
-    struct ClearInterrupt<'a>(&'a Arc<Mutex<Option<rusqlite::InterruptHandle>>>);
-    impl Drop for ClearInterrupt<'_> {
-        fn drop(&mut self) {
-            if let Ok(mut slot) = self.0.lock() {
-                *slot = None;
-            }
-        }
+    let tx_res = if cancel.is_cancelled() {
+        Err(BlockingError::Cancelled)
+    } else if conn.execute_batch("BEGIN").is_err() {
+        Err(if cancel.is_cancelled() {
+            BlockingError::Cancelled
+        } else {
+            BlockingError::Fallback("sqlite_begin_error")
+        })
+    } else {
+        let res = run_in_tx(&conn, witness, head_witness, req, &|| cancel.is_cancelled());
+        let _ = conn.execute_batch("ROLLBACK");
+        res
+    };
+    if let Ok(mut slot) = interrupt_slot.lock() {
+        *slot = None;
     }
-    let _clear = ClearInterrupt(interrupt_slot);
-    if cancel.is_cancelled() {
-        return Err(BlockingError::Cancelled);
-    }
-
-    conn.execute_batch("BEGIN").map_err(|_| {
-        if cancel.is_cancelled() { BlockingError::Cancelled } else { BlockingError::Fallback("sqlite_begin_error") }
-    })?;
-    let tx_res = run_in_tx(&conn, witness, head_witness, req, &|| cancel.is_cancelled());
-    let _ = conn.execute_batch("ROLLBACK");
     tx_res
 }
 
@@ -411,7 +466,7 @@ fn run_in_tx(
 
     let (boundary, db_time_updated) = verify_session_row(conn, witness).map_err(BlockingError::Fallback)?;
     if let Some(head) = head_witness {
-        verify_message_head(conn, &req.session_id, head).map_err(BlockingError::Fallback)?;
+        verify_message_head(conn, &req.session_id, boundary.as_deref(), head).map_err(BlockingError::Fallback)?;
     }
 
     let split = match detect_split_storage(conn) {

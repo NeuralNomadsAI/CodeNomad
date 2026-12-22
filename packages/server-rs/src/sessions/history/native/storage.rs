@@ -25,7 +25,6 @@ pub(super) enum StorageError {
 pub(super) enum SqlScalar {
     Null,
     Int(i64),
-    Float(f64),
     Text(String),
 }
 
@@ -34,20 +33,20 @@ impl Serialize for SqlScalar {
         match self {
             SqlScalar::Null => serializer.serialize_none(),
             SqlScalar::Int(v) => serializer.serialize_i64(*v),
-            SqlScalar::Float(v) => serializer.serialize_f64(*v),
             SqlScalar::Text(v) => serializer.serialize_str(v),
         }
     }
 }
 
 impl SqlScalar {
-    pub(super) fn from_value_ref(v: ValueRef<'_>) -> Self {
+    /// Converts SQLite scalar types whose JSON representation matches JS `JSON.stringify`
+    /// identically. `Real` (where `1.0` serializes differently) and `Blob` fall back to plugin.
+    pub(super) fn from_value_ref(v: ValueRef<'_>) -> Option<Self> {
         match v {
-            ValueRef::Null => SqlScalar::Null,
-            ValueRef::Integer(i) => SqlScalar::Int(i),
-            ValueRef::Real(f) => SqlScalar::Float(f),
-            ValueRef::Text(b) => SqlScalar::Text(String::from_utf8_lossy(b).into_owned()),
-            ValueRef::Blob(_) => SqlScalar::Null,
+            ValueRef::Null => Some(SqlScalar::Null),
+            ValueRef::Integer(i) => Some(SqlScalar::Int(i)),
+            ValueRef::Text(b) => std::str::from_utf8(b).ok().map(|s| SqlScalar::Text(s.to_owned())),
+            ValueRef::Real(_) | ValueRef::Blob(_) => None,
         }
     }
 }
@@ -89,7 +88,7 @@ pub(super) fn verify_base_schema(conn: &Connection) -> Result<(), StorageError> 
     };
 
     let sess_cols = col_names("session_v2")?;
-    for req in ["id", "project_id", "workspace_id", "directory", "slug", "revert", "time_created", "time_updated"] {
+    for req in ["id", "project_id", "workspace_id", "directory", "revert", "time_created", "time_updated"] {
         if !sess_cols.iter().any(|c| c == req) {
             return Err(StorageError::Fallback("unknown_session_schema"));
         }
@@ -231,7 +230,15 @@ pub(super) fn read_headers_chunk(
         ) else {
             return HeaderRead::Error("headers_column");
         };
-        let mut time_updated = SqlScalar::from_value_ref(tu_ref);
+        if !(1..=256).contains(&id.encode_utf16().count()) {
+            return HeaderRead::Error("headers_id_bounds");
+        }
+        if !(0..=MAX_SAFE_INTEGER).contains(&seq) {
+            return HeaderRead::Error("headers_seq_bounds");
+        }
+        let Some(mut time_updated) = SqlScalar::from_value_ref(tu_ref) else {
+            return HeaderRead::Error("non_integer_time_updated");
+        };
         let limit = if kind == "user" { USER_WINDOW_INPUT } else { MESSAGE_LIMIT };
         let Some(mut row_bytes) = bytes_opt else {
             return HeaderRead::BlockedUnsupported;
@@ -254,11 +261,12 @@ pub(super) fn read_headers_chunk(
                 };
                 time_updated = match merged_updated {
                     serde_json::Value::Null => SqlScalar::Null,
-                    serde_json::Value::Number(n) => {
-                        n.as_i64().map_or_else(|| SqlScalar::Float(n.as_f64().unwrap_or(0.0)), SqlScalar::Int)
-                    }
+                    serde_json::Value::Number(n) => match n.as_i64() {
+                        Some(i) => SqlScalar::Int(i),
+                        None => return HeaderRead::Error("non_integer_time_updated"),
+                    },
                     serde_json::Value::String(s) => SqlScalar::Text(s),
-                    _ => SqlScalar::Null,
+                    _ => return HeaderRead::Error("non_integer_time_updated"),
                 };
             }
         }
@@ -270,12 +278,16 @@ pub(super) fn read_headers_chunk(
 }
 
 /// Byte-identical to `checkpointDigest` in `outline-index.ts`.
-pub(super) fn checkpoint_digest(rows: &[HeaderRow], mode_tag: &str, scratch: &mut Vec<u8>) -> String {
+pub(super) fn checkpoint_digest(
+    rows: &[HeaderRow],
+    mode_tag: &str,
+    scratch: &mut Vec<u8>,
+) -> Result<String, &'static str> {
     scratch.clear();
     scratch.extend_from_slice(b"displayPartsV4:");
     scratch.extend_from_slice(mode_tag.as_bytes());
     scratch.push(b':');
-    serde_json::to_writer(&mut *scratch, rows).expect("serialize header rows");
+    serde_json::to_writer(&mut *scratch, rows).map_err(|_| "digest_serialize")?;
     let digest = Sha256::digest(&*scratch);
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
@@ -283,5 +295,5 @@ pub(super) fn checkpoint_digest(rows: &[HeaderRow], mode_tag: &str, scratch: &mu
         out.push(HEX[(b >> 4) as usize] as char);
         out.push(HEX[(b & 0xf) as usize] as char);
     }
-    out
+    Ok(out)
 }

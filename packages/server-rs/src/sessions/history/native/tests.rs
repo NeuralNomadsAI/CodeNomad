@@ -1,23 +1,30 @@
 use super::{
     binding::{
-        BindingCache, EndpointKey, FileIdentity, MessageHeadWitness, SessionWitness, channel_from_version,
-        check_after_updated, database_path_from_env, is_local_absolute_str, parse_message_head_prefix,
-        validate_local_regular_file, verify_message_head, verify_session_row,
+        BindingCache, CachedCandidate, EndpointKey, FileIdentity, channel_from_version, database_path_from_env,
+        is_lasting_fallback, is_local_absolute_str, validate_local_regular_file,
     },
     layout::{LayoutMode, OutlineRequest, OutlineResult},
     project::{ReadError, read_outline_in_tx},
-    storage::{StorageError, detect_split_storage, open_readonly, verify_base_schema},
+    storage::{MAX_SAFE_INTEGER, StorageError, detect_split_storage, open_readonly, verify_base_schema},
+    witness::{
+        MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix, verify_message_head,
+        verify_session_row,
+    },
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 const BASE_DDL: &str = "
 CREATE TABLE session_v2(
-  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, slug TEXT NOT NULL,
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT,
   directory TEXT NOT NULL, revert TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL
 );
 CREATE TABLE session_message(
@@ -47,7 +54,7 @@ fn populate_edge_fixture(conn: &Connection, split: bool) {
     if split {
         conn.execute_batch(SPLIT_DDL).unwrap();
     }
-    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'slug-1','/repo',NULL,100,200)", []).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,100,200)", []).unwrap();
 
     let add = |seq: i64, kind: &str, env: Value, parts: Vec<Value>, split_prefix: usize, ord_step: i64| {
         let id = format!("m{seq}");
@@ -131,11 +138,8 @@ fn populate_edge_fixture(conn: &Connection, split: bool) {
     m7.push(json!({"type": "tool", "id": "t3", "name": "grep"}));
     add(7, "assistant", json!({"time": {"created": 7, "completed": 8}}), m7.clone(), m7.len(), 1);
 
-    conn.execute(
-        "INSERT INTO session_v2 VALUES('s_rev','p1',NULL,'slug-r','/repo','{\"messageID\":\"r3\"}',100,200)",
-        [],
-    )
-    .unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s_rev','p1',NULL,'/repo','{\"messageID\":\"r3\"}',100,200)", [])
+        .unwrap();
     for i in 1..=4i64 {
         conn.execute(
             "INSERT INTO session_message VALUES(?,'s_rev','assistant',?,?,?,?)",
@@ -235,19 +239,18 @@ fn rejects_stale_wrong_restored_and_replaced_databases_while_allowing_live_appen
     let db_path = temp_db_path("binding");
     let conn = Connection::open(&db_path).unwrap();
     conn.execute_batch(BASE_DDL).unwrap();
-    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'slug-1','/repo',NULL,100,250)", []).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,100,250)", []).unwrap();
     conn.execute("INSERT INTO session_message VALUES('m1','s1','user',1,110,120,'{\"text\":\"hi\"}')", []).unwrap();
-    // Simulate a second message arriving after the HTTP head probe (live streaming append).
     conn.execute("INSERT INTO session_message VALUES('m2','s1','assistant',2,130,250,'{\"content\":[]}')", []).unwrap();
     drop(conn);
 
     let (canon, file_id) = validate_local_regular_file(&db_path).unwrap();
     let ro = open_readonly(&canon).unwrap();
+    // Real OpenCode 2.6.7 Session.Info shape has no `slug`.
     let mut witness = SessionWitness::from_placement_source(&json!({
         "id": "s1",
         "projectID": "p1",
         "location": { "directory": "/repo" },
-        "slug": "slug-1",
         "time": { "created": 100, "updated": 200 }
     }))
     .unwrap();
@@ -257,104 +260,112 @@ fn rejects_stale_wrong_restored_and_replaced_databases_while_allowing_live_appen
     assert_eq!(boundary, None);
     assert_eq!(db_updated, 250);
     assert!(check_after_updated(db_updated, &json!({"time": {"updated": 260}})));
-    // Witnessing m1 still passes even though m2 arrived before the SQLite snapshot.
-    assert!(verify_message_head(&ro, "s1", &MessageHeadWitness::Head { id: "m1".into(), kind: "user".into() }).is_ok());
+    assert!(
+        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m1".into(), kind: "user".into() })
+            .is_ok()
+    );
 
-    // Restored backup: daemon reports time.updated=240 < db_updated=250 -> rejected.
+    // Staged revert on the first message: Empty passes when boundary hides all rows, fails without boundary.
+    assert!(verify_message_head(&ro, "s1", Some("m1"), &MessageHeadWitness::Empty).is_ok());
+    assert_eq!(verify_message_head(&ro, "s1", None, &MessageHeadWitness::Empty), Err("head_non_empty_mismatch"));
+
+    // Restored backup / stale copy / wrong identity or directory -> rejected.
     assert!(!check_after_updated(db_updated, &json!({"time": {"updated": 240}})));
-
-    // Stale copy: daemon reports before time.updated=300 > db_updated=250 -> rejected.
     witness.time_updated = 300;
     assert_eq!(verify_session_row(&ro, &witness), Err("session_stale_db"));
     witness.time_updated = 200;
 
-    // Different profile / wrong session metadata -> rejected.
-    let mut wrong_slug = witness.clone();
-    wrong_slug.slug = "other-slug".into();
-    assert_eq!(verify_session_row(&ro, &wrong_slug), Err("session_identity_mismatch"));
+    let mut wrong_created = witness.clone();
+    wrong_created.time_created = 99;
+    assert_eq!(verify_session_row(&ro, &wrong_created), Err("session_identity_mismatch"));
 
     let mut wrong_dir = witness.clone();
     wrong_dir.directory = "/other-repo".into();
     assert_eq!(verify_session_row(&ro, &wrong_dir), Err("session_row_mismatch"));
 
-    // Stale copy missing newest message or type mismatch -> rejected.
     assert_eq!(
-        verify_message_head(&ro, "s1", &MessageHeadWitness::Head { id: "m99".into(), kind: "assistant".into() }),
+        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m99".into(), kind: "assistant".into() }),
         Err("head_missing_in_db")
     );
     assert_eq!(
-        verify_message_head(&ro, "s1", &MessageHeadWitness::Head { id: "m1".into(), kind: "assistant".into() }),
+        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m1".into(), kind: "assistant".into() }),
         Err("head_type_mismatch")
     );
-    assert_eq!(verify_message_head(&ro, "s1", &MessageHeadWitness::Empty), Err("head_non_empty_mismatch"));
     drop(ro);
 
-    // Replacing the file on disk changes file identity and invalidates the binding cache.
+    // Replacing the file changes file identity and invalidates the binding cache; lasting vs transient causes.
     let mut cache = BindingCache::default();
     let ep = EndpointKey { url: "http://127.0.0.1:4000/".into(), pid: 42, version: "2.6.7".into(), generation: 1 };
     cache.insert(ep.clone(), canon.clone(), file_id.clone());
     assert!(cache.contains(&ep, &canon, &file_id));
+    cache.set_candidate(ep.clone(), CachedCandidate::LastingFallback("unknown_session_schema"));
+    assert_eq!(cache.candidate(&ep), Some(CachedCandidate::LastingFallback("unknown_session_schema")));
+    assert!(is_lasting_fallback("unknown_session_schema") && !is_lasting_fallback("sqlite_open_error"));
 
     let replacement = db_path.with_file_name("replacement.db");
     std::fs::copy(&db_path, &replacement).unwrap();
     std::fs::remove_file(&db_path).unwrap();
     std::fs::rename(&replacement, &db_path).unwrap();
     let new_id = FileIdentity::read(&canon).unwrap();
-    assert!(new_id != file_id);
-    assert!(!cache.contains(&ep, &canon, &new_id));
-
+    assert!(new_id != file_id && !cache.contains(&ep, &canon, &new_id));
     let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
 }
 
 #[test]
-fn resolves_candidate_paths_and_refuses_non_local_or_wsl_targets() {
+fn resolves_candidate_paths_and_refuses_non_local_rooted_or_bad_channels() {
     assert_eq!(channel_from_version("2.6.7").as_deref(), Some("latest"));
+    assert_eq!(channel_from_version("v2.6.7+abc").as_deref(), Some("latest"));
     assert_eq!(channel_from_version("2.6.7-beta.2").as_deref(), Some("beta"));
     assert_eq!(channel_from_version("0.0.0-canary-123").as_deref(), Some("canary"));
-    assert_eq!(channel_from_version(""), None);
+    for bad_ver in ["", "dev", "custom", "2.6", "2.6.7.1", "2.6.7-", "2.6.x"] {
+        assert_eq!(channel_from_version(bad_ver), None, "must reject version {bad_ver:?}");
+    }
 
     let root = if cfg!(windows) { r"C:\Users\alice\data" } else { "/home/alice/data" };
-    let env = vec![("XDG_DATA_HOME".to_owned(), root.to_owned())];
+    let home = if cfg!(windows) { r"C:\Users\alice" } else { "/home/alice" };
+    let env = vec![("XDG_DATA_HOME".to_owned(), root.to_owned()), ("USERPROFILE".to_owned(), home.to_owned())];
     assert_eq!(database_path_from_env(&env, "latest"), Some(PathBuf::from(root).join("opencode").join("opencode.db")));
     assert_eq!(
         database_path_from_env(&env, "canary"),
         Some(PathBuf::from(root).join("opencode").join("opencode-canary.db"))
     );
 
-    let env_mem =
-        vec![("XDG_DATA_HOME".to_owned(), root.to_owned()), ("OPENCODE_DB".to_owned(), ":memory:".to_owned())];
-    assert_eq!(database_path_from_env(&env_mem, "latest"), None);
-
-    for bad in [
-        "relative/opencode.db",
-        r"\\server\share\opencode.db",
-        r"\\wsl$\Ubuntu\home\a\opencode.db",
-        r"\\wsl.localhost\Ubuntu\a.db",
-        ":memory:",
-        "",
-    ] {
-        assert!(!is_local_absolute_str(bad), "must reject {bad}");
+    // Set non-local XDG_DATA_HOME must refuse, never fall back to HOME.
+    for bad_xdg in [r"\\server\share\xdg", r"\\wsl$\Ubuntu\xdg", "relative/xdg"] {
+        let e = vec![
+            ("XDG_DATA_HOME".into(), bad_xdg.into()),
+            ("USERPROFILE".into(), home.into()),
+            ("HOME".into(), home.into()),
+        ];
+        assert_eq!(database_path_from_env(&e, "latest"), None, "must refuse XDG_DATA_HOME={bad_xdg}");
     }
+
+    // Rooted, drive-relative, UNC, WSL, and :memory: OPENCODE_DB must refuse, never join onto data.
+    for bad_db in [":memory:", r"\rooted.db", "/rooted.db", "C:drive-rel.db", r"\\server\share\a.db", r"\\wsl$\U\a.db"]
+    {
+        let e = vec![("XDG_DATA_HOME".into(), root.into()), ("OPENCODE_DB".into(), bad_db.into())];
+        assert_eq!(database_path_from_env(&e, "latest"), None, "must refuse OPENCODE_DB={bad_db}");
+    }
+    let rel_db = vec![("XDG_DATA_HOME".into(), root.into()), ("OPENCODE_DB".into(), "custom.db".into())];
+    assert_eq!(database_path_from_env(&rel_db, "latest"), Some(PathBuf::from(root).join("opencode").join("custom.db")));
+    assert!(!is_local_absolute_str("relative/opencode.db"));
 }
 
 #[test]
-fn malformed_split_parts_block_and_unknown_schema_falls_back_and_large_head_prefix_parses() {
-    // Unknown schema falls back instead of pretending blocked.
+fn handles_malformed_bounds_and_fallback_distinctly_from_blocked() {
     let unknown = Connection::open_in_memory().unwrap();
     unknown.execute_batch("CREATE TABLE session_v2(id TEXT PRIMARY KEY);").unwrap();
     assert_eq!(verify_base_schema(&unknown), Err(StorageError::Fallback("unknown_session_schema")));
 
-    // Malformed split part returns blocked/unsupported_storage (matching plugin).
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(BASE_DDL).unwrap();
-    conn.execute_batch(SPLIT_DDL).unwrap();
-    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'slug-1','/repo',NULL,100,200)", []).unwrap();
-    conn.execute(
-        "INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{\"time\":{\"created\":1},\"content\":[]}')",
-        [],
-    )
-    .unwrap();
-    conn.execute("INSERT INTO session_part VALUES('m1','s1',0,'tool','wrong_id',100,200,'{\"type\":\"tool\",\"id\":\"real_id\",\"name\":\"read\"}')", []).unwrap();
+    let mk = |split: bool| -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(BASE_DDL).unwrap();
+        if split {
+            c.execute_batch(SPLIT_DDL).unwrap();
+        }
+        c.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,100,200)", []).unwrap();
+        c
+    };
     let req = OutlineRequest {
         session_id: "s1".into(),
         cursor: None,
@@ -362,10 +373,56 @@ fn malformed_split_parts_block_and_unknown_schema_falls_back_and_large_head_pref
         known: Vec::new(),
         mode: LayoutMode::Tools,
     };
-    let out = read_outline_in_tx(&conn, &req, None, true, &|| false).unwrap();
-    assert!(matches!(out, OutlineResult::Blocked { reason: "unsupported_storage" }));
 
-    // Truncated >64 KiB newest-message prefix still extracts id & type (even when cut mid-UTF-8).
+    // Split malformed call_id -> blocked/unsupported_storage (matching plugin).
+    let c = mk(true);
+    c.execute("INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{\"time\":{\"created\":1},\"content\":[]}')", []).unwrap();
+    c.execute("INSERT INTO session_part VALUES('m1','s1',0,'tool','wrong_id',100,200,'{\"type\":\"tool\",\"id\":\"real_id\",\"name\":\"read\"}')", []).unwrap();
+    assert!(matches!(
+        read_outline_in_tx(&c, &req, None, true, &|| false),
+        Ok(OutlineResult::Blocked { reason: "unsupported_storage" })
+    ));
+
+    // Inline invalid JSON, object-typed content, REAL time_updated, out-of-bounds id/seq -> Fallback (not blocked).
+    for (sql, split) in [
+        ("INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{bad')", false),
+        (
+            "INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{\"content\":{\"b\":{\"type\":\"text\",\"text\":\"x\"}}}')",
+            false,
+        ),
+        ("INSERT INTO session_message VALUES('m1','s1','user',1,100,1.5,'{\"text\":\"x\"}')", false),
+        ("INSERT INTO session_message VALUES('','s1','user',1,100,200,'{\"text\":\"x\"}')", false),
+    ] {
+        let db = mk(split);
+        db.execute(sql, []).unwrap();
+        assert!(
+            matches!(read_outline_in_tx(&db, &req, None, split, &|| false), Err(ReadError::Fallback(_))),
+            "expected fallback for {sql}"
+        );
+    }
+    let db_seq = mk(false);
+    db_seq
+        .execute(
+            "INSERT INTO session_message VALUES('m1','s1','user',?,100,200,'{\"text\":\"x\"}')",
+            [MAX_SAFE_INTEGER + 1],
+        )
+        .unwrap();
+    assert!(matches!(read_outline_in_tx(&db_seq, &req, None, false, &|| false), Err(ReadError::Fallback(_))));
+
+    // Split JSON rejected by serde_json (lone UTF-16 surrogate in parsed text) but valid in SQLite -> Fallback (not blocked).
+    let db_surr = mk(true);
+    db_surr
+        .execute(
+            "INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,?)",
+            [r#"{"content":[{"type":"text","text":"\uD800"}]}"#],
+        )
+        .unwrap();
+    assert_eq!(
+        read_outline_in_tx(&db_surr, &req, None, true, &|| false).unwrap_err(),
+        ReadError::Fallback("serde_json_mismatch")
+    );
+
+    // Truncated >64 KiB newest-message prefix still extracts id & type (even cut mid-UTF-8).
     let prefix =
         format!(r#"{{"data":[{{"id":"msg_big","type":"assistant","content":[{{"text":"{}"#, "é".repeat(40_000));
     assert_eq!(
@@ -376,19 +433,33 @@ fn malformed_split_parts_block_and_unknown_schema_falls_back_and_large_head_pref
 }
 
 #[test]
-fn cancels_mid_scan_promptly_and_interrupts_sqlite() {
+fn cancels_in_progress_scan_deterministically_and_interrupts_sqlite() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(BASE_DDL).unwrap();
-    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'slug-1','/repo',NULL,100,200)", []).unwrap();
-    for seq in 1..=600i64 {
+    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,100,200)", []).unwrap();
+    conn.execute_batch("BEGIN").unwrap();
+    for seq in 1..=1500i64 {
         conn.execute(
             "INSERT INTO session_message VALUES(?,'s1','assistant',?,?,?,'{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}')",
             rusqlite::params![format!("m{seq}"), seq, seq, seq],
         )
         .unwrap();
     }
-    let cancel = AtomicBool::new(true);
-    conn.get_interrupt_handle().interrupt();
+    conn.execute_batch("COMMIT").unwrap();
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let checks = AtomicUsize::new(0);
+    let handle = conn.get_interrupt_handle();
+    let (tx_start, rx_start) = mpsc::channel::<()>();
+    let (tx_done, rx_done) = mpsc::channel::<()>();
+    let cancel_bg = Arc::clone(&cancel);
+    let interrupter = std::thread::spawn(move || {
+        rx_start.recv().unwrap();
+        cancel_bg.store(true, Ordering::SeqCst);
+        handle.interrupt();
+        tx_done.send(()).unwrap();
+    });
+
     let req = OutlineRequest {
         session_id: "s1".into(),
         cursor: None,
@@ -396,6 +467,15 @@ fn cancels_mid_scan_promptly_and_interrupts_sqlite() {
         known: Vec::new(),
         mode: LayoutMode::Tools,
     };
-    let res = read_outline_in_tx(&conn, &req, None, false, &|| cancel.load(Ordering::Relaxed));
+    let res = read_outline_in_tx(&conn, &req, None, false, &|| {
+        let n = checks.fetch_add(1, Ordering::Relaxed) + 1;
+        if n == 25 {
+            tx_start.send(()).unwrap();
+            rx_done.recv().unwrap();
+        }
+        cancel.load(Ordering::SeqCst)
+    });
+    interrupter.join().unwrap();
     assert!(matches!(res, Err(ReadError::Cancelled)));
+    assert!(checks.load(Ordering::Relaxed) < 1500, "scan must abort mid-flight, not after finishing all rows");
 }

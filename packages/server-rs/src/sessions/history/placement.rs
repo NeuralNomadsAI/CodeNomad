@@ -634,9 +634,6 @@ fn compact_placement_record(mut record: Value) -> Value {
     if let Some(revert) = record.get_mut("revert").map(Value::take) {
         out.insert("revert".into(), revert);
     }
-    if let Some(slug) = record.get_mut("slug").map(Value::take) {
-        out.insert("slug".into(), slug);
-    }
     if let Some(time) = record.get_mut("time").map(Value::take) {
         out.insert("time".into(), time);
     }

@@ -348,14 +348,12 @@ pub(crate) fn extract_session_record(raw: &[u8], id: &str, strict_id: bool) -> R
     if !obj_raw.starts_with('{') {
         return Err(());
     }
-    let (mut id_raw, mut project_raw, mut location_raw, mut revert_raw, mut slug_raw, mut time_raw) =
-        (None, None, None, None, None, None);
+    let (mut id_raw, mut project_raw, mut location_raw, mut revert_raw, mut time_raw) = (None, None, None, None, None);
     for_each_json_object_field(obj_raw, |k, v| match k {
         "id" => id_raw = Some(v),
         "projectID" => project_raw = Some(v),
         "location" => location_raw = Some(v),
         "revert" => revert_raw = Some(v),
-        "slug" => slug_raw = Some(v),
         "time" => time_raw = Some(v),
         _ => {}
     })
@@ -417,13 +415,6 @@ pub(crate) fn extract_session_record(raw: &[u8], id: &str, strict_id: bool) -> R
             return Err(());
         }
         out.insert("revert".into(), serde_json::from_str(rev).map_err(|_| ())?);
-    }
-    if let Some(v) = slug_raw
-        && v.len() <= 1024
-        && let Some(s) = parse_string(v)
-        && s.len() <= 256
-    {
-        out.insert("slug".into(), Value::String(s));
     }
     if let Some(t) = time_raw {
         let t = t.trim();
