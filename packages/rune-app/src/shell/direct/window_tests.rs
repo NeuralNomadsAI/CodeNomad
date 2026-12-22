@@ -335,3 +335,115 @@ fn authors_and_layout_are_clear_in_french_ltr_hebrew_rtl_and_mobile() {
     assert!(text_inside(&mobile, "direct-msg-author-dmsg_am").contains("Orion"));
     assert!(text_inside(&mobile, "direct-msg-author-dmsg_um").contains("Vous"));
 }
+
+#[test]
+fn resize_edge_cases_immediate_frame_clamping_reset_and_scrollbar_clearance() {
+    use rune_theme_codenomad::floating_window::{ResizeEdge, WindowResize};
+
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| open_inbox(s, tx));
+    settle(&mut rt);
+
+    let initial = bounds_of(&rt, theme::PANEL_KEY);
+    let initial_right = initial[0] + initial[2];
+
+    // 1. Resize handles must stay strictly disjoint from the inner 4..8 px hover scrollbar thumb band.
+    let left_handle = bounds_of(&rt, theme::RESIZE_LEFT_KEY);
+    let right_handle = bounds_of(&rt, theme::RESIZE_RIGHT_KEY);
+    assert!(
+        left_handle[2] <= 4.01 && right_handle[2] <= 4.01,
+        "resize handles must be <= 4 px wide (left={left_handle:?}, right={right_handle:?})"
+    );
+    let inner_left = initial[0] + 1.0;
+    let inner_right = initial[0] + initial[2] - 1.0;
+    assert!(
+        left_handle[0] + left_handle[2] <= inner_left + 4.01,
+        "left resize handle must not intrude into RTL scrollbar thumb band [inner_left+4..+8]: {left_handle:?} vs {initial:?}"
+    );
+    assert!(
+        right_handle[0] >= inner_right - 4.01,
+        "right resize handle must not intrude into LTR scrollbar thumb band [inner_right-8..-4]: {right_handle:?} vs {initial:?}"
+    );
+
+    // 2. Widen from left edge, then narrow back and verify immediate SINGLE frame has zero right-edge jump.
+    drag_key(&mut rt, theme::RESIZE_LEFT_KEY, -300.0, 0.0);
+    let widened = bounds_of(&rt, theme::PANEL_KEY);
+    assert!((widened[2] - 700.0).abs() < 4.0);
+    rt.update(|s, tx| {
+        theme::resize_width(
+            &mut s.shell.direct.floating,
+            WindowResize::Start(ResizeEdge::Left),
+            tx,
+        );
+    });
+    rt.update(|s, tx| {
+        theme::resize_width(
+            &mut s.shell.direct.floating,
+            WindowResize::Move(ResizeEdge::Left, 300.0),
+            tx,
+        );
+    });
+    // Single frame check (before settle!) must already keep right edge pinned with zero jitter.
+    rt.frame(1.0 / 60.0);
+    let single_frame_narrow = bounds_of(&rt, theme::PANEL_KEY);
+    assert!(
+        (single_frame_narrow[2] - 400.0).abs() < 2.0
+            && ((single_frame_narrow[0] + single_frame_narrow[2]) - initial_right).abs() < 2.0,
+        "left-edge narrowing must keep right edge pinned on the immediate frame (expected right={initial_right}, got {single_frame_narrow:?})"
+    );
+
+    // 3. Non-finite delta is ignored; cancelling resize restores exact prior (position, width) on single frame.
+    rt.update(|s, tx| {
+        theme::resize_width(
+            &mut s.shell.direct.floating,
+            WindowResize::Move(ResizeEdge::Left, f32::NAN),
+            tx,
+        );
+    });
+    rt.update(|s, tx| {
+        theme::resize_width(
+            &mut s.shell.direct.floating,
+            WindowResize::End(ResizeEdge::Left, None),
+            tx,
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    let cancelled = bounds_of(&rt, theme::PANEL_KEY);
+    assert!(
+        (cancelled[0] - widened[0]).abs() < 2.0 && (cancelled[2] - widened[2]).abs() < 2.0,
+        "cancelled resize must restore prior position and width on the immediate frame (widened={widened:?}, cancelled={cancelled:?})"
+    );
+
+    // 4. Narrow to min width (320 px) from left edge, then Reset restores default width (400 px)
+    //    AND default right-edge anchor without 1-frame viewport overflow.
+    settle(&mut rt);
+    drag_key(&mut rt, theme::RESIZE_LEFT_KEY, 900.0, 0.0);
+    let narrowed_min = bounds_of(&rt, theme::PANEL_KEY);
+    assert!(
+        (narrowed_min[2] - theme::DESKTOP_MIN_WIDTH).abs() < 2.0,
+        "narrowing must clamp to DESKTOP_MIN_WIDTH: {narrowed_min:?}"
+    );
+    rt.update(|s, tx| {
+        theme::resize_width(&mut s.shell.direct.floating, WindowResize::Reset, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    let after_reset = bounds_of(&rt, theme::PANEL_KEY);
+    assert!(
+        (after_reset[2] - theme::DESKTOP_WIDTH).abs() < 2.0
+            && after_reset[0] + after_reset[2] <= 1100.0 - 4.0
+            && ((after_reset[0] + after_reset[2]) - initial_right).abs() < 2.0,
+        "width reset after left-edge-only resize must restore default width and right-edge anchor with zero overflow (initial={initial:?}, reset={after_reset:?})"
+    );
+
+    // 5. RTL Hebrew right-edge widening keeps left edge pinned and stays clear of RTL scrollbar.
+    let mut he = runtime_with(hebrew, (1100.0, 800.0));
+    he.update(|s, tx| open_inbox(s, tx));
+    settle(&mut he);
+    let he_init = bounds_of(&he, theme::PANEL_KEY);
+    drag_key(&mut he, theme::RESIZE_RIGHT_KEY, 180.0, 0.0);
+    let he_wide = bounds_of(&he, theme::PANEL_KEY);
+    assert!(
+        (he_wide[0] - he_init[0]).abs() < 2.0 && (he_wide[2] - (he_init[2] + 180.0)).abs() < 4.0,
+        "RTL right-edge resize must widen while pinning left edge (init={he_init:?}, wide={he_wide:?})"
+    );
+}

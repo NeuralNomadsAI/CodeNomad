@@ -39,6 +39,7 @@ type ActiveResize = (ResizeEdge, [f32; 2], f32, Option<[f32; 2]>, Option<f32>);
 pub struct FloatingWindow {
     position: Option<[f32; 2]>,
     width: Option<f32>,
+    user_dragged: bool,
     host_origin: [f32; 2],
     viewport: [f32; 2],
     frame: Rc<Cell<[f32; 4]>>,
@@ -63,6 +64,7 @@ impl FloatingWindow {
     pub fn reset(&mut self) {
         self.position = None;
         self.width = None;
+        self.user_dragged = false;
         self.drag = None;
         self.resize = None;
         self.frame.set([0.0; 4]);
@@ -156,19 +158,28 @@ impl FloatingWindow {
                     tx.live_only();
                     return;
                 };
-                let next = at
-                    .filter(|[dx, dy]| *dx != 0.0 || *dy != 0.0)
+                let committed = at.filter(|[dx, dy]| {
+                    dx.is_finite() && dy.is_finite() && (*dx != 0.0 || *dy != 0.0)
+                });
+                let next = committed
                     .map(|[dx, dy]| {
                         let raw = [x + dx, y + dy];
                         if let Some(pin) = self.last_pin.get() {
                             let [_, _, fw, fh] = self.frame.get();
-                            let w = if fw > 0.0 { fw } else { pin.fallback_width };
+                            let w = if pin.fallback_width > 0.0 && pin.fallback_width.is_finite() {
+                                pin.fallback_width
+                            } else {
+                                fw
+                            };
                             clamp_position(raw, [w, fh.max(0.0)], pin.viewport, pin.inset)
                         } else {
                             raw
                         }
                     })
                     .or(original);
+                if committed.is_some() {
+                    self.user_dragged = true;
+                }
                 if self.position == next {
                     tx.live_only();
                 } else {
@@ -226,6 +237,13 @@ impl FloatingWindow {
                 }
             }
         };
+        let current_viewport_w = || {
+            if self.viewport[0] > 0.0 {
+                self.viewport[0]
+            } else {
+                self.last_pin.get().map(|p| p.viewport[0]).unwrap_or(0.0)
+            }
+        };
         match gesture {
             WindowResize::Start(edge) => {
                 let [fx, fy, fw, _] = self.frame.get();
@@ -247,27 +265,17 @@ impl FloatingWindow {
                 self.resize = Some((edge, start_pos, start_w, self.position, self.width));
                 tx.live_only();
             }
-            WindowResize::Move(edge, dx) => {
+            WindowResize::Move(_, dx) => {
                 let Some((active_edge, start_pos, start_w, _, _)) = self.resize else {
                     tx.live_only();
                     return;
                 };
-                let vw = self
-                    .last_pin
-                    .get()
-                    .map(|p| p.viewport[0])
-                    .unwrap_or(self.viewport[0]);
-                let (next_pos, next_w) = resolve(
-                    if active_edge == edge {
-                        edge
-                    } else {
-                        active_edge
-                    },
-                    start_pos,
-                    start_w,
-                    dx,
-                    vw,
-                );
+                if !dx.is_finite() {
+                    tx.live_only();
+                    return;
+                }
+                let (next_pos, next_w) =
+                    resolve(active_edge, start_pos, start_w, dx, current_viewport_w());
                 let next_pos = Some(next_pos);
                 let next_w = Some(next_w);
                 if self.position == next_pos && self.width == next_w {
@@ -278,30 +286,16 @@ impl FloatingWindow {
                     tx.instant();
                 }
             }
-            WindowResize::End(edge, at) => {
+            WindowResize::End(_, at) => {
                 let Some((active_edge, start_pos, start_w, orig_pos, orig_w)) = self.resize.take()
                 else {
                     tx.live_only();
                     return;
                 };
                 let (next_pos, next_w) = match at {
-                    Some(dx) if dx != 0.0 => {
-                        let vw = self
-                            .last_pin
-                            .get()
-                            .map(|p| p.viewport[0])
-                            .unwrap_or(self.viewport[0]);
-                        let (pos, w) = resolve(
-                            if active_edge == edge {
-                                edge
-                            } else {
-                                active_edge
-                            },
-                            start_pos,
-                            start_w,
-                            dx,
-                            vw,
-                        );
+                    Some(dx) if dx.is_finite() && dx != 0.0 => {
+                        let (pos, w) =
+                            resolve(active_edge, start_pos, start_w, dx, current_viewport_w());
                         (Some(pos), Some(w))
                     }
                     _ => (orig_pos, orig_w),
@@ -316,7 +310,9 @@ impl FloatingWindow {
             }
             WindowResize::Reset => {
                 self.resize = None;
-                if self.width.take().is_some() {
+                let cleared_width = self.width.take().is_some();
+                let cleared_pos = !self.user_dragged && self.position.take().is_some();
+                if cleared_width || cleared_pos {
                     tx.instant();
                 } else {
                     tx.live_only();
@@ -334,10 +330,10 @@ impl FloatingWindow {
         inset: f32,
     ) -> [f32; 2] {
         let [_, _, measured_w, measured_h] = self.frame.get();
-        let w = if measured_w > 0.0 {
-            measured_w
-        } else {
+        let w = if fallback_width > 0.0 && fallback_width.is_finite() {
             fallback_width
+        } else {
+            measured_w
         };
         let h = measured_h.max(0.0);
         let desired = self.position.unwrap_or(default_pos);
@@ -346,7 +342,7 @@ impl FloatingWindow {
             desired,
             pinned,
             viewport,
-            fallback_width,
+            fallback_width: w,
             inset,
         }));
         pinned
@@ -374,6 +370,7 @@ pub fn drag_surface<S: 'static>(
 }
 
 /// Thin pointer/touch edge handle for widening or narrowing a desktop floating window.
+/// Sized to `4 px` so it stays strictly outside the `4..8 px` inner hover-scrollbar thumb band.
 pub fn horizontal_resize_handle<S: 'static>(
     key: &'static str,
     edge: ResizeEdge,
@@ -382,7 +379,7 @@ pub fn horizontal_resize_handle<S: 'static>(
     let on_reset = on_resize.clone();
     let base = rune::el()
         .key(key)
-        .w(6.0)
+        .w(4.0)
         .full_height()
         .cursor(rune::Cursor::ResizeColumn)
         .preserve_focus_on_press(true)
