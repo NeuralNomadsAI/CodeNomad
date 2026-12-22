@@ -7,10 +7,12 @@ impl Persistence {
     pub fn begin_startup_mutation(
         &mut self,
         current_revision: u64,
+        preview_revision: u64,
         documents: &Documents,
         outlines: &mut super::super::outlines::Cache,
     ) {
         self.mutating = true;
+        self.preview_history_base = preview_revision;
         self.loaded = None;
         self.loading = false;
         self.saving = None;
@@ -39,6 +41,7 @@ impl Persistence {
     pub(in super::super) fn poll_profile_policy(
         &mut self,
         revision: u64,
+        preview_revision: u64,
         documents: &Documents,
         outlines: &mut super::super::outlines::Cache,
         wake: rune::Waker,
@@ -86,7 +89,7 @@ impl Persistence {
         else {
             return changed;
         };
-        self.begin_startup_mutation(revision, documents, outlines);
+        self.begin_startup_mutation(revision, preview_revision, documents, outlines);
         let (out, input) = bounded(1);
         self.resetting_profile = Some(input);
         crate::platform::spawn(async move {

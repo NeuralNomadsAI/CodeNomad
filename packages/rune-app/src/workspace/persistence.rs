@@ -85,6 +85,8 @@ pub(super) struct Persistence {
     attempted_preview_history: u64,
     preview_history_dirty_revision: u64,
     preview_history_due: f64,
+    /// Navigation recorded when the current clear or restore change started.
+    preview_history_base: u64,
     cleared_revision: Option<u64>,
     cleared_file_drafts_revision: Option<u64>,
     mutation_baseline: Option<(u64, u64, u64)>,
@@ -140,6 +142,7 @@ impl Persistence {
             attempted_preview_history: 0,
             preview_history_dirty_revision: 0,
             preview_history_due: 0.0,
+            preview_history_base: 0,
             cleared_revision: None,
             cleared_file_drafts_revision: None,
             mutation_baseline: None,

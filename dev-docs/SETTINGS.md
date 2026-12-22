@@ -103,9 +103,11 @@ For a message with an attachment, follow the
 
 Check `preview_history_ok` in the [startup command](../packages/rune-app/src/settings/startup_state.rs),
 then inspect the next `preview-history.json`. The [desktop fixture](../packages/rune-app/src/settings/view/tests/palettes_startup.rs)
-starts with two histories. Clear removes the file. After `ses_open`
-navigates and the window exits, the file contains only that page's two
-addresses.
+starts with two histories. Clear removes the file. `ses_open` navigates
+while Clear is running; after the window exits, the file contains only
+that page's two addresses. [Persistence](../packages/rune-app/src/workspace/persistence/preview_history.rs)
+compares the page's navigation with the revision recorded when Clear
+started, so a visit made before the result arrives is still saved.
 
 The [preview host](../packages/rune-app/src/preview/history.rs) keeps the
 history of each owned page, including hidden and floating previews.

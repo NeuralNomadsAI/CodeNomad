@@ -94,6 +94,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let cleared_transcripts = {
         changed |= ui.persistence.poll_profile_policy(
             ui.revision,
+            s.preview.history_revision(),
             &s.documents,
             &mut s.saved_outlines,
             s.wake.clone(),
@@ -104,7 +105,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         if ui.persistence.take_cleared_preview_history() {
             s.preview.discard_saved_histories();
-            ui.mark_preview_history_cleared(s.preview.history_revision());
+            ui.mark_preview_history_cleared();
         }
         cleared
     };
