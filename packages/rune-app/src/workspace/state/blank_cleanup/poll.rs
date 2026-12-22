@@ -39,10 +39,23 @@ fn sweep_current(ui: &Ui, index: usize, s: &State, sweep: &Sweep) -> bool {
         .is_some_and(|conn| conn.client.same_connection(&sweep.backend.client))
 }
 
-fn remove_deleted_session(ui: &mut Ui, s: &mut State, session_id: &str) {
+fn remove_deleted_session(ui: &mut Ui, s: &mut State, source: &Backend, session_id: &str) {
+    if source.client.server_identity_mismatch() {
+        return;
+    }
+    let server = source.client.server_identity();
     for (index, entry) in ui.entries.iter_mut().enumerate() {
-        // sweep_current verified the launcher's connection before accepting the deletion.
-        if !strip::matches_launcher_host(entry, s) {
+        // A confirmed write still belongs to its connection after the last stream closes.
+        let matches = match &entry.binding {
+            Some(target) => {
+                target.base == source.base
+                    && !target.client.server_identity_mismatch()
+                    && (target.client.same_connection(&source.client)
+                        || server.is_some_and(|id| target.client.server_identity() == Some(id)))
+            }
+            None => strip::matches_launcher_host(entry, s),
+        };
+        if !matches {
             continue;
         }
         entry.idle_markers.remove(session_id);
@@ -176,7 +189,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx
                     }
                     Step::Dispatch => {
                         sweep.deleted_count += 1;
-                        removed.push(in_flight.session_id);
+                        removed.push((sweep.backend.clone(), in_flight.session_id));
                         changed = true;
                     }
                 },
@@ -219,8 +232,8 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx
         }
     }
 
-    for session_id in removed {
-        remove_deleted_session(ui, s, &session_id);
+    for (source, session_id) in removed {
+        remove_deleted_session(ui, s, &source, &session_id);
     }
     for (backend, count) in toasts {
         let key = if count == 1 {
