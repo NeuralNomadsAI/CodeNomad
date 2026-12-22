@@ -90,6 +90,11 @@ per card across at most 8 cards, trimming on UTF-8 and ANSI escape boundaries
 (`crates/codenomad-client/src/background_shells.rs`,
 `packages/rune-app/src/chat/tools/live_shell.rs`).
 
+Tool output scrolls inside its card above 15 lines (30 for file edits). Shell output
+shows up to 30 lines within 45% of the window height, never less than 15, and follows
+the newest line while the command runs (`shell_output_pane` in
+`crates/rune-theme-codenomad/src/tool_card.rs`).
+
 ## Agent conventions
 
 - Apply the budget at the display boundary. Preserve part identity across

@@ -259,39 +259,46 @@ pub(super) fn render_output_section(
                                 .nth(TOOL_LIMIT)
                                 .is_none());
                     let fallback = || {
-                        let pane = crate::chat::reading::inner_scroller(
-                            tool_card::tool_pane(
-                                window(
-                                    s,
-                                    output_key.clone(),
-                                    &parts,
-                                    document::search_limit_for(s, key, query),
-                                    |shown, units| {
-                                        if shell && !probe && tool.status == "running" {
-                                            s.transcript_display.live_ansi(key, shown, wrap, query)
-                                        } else if shell
-                                            && (ansi::present(shown)
-                                                || shown
-                                                    .split('\r')
-                                                    .skip(1)
-                                                    .any(|tail| !tail.starts_with('\n')))
-                                        {
-                                            ansi::search_code(shown, wrap, query)
-                                        } else {
-                                            tool_card::search_code(
-                                                shown,
-                                                lang,
-                                                highlight && units <= HIGHLIGHT_LIMIT,
-                                                wrap,
-                                                query,
-                                            )
-                                        }
-                                    },
-                                ),
-                                matches!(tool.name.as_str(), "edit" | "write" | "patch"),
-                            ),
-                            !wrap,
+                        let content = window(
+                            s,
+                            output_key.clone(),
+                            &parts,
+                            document::search_limit_for(s, key, query),
+                            |shown, units| {
+                                if shell && !probe && tool.status == "running" {
+                                    s.transcript_display.live_ansi(key, shown, wrap, query)
+                                } else if shell
+                                    && (ansi::present(shown)
+                                        || shown
+                                            .split('\r')
+                                            .skip(1)
+                                            .any(|tail| !tail.starts_with('\n')))
+                                {
+                                    ansi::search_code(shown, wrap, query)
+                                } else {
+                                    tool_card::search_code(
+                                        shown,
+                                        lang,
+                                        highlight && units <= HIGHLIGHT_LIMIT,
+                                        wrap,
+                                        query,
+                                    )
+                                }
+                            },
                         );
+                        let pane = if shell {
+                            tool_card::shell_output_pane(
+                                content,
+                                tool.status == "running" && !active,
+                            )
+                            .key(format!("{output_key}-scroll"))
+                        } else {
+                            tool_card::tool_pane(
+                                content,
+                                matches!(tool.name.as_str(), "edit" | "write" | "patch"),
+                            )
+                        };
+                        let pane = crate::chat::reading::inner_scroller(pane, !wrap);
                         if rich_diff {
                             transcript::code_block_frame(
                                 Some(lang),
@@ -325,7 +332,11 @@ pub(super) fn render_output_section(
                             fallback,
                         ));
                     } else {
-                        push_section(block, has_body_content, fallback());
+                        // Keyed on the block's own child: opening the input above must not
+                        // reset the output's scroll position.
+                        let mut section = col().full_width().key(format!("{output_key}-section"));
+                        push_section(&mut section, has_body_content, fallback());
+                        *block = std::mem::replace(block, col()).child(section);
                     }
                 }
             }

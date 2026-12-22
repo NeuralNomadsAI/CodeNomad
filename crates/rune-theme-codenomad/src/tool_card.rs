@@ -286,7 +286,7 @@ pub fn rail_wrap_button<S: 'static>(
         .build()
 }
 
-fn bounded_tool_pane(content: El, large: bool, max_height: Option<f32>) -> El {
+fn bounded_tool_pane(content: El, large: bool, max_height: Option<f32>, stick_bottom: bool) -> El {
     let default_max = tool_lines(if large { 30 } else { 15 });
     let max_h = max_height
         .filter(|h| h.is_finite() && *h > 0.0)
@@ -294,22 +294,29 @@ fn bounded_tool_pane(content: El, large: bool, max_height: Option<f32>) -> El {
     col()
         .w_full()
         .max_h(max_h)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
+        .scroll(ScrollSpec { stick_bottom })
         .child(content)
+}
+
+/// Shell output: up to 30 lines, but at most 45% of the window so the conversation around it
+/// stays visible, and never less than the compact 15. The window is the reference because the
+/// conversation's own height changes while a prompt is being typed. `follow` keeps the newest
+/// line in view until the reader scrolls up.
+pub fn shell_output_pane(content: El, follow: bool) -> El {
+    let max_h = rune::memo::window_height().map(|h| (h * 0.45).max(tool_lines(15)));
+    bounded_tool_pane(content, true, max_h, follow)
 }
 
 /// Bounded scrollable tool output container (15 compact / 30 large lines at Solid's 1.4em unit).
 pub fn tool_pane(content: El, large: bool) -> El {
-    bounded_tool_pane(content, large, None)
+    bounded_tool_pane(content, large, None, false)
 }
 
 /// Keyboard-focusable bounded scrollable reading pane (`role="region"` with localized label, inset
 /// focus ring, and outer viewport height cap so keyboard paging stays inside an enclosing scroll
 /// region without skipping clipped lines).
 pub fn readable_tool_pane(content: El, large: bool, label: &str, max_height: f32) -> El {
-    let pane = bounded_tool_pane(content, large, Some(max_height))
+    let pane = bounded_tool_pane(content, large, Some(max_height), false)
         .role("region")
         .label(label)
         .focusable(true);
