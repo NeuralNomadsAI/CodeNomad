@@ -603,7 +603,7 @@ selection into the second occurrence detaches it.
 
 ### Which file dialog can release Send?
 
-Open **Attach files** on a native host. While the dialog is open,
+Choose **Attach file…** on a native host. While the dialog is open,
 [`can_send`](../packages/rune-app/src/composer/actions/send.rs) sees the
 device as busy. The [picker tests](../packages/rune-app/src/composer/device_picker.rs)
 show why `finish_choose` checks two identities in order:
