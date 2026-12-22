@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# bash install/tests/regression_install.sh [pinned Bun path] (also runs under Git Bash)
+# bash install/tests/regression_install.sh [cnrs-release path] (also runs under Git Bash; or CNRS_RELEASE=...)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+tool=${1:-${CNRS_RELEASE:-cnrs-release}}
+tool=$(command -v "$tool") || { echo "cnrs-release not found: $tool" >&2; exit 2; }
 sandbox=$(mktemp -d "$here/service.XXXXXXXX")
 trap 'rm -rf "$sandbox"' EXIT
 work=$sandbox/linux
 export TMPDIR=$work HOME=$work CNRS_HOME=$work/home CNRS_CONFIG=$work/config CNRS_STATE=$work/state
 export uuid=ec7a951b-779c-411a-88df-24e64c907cbf
-mkdir -p "$CNRS_HOME/releases/A" "$CNRS_HOME/opencode/current/bin" "$CNRS_CONFIG" "$CNRS_STATE/host.data"
-export TEST_BUN=${1:-bun}
-printf '#!/bin/bash\nexec "$TEST_BUN" "$@"\n' > "$CNRS_HOME/opencode/current/bin/opencode"
-chmod +x "$CNRS_HOME/opencode/current/bin/opencode"
-cp "$here/../service-identity.mjs" "$sandbox/"
+mkdir -p "$CNRS_HOME/bin" "$CNRS_HOME/releases/A" "$CNRS_HOME/opencode/current/bin" "$CNRS_CONFIG" "$CNRS_STATE/host.data"
+cp "$tool" "$CNRS_HOME/bin/cnrs-release"
+chmod +x "$CNRS_HOME/bin/cnrs-release"
 cp "$here"/../linux/{common,health,update,rollback,install,check-private}.sh "$work/"
 cat >> "$work/common.sh" <<'STUB'
 
@@ -132,13 +132,18 @@ cat > "$work/health.sh" <<'STUB'
 [[ $(cat "$HOME/active") == "$(cat "$CNRS_HOME/current")" ]] || exit 1
 [[ $scenario == I4 || $scenario == control-current || $(cat "$HOME/active") == A ]]
 STUB
-for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I5; do
+for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I5 old-tool; do
   echo A > "$work/active"
   echo A > "$CNRS_HOME/current"
   echo P > "$CNRS_HOME/previous"
   : > "$work/restarts"
   : > "$work/verified"
   rc=0
+  if [[ $scenario == old-tool ]]; then
+    mv "$CNRS_HOME/bin/cnrs-release" "$work/cnrs-release.real"
+    printf '#!/bin/sh\necho "cnrs-release: usage: old" >&2\nexit 1\n' > "$CNRS_HOME/bin/cnrs-release"
+    chmod +x "$CNRS_HOME/bin/cnrs-release"
+  fi
   if [[ $scenario == I4-prior ]]; then echo P > "$CNRS_HOME/prior"; fi
   if [[ $scenario == I4* || $scenario == I5-manual || $scenario == control-current ]]; then
     echo B > "$CNRS_HOME/current"
@@ -147,6 +152,9 @@ for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I
   fi
   if [[ $scenario == I5-manual ]]; then bash "$work/rollback.sh" || rc=$?
   else bash "$work/update.sh" B || rc=$?; fi
+  if [[ $scenario == old-tool ]]; then
+    mv -f "$work/cnrs-release.real" "$CNRS_HOME/bin/cnrs-release"
+  fi
   current=$(cat "$CNRS_HOME/current")
   previous=$(cat "$CNRS_HOME/previous" 2>/dev/null || true)
   active=$(cat "$work/active")
@@ -157,6 +165,7 @@ for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I
     I4) check test "$rc:$current:$previous:$active" = 0:B:A:B ;;
     I4-failed) check test "$rc:$current:$previous:$active" = 2:A::A ;;
     I5*) check test "$rc:$current:$(grep -c '^A$' "$work/restarts"):$(cat "$work/verified")" = 1:B:0:staged ;;
+    old-tool) check test "$rc:$current:$previous:$active:$(cat "$work/restarts")" = 1:A:P:A: ;;
   esac
 done
 

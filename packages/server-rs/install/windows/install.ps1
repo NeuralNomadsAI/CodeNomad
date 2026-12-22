@@ -20,6 +20,8 @@ foreach ($dir in $L.Run, $L.Bin, $L.OpenCode) { New-Item -ItemType Directory -Fo
 Protect-Folder $L.Config; Protect-Folder $L.State
 if (!(Get-Trust $L | Where-Object { Test-Path $_ }) -and (!$PublicKey -or !$Tools)) { throw 'first install needs -PublicKey and -Tools' }
 if ($Tools) {
+  $candidate = Join-Path $Tools 'cnrs-release.exe'
+  if (!(Test-IdentityTool $candidate)) { throw "tool $candidate lacks identity support: rebuild cnrs-release.exe" }
   foreach ($name in 'cnrs-release.exe', 'cnrs-supervisor.exe') {
     $source = Join-Path $Tools $name; $target = Join-Path $L.Bin $name
     if (!(Test-Path $target) -or (Get-FileHash $source).Hash -ne (Get-FileHash $target).Hash) {
@@ -29,6 +31,7 @@ if ($Tools) {
     }
   }
 }
+Assert-IdentityTool $L
 if ($PublicKey) {
   # First install: pins the key at serial 0. Later: the key must be the pinned one
   # (after a rotation, the announced key); refused when releases are staged

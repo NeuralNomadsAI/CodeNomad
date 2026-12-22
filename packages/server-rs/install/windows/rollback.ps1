@@ -2,6 +2,7 @@
 param([Parameter(Mandatory)][string]$Root)
 . (Join-Path $PSScriptRoot 'common.ps1')
 $L = Get-Layout $Root
+Assert-IdentityTool $L
 $running = Get-Pointer $L 'current'; $target = Get-Pointer $L 'previous'
 Assert-RollbackTarget $L $target
 Set-Pointer $L 'current' $target

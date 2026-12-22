@@ -8,9 +8,12 @@ $L = Get-Layout $Root
 $port = (Read-Env (Join-Path $L.Config 'install.conf'))['PORT']
 $backendEnv = Join-Path $L.Config 'codenomad-rs.env'
 $password = (Read-Env $backendEnv)['CNRS_SERVER_PASSWORD']
-$native = Get-ServiceCli $L
-$identityScript = Join-Path $PSScriptRoot '..\service-identity.mjs'
+$verifier = Join-Path $L.Bin 'cnrs-release.exe'
 $version = Get-Pointer $L 'current'
+if (!(Test-IdentityTool $verifier)) {
+  [ordered]@{ healthy = $false; version = $version; reason = 'installed cnrs-release.exe lacks identity support: rerun install.ps1 ... -Tools <folder>' } | ConvertTo-Json -Compress
+  exit 1
+}
 $expected = [IO.Path]::GetFullPath((Join-Path $L.Releases "$version\codenomad-rs.exe"))
 $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
 function Get-RequestTimeout {
@@ -41,11 +44,8 @@ while ([DateTime]::UtcNow -lt $deadline) {
   } catch { $reason = 'meta unavailable'; continue }
   $releaseVersion = ([IO.File]::ReadAllText((Join-Path $L.Releases "$version\VERSION"))).Trim()
   if ("$($meta.serverVersion)" -ne $releaseVersion) { $reason = 'serverVersion differs from the current release VERSION'; continue }
-  $saved = $env:BUN_BE_BUN
-  try {
-    $env:BUN_BE_BUN = '1'
-    $identity = & $native --no-env-file --no-install $identityScript $L.State $backendEnv 2>$null
-  } finally { $env:BUN_BE_BUN = $saved }
+  $global:LASTEXITCODE = 0
+  $identity = "$(& $verifier identity $L.State $backendEnv windows 2>$null)".Trim()
   if ($LASTEXITCODE -or !$identity -or $identity -cne $meta.PSObject.Properties['serverId']?.Value) {
     $reason = 'serverId missing or differs from configuration'; continue
   }

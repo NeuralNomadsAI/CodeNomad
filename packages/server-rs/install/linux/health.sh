@@ -4,6 +4,11 @@
 # authenticated /api/meta with the persisted serverId and report its bundled
 # plugins provisioned by this very process. Prints one JSON line; exit 1 otherwise.
 source "$(dirname "$0")/common.sh"
+if ! has_identity_tool; then
+  jq -cn --arg reason "installed cnrs-release lacks identity support: rerun install.sh ... --verifier <cnrs-release>" \
+    --arg version "$(linked_version current || echo none)" '{healthy:false,$version,$reason}'
+  exit 1
+fi
 deadline=$(( $(date +%s) + ${1:-45} ))
 port=$(conf PORT)
 password=$(sed -n 's/^CNRS_SERVER_PASSWORD=//p' "$CNRS_CONFIG/codenomad-rs.env")
@@ -30,8 +35,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   meta=$(request -b "$jar" "http://127.0.0.1:$port/api/meta" 2>/dev/null) || { reason="meta unavailable"; continue; }
   [ "$(jq -r .serverVersion <<<"$meta")" = "$(cat "$CNRS_HOME/current/VERSION")" ] || { reason="serverVersion differs from the current release VERSION"; continue; }
   server=$(jq -r .serverId <<<"$meta")
-  identity=$(BUN_BE_BUN=1 "$CNRS_HOME/opencode/current/bin/opencode" --no-env-file --no-install \
-    "$(dirname "$0")/../service-identity.mjs" "$CNRS_STATE" "$CNRS_CONFIG/codenomad-rs.env" systemd 2>/dev/null) &&
+  identity=$("$VERIFIER" identity "$CNRS_STATE" "$CNRS_CONFIG/codenomad-rs.env" systemd 2>/dev/null) &&
     [ -n "$identity" ] && [ "$server" = "$identity" ] || { reason="serverId missing or differs from configuration"; continue; }
   status=$CNRS_STATE/host.data/plugin-provision.json
   [ -f "$status" ] && jq -e --argjson pid "$pid" '.state=="provisioned" and .pid==$pid and (.features|length)==.expected' "$status" >/dev/null \

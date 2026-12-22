@@ -6,6 +6,7 @@
 source "$(dirname "$0")/common.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -eq 1 ] || die "usage: update.sh <release>"
+require_identity_tool
 version=$(stage_release "$1")
 running=$(linked_version current) || die "not installed: run install.sh"
 previous=$(linked_version previous 2>/dev/null || true)

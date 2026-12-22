@@ -7,11 +7,14 @@
 //!   cnrs-release admit|commit <release> <trust> <trust copy> <releases>
 //!   cnrs-release staged <release> <trust> <trust copy>   local rollback target
 //!   cnrs-release status <trust> <trust copy>
+//!   cnrs-release identity <state> <env file> <systemd|windows>   prints persisted serverId
+//!   cnrs-release identity --check                confirms identity support
 //! The signature covers SHA256SUMS; its trusted comment binds the version.
 //! Verification also requires every file of the release to be listed (an
 //! unlisted file, such as a planted DLL beside the binary, is refused).
 //! Serial, key rotation and the trust state: see trust.rs.
 
+mod identity;
 mod trust;
 
 use minisign::{KeyPair, PublicKey, PublicKeyBox, SecretKeyBox, SignatureBox};
@@ -163,7 +166,12 @@ fn main() -> ExitCode {
         [cmd, _, _, _, _] if cmd == "commit" => trust::commit(&args[1], &[args[2].as_path(), args[3].as_path()], &args[4]).map(|v| println!("{v}")),
         [cmd, _, _, _] if cmd == "staged" => trust::staged(&args[1], &[args[2].as_path(), args[3].as_path()]).map(|v| println!("{v}")),
         [cmd, _, _] if cmd == "status" => trust::status(&[args[1].as_path(), args[2].as_path()]).map(|s| println!("{s}")),
-        _ => Err("usage: cnrs-release keygen <folder> | sign <release> <key> | verify <release> <pub> | manifest <release> <serial> [<next.pub>]\n  | pin <pub> <trust> <copy> <releases> | admit|commit <release> <trust> <copy> <releases> | staged <release> <trust> <copy> | status <trust> <copy>".into()),
+        [cmd, flag] if cmd == "identity" && flag == "--check" => {
+            println!("identity");
+            Ok(())
+        }
+        [cmd, _, _, format] if cmd == "identity" => identity::print(&args[1], &args[2], format),
+        _ => Err("usage: cnrs-release keygen <folder> | sign <release> <key> | verify <release> <pub> | manifest <release> <serial> [<next.pub>]\n  | pin <pub> <trust> <copy> <releases> | admit|commit <release> <trust> <copy> <releases> | staged <release> <trust> <copy> | status <trust> <copy>\n  | identity <state> <env file> <systemd|windows> | identity --check".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -6,7 +6,7 @@ The binary provisions the bundled plugins itself on every daemon connection (`CN
 
 Key: `cnrs-release keygen <dir>` writes `release.pub` and an unencrypted `release.key`, kept outside the repository. Signing: `cnrs-release sign <release> <release.key>` (run by `package.*`). Plugin payloads: `node install/build-plugins.mjs <dir>` copies them from the built plugins (`bun run --cwd packages/opencode-plugins build`).
 
-The installer keeps `CLI_CONFIG` in `codenomad-rs.env`, initializing it from the install environment or `host.data` when absent. Relative paths start in the state directory. Health checks use the pinned native OpenCode CLI's embedded Bun (`BUN_BE_BUN=1`, `Bun.YAML`) to read `server.serverId` from that profile, defaulting to `host.data` for files without `CLI_CONFIG`. For a service using a custom inherited profile, record it in `codenomad-rs.env` before running the checks.
+The installer keeps `CLI_CONFIG` in `codenomad-rs.env`, initializing it from the install environment or `host.data` when absent. Relative paths start in the state directory. Health checks use the installed `cnrs-release identity` command to read `server.serverId` from that profile, defaulting to `host.data` for files without `CLI_CONFIG`. For a service using a custom inherited profile, record it in `codenomad-rs.env` before running the checks.
 
 Rerun the installer after editing the service environment. It reapplies unconfirmed settings and records launch fingerprints only after a successful health check.
 
@@ -85,6 +85,6 @@ Rerunning `install.ps1` with a different daemon port, environment or OpenCode ve
 
 `CNRS_HOME`, `CNRS_CONFIG`, `CNRS_STATE`, `CNRS_RUST_UNIT` and `CNRS_DAEMON_UNIT` install a second copy beside the default one (separate roots and units).
 
-Tool tests (signing, serials, rotation, resumption): `cargo test --release --locked --manifest-path install/tools/Cargo.toml`.
+Tool tests (signing, serials, rotation, resumption, identity): `cargo test --release --locked --manifest-path install/tools/Cargo.toml`.
 
-From `packages/server-rs`, with the pinned Bun on `PATH`, run the simulated service checks with `pwsh -NoProfile -File install/tests/regression_install.ps1` and `bash install/tests/regression_install.sh`. Run `bun test ./install/tests/regression_install.test.mjs` separately for release numbering.
+From `packages/server-rs`, pass the built `cnrs-release` binary (or set `CNRS_RELEASE` / put it on `PATH`) to run the simulated service checks: `pwsh -NoProfile -File install/tests/regression_install.ps1 <cnrs-release.exe>` and `bash install/tests/regression_install.sh <cnrs-release>`. Run `bun test ./install/tests/regression_install.test.mjs` separately (with the pinned Bun on `PATH`) for release numbering.
