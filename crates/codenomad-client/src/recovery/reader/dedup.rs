@@ -375,8 +375,13 @@ fn open_texts(row: &history::Row) -> impl Iterator<Item = ((OverlapKind, usize),
 }
 
 impl OverlapSnapshot {
-    /// Skips parts whose text `live` already holds: the events still queued only extend them.
-    pub(in crate::recovery) fn from_rows(rows: &[history::Row], live: &[history::Row]) -> Self {
+    /// Tracks the open parts of `rows`, except those whose text `live` already holds: the events
+    /// still queued only extend them. Text held back for an unchanged part stays held.
+    pub(in crate::recovery) fn renewed(
+        mut self,
+        rows: &[history::Row],
+        live: &[history::Row],
+    ) -> Self {
         let mut parts = HashMap::new();
         for row in rows {
             if row.role != "assistant" || row.completed {
@@ -388,12 +393,19 @@ impl OverlapSnapshot {
                 .map(|live| open_texts(live).collect())
                 .unwrap_or_default();
             for (key, text) in open_texts(row) {
-                if !text.is_empty() && known.get(&key) != Some(&text) {
+                let key_here = (row.id.clone(), key.0, key.1);
+                let held = self
+                    .parts
+                    .remove(&key_here)
+                    .filter(|part| part.text == text);
+                if let Some(part) = held {
+                    parts.insert(key_here, part);
+                } else if !text.is_empty() && known.get(&key) != Some(&text) {
                     let part = OverlapPart {
                         text: text.to_owned(),
                         seen: String::new(),
                     };
-                    parts.insert((row.id.clone(), key.0, key.1), part);
+                    parts.insert(key_here, part);
                 }
             }
         }
@@ -405,7 +417,9 @@ impl OverlapSnapshot {
     }
 
     /// The part of `delta` missing from the snapshot, or `None` for a part it does not track.
-    /// While everything received still occurs in the snapshot, the text is held back.
+    /// While everything received still occurs in the snapshot, the text is held back. Text that
+    /// repeats itself exactly at that point can be misjudged until the part's `ended` event, which
+    /// carries it whole.
     pub(in crate::recovery) fn unseen(
         &mut self,
         id: &str,

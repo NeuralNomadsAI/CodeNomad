@@ -56,7 +56,6 @@ impl Reader {
             (self.initial && self.cold_start && cold).then(|| backend.history_fence());
         let initial_window = self.initial_window.take().filter(|_| cold);
         let mut reused = false;
-        let mut native_tail = false;
         let mut cold_fence = None;
         let snapshot = async {
             if let Some(window) = &initial_window
@@ -75,7 +74,7 @@ impl Reader {
                 let (mut page, errors) = backend
                     .read_window(serde_json::json!({"kind":"latest"}))
                     .await?;
-                native_tail = backend.complete_open_reply(&mut page).await;
+                backend.complete_open_reply(&mut page).await;
                 if let Some(fence) = navigation_fence.as_ref()
                     && !page.rows.is_empty()
                     && wire.history_current(revision)
@@ -108,18 +107,19 @@ impl Reader {
             }
         };
         let resident = &self.resident;
+        let missed_events = *connection_lost;
         let snapshot = async {
             let (mut page, errors) = snapshot.await?;
-            // Rows already followed live keep their own text through the merge below.
-            if !historical_target
-                && !preview_tail
-                && !page.rows.iter().any(|row| {
-                    row.role == "assistant"
-                        && !row.completed
-                        && resident.iter().any(|live| live.id == row.id)
-                })
+            // Rows followed without a gap keep their own text through the merge below.
+            if !preview_tail
+                && (missed_events
+                    || !page.rows.iter().any(|row| {
+                        row.role == "assistant"
+                            && !row.completed
+                            && resident.iter().any(|live| live.id == row.id)
+                    }))
             {
-                native_tail = backend.complete_open_reply(&mut page).await;
+                backend.complete_open_reply(&mut page).await;
             }
             Ok((page, errors))
         };
@@ -174,7 +174,6 @@ impl Reader {
                             page,
                             errors,
                             stamp,
-                            native_tail,
                             is_quiescent,
                             reused,
                             explicit_endpoint,
@@ -233,7 +232,6 @@ impl Reader {
         mut page: history::Page,
         errors: WindowMetadata,
         stamp: u64,
-        native_tail: bool,
         is_quiescent: bool,
         reused: bool,
         explicit_endpoint: bool,
@@ -289,11 +287,11 @@ impl Reader {
         self.older = page.older.clone();
         self.newer = page.newer.clone();
         self.known = page.rows.iter().map(|r| r.id.clone()).collect();
-        let overlap = (native_tail || !is_quiescent)
-            .then(|| dedup::OverlapSnapshot::from_rows(&page.rows, &self.resident));
+        let overlap =
+            std::mem::take(&mut self.overlap_snapshot).renewed(&page.rows, &self.resident);
         self.replace_resident(page.rows.clone());
         self.clear_overlap();
-        self.overlap_snapshot = overlap.unwrap_or_default();
+        self.overlap_snapshot = overlap;
         if is_quiescent {
             self.dirty = false;
             self.streaming_reconcile = false;

@@ -900,7 +900,7 @@ fn overlap_snapshot_only_tracks_non_empty_incomplete_assistant_parts() {
             ]}),
         ),
     ];
-    let mut snapshot = OverlapSnapshot::from_rows(&rows, &[]);
+    let mut snapshot = OverlapSnapshot::default().renewed(&rows, &[]);
     let mut unseen =
         |id: &str, kind, ordinal, delta: &str| snapshot.unseen(id, kind, ordinal, delta);
     for id in ["user_1", "empty_parts", "empty_text", "completed_row"] {
@@ -918,7 +918,8 @@ fn overlap_snapshot_only_tracks_non_empty_incomplete_assistant_parts() {
         Some("x")
     );
     assert!(
-        OverlapSnapshot::from_rows(&rows, &rows)
+        OverlapSnapshot::default()
+            .renewed(&rows, &rows)
             .unseen("multi_text", OverlapKind::Text, 0, "x")
             .is_none(),
         "text already followed live needs no comparison"
@@ -933,7 +934,7 @@ fn deltas_already_in_a_snapshot_are_dropped_and_none_is_lost() {
         ]}),
     )];
     let admit = |deltas: &[&str]| {
-        let mut snapshot = OverlapSnapshot::from_rows(&rows, &[]);
+        let mut snapshot = OverlapSnapshot::default().renewed(&rows, &[]);
         deltas
             .iter()
             .map(|delta| {

@@ -331,6 +331,8 @@ fn mixed_part_limit_repairs_text_and_keeps_streaming_on_the_same_connection() {
                         page
                     } else if route.contains("/inbox") {
                         json!([])
+                    } else if route.contains("/message?") {
+                        json!({"data":[]})
                     } else {
                         assert!(route.starts_with("GET /workspaces/workspace/instance/api/session/session "));
                         json!({"id":"session","time":{"busy":1}})

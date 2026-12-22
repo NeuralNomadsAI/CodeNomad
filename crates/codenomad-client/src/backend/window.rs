@@ -112,8 +112,9 @@ impl Backend {
 
     /// The history window omits what OpenCode is still writing. Take it from the native tail, or
     /// leave the page as it is: the text comes back whole when the reply ends.
-    pub(crate) async fn complete_open_reply(&self, page: &mut Page) -> bool {
+    pub(crate) async fn complete_open_reply(&self, page: &mut Page) {
         const LIMIT: usize = 4;
+        const WAIT: std::time::Duration = std::time::Duration::from_secs(2);
         if page.newer.is_some()
             || !page
                 .rows
@@ -121,15 +122,13 @@ impl Backend {
                 .rfind(|row| row.role == "assistant")
                 .is_some_and(|row| !row.completed)
         {
-            return false;
+            return;
         }
-        if let Ok(value) = self.native_tail(LIMIT).await
+        if let Some(Ok(value)) = crate::runtime::timeout(WAIT, self.native_tail(LIMIT)).await
             && let Ok((native, _)) = history::decode_tail_messages(value, LIMIT)
         {
             crate::content::merge_page_if_needed(&native, &mut page.rows);
-            return true;
         }
-        false
     }
 
     pub async fn page(&self, target: Value) -> Result<Page> {
