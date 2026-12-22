@@ -44,25 +44,25 @@ pub fn error_message(key: &'static str, message: &str) -> El {
 }
 
 pub fn filter_bar(groups: impl IntoIterator<Item = El>) -> El {
-    row()
-        .full_width()
-        .flex_wrap()
-        .items_end()
-        .separate(Space::Md)
-        .children(groups)
+    if super::stacked_controls() {
+        col().full_width().separate(Space::Sm).children(groups)
+    } else {
+        row()
+            .full_width()
+            .flex_wrap()
+            .items_end()
+            .separate(Space::Md)
+            .children(groups)
+    }
 }
 
 pub fn filter_field(label: &str, control: El) -> El {
-    let mut field = col()
+    col()
         .shrink()
         .min_w(0.0)
         .separate(Space::Xs)
         .child(caption(label))
-        .child(control);
-    if super::stacked_controls() {
-        field = field.grow(1.0);
-    }
-    field
+        .child(control)
 }
 
 pub fn filter_segments<S: 'static>(
@@ -141,12 +141,16 @@ pub fn latest_period<S: 'static>(
 }
 
 pub fn period_controls(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
+    let mut field = filter_field(label, picker);
+    if super::stacked_controls() {
+        field = field.grow(1.0);
+    }
     row()
         .full_width()
         .flex_wrap()
         .items_end()
         .separate(Space::Md)
-        .child(filter_field(label, picker))
+        .child(field)
         .child(
             row()
                 .center_y()
