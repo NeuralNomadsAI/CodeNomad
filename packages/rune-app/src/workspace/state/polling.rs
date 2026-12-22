@@ -112,6 +112,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= ui.persistence.poll_file_draft_retry(&s.documents);
     #[cfg(target_arch = "wasm32")]
     platform::pairing::set_defer_checks(s, true);
+    ui.background_watches.sync(&ui.entries, s);
     let (cached_changed, deleted_by_tab) = poll_cached(s, &mut ui, Some(now), tx);
     changed |= cached_changed;
     changed |= super::drafts::poll_outgoing_prompts(s, &mut ui);

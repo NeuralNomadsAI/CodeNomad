@@ -37,20 +37,36 @@ pub(crate) enum ConfirmedRoute {
     Ready(notification_routing::Route, bool),
 }
 
-fn relayed_project(
+fn relayed_project_for_backend(
     s: &State,
     host: &Backend,
-    workspace: &str,
-    session: &str,
+    source: &Backend,
 ) -> Option<(Target, Backend)> {
-    let (target, _, backend) = s
-        .workspace
-        .as_ref()?
-        .workspace_notification(s, workspace, session)?;
+    let (target, _, backend) = s.workspace.as_ref()?.workspace_notification_for(
+        s,
+        source,
+        &source.workspace,
+        &source.session,
+    )?;
     (backend.client.relayed()
         && backend.host_base() == host.base
         && super::ServerOwner::backend_verified(&backend))
     .then_some((target, backend))
+}
+
+fn relayed_project_for_target(
+    s: &State,
+    host: &Backend,
+    target: &Target,
+) -> Option<(Target, Backend)> {
+    let (resolved, _, backend) = s
+        .workspace
+        .as_ref()?
+        .workspace_notification_for_target(s, target)?;
+    (backend.client.relayed()
+        && backend.host_base() == host.base
+        && super::ServerOwner::backend_verified(&backend))
+    .then_some((resolved, backend))
 }
 
 pub(crate) fn notification_route(
@@ -63,7 +79,7 @@ pub(crate) fn notification_route(
         || !prefs.backend.as_ref().is_some_and(|backend| {
             backend.base == source.base && backend.client.same_connection(&source.client)
                 || source.client.relayed()
-                    && relayed_project(s, backend, &source.workspace, &source.session)
+                    && relayed_project_for_backend(s, backend, source)
                         .is_some_and(|(_, current)| current.same_session_scope(source))
         })
     {
@@ -91,7 +107,7 @@ pub(crate) fn system_notification(
             backend.base == target.backend_url
                 && backend.client.server_identity() == target.server.as_deref()
                 || target.tab.is_some()
-                    && relayed_project(s, backend, &target.workspace, &target.session)
+                    && relayed_project_for_target(s, backend, target)
                         .is_some_and(|(current, _)| current == *target)
         })
     {

@@ -294,6 +294,36 @@ pub(super) fn apply_hints(
     now: f64,
     keep_unseen: bool,
 ) -> bool {
+    let source = s
+        .screen
+        .launcher()
+        .and_then(|l| l.catalogue_watch.as_ref().and(l.connection.as_ref()))
+        .cloned();
+    apply_hints_for_source(
+        ui,
+        s,
+        source,
+        true,
+        watch_id,
+        generation,
+        hints,
+        now,
+        keep_unseen,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_hints_for_source(
+    ui: &mut Ui,
+    s: &mut State,
+    source: Option<Backend>,
+    is_launcher_source: bool,
+    watch_id: u64,
+    generation: u64,
+    hints: VecDeque<SessionActivityHint>,
+    now: f64,
+    keep_unseen: bool,
+) -> bool {
     let mut catalogue_changed = false;
     let mut seen_changed = false;
     let mut activity_changed = false;
@@ -308,11 +338,10 @@ pub(super) fn apply_hints(
     let activity_overflowed = hints
         .iter()
         .any(|h| matches!(h.kind, SessionActivityKind::ActivityOverflow));
-    let source = s
-        .screen
-        .launcher()
-        .and_then(|l| l.catalogue_watch.as_ref().and(l.connection.as_ref()))
-        .cloned();
+    let source_auth_blocked = is_launcher_source
+        && s.screen
+            .launcher()
+            .is_some_and(|l| l.authentication_required);
     let server = source.as_ref().and_then(super::authority::attested_backend);
     // Resolutions and moves can arrive after the originating tab has closed or without
     // reaching a parent that only inherited a subproject's pending request.
@@ -426,9 +455,8 @@ pub(super) fn apply_hints(
                     #[cfg(not(target_arch = "wasm32"))]
                     let pairing_blocked = false;
                     if !pairing_blocked
-                        && let Some(l) = s.screen.launcher()
-                        && !l.authentication_required
-                        && let Some(conn) = l.connection.as_ref()
+                        && !source_auth_blocked
+                        && let Some(conn) = source.as_ref()
                         && entry
                             .binding
                             .as_ref()
@@ -458,9 +486,8 @@ pub(super) fn apply_hints(
                     #[cfg(not(target_arch = "wasm32"))]
                     let pairing_blocked = false;
                     if !pairing_blocked
-                        && let Some(l) = s.screen.launcher_mut()
-                        && !l.authentication_required
-                        && let Some(conn) = l.connection.as_ref()
+                        && !source_auth_blocked
+                        && let Some(conn) = source.as_ref()
                         && entry
                             .binding
                             .as_ref()
@@ -468,7 +495,10 @@ pub(super) fn apply_hints(
                     {
                         conn.client
                             .rename_session_node(&ws_id, &hint.session, title);
-                        if l.project.as_ref().is_some_and(|p| p.id == ws_id) {
+                        if is_launcher_source
+                            && let Some(l) = s.screen.launcher_mut()
+                            && l.project.as_ref().is_some_and(|p| p.id == ws_id)
+                        {
                             let mut row_changed = false;
                             for row in l.sessions.iter_mut().chain(l.linked.rows.iter_mut()).chain(
                                 l.linked
@@ -506,7 +536,7 @@ pub(super) fn apply_hints(
                     {
                         seen_changed = true;
                     }
-                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                    if let Some(conn) = source.as_ref() {
                         conn.client
                             .set_session_interrupted_boundary(&ws_id, &hint.session, None);
                     }
@@ -523,7 +553,7 @@ pub(super) fn apply_hints(
                     {
                         seen_changed = true;
                     }
-                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                    if let Some(conn) = source.as_ref() {
                         conn.client
                             .set_session_interrupted_boundary(&ws_id, &hint.session, None);
                     }
@@ -626,23 +656,23 @@ pub(super) fn apply_hints(
                     {
                         seen_changed = true;
                     }
-                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                    if let Some(conn) = source.as_ref() {
                         conn.client
                             .set_session_interrupted_boundary(&ws_id, &hint.session, None);
                     }
                 }
                 SessionActivityKind::Deleted => {
-                    if let Some(source) = s.screen.launcher().and_then(|l| l.connection.clone())
+                    if let Some(conn) = source.as_ref()
                         && entry
                             .binding
                             .as_ref()
-                            .is_some_and(|b| super::authority::same_backend_authority(b, &source))
+                            .is_some_and(|b| super::authority::same_backend_authority(b, conn))
                     {
                         crate::preview::on_catalogue_session_deleted(
                             s,
                             &hint.session,
                             &entry.key,
-                            &source,
+                            conn,
                         );
                     }
                     entry
@@ -654,32 +684,36 @@ pub(super) fn apply_hints(
                     {
                         seen_changed = true;
                     }
-                    s.session_snapshots.remove_session(&ws_id, &hint.session);
+                    if is_launcher_source {
+                        s.session_snapshots.remove_session(&ws_id, &hint.session);
+                    }
                     s.saved_form_drafts.remove_session(&ws_id, &hint.session);
-                    if let Some(l) = s.screen.launcher_mut() {
-                        if l.project.as_ref().is_some_and(|p| p.id == ws_id) {
-                            let before = l.sessions.len() + l.linked.rows.len();
-                            l.search_results.forget_session(&hint.session);
-                            l.sessions.retain(|row| row.id != hint.session);
-                            l.linked.rows.retain(|row| row.id != hint.session);
-                            l.listed_sessions.remove(&hint.session);
-                            l.visits.forget(std::slice::from_ref(&hint.session));
-                            if l.sessions.len() + l.linked.rows.len() != before {
-                                l.bump_sessions_revision();
-                            }
-                            catalogue_changed = true;
+                    if let Some(conn) = source.as_ref() {
+                        conn.client
+                            .remove_session_archived_flag(&ws_id, &hint.session);
+                        conn.client.remove_session_node(&ws_id, &hint.session);
+                    }
+                    if is_launcher_source
+                        && let Some(l) = s.screen.launcher_mut()
+                        && l.project.as_ref().is_some_and(|p| p.id == ws_id)
+                    {
+                        let before = l.sessions.len() + l.linked.rows.len();
+                        l.search_results.forget_session(&hint.session);
+                        l.sessions.retain(|row| row.id != hint.session);
+                        l.linked.rows.retain(|row| row.id != hint.session);
+                        l.listed_sessions.remove(&hint.session);
+                        l.visits.forget(std::slice::from_ref(&hint.session));
+                        if l.sessions.len() + l.linked.rows.len() != before {
+                            l.bump_sessions_revision();
                         }
-                        if let Some(conn) = &l.connection {
-                            conn.client
-                                .remove_session_archived_flag(&ws_id, &hint.session);
-                            conn.client.remove_session_node(&ws_id, &hint.session);
-                        }
+                        catalogue_changed = true;
                     }
                 }
                 SessionActivityKind::Moved => {
                     entry.idle_markers.observe_moved(&hint.session);
                     activity_changed = true;
-                    if let Some(l) = s.screen.launcher_mut()
+                    if is_launcher_source
+                        && let Some(l) = s.screen.launcher_mut()
                         && l.project.as_ref().is_some_and(|p| p.id == ws_id)
                     {
                         l.search_results.invalidate_catalogue();
@@ -688,14 +722,15 @@ pub(super) fn apply_hints(
                 }
                 SessionActivityKind::Archived | SessionActivityKind::Unarchived => {
                     let archived = matches!(hint.kind, SessionActivityKind::Archived);
-                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                    if let Some(conn) = source.as_ref() {
                         conn.client
                             .set_session_archived_flag(&ws_id, &hint.session, archived);
                         catalogue_changed = true;
                     }
-                    if s.screen
-                        .launcher()
-                        .is_some_and(|l| l.project.as_ref().is_some_and(|p| p.id == ws_id))
+                    if is_launcher_source
+                        && s.screen
+                            .launcher()
+                            .is_some_and(|l| l.project.as_ref().is_some_and(|p| p.id == ws_id))
                     {
                         crate::workspace::hooks::on_session_archive_changed(
                             s,

@@ -623,4 +623,260 @@ mod navigation {
         desktop_notice(&mut s, DesktopNotice::Checking);
         assert!(test_update_bubbles(&s).contains(&("Save failed", false)));
     }
+
+    #[test]
+    fn nav_background_remote_tab_delivers_session_done_while_other_server_active() {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        use std::time::{Duration, Instant};
+
+        crate::platform::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let remote_sse_open = Arc::new(AtomicUsize::new(0));
+            let send_done = Arc::new(AtomicBool::new(false));
+
+            let stop_srv = stop.clone();
+            let remote_sse_open_srv = remote_sse_open.clone();
+            let send_done_srv = send_done.clone();
+            let server = std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    if stop_srv.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let mut stream = stream;
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_owned();
+                    if path.starts_with("/api/backends/studio/api/events") {
+                        let open = remote_sse_open_srv.clone();
+                        let send = send_done_srv.clone();
+                        let stop_sse = stop_srv.clone();
+                        std::thread::spawn(move || {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n",
+                            );
+                            let _ = stream.flush();
+                            open.fetch_add(1, Ordering::SeqCst);
+                            let mut sent = false;
+                            while !stop_sse.load(Ordering::SeqCst) {
+                                if !sent && send.load(Ordering::SeqCst) {
+                                    let _ = stream.write_all(
+                                        b"data: {\"type\":\"instance.event\",\"instanceId\":\"remote-project\",\"event\":{\"type\":\"session.execution.succeeded\",\"id\":\"done-bg\",\"data\":{\"sessionID\":\"session\"}}}\n\n",
+                                    );
+                                    let _ = stream.flush();
+                                    sent = true;
+                                }
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                        });
+                        continue;
+                    }
+                    if path.starts_with("/api/events") {
+                        let stop_sse = stop_srv.clone();
+                        std::thread::spawn(move || {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n",
+                            );
+                            let _ = stream.flush();
+                            while !stop_sse.load(Ordering::SeqCst) {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        });
+                        continue;
+                    }
+                    let (extra_headers, body) = if path.starts_with("/api/backends/studio/api/meta")
+                    {
+                        (
+                            format!("X-CodeNomad-Backend-Authority: {}\r\n", "a".repeat(43)),
+                            r#"{"apiContract":1,"serverId":"remote"}"#.to_owned(),
+                        )
+                    } else if path.starts_with("/api/meta") {
+                        (
+                            String::new(),
+                            r#"{"apiContract":1,"serverId":"home"}"#.to_owned(),
+                        )
+                    } else if path.contains("/instance/api/session/active") {
+                        (String::new(), r#"{"data":{}}"#.to_owned())
+                    } else if path.contains("/api/session/active") {
+                        (
+                            String::new(),
+                            r#"{"active":[],"incomplete":false}"#.to_owned(),
+                        )
+                    } else if path.contains("/instance/api/session/session") {
+                        (
+                            String::new(),
+                            r#"{"data":{"id":"session","parentID":null,"title":"Remote Task","location":{"directory":"/repo"},"time":{"busy":10,"idle":20}}}"#
+                                .to_owned(),
+                        )
+                    } else {
+                        (String::new(), r#"{"data":[]}"#.to_owned())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        extra_headers,
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+
+            let mut home = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            home.workspace.clear();
+            home.session.clear();
+            assert_eq!(home.attest_server().await.unwrap(), "home");
+
+            let (mut s, _local) = chat(home.clone());
+            settings::fixture_config_doc(
+                &mut s,
+                json!({"settings":{
+                    "multiBackend":true,
+                    "notificationRouting":{
+                        "sessionDone":{"screen":false,"history":false,"system":true}
+                    }
+                }}),
+            );
+            workspace::new_tab(&mut s, &mut Tx::default());
+            let profile: RemoteServerProfile = serde_json::from_value(json!({
+                "id":"studio", "name":"Studio", "baseUrl":"https://studio.test"
+            }))
+            .unwrap();
+            settings::fixture_state(&mut s, json!({"remoteServers":[profile]}));
+            let relay = admit_profile(&home, &profile).await.unwrap();
+            saved_server::activate(
+                s.screen.launcher_mut().unwrap(),
+                Some(saved_server::Selection::fixture_connected(
+                    profile,
+                    relay,
+                    "remote".into(),
+                )),
+            );
+            let remote = bind_chat(&mut s, "remote-project");
+            // Switch back to Tab 0 ("home") so the "Studio" remote tab is parked in background.
+            workspace::select_index(&mut s, 0, &mut Tx::default());
+            let sse_before = remote_sse_open.load(Ordering::SeqCst);
+            s.notifications.record();
+            set_focus_for_test(&mut s, false);
+
+            // Sync the background watch for "Studio" while Tab 0 ("home") stays active.
+            workspace::poll(&mut s, 1.0, &mut Tx::default());
+            let connect_deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < connect_deadline
+                && remote_sse_open.load(Ordering::SeqCst) == sse_before
+                && remote_sse_open.load(Ordering::SeqCst) == 0
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            send_done.store(true, Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut clock = 1.1;
+            while Instant::now() < deadline && s.notifications.recorded().is_empty() {
+                workspace::poll(&mut s, clock, &mut Tx::default());
+                poll(&mut s, &mut Tx::default());
+                clock += 0.05;
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(
+                s.notifications.recorded().len(),
+                1,
+                "finished main session on hidden remote server tab must deliver a notification"
+            );
+            let (_, _, body) = &s.notifications.recorded()[0];
+            assert!(
+                body.contains("Studio") && body.contains("Remote Task"),
+                "remote notification body must identify the server and session, got: {body}"
+            );
+            assert_eq!(s.notifications.routes[0].1, remote);
+
+            if let Some(l) = s.screen.launcher_mut() {
+                l.catalogue_watch = None;
+            }
+            s.workspace = None;
+            stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(addr);
+            let _ = server.join();
+        });
+    }
+
+    #[test]
+    fn nav_unwatched_background_server_keeps_local_session_execution_attention() {
+        use codenomad_client::stream::CatalogueWatch;
+        use codenomad_client::transport::{Event, WorkspaceEvent};
+
+        let backend_a = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let backend_b = Backend::unauthenticated("http://127.0.0.1:10/").unwrap();
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let (watch_a, _task_a) = CatalogueWatch::new(backend_a.clone(), s.wake.clone());
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend_a.clone());
+            l.catalogue_watch = Some(watch_a);
+        }
+        assert!(workspace::backend_has_watch(&s, &backend_a));
+        assert!(
+            !workspace::backend_has_watch(&s, &backend_b),
+            "a watch on server A must not claim coverage for server B"
+        );
+
+        let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("ses_b"));
+        agent.fixture_ready();
+        agent.attention.observe_session(true, Some("/repo"));
+        s.agent = Some(agent);
+        let (tx, rx) = codenomad_client::bounded(4);
+        s.incoming = Some(rx);
+
+        // Watched backend (`workspace_attention = true`) defers SessionExecution to the watch.
+        tx.try_send(Event::Workspace(WorkspaceEvent::SessionExecution {
+            notice: Some("watched-skip".into()),
+        }))
+        .unwrap();
+        let _ = crate::chat::events::poll_hidden_chat_with_peer(&mut s, 8, false, false, true);
+        s.agent
+            .as_mut()
+            .unwrap()
+            .attention
+            .confirm_idle("watched-skip".into(), true);
+        assert!(s.agent.as_ref().unwrap().attention.pending.is_empty());
+
+        // Unwatched backend (`workspace_attention = false`) keeps local SessionExecution attention.
+        tx.try_send(Event::Workspace(WorkspaceEvent::SessionExecution {
+            notice: Some("done-unwatched".into()),
+        }))
+        .unwrap();
+        let poll_res =
+            crate::chat::events::poll_hidden_chat_with_peer(&mut s, 8, false, false, false);
+        assert!(poll_res.changed);
+        s.agent
+            .as_mut()
+            .unwrap()
+            .attention
+            .confirm_idle("done-unwatched".into(), true);
+        assert!(
+            s.agent
+                .as_ref()
+                .unwrap()
+                .attention
+                .pending
+                .iter()
+                .any(|(cat, id)| *cat == Category::SessionDone && id == "done-unwatched"),
+            "unwatched hidden tab must retain local SessionExecution completion notice"
+        );
+        drop(tx);
+    }
 }

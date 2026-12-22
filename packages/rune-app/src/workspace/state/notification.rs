@@ -142,21 +142,35 @@ fn backend(s: &State, target: &Target) -> Option<Backend> {
 }
 
 impl Ui {
-    pub(crate) fn workspace_notification(
+    pub(crate) fn workspace_notification_for(
         &self,
         s: &State,
+        source: &Backend,
         workspace: &str,
         session: &str,
     ) -> Option<(Target, String, Backend)> {
-        let launcher = s.screen.launcher()?;
-        let source = launcher.connection.as_ref()?;
+        if source.client.attestation_revoked() || source.client.server_identity_mismatch() {
+            return None;
+        }
+        let launcher_matches_source = s.screen.launcher().is_some_and(|launcher| {
+            launcher
+                .connection
+                .as_ref()
+                .is_some_and(|conn| super::idle_markers::same_backend_authority(conn, source))
+        });
         // Catalogue hints carry workspace IDs local to the watched server.
         let (entry, saved) = self.entries.iter().find_map(|entry| match &entry.saved {
-            Tab::Workspace(saved)
-                if saved.workspace_id.as_deref() == Some(workspace)
-                    && launcher.matches_saved_backend(saved) =>
-            {
-                Some((entry, saved))
+            Tab::Workspace(saved) if saved.workspace_id.as_deref() == Some(workspace) => {
+                let matches_backend = match entry.binding.as_ref() {
+                    Some(binding) => super::idle_markers::same_backend_authority(binding, source),
+                    None => {
+                        launcher_matches_source
+                            && s.screen
+                                .launcher()
+                                .is_some_and(|launcher| launcher.matches_saved_backend(saved))
+                    }
+                };
+                matches_backend.then_some((entry, saved))
             }
             _ => None,
         })?;
@@ -183,6 +197,30 @@ impl Ui {
             .into();
         Some((target, title, backend))
     }
+
+    pub(crate) fn workspace_notification(
+        &self,
+        s: &State,
+        workspace: &str,
+        session: &str,
+    ) -> Option<(Target, String, Backend)> {
+        let source = s.screen.launcher()?.connection.as_ref()?;
+        self.workspace_notification_for(s, source, workspace, session)
+    }
+
+    pub(crate) fn workspace_notification_for_target(
+        &self,
+        s: &State,
+        target: &Target,
+    ) -> Option<(Target, String, Backend)> {
+        if let Some(tab) = target.tab.as_deref()
+            && let Some(entry) = self.entries.iter().find(|entry| entry.key == tab)
+            && let Some(binding) = entry.binding.as_ref()
+        {
+            return self.workspace_notification_for(s, binding, &target.workspace, &target.session);
+        }
+        self.workspace_notification(s, &target.workspace, &target.session)
+    }
 }
 
 pub(crate) fn workspace_notification(
@@ -193,6 +231,17 @@ pub(crate) fn workspace_notification(
     s.workspace
         .as_ref()?
         .workspace_notification(s, workspace, session)
+}
+
+pub(crate) fn workspace_notification_for(
+    s: &State,
+    source: &Backend,
+    workspace: &str,
+    session: &str,
+) -> Option<(Target, String, Backend)> {
+    s.workspace
+        .as_ref()?
+        .workspace_notification_for(s, source, workspace, session)
 }
 
 pub(crate) fn check_notification(s: &State, target: &Target) -> Option<Receiver<bool>> {

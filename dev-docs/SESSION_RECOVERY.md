@@ -103,23 +103,15 @@ markers.
 
 Leave a parent conversation open in tab B and switch to A while a child
 is working. Record the parent and child markers **before returning to B**.
-Returning can trigger a fresh activity read and hide the original symptom.
 
-Compare two runs with the same session layout:
+- **Same server:** A and B reuse the [same saved connection](../packages/rune-app/src/launcher/saved_server/tests.rs). The launcher keeps its catalogue watch for that server.
+- **Different servers:** [Activation](../packages/rune-app/src/launcher/saved_server/selection.rs) switches the launcher's catalogue watch to A's server, and [`BackgroundWatches`](../packages/rune-app/src/workspace/state/background_watches.rs) keeps one lightweight catalogue watch per distinct non-active server with open workspace tabs on that backend's existing `Http.sse_hub()`. Each watch's hints flow through [`apply_hints_for_source`](../packages/rune-app/src/workspace/state/idle_markers/hints.rs) scoped by [`entry_matches_source`](../packages/rune-app/src/workspace/state/idle_markers/authority.rs), updating B's child markers and tab status while A remains active without touching A's launcher state. Closing the last tab on a background server drops its watch; an auth-expired background watch stops respawning until re-authenticated.
 
-| While A is selected | What to check in B |
-|---|---|
-| A and B reuse the [same saved connection](../packages/rune-app/src/launcher/saved_server/tests.rs) | The launcher keeps its catalogue watch. Check the workspace and session IDs on the child's activity hint. |
-| A uses a different server | [Activation](../packages/rune-app/src/launcher/saved_server/selection.rs) replaces the watch. B can still drain its bound parent's cached events. A's activity hints cannot settle B's child, even if the servers share a URL and folder path. |
-
-[`entry_matches_source`](../packages/rune-app/src/workspace/state/idle_markers/authority.rs)
-checks server identity before [applying activity hints](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
-The bound parent's transition to idle clears its own working marker.
+The bound parent's transition to idle also clears its own working marker via [`observe_bound_tab`](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
 Check the [remaining markers](#tab-and-sidebar-activity-markers) separately.
 
 For a missing completion alert, follow the [background queue](../packages/rune-app/src/shell/notifications/background.rs).
-It takes attention events from the current watch and resets pending checks
-when the watch ID or generation changes. Verify the [target workspace and server](../packages/rune-app/src/workspace/state/notification.rs),
+It drains attention events from both the launcher watch and every active background server watch, pruning pending checks only for a watch whose ID or generation changed. Verify the [target workspace and server](../packages/rune-app/src/workspace/state/notification.rs) via `workspace_notification_for`,
 then the [root session and idle evidence](architecture.md#checking-a-question-or-completion-before-notifying).
 An activity refresh can clear a badge without delivering a completion event.
 

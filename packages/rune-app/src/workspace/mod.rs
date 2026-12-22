@@ -64,7 +64,7 @@ pub(crate) use state::{
     StashedTemporary, TemporaryTabInfo, Ui, active_has_clearable_badges, active_project_title,
     active_session, active_sidecar_tab_key, active_temporary_workspace,
     attachment_draft_admissible, auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
-    auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session,
+    auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session, backend_has_watch,
     bound_with_adopt_and_checkout, can_close_active, can_new, can_switch_for_notification,
     can_switch_tabs, cancel_saved_server_restore, capture, capture_files_mode,
     catalogue_refresh_in_flight, check_notification, check_restored_draft_sessions,
@@ -91,9 +91,10 @@ pub(crate) use state::{
     session_cleanup_protected, session_live_ids, session_pending_input_ids, session_status_version,
     set_detached_online, set_right_panel_tab, settle_unconfirmed_pending, stash_for_discard,
     stashed_has_in_memory_state, status, stop_unlisted_detached, sync_no_session_draft, tab_folder,
-    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, temporary_tab_info,
-    unbind_pictures_for_connection, unselect_missing, unselect_session, viewed_session,
-    visit_loaded_session_targets, workspace_notification, workspace_recent_folders,
+    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, take_background_attention,
+    temporary_tab_info, unbind_pictures_for_connection, unselect_missing, unselect_session,
+    viewed_session, visit_loaded_session_targets, workspace_notification,
+    workspace_notification_for, workspace_recent_folders,
 };
 #[cfg(test)]
 pub(crate) use state::{

@@ -8,6 +8,7 @@ pub(super) struct DispatchContext {
     pub(super) content_lane: bool,
     pub(super) stale_activity: bool,
     pub(super) clock: Option<f64>,
+    pub(super) workspace_attention: Option<bool>,
 }
 
 pub(super) fn normalize_navigation(
@@ -141,7 +142,7 @@ pub(super) fn dispatch_event(
             s.status_usage.watch(watch);
             Step::Applied
         }
-        Event::Workspace(event) => workspace::handle_workspace(s, event),
+        Event::Workspace(event) => workspace::handle_workspace(s, event, ctx.workspace_attention),
         Event::Preferences(owner) => {
             connection::handle_preferences(s, owner);
             Step::Applied
