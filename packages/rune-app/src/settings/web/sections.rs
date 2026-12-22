@@ -87,7 +87,6 @@ pub(super) fn body(
 ) -> El {
     let panel = &s.settings.web;
     let local = panel.local(prefs);
-    let opencode_ready = panel.opencode_ready(prefs);
     let remote_ready = panel.remote_ready(prefs);
     match panel.section {
         Section::General => {
@@ -279,12 +278,7 @@ pub(super) fn body(
                 ))
             }))
             .children(panel.push.view(notification_permission())),
-        Section::OpenCode
-            if opencode_ready
-                || (prefs.backend.is_some() && !panel.scope.local_unsupported(prefs)) =>
-        {
-            host_sections::opencode_view(s, prefs, local, opencode_ready, layers)
-        }
+        Section::OpenCode => host_sections::opencode_view(s, prefs, local, layers),
         Section::Remote if panel.can_open_section(prefs, Section::Remote) => {
             host_sections::remote_view(s, prefs, remote_ready, layers)
         }
@@ -324,6 +318,6 @@ pub(super) fn body(
             },
             remote_ready.then_some(open_remote_from_info),
         ),
-        Section::OpenCode | Section::Remote => rune::el(),
+        Section::Remote => rune::el(),
     }
 }

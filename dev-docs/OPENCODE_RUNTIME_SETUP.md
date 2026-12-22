@@ -149,23 +149,18 @@ Start with the command's location. [Config Files → **Reload**](../packages/run
 rereads one file and [asks before replacing a draft](../packages/rune-app/src/settings/config_files/tests.rs).
 The shared service action lives under **OpenCode → Troubleshooting**.
 
-1. **The OpenCode section is missing.** Compare `GET /api/meta` on the
-   [two listeners](REMOTE_CONTROL.md#why-did-the-local-port-change).
-   The [server](../packages/server-rs/src/meta.rs) reports `localRequest: true`
-   on local HTTP and `false` on direct HTTPS and the tunnel. In WebAssembly,
-   [`opencode_ready`](../packages/rune-app/src/settings/web.rs) requires the
-   local flag. Once [metadata](../packages/rune-app/src/settings/host_support.rs)
-   resolves, `false` hides OpenCode from the [section picker](../packages/rune-app/src/settings/web/view.rs)
-   and prevents the [section's status poll](../packages/rune-app/src/settings/web/poll.rs).
-   The [remote route test](../packages/server-rs/src/auth/remote/tests.rs)
-   checks a separate decision: the catalog admits `POST /api/opencode/service`.
-2. **The section opens but the button is missing.** Check the selected
+The section opens on local HTTP, direct HTTPS and the tunnel. On the two HTTPS
+channels `GET /api/meta` reports `localRequest: false`, which hides only the
+host's log viewer; the [remote catalog](../packages/server-rs/src/auth/remote/tests.rs)
+admits the update, service and login-start routes.
+
+1. **The button is missing.** Check the selected
    server's `GET /api/opencode/update`. The [view](../packages/rune-app/src/settings/opencode/view.rs)
    offers **Reload OpenCode configuration** only with `canReload: true`.
    [Status discovery](../packages/server-rs/src/opencode/update.rs) requires
    both a [host lifecycle](../packages/server-rs/src/opencode/connection.rs)
    and reload support on the running daemon.
-3. **The button is disabled.** Check for a failed status read, an offline
+2. **The button is disabled.** Check for a failed status read, an offline
    target or a pending check, install or service action.
    [Dispatch](../packages/rune-app/src/settings/opencode/poll.rs) rechecks
    the selected connection before [sending `{"reload": true}`](../packages/rune-app/src/settings/opencode/service.rs).
@@ -173,9 +168,9 @@ The shared service action lives under **OpenCode → Troubleshooting**.
 
 Run the [browser fixture](../packages/rune-app/fixtures/providers-web-fixture.mjs)
 with the Web bundle path and `--remote-opencode`, then `--local-opencode`.
-The [remote case](../packages/rune-app/fixtures/providers-web/checks-runtime-sections.mjs)
-opens Providers with zero OpenCode status requests.
-The local case reads status on opening OpenCode. In the
+Both [cases](../packages/rune-app/fixtures/providers-web/checks-runtime-sections.mjs)
+read status on opening OpenCode and exercise its controls; only the local one
+reads the logs. In the
 [native inline test](../packages/rune-app/src/settings/web_tests/remote_and_sidecars.rs),
 `localRequest: false` still permits the status read while the log viewer
 stays hidden. The [dispatch test](../packages/rune-app/src/settings/opencode/tests.rs)
