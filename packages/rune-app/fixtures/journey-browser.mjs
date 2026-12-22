@@ -3,6 +3,7 @@ import {readFile, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {mobileClientHints, mobileContext} from '../../../scripts/rune/web-mobile.mjs'
 import {activateControl,launchOwnedChromium} from '../../../scripts/rune/web-chromium.mjs'
+import {routeGithubStars} from '../../../scripts/rune/web-workspace-policy.mjs'
 import {createAttestedFetch,redactSecrets} from '../../../scripts/native-fixture-http.mjs'
 import {commit, edited, filename, initial, prompt, reply, title, assertPrivateChild} from './journey-host.mjs'
 import {signInFixture,until} from './fixture-host.mjs'
@@ -35,6 +36,7 @@ export async function journeyBrowser(host, web, report, executablePath){
     report.refused=refused
     const reads=await guardJourney(context,{origin,project,web,refused,attestedFetch:rustFetch,cookieHeader})
     const page=await context.newPage()
+    await routeGithubStars(page,origin)
     await traceJourneyTouch(page,[
       labels['instanceShell.rightPanel.tabs.files'],labels['instanceShell.rightPanel.tabs.status'],
       labels['window.menu.rightPanel'],labels['window.menu.leftPanel'],

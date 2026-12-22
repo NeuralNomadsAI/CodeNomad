@@ -13,8 +13,9 @@ export async function traceJourneyTouch(page, labels) {
       return {x,y,width,height}
     }
     const snapshot=(x,y)=>{
-      const canvas=document.querySelector('canvas')
-      const focus=document.getElementById(canvas?.getAttribute('aria-activedescendant'))
+      const canvas=document.querySelector('canvas[data-rune-canvas]')
+      const focusId=document.activeElement?.getAttribute('aria-activedescendant')
+      const focus=focusId?document.getElementById(focusId):null
       return {
         viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio,scale:visualViewport?.scale},
         canvas:canvas&&bounds(canvas), focus:describe(focus),
