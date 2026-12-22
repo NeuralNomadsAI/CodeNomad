@@ -3,6 +3,7 @@ import { projectStoredMedia } from "../media-blob"
 import type { WindowFilter } from "../navigation-contract"
 import { projectStoredUserFiles } from "../user-files"
 import {
+  batchIdWhere,
   FILTER_FETCH_BATCH,
   FILTER_FETCH_BATCH_BYTES,
   MESSAGE_BYTES,
@@ -40,8 +41,7 @@ export function createRowProjector(input: {
   const getBatchStmt = (count: number) => {
     let stmt = batchStmts.get(count)
     if (!stmt) {
-      const placeholders = Array(count).fill("?").join(",")
-      stmt = db.prepare(`SELECT id,data FROM ${storage.table} WHERE session_id=? AND id IN (${placeholders})`)
+      stmt = db.prepare(`SELECT id,data FROM ${storage.table} WHERE ${batchIdWhere(count)}`)
       batchStmts.set(count, stmt)
     }
     return stmt

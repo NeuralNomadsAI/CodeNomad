@@ -232,3 +232,86 @@ test("filtered priorTurnUsage reuses prepared statements across many gaps", asyn
   const usagePrepares = spy.prepared.filter(sql => sql.includes("AS usage FROM"))
   assert.ok(usagePrepares.length <= 2, `expected at most 2 prepared usage statements, got ${usagePrepares.length}`)
 })
+
+test("filtered batch queries use primary-key id lookups on un-ANALYZEd databases with session indexes", async t => {
+  for (const withParts of [false, true]) {
+    const db = new DatabaseSync(":memory:")
+    t.after(() => db.close())
+    db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,project_id TEXT,workspace_id TEXT,revert TEXT);
+      INSERT INTO session_v2 VALUES ('s','/repo','p',NULL,NULL),('other','/repo','p',NULL,NULL);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,data TEXT);
+      CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id,seq);
+      CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id,type,seq);
+      CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id,time_created,id);
+      CREATE INDEX session_message_time_created_idx ON session_message(time_created);`)
+    if (withParts) {
+      db.exec(`CREATE TABLE session_part(message_id TEXT NOT NULL,session_id TEXT NOT NULL,ordinal INTEGER NOT NULL,
+        type TEXT NOT NULL,call_id TEXT,time_created INTEGER NOT NULL,time_updated INTEGER NOT NULL,data TEXT NOT NULL,
+        PRIMARY KEY(message_id,ordinal));
+        CREATE INDEX session_part_session_message_idx ON session_part(session_id,message_id,ordinal);`)
+    }
+    const insertMsg = db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)")
+    const insertPart = withParts
+      ? db.prepare("INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      : undefined
+    const msgCount = FILTER_FETCH_BATCH + 8
+    for (let seq = 1; seq <= msgCount; seq++) {
+      const payload = JSON.stringify({
+        time: { created: seq, completed: seq + 1 },
+        content: [
+          ...(withParts ? [] : [hiddenTool]),
+          { type: "text", text: `answer ${seq}` },
+        ],
+      })
+      insertMsg.run(`m${seq}`, "s", "assistant", seq, seq, seq, payload)
+      if (insertPart) {
+        insertPart.run(`m${seq}`, "s", 0, hiddenTool.type, hiddenTool.id, seq, seq, JSON.stringify(hiddenTool))
+      }
+    }
+    const otherPayload = JSON.stringify({
+      time: { created: 1, completed: 2 },
+      content: [{ type: "text", text: "foreign answer" }],
+    })
+    insertMsg.run("other-1", "other", "assistant", 1, 1, 1, otherPayload)
+    if (insertPart) {
+      insertPart.run("other-1", "other", 0, hiddenTool.type, hiddenTool.id, 1, 1, JSON.stringify(hiddenTool))
+    }
+
+    const spy = spyDatabase(db)
+    const res = await readNavigationWindow(spy.proxy, scope, { kind: "latest" }, signal(), false, { hideAllTools: true })
+    assert.equal(res.status, "window")
+    if (res.status !== "window") return
+    assert.equal(res.messages.length, msgCount)
+
+    const mode = withParts ? "split" : "inline"
+    const dataBatches = spy.executions.filter(e => e.sql.startsWith("SELECT id,data FROM ") && e.sql.includes("id IN ("))
+    assert.ok(dataBatches.length > 0, `${mode} should capture at least one data batch query`)
+    const bytesBatches = spy.executions.filter(e => e.sql.startsWith("SELECT id,") && e.sql.includes(" AS bytes FROM ") && e.sql.includes("id IN ("))
+    if (withParts) {
+      assert.ok(bytesBatches.length > 0, "split should capture at least one bytes batch query")
+    }
+
+    const verifyBatch = (label: string, calls: typeof spy.executions) => {
+      for (const call of calls) {
+        assert.ok(call.args.length - 1 > 1, `${label} batch should request more than one id`)
+        const details = db.prepare(`EXPLAIN QUERY PLAN ${call.sql}`).all().map(row => String(row.detail ?? ""))
+        const messageSteps = details.filter(d => /\b(?:SEARCH|SCAN) (?:session_message|raw)\b/.test(d))
+        assert.ok(messageSteps.length > 0, `${label} plan missing session_message/raw step: ${details.join("; ")}`)
+        for (const step of messageSteps) {
+          assert.match(step, /\bSEARCH (?:session_message|raw)\b.*\(id=\?\)/, `${label} must search by id=?: ${step}`)
+          assert.doesNotMatch(step, /\bsession_id=\?/, `${label} must not index-search by session_id=?: ${step}`)
+        }
+        const ownIds = call.args.slice(2).map(String)
+        const ownRows = db.prepare(call.sql).all(scope.sessionID, "other-1", ...ownIds)
+        const ownReturned = ownRows.map(row => String(row.id))
+        assert.ok(!ownReturned.includes("other-1"), `${label} must not return an id owned by another session`)
+        assert.deepEqual(new Set(ownReturned), new Set(ownIds))
+        const foreignRows = db.prepare(call.sql).all("other", "other-1", ...ownIds)
+        assert.deepEqual(foreignRows.map(row => String(row.id)), ["other-1"])
+      }
+    }
+
+    verifyBatch(`${mode} data`, dataBatches)
+    if (withParts) verifyBatch("split bytes", bytesBatches)
+  }
+})
