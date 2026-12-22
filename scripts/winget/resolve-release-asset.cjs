@@ -63,6 +63,18 @@ function normalizeVersionFromTag(tag) {
   return tag.replace(/^(?:rune-)?v/, "")
 }
 
+const setupTemplate = "CodeNomad-windows-x64-{version}-setup.exe"
+const legacyRuneTemplate = "CodeNomad-Rune-windows-x64-{version}-setup.exe"
+
+function defaultInstallerTemplate(version, runeTag) {
+  if (Number(version.split(".")[0]) >= 2) return setupTemplate
+  return runeTag ? legacyRuneTemplate : "CodeNomad-Tauri-windows-x64-{version}.exe"
+}
+
+function installerName(template, version) {
+  return template.replaceAll("{version}", () => version)
+}
+
 function buildMatcher({ tag, version, assetNameTemplate, repositoryTemplate, assetRegex }) {
   if (assetRegex) {
     return {
@@ -72,17 +84,13 @@ function buildMatcher({ tag, version, assetNameTemplate, repositoryTemplate, ass
   }
 
   const runeTag = /^rune-v/i.test(tag)
-  const defaultTemplate = runeTag
-    ? "CodeNomad-Rune-windows-x64-{version}-setup.exe"
-    : Number(version.split(".")[0]) >= 2
-      ? "CodeNomad-windows-x64-{version}-setup.exe"
-      : "CodeNomad-Tauri-windows-x64-{version}.exe"
-  const template = assetNameTemplate || (!runeTag && repositoryTemplate) || defaultTemplate
+  const template =
+    assetNameTemplate || (!runeTag && repositoryTemplate) || defaultInstallerTemplate(version, runeTag)
   if (!template.includes("{version}")) {
     throw new Error("asset-name-template must include the {version} placeholder")
   }
 
-  const expectedName = template.replaceAll("{version}", version)
+  const expectedName = installerName(template, version)
 
   return {
     description: expectedName,
@@ -91,12 +99,15 @@ function buildMatcher({ tag, version, assetNameTemplate, repositoryTemplate, ass
 }
 
 function classifyRuneInstaller(tag, name, version) {
-  const isLegacyRune = /^CodeNomad-Rune-/i.test(name)
-  const isV2Setup = name === `CodeNomad-windows-x64-${version}-setup.exe`
-  if ((isLegacyRune || /^rune-v/i.test(tag)) && name !== `CodeNomad-Rune-windows-x64-${version}-setup.exe`) {
-    throw new Error("Rune release requires its exact Windows installer name")
+  const runeTag = /^rune-v/i.test(tag)
+  if (runeTag || /^CodeNomad-Rune-/i.test(name)) {
+    const expected = runeTag ? defaultInstallerTemplate(version, runeTag) : legacyRuneTemplate
+    if (name !== installerName(expected, version)) {
+      throw new Error("Rune release requires its exact Windows installer name")
+    }
+    return true
   }
-  return isLegacyRune || isV2Setup
+  return name === installerName(setupTemplate, version)
 }
 
 async function githubJson(url, token, fetch, signal) {

@@ -1,10 +1,10 @@
 # Winget release automation
 
-CodeNomad publishes WinGet updates from the stable GitHub release pipeline. `.github/workflows/reusable-release.yml` calls `.github/workflows/update-winget.yml` after publishing a stable release.
+The [shared release workflow](../../.github/workflows/reusable-release.yml) and [direct Stable workflow](../../.github/workflows/reusable-rune-release.yml) submit Windows installers through [Update Winget](../../.github/workflows/update-winget.yml). For a version missing on a client, [check the submission, catalog and local source](../../dev-docs/TAURI_UPDATER.md#winget-still-lists-the-previous-version).
 
 ## Trigger
 
-- Runs as a reusable workflow from the stable release pipeline, after `publish-release` completes.
+- The shared workflow calls it after `publish-release` succeeds for a stable release. A direct Stable run can also submit an already published installer.
 - Resolves the target release by tag through the GitHub API, then exits early for draft or prerelease releases.
 - Can also be run with `workflow_dispatch` by supplying the stable release tag and optionally the release id, `asset_name_template`, and `package_identifier`.
 - Waits for the expected Windows installer because the release record can exist before all assets finish uploading.
@@ -21,12 +21,12 @@ CodeNomad publishes WinGet updates from the stable GitHub release pipeline. `.gi
 
 - `WINGET_PACKAGE_IDENTIFIER` (default fallback in workflow: `NeuralNomadsAI.CodeNomad`)
 - `WINGET_FORK_OWNER` (default fallback in workflow: `pascalandr`)
-- `WINGET_WINDOWS_ASSET_NAME_TEMPLATE`: optional installer template for `v` tags. The `asset_name_template` input takes precedence.
-- `WINGET_RUNE_PACKAGE_IDENTIFIER` (default: `NeuralNomadsAI.CodeNomadRune`): the separate WinGet package for Rune. WinGet Releaser requires an initial version of that package in `microsoft/winget-pkgs`.
+- `WINGET_WINDOWS_ASSET_NAME_TEMPLATE`: optional installer template for `v` tags. The `asset_name_template` input takes precedence, then the repository variable, then the version default. For a manual `v1.x` submission with a 2.x repository template, pass `CodeNomad-Tauri-windows-x64-{version}.exe` explicitly.
+- `WINGET_RUNE_PACKAGE_IDENTIFIER` (default: `NeuralNomadsAI.CodeNomadRune`): the separate WinGet package for `CodeNomad-Rune-` installers. WinGet Releaser requires an initial version of that package in `microsoft/winget-pkgs`.
 - `WINGET_ASSET_WAIT_TIMEOUT_SECONDS` (optional, default fallback: `900`)
 - `WINGET_ASSET_POLL_INTERVAL_SECONDS` (optional, default fallback: `15`)
 
-`{version}` is the release tag without `v` or `rune-v`. By default, `v1.x` uses `CodeNomad-Tauri-windows-x64-{version}.exe`. Stable `v2.0.0` and later versions use `CodeNomad-windows-x64-{version}-setup.exe` and the main `NeuralNomadsAI.CodeNomad` package. Register the [Windows installer artifact configuration](../../.signpath/artifact-configurations/windows-installer.xml) in SignPath before enabling `SIGNPATH_RELEASE_SIGNING`.
+`{version}` is the release tag without `v` or `rune-v`. By default, `v1.x` uses `CodeNomad-Tauri-windows-x64-{version}.exe` and `rune-v1.x` uses `CodeNomad-Rune-windows-x64-{version}-setup.exe`. From 2.0.0, both stable tag formats use `CodeNomad-windows-x64-{version}-setup.exe` and the main `NeuralNomadsAI.CodeNomad` package. Register the [Windows installer artifact configuration](../../.signpath/artifact-configurations/windows-installer.xml) in SignPath before enabling `SIGNPATH_RELEASE_SIGNING`.
 
 ## Runtime flow
 
