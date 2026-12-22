@@ -169,6 +169,11 @@ fn tab_strip_places_direct_between_notifications_and_remote_and_handles_inbox_th
     assert!(is_open(&rt.state));
     assert_eq!(rt.state.shell.direct.view, View::Inbox);
     assert!(rt.find("direct-thread-row-dth_alpha").is_some());
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("Release check") && tree.contains("Ship now?"),
+        "thread row must announce its title and preview: {tree}"
+    );
 
     // Inbox view must never mark a thread read.
     rt.update(|s, tx| {

@@ -415,7 +415,7 @@ pub fn thread_row<S: 'static>(
         .role("button")
         .cursor(rune::Cursor::Pointer)
         .focusable(true)
-        .label(item.title)
+        // Named from its content: a label would hide the badges, preview and time.
         .on_press(move |s: &mut S, tx: &mut rune::Tx| open_press(s, tx))
         .on_key(crate::primitives::enter_or_space_action(open_act))
         .child(top)
