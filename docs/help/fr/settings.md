@@ -123,7 +123,7 @@ L’éditeur de configuration nécessite une connexion à un service OpenCode en
 
 | Option | Effet et précaution |
 | --- | --- |
-| Nettoyage auto des sessions vides | Nettoie les sessions vides à la création de nouvelles ; laissez désactivé pour les conserver. |
+| Nettoyage auto des sessions vides | Créer une session nettoie les sessions vides du projet en cours. Les onglets des autres serveurs gardent leur historique de navigation. Laissez cette option désactivée pour conserver les sessions vides. |
 | Conserver les marqueurs d’inactivité des sous-agents | Conserve les marqueurs d’inactivité non vus jusqu’à consultation plutôt que de les masquer après cinq secondes. |
 | Focaliser la fenêtre existante au second lancement | Bureau natif seulement ; change le comportement de fenêtre au second lancement, pas la création d’onglets. |
 | Solde de crédits du fournisseur | Affiche les soldes complémentaires dans Utilisation ; n’achète pas de crédits et ne change pas de compte. |

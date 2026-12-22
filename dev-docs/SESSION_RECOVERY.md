@@ -461,6 +461,12 @@ Keep explicit row deletion on its own confirmed mutation path.
 See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
 for staged undo.
 
+After `deleted: true`, the [automatic sweep](../packages/rune-app/src/workspace/state/blank_cleanup/poll.rs)
+updates tabs matching the [launcher's host](../packages/rune-app/src/workspace/state/strip.rs).
+In the [three-tab case](../packages/rune-app/src/workspace/state/blank_cleanup/sweep_tests.rs),
+the other opening on the same host loses `ses_blank`. A copy with the same
+ID on a different server keeps its row, activity marker and visit history.
+
 ### Cleanup stops before the first POST
 
 Compare the activity requests. The [sidebar](#the-last-activity-page-is-empty-but-working-remains)

@@ -123,7 +123,7 @@ Yapılandırma düzenleyicisi, çalışan bir OpenCode hizmetine bağlantı gere
 
 | Seçenek | Etki ve dikkat |
 | --- | --- |
-| Boş oturumları otomatik temizleme | Yeni oturum oluştururken boş oturumları temizler; korumak istiyorsanız kapalı bırakın. |
+| Boş oturumları otomatik temizleme | Yeni bir oturum oluşturduğunuzda geçerli projedeki boş oturumlar temizlenir. Diğer sunuculara bağlı sekmelerin gezinme geçmişi korunur. Boş oturumları saklamak için bu seçeneği kapalı bırakın. |
 | Alt aracı boşta işaretleyicilerini tut | Görünmeyen boşta kalma işaretlerini beş saniye sonra gizlemek yerine görüntülenene kadar korur. |
 | Mevcut pencereyi ikinci başlatmaya odakla | Yalnızca yerel masaüstü; sekme oluşturmayı değil, ikinci başlatma penceresi davranışını değiştirir. |
 | Sağlayıcı kredi bakiyesi | Kullanımdaki ek bakiyeleri gösterir; kredi satın almaz veya hesap değiştirmez. |

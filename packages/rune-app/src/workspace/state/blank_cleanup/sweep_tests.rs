@@ -89,7 +89,7 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
         );
         {
             let l = state.screen.launcher_mut().unwrap();
-            l.connection = Some(backend);
+            l.connection = Some(backend.clone());
             l.project = Some(project.clone());
             l.sessions = vec![
                 Session {
@@ -111,6 +111,35 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             ];
         }
         workspace::opened(&mut state, &project);
+        let ui = state.workspace.as_mut().unwrap();
+        for (id, connection) in [
+            ("peer", backend),
+            (
+                "other",
+                Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            ),
+        ] {
+            let Tab::Workspace(mut saved) = ui.entries[ui.active].saved.clone() else {
+                panic!("expected an open project");
+            };
+            saved.workspace_id = Some(id.into());
+            let mut tab = super::super::entry(id.into(), Tab::Workspace(saved));
+            tab.binding = Some(connection);
+            tab.project = Some(Project {
+                id: id.into(),
+                ..project.clone()
+            });
+            tab.sessions.push(Session {
+                id: "ses_blank".into(),
+                title: "Copy".into(),
+            });
+            tab.listed_sessions.insert("ses_blank".into());
+            tab.visits.record("ses_blank", None, true);
+            tab.idle_markers
+                .observe_working("ses_blank", Some(None), 0.0, true);
+            tab.idle_markers.observe_idle("ses_blank", Some(None), 1.0);
+            ui.entries.push(tab);
+        }
         if let Some(ui) = &mut state.workspace
             && let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
         {
@@ -160,6 +189,16 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             .map(|row| row.id.as_str())
             .collect();
         assert_eq!(ids, ["ses_new", "ses_draft", "ses_used"]);
+        let tabs = &rt.state.workspace.as_ref().unwrap().entries;
+        for (tab, retained) in [(&tabs[1], false), (&tabs[2], true)] {
+            assert_eq!(
+                tab.sessions.iter().any(|row| row.id == "ses_blank"),
+                retained
+            );
+            assert_eq!(tab.listed_sessions.contains("ses_blank"), retained);
+            assert_eq!(tab.visits.current() == Some("ses_blank"), retained);
+            assert_eq!(tab.idle_markers.tracks("ses_blank"), retained);
+        }
         server.abort();
     });
 }

@@ -1,5 +1,5 @@
 use super::super::super::hooks;
-use super::super::{State, Tx, Ui};
+use super::super::{State, Tx, Ui, strip};
 use super::{InFlight, Step, Sweep, locally_protected};
 use crate::{
     backend::Backend,
@@ -39,8 +39,12 @@ fn sweep_current(ui: &Ui, index: usize, s: &State, sweep: &Sweep) -> bool {
         .is_some_and(|conn| conn.client.same_connection(&sweep.backend.client))
 }
 
-fn remove_deleted_session(ui: &mut Ui, _owner_index: usize, s: &mut State, session_id: &str) {
+fn remove_deleted_session(ui: &mut Ui, s: &mut State, session_id: &str) {
     for (index, entry) in ui.entries.iter_mut().enumerate() {
+        // sweep_current verified the launcher's connection before accepting the deletion.
+        if !strip::matches_launcher_host(entry, s) {
+            continue;
+        }
         entry.idle_markers.remove(session_id);
         if index == ui.active {
             if let Some(l) = s.screen.launcher_mut() {
@@ -112,7 +116,7 @@ fn spawn_step(
 pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx) -> bool {
     let mut changed = false;
     let mut toasts: Vec<(Backend, usize)> = Vec::new();
-    let mut removed: Vec<(usize, String)> = Vec::new();
+    let mut removed = Vec::new();
     let mut unauthorized: Vec<Backend> = Vec::new();
 
     for index in 0..ui.entries.len() {
@@ -172,7 +176,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx
                     }
                     Step::Dispatch => {
                         sweep.deleted_count += 1;
-                        removed.push((index, in_flight.session_id));
+                        removed.push(in_flight.session_id);
                         changed = true;
                     }
                 },
@@ -215,8 +219,8 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx
         }
     }
 
-    for (index, session_id) in removed {
-        remove_deleted_session(ui, index, s, &session_id);
+    for session_id in removed {
+        remove_deleted_session(ui, s, &session_id);
     }
     for (backend, count) in toasts {
         let key = if count == 1 {
