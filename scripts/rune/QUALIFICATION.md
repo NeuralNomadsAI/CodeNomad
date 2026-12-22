@@ -88,6 +88,24 @@ La recherche utilise le même banc Rust, via `node packages/rune-app/fixtures/la
 
 `node packages/rune-app/fixtures/launcher-fixture.mjs --web-outline-restore` vérifie en Chromium un rechargement réel avec le repère restauré avant la réponse du broker, la réutilisation de la plage inchangée et le retour à une lecture à froid quand le cache est corrompu. Les deux rechargements conservent le brouillon.
 
+Pour le [rejeu natif](../../packages/rune-app/src/timeline/tests/full_history.rs), lancer le serveur depuis la racine du dépôt avec les [25 600 messages synthétiques](../../packages/rune-app/tests/fixtures/full-history-replay.sql). La réponse 1001 contient deux outils.
+
+```sh
+export REPLAY_DB="$(mktemp)"
+bun -e 'new (require("node:sqlite").DatabaseSync)(process.env.REPLAY_DB).exec(require("node:fs").readFileSync("packages/rune-app/tests/fixtures/full-history-replay.sql", "utf8"))'
+bun packages/rune-app/tests/fixtures/full-history-replay.ts "$REPLAY_DB" ses_replay
+```
+
+Dans un autre terminal, coller l’URL locale affichée à l’invite de `read` :
+
+```sh
+read -r RUNE_HISTORY_REPLAY
+export RUNE_HISTORY_REPLAY RUNE_HISTORY_SESSIONS=ses_replay
+cargo test --locked -p codenomad-rune-app --bin codenomad-rune -- --ignored --exact timeline::tests::full_history::full_history_replay --nocapture
+```
+
+Après `restored timeline seed`, les deux réponses `with checkpoints` doivent totaliser [49 plages inchangées](../../dev-docs/SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again) et 512 entrées renvoyées. Arrêter le serveur puis supprimer le fichier temporaire avec `rm "$REPLAY_DB"` dans le premier terminal.
+
 `node packages/rune-app/fixtures/transcript-images-browser.mjs <bundle-test-support> <sortie>` vérifie les pièces jointes et l’agrandissement au clavier, une image d’outil AVIF animée, une référence authentifiée, et deux chargements externes avec et sans CORS. Le fichier `animated-32.avif.b64` contient deux images de `ffmpeg -f lavfi -i testsrc2=size=32x32:rate=2 -frames:v 2 -c:v libaom-av1 animated.avif`.
 
 Le banc Code Mode vérifie quatre écritures de 70 Kio, la relecture après une trame hors borne et l’actualisation du fil enfant sur la connexion d’origine :
