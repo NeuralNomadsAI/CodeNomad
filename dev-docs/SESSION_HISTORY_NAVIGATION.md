@@ -377,10 +377,15 @@ If reconnection takes the reader back to an old message, compare two tests:
    checks for a newer gesture and keeps the measured passage when the
    returned page contains it.
 
-For a disconnect during the reply, the [recovery probe](../packages/rune-app/tests/probes/recovery.rs)
-and [private OpenCode probe](../packages/rune-app/tests/probes/real_history.rs)
-start above the bottom, verify that Send reaches the end, then scroll
-back to the first loaded row. Measure drift from **that** position.
+Before sending, the [private OpenCode probe](../packages/rune-app/tests/probes/real_history.rs)
+waits for the reader to install the live window. A preview can already
+contain all 200 rows. At the top of each page, the [wheel gesture](../packages/rune-app/tests/probes/native_store.rs)
+must start paging. Check the first row against the stored history at
+indices 216, 32 and 0, then wait for the live window again after **Latest**.
+
+Both this probe and the [recovery probe](../packages/rune-app/tests/probes/recovery.rs)
+start above the bottom, verify that Send reaches the end, then scroll back
+to the first loaded row. Measure drift from **that** position.
 With the [synthetic fixture](../packages/rune-app/fixtures/recovery-fixture.mjs),
 the probe checks `message-00400` after the first delta, transport recovery,
 replay and upstream reconnection. Each offset must stay within half a point.
