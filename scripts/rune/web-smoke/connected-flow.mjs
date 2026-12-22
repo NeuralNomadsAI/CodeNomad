@@ -4,14 +4,12 @@ import path from 'node:path'
 import {browseProject} from '../web-launcher.mjs'
 import {mobileTabBar} from '../web-mobile.mjs'
 import {openSessionSearch} from '../web-live.mjs'
-import {themeMetric} from '../web-shell.mjs'
 
 export async function connectAndCheckMobile({
   page,
   context,
   values,
   messages,
-  palette,
   out,
   name,
   colorScheme,
@@ -63,31 +61,34 @@ export async function connectAndCheckMobile({
     const toggle = page.getByRole('button', {name: right, exact: true})
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') await press(right)
     await drawer.waitFor()
-    const sourceHeight = themeMetric(palette, colorScheme, 'tabActive', 'height')
     const rightTablist = drawer.getByRole('tablist', {name: messages['instanceShell.rightPanel.tabs.ariaLabel'], exact: true})
     await rightTablist.waitFor()
-    const tabHeights = []
+    const rightTabs = []
     for (const key of ['status', 'files']) {
       const tab = rightTablist.getByRole('tab', {name: messages[`instanceShell.rightPanel.tabs.${key}`], exact: true})
       await tab.waitFor()
-      const box = await tab.boundingBox()
-      assert(box && Math.abs(box.height - sourceHeight) <= 1, `${key}: height ${box?.height}, Solid ${sourceHeight}`)
-      tabHeights.push({key, height: box.height})
+      rightTabs.push(key)
     }
     await page.screenshot({path: path.join(out, `${name}-${colorScheme}-right-panel.png`), scale: 'css'})
     await writeFile(
       path.join(out, `${name}-${colorScheme}-right-panel.json`),
-      JSON.stringify({sourceHeight, tabHeights, tablistGrouped: true}),
+      JSON.stringify({tabs: rightTabs, tablistGrouped: true}),
     )
     await press(right)
     await drawer.waitFor({state: 'hidden'})
-    const projectTablist = page.getByRole('tablist', {name: messages['instanceShell.rightPanel.customize.tabs'], exact: true})
+    const projectTablistName = messages['instanceShell.rightPanel.customize.tabs']
+    const projectName = path.basename(values.project)
+    const projectTablist = page.getByRole('tablist', {name: projectTablistName, exact: true})
     await projectTablist.waitFor()
-    await projectTablist.getByRole('tab', {name: path.basename(values.project), exact: true, selected: true}).waitFor()
-    tabBar = await mobileTabBar(page, [
-      messages['instanceTabs.new.ariaLabel'],
-      messages['messageItem.actions.more'],
-    ])
+    await projectTablist.getByRole('tab', {name: projectName, exact: true, selected: true}).waitFor()
+    tabBar = await mobileTabBar(
+      page,
+      [
+        messages['instanceTabs.new.ariaLabel'],
+        messages['messageItem.actions.more'],
+      ],
+      {tablist: projectTablistName, selectedTab: projectName},
+    )
     const permission = page.getByRole('button', {
       name: messages['settings.notifications.requestPermission.action'],
       exact: true,

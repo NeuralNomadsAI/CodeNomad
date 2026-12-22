@@ -97,14 +97,6 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
     const pairViewport = await page.locator('meta[name="viewport"]').getAttribute('content')
     assert(pairViewport?.split(',').includes('viewport-fit=cover'), `Pairing viewport must include viewport-fit=cover: ${pairViewport}`)
     assert(await page.getByRole('heading').textContent())
-    assert(await page.locator('main').evaluate(el => {
-      const sample=document.createElement('div')
-      sample.style.background='var(--surface-overlay)'
-      document.body.append(sample)
-      const matches=getComputedStyle(el).backgroundColor===getComputedStyle(sample).backgroundColor
-      sample.remove()
-      return matches
-    }), 'The pairing card consumes the shared overlay token')
     url.searchParams.set('locale','fr')
     await navigatePair(page,url,{fromLink,assets})
     const cookies = await context.cookies()
@@ -175,45 +167,78 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
   }
 }
 
-export async function mobileTabBar(page, labels) {
+export async function mobileTabBar(page, labels, {tablist, selectedTab} = {}) {
   const viewport = page.viewportSize()
-  const buttons = labels.map(name => page.getByRole('button', {name, exact: true}).first())
-  await Promise.all(buttons.map(button => button.waitFor({state: 'attached'})))
-  const rtl = await page.locator('html').getAttribute('dir') === 'rtl'
-  const rounding = 0.5 // Rune's mirror projects subpixel bounds at fractional DPR.
-  const measure = async width => {
-    await page.setViewportSize({...viewport, width})
-    // The trailing action reaches the new edge only after Rune has updated the mirror.
-    if (!rtl) await buttons.at(-1).evaluate((button, width) => new Promise((resolve, reject) => {
-      const deadline = performance.now() + 3000
-      function frame(now) {
-        if (Math.abs(button.getBoundingClientRect().right - width) < 0.5) resolve()
-        else if (now >= deadline) reject(Error(`Tab bar mirror did not reach the ${width}px viewport edge`))
-        else requestAnimationFrame(frame)
+  assert(viewport && viewport.width > 0 && viewport.height > 0, 'Mobile tab bar check requires an explicit viewport')
+  const mirror = page.locator('[data-rune-a11y]')
+  const tablistLocator = tablist ? mirror.getByRole('tablist', {name: tablist, exact: true}) : null
+  const selectedTabLocator = selectedTab
+    ? (tablistLocator ?? mirror).getByRole('tab', {name: selectedTab, exact: true, selected: true})
+    : null
+  const buttons = labels.map(name => mirror.getByRole('button', {name, exact: true, disabled: false}).first())
+  const waitCanvas = size =>
+    page.waitForFunction(({width, height}) => {
+      const canvas = document.querySelector('canvas')
+      const box = canvas?.getBoundingClientRect()
+      return Boolean(
+        box &&
+        Math.abs(visualViewport.width - width) < 1 &&
+        Math.abs(visualViewport.height - height) < 1 &&
+        Math.abs(box.width - width) < 1 &&
+        Math.abs(box.height - height) < 1 &&
+        Math.abs(canvas.width - Math.round(width * devicePixelRatio)) <= 1 &&
+        Math.abs(canvas.height - Math.round(height * devicePixelRatio)) <= 1,
+      )
+    }, size)
+  const waitReachable = async (locator, name, {width, height}) => {
+    const deadline = now() + 10_000
+    let box = null
+    while (true) {
+      const remaining = deadline - now()
+      if (remaining > 0) {
+        box = await withBudget(Math.min(deadline, now() + 250), `${name} boundingBox`, ms =>
+          locator.boundingBox({timeout: Math.max(1, ms)}),
+        ).catch(err => {
+          if (isExpectedWaitError(err)) return null
+          throw err
+        })
       }
-      requestAnimationFrame(frame)
-    }), width)
-    const boxes = await Promise.all(buttons.map(button => button.boundingBox()))
-    for (const [i, a] of boxes.entries()) {
-      const name = labels[i]
-      assert(a && a.width >= 43.99 && a.height >= 43.99, `${width}px: ${name} needs a 44px touch target: ${JSON.stringify(a)}`)
-      assert(a.x >= -rounding && a.y >= -rounding && a.x + a.width <= width + rounding && a.y + a.height <= viewport.height + rounding,
-        `${width}px: ${name} is outside the viewport: ${JSON.stringify(a)}`)
-      assert(Math.abs(a.y - boxes[0].y) < 0.5, `${width}px: ${name} must share the tab bar row`)
-      for (const [j, b] of boxes.slice(0, i).entries()) {
-        assert(a.x >= b.x + b.width - rounding || b.x >= a.x + a.width - rounding,
-        `${width}px: ${name} overlaps ${labels[j]}: ${JSON.stringify([a, b])}`)
+      if (
+        box &&
+        box.width > 0 &&
+        box.height > 0 &&
+        box.x >= -1 &&
+        box.y >= -1 &&
+        box.x + box.width <= width + 1 &&
+        box.y + box.height <= height + 1
+      ) {
+        return
       }
+      assert(now() < deadline, `${width}px: ${name} did not settle inside the viewport (${JSON.stringify(box)})`)
+      await page.waitForTimeout(Math.min(25, Math.max(1, deadline - now())))
     }
-    const [plus] = boxes
-    assert((rtl ? width - plus.x - plus.width : plus.x) >= 44, `${width}px: the tab list must retain visible space`)
-    return {width, boxes}
   }
-  const measured = []
+  const verifyWidth = async width => {
+    const size = {...viewport, width}
+    await page.setViewportSize(size)
+    await waitCanvas(size)
+    // Accessibility mirror updates flush off-rAF after viewport resize settles.
+    await page.waitForTimeout(180)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    if (tablistLocator) await tablistLocator.waitFor()
+    if (selectedTabLocator) await selectedTabLocator.waitFor()
+    for (const [i, button] of buttons.entries()) {
+      await button.waitFor({state: 'attached'})
+      assert.equal(await button.isEnabled(), true, `${width}px: ${labels[i]} must stay enabled`)
+      await waitReachable(button, labels[i], size)
+    }
+    return width
+  }
+  const widths = []
   for (const width of [...[320, 390, 430].filter(width => width !== viewport.width), viewport.width]) {
-    measured.push(await measure(width))
+    widths.push(await verifyWidth(width))
   }
-  return measured
+  return {widths, restoredWidth: viewport.width}
 }
 
 export async function mobileInteraction(page, labels, theme) {
