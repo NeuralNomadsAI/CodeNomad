@@ -89,7 +89,13 @@ impl Persistence {
                 }
             }
             Some(Ok(ProfileUpdate::Reload)) => {
-                self.unapplied_policy = None;
+                // Resume this policy after the load: it may still have open content to rearm.
+                if self.profile_policy.is_none() {
+                    self.profile_policy = self
+                        .unapplied_policy
+                        .as_ref()
+                        .map(|unapplied| unapplied.policy.clone());
+                }
                 // Keep all writers idle until poll_load delivers the saved data.
                 self.mutating = false;
                 self.mutation_baseline = None;
@@ -137,8 +143,9 @@ impl Persistence {
             .take()
             .filter(|failed| failed.policy.generation == policy.generation);
         if !store.needs_profile_policy(&policy) {
-            // The reload before Retry already turned restoration on for this generation.
-            if unapplied.is_some() && policy.reactivated {
+            // A reload already turned restoration on, but this window still suppresses the
+            // content it kept open when it accepted the generation.
+            if unapplied.is_some() && policy.reactivated && self.cleared_revision.is_some() {
                 self.rearm_live_state(documents, outlines);
                 self.reactivated = true;
                 wake();

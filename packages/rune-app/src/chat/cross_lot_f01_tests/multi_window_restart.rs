@@ -377,46 +377,54 @@ fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
 }
 
 #[test]
-fn retry_after_a_failed_reactivation_saves_the_unchanged_draft() {
-    let profile = TempProfile::new();
-    let main = profile.open_window(Start::Ordinary);
-    let other = profile.open_window(Start::New);
-    let owner = block_on(TempProfile::open_store(&main));
-    let mut s = chat_window(&other);
-    let (wake, done) = completion_signal();
-    s.wake = wake;
-    let mut tx = Tx::default();
-    s.draft = TextEdit::new("unchanged");
-    crate::workspace::capture(&mut s);
+fn a_failed_reactivation_saves_the_unchanged_draft_once_it_applies() {
+    // Focusing the window delivers the policy again, before or instead of Retry.
+    for retry in [true, false] {
+        let profile = TempProfile::new();
+        let main = profile.open_window(Start::Ordinary);
+        let other = profile.open_window(Start::New);
+        let owner = block_on(TempProfile::open_store(&main));
+        let mut s = chat_window(&other);
+        let (wake, done) = completion_signal();
+        s.wake = wake;
+        let mut tx = Tx::default();
+        s.draft = TextEdit::new("unchanged");
+        crate::workspace::capture(&mut s);
 
-    assert!(block_on(owner.set_restore_enabled(false)).unwrap());
-    assert!(block_on(owner.set_restore_enabled(true)).unwrap());
-    let reactivated = policy(&profile.0).unwrap();
-    let marker = profile.0.join("restore-enabled.json");
-    let enabled = fs::read(&marker).unwrap();
-    // The window accepts the new generation before the preference is turned on.
-    fs::write(&marker, br#"{"restoreEnabled":false}"#).unwrap();
-    crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
-    settle_policy(&mut s, &done, &mut tx);
-    fs::write(&marker, b"{bad").unwrap();
-    crate::workspace::profile_policy_changed(&mut s, reactivated);
-    settle_policy(&mut s, &done, &mut tx);
-    assert!(!s.workspace.as_ref().unwrap().restore_enabled());
+        assert!(block_on(owner.set_restore_enabled(false)).unwrap());
+        assert!(block_on(owner.set_restore_enabled(true)).unwrap());
+        let reactivated = policy(&profile.0).unwrap();
+        let marker = profile.0.join("restore-enabled.json");
+        let enabled = fs::read(&marker).unwrap();
+        // The window accepts the new generation before the preference is turned on.
+        fs::write(&marker, br#"{"restoreEnabled":false}"#).unwrap();
+        crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+        settle_policy(&mut s, &done, &mut tx);
+        fs::write(&marker, b"{bad").unwrap();
+        crate::workspace::profile_policy_changed(&mut s, reactivated.clone());
+        settle_policy(&mut s, &done, &mut tx);
+        assert!(!s.workspace.as_ref().unwrap().restore_enabled());
 
-    fs::write(&marker, enabled).unwrap();
-    crate::workspace::retry(&mut s, &mut tx);
-    while !s.workspace.as_ref().unwrap().restore_enabled() {
-        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        fs::write(&marker, enabled).unwrap();
+        if retry {
+            crate::workspace::retry(&mut s, &mut tx);
+        } else {
+            crate::workspace::profile_policy_changed(&mut s, reactivated);
+        }
         crate::workspace::poll(&mut s, 1.0, &mut tx);
-    }
-    crate::lifecycle::close_previews(&mut s);
-    crate::workspace::finish(&mut s, &mut tx);
-    drop((s, owner, other, main));
+        while !s.workspace.as_ref().unwrap().restore_enabled() {
+            done.recv_timeout(Duration::from_secs(5)).unwrap();
+            crate::workspace::poll(&mut s, 1.0, &mut tx);
+        }
+        crate::lifecycle::close_previews(&mut s);
+        crate::workspace::finish(&mut s, &mut tx);
+        drop((s, owner, other, main));
 
-    let main = profile.open_window(Start::Ordinary);
-    let args = [main.child_arg(&main.children[0])];
-    let other = profile.open_window(Start::from_args(&args).unwrap());
-    assert_reopened_draft(&other, "unchanged");
+        let main = profile.open_window(Start::Ordinary);
+        let args = [main.child_arg(&main.children[0])];
+        let other = profile.open_window(Start::from_args(&args).unwrap());
+        assert_reopened_draft(&other, "unchanged");
+    }
 }
 
 #[test]
