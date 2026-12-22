@@ -103,9 +103,9 @@ is absent. The display keeps the text separately.
    reads `sh_42` in `/repo` from cursor `0`. If the first read is missing,
    check `can_poll`: the [conversation must be shown](../packages/rune-app/src/timeline/lifecycle.rs),
    with live history attached, the stream online and the phase Ready or
-   Streaming. The first reply supplies
-   `LIVE_STEP_ONE` and cursor `14`. The next request uses `14`. Both
-   lines appear after `LIVE_STEP_TWO` arrives.
+   Streaming. Check the session directory and shell ID on the running call.
+   The first reply supplies `LIVE_STEP_ONE` and cursor `14`. The next
+   request uses `14`. Both lines appear after `LIVE_STEP_TWO` arrives.
 2. **Check the handoff.** `session.tool.success` stops reads. In this
    test the final text is still pending, so both live lines remain.
    When the completed message supplies `FINAL_DONE` along with those lines,
@@ -114,20 +114,30 @@ is absent. The display keeps the text separately.
    and `reconcile_authoritative` releases the live buffer.
 3. **If requests stop early**, compare `$ sleep 30`. Collapsing the card
    stops reads. Reopening it resumes at cursor `11`. A `404` then marks
-   that entry unavailable, leaving the command visible. Compare the
+   that entry unavailable. The command and retained `FIRST_LINE` remain
+   available to the renderer. Compare the
    [retry policy](CACHE_REFRESH_CONVENTIONS.md#implementations-and-limits)
    for transient failures.
 
-Check retention and pane height separately. The [client](../crates/codenomad-client/src/background_shells.rs)
-trims live text at UTF-8 and ANSI escape boundaries. The display retains
-up to 256 KiB from the tail per card across at most eight cards.
-The theme measures pane limits in `tool_lines` units: 15 for ordinary
-tools, 30 for file edits. The number of visible lines depends on the text style.
-[`shell_output_pane`](../crates/rune-theme-codenomad/src/tool_card.rs)
-clamps 45% of the window height between those two limits. The
-[output section](../packages/rune-app/src/chat/tools/render/output_section.rs)
-asks the pane to follow the newest line while the command runs unless
-the card is the active search hit. Scrolling up lets the reader stay put.
+### The cursor advances but the last line stays hidden
+
+Check three limits in order:
+
+- **Retention.** The display keeps up to 256 KiB from the tail per card
+  across at most eight cards. The [client](../crates/codenomad-client/src/background_shells.rs)
+  trims on UTF-8 and ANSI escape boundaries.
+- **Text.** On a fresh card with search inactive, the command and retained
+  output share the [initial budget](#bounds) of 10,000 UTF-16 units.
+  The [text window](../packages/rune-app/src/chat/document/text_window.rs)
+  renders a [prefix](../packages/rune-app/src/chat/document/slicing.rs).
+  Check the hidden count and reveal more to see later lines.
+- **Scrolling.** The [output section](../packages/rune-app/src/chat/tools/render/output_section.rs)
+  asks the pane to follow the bottom of that rendered window while the
+  command runs unless the card is the active search hit. Scrolling up lets
+  the reader stay put. [`shell_output_pane`](../crates/rune-theme-codenomad/src/tool_card.rs)
+  clamps 45% of the window height between the ordinary tool and file edit
+  limits (`tool_lines(15)` and `tool_lines(30)`). The number of visible
+  lines depends on the text style.
 
 ## Agent conventions
 
