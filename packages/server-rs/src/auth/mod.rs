@@ -389,7 +389,8 @@ pub async fn admit(State(app): State<Shared>, req: Request, next: Next) -> Resul
     let no_store_always = crate::auth_types::is_integrations_path(req.uri().path())
         || crate::auth_types::is_direct_path(req.uri().path())
         || crate::auth_types::is_push_path(req.uri().path())
-        || crate::auth_types::is_telegram_path(req.uri().path());
+        || crate::auth_types::is_telegram_path(req.uri().path())
+        || crate::auth_types::is_slack_path(req.uri().path());
     match admit_inner(app, req, next).await {
         Ok(mut response) => {
             if no_store_always || (no_store_account && !response.status().is_success()) {

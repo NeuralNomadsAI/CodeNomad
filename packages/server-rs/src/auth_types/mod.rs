@@ -78,6 +78,21 @@ pub(crate) fn is_telegram_path(path: &str) -> bool {
     matches(api, "api") && matches(telegram, "telegram")
 }
 
+/// Apply no-store even to refused Slack bridge requests with encoded segments or a `;` suffix.
+pub(crate) fn is_slack_path(path: &str) -> bool {
+    let path = path.split_once(';').map_or(path, |(head, _)| head);
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(api), Some(slack)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let matches =
+        |part: &str, name: &str| percent_encoding::percent_decode_str(part).decode_utf8().is_ok_and(|s| s == name);
+    matches(api, "api") && matches(slack, "slack")
+}
+
 pub(crate) fn valid_push_route_token(token: &str) -> bool {
     (16..=128).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }

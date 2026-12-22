@@ -59,6 +59,7 @@ pub mod session_jobs;
 pub mod session_transfer;
 pub mod settings;
 pub mod sidecars;
+pub mod slack;
 pub mod speech;
 pub use server_path::absolute as absolute_server_path;
 pub use server_path::basename as server_path_basename;
