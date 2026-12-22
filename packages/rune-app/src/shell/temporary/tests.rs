@@ -286,7 +286,7 @@ fn english(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
 fn connected_runtime(backend: Backend) -> Runtime<State> {
     let mut s = init();
     let mut l = Launcher::fixture();
-    l.connection = Some(backend);
+    l.connection = Some(backend.clone());
     l.server_id = Some("srv-temp".into());
     s.screen = Screen::Launcher(Box::new(l));
     let mut ui = workspace::Ui::new();
@@ -298,10 +298,20 @@ fn connected_runtime(backend: Backend) -> Runtime<State> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         rt.update(|s, tx| {
-            let _ = crate::poll(s, 0.0, tx);
+            let _ = strings::with_locale("en", || crate::poll(s, 0.0, tx));
         });
         rt.frame(1.0 / 60.0);
-        if rt.find("browse").is_some() {
+        if rt.find("browse").is_some()
+            && matches!(
+                crate::settings::notification_route(
+                    &rt.state,
+                    &backend,
+                    crate::shell::notifications::Category::Projects,
+                ),
+                crate::settings::ConfirmedRoute::Ready(..)
+                    | crate::settings::ConfirmedRoute::Missing
+            )
+        {
             break;
         }
         assert!(
@@ -326,7 +336,7 @@ fn wait_until(rt: &mut Runtime<State>, mut pred: impl FnMut(&State) -> bool) {
     while !pred(&rt.state) {
         assert!(Instant::now() < deadline, "timed out waiting for state");
         rt.update(|s, tx| {
-            let _ = crate::poll(s, 0.0, tx);
+            let _ = strings::with_locale("en", || crate::poll(s, 0.0, tx));
         });
         rt.frame(1.0 / 60.0);
         thread::sleep(Duration::from_millis(5));
