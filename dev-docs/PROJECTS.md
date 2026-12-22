@@ -159,31 +159,34 @@ lists the host's own projects.
    occupied, [`prepare_open`](../packages/rune-app/src/workspace/state/lifecycle.rs)
    needs room for another tab.
 
-**If the old workspace is gone**, follow the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
-after a connection loss and a failed history read. Confirmed absence
-produces `WorkspaceMissing`. The [event handler](../packages/rune-app/src/chat/events/connection.rs)
-marks the agent's scope missing. On desktop and native mobile, it sets
-`Failed` and waits for **Retry**. Reauthentication can also mark the
-scope missing from the returned inventory.
+**Why can native Retry take two clicks?** Trace one tab with an open
+conversation, an agent and no pending send, permission write or launcher job.
 
-- **Native:** with a connection, no sign-in required and no send in
-  flight, Retry checks the missing scope **before** reconnecting the
-  saved server. [`reopen_missing`](../packages/rune-app/src/launcher/projects.rs)
-  captures the active tab. Given an expected installation ID, `restore_on`
-  [reads the server ID](../crates/codenomad-client/src/catalog/meta.rs)
-  again before creating a workspace. A mismatch stops the open; an
-  unauthorized relay result requests sign-in. Check each tab separately.
-  This path requires an agent for the open conversation.
-- **Browser:** the [window poll](../packages/rune-app/src/main.rs)
-  can [replace the workspace automatically](../packages/rune-app/src/launcher/reopen.rs).
-  In the [browser restart test](RUNE_WEB.md#the-server-restarts-while-session-search-is-open),
-  the same conversation gets a fresh workspace ID. A separate opening
-  created after the restart remains intact.
+- **Absence already known.** After a connection loss and a failed history
+  read, the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
+  can confirm absence and emit `WorkspaceMissing`. The [native handler](../packages/rune-app/src/chat/events/connection.rs)
+  marks the agent's scope missing and sets `Failed`. With a connection
+  and no sign-in required, **Retry** can now reopen the folder directly.
+- **Absence discovered on Retry.** The first click [reconnects the saved
+  server](../packages/rune-app/src/launcher/saved_server/connect.rs).
+  For an open project, the [reauthentication path](../packages/rune-app/src/launcher/poll.rs)
+  sees the missing ID, marks the scope missing and returns to `Failed`.
+  The second click requests the new workspace.
 
-The [native restart tests](../packages/rune-app/src/launcher/tests/reauth.rs)
-use a loopback server with and without a saved profile. They inject an
-empty inventory, then check `GET /api/meta` before `POST /api/workspaces`
-on Retry and verify `unsent prompt` under `ses-1` in the saved tab.
+[`reopen_missing`](../packages/rune-app/src/launcher/projects.rs) captures
+the active tab. Given an expected installation ID, `restore_on` [reads the
+server ID](../crates/codenomad-client/src/catalog/meta.rs) again before
+creating the workspace. A mismatch stops the open; an unauthorized relay
+result requests sign-in. The [native tests](../packages/rune-app/src/launcher/tests/reauth.rs)
+start with an injected empty inventory. On the next Retry they check
+`GET /api/meta` before `POST /api/workspaces` on a loopback server and
+verify `unsent prompt` under `ses-1` with and without a saved profile.
+
+**Browser:** on `WorkspaceMissing`, the [window poll](../packages/rune-app/src/main.rs)
+can [replace the workspace automatically](../packages/rune-app/src/launcher/reopen.rs).
+In the [browser restart test](RUNE_WEB.md#the-server-restarts-while-session-search-is-open),
+the same conversation gets a fresh workspace ID. A separate opening
+created after the restart remains intact.
 
 ### Browse and recent tabs
 
