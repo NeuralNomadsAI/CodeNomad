@@ -3,8 +3,12 @@
 [README](../README.md): installation and usage.
 [architecture](architecture.md): ownership and code locations.
 [AGENTS.md](../AGENTS.md): global rules and binding area-document index.
-[Quality investigations](QUALITY.md): structural checks, three-domain cycles, duplicate code, dependency and performance measurements.
-[Debugging state transitions](TRANSITIONS.md): find the relevant owner, race and regression fixture by symptom.
+
+## Where to start an investigation
+
+- **A result arrived late or a retry looks unsafe:** [identify the decision and its owner](TRANSITIONS.md). Compare the failing order with its counterexample and follow the linked regression case.
+- **A change crosses modules:** [trace the dependency and measure its cost](QUALITY.md). Keep [the decision that another maintainer would have to rediscover](QUALITY.md#what-belongs-in-a-guide).
+- **A feature stops partway through:** start with the last observable result below, then follow the owning guide.
 
 ## From desktop launch to the first reply
 
