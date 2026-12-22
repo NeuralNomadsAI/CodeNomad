@@ -450,44 +450,35 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
     let xs = t.space(Space::Xs).px();
     let sm = t.space(Space::Sm).px();
     let md = t.space(Space::Md).px();
-    let (glyph, bg_token, accent_token) = if card.from_user {
+    let (glyph, bg, accent) = if card.from_user {
         (
             &timeline_icons::USER,
-            "message-user-bg",
-            "message-user-border",
+            crate::palettes::mix_oklab_color(
+                t.color("message-user-bg"),
+                0.5,
+                t.color("surface-canvas"),
+            ),
+            t.color("message-user-border"),
         )
     } else {
         (
             &timeline_icons::BOT,
-            "message-assistant-bg",
-            "message-assistant-border",
+            t.color("surface-canvas"),
+            t.color("message-assistant-border"),
         )
     };
-    let accent = t.color(accent_token);
-    let author_row = row()
+    let author_icon = icon(glyph, t.length(Length::Icon).px())
         .key(format!("direct-msg-author-{}", card.id))
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .gap(xxs)
-        .child(
-            icon(glyph, t.length(Length::Icon).px())
-                .color(accent)
-                .a11y_hidden(),
-        )
-        .child(
-            text(card.author)
-                .font(t.with_weight(t.text_tight(TextRole::Small), "font-weight-semibold"))
-                .color(accent)
-                .truncate(),
-        );
+        .color(accent)
+        .role("img")
+        .label(card.author);
 
     let mut meta = row()
         .full_width()
         .center_y()
         .gap(xs)
         .wrap()
-        .child(author_row);
+        .child(author_icon);
     if let Some(kind) = card.kind_badge {
         meta = meta.child(
             Chip::new(kind)
@@ -538,15 +529,8 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
         .px(md)
         .py(sm)
         .gap(xs)
-        .fill(t.color(bg_token))
-        .border_sides([0.0, 0.0, 0.0, 3.0], accent)
-        .border_layout()
-        .box_shadow(rune::Shadow {
-            y: -1.0,
-            color: t.color("border-divider"),
-            inset: true,
-            ..Default::default()
-        })
+        .fill(bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .child(meta)
         .child(
             text(card.body)
@@ -583,15 +567,7 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
         inner = inner.child(row().pt(xxs).child(retry_btn));
     }
 
-    if card.from_user {
-        col()
-            .full_width()
-            .fill(t.color("surface-canvas"))
-            .pl(md)
-            .child(inner)
-    } else {
-        inner
-    }
+    inner
 }
 
 pub fn reply_footer<S: 'static>(

@@ -160,26 +160,28 @@ fn assert_message_author(rt: &Runtime<State>, msg_id: &str, expected: &str) {
     let msg_key = format!("direct-msg-{msg_id}");
     let author_key = format!("direct-msg-author-{msg_id}");
     let elements = rt.elements();
-    let find_prefix = |key: &str, within: Option<&str>| {
-        let el = elements
-            .iter()
-            .find(|el| {
-                !el.exiting
-                    && el.key.as_deref() == Some(key)
-                    && within.is_none_or(|p| el.path.starts_with(p))
-            })
-            .unwrap_or_else(|| panic!("missing `{key}` in element tree"));
-        format!("{}/", el.path)
-    };
-    let msg_prefix = find_prefix(&msg_key, None);
-    let author_prefix = find_prefix(&author_key, Some(&msg_prefix));
-    let texts: Vec<&str> = elements
+    let msg_prefix = elements
         .iter()
-        .filter(|el| !el.exiting && el.path.starts_with(&author_prefix))
-        .filter_map(|el| el.text.as_deref())
-        .filter(|txt| !txt.is_empty())
-        .collect();
-    assert_eq!(texts, vec![expected], "`{author_key}` inside `{msg_key}`");
+        .find(|el| !el.exiting && el.key.as_deref() == Some(msg_key.as_str()))
+        .map(|el| format!("{}/", el.path))
+        .unwrap_or_else(|| panic!("missing `{msg_key}` in element tree"));
+    let author = elements
+        .iter()
+        .find(|el| {
+            !el.exiting
+                && el.key.as_deref() == Some(author_key.as_str())
+                && el.path.starts_with(&msg_prefix)
+        })
+        .unwrap_or_else(|| panic!("missing `{author_key}` inside `{msg_key}`"));
+    assert!(
+        author.text.as_deref().unwrap_or("").is_empty(),
+        "`{author_key}` should render an icon without visible author text"
+    );
+    let tree = rt.accessibility_json();
+    let node =
+        find_node(&tree, &author_key).unwrap_or_else(|| panic!("missing a11y `{author_key}`"));
+    assert_eq!(node["role"], "image", "`{author_key}` role");
+    assert_eq!(node["name"], expected, "`{author_key}` accessible label");
 }
 
 #[test]
