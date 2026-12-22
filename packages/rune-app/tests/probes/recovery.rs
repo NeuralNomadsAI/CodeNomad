@@ -311,12 +311,12 @@ fn canonical(rt: &Runtime<State>, first: usize, count: usize) {
         assert_eq!(row.body, expected["body"]);
     }
 }
-fn live_window_installed(s: &State) -> bool {
+pub(super) fn live_window_installed(s: &State) -> bool {
     s.phase == Phase::Ready
         && !s.history_detached
         && s.reader
             .as_ref()
-            .is_some_and(|reader| !reader.is_resuming() && !reader.provisional())
+            .is_some_and(|reader| reader.has_visible_window() && !reader.provisional())
 }
 
 fn scroll_to_top(rt: &mut Runtime<State>) {
