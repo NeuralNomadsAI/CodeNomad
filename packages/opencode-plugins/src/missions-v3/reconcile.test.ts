@@ -103,7 +103,7 @@ describe("missions-v3 startup reconciliation & concurrency", () => {
   it("resumes a restart-paused goal once when its change event races startup reconciliation", async () => {
     const { storageData, missions: [mission] } = await seedMissions([{ title: "Restarted" }])
     const paused: Goal.State = {
-      id: `goal_${mission!.sessionID}`,
+      id: mission!.goal!.goalID!,
       objective: "Restarted",
       status: "paused",
       reason: MISSION_GOAL_RESTART_REASON,
@@ -225,7 +225,7 @@ describe("missions-v3 startup reconciliation & concurrency", () => {
   it("syncs non-restart paused goal state without resuming it", async () => {
     const { storageData, missions: [mission] } = await seedMissions([{ title: "Stalled" }])
     const paused: Goal.State = {
-      id: `goal_${mission!.sessionID}`,
+      id: mission!.goal!.goalID!,
       objective: "Stalled",
       status: "paused",
       reason: "Reached max rounds",
@@ -287,25 +287,24 @@ describe("missions-v3 startup reconciliation & concurrency", () => {
       )
       await started
 
-      // While Mission A's shell tick is still blocked, goal.changed events on BOTH A (state sync)
-      // and B (restart resume) must process immediately without waiting behind the shell tick.
+      // While Mission A's shell tick is still blocked, goal.changed events on BOTH A (without
+      // adopting an unrelated Goal) and B (restart resume) must process immediately.
       const pausedA: Goal.State = {
         id: "g_a", objective: "A", status: "paused", reason: "User paused",
         rounds: 1, maxRounds: 20, boot: "boot_old_a", updatedAt: 1,
       }
       const pausedB: Goal.State = {
-        id: "g_b", objective: "B", status: "paused", reason: MISSION_GOAL_RESTART_REASON,
+        id: missionB.goal!.goalID!, objective: "B", status: "paused", reason: MISSION_GOAL_RESTART_REASON,
         rounds: 1, maxRounds: 20, boot: "boot_old_b", updatedAt: 1,
       }
       await harness.emitGoalChanged(missionA.sessionID!, pausedA)
       await harness.emitGoalChanged(missionB.sessionID!, pausedB)
 
       await waitUntil(() =>
-        harness.commands.some(c => c.sessionID === missionB.sessionID && c.text === "resume")
-        && harness.rpcEvents.some(e => e.name === "changed" && (e.data as any).missionID === missionA.id),
+        harness.commands.some(c => c.sessionID === missionB.sessionID && c.text === "resume"),
       )
       const docA = (await harness.callRpc("get", { missionID: missionA.id })).mission as MissionDocV3
-      assert.equal(docA.goal?.status, "paused")
+      assert.equal(docA.goal, undefined)
 
       // Release shell tick and confirm it still completes cleanly.
       releaseShell()

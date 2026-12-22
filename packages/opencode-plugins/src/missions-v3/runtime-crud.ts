@@ -239,7 +239,9 @@ export class MissionCrudHandler {
       if (doc.status !== initialStatus || (doc.parentID && firstLaunchStatus(doc) === "failed")) {
         await this.host.syncParentNode(doc, this.host.now())
       }
-      const launch = shouldStart ? await this.host.native.armGoal(doc) : { mission: doc, armed: false, changed: false }
+      const launch = shouldStart
+        ? await this.host.native.armGoal(doc, undefined, undefined, Boolean(input.sessionID))
+        : { mission: doc, armed: false, changed: false }
       if (launch.armed && launch.mission.status === "running") this.host.armedInThisProcess.add(doc.id)
       this.host.emit(launch.mission)
       return launch

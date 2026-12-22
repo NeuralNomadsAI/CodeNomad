@@ -28,7 +28,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
 
       const beforeCommands = h.commands.length
       await h.emitGoalChanged(root.sessionID!, {
-        id: "goal_restart_1",
+        id: root.goal!.goalID!,
         objective: "Mission: Huge Context Mission",
         status: "paused",
         reason: MISSION_GOAL_RESTART_REASON,

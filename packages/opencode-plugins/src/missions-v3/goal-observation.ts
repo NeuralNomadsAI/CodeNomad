@@ -56,6 +56,7 @@ export type GoalArming = {
 export function matchesArming(goal: Goal.State, pending: GoalArming) {
   if (pending.armingAt === undefined || goal.id === pending.armingPreviousID || goal.updatedAt < pending.armingAt) return false
   if (pending.armingID && pending.armingID !== goal.id) return false
+  if (pending.observedID && pending.observedID !== goal.id) return false
   if (pending.goalID) return goal.id === pending.goalID && (goal.status !== "paused" || goal.updatedAt > pending.armingAt)
   return pending.armingObjective === undefined || stableToken(goal.objective) === pending.armingObjective
 }
@@ -206,18 +207,36 @@ export function resetGoalForNextPass(goal: NonNullable<MissionDocV3["goal"]>, ts
   }
 }
 
-/** Between pass admission and dispatch the only ID is an exclusion.
+/** True for a legacy V2 running Mission without run history. */
+function legacyRunningGoal(mission: MissionDocV3) {
+  return mission.status === "running" && mission.runs.length === 0
+}
+
+/** True for an active coordinator pass that has neither bound nor dispatched a Goal. */
+function unarmedPass(mission: MissionDocV3) {
+  const run = activeRun(mission)
+  return !mission.autonomy && !!run && !run.shell
+    && !mission.goal?.goalID && mission.goal?.armingAt === undefined
+}
+
+/** Between pass admission and dispatch, no Goal is bound to this pass.
  * A pause seen here cannot wake the new pass or prove its opening ended. */
 export function inheritedPause(mission: MissionDocV3, goal: Goal.State | null) {
-  return goal?.status === "paused" && !!mission.goal?.armingPreviousID && mission.goal.armingAt === undefined
+  return goal?.status === "paused" && !mission.goal?.goalID && mission.goal?.armingAt === undefined
+    && (!!mission.goal?.armingPreviousID || unarmedPass(mission))
 }
 
 export function beforeArming(mission: MissionDocV3, goal: Goal.State | null, purpose?: "settlement") {
   const saved = mission.goal
   // Idle after the opening can settle a pass even when the Goal command failed.
-  if (purpose !== "settlement" && saved?.armingPreviousID && saved.armingAt === undefined
-    && (!goal || goal.id === saved.armingPreviousID || goal.status === "paused")) return true
+  if (purpose !== "settlement" && !saved?.goalID && saved?.armingAt === undefined) {
+    if (saved?.armingPreviousID && (!goal || goal.id === saved.armingPreviousID || goal.status === "paused")) return true
+    if (!mission.autonomy && !legacyRunningGoal(mission)) return true
+  }
   if (!goal) return false
+  if (saved?.goalID && goal.id !== saved.goalID) {
+    return purpose !== "settlement" || goal.updatedAt < executionStart(mission)
+  }
   if (saved?.armingAt !== undefined) {
     // A terminal sample after a new command can end an idle pass without
     // proving who created the goal. Resume and native control still bind IDs.

@@ -605,7 +605,7 @@ export class MissionRuntimeV3 {
         if (decision.driver === "goal") {
           const live = updated.sessionID ? await this.native.readGoal(updated.sessionID) : "unavailable"
           const armed = await this.native.armGoal(updated, live)
-          if (!armed.armed && (live === "unavailable" || live?.status !== "active")) {
+          if (!armed.armed && !armed.observedGoalID) {
             throw new MissionStoreError("conflict", `Mission ${updated.id} could not resume`)
           }
           this.armedInThisProcess.add(updated.id)
