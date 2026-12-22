@@ -24,6 +24,7 @@ use super::api::{DiscordInteraction, DiscordMessage, sanitize_description, valid
 pub(super) const GATEWAY_INTENTS: u32 = (1 << 9) | (1 << 12);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(150);
 const MAX_WS_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -199,13 +200,13 @@ where
                 Ok(Ok(pair)) => pair,
                 Ok(Err(_)) => {
                     return GatewayExit::Reconnect {
-                        resumable: resume_state.is_some(),
+                        resumable: false,
                         reason: Some("Could not connect to Discord gateway".to_owned()),
                     };
                 }
                 Err(_) => {
                     return GatewayExit::Reconnect {
-                        resumable: resume_state.is_some(),
+                        resumable: false,
                         reason: Some("Discord gateway connection timed out".to_owned()),
                     };
                 }
@@ -216,6 +217,7 @@ where
     let mut seq = resume_state.as_ref().and_then(|r| r.seq);
     let mut heartbeat_interval: Option<Duration> = None;
     let mut next_heartbeat: Option<Instant> = None;
+    let hello_deadline = Instant::now() + HELLO_TIMEOUT;
     let mut awaiting_ack = false;
     let mut identified = false;
 
@@ -223,6 +225,7 @@ where
         let sleep_fut = async {
             match next_heartbeat {
                 Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None if heartbeat_interval.is_none() => tokio::time::sleep_until(hello_deadline).await,
                 None => std::future::pending::<()>().await,
             }
         };
@@ -234,6 +237,13 @@ where
                 return GatewayExit::Cancelled;
             }
             _ = sleep_fut => {
+                if heartbeat_interval.is_none() {
+                    close_quietly(&mut ws, CloseCode::Library(4000), "hello timeout").await;
+                    return GatewayExit::Reconnect {
+                        resumable: false,
+                        reason: Some("Discord gateway Hello timed out".to_owned()),
+                    };
+                }
                 if awaiting_ack {
                     close_quietly(&mut ws, CloseCode::Library(4000), "heartbeat ack timeout").await;
                     return GatewayExit::Reconnect {
@@ -344,7 +354,8 @@ where
                                 if !resumable {
                                     *resume_state = None;
                                 }
-                                close_quietly(&mut ws, CloseCode::Normal, "invalid session").await;
+                                let close_code = if resumable { CloseCode::Library(4000) } else { CloseCode::Normal };
+                                close_quietly(&mut ws, close_code, "invalid session").await;
                                 return GatewayExit::Reconnect {
                                     resumable,
                                     reason: Some("Discord gateway invalidated session".to_owned()),

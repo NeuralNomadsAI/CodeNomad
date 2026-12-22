@@ -53,6 +53,8 @@ pub(super) struct FakeDiscordState {
     next_msg_id: AtomicU64,
     next_seq: AtomicU64,
     gateway_url: Mutex<String>,
+    pub(super) next_resume_gateway_url: Mutex<Option<String>>,
+    pub(super) gateway_bot_calls: AtomicU64,
     outbox: Mutex<VecDeque<Value>>,
     outbox_notify: Notify,
     sent: Mutex<Vec<SentDiscordMsg>>,
@@ -76,6 +78,8 @@ impl Default for FakeDiscordState {
             next_msg_id: AtomicU64::new(700000000000000100),
             next_seq: AtomicU64::new(1),
             gateway_url: Mutex::new(String::new()),
+            next_resume_gateway_url: Mutex::new(None),
+            gateway_bot_calls: AtomicU64::new(0),
             outbox: Mutex::new(VecDeque::new()),
             outbox_notify: Notify::new(),
             sent: Mutex::new(Vec::new()),
@@ -290,7 +294,8 @@ async fn run_fake_gateway_conn(stream: tokio::net::TcpStream, dc: Arc<FakeDiscor
             dc.identified_intents.lock().unwrap().push(intents);
         }
         let n = dc.ready_count.fetch_add(1, Ordering::SeqCst) + 1;
-        let resume_url = dc.gateway_url.lock().unwrap().clone();
+        let resume_url =
+            dc.next_resume_gateway_url.lock().unwrap().take().unwrap_or_else(|| dc.gateway_url.lock().unwrap().clone());
         let ready = json!({
             "op": 0,
             "s": seq,
@@ -448,6 +453,7 @@ pub(super) async fn setup(label: &str) -> TestHarness {
 
     // 3. Fake Discord REST API v10 server.
     let dc_gw_url = gw_url.clone();
+    let dc_gw_bot = dc.clone();
     let dc_send = dc.clone();
     let dc_cb = dc.clone();
     let dc_patch = dc.clone();
@@ -475,7 +481,9 @@ pub(super) async fn setup(label: &str) -> TestHarness {
             "/gateway/bot",
             get(move |headers: HeaderMap| {
                 let url = dc_gw_url.clone();
+                let dc = dc_gw_bot.clone();
                 async move {
+                    dc.gateway_bot_calls.fetch_add(1, Ordering::SeqCst);
                     match extract_bot_token(&headers) {
                         Some(t) if t == VALID_TOKEN || t == VALID_TOKEN_BOT2 => {
                             (Status::OK, Json(json!({ "url": url, "shards": 1 })))
@@ -600,7 +608,7 @@ pub(super) async fn setup(label: &str) -> TestHarness {
         None,
         crate::files::watch::Watches::new(tx),
     ));
-    app.discord.set_test_endpoints(Some(format!("http://{rest_addr}")), Some(gw_url));
+    app.discord.set_test_endpoints(Some(format!("http://{rest_addr}")), None);
     #[cfg(target_os = "macos")]
     app.discord.set_test_secret_backend(Arc::new(super::secret_tests::SimulatedKeychain::default()));
 
@@ -704,7 +712,7 @@ async fn config_verifies_token_masks_secret_never_leaks_and_blocks_remote_caller
     assert_eq!(body["autoMirrorNewThreads"], false);
     assert_eq!(body["botId"], BOT1_ID);
     assert_eq!(body["botUsername"], "cn_synth_dc");
-    assert_eq!(body["maskedToken"], "SYNTH_***");
+    assert_eq!(body["maskedToken"], "SYNTH_:***");
     assert!(!body.to_string().contains(VALID_TOKEN));
 
     // 5. Delete config wipes everything cleanly.

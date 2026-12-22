@@ -133,7 +133,7 @@ fn token_validation_masking_truncation_and_command_parsers() {
     assert_eq!(validate_bot_token(SYNTH_TOKEN_A).unwrap(), SYNTH_TOKEN_A);
 
     let masked = mask_bot_token(SYNTH_TOKEN_A);
-    assert_eq!(masked, "SYNTH_***");
+    assert_eq!(masked, "SYNTH_:***");
     assert!(!masked.contains("PROTECTED"));
     assert!(!masked.contains("AAA111"));
 
@@ -179,7 +179,7 @@ fn windows_dpapi_protects_new_token_and_reopens_without_plaintext_on_disk() {
     assert!(status.configured);
     assert!(status.enabled);
     assert!(!status.auto_mirror_new_threads, "fresh config must default autoMirrorNewThreads to false");
-    assert_eq!(status.masked_token.as_deref(), Some("SYNTH_***"));
+    assert_eq!(status.masked_token.as_deref(), Some("SYNTH_:***"));
 
     let raw = fs::read_to_string(&store_path).unwrap();
     assert!(!raw.contains(SYNTH_TOKEN_A), "plaintext Discord bot token must never appear on disk");
@@ -277,8 +277,11 @@ fn foreign_or_locked_secret_fails_closed_without_overwriting_disk_and_recovers_o
 
     // Lock the simulated keychain, then verify delete_config cleans up and resets defaults.
     keychain.fail_unprotect.store(true, Ordering::SeqCst);
-    let locked_reopen = DiscordState::with_secret_backend(&dir.path, keychain.clone());
-    assert!(locked_reopen.status(now_ms()).unwrap().last_error.is_some());
+    let locked_reopen = DiscordState::new(&dir.path);
+    locked_reopen.set_test_secret_backend(keychain.clone());
+    let locked_status = locked_reopen.status(now_ms()).unwrap();
+    assert!(locked_status.last_error.is_some());
+    assert_eq!(locked_status.masked_token.as_deref(), Some("111222333444555666:***"));
     locked_reopen.delete_config().unwrap();
     let cleared = locked_reopen.status(now_ms()).unwrap();
     assert!(!cleared.configured);

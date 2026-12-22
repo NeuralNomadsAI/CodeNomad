@@ -47,11 +47,11 @@ pub fn mask_bot_token(token: &str) -> String {
         && prefix.len() >= 4
     {
         let short: String = prefix.chars().take(6).collect();
-        return format!("{short}***");
+        return format!("{short}:***");
     }
     if trimmed.len() >= 8 {
         let short: String = trimmed.chars().take(4).collect();
-        return format!("{short}***");
+        return format!("{short}:***");
     }
     "***".to_owned()
 }

@@ -226,8 +226,11 @@ async fn gateway_loop(app: Shared, inbound_tx: mpsc::Sender<InboundJob>, stop: C
             Ok(None) => {
                 resume_state = None;
                 resume_epoch = None;
-                app.discord.set_running(false);
+                let changed = app.discord.set_running(false);
                 app.discord.set_last_error(None);
+                if changed {
+                    emit_status_updated(&app);
+                }
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
@@ -238,8 +241,11 @@ async fn gateway_loop(app: Shared, inbound_tx: mpsc::Sender<InboundJob>, stop: C
                 eprintln!("discord bridge storage read failed: {err:?}");
                 resume_state = None;
                 resume_epoch = None;
-                app.discord.set_running(false);
+                let changed = app.discord.set_running(false);
                 app.discord.set_last_error(Some(err.public_message()));
+                if changed {
+                    emit_status_updated(&app);
+                }
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
@@ -299,7 +305,9 @@ async fn gateway_loop(app: Shared, inbound_tx: mpsc::Sender<InboundJob>, stop: C
                         continue;
                     }
                     app.discord.set_last_error_for_epoch(snap.epoch, Some(err.summary()));
-                    app.discord.set_running_for_epoch(snap.epoch, false);
+                    if app.discord.set_running_for_epoch(snap.epoch, false) {
+                        emit_status_updated(&app);
+                    }
                     let wait = backoff_duration(consecutive_errors);
                     consecutive_errors = consecutive_errors.saturating_add(1);
                     tokio::select! {
@@ -383,12 +391,18 @@ async fn gateway_loop(app: Shared, inbound_tx: mpsc::Sender<InboundJob>, stop: C
                 }
             }
             GatewayExit::Reconnect { resumable, reason } => {
-                if !resumable {
+                // If this cycle never reached READY/RESUMED (e.g. a retired `resume_gateway_url`
+                // refused or dropped the handshake), clear `resume_state` so the next attempt
+                // fetches a fresh Gateway URL via `GET /gateway/bot` and sends `Identify`.
+                if !resumable || !became_ready {
                     resume_state = None;
                 }
-                app.discord.set_running_for_epoch(snap.epoch, false);
+                let changed = app.discord.set_running_for_epoch(snap.epoch, false);
                 if let Some(msg) = reason {
                     app.discord.set_last_error_for_epoch(snap.epoch, Some(msg));
+                }
+                if changed {
+                    emit_status_updated(&app);
                 }
                 let wait = if became_ready && resumable {
                     consecutive_errors = 0;
@@ -410,7 +424,9 @@ async fn gateway_loop(app: Shared, inbound_tx: mpsc::Sender<InboundJob>, stop: C
             }
         }
     }
-    app.discord.set_running(false);
+    if app.discord.set_running(false) {
+        emit_status_updated(&app);
+    }
 }
 
 async fn inbound_dispatch_loop(app: Shared, mut rx: mpsc::Receiver<InboundJob>, stop: CancellationToken) {

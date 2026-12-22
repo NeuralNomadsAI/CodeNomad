@@ -466,3 +466,286 @@ async fn gateway_resume_invalid_session_bot_switch_and_fatal_close_handling() {
     stop.cancel();
     assert!(worker.await.unwrap());
 }
+
+async fn wait_running(app: &crate::Shared, expected: bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if app.discord.status(model::now_ms()).unwrap().running == expected {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for discord running={expected}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn stale_resume_url_falls_back_to_gateway_bot_and_config_transitions_running_state() {
+    let h = setup("dc-stale-resume-running").await;
+    let principal = Principal(CancellationToken::new());
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run(h.app.clone(), stop.clone()));
+
+    // Allocate and immediately drop a loopback listener to obtain a guaranteed-closed port
+    // representing a retired `resume_gateway_url`.
+    let dead_port = {
+        let tmp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        tmp.local_addr().unwrap().port()
+    };
+    *h.dc.next_resume_gateway_url.lock().unwrap() = Some(format!("ws://127.0.0.1:{dead_port}"));
+
+    let (st, _, _) = call_dc_route(
+        &h.app,
+        Method::PUT,
+        "/api/discord/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    h.dc.wait_ready_count(1).await;
+    wait_running(&h.app, true).await;
+    // 1 call during PUT /config verification + 1 call by the Gateway loop on initial connect.
+    let gw_calls_after_ready = h.dc.gateway_bot_calls.load(Ordering::SeqCst);
+    assert_eq!(gw_calls_after_ready, 2);
+
+    // 1. Metadata-only update must NOT tear down the live Gateway connection or flip `running`.
+    let (st, _, meta_status) = call_dc_route(
+        &h.app,
+        Method::PUT,
+        "/api/discord/config",
+        principal.clone(),
+        false,
+        Some(json!({ "autoMirrorNewThreads": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    assert_eq!(meta_status["running"], json!(true));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(h.dc.ready_count.load(Ordering::SeqCst), 1, "metadata update must not reconnect Gateway");
+    assert_eq!(h.dc.gateway_bot_calls.load(Ordering::SeqCst), gw_calls_after_ready);
+
+    // 2. Reconnect (op 7) tries the retired `resume_gateway_url` -> fails before RESUMED ->
+    //    clears `resume_state`, fetches fresh URL via `GET /gateway/bot`, and re-IDENTIFYs.
+    h.dc.push_gateway_frame(json!({ "op": 7, "d": null }));
+    h.dc.wait_ready_count(2).await;
+    wait_running(&h.app, true).await;
+    assert!(
+        h.dc.gateway_bot_calls.load(Ordering::SeqCst) > gw_calls_after_ready,
+        "stale resume_gateway_url failure must fall back to GET /gateway/bot"
+    );
+
+    // 3. Disabling the bridge immediately reports `running: false` in the HTTP response.
+    let (st, _, disabled_status) = call_dc_route(
+        &h.app,
+        Method::PUT,
+        "/api/discord/config",
+        principal.clone(),
+        false,
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    assert_eq!(disabled_status["enabled"], json!(false));
+    assert_eq!(disabled_status["running"], json!(false), "disabling must immediately clear running");
+
+    // 4. Re-enable, wait for READY, then rotate bot token -> immediately reports `running: false`
+    //    until the new Gateway session reaches READY.
+    let (st, _, _) = call_dc_route(
+        &h.app,
+        Method::PUT,
+        "/api/discord/config",
+        principal.clone(),
+        false,
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    h.dc.wait_ready_count(3).await;
+    wait_running(&h.app, true).await;
+
+    let (st, _, rotated_status) = call_dc_route(
+        &h.app,
+        Method::PUT,
+        "/api/discord/config",
+        principal,
+        false,
+        Some(json!({ "botToken": VALID_TOKEN_BOT2, "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    assert_eq!(rotated_status["botId"].as_str(), Some(BOT2_ID));
+    assert_eq!(rotated_status["running"], json!(false), "token rotation must immediately clear running");
+    h.dc.wait_ready_count(4).await;
+    wait_running(&h.app, true).await;
+
+    stop.cancel();
+    assert!(worker.await.unwrap());
+}
+
+#[tokio::test]
+async fn gateway_pairing_bot_rejection_commands_cross_bridge_echo_and_invalid_reference() {
+    let h = setup("dc-gw-pair-cmds-echo").await;
+    let principal = Principal(CancellationToken::new());
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run(h.app.clone(), stop.clone()));
+
+    let (st, _, _) = call_dc_route(
+        &h.app,
+        Method::PUT,
+        "/api/discord/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true, "autoMirrorNewThreads": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    h.dc.wait_ready_count(1).await;
+
+    // 1. Issue a one-time pairing code via HTTP.
+    let (st, _, pair_body) =
+        call_dc_route(&h.app, Method::POST, "/api/discord/pairing", principal.clone(), false, None).await;
+    assert_eq!(st, Status::OK);
+    let code = pair_body["code"].as_str().unwrap().to_owned();
+
+    // Bot author attempting `!pair <CODE>` must be ignored (challenge preserved, 0 paired channels).
+    h.dc.push_dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "770033445566778801",
+            "channel_id": DM_CH,
+            "author": { "id": "555555555555555555", "username": "other_bot", "bot": true },
+            "content": format!("!pair {code}")
+        }),
+    );
+
+    // Human user sending `!pair <CODE>` completes pairing over the Gateway.
+    h.dc.push_dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "770033445566778802",
+            "channel_id": DM_CH,
+            "author": { "id": OWNER_USER_ID, "username": "owner", "bot": false },
+            "content": format!("!pair {code}")
+        }),
+    );
+    let sent = h.dc.wait_sent_count(1).await;
+    assert!(sent[0].content.contains("Paired with CodeNomad Direct channel."));
+    assert_eq!(sent[0].reply_to.as_deref(), Some("770033445566778802"));
+    let status = h.app.discord.status(model::now_ms()).unwrap();
+    assert_eq!(status.paired_channels.len(), 1);
+    assert_eq!(status.paired_channels[0].channel_id, DM_CH);
+    assert_eq!(status.paired_channels[0].paired_by_user_id, OWNER_USER_ID);
+
+    // 2. Publish an agent message -> mirrored to Discord; `!threads` lists it.
+    let q1 = direct::bridge(
+        &h.app,
+        "direct-publish",
+        "ses_dc_cmd_a",
+        Some(json!({ "title": "ReleaseWatch", "kind": "question", "text": "Ready to tag?" })),
+    )
+    .await
+    .unwrap()
+    .0;
+    let tid = q1["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let q1_id = q1["result"]["message"]["id"].as_str().unwrap().to_owned();
+    let sent = h.dc.wait_sent_count(2).await;
+    assert!(sent[1].content.contains("Ready to tag?"));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !h.app.discord.is_direct_message_mirrored(&tid, &q1_id) {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::task::yield_now().await;
+    }
+
+    h.dc.push_dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "770033445566778803",
+            "channel_id": DM_CH,
+            "author": { "id": OWNER_USER_ID, "username": "owner", "bot": false },
+            "content": "!threads"
+        }),
+    );
+    let sent = h.dc.wait_sent_count(3).await;
+    assert!(sent[2].content.contains("Direct threads:"));
+    assert!(sent[2].content.contains("ReleaseWatch"));
+
+    // 3. Cross-bridge echo suppression: replies from `telegram:` and `slack:` devices must NOT
+    //    mirror to Discord, while a native Desktop reply (`device_id: None`) MUST mirror.
+    for (idx, device_id) in ["telegram:4242", "slack:C99999"].iter().enumerate() {
+        let out = direct::submit_user_reply(
+            &h.app,
+            &principal,
+            ReplyInput {
+                thread_id: tid.clone(),
+                text: format!("Cross-bridge reply {idx}"),
+                in_reply_to: None,
+                choice_id: None,
+                source_ref: None,
+                client_message_id: format!("cross-bridge-cid-{idx}"),
+                device_id: Some((*device_id).to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.message.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
+    }
+    let desktop_out = direct::submit_user_reply(
+        &h.app,
+        &principal,
+        ReplyInput {
+            thread_id: tid.clone(),
+            text: "Native desktop reply".into(),
+            in_reply_to: None,
+            choice_id: None,
+            source_ref: None,
+            client_message_id: "desktop-echo-check-1".into(),
+            device_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(desktop_out.message.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
+    let sent = h.dc.wait_sent_count(4).await;
+    assert!(sent[3].content.contains("Native desktop reply"));
+    assert!(
+        !sent.iter().any(|m| m.content.contains("Cross-bridge reply")),
+        "telegram/slack bridge replies must never echo to Discord"
+    );
+
+    // 4. Unknown and cross-channel `message_reference` must fail closed without prompting OpenCode.
+    let prompts_before = h.oc.prompts.lock().unwrap().len();
+    h.dc.push_dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "770033445566778804",
+            "channel_id": DM_CH,
+            "author": { "id": OWNER_USER_ID, "username": "owner", "bot": false },
+            "content": "Replying to unknown message",
+            "message_reference": { "channel_id": DM_CH, "message_id": "999999999999999999" }
+        }),
+    );
+    let sent = h.dc.wait_sent_count(5).await;
+    assert!(sent[4].content.contains("Reply directly to a specific CodeNomad message"));
+
+    h.dc.push_dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "770033445566778805",
+            "channel_id": DM_CH,
+            "author": { "id": OWNER_USER_ID, "username": "owner", "bot": false },
+            "content": "Replying across channels",
+            "message_reference": { "channel_id": "888888888888888888", "message_id": sent[1].message_id }
+        }),
+    );
+    let sent = h.dc.wait_sent_count(6).await;
+    assert!(sent[5].content.contains("Reply directly to a specific CodeNomad message"));
+    assert_eq!(
+        h.oc.prompts.lock().unwrap().len(),
+        prompts_before,
+        "unknown or cross-channel message_reference must never prompt OpenCode"
+    );
+
+    stop.cancel();
+    assert!(worker.await.unwrap());
+}

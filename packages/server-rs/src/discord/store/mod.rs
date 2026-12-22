@@ -52,6 +52,8 @@ pub struct DiscordState {
     pub(super) test_api_base: Lock<Option<String>>,
     #[cfg(test)]
     pub(super) test_gateway_url: Lock<Option<String>>,
+    #[cfg(test)]
+    test_secret: Lock<Option<Arc<dyn SecretBackend>>>,
 }
 
 impl DiscordState {
@@ -73,11 +75,24 @@ impl DiscordState {
             test_api_base: Lock::new(None),
             #[cfg(test)]
             test_gateway_url: Lock::new(None),
+            #[cfg(test)]
+            test_secret: Lock::new(None),
         }
     }
 
     fn secret_backend(&self) -> Arc<dyn SecretBackend> {
+        #[cfg(test)]
+        if let Some(overridden) = self.test_secret.lock().unwrap().as_ref() {
+            return overridden.clone();
+        }
         self.secret.clone()
+    }
+
+    #[cfg(test)]
+    pub fn set_test_secret_backend(&self, secret: Arc<dyn SecretBackend>) {
+        let mut slot = self.store.lock().unwrap();
+        *self.test_secret.lock().unwrap() = Some(secret);
+        *slot = None;
     }
 
     #[cfg(test)]
@@ -387,6 +402,7 @@ impl DiscordState {
         }
         if token_changed || !doc.enabled {
             cancel_all_principals(&mut rt);
+            rt.running = false;
         }
         if token_changed || (enabled_changed && doc.enabled) {
             rt.last_error = None;
@@ -394,7 +410,9 @@ impl DiscordState {
         let status = self.status_from(doc, &rt, now_ms);
         drop(rt);
         drop(slot);
-        self.wake.notify_waiters();
+        if token_changed || enabled_changed {
+            self.wake.notify_waiters();
+        }
         Ok(status)
     }
 

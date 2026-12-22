@@ -75,15 +75,21 @@ impl DiscordState {
         }))
     }
 
-    pub(in crate::discord) fn set_running(&self, running: bool) {
-        self.runtime.lock().unwrap().running = running;
+    pub(in crate::discord) fn set_running(&self, running: bool) -> bool {
+        let mut rt = self.runtime.lock().unwrap();
+        let changed = rt.running != running;
+        rt.running = running;
+        changed
     }
 
-    pub(in crate::discord) fn set_running_for_epoch(&self, expected_epoch: u64, running: bool) {
+    pub(in crate::discord) fn set_running_for_epoch(&self, expected_epoch: u64, running: bool) -> bool {
         let mut rt = self.runtime.lock().unwrap();
         if rt.config_epoch == expected_epoch {
+            let changed = rt.running != running;
             rt.running = running;
+            return changed;
         }
+        false
     }
 
     pub(in crate::discord) fn set_event_ok_for_epoch(&self, expected_epoch: u64, now_ms: u64) {
