@@ -419,10 +419,27 @@ pub(super) fn apply_connected_with_meta(
             crate::workspace::stop_unlisted_detached(s, &live);
         }
         crate::workspace::resume_restored_draft_checks(s, live_ids.as_ref());
+        if has_project && s.composer.pending() && s.incoming.is_none() {
+            crate::workspace::settle_unconfirmed_pending(s);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !s.composer.pending()
+            && !s.status_permissions.writing()
+            && !job_pending
+            && s.screen
+                .launcher()
+                .and_then(|l| l.project.as_ref())
+                .zip(live_ids.as_ref())
+                .is_some_and(|(project, live)| !live.contains(&project.id))
+            && let Some(agent) = s.agent.as_mut()
+        {
+            // The server restarted or someone closed the project: only Retry opens it again.
+            agent.mark_scope_missing();
+            s.phase = Phase::Failed;
+            s.show_chat();
+            return;
+        }
         if has_project && let Some(id) = selected {
-            if s.composer.pending() && s.incoming.is_none() {
-                crate::workspace::settle_unconfirmed_pending(s);
-            }
             if (s.composer.pending() && s.incoming.is_some())
                 || s.status_permissions.writing()
                 || job_pending

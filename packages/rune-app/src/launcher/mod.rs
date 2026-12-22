@@ -96,6 +96,8 @@ use poll::apply_connected;
 pub(crate) use poll::apply_connected_for_test;
 use poll::apply_connected_with_meta;
 pub use poll::poll;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use projects::reopen_missing;
 pub(crate) use projects::restore_opened;
 pub use projects::{choose_project, open, open_temporary_folder, restore};
 #[cfg(target_arch = "wasm32")]

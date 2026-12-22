@@ -90,7 +90,7 @@ restarts the server at the same HTTPS address, checks `serverId` and opens
 the same folder independently. Keep that workspace ID as `witness`.
 
 1. **Check the old ID.** After a connection loss and a failed history read,
-   the [Web reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
+   the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
    emits `WorkspaceMissing` only on confirmed absence. Compare the three
    [inventory responses](../crates/codenomad-client/src/catalog_tests/workspace_lifecycle.rs):
    a `401` leaves the old ID's presence unknown, a `200` containing it
@@ -101,7 +101,9 @@ the same folder independently. Keep that workspace ID as `witness`.
    folder, verifies the returned path and new ID, then binds the saved session.
    If the new workspace stopped while
    the reply was pending, [reply handling](../packages/rune-app/src/launcher/reply.rs)
-   enters `RestoreFailed` before adoption.
+   enters `RestoreFailed` before adoption. The desktop and mobile apps show
+   **Retry** instead, and [open the saved folder again](../packages/rune-app/src/launcher/projects.rs)
+   (`reopen_missing`) when it is chosen.
 3. **Check both views.** While search stays open, the history request for
    `ses_existing` must use the tab's one new workspace ID. The inventory
    must still contain `witness` separately. Close search and look for both
