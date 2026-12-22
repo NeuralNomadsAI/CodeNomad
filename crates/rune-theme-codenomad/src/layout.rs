@@ -41,6 +41,21 @@ pub fn touch_controls() -> bool {
     crate::theme_context::touch_controls()
 }
 
+/// Rune's coarse-touch mode for a window after the startup touch posture policy. `reported` is
+/// `Cx::touch_controls` (plus `Cx::hover_none` where the caller already reads it).
+pub fn resolve_touch_controls(reported: bool) -> bool {
+    crate::theme_context::resolve_touch_controls(reported)
+}
+/// Stops honoring a reported coarse-touch mode until [`trust_startup_touch_posture`] latches.
+pub fn distrust_startup_touch_posture() {
+    crate::theme_context::distrust_startup_touch_posture()
+}
+/// Restores Rune's reported coarse-touch mode for the rest of the UI thread, on the first
+/// pointer or touch input.
+pub fn trust_startup_touch_posture() {
+    crate::theme_context::trust_startup_touch_posture()
+}
+
 pub(crate) fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
     crate::theme_context::with_touch_controls(touch, render)
 }

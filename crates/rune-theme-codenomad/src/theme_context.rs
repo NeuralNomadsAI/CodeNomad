@@ -59,6 +59,9 @@ thread_local! {
     };
     static SCOPE_CACHE: RefCell<Vec<(ScopeKey, CachedScope)>> = const { RefCell::new(Vec::new()) };
     static WINDOW_SIZE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    // Whether a reported coarse-touch mode is honored on this UI thread. Distrusted only
+    // between startup and the first pointer or touch input, by the app's OS posture probe.
+    static STARTUP_TOUCH_POSTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 struct RestoreWindowSize((f32, f32));
@@ -100,6 +103,30 @@ pub(crate) fn touch_controls() -> bool {
         return touch;
     }
     rune::provided::<ThemeScope>().is_some_and(|scope| scope.touch)
+}
+
+/// Rune's coarse-touch mode after the startup touch posture policy. `reported` is what the
+/// window reports (`Cx::touch_controls`, plus `Cx::hover_none` where a caller already reads it).
+pub(crate) fn resolve_touch_controls(reported: bool) -> bool {
+    reported && STARTUP_TOUCH_POSTURE.with(|trusted| trusted.get())
+}
+
+/// Stops honoring a reported coarse-touch mode: the OS posture behind it may be reading an
+/// input-injection device instead of touch hardware. Effective until
+/// [`trust_startup_touch_posture`] latches.
+pub(crate) fn distrust_startup_touch_posture() {
+    STARTUP_TOUCH_POSTURE.with(|trusted| trusted.set(false));
+}
+
+/// Restores Rune's reported mode for the rest of the UI thread, on the first pointer or touch
+/// input.
+pub(crate) fn trust_startup_touch_posture() {
+    STARTUP_TOUCH_POSTURE.with(|trusted| trusted.set(true));
+}
+
+#[cfg(test)]
+pub(crate) fn reset_startup_touch_posture() {
+    trust_startup_touch_posture();
 }
 
 pub(crate) fn source_palette() -> bool {
@@ -207,7 +234,7 @@ pub(crate) fn render_with_scope<S, T>(
     palette: Option<ResolvedPalette>,
     build: impl FnOnce(&mut Cx<S>) -> T,
 ) -> T {
-    let touch = cx.touch_controls() || cx.hover_none();
+    let touch = resolve_touch_controls(cx.touch_controls() || cx.hover_none());
     let prev_size = WINDOW_SIZE.with(|cell| cell.replace(cx.window_size()));
     let _restore_size = RestoreWindowSize(prev_size);
     let source = source_palette();
@@ -457,5 +484,76 @@ mod tests {
             });
             assert!(dark());
         });
+    }
+
+    struct ResetStartupPosture;
+
+    impl Drop for ResetStartupPosture {
+        fn drop(&mut self) {
+            reset_startup_touch_posture();
+        }
+    }
+
+    #[test]
+    fn startup_posture_is_trusted_on_a_fresh_thread() {
+        std::thread::spawn(|| {
+            assert!(crate::layout::resolve_touch_controls(true));
+            assert!(!crate::layout::resolve_touch_controls(false));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_distrusted_startup_posture_withholds_a_reported_coarse_touch_mode_until_trusted() {
+        let _reset = ResetStartupPosture;
+        crate::layout::distrust_startup_touch_posture();
+        assert!(!crate::layout::resolve_touch_controls(true));
+        assert!(!crate::layout::resolve_touch_controls(false));
+        crate::layout::trust_startup_touch_posture();
+        assert!(crate::layout::resolve_touch_controls(true));
+    }
+
+    #[test]
+    fn a_distrusted_startup_posture_keeps_the_rendered_scope_in_desktop_mode_until_trusted() {
+        struct App {
+            seen: Rc<RefCell<Vec<bool>>>,
+        }
+        let _reset = ResetStartupPosture;
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut rt = Runtime::new(
+            App {
+                seen: Rc::clone(&seen),
+            },
+            |s: &App, cx: &mut Cx<App>| {
+                crate::layout::render(cx, |_| {
+                    s.seen.borrow_mut().push(crate::layout::touch_controls());
+                    text("probe")
+                })
+            },
+            (200.0, 200.0),
+            Env::new(false, 1.0),
+        );
+        rt.set_touch_controls(true);
+        rt.frame(0.0);
+        assert_eq!(seen.borrow().last(), Some(&true));
+
+        crate::layout::distrust_startup_touch_posture();
+        rt.invalidate();
+        rt.frame(0.1);
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&false),
+            "frame 0 of a distrusted posture must render desktop controls"
+        );
+
+        crate::layout::trust_startup_touch_posture();
+        rt.invalidate();
+        rt.frame(0.2);
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&true),
+            "after input the reported mode returns"
+        );
     }
 }
