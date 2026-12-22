@@ -533,7 +533,8 @@ Build is a primary agent and Explore is a subagent.
 The [picker](../packages/rune-app/src/composer/selectors.rs) checks
 [`active_is_child`](../packages/rune-app/src/workspace/state/idle_markers/api.rs).
 At the root, [`selectable_agents_for`](../packages/rune-app/src/agent/session.rs)
-keeps primary agents and the current agent.
+keeps primary agents and the current agent. Check the directory's catalog:
+`decode` skips hidden entries and counts both `primary` and `all` as primary.
 [`resolve_agent_id`](../crates/codenomad-client/src/prompt_catalogue.rs)
 prefers an exact ID and accepts a display name only when it matches one entry.
 
@@ -543,9 +544,20 @@ posts the exact ID and checks that the session returns that ID. In the
 [HTTP fixture](../crates/codenomad-client/src/agent_api/tests/control_tests.rs),
 the client rejects `Plan` before the POST. The server records `build`,
 `my-Custom_Agent` and `explore`.
-If the choice also changes the model, the agent write can already be
-confirmed when the model write fails. Check the [worker's fresh session
-snapshot](../packages/rune-app/src/agent/worker.rs) before retrying.
+
+#### The model change failed. Which agent was saved?
+
+`default_model_for_agent` checks the agent's configured model, the saved
+choice for that agent, then recent models. The [model selection test](../packages/rune-app/src/composer/parity_batch3_tests.rs)
+shows which pair the picker sends. `apply_agent_and_model` confirms the
+agent before attempting the model change.
+
+On failure the [worker](../packages/rune-app/src/agent/worker.rs) reads the
+session again. Check `data.agent` in that [session read](../crates/codenomad-client/src/agent_api/control.rs).
+[`Result::Act`](../packages/rune-app/src/agent/poll.rs) can report an error
+and still apply the new agent. [`apply_session`](../packages/rune-app/src/agent/session.rs)
+updates `current_agent` only for a known session and a matching model
+generation. If the read also fails, get a fresh session before retrying.
 
 ### Which bytes does a line mention send?
 

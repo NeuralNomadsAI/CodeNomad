@@ -21,7 +21,6 @@ start at the last result you can confirm.
 | A folder selected in the launcher | [How the directory becomes an open project](PROJECTS.md#opening-a-local-folder) |
 | `POST /api/workspaces` reaches the backend | [How the backend acquires OpenCode after authorizing the folder](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace) |
 | A draft in the empty project | [How Send creates and binds a conversation](PROMPT_DELIVERY.md#first-send-in-a-project-without-a-selected-conversation) |
-| A subagent in the agent picker | [Why a root session can still offer Explore](RUNE.md#why-can-a-root-session-still-offer-explore) |
 | A user message in the transcript | [How the client confirms delivery](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt) |
 | An assistant reply in progress | [How live text joins saved history](STREAMING.md#follow-one-fragment) |
 
@@ -32,6 +31,7 @@ start at the last result you can confirm.
 - [Worktree/session placement](WORKTREE_SESSION_PLACEMENT.md): follow the [composer selection](PROJECTS.md#moving-a-conversation-to-another-worktree), [family move and rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees) and [rebinding in another window](SESSION_RECOVERY.md#rebinding-after-a-worktree-move).
 - What changes on the next send? Follow [client instructions](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch), [an environment override in two sessions](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change) and [a memory saved in another conversation](AGENT_MEMORY.md#two-conversations-after-a-save).
 - [Session environment](SESSION_ENVIRONMENT.md): server-only execution-host snapshots, fresh profile reads at admission and fail-closed per-send synchronization.
+- [Agent picker](RUNE.md#why-can-a-root-session-still-offer-explore): check why a root session offers Explore and which agent was saved if the model change failed.
 - [Prompt delivery](PROMPT_DELIVERY.md): trace Send from the composer to OpenCode, distinguish local backpressure from the inbox and resolve conflicting delivery evidence.
 - Prompt history: [recall a rejected prompt while keeping a new draft](PROMPT_DELIVERY.md#recalling-a-rejected-prompt) and [trace a delayed write to its project](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.
