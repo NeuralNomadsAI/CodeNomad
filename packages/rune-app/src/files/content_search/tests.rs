@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 fn ready_ui(http: &http::Http, instance: &str) -> crate::files::Ui {
     let mut ui = http.ui(Store::default(), instance);
     ui.panel = true;
-    ui.host_width = Some(1000.0);
     ui
 }
 

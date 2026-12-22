@@ -52,8 +52,7 @@ fn rendered_scroll_survives_switching_project_tabs_and_disk_refresh() {
 
         // Open a second project tab with its own rendered Markdown at a different scroll offset.
         rt.update(|s, tx| crate::workspace::select_index(s, 1, tx));
-        let mut ui_b = http_b.ui(Store::default(), "tab-b");
-        ui_b.set_shell_managed(true);
+        let ui_b = http_b.ui(Store::default(), "tab-b");
         rt.update(|s, _| {
             let project_b = crate::catalog::Project {
                 id: http_b.backend.workspace.clone(),

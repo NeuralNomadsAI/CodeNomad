@@ -10,13 +10,12 @@ test('regenerating reader content preserves the default gallery source', async (
   await mkdir(join(root, 'target'), {recursive: true})
   const scratch = await mkdtemp(join(root, 'target/trial-reader-'))
   try {
-    for (const file of [generator, 'crates/rune-theme-codenomad/src/shell.rs']) {
-      await mkdir(dirname(join(scratch, file)), {recursive: true})
-      await copyFile(join(root, file), join(scratch, file))
-    }
+    await mkdir(dirname(join(scratch, generator)), {recursive: true})
+    await copyFile(join(root, generator), join(scratch, generator))
     await import(pathToFileURL(join(scratch, generator)).href)
     const output = join(scratch, 'packages/rune-app/tests/fixtures/reader-content.json')
-    const {documents} = JSON.parse(await readFile(output, 'utf8'))
+    const {documents, layouts} = JSON.parse(await readFile(output, 'utf8'))
+    assert.equal(layouts, undefined)
     const source = documents.find(doc => doc.name === 'reader.rs')
     assert.ok(source, 'missing reader.rs')
     assert.equal(Buffer.from(source.base64, 'base64').toString('utf8'), 'fn main() {\n    println!("été 日本語 🦀");\n}\n')

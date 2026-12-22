@@ -310,7 +310,7 @@ pub(super) fn header(
         if let Some(filters) = crate::settings::transcript_filters::trigger(s, touch) {
             actions.push(filters);
         }
-        actions.push(crate::files::view::toggle(s));
+        actions.push(rune::el());
     }
     actions.push(shell::connection_indicator(
         connection_dot(s),

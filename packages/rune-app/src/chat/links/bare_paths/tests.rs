@@ -51,7 +51,7 @@ fn audit_chat_memoized_prose_rechecks_bare_paths_after_listing_expiry() {
         bound.session_directory = Some("/repo".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Ready;
-        s.files = Some(http.ui(Default::default(), "ttl").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "ttl"));
         crate::git::connected_placed(&mut s, &bound, "root");
         let mut rt = Runtime::new(
             s,
@@ -117,7 +117,7 @@ fn bare_paths_in_prose_and_inline_code_link_only_existing_files_and_jump_to_targ
         bound.session_directory = Some("/linked/work".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Ready;
-        s.files = Some(http.ui(Default::default(), "bare-paths").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "bare-paths"));
         crate::git::connected_placed(&mut s, &bound, "linked");
 
         let md = concat!(
@@ -324,7 +324,7 @@ fn streaming_debounce_and_negative_caching_prevent_400_listing_storms() {
         bound.session_directory = Some("/repo".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Streaming;
-        s.files = Some(http.ui(Default::default(), "stream").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "stream"));
         crate::git::connected_placed(&mut s, &bound, "root");
 
         // 1. Incomplete trailing token while streaming fires ZERO requests even after debounce.
@@ -409,7 +409,7 @@ fn lru_eviction_and_flight_deadline_stay_bounded_and_fail_closed() {
         bound.session_directory = Some("/repo".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Ready;
-        s.files = Some(http.ui(Default::default(), "lru").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "lru"));
         crate::git::connected_placed(&mut s, &bound, "root");
         let mut tx = rune::Tx::default();
 
@@ -480,7 +480,7 @@ fn working_set_cap_prevents_eviction_thrashing_across_over_512_distinct_director
         bound.session_directory = Some("/repo".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Ready;
-        s.files = Some(http.ui(Default::default(), "cap").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "cap"));
         crate::git::connected_placed(&mut s, &bound, "root");
         let mut tx = rune::Tx::default();
 
@@ -617,7 +617,7 @@ fn fresh_or_rebound_cache_debounces_streaming_demands_before_first_poll() {
         bound.session_directory = Some("/repo".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Streaming;
-        s.files = Some(http.ui(Default::default(), "cold").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "cold"));
         crate::git::connected_placed(&mut s, &bound, "root");
         let mut tx = rune::Tx::default();
 
@@ -666,7 +666,7 @@ fn prepare_reuses_cached_markdown_candidates_across_frames_and_bounds_cache() {
         bound.session_directory = Some("/repo".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Ready;
-        s.files = Some(http.ui(Default::default(), "cand").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "cand"));
         crate::git::connected_placed(&mut s, &bound, "root");
 
         let md = "Review src/app.ts and `src/lib.rs` carefully.";

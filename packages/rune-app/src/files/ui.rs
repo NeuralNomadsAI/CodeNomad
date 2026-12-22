@@ -32,11 +32,9 @@ pub struct Ui {
     pub rows: Vec<Row>,
     pub(super) rows_version: u64,
     pub panel: bool,
-    pub(super) shell_managed: bool,
     pub(super) tree_scroll: rune_theme_codenomad::primitives::ScrollBookmark,
     pub(super) local: bool,
     pub(super) actions: Box<super::view::Actions>,
-    pub host_width: Option<f32>,
     pub(super) reader_width: Option<f32>,
     pub(super) detached: bool,
     pub(super) backend: Backend,
@@ -63,11 +61,6 @@ impl Ui {
     #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
     pub(crate) fn fixture_backend(&self) -> Backend {
         self.backend.clone()
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
-    pub(crate) fn set_shell_managed(&mut self, managed: bool) {
-        self.shell_managed = managed;
     }
 
     pub(crate) fn is_online(&self) -> bool {
@@ -175,11 +168,9 @@ impl Ui {
             rows: vec![],
             rows_version: 0,
             panel: false,
-            shell_managed: false,
             tree_scroll: Default::default(),
             local: false,
             actions: Default::default(),
-            host_width: None,
             reader_width: None,
             detached: false,
             backend,
@@ -199,17 +190,12 @@ impl Ui {
             stopped: false,
         }
     }
-    pub(crate) fn with_shell(mut self, local: bool) -> Self {
-        self.shell_managed = true;
+    pub(crate) fn with_local(mut self, local: bool) -> Self {
         self.local = local;
         self
     }
     pub(super) fn tree_visible(&self) -> bool {
-        if self.shell_managed {
-            self.panel
-        } else {
-            self.drawer().pinned
-        }
+        self.panel
     }
     pub(super) fn actions_ready(&self) -> bool {
         self.tree_visible() && self.active && self.online && !self.stopped
@@ -218,7 +204,6 @@ impl Ui {
         let was_active = self.active;
         self.active = active;
         if !active {
-            self.host_width = None;
             self.reader_width = None;
             self.tree_scroll.retain_for_remount();
             self.presentation.rendered_scroll.retain_for_remount();
@@ -258,9 +243,6 @@ impl Ui {
 
     pub(crate) fn session_preview(&self) -> bool {
         self.session_preview && self.reader.target().is_some()
-    }
-    pub fn drawer(&self) -> super::layout::Drawer {
-        super::layout::resolve(self.host_width.unwrap_or(0.0), self.panel)
     }
     pub fn detach_session(&mut self) {
         self.close_reader();
@@ -746,9 +728,7 @@ impl Ui {
                 busy: self.tree.busy(&row.entry.path),
             })
             .collect();
-        if self.shell_managed {
-            self.actions.retain_rows(&self.rows);
-        }
+        self.actions.retain_rows(&self.rows);
         self.rows_version = self.rows_version.wrapping_add(1);
     }
 }

@@ -4,7 +4,6 @@ pub(crate) mod detached;
 pub mod document;
 mod errors;
 pub(crate) mod html_preview;
-mod layout;
 mod links;
 mod markdown_images;
 mod path_search;
@@ -186,7 +185,7 @@ pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
                 s.reads.clone(),
                 s.wake.clone(),
             )
-            .with_shell(
+            .with_local(
                 !backend.client.relayed()
                     && crate::platform::workspace_open::is_local_desktop(
                         launcher.local_connection(),

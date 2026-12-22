@@ -160,7 +160,7 @@ pub(crate) fn preview_hooks() -> crate::preview::WorkspaceHooks {
 }
 
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
-pub(crate) fn attach_files_to_shell_fixture(s: &mut crate::State, mut ui: crate::files::Ui) {
+pub(crate) fn attach_files_to_shell_fixture(s: &mut crate::State, ui: crate::files::Ui) {
     let backend = ui.fixture_backend();
     let project = crate::catalog::Project {
         id: backend.workspace.clone(),
@@ -173,7 +173,6 @@ pub(crate) fn attach_files_to_shell_fixture(s: &mut crate::State, mut ui: crate:
     bound(s, &backend);
     set_files_tab(s, true);
     s.shell.wanted = [Some([false, ui.panel]); 2];
-    ui.set_shell_managed(true);
     s.files = Some(ui);
     crate::git::connected(s, &backend);
 }

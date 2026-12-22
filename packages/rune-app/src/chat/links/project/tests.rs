@@ -260,7 +260,7 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
         bound.session_directory = Some("/fixture-root".into());
         let mut s = crate::init();
         s.phase = crate::Phase::Ready;
-        s.files = Some(http.ui(Default::default(), "test").with_shell(true));
+        s.files = Some(http.ui(Default::default(), "test").with_local(true));
         crate::git::connected_placed(&mut s, &bound, "root");
         crate::settings::notification_fixture(&s);
         crate::settings::notification_test_config(
@@ -482,7 +482,7 @@ fn remote_tabs_never_open_local_paths_with_system() {
         let mut bound = http.backend.clone();
         bound.session_directory = Some("/remote/repo".into());
         let mut s = crate::init();
-        s.files = Some(http.ui(Default::default(), "test").with_shell(false));
+        s.files = Some(http.ui(Default::default(), "test").with_local(false));
         crate::git::connected_placed(&mut s, &bound, "root");
 
         let called = Rc::new(Cell::new(false));
@@ -527,7 +527,7 @@ fn loopback_forwarded_remote_launcher_cannot_open_local_paths() {
         bound.session_directory = Some("/fixture-root".into());
         let mut s = crate::init();
         // Loopback URL makes files.local true even when the launcher is not a local connection.
-        s.files = Some(http.ui(Default::default(), "test").with_shell(true));
+        s.files = Some(http.ui(Default::default(), "test").with_local(true));
         crate::git::connected_placed(&mut s, &bound, "root");
         let launcher = crate::launcher::Launcher::fixture();
         assert!(!launcher.local_connection());
@@ -604,7 +604,7 @@ fn whitespace_padded_file_urls_open_with_system_and_trim_paths() {
         let mut bound = http.backend.clone();
         bound.session_directory = Some("/fixture-root".into());
         let mut s = crate::init();
-        s.files = Some(http.ui(Default::default(), "test").with_shell(true));
+        s.files = Some(http.ui(Default::default(), "test").with_local(true));
         crate::git::connected_placed(&mut s, &bound, "root");
 
         let opened: Rc<RefCell<Vec<(String, LocalPathKeep)>>> = Rc::new(RefCell::new(Vec::new()));

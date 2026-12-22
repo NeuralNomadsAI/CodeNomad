@@ -14,7 +14,6 @@ mod mermaid_view;
 mod source_code;
 mod toolbar;
 
-pub use crate::generated_layout::DRAWER_GEOMETRY;
 pub use details::DetailsState;
 pub use markdown_view::{code_copy, code_header, code_wrap, markdown, markdown_image_sources};
 pub(crate) use mermaid_view::{MERMAID_MAX_ITEMS, fit_diagram};
@@ -169,20 +168,6 @@ fn font(t: &Tokens, role: &str) -> TextStyle {
         t.metric(role, "fontWeight").px(),
     )
     .lh(t.metric(role, "lineHeight").px())
-}
-pub fn eye<S: 'static>(
-    label: &str,
-    disabled: bool,
-    active: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    let dark = crate::layout::dark();
-    let glyph = kit(dark).glyph.eye;
-    crate::icon_button::IconButton::toggle(glyph, label, active)
-        .control_size(rune_kit::ControlSize::Regular)
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build_for(dark)
 }
 pub fn viewport(content: El, wrap: bool) -> El {
     let view = rune::col().w_full().grow(1.0).min_h(0.0);

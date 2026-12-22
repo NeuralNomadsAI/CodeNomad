@@ -211,7 +211,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
         };
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if s.preview.window.is_some() && ui.shell_managed && html_preview::can_transfer(s) {
+    if s.preview.window.is_some() && html_preview::can_transfer(s) {
         let detached = ui.detached;
         actions.push(
             rune_theme_codenomad::web_preview::detach_button(
