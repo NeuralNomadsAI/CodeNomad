@@ -15,7 +15,7 @@
 
 ## הרצה או התקנה {#run}
 
-להפעלת שרת ללא צג עם מכשירים מצומדים, ראו [שליטה מרחוק](remote-control.md#headless-server).
+להפעלת שרת ללא צג עם מכשירים מצומדים, ראו [שליטה מרחוק](remote-control.md#headless-server) או [שרת ללא צג ברשת מקומית](remote-access.md#headless-local-network).
 
 מתיקיית סביבת העבודה, הפעילו את קובץ ההרצה שחולץ באמצעות הנתיב המלא שלו ועם אסימון אתחול מקומי חד־פעמי. החליפו את הנתיב בדוגמה; ב־Windows PowerShell השתמשו ב־`& "C:\path\to\codenomad-rs.exe"`:
 
@@ -72,8 +72,8 @@
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; תווים שאינם אותיות, ספרות, `_` ו־`-` הופכים ל־`_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; מדפיס אסימון אתחול מקומי לשימוש יחיד, ל־60 שניות. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; מפעיל שליטה מרחוק ללא צורך בסיסמה. מציג קישור צימוד חד־פעמי וקוד QR כאשר הפלט הסטנדרטי מחובר למסוף. |
-| `pair [--config <path>]` | `CLI_CONFIG` | מציג קישור צימוד חדש לשליטה מרחוק וקוד QR. הריצו את הפקודה במסוף במארח שבו השרת פועל, באותו חשבון משתמש ועם אותה תצורה כמו `serve`. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | מציג במסוף קישור להזמנה חד־פעמית וקוד QR. ברירת מחדל: 7 ימים; טווח: 1–30. |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | מציג במסוף במארח שבו השרת פועל, באותו חשבון משתמש, קישור צימוד חד־פעמי חדש וקוד QR. משתמש במנהרת השליטה מרחוק הפעילה כברירת מחדל, או בכתובת ה־HTTPS הישירה המומלצת כשאין מנהרה; `--address` בוחר כתובת HTTPS ישירה ומפיק קישור ישיר גם כשהמנהרה פועלת. השתמשו באותה תצורה כמו `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | מציג במסוף קישור להזמנת מנהרה חד־פעמית וקוד QR. ברירת מחדל: 7 ימים; טווח: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | מציג את שמות ההזמנות, תאריכי היצירה והתפוגה, מצב השימוש והשימוש האחרון. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | מבטל הזמנה. הוסיפו `--with-devices` כדי לבטל גם את הגישה של המכשיר שצומד באמצעותה. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; עוקף אימות סיסמה ב־HTTP בלולאה המקומית בלבד. HTTPS ישיר ו־OpenTunnel עדיין דורשים מכשיר מצומד. ראו [אבטחה](security.md). |

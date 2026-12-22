@@ -196,7 +196,7 @@ impl Manager {
                 });
                 self.ingress.set_origin(generation, Some(url));
                 state.tunnel = Some(active.clone());
-                self.register_cli_pairing(app, &mut state);
+                self.sync_cli_pairing(app, &mut state);
                 state.last_connected_at = Some(crate::now());
                 Some(active)
             }
@@ -246,6 +246,7 @@ impl Manager {
                 let tunnel = state.take_tunnel();
                 state.enabled = false;
                 state.error = Some(err.unwrap_or_else(|| "Remote Control tunnel stopped".to_owned()));
+                self.sync_cli_pairing(app, &mut state);
                 let (close_id, prev_closing) = state.register_closing(close_rx);
                 Some((gen_id, close_id, prev_closing, tunnel))
             } else {

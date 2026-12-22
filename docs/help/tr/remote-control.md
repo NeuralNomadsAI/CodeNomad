@@ -12,6 +12,8 @@ codenomad-rs serve --remote-control
 
 Standart çıktı terminalse açılışta tek kullanımlık eşleştirme bağlantısı ve QR kodu gösterilir. Değilse sunucu terminalde çalıştırılacak komutu gösterir. Her cihaz için ana makinenin terminalinde sunucu kullanıcısı olarak `codenomad-rs pair` çalıştırın. `serve` ile aynı yapılandırmayı, varsa `--config <path>` veya `CLI_CONFIG` dahil kullanın.
 
+Tünel olmadan yerel ağda başsız sunucu için bkz. [Yerel ağda başsız sunucu](remote-access.md#headless-local-network). Tünel çalışırken `pair` varsayılan olarak tüneli kullanır; `pair --address <address>` ise doğrudan HTTPS bağlantısı oluşturur. Davetler (`--invite`, `--invites`, `--revoke-invite`) çalışan bir tünel gerektirir.
+
 Adlandırılmış bir davet oluşturmak için terminalde `./codenomad-rs pair --invite --name Ada` komutunu çalıştırın.
 
 ### Birini davet edin {#invite-someone}
@@ -49,6 +51,8 @@ Aynı tarayıcı profilinde birden fazla eşleştirmeyi korumak için farklı an
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
 2. **Doğrudan HTTPS eşleştirme** altında, adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
 3. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
+
+Başsız bir sunucuda bunun yerine ana makinenin terminalinde `codenomad-rs pair` (veya `codenomad-rs pair --address <address>`) çalıştırabilirsiniz; bkz. [Yerel ağda başsız sunucu](remote-access.md#headless-local-network).
 
 Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmayan bağlantının yerini alır; tekrarlanan yanlış kodlar sınırlandırılır.
 

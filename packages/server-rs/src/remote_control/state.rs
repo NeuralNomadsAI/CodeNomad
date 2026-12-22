@@ -42,6 +42,7 @@ pub(super) struct ManagerState {
     pub(super) last_connected_at: Option<String>,
     pub(super) tunnel: Option<Arc<ActiveTunnel>>,
     pub(super) cli_pairing_enabled: bool,
+    pub(super) cli_pairing_direct: bool,
     pub(super) cli_pairing: Option<cli_pair::Registration>,
     pub(super) starting: Option<InFlightStart>,
     pub(super) start_request: Option<Uuid>,
@@ -52,7 +53,6 @@ pub(super) struct ManagerState {
 
 impl ManagerState {
     pub(super) fn take_tunnel(&mut self) -> Option<Arc<ActiveTunnel>> {
-        self.cli_pairing = None;
         self.tunnel.take()
     }
 
@@ -171,7 +171,7 @@ impl Drop for StartingGuard {
             if state.generation == self.generation {
                 if state.enabled {
                     state.enabled = false;
-                    state.cli_pairing = None;
+                    self.app.remote_control.sync_cli_pairing(&self.app, &mut state);
                     state.error = Some(msg);
                 }
                 let (close_tx, close_rx) = watch::channel(false);

@@ -26,6 +26,18 @@ Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. A�
 
 Başka bir HTTPS bağlantı noktası kullanmak için **Dinleme modu** altındaki **Bağlantı noktası** alanına girin (1024 ile 65535 arası; 9898 için boş bırakın), **Kaydet** seçeneğini seçin ve CodeNomad'ı yeniden başlatın. Bağlantı noktası başlangıçta kullanımdaysa CodeNomad boş bir bağlantı noktası kullanır ve bunu **Erişilebilir adresler** bölümünde gösterir. Bağlantı noktası değiştikten sonra doğrudan HTTPS ile eşleştirilmiş cihazların yeniden eşleştirilmesi gerekir.
 
+### Yerel ağda başsız sunucu {#headless-local-network}
+
+1. Sunucuyu erişilebilir bir arayüzde başlatın. `--remote-control` olmadan bağımsız `serve` başlatmak için hâlâ bir parola (`CODENOMAD_SERVER_PASSWORD`, `--password` veya kayıtlı `auth.json`), `--generate-token` veya `--dangerously-skip-auth` gerekir (bkz. [Kimlik doğrulama](security.md#authentication)). Oluşturulan sertifikayla istemcilerin kullanacağı IP adresini veya ana makine adını `--tlsSANs` ile geçirin:
+
+```sh
+codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
+```
+
+2. Uygun bir doğrudan HTTPS adresiyle terminalde başlatıldığında açılışta çalıştırılacak `codenomad-rs pair` komutu yazdırılır (başlangıçta hiçbir eşleştirme kimlik bilgisi yazdırılmaz). Sunucunun çalıştığı ana makinenin terminalinde, sunucu kullanıcısı olarak ve aynı yapılandırmayla (`--config <path>` veya `CLI_CONFIG` ayarlıysa) `codenomad-rs pair` çalıştırın.
+3. Sunucunun birden fazla doğrudan HTTPS adresi varsa `pair` önerilen adresi kullanır ve diğerlerini listeler. Belirli bir adres seçmek veya bir [Uzaktan Kontrol](remote-control.md) tüneli çalışırken doğrudan bağlantı oluşturmak için `--address <address>` (örneğin `codenomad-rs pair --address 192.0.2.10` veya `codenomad-rs pair --address https://192.0.2.10:9898`) verin.
+4. Tek kullanımlık bağlantıyı hedef cihazda açın veya QR kodunu tarayın. CodeNomad uygulamaları oluşturulan sertifikayı bağlantı üzerinden doğrular. Tarayıcılar sertifikaya güvenilinceye kadar sertifika uyarısı gösterir; bkz. [Güvenilir TLS yapılandırın](#tls).
+
 ### Dinleyici bağlama matrisi {#binding-matrix}
 
 `--host` varsayılan olarak `127.0.0.1`'ye ayarlanır; `localhost` bu adrese normalleşir. Etkin dinleyiciler için aşağıdaki kurallar geçerlidir:
@@ -39,7 +51,7 @@ Başka bir HTTPS bağlantı noktası kullanmak için **Dinleme modu** altındaki
 
 Açıkça belirtilen HTTPS dinleme adresi geri döngü, özel IPv4 veya benzersiz yerel IPv6 adresi olmalıdır. Sunucu açıkça belirtilen genel adresleri reddeder. `0.0.0.0` tüm IPv4 arayüzlerinde dinler; `::` tüm IPv6 arayüzlerinde dinler ve IPv4’ü yalnızca çift yığın ayarı başarılı olduğunda kabul eder. Tarayıcıda erişilebilir bir adres kullanın. `--host` IPv6 bölge tanımlayıcılarını desteklemez.
 
-Bağımsız bir HTTPS sunucusunda, ana bilgisayarda eşleştirme bağlantısı oluşturmak için [yerel oturum açmayı](security.md#bootstrap) ayarlayın. Oluşturulan bir sertifika için `192.0.2.10` yerine istemcinin kullanacağı duyurulan adresi yazın:
+`--remote-control` olmadan bağımsız bir HTTPS başlatması yapılandırılmış bir parola veya önyükleme belirteci gerektirir (bkz. [Kimlik doğrulama](security.md#authentication)); ardından cihazları terminalden `codenomad-rs pair` ile veya yerel arayüzden eşleştirebilirsiniz. Oluşturulan bir sertifika için `192.0.2.10` yerine istemcinin kullanacağı duyurulan adresi yazın:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs 192.0.2.10
@@ -59,7 +71,7 @@ Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeN
 
 ## Kabul edilen HTTPS adresleri {#upgrading}
 
-DNS takma adı veya ters vekil için `CODENOMAD_ALLOWED_ORIGINS` değişkenine virgülle ayrılmış tam kaynaklar yazın; örneğin `https://code.example.test,https://vpn.example.test:8443`. Şemayı, ana makineyi ve varsa varsayılan dışı bağlantı noktasını belirtin; yol, kimlik bilgisi ve joker karakter kullanmayın. Sunucu kenarlardaki boşlukları temizler, boş girdileri atlar ve geçersiz bir girdi varsa başlamaz. Yalnızca HTTPS girdileri doğrudan dinleyicinin kabul ettiği kaynakları genişletir; geri döngü ve belirtilmemiş adresler dışındakiler eşleştirme adresi de olabilir. Yeniden başlattıktan sonra cihazın kullanacağı kaynağı **HTTPS adresi** alanında seçip [doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
+DNS takma adı veya ters vekil için `CODENOMAD_ALLOWED_ORIGINS` değişkenine virgülle ayrılmış tam kaynaklar yazın; örneğin `https://code.example.test,https://vpn.example.test:8443`. Şemayı, ana makineyi ve varsa varsayılan dışı bağlantı noktasını belirtin; yol, kimlik bilgisi ve joker karakter kullanmayın. Sunucu kenarlardaki boşlukları temizler, boş girdileri atlar ve geçersiz bir girdi varsa başlamaz. Yalnızca HTTPS girdileri doğrudan dinleyicinin kabul ettiği kaynakları genişletir; geri döngü ve belirtilmemiş adresler dışındakiler eşleştirme adresi de olabilir. Yeniden başlattıktan sonra cihazın kullanacağı kaynağı **HTTPS adresi** alanında seçin veya [doğrudan HTTPS ile eşleştirmek](remote-control.md#direct-https) için `codenomad-rs pair --address <origin>` çalıştırın.
 
 Aynı ana bilgisayarda çalışan bir proxy için bu örneği uygulamadan önce sunucuda parola ayarlandığından emin olun. Yeni bir profil kullanıyorsanız önce [ana bilgisayardaki ilk kurulum](security.md#bootstrap) adımlarını tamamlayın.
 

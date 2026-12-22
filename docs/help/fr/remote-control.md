@@ -12,6 +12,8 @@ Utilisez `codenomad-rs` comme dans l’exemple s’il figure dans le `PATH`. Si 
 
 Au démarrage, le lien d’appairage à usage unique et son code QR s’affichent lorsque la sortie standard est un terminal. Sinon, le serveur indique la commande à exécuter dans un terminal. Pour créer un nouveau lien par appareil, exécutez `codenomad-rs pair` dans un terminal sur l’hôte, sous le compte du serveur. Reprenez la configuration de `serve`, y compris `--config <path>` ou `CLI_CONFIG` s’ils sont utilisés.
 
+Pour un serveur sans écran sur un réseau local sans tunnel, voir [Serveur sans écran sur un réseau local](remote-access.md#headless-local-network). Tant qu’un tunnel est actif, `pair` utilise le tunnel par défaut et `pair --address <address>` crée un lien HTTPS direct. Les invitations (`--invite`, `--invites`, `--revoke-invite`) exigent un tunnel actif.
+
 Exécutez `./codenomad-rs pair --invite --name Ada` dans un terminal pour créer une invitation nommée.
 
 ### Inviter quelqu’un {#invite-someone}
@@ -49,6 +51,8 @@ Pour conserver plusieurs appairages dans un même profil de navigateur, utilisez
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
 2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
 3. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien sur l’appareil voulu.
+
+Sur un serveur sans écran, exécutez plutôt `codenomad-rs pair` (ou `codenomad-rs pair --address <address>`) dans un terminal sur l’hôte ; voir [Serveur sans écran sur un réseau local](remote-access.md#headless-local-network).
 
 Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités.
 

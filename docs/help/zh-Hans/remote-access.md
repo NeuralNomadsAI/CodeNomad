@@ -26,6 +26,18 @@
 
 要使用其他 HTTPS 端口，请在 **监听模式** 下的 **端口** 中输入（1024 到 65535；留空则为 9898），选择 **保存**，然后重启 CodeNomad。如果启动时该端口被占用，CodeNomad 会改用空闲端口，并在 **可访问地址** 中显示。更改端口后，通过直接 HTTPS 配对的设备需要重新配对。
 
+### 局域网上的无头服务器 {#headless-local-network}
+
+1. 在可访问的网络接口上启动服务器。不带 `--remote-control` 启动独立 `serve` 仍需要密码（`CODENOMAD_SERVER_PASSWORD`、`--password` 或已保存的 `auth.json`）、`--generate-token` 或 `--dangerously-skip-auth`（参阅[认证](security.md#authentication)）。使用生成的证书时，请通过 `--tlsSANs` 传入客户端将使用的 IP 地址或主机名：
+
+```sh
+codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
+```
+
+2. 在终端中启动且存在可用的直接 HTTPS 地址时，启动输出会提示要运行的 `codenomad-rs pair` 命令（启动时不会输出配对凭据）。请以服务器用户身份在主机终端运行 `codenomad-rs pair`，并使用与 `serve` 相同的配置（如已设置 `--config <path>` 或 `CLI_CONFIG`）。
+3. 如果服务器有多个直接 HTTPS 地址，`pair` 会使用推荐地址并列出其余地址。传入 `--address <address>`（例如 `codenomad-rs pair --address 192.0.2.10` 或 `codenomad-rs pair --address https://192.0.2.10:9898`）可选择特定地址，或在[远程控制](remote-control.md)隧道运行期间签发直连链接。
+4. 在目标设备上打开一次性链接或扫描二维码。CodeNomad 应用会通过链接验证生成的证书。浏览器在信任该证书前会显示证书警告；参阅[配置受信任的 TLS](#tls)。
+
 ### 监听器绑定矩阵 {#binding-matrix}
 
 `--host` 默认为 `127.0.0.1`；`localhost` 会规范化为该地址。以下规则适用于已启用监听器：
@@ -39,7 +51,7 @@
 
 显式指定的 HTTPS 绑定地址必须是回环地址、私有 IPv4 或唯一本地 IPv6 地址。服务器拒绝显式指定的公网地址。`0.0.0.0` 监听所有 IPv4 接口；`::` 监听所有 IPv6 接口，仅在双栈设置成功时才接受 IPv4。请在浏览器中使用可访问的地址。`--host` 不支持 IPv6 区域标识符。
 
-对于独立 HTTPS 服务器，先设置[本机登录](security.md#bootstrap)，以便在主机上创建链接。如果使用生成的证书，请将 `192.0.2.10` 替换为客户端将使用的服务器公布地址：
+不带 `--remote-control` 启动独立 HTTPS 服务器仍需要已配置的密码或初始化令牌（参阅[认证](security.md#authentication)）；之后可以在终端使用 `codenomad-rs pair` 或通过本地界面配对设备。如果使用生成的证书，请将 `192.0.2.10` 替换为客户端将使用的服务器公布地址：
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs 192.0.2.10
@@ -59,7 +71,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
-如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直连 HTTPS 配对](remote-control.md#direct-https)。
+如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，或运行 `codenomad-rs pair --address <origin>` 以[通过直连 HTTPS 配对](remote-control.md#direct-https)。
 
 以下示例适用于反向代理与服务器在同一主机上的情况。运行前请确认已设置服务器密码；如果使用新配置文件，请先[在主机上完成首次启动设置](security.md#bootstrap)。
 

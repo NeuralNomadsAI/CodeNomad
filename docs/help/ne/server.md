@@ -15,7 +15,7 @@ Git बिना स्पष्ट खोलिएको physical folder मा
 
 ## चलाउनुहोस् वा स्थापना {#run}
 
-pair गरिएका उपकरणसँग headless सर्भर चलाउन [Remote Control](remote-control.md#headless-server) हेर्नुहोस्।
+pair गरिएका उपकरणसँग headless सर्भर चलाउन [Remote Control](remote-control.md#headless-server) वा [स्थानीय नेटवर्कमा headless सर्भर](remote-access.md#headless-local-network) हेर्नुहोस्।
 
 आफ्नो कार्यस्थान डाइरेक्टरीबाट आर्काइभ खोल्दा प्राप्त बाइनरीलाई पूरा पथ र एकपटक मात्र प्रयोग हुने स्थानीय bootstrap टोकनसहित सुरु गर्नुहोस्। तलको उदाहरण पथ बदल्नुहोस्; Windows PowerShell मा `& "C:\path\to\codenomad-rs.exe"` प्रयोग गर्नुहोस्:
 
@@ -72,8 +72,8 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; अक्षर, अङ्क, `_` र `-` बाहेक character `_` बन्छन्। |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; one-use, 60-second local bootstrap token छाप्छ। |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; पासवर्डबिना Remote Control सुरु गर्छ। standard output टर्मिनलमा जोडिएको भए एकपटक मात्र प्रयोग गर्न मिल्ने pairing link र QR कोड छाप्छ। |
-| `pair [--config <path>]` | `CLI_CONFIG` | Remote Control को नयाँ pairing link र QR कोड छाप्छ। सर्भर चलिरहेको होस्टको टर्मिनलमा `serve` कै प्रयोगकर्ता खाताबाट उही configuration सहित यो आदेश चलाउनुहोस्। |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | टर्मिनलमा एक पटक प्रयोग हुने निमन्त्रणा लिंक र QR कोड छाप्छ। पूर्वनिर्धारित अवधि ७ दिन, दायरा १–३० दिन हो। |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | सर्भर चलिरहेको होस्टको टर्मिनलमा सर्भर प्रयोगकर्ताकै रूपमा नयाँ एकपटक प्रयोग हुने pairing link र QR कोड छाप्छ। पूर्वनिर्धारित रूपमा चलिरहेको Remote Control टनेल प्रयोग गर्छ, वा टनेल नभए सिफारिस गरिएको प्रत्यक्ष HTTPS ठेगाना प्रयोग गर्छ; `--address` ले प्रत्यक्ष HTTPS ठेगाना छान्छ र टनेल चलिरहँदा पनि प्रत्यक्ष लिङ्क दिन्छ। `serve` कै configuration प्रयोग गर्नुहोस्। |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | टर्मिनलमा एक पटक प्रयोग हुने टनेल निमन्त्रणा लिंक र QR कोड छाप्छ। पूर्वनिर्धारित अवधि ७ दिन, दायरा १–३० दिन हो। |
 | `pair --invites` | `CLI_CONFIG` | निमन्त्रणाको नाम, सिर्जना र म्याद सकिने मिति, प्रयोगको स्थिति र अन्तिम प्रयोग देखाउँछ। |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | निमन्त्रणा रद्द गर्छ। त्यसबाट pair भएको उपकरणको पहुँच पनि हटाउन `--with-devices` थप्नुहोस्। |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; loopback HTTP मा मात्र पासवर्ड प्रमाणीकरण छोड्छ। सिधा HTTPS र OpenTunnel मा अझै जोडी बनाइएको उपकरण चाहिन्छ। [सुरक्षा](security.md) हेर्नुहोस्। |

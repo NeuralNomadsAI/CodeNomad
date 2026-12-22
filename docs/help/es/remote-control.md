@@ -12,6 +12,8 @@ Usa `codenomad-rs` como en el ejemplo si está en el `PATH`. Si extrajiste el ar
 
 Al arrancar con la salida estándar en un terminal, se muestran un enlace de emparejamiento de un solo uso y un código QR. En otro caso, el servidor muestra el comando que debes ejecutar en un terminal. Para cada dispositivo, ejecuta `codenomad-rs pair` en un terminal del host, con el usuario del servidor. Usa la configuración de `serve`, incluidos `--config <path>` o `CLI_CONFIG` si se usan.
 
+Para un servidor sin pantalla en una red local sin túnel, consulta [Servidor sin pantalla en una red local](remote-access.md#headless-local-network). Mientras haya un túnel activo, `pair` usa el túnel por defecto y `pair --address <address>` emite un enlace HTTPS directo. Las invitaciones (`--invite`, `--invites`, `--revoke-invite`) requieren un túnel activo.
+
 Ejecuta `./codenomad-rs pair --invite --name Ada` en una terminal para crear una invitación con nombre.
 
 ### Invitar a alguien {#invite-someone}
@@ -49,6 +51,8 @@ Para mantener varios emparejamientos en el mismo perfil del navegador, usa nombr
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
 2. En **Emparejamiento HTTPS directo**, selecciona la dirección en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
 3. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace en el dispositivo previsto.
+
+En un servidor sin pantalla, ejecuta en su lugar `codenomad-rs pair` (o `codenomad-rs pair --address <address>`) en una terminal del anfitrión; consulta [Servidor sin pantalla en una red local](remote-access.md#headless-local-network).
 
 El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan.
 

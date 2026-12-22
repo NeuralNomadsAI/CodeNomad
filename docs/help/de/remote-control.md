@@ -12,6 +12,8 @@ Verwenden Sie `codenomad-rs` wie im Beispiel, wenn es im `PATH` liegt. Wenn Sie 
 
 Beim Start erscheinen einmaliger Kopplungslink und QR-Code, wenn die Standardausgabe ein Terminal ist. Sonst zeigt der Server den im Terminal auszuführenden Befehl. Führen Sie für jedes Gerät auf dem Host im Terminal als Serverbenutzer `codenomad-rs pair` aus. Verwenden Sie dieselbe Konfiguration wie bei `serve`, einschließlich `--config <path>` oder `CLI_CONFIG`, falls gesetzt.
 
+Für einen Headless-Server im lokalen Netzwerk ohne Tunnel siehe [Headless-Server im lokalen Netzwerk](remote-access.md#headless-local-network). Bei laufendem Tunnel nutzt `pair` standardmäßig den Tunnel, während `pair --address <address>` einen direkten HTTPS-Link ausgibt. Einladungen (`--invite`, `--invites`, `--revoke-invite`) erfordern einen laufenden Tunnel.
+
 Führen Sie `./codenomad-rs pair --invite --name Ada` in einem Terminal aus, um eine benannte Einladung zu erstellen.
 
 ### Jemanden einladen {#invite-someone}
@@ -49,6 +51,8 @@ Verwenden Sie unterschiedliche Hostnamen, um mehrere Kopplungen im selben Browse
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
 2. Wählen Sie unter **Direkte HTTPS-Kopplung** die Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
 3. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Link auf dem vorgesehenen Gerät.
+
+Auf einem Headless-Server führen Sie stattdessen `codenomad-rs pair` (oder `codenomad-rs pair --address <address>`) im Terminal auf dem Host aus; siehe [Headless-Server im lokalen Netzwerk](remote-access.md#headless-local-network).
 
 Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt.
 

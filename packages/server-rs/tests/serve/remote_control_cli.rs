@@ -1,6 +1,9 @@
 use super::{Server, client, scratch};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
+use ring::hmac;
 use rustls_pki_types::{CertificateDer, pem::PemObject};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use tokio::{process::Command, time::timeout};
@@ -55,9 +58,12 @@ async fn cli_remote_control_parses_strict_switch_and_pair_config() {
     )
     .await;
     refused(command(&root).args(["pair", "--config"]), "option '--config <value>' argument missing").await;
+    refused(command(&root).args(["pair", "--address"]), "option '--address <value>' argument missing").await;
+    refused(command(&root).args(["pair", "--address="]), "--address requires an HTTPS address or host").await;
     refused(command(&root).args(["pair", "--remote-control"]), "unknown option '--remote-control'").await;
     for args in [
         &["pair"][..],
+        &["pair", "--address", "192.0.2.10"],
         &["pair", "--invite", "--name", "Ada"],
         &["pair", "--invites"],
         &["pair", "--revoke-invite", "Ada", "--with-devices"],
@@ -74,6 +80,9 @@ async fn cli_remote_control_parses_strict_switch_and_pair_config() {
         (&["pair", "--invite", "--name", "Ada", "--days", "31"], "--days must be"),
         (&["pair", "--invites", "--with-devices"], "Use --revoke-invite"),
         (&["pair", "--invites", "--revoke-invite", "Ada"], "Use --revoke-invite"),
+        (&["pair", "--address", "192.0.2.10", "--invite", "--name", "Ada"], "--address cannot be used with invitation"),
+        (&["pair", "--address", "192.0.2.10", "--invites"], "--address cannot be used with invitation"),
+        (&["pair", "--address", "192.0.2.10", "--revoke-invite", "Ada"], "--address cannot be used with invitation"),
     ] {
         refused(command(&root).args(args), reason).await;
     }
@@ -82,7 +91,10 @@ async fn cli_remote_control_parses_strict_switch_and_pair_config() {
         "No server password configured",
     )
     .await;
-    refused(command(&root).arg("pair"), "No running Remote Control tunnel for this configuration").await;
+    refused(command(&root).arg("pair"), "codenomad-rs serve --remote-control").await;
+    refused(command(&root).arg("pair"), "codenomad-rs serve --host 0.0.0.0").await;
+    refused(command(&root).args(["pair", "--invites"]), "No running Remote Control tunnel for this configuration")
+        .await;
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -120,7 +132,7 @@ async fn cli_remote_control_allows_passwordless_start_without_opening_local_ui()
     assert!(!pair_registration.exists());
     refused(
         command(&root).env("CLI_CONFIG", root.join("other")).arg("pair").arg("--config").arg(config_file),
-        "No running Remote Control tunnel for this configuration",
+        "codenomad-rs serve --host 0.0.0.0",
     )
     .await;
     server.stop_without_cleanup(b"").await;
@@ -414,4 +426,133 @@ async fn proxy_connection(remote: &str, profile: &Path) -> hyper::client::conn::
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream)).await.unwrap();
     tokio::spawn(connection.with_upgrades());
     sender
+}
+
+#[derive(Deserialize)]
+struct CliPairRecord {
+    port: u16,
+    secret: [u8; 32],
+    pid: u32,
+    tunnel: bool,
+}
+
+async fn local_pair_request(record: &CliPairRecord, body: &[u8]) -> Result<Value, String> {
+    let nonce = [7u8; 32];
+    let sign = |domain: &[u8], payload: &[u8]| {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &record.secret);
+        let mut mac = hmac::Context::with_key(&key);
+        mac.update(domain);
+        mac.update(&nonce);
+        mac.update(payload);
+        mac.sign()
+    };
+    let proof = URL_SAFE_NO_PAD.encode(sign(b"request", body).as_ref());
+    let host = format!("127.0.0.1:{}", record.port);
+    let reply = client()
+        .post(format!("http://{host}/api/remote-control/local-pair"))
+        .header("host", host)
+        .header("x-codenomad-local-pair", format!("{}.{proof}", URL_SAFE_NO_PAD.encode(nonce)))
+        .body(body.to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 200);
+    let reply_proof = reply.headers()["x-codenomad-local-pair"].to_str().unwrap().to_owned();
+    let reply_body = reply.bytes().await.unwrap();
+    assert_eq!(reply_proof, URL_SAFE_NO_PAD.encode(sign(b"reply", &reply_body).as_ref()));
+    serde_json::from_slice::<Result<Value, String>>(&reply_body).unwrap()
+}
+
+#[tokio::test]
+async fn direct_https_serve_publishes_cli_pair_registration_and_enforces_policy() {
+    const PRIMARY: &str = "https://internal.vpn.example.com";
+    const SECONDARY: &str = "https://second.example.com:8443";
+
+    let root = scratch("rc-cli-direct-serve");
+    fs::create_dir_all(&root).unwrap();
+    let args = ["serve", "--password=direct-test-pass"].into_iter().chain(LISTEN.iter().copied()).collect::<Vec<_>>();
+    let mut server = Server::start_with(root.clone(), Path::new(EXE), &args, |cmd| {
+        cmd.env("CODENOMAD_ALLOWED_ORIGINS", format!("{PRIMARY},{SECONDARY}"));
+    });
+    let local = server.line().await.strip_prefix("Local Connection URL : ").unwrap().to_owned();
+    let remote = server.line().await.strip_prefix("Remote Connection URL : ").unwrap().to_owned();
+    assert!(local.starts_with("http://127.0.0.1:"));
+
+    let registration_path = server.config.join("remote-control-cli.json");
+    let record: CliPairRecord = serde_json::from_slice(&fs::read(&registration_path).unwrap()).unwrap();
+    assert!(!record.tunnel);
+    assert!(record.pid > 0);
+
+    // Non-terminal stdout refuses before requesting a link; invitations remain tunnel-only.
+    let config_file = server.config.join("config.yaml");
+    refused(
+        command(&root).env("CLI_CONFIG", root.join("other")).args(["pair", "--config"]).arg(&config_file),
+        "in a terminal to see a pairing link",
+    )
+    .await;
+    refused(
+        command(&root).env("CLI_CONFIG", root.join("other")).args(["pair", "--invites", "--config"]).arg(&config_file),
+        "No running Remote Control tunnel for this configuration",
+    )
+    .await;
+
+    let direct = local_pair_request(&record, b"").await.unwrap();
+    assert_eq!(direct["channel"], "direct");
+    assert_eq!(direct["otherOrigins"], json!([SECONDARY]));
+    let (page, code) = direct["url"].as_str().unwrap().split_once('#').unwrap();
+    assert_eq!(page, format!("{PRIMARY}/remote-pair"));
+
+    let ca = reqwest::Certificate::from_pem(&fs::read(server.config.join("tls/ca-cert.pem")).unwrap()).unwrap();
+    let https = reqwest::Client::builder().no_proxy().add_root_certificate(ca).build().unwrap();
+    let paired = https
+        .post(format!("{remote}/api/remote-control/pair"))
+        .header("host", "internal.vpn.example.com")
+        .header("origin", PRIMARY)
+        .json(&json!({"code": code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(paired.status(), 200);
+
+    let chosen = local_pair_request(&record, br#"{"operation":"pair","address":"second.example.com"}"#).await.unwrap();
+    assert!(chosen["url"].as_str().unwrap().starts_with(&format!("{SECONDARY}/remote-pair#")));
+    assert!(chosen.get("otherOrigins").is_none());
+
+    let unknown =
+        local_pair_request(&record, br#"{"operation":"pair","address":"unknown.example.com"}"#).await.unwrap_err();
+    assert!(unknown.contains(PRIMARY) && unknown.contains(SECONDARY), "{unknown}");
+
+    server.stop_without_cleanup(b"").await;
+    assert!(!registration_path.exists());
+
+    // Administrator policy refuses direct CLI pairing and invitations.
+    let mut disabled = Server::start_with(root.clone(), Path::new(EXE), &args, |cmd| {
+        cmd.env("CODENOMAD_ALLOWED_ORIGINS", format!("{PRIMARY},{SECONDARY}"))
+            .env("CODENOMAD_REMOTE_CONTROL", "disabled");
+    });
+    assert!(disabled.line().await.starts_with("Local Connection URL : "));
+    assert!(disabled.line().await.starts_with("Remote Connection URL : "));
+    let disabled_reg = disabled.config.join("remote-control-cli.json");
+    let disabled_record: CliPairRecord = serde_json::from_slice(&fs::read(&disabled_reg).unwrap()).unwrap();
+    assert_eq!(
+        local_pair_request(&disabled_record, b"").await.unwrap_err(),
+        "Remote Control is disabled by the administrator"
+    );
+    assert_eq!(
+        local_pair_request(&disabled_record, br#"{"operation":"pair","address":"internal.vpn.example.com"}"#)
+            .await
+            .unwrap_err(),
+        "Remote Control is disabled by the administrator"
+    );
+    refused(
+        command(&root)
+            .env("CLI_CONFIG", root.join("other"))
+            .args(["pair", "--invites", "--config"])
+            .arg(disabled.config.join("config.yaml")),
+        "Remote Control is disabled by the administrator",
+    )
+    .await;
+    disabled.stop_without_cleanup(b"").await;
+    assert!(!disabled_reg.exists());
+    fs::remove_dir_all(root).unwrap();
 }

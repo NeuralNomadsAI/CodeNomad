@@ -26,6 +26,18 @@ Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `loc
 
 Pour utiliser un autre port HTTPS, saisissez-le dans **Port** sous **Mode d'écoute** (1024 à 65535 ; vide pour 9898), choisissez **Enregistrer**, puis redémarrez CodeNomad. Si ce port est occupé au lancement, CodeNomad en prend un libre et l'affiche dans **Adresses accessibles**. Les appareils appairés en HTTPS direct doivent être appairés à nouveau après un changement de port.
 
+### Serveur sans écran sur un réseau local {#headless-local-network}
+
+1. Démarrez le serveur sur une interface accessible. Un lancement autonome de `serve` sans `--remote-control` exige toujours un mot de passe (`CODENOMAD_SERVER_PASSWORD`, `--password` ou un fichier `auth.json` enregistré), `--generate-token` ou `--dangerously-skip-auth` (voir [Authentification](security.md#authentication)). Avec le certificat généré, passez `--tlsSANs` avec l’adresse IP ou le nom d’hôte qu’utiliseront les clients :
+
+```sh
+codenomad-rs serve --host 0.0.0.0 --tlsSANs 192.0.2.10
+```
+
+2. Quand le serveur démarre dans un terminal avec une adresse HTTPS directe éligible, le démarrage affiche la commande `codenomad-rs pair` à exécuter (aucun identifiant d’appairage n’est affiché au démarrage). Exécutez `codenomad-rs pair` dans un terminal sur l’hôte, sous le compte du serveur et avec la même configuration (`--config <path>` ou `CLI_CONFIG` s’ils sont utilisés).
+3. Si le serveur expose plusieurs adresses HTTPS directes, `pair` utilise l’adresse recommandée et liste les autres. Passez `--address <address>` (par exemple `codenomad-rs pair --address 192.0.2.10` ou `codenomad-rs pair --address https://192.0.2.10:9898`) pour choisir une adresse précise ou pour créer un lien direct pendant qu’un tunnel de [Contrôle à distance](remote-control.md) est actif.
+4. Ouvrez le lien à usage unique ou scannez le code QR sur l’appareil voulu. Les applications CodeNomad vérifient le certificat généré grâce au lien. Les navigateurs affichent un avertissement tant que le certificat n’est pas approuvé ; voir [Configurer un TLS de confiance](#tls).
+
 ### Matrice des adresses d’écoute {#binding-matrix}
 
 `--host` vaut `127.0.0.1` par défaut ; `localhost` est normalisé vers cette adresse. Les règles suivantes s’appliquent aux écoutes activées :
@@ -39,7 +51,7 @@ Pour utiliser un autre port HTTPS, saisissez-le dans **Port** sous **Mode d'éco
 
 Une adresse d’écoute HTTPS explicite doit être une adresse de bouclage, une IPv4 privée ou une IPv6 locale unique. Le serveur refuse les adresses publiques explicites. `0.0.0.0` écoute sur toutes les interfaces IPv4 ; `::` écoute sur toutes les interfaces IPv6 et accepte IPv4 seulement si la configuration double pile réussit. Utilisez une adresse accessible dans le navigateur. Les identifiants de zone IPv6 ne sont pas pris en charge dans `--host`.
 
-Pour un serveur HTTPS autonome, configurez la [connexion locale](security.md#bootstrap) pour créer des liens d’appairage sur l’hôte. Pour un certificat généré, remplacez `192.0.2.10` par l’adresse annoncée qu’utilisera le client :
+Un lancement HTTPS autonome sans `--remote-control` exige un mot de passe configuré ou un jeton d’initialisation (voir [Authentification](security.md#authentication)) ; vous pouvez ensuite appairer des appareils depuis un terminal avec `codenomad-rs pair` ou depuis l’interface locale. Pour un certificat généré, remplacez `192.0.2.10` par l’adresse annoncée qu’utilisera le client :
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs 192.0.2.10
@@ -59,7 +71,7 @@ Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST
 
 ## Adresses HTTPS acceptées {#upgrading}
 
-Pour un alias DNS ou un proxy inverse, définissez dans `CODENOMAD_ALLOWED_ORIGINS` des origines exactes séparées par des virgules, par exemple `https://code.example.test,https://vpn.example.test:8443`. Indiquez le schéma, l’hôte et le port s’il diffère du port par défaut ; omettez les chemins, identifiants et caractères génériques. Le serveur retire les blancs aux extrémités, ignore les entrées vides et refuse de démarrer si une entrée est invalide. Seules les entrées HTTPS étendent les origines acceptées en accès direct ; elles peuvent aussi servir d’adresses d’appairage si leur hôte n’est ni de bouclage ni non spécifié. Après redémarrage, sélectionnez dans **Adresse HTTPS** l’origine utilisée par l’appareil et [appairez en HTTPS direct](remote-control.md#direct-https).
+Pour un alias DNS ou un proxy inverse, définissez dans `CODENOMAD_ALLOWED_ORIGINS` des origines exactes séparées par des virgules, par exemple `https://code.example.test,https://vpn.example.test:8443`. Indiquez le schéma, l’hôte et le port s’il diffère du port par défaut ; omettez les chemins, identifiants et caractères génériques. Le serveur retire les blancs aux extrémités, ignore les entrées vides et refuse de démarrer si une entrée est invalide. Seules les entrées HTTPS étendent les origines acceptées en accès direct ; elles peuvent aussi servir d’adresses d’appairage si leur hôte n’est ni de bouclage ni non spécifié. Après redémarrage, sélectionnez dans **Adresse HTTPS** l’origine utilisée par l’appareil ou exécutez `codenomad-rs pair --address <origin>` pour [appairer en HTTPS direct](remote-control.md#direct-https).
 
 Pour cet exemple avec un proxy sur le même hôte, le serveur doit déjà avoir un mot de passe. Avec un nouveau profil, effectuez d’abord la [configuration au premier démarrage sur l’hôte](security.md#bootstrap).
 
