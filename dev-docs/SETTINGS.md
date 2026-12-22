@@ -255,9 +255,9 @@ In the [delivery fixture](../packages/rune-app/src/shell/notifications/tests.rs)
 the window is unfocused and `Config` is refreshing. The same `NeedsInput`
 notice (`1:question`) arrives twice. [`system_notification`](../packages/rune-app/src/settings/delivery.rs)
 returns `WaitingForSettings`. [`deliver`](../packages/rune-app/src/shell/notifications.rs)
-keeps one entry in `deferred` for the same target, category and ID.
-The fixture restores the confirmed settings and retries that entry:
-one System notification appears.
+keeps one entry in `deferred` per category, event ID and **full target**,
+including the tab, workspace and occurrence. The fixture restores the
+confirmed settings, retries that entry and records one System notification.
 
 If the count stays at zero, check two things:
 
@@ -272,11 +272,32 @@ If the count stays at zero, check two things:
   [`claim_routes`](../packages/rune-app/src/shell/notifications/messages.rs)
   tracks Screen and History together, separately from System. On desktop,
   focus in the main window or Preferences suppresses System unless
-  `osNotificationsAllowWhenVisible` is true. An [in-app alert](../packages/rune-app/src/shell/notifications/in_app/tests.rs)
-  can still appear without consuming the System notification.
+  `osNotificationsAllowWhenVisible` is true. In the [focus test](../packages/rune-app/src/shell/notifications/in_app/tests.rs),
+  the first copy claims History while the window has focus. After the
+  window loses focus, a second copy claims only System.
 
 For a missing or unexpected default, trace
 [the first route change](CACHE_REFRESH_CONVENTIONS.md#saving-the-first-notification-route).
+
+## Why do two tabs produce one System notification?
+
+In the [two-window test](../packages/rune-app/src/shell/notifications/tests.rs),
+deliver `NeedsInput` event `1:form-1` for `ses_root` in an unfocused window.
+Close the first tab and deliver the same event from another workspace in
+that window. The count stays at one. A second unfocused window records
+its own copy.
+
+- [Closing the tab](../packages/rune-app/src/workspace/state/tabs/close.rs)
+  calls `forget_tab`. It drops that tab's deferred notices and click routes
+  but keeps the window's recent delivery claims.
+- For the same category and event ID, [`same_event_scope`](../packages/rune-app/src/settings/delivery.rs)
+  compares session IDs and server IDs across tabs. If both server IDs are
+  absent, it compares backend URLs. A target with a server ID matches only
+  another target with that ID.
+- [`deliver`](../packages/rune-app/src/shell/notifications.rs) stops at
+  `already_delivered` while the System claim is retained. If the OS stays
+  quiet, trace `Host::show_system`: `claim_routes` records the attempt
+  before the call to the platform.
 
 ## Why does a Web notification have `aria-live="off"`?
 

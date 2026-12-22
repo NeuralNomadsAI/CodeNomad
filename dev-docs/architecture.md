@@ -276,7 +276,8 @@ across its reads. In the [timeout fixture](../crates/codenomad-client/src/agent_
 the session takes 500 ms and the form takes 700 ms. A 900 ms budget
 expires during the form read; 2,000 ms returns the title `Notify`.
 If verification succeeds but the alert is missing, check
-[notification routing](SETTINGS.md#when-a-notification-waits-for-settings).
+[notification routing](SETTINGS.md#when-a-notification-waits-for-settings)
+and [whether another tab already claimed the event](SETTINGS.md#why-do-two-tabs-produce-one-system-notification).
 
 ### Following a notification back to its conversation
 
