@@ -66,10 +66,10 @@ export async function guardJourney(context,{origin,project,web,refused,attestedF
   const policy=workspacePolicy({origin,project,typedFolder:true,menuPrompt:prompt,assets:await bundleAssetPaths(web),allowOwned({method,path,body,query,native}){
     if(native){
       if(query.has('directory')&&query.get('directory')!==project)return false
-      if(method==='GET'&&session&&path===`session/${session}/inbox`)return query.size===0
+      if(method==='GET'&&session&&(path===`session/${session}/inbox`
+        || new RegExp(`^session/${session}/permission/per_[\\w-]+$`).test(path)))return query.size===0
       if(method==='GET')return /^(agent|command|model(?:\/default)?|provider|location|project|session|session\/active|vcs\/status)$/.test(path)
-        || Boolean(session&&([`session/${session}`,`session/${session}/permission`,`session/${session}/form`].includes(path)
-          || new RegExp(`^session/${session}/permission/per_[\\w-]+$`).test(path)))
+        || Boolean(session&&[`session/${session}`,`session/${session}/permission`,`session/${session}/form`].includes(path))
       if(method==='PATCH')return Boolean(session&&path===`session/${session}`&&isDeepStrictEqual(body,{title}))
       if(session&&(method==='DELETE'||method==='PUT')){
         if(query.size!==1||query.get('directory')!==project)return false

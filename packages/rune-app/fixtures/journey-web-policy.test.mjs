@@ -242,6 +242,7 @@ test('passive UI routes are simulated read-only without forwarding or opening su
     [recent,{...jsonHeader,cookie:''}],
   ])assert.equal(await send('PATCH','/api/storage/state/ui',body,undefined,headers),'refused')
   assert.equal(await send('PATCH','/api/storage/state/ui?extra=1',recent,undefined,jsonHeader),'refused')
+  assert.equal(await send('PATCH','/api/storage/state/ui',recent,undefined,jsonHeader,'http://localhost:1'),'refused')
   assert.deepEqual(forwarded,[])
   assert.ok(refused.length>0)
 })
@@ -282,13 +283,17 @@ test('background shells and individual permission detail reads stay bound to the
   assert.equal(await send('GET',detail),'refused')
   assert.equal(await send('POST',sessions,{location},{data:{id,location}}),'fulfilled')
   assert.equal(await send('GET',detail),'continued')
-  assert.equal(await send('GET',`${detail}?directory=${directory}`),'continued')
   for(const [method,route] of [
     ['GET',`${sessions}/ses_other/permission/per_trial`],
     ['GET',`${sessions}/${id}/permission/other`],
     ['GET',`${detail}/extra`],
-    ['GET',`${detail}?directory=${encodeURIComponent('/other')}`],
+    ['GET',`${detail}?directory=${directory}`],
+    ['GET',`${detail}?extra=1`],
     ['POST',detail],
     ['DELETE',detail],
   ])assert.equal(await send(method,route),'refused',`${method} ${route}`)
+  for(const route of [`${shells}?directory=${directory}`,detail]){
+    assert.equal(await send('GET',route,undefined,undefined,{cookie:''}),'refused',`${route} no cookie`)
+    assert.equal(await send('GET',route,undefined,undefined,{},'http://localhost:1'),'refused',`${route} wrong origin`)
+  }
 })
