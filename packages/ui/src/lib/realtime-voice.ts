@@ -226,12 +226,8 @@ export class RealtimeVoiceClient {
       this.ws = null
     }
 
+    // The JWT is optional: without it the server authenticates the upgrade by the CodeNomad session cookie.
     const token = getStarGuardBearerToken()
-    if (!token) {
-      this.onError("Sign in via StarGuard first (SSO from StarGuard → CodeNomad).")
-      this.onStateChange("idle")
-      return
-    }
 
     this.onStateChange("connecting")
 
@@ -239,7 +235,7 @@ export class RealtimeVoiceClient {
       ? (window as any).__CODENOMAD_API_BASE__ || window.location.origin
       : "http://localhost:9899"
 
-    const wsUrl = baseUrl.replace(/^http/, "ws") + "/api/voice/session?token=" + encodeURIComponent(token)
+    const wsUrl = baseUrl.replace(/^http/, "ws") + "/api/voice/session" + (token ? "?token=" + encodeURIComponent(token) : "")
 
     this.ws = new WebSocket(wsUrl)
 
@@ -264,7 +260,7 @@ export class RealtimeVoiceClient {
         this.cleanupCapture()
         this.voiceReady = false
         this.isRecording = false
-        this.onError("Could not connect to the voice server (check tunnel and CodeNomad voice settings).")
+        this.onError("Could not connect to the voice server (check tunnel, voice settings, or sign in to CodeNomad again).")
         this.onStateChange("idle")
         reject(new Error("WebSocket connection failed"))
       }

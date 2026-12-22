@@ -1,7 +1,6 @@
 import { createSignal } from "solid-js"
 import { getLogger } from "../lib/logger"
 import { loadSpeechCapabilities, speechCapabilities } from "./speech"
-import { getStarGuardBearerToken } from "../lib/starguard-auth"
 import { RealtimeVoiceClient, type RealtimeVoiceState } from "../lib/realtime-voice"
 
 const log = getLogger("api")
@@ -45,9 +44,6 @@ export function canUseRealtimeVoice(): boolean {
 export function realtimeVoiceBlockReason(): string | null {
   if (!canUseRealtimeVoice()) {
     return "Microphone or Web Audio is not available in this browser."
-  }
-  if (!getStarGuardBearerToken()) {
-    return "Sign in via StarGuard first (Connect from StarGuard → CodeNomad SSO)."
   }
   return null
 }

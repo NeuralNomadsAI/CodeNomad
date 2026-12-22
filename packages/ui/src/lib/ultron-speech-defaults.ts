@@ -19,3 +19,17 @@ export function resolveUltronVoice(value: string | undefined): string {
   const voice = value?.trim()
   return voice && KOKORO_VOICE_ID.test(voice) ? voice : ULTRON_SPEECH_DEFAULTS.ttsVoice
 }
+
+/**
+ * OpenUltron (SCR-2026-12-20-001): the openultron-voice `ultron serve` server on loopback.
+ * Distinct from the Kiri sidecar above — no API key is needed on loopback, and the base URL
+ * is overridable via the settings field or OPENULTRON_BASE_URL.
+ */
+export const OPENULTRON_SPEECH_DEFAULTS = {
+  baseUrl: "http://127.0.0.1:8000",
+  sttModel: "faster-whisper",
+  ttsModel: "kokoro",
+  ttsVoice: "bm_george",
+  ttsFormat: "wav",
+  playbackMode: "buffered",
+} as const

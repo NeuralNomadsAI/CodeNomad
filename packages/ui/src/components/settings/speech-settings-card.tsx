@@ -1,7 +1,11 @@
 import { For, Show, createEffect, createMemo, createSignal, type Component } from "solid-js"
 import { Loader2, Mic, Square, Volume2 } from "lucide-solid"
 import { useConfig, type SpeechProviderPreference, type SpeechSettings } from "../../stores/preferences"
-import { ULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "../../lib/ultron-speech-defaults"
+import {
+  ULTRON_SPEECH_DEFAULTS,
+  OPENULTRON_SPEECH_DEFAULTS,
+  resolveUltronVoice,
+} from "../../lib/ultron-speech-defaults"
 import { useI18n } from "../../lib/i18n"
 import { loadSpeechCapabilities, speechCapabilities, speechCapabilitiesError, speechCapabilitiesLoading } from "../../stores/speech"
 import { getLogger } from "../../lib/logger"
@@ -21,6 +25,7 @@ type DraftFields = {
   playbackMode: SpeechSettings["playbackMode"]
   ttsFormat: SpeechSettings["ttsFormat"]
   voxcpm: VoxCpmDraft
+  openultron: { baseUrl: string; voiceId: string; speed: string }
 }
 
 function createDraftFields(speech: SpeechSettings): DraftFields {
@@ -34,6 +39,11 @@ function createDraftFields(speech: SpeechSettings): DraftFields {
     playbackMode: speech.playbackMode,
     ttsFormat: speech.ttsFormat,
     voxcpm: createVoxCpmDraft(speech.voxcpm, speech.ttsVoice),
+    openultron: {
+      baseUrl: speech.openultron?.baseUrl ?? "",
+      voiceId: speech.openultron?.voiceId ?? "",
+      speed: speech.openultron?.speed !== undefined ? String(speech.openultron.speed) : "",
+    },
   }
 }
 
@@ -47,7 +57,8 @@ function isDraftEqual(a: DraftFields, b: DraftFields): boolean {
     a.ttsVoice === b.ttsVoice &&
     a.playbackMode === b.playbackMode &&
     a.ttsFormat === b.ttsFormat &&
-    JSON.stringify(a.voxcpm) === JSON.stringify(b.voxcpm)
+    JSON.stringify(a.voxcpm) === JSON.stringify(b.voxcpm) &&
+    JSON.stringify(a.openultron) === JSON.stringify(b.openultron)
   )
 }
 
@@ -101,6 +112,11 @@ export const SpeechSettingsCard: Component = () => {
     setDrafts((current) => ({ ...current, voxcpm: { ...current.voxcpm, [key]: value } }))
   }
 
+  const updateOpenUltronDraft = (key: keyof DraftFields["openultron"], value: string) => {
+    setSaveStatus("idle")
+    setDrafts((current) => ({ ...current, openultron: { ...current.openultron, [key]: value } }))
+  }
+
   const updateDraft = (key: Exclude<keyof DraftFields, "voxcpm">, value: string) => {
     setSaveStatus("idle")
     if (key === "apiKey") {
@@ -144,7 +160,13 @@ export const SpeechSettingsCard: Component = () => {
       current.ttsVoice !== speech.ttsVoice ||
       current.playbackMode !== speech.playbackMode ||
       current.ttsFormat !== speech.ttsFormat ||
-      JSON.stringify(current.voxcpm) !== JSON.stringify(createVoxCpmDraft(speech.voxcpm, speech.ttsVoice))
+      JSON.stringify(current.voxcpm) !== JSON.stringify(createVoxCpmDraft(speech.voxcpm, speech.ttsVoice)) ||
+      JSON.stringify(current.openultron) !==
+        JSON.stringify({
+          baseUrl: speech.openultron?.baseUrl ?? "",
+          voiceId: speech.openultron?.voiceId ?? "",
+          speed: speech.openultron?.speed !== undefined ? String(speech.openultron.speed) : "",
+        })
     )
   })
 
@@ -163,6 +185,7 @@ export const SpeechSettingsCard: Component = () => {
     try {
       const trimmedApiKey = current.apiKey.trim()
       const isVoxCpm = current.provider === "voxcpm"
+      const speed = Number.parseFloat(current.openultron.speed)
       await updateSpeechSettings({
         provider: current.provider,
         ...(clearStoredApiKey() ? { apiKey: null } : trimmedApiKey ? { apiKey: trimmedApiKey } : {}),
@@ -174,6 +197,12 @@ export const SpeechSettingsCard: Component = () => {
         playbackMode: current.playbackMode,
         ttsFormat: current.ttsFormat,
         voxcpm: voxCpmUpdateFromDraft(current.voxcpm),
+        // OpenUltron (SCR-2026-12-20-001): base URL, Kokoro voice and speed.
+        openultron: {
+          baseUrl: current.openultron.baseUrl.trim() || undefined,
+          voiceId: current.openultron.voiceId.trim() || undefined,
+          speed: Number.isFinite(speed) && speed >= 0.25 && speed <= 4 ? speed : undefined,
+        },
       })
       await loadSpeechCapabilities(true)
       setDrafts(createDraftFields(serverSettings().speech))
@@ -223,6 +252,19 @@ export const SpeechSettingsCard: Component = () => {
               updateDraft("ttsFormat", ULTRON_SPEECH_DEFAULTS.ttsFormat)
               updateDraft("playbackMode", ULTRON_SPEECH_DEFAULTS.playbackMode)
             }
+            if (provider === "openultron") {
+              // OpenUltron (SCR-2026-12-20-001): loopback `ultron serve` on :8000, no API key.
+              // Kokoro WAV only, buffered playback; keep the saved openultron block.
+              const openultron = drafts().openultron
+              if (!openultron.baseUrl) updateOpenUltronDraft("baseUrl", OPENULTRON_SPEECH_DEFAULTS.baseUrl)
+              if (!openultron.voiceId) updateOpenUltronDraft("voiceId", OPENULTRON_SPEECH_DEFAULTS.ttsVoice)
+              updateDraft("baseUrl", openultron.baseUrl || OPENULTRON_SPEECH_DEFAULTS.baseUrl)
+              updateDraft("sttModel", OPENULTRON_SPEECH_DEFAULTS.sttModel)
+              updateDraft("ttsModel", OPENULTRON_SPEECH_DEFAULTS.ttsModel)
+              updateDraft("ttsVoice", resolveUltronVoice(openultron.voiceId))
+              updateDraft("ttsFormat", OPENULTRON_SPEECH_DEFAULTS.ttsFormat)
+              updateDraft("playbackMode", OPENULTRON_SPEECH_DEFAULTS.playbackMode)
+            }
             if (provider === "deepgram") {
               const current = drafts()
               if (!current.baseUrl || current.baseUrl.includes("openai.com")) {
@@ -241,6 +283,7 @@ export const SpeechSettingsCard: Component = () => {
           }}
           options={[
             { value: "ultron", label: t("settings.speech.provider.ultron") },
+            { value: "openultron", label: t("settings.speech.provider.openultron") },
             { value: "voxcpm", label: t("settings.speech.provider.voxcpm") },
             { value: "openai-compatible", label: t("settings.speech.provider.openaiCompatible") },
             { value: "deepgram", label: t("settings.speech.provider.deepgram") },
@@ -294,6 +337,36 @@ export const SpeechSettingsCard: Component = () => {
           when={drafts().provider !== "voxcpm"}
           fallback={<VoxCpmSpeechFields draft={drafts().voxcpm} settings={serverSettings().speech.voxcpm} onChange={updateVoxDraft} />}
         >
+        <Show
+          when={drafts().provider !== "openultron"}
+          fallback={
+            <>
+              <div class="settings-inline-note">{t("settings.speech.openultron.note")}</div>
+              <Field
+                label={t("settings.speech.openultron.baseUrl.title")}
+                caption={t("settings.speech.openultron.baseUrl.subtitle")}
+                value={drafts().openultron.baseUrl}
+                onInput={(value) => updateOpenUltronDraft("baseUrl", value)}
+                placeholder={OPENULTRON_SPEECH_DEFAULTS.baseUrl}
+              />
+              <Field
+                label={t("settings.speech.openultron.voice.title")}
+                caption={t("settings.speech.openultron.voice.subtitle")}
+                value={drafts().openultron.voiceId}
+                onInput={(value) => updateOpenUltronDraft("voiceId", value)}
+                placeholder={OPENULTRON_SPEECH_DEFAULTS.ttsVoice}
+                icon={<Mic class="w-3.5 h-3.5 icon-muted flex-shrink-0" />}
+              />
+              <Field
+                label={t("settings.speech.openultron.speed.title")}
+                caption={t("settings.speech.openultron.speed.subtitle")}
+                value={drafts().openultron.speed}
+                onInput={(value) => updateOpenUltronDraft("speed", value)}
+                placeholder="1.0"
+              />
+            </>
+          }
+        >
         <Field
           label={t("settings.speech.apiKey.title")}
           caption={t("settings.speech.apiKey.subtitle")}
@@ -345,6 +418,7 @@ export const SpeechSettingsCard: Component = () => {
           onInput={(value) => updateDraft("ttsVoice", value)}
           icon={<Mic class="w-3.5 h-3.5 icon-muted flex-shrink-0" />}
         />
+        </Show>
         </Show>
         <SelectField
           label={t("settings.speech.playbackMode.title")}

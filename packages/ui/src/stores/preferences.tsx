@@ -12,7 +12,7 @@ import {
   updateInstanceConfig as updateInstanceData,
 } from "./instance-config"
 import { getLogger } from "../lib/logger"
-import { ULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "../lib/ultron-speech-defaults"
+import { ULTRON_SPEECH_DEFAULTS, OPENULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "../lib/ultron-speech-defaults"
 import type { LocalEngineServerSettings } from "../lib/local-engine"
 import { loadSpeechCapabilities, resetSpeechCapabilities } from "./speech"
 
@@ -38,7 +38,7 @@ export type ToolCallExpansionPresetSelection = ToolCallExpansionPreset | "custom
 export type ToolInputsVisibilityPreference = "hidden" | "collapsed" | "expanded"
 export type ListeningMode = "local" | "all"
 export type ServerLogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR"
-export type SpeechProviderPreference = "openai-compatible" | "deepgram" | "voxcpm" | "ultron"
+export type SpeechProviderPreference = "openai-compatible" | "deepgram" | "voxcpm" | "ultron" | "openultron"
 
 /** Transcription source for the VoxCPM2 provider (VoxCPM2 itself is text-to-speech only). */
 export type VoxCpmSttSource = "local" | "whisper" | "deepgram"
@@ -84,11 +84,25 @@ export interface SpeechSettings {
   playbackMode: SpeechPlaybackMode
   ttsFormat: SpeechTtsFormat
   voxcpm: VoxCpmSpeechSettings
+  /** "OpenUltron (Local Voice)" provider settings (server config speech.openultron). */
+  openultron?: OpenUltronSpeechSettings
 }
 
-export type SpeechSettingsUpdate = Partial<Omit<SpeechSettings, "apiKey" | "voxcpm">> & {
+/** "OpenUltron (Local Voice)" provider settings (server config speech.openultron). */
+export interface OpenUltronSpeechSettings {
+  baseUrl?: string
+  voiceId?: string
+  speed?: number
+  sttLanguage?: string
+}
+
+/** Write-only fields for the OpenUltron block; absent keeps the stored value. */
+export type OpenUltronSpeechSettingsUpdate = Partial<OpenUltronSpeechSettings>
+
+export type SpeechSettingsUpdate = Partial<Omit<SpeechSettings, "apiKey" | "voxcpm" | "openultron">> & {
   apiKey?: string | null
   voxcpm?: VoxCpmSpeechSettingsUpdate
+  openultron?: OpenUltronSpeechSettingsUpdate
 }
 
 export interface UiSettings {
@@ -277,6 +291,7 @@ const defaultSpeechSettings: SpeechSettings = {
   playbackMode: "streaming",
   ttsFormat: "mp3",
   voxcpm: defaultVoxCpmSettings,
+  openultron: normalizeOpenUltronSettings(undefined),
 }
 
 function normalizeVoxCpmSettings(input: unknown): VoxCpmSpeechSettings {
@@ -295,6 +310,19 @@ function normalizeVoxCpmSettings(input: unknown): VoxCpmSpeechSettings {
     sttModel: text(v.sttModel),
     hasApiKey: v.hasApiKey === true || Boolean(text(v.apiKey)),
     hasSttApiKey: v.hasSttApiKey === true || Boolean(text(v.sttApiKey)),
+  }
+}
+
+/** Normalize the saved speech.openultron block (SCR-2026-12-20-001); absent fields mean "not set". */
+function normalizeOpenUltronSettings(input: unknown): OpenUltronSpeechSettings {
+  const v = (input && typeof input === "object" ? input : {}) as Record<string, unknown>
+  const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined)
+  const speed = typeof v.speed === "number" && v.speed >= 0.25 && v.speed <= 4 ? v.speed : undefined
+  return {
+    baseUrl: text(v.baseUrl),
+    voiceId: text(v.voiceId),
+    speed,
+    sttLanguage: text(v.sttLanguage),
   }
 }
 
@@ -361,7 +389,8 @@ function normalizeSpeechSettings(input?: Partial<SpeechSettings> | null): Speech
     sanitized.provider === "deepgram" ||
     sanitized.provider === "openai-compatible" ||
     sanitized.provider === "voxcpm" ||
-    sanitized.provider === "ultron"
+    sanitized.provider === "ultron" ||
+    sanitized.provider === "openultron"
       ? sanitized.provider
       : defaultSpeechSettings.provider
   const deepgramDefaults =
@@ -409,6 +438,25 @@ function normalizeSpeechSettings(input?: Partial<SpeechSettings> | null): Speech
       playbackMode: ULTRON_SPEECH_DEFAULTS.playbackMode,
       ttsFormat: ULTRON_SPEECH_DEFAULTS.ttsFormat,
       voxcpm: normalizeVoxCpmSettings(sanitized.voxcpm),
+    }
+  }
+
+  if (provider === "openultron") {
+    // OpenUltron (SCR-2026-12-20-001): loopback `ultron serve` on :8000, no API key needed.
+    // Kokoro WAV only, buffered playback; keep the saved openultron block for the server.
+    const openultron = normalizeOpenUltronSettings(sanitized.openultron)
+    return {
+      provider,
+      apiKey: undefined,
+      hasApiKey: false,
+      baseUrl: openultron.baseUrl || OPENULTRON_SPEECH_DEFAULTS.baseUrl,
+      sttModel: OPENULTRON_SPEECH_DEFAULTS.sttModel,
+      ttsModel: OPENULTRON_SPEECH_DEFAULTS.ttsModel,
+      ttsVoice: resolveUltronVoice(openultron.voiceId),
+      playbackMode: OPENULTRON_SPEECH_DEFAULTS.playbackMode,
+      ttsFormat: OPENULTRON_SPEECH_DEFAULTS.ttsFormat,
+      voxcpm: normalizeVoxCpmSettings(sanitized.voxcpm),
+      openultron,
     }
   }
 
@@ -826,13 +874,14 @@ function updateLogLevel(level: ServerLogLevel): void {
 
 async function updateSpeechSettings(updates: SpeechSettingsUpdate): Promise<void> {
   const apiKeyPatch = updates.apiKey
-  const { apiKey: _apiKey, voxcpm: voxcpmUpdates, ...restUpdates } = updates
+  const { apiKey: _apiKey, voxcpm: voxcpmUpdates, openultron: openUltronUpdates, ...restUpdates } = updates
   const next = normalizeSpeechSettings({
     ...serverSettings().speech,
     ...restUpdates,
     ...(apiKeyPatch === null ? {} : { apiKey: apiKeyPatch }),
+    ...(openUltronUpdates ? { openultron: { ...serverSettings().speech.openultron, ...openUltronUpdates } } : {}),
   })
-  const { hasApiKey: _hasApiKey, voxcpm: currentVoxCpm, ...persistedSpeech } = next
+  const { hasApiKey: _hasApiKey, voxcpm: currentVoxCpm, openultron: currentOpenUltron, ...persistedSpeech } = next
   // VoxCPM2: merge the update; secrets are sent only when set or cleared.
   const { apiKey: voxKey, sttApiKey: voxSttKey, ...voxRest } = voxcpmUpdates ?? {}
   const { hasApiKey: _vh, hasSttApiKey: _vs, ...voxPersisted } = normalizeVoxCpmSettings({ ...currentVoxCpm, ...voxRest })
@@ -849,9 +898,21 @@ async function updateSpeechSettings(updates: SpeechSettingsUpdate): Promise<void
       if (voxcpmUpdates && field in voxcpmUpdates && currentVoxCpm[field] !== undefined) voxcpm[field] = null
     }
   }
+  // OpenUltron (SCR-2026-12-20-001): no secrets; a field emptied in the form is cleared (null deletes).
+  const openultron: Record<string, unknown> = { ...(next.openultron ?? {}) }
+  const currentOpenultron = currentOpenUltron ?? {}
+  for (const field of ["baseUrl", "voiceId", "speed", "sttLanguage"] as const) {
+    if (openultron[field] === undefined) {
+      delete openultron[field]
+      if (openUltronUpdates && field in openUltronUpdates && currentOpenultron[field] !== undefined) {
+        openultron[field] = null
+      }
+    }
+  }
   const patch = {
     ...persistedSpeech,
     voxcpm,
+    openultron,
     ...(apiKeyPatch === null ? { apiKey: null } : {}),
   }
   try {

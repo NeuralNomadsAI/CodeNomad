@@ -1,0 +1,157 @@
+/*
+ * Channel monitor layout.
+ *   > 960px  three columns: [channels + alerts] [conversations] [transcript]
+ *   <= 960px one pane at a time, switched by the tab bar (a conversation tap opens the transcript)
+ */
+
+.monitor-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(220px, 1fr) minmax(260px, 1.2fr);
+}
+
+.monitor-column {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--sw-hairline, rgba(255, 255, 255, 0.08));
+}
+
+.monitor-column .monitor-section {
+  border-right: 0;
+}
+
+.monitor-column .monitor-section[data-pane="channels"] {
+  flex: 1 1 auto;
+}
+
+.monitor-column .monitor-section[data-pane="alerts"] {
+  flex: 0 1 38%;
+  border-top: 1px solid var(--sw-hairline, rgba(255, 255, 255, 0.08));
+}
+
+.monitor-section {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  border-right: 1px solid var(--sw-hairline, rgba(255, 255, 255, 0.08));
+  padding: 0.5rem;
+}
+
+.monitor-section[data-pane="transcript"] {
+  border-right: 0;
+}
+
+.monitor-tabs,
+.monitor-back {
+  display: none;
+}
+
+.monitor-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.monitor-chip,
+.monitor-tab,
+.monitor-back {
+  border: 1px solid var(--sw-hairline, rgba(255, 255, 255, 0.08));
+  background: transparent;
+  color: var(--sw-muted, var(--color-text-muted));
+  font-size: var(--font-size-xs);
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+}
+
+.monitor-chip[data-active="true"],
+.monitor-tab[data-active="true"] {
+  color: var(--sw-gold-bright, #ffc713);
+  border-color: var(--sw-hairline-gold, rgba(212, 175, 55, 0.28));
+  background: var(--sw-surface, var(--color-surface-secondary));
+}
+
+.monitor-chip:focus-visible,
+.monitor-tab:focus-visible,
+.monitor-back:focus-visible {
+  outline: 2px solid var(--sw-gold, #d4af37);
+  outline-offset: 2px;
+}
+
+@media (max-width: 960px) {
+  .monitor-panel-header {
+    padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left));
+  }
+
+  .monitor-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-bottom: 1px solid var(--sw-hairline, rgba(255, 255, 255, 0.08));
+  }
+
+  .monitor-tab {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 0.625rem 0.25rem;
+    min-height: 44px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .monitor-tab[data-active="true"] {
+    border-bottom-color: var(--sw-gold, #d4af37);
+    background: transparent;
+  }
+
+  .monitor-panel-body {
+    display: block;
+    overflow: hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* The side column only groups channels + alerts on desktop; on small screens each is its own pane. */
+  .monitor-column {
+    display: contents;
+  }
+
+  .monitor-section,
+  .monitor-column .monitor-section {
+    display: none;
+    height: 100%;
+    flex: none;
+    border: 0;
+    padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left));
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .monitor-panel-body[data-pane="channels"] .monitor-section[data-pane="channels"],
+  .monitor-panel-body[data-pane="conversations"] .monitor-section[data-pane="conversations"],
+  .monitor-panel-body[data-pane="transcript"] .monitor-section[data-pane="transcript"],
+  .monitor-panel-body[data-pane="alerts"] .monitor-section[data-pane="alerts"] {
+    display: block;
+  }
+
+  .monitor-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .monitor-touch,
+  .monitor-chip,
+  .monitor-conversation-row {
+    min-height: 44px;
+  }
+}
+
+/* Phones: keep the four tab labels from crowding. */
+@media (max-width: 420px) {
+  .monitor-tab {
+    font-size: 0.6875rem;
+    padding-inline: 0.125rem;
+  }
+}

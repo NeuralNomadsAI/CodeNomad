@@ -1,8 +1,8 @@
 /**
- * Normalized channel monitor model (Ultron + wa → single shape).
+ * Normalized channel monitor model (Ultron, wa, CodeNomad, NomadWorks, OpenCode → single shape).
  */
 
-export type ChannelSource = "ultron" | "wa"
+export type ChannelSource = "ultron" | "wa" | "codenomad" | "nomadworks" | "opencode"
 
 export type ChannelHealth = "up" | "degraded" | "down" | "unknown"
 
@@ -44,7 +44,7 @@ export interface MonitorAlert {
   title: string
   message: string
   at: number
-  source?: ChannelSource | "codenomad"
+  source?: ChannelSource
 }
 
 export interface MonitorSnapshot {

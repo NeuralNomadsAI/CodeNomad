@@ -11,6 +11,12 @@ import { DeepgramSpeechProvider } from "./providers/deepgram"
 import { VoxCpmSpeechProvider, type NormalizedVoxCpmSettings } from "./providers/voxcpm"
 import { UltronSpeechProvider } from "./providers/ultron"
 import { ULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "./ultron-defaults"
+import {
+  OpenUltronSpeechProvider,
+  normalizeOpenUltron,
+  resolveOpenUltronBaseUrl,
+  type NormalizedOpenUltronSettings,
+} from "./providers/openultron"
 import { VOXCPM_KEY_HINT, resolveVoxCpmConfig } from "../plugins/tokidapp/concierge/voxcpm-client"
 
 export interface VoxCpmStatus {
@@ -26,6 +32,21 @@ export interface VoxCpmStatus {
   voices: Array<{ id: string; name: string; type?: string; builtin?: boolean; language?: string | null }>
   styles: string[]
   qualities: string[]
+  error?: string
+}
+
+/** OpenUltron reachability + speech backends, for the Speech settings page (SCR-2026-12-20-001 AC-4). */
+export interface OpenUltronStatus {
+  baseUrl: string
+  reachable: boolean
+  /** GET /v1/speech/health reported a usable STT backend. */
+  sttAvailable: boolean
+  /** GET /v1/speech/tts/health reported a usable TTS backend. */
+  ttsAvailable: boolean
+  sttBackend?: string
+  ttsBackend?: string
+  voiceId?: string
+  speed?: number
   error?: string
 }
 
@@ -53,6 +74,17 @@ const ServerSpeechSettingsSchema = z.object({
           sttSource: z.enum(["local", "whisper", "deepgram"]).nullish(),
           sttApiKey: z.string().nullish(),
           sttModel: z.string().nullish(),
+        })
+        .passthrough()
+        .optional(),
+      /** "OpenUltron (Local Voice)" provider settings (SCR-2026-12-20-001). */
+      openultron: z
+        // nullish: a cleared field may be stored as null; it means "not set".
+        .object({
+          baseUrl: z.string().nullish(),
+          voiceId: z.string().nullish(),
+          speed: z.number().nullish(),
+          sttLanguage: z.string().nullish(),
         })
         .passthrough()
         .optional(),
@@ -95,6 +127,7 @@ export interface NormalizedSpeechSettings {
   ttsVoice: string
   ttsFormat: "mp3" | "wav" | "opus" | "aac"
   voxcpm?: NormalizedVoxCpmSettings
+  openultron?: NormalizedOpenUltronSettings
 }
 
 /** VoxCPM2 on the Mac Studio, with local transcription: works without any cloud key. */
@@ -189,6 +222,58 @@ export class SpeechService {
     return status
   }
 
+  /** OpenUltron reachability + speech backends, for the Speech settings page (SCR-2026-12-20-001 AC-4). */
+  async openultronStatus(fetchImpl: typeof fetch = fetch): Promise<OpenUltronStatus> {
+    const parsed = ServerSpeechSettingsSchema.parse(this.settings.getOwner("config", "server") ?? {})
+    const openultron = normalizeOpenUltron(parsed.speech?.openultron)
+    const baseUrl = resolveOpenUltronBaseUrl(openultron)
+    const status: OpenUltronStatus = {
+      baseUrl,
+      reachable: false,
+      sttAvailable: false,
+      ttsAvailable: false,
+    }
+    const probe = async (path: string): Promise<Record<string, any> | null> => {
+      try {
+        const key = process.env.OPENJARVIS_API_KEY?.trim()
+        const res = await fetchImpl(`${baseUrl}${path}`, {
+          ...(key ? { headers: { Authorization: `Bearer ${key}` } } : {}),
+          signal: AbortSignal.timeout(5000),
+        })
+        if (!res.ok) return null
+        return (await res.json().catch(() => ({}))) as Record<string, any>
+      } catch {
+        return null
+      }
+    }
+    const stt = await probe("/v1/speech/health")
+    const tts = await probe("/v1/speech/tts/health")
+    if (stt === null && tts === null) {
+      status.error = `OpenUltron unreachable at ${baseUrl}: start it from the openultron-voice checkout (ultron serve).`
+      return status
+    }
+    status.reachable = true
+    if (stt) {
+      status.sttAvailable = stt.available === true
+      if (typeof stt.backend === "string") status.sttBackend = stt.backend
+    }
+    if (tts) {
+      status.ttsAvailable = tts.available === true
+      if (typeof tts.backend === "string") status.ttsBackend = tts.backend
+      if (typeof tts.voice_id === "string") status.voiceId = tts.voice_id
+      if (typeof tts.speed === "number") status.speed = tts.speed
+    }
+    if (!status.sttAvailable || !status.ttsAvailable) {
+      status.error =
+        !status.sttAvailable && !status.ttsAvailable
+          ? "OpenUltron is reachable but no speech backend is configured."
+          : !status.sttAvailable
+            ? "OpenUltron STT backend is not available."
+            : "OpenUltron TTS backend is not available."
+    }
+    return status
+  }
+
   private createProvider(): SpeechProvider {
     const settings = this.resolveSettings()
     const logger = this.logger.child({ provider: settings.provider })
@@ -218,6 +303,10 @@ export class SpeechService {
       return new UltronSpeechProvider({ settings, logger })
     }
 
+    if (settings.provider === "openultron") {
+      return new OpenUltronSpeechProvider({ settings, logger })
+    }
+
     // Default to OpenAI-compatible provider
     return new OpenAICompatibleSpeechProvider({ settings, logger })
   }
@@ -238,6 +327,21 @@ export class SpeechService {
         ttsModel: ULTRON_SPEECH_DEFAULTS.ttsModel,
         ttsVoice: resolveUltronVoice(speech.ttsVoice),
         ttsFormat: ULTRON_SPEECH_DEFAULTS.ttsFormat,
+      }
+    }
+
+    if (provider === "openultron") {
+      // OpenUltron (SCR-2026-12-20-001): loopback `ultron serve` on :8000, no key needed;
+      // WAV-only Kokoro TTS. Keep the saved OpenUltron block for the provider + status probe.
+      return {
+        provider,
+        apiKey: undefined,
+        baseUrl: resolveOpenUltronBaseUrl(normalizeOpenUltron(speech.openultron)),
+        sttModel: "faster-whisper",
+        ttsModel: "kokoro",
+        ttsVoice: resolveUltronVoice(speech.openultron?.voiceId ?? speech.ttsVoice),
+        ttsFormat: "wav",
+        openultron: normalizeOpenUltron(speech.openultron),
       }
     }
 

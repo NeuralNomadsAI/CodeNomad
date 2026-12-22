@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify"
 import { REALTIME_ENABLED, STARGUARD_BASE, WORKSPACE_ROOT, enrichAttachmentWithVision, isWsTransportSessionKey, parseVoiceEngine, parseVoiceLocale, resolveStarworldSessionId, sendOrchestratorStateForSession, voiceWss } from "./tokidapp-shared"
 import type { VoiceRealtimeSocket } from "./tokidapp-shared"
 import type { StarGuardJwtHandler } from "../../auth/starguard-jwt"
-import { isOwnerIdentity } from "../../auth/owner-allowlist"
+import type { AuthManager } from "../../auth/manager"
+import { authenticateVoiceUpgrade } from "./voice-socket-auth"
 import { TERMINAL_VOICE_ENGINE, clearActiveVoiceEngine, getActiveVoiceEngine, setActiveVoiceEngine } from "../../plugins/tokidapp/concierge/voice-fallback"
 import { WebSocket } from "ws"
 import { bridge } from "./nomadworks-bridge"
@@ -562,8 +563,9 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
 export function registerVoiceRealtimeWebSocket(
   app: FastifyInstance,
   starGuardJwtHandler?: StarGuardJwtHandler,
+  authManager?: AuthManager,
 ) {
-  console.log("[voice-ws] registerVoiceRealtimeWebSocket called, starGuardJwtHandler:", !!starGuardJwtHandler)
+  console.log("[voice-ws] registerVoiceRealtimeWebSocket called, starGuardJwtHandler:", !!starGuardJwtHandler, "cookieAuth:", !!authManager)
 
   app.server.on("upgrade", (request, socket, head) => {
     const rawUrl = request.url ?? "/"
@@ -576,49 +578,26 @@ export function registerVoiceRealtimeWebSocket(
 
     if (!parsed.pathname.startsWith("/api/voice/session")) return
 
+    // The JWT is optional: a logged-in tab without sessionStorage's JWT authenticates by session cookie.
     const token = parsed.searchParams.get("token") || ""
-    // Only log token prefix in development; in production log length only to avoid leaking partial tokens
-    const tokenInfo = process.env.NODE_ENV === "production"
-      ? `token length: ${token.length}`
-      : `token length: ${token.length}, token prefix: ${token.substring(0, 20)}...`
-    console.log("[voice-ws] upgrade request received,", tokenInfo)
-    if (!token) {
-      console.log("[voice-ws] no token — 401")
+    console.log("[voice-ws] upgrade request received, token length:", token.length)
+
+    authenticateVoiceUpgrade(request, token, { starGuardJwtHandler, authManager }).then((result) => {
+      if (!result.ok) {
+        console.log(`[voice-ws] upgrade refused — ${result.status}`)
+        socket.write(result.status === 403 ? "HTTP/1.1 403 Forbidden\r\n\r\n" : "HTTP/1.1 401 Unauthorized\r\n\r\n")
+        socket.destroy()
+        return
+      }
+      console.log("[voice-ws] upgrade authenticated via", result.identity.via, "userId:", result.identity.userId)
+      voiceWss.handleUpgrade(request, socket, head, (ws) => {
+        console.log("[voice-ws] WS upgrade complete, calling attachVoiceSocket")
+        attachVoiceSocket(ws, result.identity.userId)
+      })
+    }).catch((err) => {
+      console.log("[voice-ws] auth error:", err?.message || err)
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
       socket.destroy()
-      return
-    }
-
-    if (starGuardJwtHandler) {
-      console.log("[voice-ws] JWT handler enabled, verifying token...")
-      starGuardJwtHandler.verify(token).then((payload) => {
-        if (!payload) {
-          console.log("[voice-ws] JWT verification returned null — 401")
-          socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
-          socket.destroy()
-          return
-        }
-        if (!isOwnerIdentity(payload)) {
-          console.log("[voice-ws] voice session requires owner identity — 403")
-          socket.write("HTTP/1.1 403 Forbidden\r\n\r\n")
-          socket.destroy()
-          return
-        }
-        console.log("[voice-ws] JWT verified OK, userId:", payload.userId)
-        voiceWss.handleUpgrade(request, socket, head, (ws) => {
-          console.log("[voice-ws] WS upgrade complete, calling attachVoiceSocket")
-          attachVoiceSocket(ws, payload.userId)
-        })
-      }).catch((err) => {
-        console.log("[voice-ws] JWT verification error:", err?.message || err)
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
-        socket.destroy()
-      })
-      return
-    }
-
-    console.log("[voice-ws] no JWT handler — refusing voice session upgrade")
-    socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
-    socket.destroy()
+    })
   })
 }

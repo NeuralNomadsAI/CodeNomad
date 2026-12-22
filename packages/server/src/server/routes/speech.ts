@@ -33,6 +33,11 @@ function getSpeechErrorStatus(error: unknown): number {
   if (error instanceof Error && /not configured/i.test(error.message)) {
     return 503
   }
+  if (error instanceof Error && /^OpenUltron server unreachable/i.test(error.message)) {
+    // OpenUltron down (SCR-2026-12-20-001 AC-6): a clear 503, never a silent fallback.
+    // Anchored so the pre-existing VoxCPM "sidecar unreachable" → 502 contract is untouched.
+    return 503
+  }
   if (error instanceof Error && /too long to speak/i.test(error.message)) {
     return 413
   }
@@ -48,6 +53,9 @@ export function registerSpeechRoutes(app: FastifyInstance, deps: RouteDeps) {
 
   // VoxCPM2 sidecar: reachable / model ready / voices, for the Speech settings page.
   app.get("/api/speech/voxcpm/status", async () => deps.speechService.voxcpmStatus())
+
+  // OpenUltron: reachable / STT backend / TTS backend / voice (SCR-2026-12-20-001 AC-4).
+  app.get("/api/speech/openultron/status", async () => deps.speechService.openultronStatus())
 
   app.post("/api/speech/transcribe", async (request, reply) => {
     try {

@@ -64,6 +64,8 @@ import { registerWorkspaceRoutes } from "./routes/workspaces.js"
 import { registerWorktreeRoutes } from "./routes/worktrees.js"
 import { registerChannelMonitorRoutes } from "./routes/channel-monitor.js"
 import { ChannelMonitorService } from "../monitor/service.js"
+import { LocalEngineStore } from "../local-engine/store.js"
+import { activeRuns } from "./routes/local-engine-process.js"
 import replyFrom from "@fastify/reply-from"
 import { sendUnauthorized, wantsHtml } from "../auth/http-auth.js"
 import { tryBootstrapCloudflareAccessSession } from "../auth/auth-provider.js"
@@ -289,10 +291,18 @@ export function createHttpServer(deps: HttpServerDeps) {
   })
 
   const notifyRegistry = new NotifyRegistry()
+  // One store shared by the local-engine routes and the monitor: it caches sessions.json in memory.
+  const localEngineStore = new LocalEngineStore(deps.settings.getDataDir())
   const channelMonitor = new ChannelMonitorService({
     eventBus: deps.eventBus,
     notifyRegistry,
     logger: deps.logger.child({ component: "channel-monitor" }),
+    codenomad: { store: localEngineStore, isRunning: (id) => activeRuns.has(id) },
+    opencode: {
+      listWorkspaces: () => deps.workspaceManager.list(),
+      getPort: (id) => deps.workspaceManager.getInstancePort(id),
+      getAuthorization: (id) => deps.workspaceManager.getInstanceAuthorizationHeader(id),
+    },
   })
   channelMonitor.start()
 
@@ -471,7 +481,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     logger: proxyLogger,
   })
   registerTokidappWebSocket(app, deps.starGuardJwtHandler)
-  registerVoiceRealtimeWebSocket(app, deps.starGuardJwtHandler)
+  registerVoiceRealtimeWebSocket(app, deps.starGuardJwtHandler, deps.authManager)
   registerPluginRoutes(app, {
     workspaceManager: deps.workspaceManager,
     eventBus: deps.eventBus,
@@ -490,7 +500,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   registerGitGraphRoutes(app, { workspaceManager: deps.workspaceManager, logger: deps.logger.child({ component: "gitgraph" }) })
   registerModelSyncRoutes(app)
   registerAgentSessionRoutes(app, { dispatcher: agentSessionDispatcher, logger: deps.logger.child({ component: "agent-sessions" }) })
-  registerLocalEngineRoutes(app, { settings: deps.settings, workspaceManager: deps.workspaceManager, starGuardJwtHandler: deps.starGuardJwtHandler })
+  registerLocalEngineRoutes(app, { settings: deps.settings, workspaceManager: deps.workspaceManager, starGuardJwtHandler: deps.starGuardJwtHandler, store: localEngineStore })
   registerInstanceProxyRoutes(app, { workspaceManager: deps.workspaceManager, logger: proxyLogger, modelThrottle })
   app.get("/api/model-throttle/metrics", async (_request, reply) => {
     reply.send({ config: modelThrottle.getConfig(), metrics: modelThrottle.getMetrics() })

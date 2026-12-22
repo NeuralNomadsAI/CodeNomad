@@ -592,11 +592,13 @@ export type WorkspaceEventType =
   | "instance.eventStatus"
   | "monitor.updated"
 
+export type MonitorChannelSource = "ultron" | "wa" | "codenomad" | "nomadworks" | "opencode"
+
 export interface MonitorSnapshotPayload {
   updatedAt: number
   channels: Array<{
     id: string
-    source: "ultron" | "wa"
+    source: MonitorChannelSource
     label: string
     health: "up" | "degraded" | "down" | "unknown"
     detail?: string
@@ -605,7 +607,7 @@ export interface MonitorSnapshotPayload {
   }>
   conversations: Array<{
     id: string
-    source: "ultron" | "wa"
+    source: MonitorChannelSource
     channel: string
     peerId: string
     title: string
@@ -622,7 +624,7 @@ export interface MonitorSnapshotPayload {
     title: string
     message: string
     at: number
-    source?: "ultron" | "wa" | "codenomad"
+    source?: MonitorChannelSource
   }>
 }
 

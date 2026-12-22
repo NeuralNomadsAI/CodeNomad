@@ -1,7 +1,6 @@
 import { onCleanup } from "solid-js"
 import { voiceConversationStore } from "./store"
 import { RealtimeVoiceClient, setOnPlaybackQueueEmpty, clearAudioQueue } from "../../lib/realtime-voice"
-import { getStarGuardBearerToken } from "../../lib/starguard-auth"
 import { loadSpeechCapabilities } from "../../stores/speech"
 import { showToastNotification } from "../../lib/notifications"
 import {
@@ -48,15 +47,7 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
       // 1. Ensure speech capabilities are loaded
       await loadSpeechCapabilities()
 
-        // 2. Check StarGuard auth
-      const token = getStarGuardBearerToken()
-      if (!token) {
-        const msg = "Sign in via StarGuard first (SSO from StarGuard → CodeNomad)."
-        voiceConversationStore.setLastError(msg)
-        voiceConversationStore.setState("error")
-        showToastNotification({ title: "Voice conversation failed", message: msg, variant: "error", duration: 8000 })
-        return
-      }
+      // 2. Auth: the server accepts the StarGuard JWT or, failing that, the session cookie — nothing to check here.
 
       // 3. Get microphone permission early (so we fail fast)
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
