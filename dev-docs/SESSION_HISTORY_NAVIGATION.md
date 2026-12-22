@@ -143,6 +143,38 @@ to `m4`. The next read can continue from there.
    first available neighbor in that direction cannot fit with the anchor,
    the read returns `blocked: unsupported_storage`.
 
+### A filtered window takes longer than the full-history replay
+
+Start with the call to [`readNavigationWindow`](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts).
+The [replay server](../packages/rune-app/tests/fixtures/full-history-replay.ts)
+passes `true` for file references and omits the filter. Its
+[25,600-message fixture](../packages/rune-app/tests/fixtures/full-history-replay.sql)
+stores the content inline. The [checkpoint counts](#a-restored-timeline-scans-every-message-again)
+measure outline reuse.
+
+For the same target, compare these window reads:
+
+| File references | Active filter | Where to look |
+|---|---|---|
+| Off | No | The initial selection reads the bodies in one pass. |
+| On | No | The [projector](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts) fetches eligible non-user bodies together. User files have a separate projection. |
+| Either | Yes | [Selection](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts) evaluates the filter on stored messages, up to 16,384 rows per scan; `around`, `before` and `after` scan each side. The [assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts) then requests bodies in traversal order within the [batch and page limits](#a-filtered-page-ends-after-two-messages) and can scan the skipped rows again for [usage](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/usage.ts). |
+
+Use the [five-direction test](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts),
+which stores tools in `session_part`, to capture the statements. Its
+`executions` list holds the bound IDs of `all` and `get` calls, including
+body batches. Filter selection, usage and single-pass reads use `iterate`:
+take their SQL from `prepared`. A long run of hidden messages can spend
+its time in those scans with few bodies to fetch.
+
+On a synthetic database, compare `EXPLAIN QUERY PLAN` for each statement
+and the actual batch sizes. For a body batch, a search on `session_id`
+alone can visit every row of the session for each batch; a search on `id`
+can seek the requested messages directly. Record the SQLite version,
+planner statistics and [storage layout](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
+Compare message order, content and both cursors under identical options
+before comparing timings.
+
 ## UI navigation
 
 Rune's `packages/rune-app/src/timeline/navigation.rs` resolves a resident

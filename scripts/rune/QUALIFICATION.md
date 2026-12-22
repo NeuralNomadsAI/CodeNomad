@@ -108,6 +108,8 @@ cargo test --locked -p codenomad-rune-app --bin codenomad-rune -- --ignored --ex
 
 Après `restored timeline seed`, les deux réponses `with checkpoints` doivent totaliser [49 plages inchangées](../../dev-docs/SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again) et 512 entrées renvoyées. Arrêter le serveur puis supprimer le fichier temporaire avec `rm "$REPLAY_DB"` dans le premier terminal.
 
+Le rejeu lit les fenêtres avec les références de fichiers et sans filtre. Pour mesurer une [fenêtre filtrée](../../dev-docs/SESSION_HISTORY_NAVIGATION.md#a-filtered-window-takes-longer-than-the-full-history-replay), reprendre les cinq directions de lecture et les options du [test du plugin](../../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts). Relever séparément le nombre de requêtes et les index utilisés.
+
 `node packages/rune-app/fixtures/transcript-images-browser.mjs <bundle-test-support> <sortie>` vérifie les pièces jointes et l’agrandissement au clavier, une image d’outil AVIF animée, une référence authentifiée, et deux chargements externes avec et sans CORS. Le fichier `animated-32.avif.b64` contient deux images de `ffmpeg -f lavfi -i testsrc2=size=32x32:rate=2 -frames:v 2 -c:v libaom-av1 animated.avif`.
 
 Le banc Code Mode vérifie quatre écritures de 70 Kio, la relecture après une trame hors borne et l’actualisation du fil enfant sur la connexion d’origine :
