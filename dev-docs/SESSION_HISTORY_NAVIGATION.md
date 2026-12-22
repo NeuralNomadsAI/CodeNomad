@@ -158,11 +158,17 @@ For the same target, compare these window reads:
 |---|---|---|
 | Off | No | The initial selection reads the bodies in one pass. |
 | On | No | The [projector](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts) fetches eligible non-user bodies together. User files have a separate projection. |
-| Either | Yes | The [filtered assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts) requests bodies in traversal order within the [batch and page limits](#a-filtered-page-ends-after-two-messages). |
+| Either | Yes | [Selection](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts) evaluates the filter on stored messages, up to 16,384 rows per scan; `around`, `before` and `after` scan each side. The [assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts) then requests bodies in traversal order within the [batch and page limits](#a-filtered-page-ends-after-two-messages) and can scan the skipped rows again for [usage](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/usage.ts). |
 
-Use the [five-direction test](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts)
-to capture the statements and bound IDs. On a synthetic database, compare
-`EXPLAIN QUERY PLAN` for the actual batch sizes. A search on `session_id`
+Use the [five-direction test](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts),
+which stores tools in `session_part`, to capture the statements. Its
+`executions` list holds the bound IDs of `all` and `get` calls, including
+body batches. Filter selection, usage and single-pass reads use `iterate`:
+take their SQL from `prepared`. A long run of hidden messages can spend
+its time in those scans with few bodies to fetch.
+
+On a synthetic database, compare `EXPLAIN QUERY PLAN` for each statement
+and the actual batch sizes. For a body batch, a search on `session_id`
 alone can visit every row of the session for each batch; a search on `id`
 can seek the requested messages directly. Record the SQLite version,
 planner statistics and [storage layout](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
