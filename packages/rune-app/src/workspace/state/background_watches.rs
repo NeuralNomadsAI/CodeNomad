@@ -133,7 +133,7 @@ impl BackgroundWatches {
             .any(|item| item.watch.is_none() && same_backend_authority(&item.backend, backend))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(in crate::workspace::state) fn len(&self) -> usize {
         self.watches.len()
     }
