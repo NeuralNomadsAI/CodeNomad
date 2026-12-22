@@ -220,7 +220,9 @@ async fn fixture(
                     if id == "ses-b" && !outline {
                         trace.record("window-response");
                     }
-                    request.send(&response_headers, response.as_bytes()).await;
+                    request
+                        .send_cancellable(&response_headers, response.as_bytes())
+                        .await;
                     return;
                 }
                 let value = if path == "/api/meta" {

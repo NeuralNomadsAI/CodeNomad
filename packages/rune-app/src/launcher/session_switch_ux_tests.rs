@@ -326,7 +326,7 @@ async fn ux_fixture(
                         {stamp}Content-Length: {}\r\nConnection: close\r\n\r\n",
                         body.len()
                     );
-                    request.send(&head, body.as_bytes()).await;
+                    request.send_cancellable(&head, body.as_bytes()).await;
                     return;
                 }
                 if let Some(rest) = path.rsplit_once("/api/session/").map(|(_, r)| r)

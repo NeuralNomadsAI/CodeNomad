@@ -219,15 +219,7 @@ fn trailing_read_is_fenced_at_write_admission_before_the_next_frame() {
                 }),
             )
             .await;
-        if let Err(error) = old {
-            assert!(matches!(
-                error.kind(),
-                std::io::ErrorKind::BrokenPipe
-                    | std::io::ErrorKind::ConnectionReset
-                    | std::io::ErrorKind::ConnectionAborted
-                    | std::io::ErrorKind::NotConnected
-            ));
-        }
+        crate::files::test_http::expect_reply_or_disconnect(old);
         put.reply(204, serde_json::Value::Null).await;
         let deadline = Instant::now() + Duration::from_secs(3);
         while ui.document.writing() {
