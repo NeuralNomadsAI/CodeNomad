@@ -52,6 +52,34 @@ Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the local
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
 
+## Keeping keyboard focus when Memory appears
+
+The [desktop](../packages/rune-app/src/settings/view/tests/mobile_responsive.rs)
+and [inline](../packages/rune-app/src/settings/web_tests/navigation_and_drafts.rs)
+fixtures request **Servers** with Preferences closed. **General** opens
+with Memory hidden while [the host check](../packages/rune-app/src/settings/host_support.rs)
+is pending.
+
+To check keyboard focus, repeat that opening in a workspace that owns
+startup persistence. Use a verified local host with `multiBackend` enabled
+and delay `GET /api/meta`. Tab to **Restore previous state** without
+toggling it. Compare two responses on separate cold opens:
+
+- `serversUsable: true` opens **Servers**, as in the fixtures. The General
+  controls leave the view.
+- With `serversUsable: false`, **General** stays open. Once the deferred
+  request clears, [Memory appears](AGENT_MEMORY.md#when-does-general-read-the-memory-setting)
+  above the switch. Keyboard focus should stay on `startup-restore-switch`.
+
+If focus moves, compare the [desktop](../packages/rune-app/src/settings/view/general.rs)
+and [inline](../packages/rune-app/src/settings/web/sections.rs) card order.
+The [Memory card](../packages/rune-app/src/settings/memory.rs) has its own
+`general-memory` key. The [startup card](../packages/rune-app/src/settings/startup_state.rs)
+keeps `general-startup-state` as its sibling position changes. Check both
+the card key and the switch key. If the switch is disabled, inspect
+`StartupState::poll_main` for primary ownership and `busy()` for a pending
+or in-flight startup command.
+
 ## Why did a file draft return after clearing startup state?
 
 Follow `startup_state_card_renders_and_controls_native_persistence` in
