@@ -277,7 +277,10 @@ delivers the same deletion first to another tab, then to the owner.
 
 If a page closes when another tab deletes a conversation, check which
 server sent the result. A [sidebar deletion](../packages/rune-app/src/shell/session_actions/poll.rs)
-keeps the backend that performed the write. A [reader event](../packages/rune-app/src/chat/transport.rs)
+keeps the backend that performed the write. If a project switch
+[drops its receiver](../packages/rune-app/src/shell/session_actions/mod.rs),
+look for the [catalogue event](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
+A [reader event](../packages/rune-app/src/chat/transport.rs)
 captures its [source](../crates/codenomad-client/src/http/mod.rs) when the
 stream starts. Both compare that source with the [owner's tab](../packages/rune-app/src/workspace/state/cleanup.rs)
 before closing an open preview.
@@ -288,6 +291,31 @@ The page closes on the original connection and stays open on another
 server. Check [browser holds](../packages/rune-app/src/preview/native_browser_hold/tests.rs)
 separately: two connections can share a URL before their identities are
 known. Only the originating connection loses its hold.
+
+### A closed preview reopens at an unexpected address
+
+Start with the [two-server fixture](../packages/rune-app/src/preview/tests/server_history.rs).
+Visit `/a` and `/a/next` on A, close the preview, then open a session
+with the same ID on B. B starts at the default URL. After saving and
+restarting A on another port, A can still go Back to `/a`.
+
+- **In memory**, [opening the page](../packages/rune-app/src/preview/session.rs)
+  first resolves the owner. A change of server releases the old guest and
+  proxy, then [retains logical navigation](../packages/rune-app/src/preview/history.rs)
+  separately. The [transfer fixture](../packages/rune-app/src/preview/tests/server_history.rs)
+  keeps A's page until **Open here** supplies the owner's revision. A
+  deletion can remove A's saved list while B owns the page.
+- **At restart**, the [storage key](../packages/rune-app/src/preview/persistence.rs)
+  combines the server identity, saved-server route and session ID. The
+  [route](../crates/codenomad-client/src/http/mod.rs) excludes the host's
+  changing port. A connection awaiting identity keeps navigation in memory.
+  Entries keyed by session ID alone remain in the bounded store; opening a
+  project requires a matching server key. The store keeps at most 64
+  histories within 256 KiB when [restoration is enabled](../packages/rune-app/src/workspace/persistence/preview_history.rs).
+- **At the relay**, inspect the `url` sent to `preview-capabilities`.
+  The fixture gives the host and `studio` the same server ID. The first
+  request through `api/backends/studio/` carries the default URL because
+  the host's saved address belongs to a different route.
 
 ### Forward after reopening a native session preview
 

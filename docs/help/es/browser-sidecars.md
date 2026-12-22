@@ -18,7 +18,9 @@ En escritorio, elige **Ventana flotante** en la barra de herramientas de la vist
 
 Si activas la restauración al iniciar, al seleccionar una pestaña que tenía la vista previa abierta se puede volver a cargar la página en cuanto se reconecte la conversación. CodeNomad guarda la posición en el historial y hasta 64 URL por sesión, con un límite de almacenamiento compartido por ventana. Guarda los datos de los formularios antes de cerrar la página, ya que se cargará de nuevo.
 
-Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Cerrar la vista previa o su pestaña, desconectar el servidor o salir termina la página activa. Al reabrir se cargan la dirección y el historial, no los cambios sin guardar. Mantén privadas las direcciones internas.
+Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Al cerrar la vista previa o su pestaña, desconectar el servidor o salir, se cierra la página y se pierden los cambios sin guardar. Mantén privadas las direcciones internas.
+
+Cada servidor conserva su propio historial de vistas previas. Si una dirección guardada no tiene un servidor asociado, vuelve a introducirla en el servidor que quieras usar.
 
 **Abrir vista previa web** sigue visible en una conversación activa. El acceso a las vistas previas remotas depende de la política del host.
 

@@ -10,6 +10,8 @@ mod history_and_events;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod lifecycle;
 mod ownership_and_proxy;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod server_history;
 mod toolbar_and_occlusion;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod viewport_picker;

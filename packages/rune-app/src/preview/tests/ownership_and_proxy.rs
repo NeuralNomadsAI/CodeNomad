@@ -10,10 +10,9 @@ fn pinned_preview_requires_a_proxy_before_display() {
             .unwrap();
     crate::settings::connected(&mut s, &backend);
     let session = "direct-session";
-    s.preview.sessions.insert(
-        session.into(),
-        SessionPreview::new("https://example.test/".into(), false),
-    );
+    let mut entry = SessionPreview::new("https://example.test/".into(), false);
+    entry.source = Some((&backend).into());
+    s.preview.sessions.insert(session.into(), entry);
     let mut rt = Runtime::new(
         s,
         |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),

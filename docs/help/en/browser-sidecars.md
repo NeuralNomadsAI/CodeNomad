@@ -18,7 +18,9 @@ On desktop, choose **Floating window** in the preview toolbar to detach the sess
 
 With startup restoration enabled, activating a tab that had a preview open can reload the saved page once its conversation reconnects. CodeNomad saves the current position and up to 64 URLs per session within a shared window storage limit. Save form entries before closing the page. A reload starts a fresh document.
 
-Remote project previews use the project’s server and show the application URL. Closing the preview or its tab, disconnecting the server, or quitting ends the live page. Reopening loads the saved address and history, not unsaved page work. Keep internal loading addresses private.
+Remote project previews use the project’s server and show the application URL. Closing the preview or its tab, disconnecting the server, or quitting ends the live page. Unsaved page work is lost. Keep internal loading addresses private.
+
+CodeNomad keeps a separate preview history for each server. If a saved address has no server identity, enter it again on the intended server.
 
 **Open web preview** stays visible for an active conversation. Remote preview access depends on the host’s policy.
 

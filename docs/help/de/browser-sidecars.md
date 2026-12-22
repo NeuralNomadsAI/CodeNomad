@@ -18,7 +18,9 @@ Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**
 
 Ist die Wiederherstellung beim Start aktiviert, kann ein Tab mit zuvor geöffneter Vorschau die Seite beim Aktivieren neu laden, sobald die Unterhaltung wieder verbunden ist. CodeNomad speichert die Position im Verlauf und bis zu 64 URLs pro Sitzung. Alle Sitzungen eines Fensters teilen sich den Speicherplatz. Speichere Formulareingaben vor dem Schließen, da die Seite neu geladen wird.
 
-Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Schließen der Vorschau oder des Tabs, Trennen des Servers oder Beenden beendet die Live-Seite. Beim erneuten Öffnen werden Adresse und Verlauf geladen, ungespeicherte Eingaben gehen verloren. Halten Sie interne Ladeadressen privat.
+Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Wenn Sie die Vorschau oder den Tab schließen, die Verbindung trennen oder die App beenden, gehen ungespeicherte Eingaben auf der Seite verloren. Halten Sie interne Ladeadressen privat.
+
+Jeder Server hat einen eigenen Vorschauverlauf. Ist einer gespeicherten Adresse kein Server zugeordnet, geben Sie sie auf dem gewünschten Server erneut ein.
 
 **Web-Vorschau öffnen** bleibt bei einer aktiven Unterhaltung sichtbar. Der Zugriff auf entfernte Vorschauen richtet sich nach der Richtlinie des Hosts.
 

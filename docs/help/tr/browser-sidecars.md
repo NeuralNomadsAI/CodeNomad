@@ -18,7 +18,9 @@ Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini 
 
 Başlangıçta geri yükleme açıksa önizlemesi açık olan bir sekmeyi seçtiğinizde konuşma yeniden bağlanınca sayfa tekrar yüklenebilir. CodeNomad, pencerenin ortak depolama sınırı içinde geçmişteki konumu ve oturum başına en fazla 64 URL’yi kaydeder. Sayfa yeniden yükleneceği için kapatmadan önce form verilerini kaydedin.
 
-Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapatmak, sunucu bağlantısını kesmek ya da uygulamadan çıkmak canlı sayfayı sonlandırır. Yeniden açtığınızda adres ve geçmiş yüklenir, kaydedilmemiş çalışmalar yüklenmez. Dahili yükleme adreslerini gizli tutun.
+Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapattığınızda, sunucu bağlantısını kestiğinizde ya da uygulamadan çıktığınızda sayfa kapanır ve kaydedilmemiş çalışmalar kaybolur. Dahili yükleme adreslerini gizli tutun.
+
+Her sunucunun önizleme geçmişi ayrıdır. Kayıtlı adres bir sunucuyla ilişkilendirilmemişse adresi istediğiniz sunucuda yeniden girin.
 
 Etkin bir konuşmada **Web önizlemesini aç** görünür kalır. Uzak önizleme erişimi ana makinenin ilkesine bağlıdır.
 
