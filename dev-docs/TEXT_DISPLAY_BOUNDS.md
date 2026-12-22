@@ -119,20 +119,25 @@ is absent. The display keeps the text separately.
    [retry policy](CACHE_REFRESH_CONVENTIONS.md#implementations-and-limits)
    for transient failures.
 
-### The cursor advances but the last line stays hidden
+### Which part of a long command is visible?
 
-Check three limits in order:
+In `output_over_the_display_limit_keeps_the_newest_line_visible`, the
+[fixture](../packages/rune-app/src/chat/tools/live_shell/tests.rs) inserts
+460 lines followed by `LATE_MARK` into the live buffer. Check the
+accessibility tree for both `$ cargo test` and `LATE_MARK`.
 
 - **Retention.** The display keeps up to 256 KiB from the tail per card
   across at most eight cards. The [client](../crates/codenomad-client/src/background_shells.rs)
-  trims on UTF-8 and ANSI escape boundaries.
-- **Text.** On a fresh card with search inactive, the command and retained
-  output share the [initial budget](#bounds) of 10,000 UTF-16 units.
-  The [text window](../packages/rune-app/src/chat/document/text_window.rs)
-  renders a [prefix](../packages/rune-app/src/chat/document/slicing.rs).
-  Check the hidden count and reveal more to see later lines.
+  trims on UTF-8 and ANSI escape boundaries. [Copy](../packages/rune-app/src/chat/tools/clipboard.rs)
+  uses the retained live text when native output is empty.
+- **Text.** [`LiveShells::tail`](../packages/rune-app/src/chat/tools/live_shell.rs)
+  reserves room for the command and separator in the [tool budget](#bounds).
+  It uses the remainder as a byte cap on the newest live text. After a
+  cut, it skips through the first newline if nonblank text follows.
+  [Search](../packages/rune-app/src/chat/document.rs) can raise the budget.
+  Final native output goes through the ordinary [text window](../packages/rune-app/src/chat/document/text_window.rs).
 - **Scrolling.** The [output section](../packages/rune-app/src/chat/tools/render/output_section.rs)
-  asks the pane to follow the bottom of that rendered window while the
+  asks the pane to follow the bottom of the rendered text while the
   command runs unless the card is the active search hit. Scrolling up lets
   the reader stay put. [`shell_output_pane`](../crates/rune-theme-codenomad/src/tool_card.rs)
   clamps 45% of the window height between the ordinary tool and file edit

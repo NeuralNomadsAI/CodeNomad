@@ -326,3 +326,42 @@ fn collapse_and_unavailable_route_stop_live_shell_reads_silently() {
         http.quiet().await;
     });
 }
+
+#[test]
+fn output_over_the_display_limit_keeps_the_newest_line_visible() {
+    let mut s = crate::init();
+    s.phase = Phase::Streaming;
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({"toolCallExpansionDefaults":{"tools":{"bash":"expanded"}}}),
+    );
+    for (kind, data) in [
+        ("input.started", json!({"id":"b1","name":"bash"})),
+        (
+            "called",
+            json!({"id":"b1","input":{"command":"cargo test"}}),
+        ),
+        (
+            "progress",
+            json!({"id":"b1","metadata":{"shellID":"sh_42"}}),
+        ),
+    ] {
+        apply_tool_event(
+            &mut s.messages,
+            Some("m1"),
+            &format!("session.tool.{kind}"),
+            &data,
+            Some(10),
+        );
+    }
+    s.transcript_display.live_shells.entries.push_back(Entry {
+        key: tool_key("m1", "b1"),
+        shell_id: "sh_42".into(),
+        output: format!("{}LATE_MARK\n", "an ordinary line of output\n".repeat(460)),
+        ..Entry::default()
+    });
+    let mut rt = tool_runtime(s);
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("$ cargo test") && tree.contains("LATE_MARK"));
+}
