@@ -44,7 +44,8 @@ test.each([
   const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
   try {
     const page = await browser.newPage()
-    page.setDefaultTimeout(3000)
+    const timeout = 3000
+    page.setDefaultTimeout(timeout)
     const url = "https://preview.test/previews/T/"
     await page.route("**/*", route => [url, `${url}next`].includes(route.request().url())
       ? route.fulfill({
@@ -118,7 +119,16 @@ test.each([
       if (frame === guest) trace.push(`guest committed ${frame.url()}`)
     })
     if (trigger.startsWith("#")) {
-      await guest.locator(trigger).click()
+      // After Back, Chromium can still route pointer input to the wrapper iframe.
+      // Retry only movement until the guest sees the target, then click once.
+      const target = guest.locator(trigger)
+      const deadline = performance.now() + timeout
+      do {
+        const remaining = deadline - performance.now()
+        if (remaining <= 0) throw new Error(`Guest never received hover on ${trigger} after Back`)
+        await target.hover({ timeout: remaining })
+      } while (!await target.evaluate(el => el.matches(":hover")))
+      await target.click()
     } else {
       const target = trigger === "_self" ? guest : guest.childFrames()[0]
       const navigated = page.waitForEvent("framenavigated", frame => frame === target)
