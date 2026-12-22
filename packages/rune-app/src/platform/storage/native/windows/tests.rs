@@ -1,6 +1,10 @@
 use super::*;
 use crate::platform::{block_on, storage::Store};
 
+fn assert_cleared(update: ProfileUpdate) {
+    assert!(matches!(update, ProfileUpdate::Cleared { outcome, .. } if outcome.all_ok()));
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn profile_quit_requires_other_preferences_to_close_and_blocks_new_ones() {
@@ -125,8 +129,12 @@ mod diagnostic_storage {
             assert_eq!(current.generation != second.generation, clear);
             if sibling.needs_profile_policy(&current) {
                 sibling.begin_startup_mutation();
-                let outcome = sibling.apply_profile_policy(current).await.unwrap();
-                assert_eq!(outcome.map(|result| result.all_ok()), clear.then_some(true));
+                let update = sibling.apply_profile_policy(current).await.unwrap();
+                if clear {
+                    assert_cleared(update);
+                } else {
+                    assert!(matches!(update, ProfileUpdate::Reload));
+                }
             }
             let drafts = sibling.load_file_drafts().await.unwrap();
             let state = sibling.load().await.unwrap();
@@ -283,14 +291,7 @@ mod diagnostic_storage {
             let current = policy(&p.0).unwrap();
             assert!(sibling.needs_profile_policy(&current));
             sibling.begin_startup_mutation();
-            assert!(
-                sibling
-                    .apply_profile_policy(current)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .all_ok()
-            );
+            assert_cleared(sibling.apply_profile_policy(current).await.unwrap());
             assert_eq!(sibling.load().await.unwrap(), None);
             assert_eq!(sibling.load_file_drafts().await.unwrap(), None);
 
@@ -328,6 +329,27 @@ mod diagnostic_storage {
                 sibling.load_file_drafts().await.unwrap().as_deref(),
                 Some(&b"second-draft-after-clear"[..])
             );
+        });
+    }
+
+    #[test]
+    fn an_unreadable_policy_at_delivery_preserves_files_and_blocks_writes() {
+        let p = profile();
+        let main = p.open(Start::Ordinary);
+        let second = p.open(Start::New);
+        block_on(async {
+            let owner = store(&main).await;
+            let sibling = store(&second).await;
+            sibling.save(SNAPSHOT.to_vec()).await.unwrap();
+            sibling.save_file_drafts(DRAFT).unwrap();
+            assert!(owner.set_restore_enabled(false).await.unwrap());
+            let observed = policy(&p.0).unwrap();
+            std::fs::write(p.0.join("restore-enabled.json"), b"{bad").unwrap();
+            sibling.begin_startup_mutation();
+            assert!(sibling.apply_profile_policy(observed).await.is_err());
+            assert!(sibling.start_save(b"blocked".to_vec()).await.is_err());
+            assert_eq!(sibling.load().await.unwrap().unwrap(), SNAPSHOT);
+            assert_eq!(sibling.load_file_drafts().await.unwrap().unwrap(), DRAFT);
         });
     }
 
@@ -509,8 +531,7 @@ fn a_live_sibling_restarts_saving_only_after_accepting_the_new_profile_policy() 
         assert_eq!(profile.saved().windows, [MAIN]);
         let policy = policy(&profile.0).unwrap();
         store.begin_startup_mutation();
-        let cleared = store.apply_profile_policy(policy).await.unwrap();
-        assert!(cleared.unwrap().all_ok());
+        assert_cleared(store.apply_profile_policy(policy).await.unwrap());
         assert!(store.load().await.unwrap().is_none());
         assert_eq!(profile.saved().windows, [MAIN]);
         store.save(b"new workspace".to_vec()).await.unwrap();
@@ -579,13 +600,11 @@ fn connection_namespaces_keep_each_windows_state_separate_even_across_clear() {
         drop(connected);
         assert!(owner.clear_startup_state().await.unwrap().all_ok());
         local.begin_startup_mutation();
-        assert!(
+        assert_cleared(
             local
                 .apply_profile_policy(policy(&profile.0).unwrap())
                 .await
-                .unwrap()
-                .unwrap()
-                .all_ok()
+                .unwrap(),
         );
         local.save(b"new local workspace".to_vec()).await.unwrap();
         assert!(profile.saved().windows.contains(&sibling.id));

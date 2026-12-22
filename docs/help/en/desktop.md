@@ -43,7 +43,7 @@ For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG`
 ## Settings and startup restore {#preferences-startup}
 
 1. Open **Settings** from the desktop window you want to configure. The native window uses the active project's Location, including for a saved remote project.
-2. In **General**, turn **Restore previous state** on or off.
+2. In **General**, turn **Restore previous state** on or off. If the switch is disabled while the window applies a change, wait for it to become available before quitting.
 3. Before choosing **Clear saved startup state**, back up important unsent drafts from every open window in this profile. The action resets the saved window list and clears saved startup data and window positions without asking for confirmation.
 
 Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. Tabs, drafts and layout are saved per window. Each open window applies the clear separately. CodeNomad settings and OpenCode conversations are preserved.

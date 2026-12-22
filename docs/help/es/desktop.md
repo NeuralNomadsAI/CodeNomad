@@ -43,7 +43,7 @@ Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes 
 ## Configuración y restauración al iniciar {#preferences-startup}
 
 1. Abre **Configuración** desde la ventana de escritorio que quieras configurar. La ventana nativa usa la ubicación del proyecto activo, incluidos los proyectos remotos guardados.
-2. En **General**, activa o desactiva **Restaurar el estado anterior**.
+2. En **General**, activa o desactiva **Restaurar el estado anterior**. Si el interruptor se deshabilita mientras la ventana aplica un cambio, espera a que vuelva a estar disponible antes de salir.
 3. Antes de elegir **Borrar el estado de inicio guardado**, guarda en otro lugar los borradores importantes sin enviar de todas las ventanas abiertas de este perfil. La acción restablece la lista de ventanas y borra los datos de inicio y las posiciones guardadas sin pedir confirmación.
 
 La restauración puede recuperar pestañas de espacios de trabajo o SideCars, sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Las pestañas, los borradores y la disposición se guardan por ventana. Cada ventana abierta aplica el borrado por separado. Se conservan la configuración de CodeNomad y las conversaciones de OpenCode.
