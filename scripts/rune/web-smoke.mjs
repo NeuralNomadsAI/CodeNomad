@@ -256,7 +256,6 @@ try {
             context,
             values,
             messages,
-            palette,
             out,
             name,
             colorScheme,
