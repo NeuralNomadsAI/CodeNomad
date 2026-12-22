@@ -417,9 +417,8 @@ Automatic cleanup and confirmed **Scrub Sessions** share
 `POST /api/workspaces/:id/session-cleanup/:sessionId`. Rune protects local
 drafts, attachments and pending generation. A held slash or shell command
 receipt or a pending conversation rebind also protects the session
-(`packages/rune-app/src/workspace/state/cleanup.rs`). Rune skips candidates
-with incomplete native preflight. Capturing a newly protected draft aborts
-that session's pending cleanup preflight. Rune waits for the outcome of an
+(`packages/rune-app/src/workspace/state/cleanup.rs`). Capturing a newly
+protected draft aborts that session's pending cleanup preflight. Rune waits for the outcome of an
 already dispatched delete
 (`packages/rune-app/src/workspace/state/drafts/capture.rs`).
 The server verifies exact placement and a
@@ -461,6 +460,27 @@ and removal.
 Keep explicit row deletion on its own confirmed mutation path.
 See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
 for staged undo.
+
+### Cleanup stops before the first POST
+
+Compare the activity requests. The [sidebar](#the-last-activity-page-is-empty-but-working-remains)
+can use a partial page. Both cleanup paths call
+[`verify_blank_session_cancellable`](../crates/codenomad-client/src/blank_session_cleanup.rs),
+which requests `/api/session/active` without pagination alongside the
+inbox and child checks. An [unresolved session elsewhere in the list](WORKTREE_SESSION_PLACEMENT.md#an-active-session-lookup-failed)
+can make that request return 502.
+
+In `parallel_preflight_propagates_unavailable_even_when_sibling_is_non_empty`,
+the inbox contains `queued-1` and the activity read returns 503. A queued
+prompt alone would exclude that candidate. The outage stops the
+[automatic sweep](../packages/rune-app/src/workspace/state/blank_cleanup/poll.rs).
+[Scrub Sessions](../packages/rune-app/src/shell/blank_cleanup/mod.rs) drops
+waiting candidates and pending deletes, and keeps tracking deletes already
+in flight. A 401 takes priority for authentication recovery.
+
+If a cleanup POST reached the [server](../packages/server-rs/src/sessions/cleanup.rs),
+look for its own direct native activity read. It checks the candidate ID
+again before the final message read.
 
 ### Selecting a session during cleanup
 
