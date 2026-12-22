@@ -391,6 +391,7 @@ test("pruneBatchSlice bounds synchronous slices and isolates per-item conflicts 
       1,
       () => validateClaimFence(db, "s", identity),
       storageKey("pruning/receipt/"),
+      { maxMs: Number.POSITIVE_INFINITY },
     )
     assert.equal(rest.blocked, undefined)
     assert.deepEqual(rest.entries.map(e => e.result.status), ["blocked", "pruned", "pruned"])
@@ -418,6 +419,7 @@ test("pruneBatchSlice aborts the slice if an outer rollback breaks savepoint iso
       0,
       () => undefined,
       storageKey("pruning/receipt/"),
+      { maxMs: Number.POSITIVE_INFINITY },
     ))
     assert.equal(db.isTransaction, false)
     // Neither m-0 (rolled back with outer tx) nor m-2 (never executed unfenced) may be modified.
