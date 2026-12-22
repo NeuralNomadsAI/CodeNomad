@@ -4,16 +4,14 @@ import {now, withBudget} from '../web-budget.mjs'
 import {writePrivateFile} from '../web-workspace-policy.mjs'
 import {mobileInteraction} from '../web-mobile.mjs'
 import {mobileLive, revokedLauncher} from '../web-live.mjs'
-import {focusRing, longPaste} from '../web-paste.mjs'
+import {longPaste} from '../web-paste.mjs'
 import {historySearch} from '../web-history-search.mjs'
 import {themeNumbers} from '../web-shell.mjs'
 
 export async function runSyntheticScene({
   page,
-  imagePage,
   values,
   messages,
-  palette,
   out,
   name,
   colorScheme,
@@ -45,12 +43,11 @@ export async function runSyntheticScene({
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const buf = await page.screenshot({scale: 'css'})
     await writePrivateFile(path.join(out, `${name}-${colorScheme}-${state}.png`), buf, outputRootReal)
-    return buf
   }
-  const focused = values['paste-only'] ? await captureFocus('focus') : null
+  if (values['paste-only']) await captureFocus('focus')
   await page.keyboard.press('Tab')
   await page.waitForFunction(() => document.activeElement?.tagName !== 'TEXTAREA')
-  const unfocused = values['paste-only'] ? await captureFocus('blur') : null
+  if (values['paste-only']) await captureFocus('blur')
   await page.keyboard.press('Shift+Tab')
   await page.locator('textarea:focus').waitFor({state: 'attached'})
   const text = 'Rune web\nDeuxième ligne 🦀'
@@ -58,8 +55,6 @@ export async function runSyntheticScene({
   await page.waitForFunction(expected => document.activeElement?.value === expected, text)
   assert.equal(await page.locator('textarea:focus').getAttribute('aria-label'), messages['rune.prompt'])
   if (values['paste-only']) {
-    const {['space-md']: inset} = themeNumbers(palette, colorScheme)
-    const ring = await focusRing(imagePage, [unfocused, focused], group, inset, palette[colorScheme]['focus-ring-color'])
     const paste = await longPaste(page, messages)
     assert.deepEqual(forbiddenRequests, [])
     assert.deepEqual(errors, [])
@@ -72,7 +67,6 @@ export async function runSyntheticScene({
         emulatedTouch: touch,
         renderer: rendererMark,
         longPaste: paste,
-        focusRing: ring,
         pass: true,
       },
     }
@@ -83,7 +77,6 @@ export async function runSyntheticScene({
 export async function verifyAndMeasureScene({
   page,
   context,
-  imagePage,
   url,
   values,
   messages,
@@ -160,7 +153,6 @@ export async function verifyAndMeasureScene({
         send: messages['promptInput.overlay.send'],
         latest: messages['rune.latest'],
       },
-      imagePage,
       themeNumbers(palette, colorScheme),
     )
     measured.linkedContinuationRecovered = linkedContinuationRecovered

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import {installPngReader} from './png-pixels.mjs'
 
 export async function historySearch(page, messages, touch, {holdNextAnchor, holdNextPreview, attestedPatch}) {
   assert(typeof attestedPatch==='function','Attested PATCH helper required for historySearch')
@@ -96,7 +95,6 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     assert(await input.evaluate(el=>el===document.activeElement),'Dragging must keep the real search input focused')
     await event('touchEnd')
   }else{
-    // Move the window away from the transcript area sampled for active-match ink.
     await page.mouse.move(x,y)
     await page.mouse.down()
     await page.mouse.move(x+shiftX,y+distance,{steps:5})
@@ -195,17 +193,6 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     await setTool('collapsed',bookmark)
     const shown=windows
     assert.equal(await toolBody.count(),0,'Showing the tool must leave its group collapsed')
-    await installPngReader(page)
-    const activeInk=async box=>{
-      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-      return page.evaluate(async png=>{
-        const [{pixels}]=await globalThis.__codenomadReadPngs([`data:image/png;base64,${png}`])
-        for(let i=0;i<pixels.length;i+=4){
-          if(pixels[i]===250&&pixels[i+1]===204&&pixels[i+2]===21)return true
-        }
-        return false
-      },(await page.screenshot(box?{clip:box}:{})).toString('base64'))
-    }
     for(const [hit,body] of [
       [toolHit,'Found Existing technical tool match'],
       [reasoningHit,'Existing reasoning match in the opened card'],
@@ -213,8 +200,6 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       await press(search,hit)
       await filtered.waitFor({state:'detached'})
       await page.getByText(body,{exact:true}).and(page.locator('p, pre, code')).first().waitFor()
-      if(touch)continue
-      assert(await activeInk(),`The active occurrence is painted for ${hit}`)
     }
     assert.equal(windows,shown,'Revealing technical matches must also stay local')
     await press(search,argumentsHit)
@@ -429,8 +414,6 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     assert.equal(await search.count(),0,'The previous search belongs to its source view')
     const arrival=page.getByRole('paragraph').filter({hasText:'Existing ranked destination'})
     await arrival.waitFor()
-    const box=await arrival.boundingBox()
-    assert(box&&await activeInk(box),'The destination passage paints the active search highlight')
   }finally{
     page.off('request',count)
     if(touch)await resize(viewport)

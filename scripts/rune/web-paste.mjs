@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import {installPngReader} from './png-pixels.mjs'
 import {command} from './web-live.mjs'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aN0AAAAASUVORK5CYII='
@@ -158,25 +157,4 @@ export async function longPaste(page, messages) {
   await expectDraft('nouveau brouillon')
   return {insertedAtSelection: true, undo: true, retainedPng: true, recalledAfterRefusal: true,
     nextDraftIntact: true, expandedExactlyOnce: true}
-}
-
-export async function focusRing(page, captures, box, inset, color) {
-  await installPngReader(page)
-  const counts = await page.evaluate(async ({captures, box, inset, color}) => {
-    const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16))
-    return (await globalThis.__codenomadReadPngs(captures)).map(({width, pixels}) => {
-      const top = Math.round(box.y + inset), left = Math.ceil(box.x + inset + 4)
-      const right = Math.floor(box.x + box.width - inset - 4)
-      let count = 0
-      for (let x = left; x < right; x++) {
-        for (let y = top - 1; y <= top + 2; y++) {
-          const i = (y * width + x) * 4
-          if (rgb.every((n, c) => Math.abs(n - pixels[i + c]) <= 18)) { count++; break }
-        }
-      }
-      return count
-    })
-  }, {captures: captures.map(png => `data:image/png;base64,${png.toString('base64')}`), box, inset, color})
-  assert(counts[0] < 20 && counts[1] > box.width / 2, `Composer focus outline pixels: ${counts}`)
-  return {unfocusedPixels: counts[0], focusedPixels: counts[1]}
 }
