@@ -12,7 +12,7 @@ Service workers stay disabled in remote previews.
 
 Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in your system browser, where the address refers to your device. To preview it on the project’s server, choose **Open web preview** and enter the URL there.
 
-Save any in-page work, including unsent form entries, before closing the preview. Closing ends the live page; moving a docked preview with **Open here** keeps it running.
+Save any in-page work, including unsent form entries, before closing the preview or choosing **Open here** on a different server. Both actions end the live page.
 
 On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Dock in conversation** or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agents can use the preview even when its floating window is minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked. Detaching and docking keep the page running, including unsent form entries, selected files and the agent’s browser tab.
 
@@ -20,7 +20,7 @@ With startup restoration enabled, activating a tab that had a preview open can r
 
 Remote project previews use the project’s server and show the application URL. Closing the preview or its tab, disconnecting the server, or quitting ends the live page. Unsaved page work is lost. Keep internal loading addresses private.
 
-CodeNomad keeps a separate preview history for each server. If a saved address has no server identity, enter it again on the intended server.
+Reopening a preview restores the saved address and history for that session on that server. If a saved address has no server identity, enter it again on the intended server.
 
 **Open web preview** stays visible for an active conversation. Remote preview access depends on the host’s policy.
 
@@ -36,7 +36,7 @@ If the restart is cancelled, use `codenomad.inspect` with `targets: true` to lis
 
 Native previews share cookies, sign-ins and site storage across projects/sessions within the same desktop engine and profile/configuration scope, separately from the trusted CodeNomad renderer. Logging out of a site in one preview affects other previews using that store. Documents, forms, session storage, navigation histories and automation attachments belong to each session.
 
-Each desktop window can have at most one native preview per session. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it to this tab. A docked preview keeps the live page without reloading. A floating preview closes its old view and opens a fresh docked preview at the saved address. The previous tab then shows the same message. Closing the owning tab ends the live page and frees the preview for another tab.
+Each desktop window can have at most one native preview per session. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it to this tab. On the same server, a direct docked preview keeps the live page. A floating preview reopens docked at the saved address. Closing the owning tab ends the live page and frees the preview for another tab.
 
 When several windows have a preview for the same session, automation prefers an available page, then an active preview, then the window it used most recently.
 

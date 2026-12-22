@@ -96,7 +96,7 @@ start at the last result you can confirm.
 
 ## Desktop automation and validation
 
-- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
+- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [an unexpected address on reopen](BROWSER_AUTOMATION.md#a-closed-preview-reopens-at-an-unexpected-address), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
 - [Native fixtures](NATIVE_FIXTURES.md): isolated OpenCode daemons, the fake npm registry and the fake integration for `scripts/test-*-native.mjs`.
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.
@@ -104,7 +104,7 @@ start at the last result you can confirm.
 - [Desktop updates](TAURI_UPDATER.md#rune): signed updates (`latest-rune.json` / minisign Ed25519), the update feed and Linux AppImage distribution.
 - [Remote Control](REMOTE_CONTROL.md): OpenTunnel transport, pairing and device admission.
 - [Rust backend user-service installation](../packages/server-rs/install/README.md): signed `codenomad-rs` releases, key rotation and unattended Linux/Windows services.
-- [Test conventions](TEST_CONVENTIONS.md): reuse recorded test methods, justify new tooling and document drivers and probes where the project records them.
+- [Test conventions](TEST_CONVENTIONS.md): reuse recorded methods and document new probes. Diagnose [an iOS run ending before simulator tests](TEST_CONVENTIONS.md#an-ios-run-ends-before-the-simulator-tests) or [a native job stopping during restoration](TEST_CONVENTIONS.md#a-native-job-stops-during-restoration).
 - [Rune qualification commands](../scripts/rune/QUALIFICATION.md): headless native checks and latency benchmarks.
 - [Rune web shell packaging](../scripts/rune/web-README.md): WebAssembly bundling, Brotli serving and browser/Android test harnesses.
 - [Vendored crates](../vendor/README.md): vendored crate provenance, local patches, re-qualification, validation commands and override removal criteria.

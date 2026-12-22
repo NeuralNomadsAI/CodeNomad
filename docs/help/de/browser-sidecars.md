@@ -12,7 +12,7 @@ Service Worker bleiben in entfernten Vorschauen deaktiviert.
 
 Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn im Systembrowser. Dort verweist die Adresse auf Ihr Gerät. Für eine Vorschau auf dem Projektserver wählen Sie **Web-Vorschau öffnen** und geben die URL dort ein.
 
-Speichern Sie Arbeit auf der Seite, einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen. Beim Schließen endet die laufende Seite. Beim Verschieben einer angedockten Vorschau mit **Hier öffnen** bleibt sie geöffnet.
+Speichern Sie Ihre Arbeit einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen oder auf einem anderen Server **Hier öffnen** wählen. Beides beendet die laufende Seite.
 
 Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie **In Unterhaltung andocken** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Agenten können die Vorschau auch bei minimiertem Fenster verwenden. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar. Beim Abdocken und Andocken bleiben die Seite, ungesendete Formulareingaben, ausgewählte Dateien und der Browser-Tab des Agenten erhalten.
 
@@ -20,7 +20,7 @@ Ist die Wiederherstellung beim Start aktiviert, kann ein Tab mit zuvor geöffnet
 
 Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Wenn Sie die Vorschau oder den Tab schließen, die Verbindung trennen oder die App beenden, gehen ungespeicherte Eingaben auf der Seite verloren. Halten Sie interne Ladeadressen privat.
 
-Jeder Server hat einen eigenen Vorschauverlauf. Ist einer gespeicherten Adresse kein Server zugeordnet, geben Sie sie auf dem gewünschten Server erneut ein.
+Beim erneuten Öffnen lädt die Vorschau die für diese Sitzung auf diesem Server gespeicherte Adresse und den Verlauf. Ist einer gespeicherten Adresse kein Server zugeordnet, geben Sie sie auf dem gewünschten Server erneut ein.
 
 **Web-Vorschau öffnen** bleibt bei einer aktiven Unterhaltung sichtbar. Der Zugriff auf entfernte Vorschauen richtet sich nach der Richtlinie des Hosts.
 
@@ -36,7 +36,7 @@ Wird der Neustart abgebrochen, listen Sie die offenen Fenster mit `codenomad.ins
 
 Native Vorschauen teilen Cookies, Anmeldungen und Websitespeicher über Projekte/Sitzungen innerhalb derselben Desktop-Engine und desselben Profil-/Konfigurationsbereichs, getrennt vom vertrauenswürdigen CodeNomad-Renderer. Abmelden von einer Website in einer Vorschau betrifft andere Vorschauen desselben Speichers. Dokumente, Formulare, Sitzungsspeicher, Navigationsverläufe und Automatisierungszuordnungen gehören jeweils zur Sitzung.
 
-Jedes Desktop-Fenster kann pro Sitzung höchstens eine native Vorschau haben. Zeigt ein doppelter Tab **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um die Vorschau zu finden, oder **Hier öffnen**, um sie hierher zu verschieben. Bei einer angedockten Vorschau bleibt die laufende Seite ohne Neuladen erhalten. Bei einer schwebenden Vorschau schließt sich die alte Ansicht und eine neue angedockte Vorschau öffnet die gespeicherte Adresse. Der bisherige Tab zeigt dann dieselbe Meldung. Schließen Sie den Tab mit der Vorschau, endet die laufende Seite und ein anderer Tab kann die Vorschau öffnen.
+Jedes Desktop-Fenster kann pro Sitzung höchstens eine native Vorschau haben. Zeigt ein doppelter Tab **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um die Vorschau zu finden, oder **Hier öffnen**, um sie hierher zu verschieben. Auf demselben Server bleibt die Seite in einer direkten, angedockten Vorschau aktiv. Eine schwebende Vorschau öffnet sich angedockt an der gespeicherten Adresse. Schließen Sie den Tab mit der Vorschau, endet die laufende Seite und ein anderer Tab kann die Vorschau öffnen.
 
 Gibt es in mehreren Fenstern eine Vorschau für dieselbe Sitzung, bevorzugt die Automatisierung zuerst eine verfügbare Seite, dann eine aktive Vorschau und schließlich das zuletzt von ihr verwendete Fenster.
 

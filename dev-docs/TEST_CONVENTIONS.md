@@ -26,7 +26,7 @@ On `dev`, [iOS](../.github/workflows/rune-ios.yml),
 [native checks](../.github/workflows/rune-native.yml) each keep their active
 run. Within each [concurrency group](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency),
 the next queued run replaces the pending one. Check the commit of the run
-that reached the simulator. On `rune/ios-*`, a new run on the same branch
+that reached the simulator. On `rune/ios-**`, a new run on the same branch
 can also cancel the active one.
 
 ## A native job stops during restoration

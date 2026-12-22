@@ -12,7 +12,7 @@ Los service workers permanecen desactivados en las vistas previas remotas.
 
 Al pulsar un enlace `localhost` o `127.0.0.1` en una conversación, se abre en el navegador del sistema, donde la dirección apunta a tu dispositivo. Para previsualizarlo en el servidor del proyecto, elige **Abrir vista previa web** e introduce allí la URL.
 
-Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa. Cerrar termina la página activa; mover una vista previa acoplada con **Abrir aquí** la mantiene activa.
+Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa o elegir **Abrir aquí** en otro servidor. Ambas acciones cierran la página activa.
 
 En escritorio, elige **Ventana flotante** en la barra de herramientas de la vista previa para separar la vista previa de la sesión en una ventana flotante mientras el chat permanece visible en la ventana principal. Elige **Acoplar en la conversación** o el botón de vista previa de la cabecera de la conversación para acoplarla de nuevo; cerrar la ventana flotante cierra la vista previa. Los agentes pueden usar la vista previa aunque la ventana flotante esté minimizada. **Modo de comentarios** y el selector **Tamaño del viewport** siguen disponibles cuando la vista previa está acoplada. Al separar y volver a acoplar la vista, se conservan la página, los datos de formularios sin enviar, los archivos seleccionados y la pestaña del agente.
 
@@ -20,7 +20,7 @@ Si activas la restauración al iniciar, al seleccionar una pestaña que tenía l
 
 Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Al cerrar la vista previa o su pestaña, desconectar el servidor o salir, se cierra la página y se pierden los cambios sin guardar. Mantén privadas las direcciones internas.
 
-Cada servidor conserva su propio historial de vistas previas. Si una dirección guardada no tiene un servidor asociado, vuelve a introducirla en el servidor que quieras usar.
+Al volver a abrir la vista previa, se recuperan la dirección y el historial guardados para esa sesión en ese servidor. Si una dirección guardada no tiene un servidor asociado, vuelve a introducirla en el servidor que quieras usar.
 
 **Abrir vista previa web** sigue visible en una conversación activa. El acceso a las vistas previas remotas depende de la política del host.
 
@@ -36,7 +36,7 @@ Si se cancela el reinicio, usa `codenomad.inspect` con `targets: true` para list
 
 Las vistas previas nativas comparten cookies, inicios de sesión y almacenamiento de sitios entre proyectos/sesiones dentro del mismo motor de escritorio y ámbito de perfil/configuración, separados del renderer de confianza de CodeNomad. Cerrar sesión en un sitio desde una vista previa afecta a las demás que usen ese almacén. Documentos, formularios, almacenamiento de sesión, historiales de navegación y vínculos de automatización pertenecen a cada sesión.
 
-Cada ventana de escritorio admite como máximo una vista previa nativa por sesión. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla a esta pestaña. Una vista previa acoplada conserva la página activa sin recargarla. Si es flotante, se cierra la vista anterior y se abre una vista acoplada nueva en la dirección guardada. La pestaña anterior muestra entonces el mismo mensaje. Cerrar la pestaña que contiene la vista previa termina la página activa y libera la vista previa para otra pestaña.
+Cada ventana de escritorio admite como máximo una vista previa nativa por sesión. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla a esta pestaña. En el mismo servidor, una vista previa directa acoplada mantiene la página activa. Una vista flotante se vuelve a abrir acoplada en la dirección guardada. Cerrar la pestaña que contiene la vista previa cierra la página activa y libera la vista previa para otra pestaña.
 
 Si varias ventanas tienen una vista previa de la misma sesión, la automatización da prioridad a una página disponible, después a una vista previa activa y, por último, a la ventana que usó más recientemente.
 
