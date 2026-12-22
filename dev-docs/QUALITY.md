@@ -1,6 +1,23 @@
 # Quality investigations
 
-Start with the decision affected by the change. Find its owner in the [architecture map](architecture.md), then compare the affected code, its callers and the relevant dependency pins with the last revision that exercised the same case. Keep run-specific evidence (revision, platform, tool versions, flags, raw output and limitations) with the change. Keep the decision and the way to reproduce it in the owning developer guide.
+Find the affected decision in the [transition map](TRANSITIONS.md) and its owner in the [architecture map](architecture.md). Compare the code, callers and relevant dependency pins with the last revision that exercised the same case.
+
+## What belongs in a guide?
+
+Ask what a maintainer could get wrong after reading the local code. Keep the
+answer where that decision is made.
+
+| Finding | Where it belongs |
+|---|---|
+| Two components appear to own the same state | Name the owner, the evidence it accepts and what the other component may change in the area guide. |
+| Several failures share a cause | Explain the principle once. Link one representative case and the opposite order. Keep a local exception when it changes the safe action. |
+| A value, call sequence or UI layout changes often | Link the implementation or fixture. Spell out a threshold when crossing it changes the decision. |
+| A run exposed a defect | Keep versions, commands, captures and results with the change. Retain the reproducible condition and expected outcome in the test. |
+
+For example, [lost receipts](TRANSITIONS.md#what-actually-committed) share a
+diagnostic question. Ordinary prompts and Direct replies have different
+retry contracts. Keep each contract with its owner and link to it from the
+comparison. Drop a repeated walkthrough when it adds no decision or evidence.
 
 After moving code or changing scripts, run `bun run check:dev-docs` with the locked dependencies installed. It checks local Markdown file targets in `dev-docs/*.md`, literal repository paths to `.rs`, `.ts` and `.mjs` sources under `packages/`, `crates/` and `scripts/` outside `dist/`, and standalone inline `test:`, `build:` and `check:` script names. Review anchors, abbreviated paths and the actual behavior of the linked code separately.
 
