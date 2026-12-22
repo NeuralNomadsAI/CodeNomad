@@ -1,5 +1,5 @@
 use super::*;
-use crate::{kit, layout};
+use crate::{kit, layout, test_ui::find_node};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 use rune_kit::Button;
 
@@ -496,18 +496,6 @@ fn removing_visible_owner_preserves_the_admitted_selection() {
 fn menu_trigger_exposes_haspopup_expanded_and_controls_in_native_and_web_a11y() {
     let mut rt = runtime();
     let closed_tree = rt.accessibility_json();
-    fn find_node<'a>(
-        node: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_node(child, key))
-    }
     let closed_trigger = find_node(&closed_tree, "actions:trigger").expect("trigger");
     assert_eq!(closed_trigger["role"], "button");
     assert_eq!(closed_trigger["hasPopup"], "menu");

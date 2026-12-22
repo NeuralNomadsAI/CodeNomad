@@ -11,19 +11,10 @@ use crate::shell::{
     },
 };
 use crate::status_panel::{AutomationBadgeTone, goal_collapsed_summary, status_badge_pill};
+use crate::test_ui::find_node as find_a11y;
 use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, el};
 use std::borrow::Cow;
-
-fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
-}
 
 fn find_a11y_by_name<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
     if node.get("name").and_then(Value::as_str) == Some(name) {

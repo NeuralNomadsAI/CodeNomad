@@ -159,20 +159,8 @@ pub fn toast_region<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::find_node as find_a11y;
     use rune::{Cx, Env, Runtime};
-
-    fn find_a11y<'a>(
-        v: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if v["key"] == key {
-            return Some(v);
-        }
-        v["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_a11y(child, key))
-    }
 
     fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
         node["states"]

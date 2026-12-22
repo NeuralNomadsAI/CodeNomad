@@ -3,22 +3,10 @@ use crate::{
     Space,
     button::{Button, confirm_footer},
     layout::{self, Layout},
+    test_ui::find_node as find_a11y,
     window_control::CloseKind,
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, text};
-
-fn find_a11y<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"].as_str() == Some(key) {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
-}
 
 fn has_role_and_name(node: &rune::rune_json::Value, role: &str, name: &str) -> bool {
     if node["role"].as_str() == Some(role) && node["name"].as_str() == Some(name) {

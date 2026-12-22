@@ -33,7 +33,10 @@ pub fn popup_fallback<S: 'static>(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::layout::{self, editor_menu, headless_popup_runtime, popup_menu_look};
+    use crate::{
+        layout::{self, editor_menu, headless_popup_runtime, popup_menu_look},
+        test_ui::find_node as find_a11y,
+    };
     use rune::rune_json::Value;
     use rune::{AppSpec, Cx, Env, Key, KeyEvent, Mods, PopupItem, PopupMenu, col};
 
@@ -70,16 +73,6 @@ mod tests {
         );
         rt.frame(0.0);
         rt
-    }
-
-    fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-        if node.get("key").and_then(Value::as_str) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")?
-            .as_array()?
-            .iter()
-            .find_map(|child| find_a11y(child, key))
     }
 
     fn has_state(node: &Value, state: &str) -> bool {

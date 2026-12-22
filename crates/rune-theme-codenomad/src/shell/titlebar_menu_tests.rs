@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::find_node as find_a11y;
 use rune::rune_json::Value;
 use rune::{Direction, Env, Runtime, col};
 
@@ -15,16 +16,6 @@ struct MenuApp {
     nav_dirs: Vec<bool>,
     skip_tab: bool,
     rtl: bool,
-}
-
-fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
 }
 
 fn has_state(node: &Value, state: &str) -> bool {

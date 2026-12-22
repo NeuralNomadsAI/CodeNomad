@@ -1,16 +1,7 @@
 use super::*;
+use crate::test_ui::find_node as find_a11y;
 use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col};
-
-fn find_a11y<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|c| find_a11y(c, key))
-}
 
 fn has_state(node: &Value, state: &str) -> bool {
     node["states"]

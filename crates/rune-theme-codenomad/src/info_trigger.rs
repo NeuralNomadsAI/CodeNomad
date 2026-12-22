@@ -151,18 +151,9 @@ pub fn link<S: 'static>(label: &str, help: &str, open: impl Fn(&mut S, &mut Tx) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::find_node as find_a11y;
     use rune::rune_json::Value;
     use rune::{Env, Key, KeyEvent, Mods, Runtime, col};
-
-    fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_a11y(child, key))
-    }
 
     fn a11y_states(node: &Value) -> Vec<&str> {
         node["states"]

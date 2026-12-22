@@ -200,6 +200,7 @@ pub fn delete_dialog<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::find_node as find_a11y;
 
     #[test]
     fn delete_session_keeps_both_actions_reachable_with_a_long_title() {
@@ -279,18 +280,6 @@ mod tests {
             for _ in 0..4 {
                 rt.frame(0.016);
             }
-        }
-        fn find_a11y<'a>(
-            node: &'a rune::rune_json::Value,
-            key: &str,
-        ) -> Option<&'a rune::rune_json::Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|c| find_a11y(c, key))
         }
         fn focused_key(rt: &rune::Runtime<ScopeApp>) -> Option<String> {
             rt.elements()

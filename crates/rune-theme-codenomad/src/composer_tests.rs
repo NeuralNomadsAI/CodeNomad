@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout;
+use crate::{layout, test_ui::find_node as find_a11y_by_key};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 use std::rc::Rc;
 
@@ -241,19 +241,6 @@ fn voice_button_renders_spinner_when_transcribing_and_emits_hold_events() {
     rt.update(|s, _| s.state = VoiceButtonState::Transcribing);
     rt.frame(0.02);
     assert!(rt.find("composer-voice-spinner").is_some());
-}
-
-fn find_a11y_by_key<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node.get("key").and_then(rune::rune_json::Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")
-        .and_then(rune::rune_json::Value::as_array)?
-        .iter()
-        .find_map(|child| find_a11y_by_key(child, key))
 }
 
 #[test]

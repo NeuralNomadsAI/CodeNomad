@@ -338,7 +338,10 @@ pub fn job_row<S: 'static>(job: JobRow<'_>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status_panel::{Hints, collect_overlays};
+    use crate::{
+        status_panel::{Hints, collect_overlays},
+        test_ui::find_node as find_key,
+    };
     use rune::{Env, Key, Mods, Runtime, rune_json::Value};
 
     fn collect_roles<'a>(node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {
@@ -555,15 +558,5 @@ mod tests {
             ),
             "Enter must toggle the bounded job details overlay open"
         );
-    }
-
-    fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-        if node.get("key").and_then(Value::as_str) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")
-            .and_then(Value::as_array)?
-            .iter()
-            .find_map(|child| find_key(child, key))
     }
 }

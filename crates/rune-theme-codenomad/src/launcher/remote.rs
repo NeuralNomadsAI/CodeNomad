@@ -173,19 +173,9 @@ pub fn browse_folders_button<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::SERVER;
+    use crate::{launcher::SERVER, test_ui::find_node as node};
     use rune::rune_json::Value;
     use rune::{Env, Runtime};
-
-    fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-        if tree["key"] == key {
-            return Some(tree);
-        }
-        tree["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| node(child, key))
-    }
 
     #[test]
     fn source_button_announces_active_state_after_selection() {

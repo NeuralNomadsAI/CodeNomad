@@ -6,6 +6,7 @@ use crate::composer::{
     },
 };
 use crate::shell::notices::worktrees::{WorktreeOption, delete_dialog};
+use crate::test_ui::find_node as find_a11y_by_key;
 use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit, col};
 
@@ -15,16 +16,6 @@ fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     rt.frame(0.02);
     rt.pointer_up(x, y);
     rt.frame(0.02);
-}
-
-fn find_a11y_by_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")
-        .and_then(Value::as_array)?
-        .iter()
-        .find_map(|child| find_a11y_by_key(child, key))
 }
 
 fn find_a11y_by_name<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {

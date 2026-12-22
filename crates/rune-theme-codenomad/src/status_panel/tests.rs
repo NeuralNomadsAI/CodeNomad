@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout;
+use crate::{layout, test_ui::find_node as find_a11y};
 use rune::{Env, Runtime, TouchPhase, Tx, col};
 
 #[test]
@@ -286,19 +286,6 @@ fn status_section_header_toggles_on_enter_and_space_and_isolates_trailing_contro
         info_clicks: usize,
         drags: usize,
         moves: i8,
-    }
-
-    fn find_a11y<'a>(
-        node: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if node["key"].as_str() == Some(key) {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_a11y(child, key))
     }
 
     let send_key = |rt: &mut Runtime<State>, key: rune::Key| {
