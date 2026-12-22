@@ -1,20 +1,28 @@
-//! Direct channel ("Fil direct") trigger button and integrated inbox -> thread panel.
+//! Direct channel ("Fil direct") trigger button, native desktop window, and adaptive panel.
+mod cards;
+
+pub use cards::{
+    ChoiceAction, DeliveryTone, Filter, MessageCard, ThreadRow, filter_bar, message_card,
+    reply_footer, status_state, thread_row,
+};
+
 use crate::{
     Length, Space, TextRole,
-    button::{Button, ButtonSurface},
     chip::{Chip, ChipTone},
     floating_window::{self, FloatingWindow, ResizeEdge, WindowDrag, WindowResize},
     icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
-    timeline::icons as timeline_icons,
     tokens,
 };
 use rune::{El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use std::rc::Rc;
 
 pub const ANCHOR: &str = "direct-inbox-toggle";
 pub const BADGE_KEY: &str = "direct-inbox-badge";
+pub const WINDOW_KEY: &str = "direct-channel";
 pub const PANEL_KEY: &str = "direct-panel";
+pub const SPLIT_SIDEBAR_KEY: &str = "direct-split-sidebar";
+pub const SPLIT_DETAIL_KEY: &str = "direct-split-detail";
+pub const AGENT_HEADER_KEY: &str = "direct-header-agent";
 pub const DRAG_HANDLE_KEY: &str = "direct-panel-drag";
 pub const RESIZE_LEFT_KEY: &str = "direct-panel-resize-left";
 pub const RESIZE_RIGHT_KEY: &str = "direct-panel-resize-right";
@@ -24,38 +32,41 @@ pub const REPLY_INPUT_KEY: &str = "direct-reply-input";
 pub const REPLY_SEND_KEY: &str = "direct-reply-send";
 
 const MOBILE_BREAKPOINT: f32 = 720.0;
+pub const SPLIT_BREAKPOINT: f32 = 600.0;
+pub const SIDEBAR_WIDTH: f32 = 228.0;
+pub const NATIVE_DEFAULT_SIZE: (f32, f32) = (720.0, 620.0);
+pub const NATIVE_MIN_SIZE: (f32, f32) = (340.0, 420.0);
 pub const DESKTOP_MIN_WIDTH: f32 = 320.0;
 pub const DESKTOP_WIDTH: f32 = 400.0;
 pub const DESKTOP_MAX_WIDTH: f32 = 960.0;
-const BADGE_HEIGHT: f32 = 16.0;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Filter {
-    #[default]
-    All,
-    NeedsReply,
-}
-
-impl Filter {
-    pub const ALL: [Self; 2] = [Self::All, Self::NeedsReply];
-
-    pub const fn key_suffix(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::NeedsReply => "needs-reply",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeliveryTone {
-    Pending,
-    Delivered,
-    Failed,
-}
+pub(super) const BADGE_HEIGHT: f32 = 16.0;
 
 pub fn is_mobile_viewport(width: f32) -> bool {
     width > 0.0 && width <= MOBILE_BREAKPOINT
+}
+
+pub fn is_split_width(width: f32) -> bool {
+    width >= SPLIT_BREAKPOINT
+}
+
+pub fn overlay_is_split(floating: &FloatingWindow, viewport_width: f32) -> bool {
+    if is_mobile_viewport(viewport_width) {
+        return false;
+    }
+    let vw = if viewport_width > 0.0 {
+        viewport_width
+    } else {
+        1100.0
+    };
+    let inset = tokens(layout::dark()).space(Space::Sm).px();
+    let width = floating.width_in(
+        DESKTOP_WIDTH,
+        DESKTOP_MIN_WIDTH,
+        DESKTOP_MAX_WIDTH,
+        vw,
+        inset,
+    );
+    is_split_width(width)
 }
 
 pub fn trigger<S: 'static>(
@@ -83,7 +94,8 @@ pub fn trigger<S: 'static>(
 
 pub struct PanelChrome<'a> {
     pub title: &'a str,
-    pub subtitle_chip: Option<&'a str>,
+    pub agent_label: Option<&'a str>,
+    pub title_is_agent: bool,
     pub unread_badge: Option<(String, String)>,
     pub back_control: Option<El>,
     pub close_control: El,
@@ -117,10 +129,215 @@ pub fn resize_width(floating: &mut FloatingWindow, gesture: WindowResize, tx: &m
     );
 }
 
+fn title_and_agent(title: &str, agent_label: Option<&str>, title_is_agent: bool) -> El {
+    let t = tokens(layout::dark());
+    let sm = t.space(Space::Sm).px();
+    let title_color = if title_is_agent {
+        t.color("message-assistant-border")
+    } else {
+        t.color("text-primary")
+    };
+    let mut heading = text(title)
+        .font(t.text(TextRole::Title))
+        .color(title_color)
+        .truncate()
+        .min_w(0.0)
+        .shrink()
+        .role("heading");
+    if title_is_agent {
+        heading = heading.key(AGENT_HEADER_KEY);
+    }
+    let mut title_row = row().center_y().gap(sm).min_w(0.0).grow(1.0).child(heading);
+    if let Some(agent) = agent_label {
+        title_row = title_row.child(
+            text(agent)
+                .key(AGENT_HEADER_KEY)
+                .font(t.with_weight(t.text_tight(TextRole::Small), "font-weight-semibold"))
+                .color(t.color("message-assistant-border"))
+                .truncate()
+                .min_w(0.0)
+                .shrink(),
+        );
+    }
+    title_row
+}
+
+pub fn thread_header(
+    title: &str,
+    agent_label: Option<&str>,
+    title_is_agent: bool,
+    back_control: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let md = t.space(Space::Md).px();
+    let chrome_h = t.length(Length::Chrome).px();
+
+    let mut header = row()
+        .full_width()
+        .min_h(chrome_h)
+        .px(md)
+        .py(xs)
+        .center_y()
+        .gap(sm)
+        .fill(t.color("surface-chrome"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
+    if let Some(back) = back_control {
+        header = header.child(back);
+    }
+    header.child(title_and_agent(title, agent_label, title_is_agent))
+}
+
+pub fn split_body(
+    sidebar_toolbar: Option<El>,
+    sidebar_items: impl IntoIterator<Item = El>,
+    detail_header: Option<El>,
+    detail_items: impl IntoIterator<Item = El>,
+    detail_footer: Option<El>,
+    stick_bottom: bool,
+) -> El {
+    let t = tokens(layout::dark());
+    let mut sidebar = col()
+        .key(SPLIT_SIDEBAR_KEY)
+        .w(SIDEBAR_WIDTH)
+        .full_height()
+        .min_h(0.0)
+        .fill(t.color("surface-canvas"))
+        .border_sides([0.0, 1.0, 0.0, 0.0], t.color("border-base"));
+    if let Some(bar) = sidebar_toolbar {
+        sidebar = sidebar.child(bar);
+    }
+    let mut sidebar_list = col()
+        .full_width()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .hover_scrollbar();
+    for item in sidebar_items {
+        sidebar_list = sidebar_list.child(item);
+    }
+    sidebar = sidebar.child(sidebar_list);
+
+    let mut detail = col()
+        .key(SPLIT_DETAIL_KEY)
+        .grow(1.0)
+        .min_w(0.0)
+        .full_height()
+        .min_h(0.0)
+        .fill(t.color("surface-canvas"));
+    if let Some(header) = detail_header {
+        detail = detail.child(header);
+    }
+    let mut detail_list = col()
+        .full_width()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom })
+        .hover_scrollbar();
+    for item in detail_items {
+        detail_list = detail_list.child(item);
+    }
+    detail = detail.child(detail_list);
+    if let Some(footer) = detail_footer {
+        detail = detail.child(footer);
+    }
+
+    row()
+        .key("direct-split-body")
+        .full_width()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(sidebar)
+        .child(detail)
+}
+
+pub fn single_column_body(
+    header: Option<El>,
+    toolbar: Option<El>,
+    body_items: impl IntoIterator<Item = El>,
+    footer: Option<El>,
+    stick_bottom: bool,
+) -> El {
+    let t = tokens(layout::dark());
+    let mut container = col()
+        .full_width()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(t.color("surface-canvas"));
+    if let Some(h) = header {
+        container = container.child(h);
+    }
+    if let Some(bar) = toolbar {
+        container = container.child(bar);
+    }
+    let mut list = col()
+        .full_width()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom })
+        .hover_scrollbar();
+    for item in body_items {
+        list = list.child(item);
+    }
+    container = container.child(list);
+    if let Some(foot) = footer {
+        container = container.child(foot);
+    }
+    container
+}
+
+pub fn native_frame<S: 'static>(
+    content: El,
+    on_escape: Option<Box<dyn Fn(&mut S, &mut Tx)>>,
+    on_measure: impl Fn(&mut S, [f32; 4], &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let mut root = col()
+        .key(PANEL_KEY)
+        .full_width()
+        .full_height()
+        .min_h(0.0)
+        .fill(t.color("surface-canvas"))
+        .on_layout_tx(on_measure)
+        .child(content);
+    if let Some(esc) = on_escape {
+        root = root.on_escape(move |s: &mut S, tx: &mut Tx| esc(s, tx));
+    }
+    root
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[allow(clippy::too_many_arguments)]
+pub fn native_window_spec<S: 'static>(
+    title: impl Into<String>,
+    view: fn(&S, &mut rune::Cx<S>) -> El,
+    on_ready: impl FnMut(&rune::WindowHandle) + Send + 'static,
+    on_visibility: fn(&mut S, bool, &mut Tx),
+    on_close_request: fn(&mut S, &mut Tx) -> super::CloseResponse,
+    on_close: fn(&mut S, &mut Tx),
+) -> rune::SharedWindowSpec<S> {
+    super::shared_window(rune::SharedWindowSpec::new(
+        WINDOW_KEY,
+        title,
+        NATIVE_DEFAULT_SIZE,
+        view,
+    ))
+    .min_size(NATIVE_MIN_SIZE)
+    .keep_running()
+    .on_ready(on_ready)
+    .on_visibility(on_visibility)
+    .on_close_request(on_close_request)
+    .on_close(on_close)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn panel<S: 'static>(
     chrome: PanelChrome<'_>,
     body_items: impl IntoIterator<Item = El>,
+    split_content: Option<El>,
     viewport: (f32, f32),
     rtl: bool,
     floating: &FloatingWindow,
@@ -149,26 +366,11 @@ pub fn panel<S: 'static>(
                 .a11y_hidden(),
         );
     }
-    title_row = title_row.child(
-        text(chrome.title)
-            .font(t.text(TextRole::Title))
-            .color(t.color("text-primary"))
-            .truncate()
-            .min_w(0.0)
-            .shrink()
-            .role("heading"),
-    );
-    if let Some(chip) = chrome.subtitle_chip {
-        title_row = title_row.child(
-            Chip::new(chip)
-                .tone(ChipTone::Neutral)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
-    }
+    title_row = title_row.child(title_and_agent(
+        chrome.title,
+        chrome.agent_label,
+        chrome.title_is_agent,
+    ));
     if let Some((count_text, aria_label)) = chrome.unread_badge {
         title_row = title_row.child(
             Chip::new(count_text)
@@ -222,24 +424,33 @@ pub fn panel<S: 'static>(
     };
     let list_max_h = (panel_max_h - overhead).max(120.0);
 
-    let mut frame = crate::window_frame::WindowFrame::new(chrome.title)
-        .key(PANEL_KEY)
-        .header(header)
-        .maybe_child(chrome.toolbar)
-        .child(
-            col()
-                .key("direct-panel-body")
-                .full_width()
-                .max_h(list_max_h)
-                .scroll(ScrollSpec {
-                    stick_bottom: chrome.stick_bottom,
-                })
-                .children(body_items)
-                .hover_scrollbar(),
-        )
-        .maybe_child(chrome.footer)
-        .elevation(crate::window_frame::WindowElevation::Floating)
-        .build();
+    let mut frame = if let Some(split) = split_content {
+        crate::window_frame::WindowFrame::new(chrome.title)
+            .key(PANEL_KEY)
+            .header(header)
+            .child(split.h(list_max_h))
+            .elevation(crate::window_frame::WindowElevation::Floating)
+            .build()
+    } else {
+        crate::window_frame::WindowFrame::new(chrome.title)
+            .key(PANEL_KEY)
+            .header(header)
+            .maybe_child(chrome.toolbar)
+            .child(
+                col()
+                    .key("direct-panel-body")
+                    .full_width()
+                    .max_h(list_max_h)
+                    .scroll(ScrollSpec {
+                        stick_bottom: chrome.stick_bottom,
+                    })
+                    .children(body_items)
+                    .hover_scrollbar(),
+            )
+            .maybe_child(chrome.footer)
+            .elevation(crate::window_frame::WindowElevation::Floating)
+            .build()
+    };
 
     if let Some(escape_action) = on_escape {
         frame = frame.on_escape(move |s: &mut S, tx: &mut Tx| escape_action(s, tx));
@@ -284,379 +495,4 @@ pub fn panel<S: 'static>(
             .modal_tx(true, on_close)
             .raise()
     }
-}
-
-pub fn filter_bar<S: 'static>(
-    group_label: &str,
-    active: Filter,
-    labels: [(Filter, &str); 2],
-    select: impl Fn(&mut S, Filter, &mut Tx) + Clone + 'static,
-) -> El {
-    crate::segmented::filter_bar(
-        "direct-filter-bar",
-        "direct-filter-",
-        group_label,
-        active,
-        labels,
-        Filter::key_suffix,
-        false,
-        select,
-    )
-}
-
-pub struct ThreadRow<'a> {
-    pub id: &'a str,
-    pub title: &'a str,
-    pub label: Option<&'a str>,
-    pub preview: &'a str,
-    pub time: &'a str,
-    pub unread_count: u32,
-    pub needs_reply: bool,
-    pub needs_reply_label: &'a str,
-    pub unread_aria: Option<String>,
-}
-
-pub fn thread_row<S: 'static>(
-    item: ThreadRow<'_>,
-    on_open: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let xxs = t.space(Space::Xxs).px();
-    let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
-    let md = t.space(Space::Md).px();
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-
-    let mut top = row().full_width().center_y().gap(xs).min_w(0.0);
-    top = top.child(
-        text(item.title)
-            .font(t.with_weight(t.text(TextRole::Body), "font-weight-medium"))
-            .color(t.color("text-primary"))
-            .truncate()
-            .grow(1.0)
-            .min_w(0.0),
-    );
-    if let Some(lbl) = item.label {
-        top = top.child(
-            Chip::new(lbl)
-                .tone(ChipTone::Neutral)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
-    }
-    if item.needs_reply {
-        top = top.child(
-            Chip::new(item.needs_reply_label)
-                .tone(ChipTone::AccentSolid)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
-    }
-    if item.unread_count > 0 {
-        let count_text = if item.unread_count > 9 {
-            "9+".into()
-        } else {
-            item.unread_count.to_string()
-        };
-        let mut badge = Chip::new(count_text)
-            .tone(ChipTone::AccentSoft)
-            .padding(xs, 0.0)
-            .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0));
-        if let Some(aria) = item.unread_aria {
-            badge = badge.a11y_label(aria).hide_inner_text();
-        }
-        top = top.child(
-            badge
-                .build()
-                .min_w(BADGE_HEIGHT)
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
-    }
-
-    let bottom = row()
-        .full_width()
-        .center_y()
-        .gap(sm)
-        .min_w(0.0)
-        .child(
-            text(item.preview)
-                .font(t.text_tight(TextRole::Small))
-                .color(t.color("text-secondary"))
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .child(
-            text(item.time)
-                .font(t.text_tight(TextRole::Small))
-                .color(t.color("text-muted")),
-        );
-
-    let open_act = Rc::new(on_open);
-    let open_press = open_act.clone();
-    col()
-        .key(format!("direct-thread-row-{}", item.id))
-        .full_width()
-        .px(md)
-        .py(sm)
-        .gap(xxs)
-        .fill(t.color("surface-canvas"))
-        .hover(t.color("surface-interactive-hover"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .role("button")
-        .cursor(rune::Cursor::Pointer)
-        .focusable(true)
-        // Named from its content: a label would hide the badges, preview and time.
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| open_press(s, tx))
-        .on_key(crate::primitives::enter_or_space_action(open_act))
-        .child(top)
-        .child(bottom)
-}
-
-pub struct ChoiceAction<S> {
-    pub id: String,
-    pub label: String,
-    pub disabled: bool,
-    pub invoke: Box<dyn Fn(&mut S, &mut Tx)>,
-}
-
-pub struct MessageCard<'a, S> {
-    pub id: &'a str,
-    pub from_user: bool,
-    pub author: &'a str,
-    pub kind_badge: Option<&'a str>,
-    pub source_badge: Option<String>,
-    pub body: &'a str,
-    pub time: &'a str,
-    pub delivery: Option<(DeliveryTone, &'a str)>,
-    pub retry_label: Option<&'a str>,
-    pub retry_disabled: bool,
-    pub on_retry: Option<Box<dyn Fn(&mut S, &mut Tx)>>,
-    pub choices: Vec<ChoiceAction<S>>,
-}
-
-pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
-    let t = tokens(layout::dark());
-    let xxs = t.space(Space::Xxs).px();
-    let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
-    let md = t.space(Space::Md).px();
-    let (glyph, bg, accent) = if card.from_user {
-        (
-            &timeline_icons::USER,
-            crate::palettes::mix_oklab_color(
-                t.color("message-user-bg"),
-                0.5,
-                t.color("surface-canvas"),
-            ),
-            t.color("message-user-border"),
-        )
-    } else {
-        (
-            &timeline_icons::BOT,
-            t.color("surface-canvas"),
-            t.color("message-assistant-border"),
-        )
-    };
-    let author_icon = icon(glyph, t.length(Length::Icon).px())
-        .key(format!("direct-msg-author-{}", card.id))
-        .color(accent)
-        .role("img")
-        .label(card.author);
-
-    let mut meta = row()
-        .full_width()
-        .center_y()
-        .gap(xs)
-        .wrap()
-        .child(author_icon);
-    if let Some(kind) = card.kind_badge {
-        meta = meta.child(
-            Chip::new(kind)
-                .tone(ChipTone::AccentSoft)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
-    }
-    if let Some(src) = card.source_badge {
-        meta = meta.child(
-            Chip::new(src)
-                .tone(ChipTone::Neutral)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
-    }
-    if let Some((tone, label)) = card.delivery {
-        let chip_tone = match tone {
-            DeliveryTone::Pending => ChipTone::Neutral,
-            DeliveryTone::Delivered => ChipTone::Success,
-            DeliveryTone::Failed => ChipTone::Danger,
-        };
-        meta = meta.child(
-            Chip::new(label)
-                .tone(chip_tone)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
-    }
-    meta = meta.child(
-        text(card.time)
-            .font(t.text_tight(TextRole::Small))
-            .color(t.color("text-muted")),
-    );
-
-    let mut inner = col()
-        .key(format!("direct-msg-{}", card.id))
-        .full_width()
-        .px(md)
-        .py(sm)
-        .gap(xs)
-        .fill(bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(meta)
-        .child(
-            text(card.body)
-                .font(t.text(TextRole::Body))
-                .color(t.color("text-primary"))
-                .wrap_anywhere(),
-        );
-
-    if !card.choices.is_empty() {
-        let mut choices_row = row().full_width().gap(xs).wrap().pt(xxs);
-        for choice in card.choices {
-            let key = format!("direct-choice-{}-{}", card.id, choice.id);
-            let invoke = choice.invoke;
-            let btn = Button::secondary(&choice.label)
-                .key(key)
-                .control_size(rune_kit::ControlSize::Small)
-                .surface(ButtonSurface::Outline)
-                .disabled(choice.disabled)
-                .on_press_tx(move |s: &mut S, tx| invoke(s, tx))
-                .build();
-            choices_row = choices_row.child(btn);
-        }
-        inner = inner.child(choices_row);
-    }
-
-    if let (Some(label), Some(on_retry)) = (card.retry_label, card.on_retry) {
-        let retry_btn = Button::secondary(label)
-            .key(format!("direct-retry-{}", card.id))
-            .control_size(rune_kit::ControlSize::Small)
-            .surface(ButtonSurface::Outline)
-            .disabled(card.retry_disabled)
-            .on_press_tx(move |s: &mut S, tx| on_retry(s, tx))
-            .build();
-        inner = inner.child(row().pt(xxs).child(retry_btn));
-    }
-
-    inner
-}
-
-pub fn reply_footer<S: 'static>(
-    input: rune_kit::TextInput,
-    send_label: &str,
-    send_disabled: bool,
-    error: Option<&str>,
-    on_send: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark_mode = layout::dark();
-    let touch = layout::touch_controls();
-    let t = tokens(dark_mode);
-    let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
-    let md = t.space(Space::Md).px();
-
-    let send_btn = IconButton::action(&super::icons::FORWARD, send_label)
-        .profile(IconButtonProfile::Compact)
-        .key(REPLY_SEND_KEY)
-        .help(send_label)
-        .mirror_in_rtl(true)
-        .disabled(send_disabled)
-        .activate_on_space(true)
-        .on_press_tx(on_send)
-        .build();
-
-    let mut input = input.width(None).trailing(send_btn);
-    if touch {
-        input = input
-            .large()
-            .height(t.length(Length::TouchTarget).px() + 2.0);
-    }
-    let field = input
-        .build(&crate::field_kit(dark_mode))
-        .key(REPLY_INPUT_KEY)
-        .min_w(0.0);
-
-    let mut box_el = col()
-        .key("direct-reply-footer")
-        .full_width()
-        .px(md)
-        .py(sm)
-        .gap(xs)
-        .fill(t.color("surface-chrome"))
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-divider"));
-
-    if let Some(err) = error {
-        box_el = box_el.child(
-            text(err)
-                .key("direct-reply-error")
-                .font(t.text_tight(TextRole::Small))
-                .color(t.color("status-error"))
-                .wrap_anywhere(),
-        );
-    }
-    box_el.child(field)
-}
-
-pub fn status_state<S: 'static>(
-    key: &str,
-    message: &str,
-    retry: Option<(&str, Box<dyn Fn(&mut S, &mut Tx)>)>,
-) -> El {
-    let t = tokens(layout::dark());
-    let sm = t.space(Space::Sm).px();
-    let lg = t.space(Space::Lg).px();
-
-    let mut container = col()
-        .key(key)
-        .full_width()
-        .px(lg)
-        .py(lg)
-        .gap(sm)
-        .center()
-        .child(
-            text(message)
-                .font(t.text(TextRole::Body))
-                .color(t.color("text-muted"))
-                .wrap_anywhere(),
-        );
-    if let Some((label, invoke)) = retry {
-        container = container.child(
-            Button::secondary(label)
-                .key("direct-reload-retry")
-                .control_size(rune_kit::ControlSize::Small)
-                .surface(ButtonSurface::Outline)
-                .on_press_tx(move |s: &mut S, tx| invoke(s, tx))
-                .build(),
-        );
-    }
-    container
 }

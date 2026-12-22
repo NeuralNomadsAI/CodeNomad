@@ -69,6 +69,7 @@ pub(crate) fn run_app() {
             files::html_preview::close(s);
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             files::detached::shutdown(s);
+            shell::direct::shutdown(s);
             preview::close_all(s);
             settings::close(s);
             workspace::finish(s, tx);

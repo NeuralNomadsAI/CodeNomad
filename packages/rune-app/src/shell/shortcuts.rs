@@ -53,7 +53,7 @@ fn other_modal_open(s: &State) -> bool {
         || super::tab_rename::is_open(s)
         || super::command_palette::is_open(s)
         || notifications::history_open(s)
-        || super::direct::is_open(s)
+        || super::direct::blocks_shell_shortcuts(s)
         || crate::files::modal_open(s)
         || crate::git::modal_open(s)
         || workspace::mission_confirmation(s).is_some()

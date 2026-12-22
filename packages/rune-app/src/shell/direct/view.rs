@@ -1,7 +1,8 @@
-//! Direct channel ("Fil direct") trigger buttons and integrated inbox -> thread overlay.
+//! Direct channel ("Fil direct") trigger buttons, native window view, and adaptive overlay.
 use super::{
     View, active_backend, back_to_inbox, latest_unanswered_agent_message, open_thread,
     request_reload, retry_failed_message, submit_choice_reply, submit_draft_reply, unread_count,
+    window,
 };
 use crate::{State, screen, strings::t};
 use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
@@ -41,17 +42,34 @@ fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
     )
 }
 
+pub(super) fn is_split_active(s: &State) -> bool {
+    if window::is_hosting(s) {
+        return window::is_split(s);
+    }
+    theme::overlay_is_split(&s.shell.direct.floating, s.shell.direct.viewport.0)
+}
+
 pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
-    if !s.shell.direct.opened {
+    let was_open = s.shell.direct.opened;
+    if !was_open {
         s.shell.direct.opened = true;
         let has_backend = active_backend(s).is_some();
         if has_backend && (!s.shell.direct.list_loaded || s.shell.direct.list_error) {
             s.shell.direct.list_dirty = true;
         }
-        if let View::Thread(id) = &s.shell.direct.view {
-            if has_backend {
-                s.shell.direct.thread_dirty = Some(id.clone());
-            }
+        if let View::Thread(id) = &s.shell.direct.view
+            && has_backend
+        {
+            s.shell.direct.thread_dirty = Some(id.clone());
+        }
+    }
+    if window::available(s) {
+        window::open_or_focus(s, tx);
+        tx.instant();
+        return;
+    }
+    if !was_open {
+        if matches!(s.shell.direct.view, View::Thread(_)) && !is_split_active(s) {
             tx.focus_when_shown(theme::BACK_KEY, tx.focus_visible());
         } else {
             tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
@@ -61,12 +79,26 @@ pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
+    let hosted_native = window::available(s);
     s.shell.direct.opened = false;
     s.shell.direct.thread_in_flight = None;
     s.shell.direct.rendered_last_message.borrow_mut().take();
     s.shell.direct.read_wake_sent.borrow_mut().take();
-    let anchor = anchor_key(s);
-    tx.return_focus(anchor, tx.focus_visible());
+    if hosted_native {
+        window::hide(s);
+    } else {
+        let anchor = anchor_key(s);
+        tx.return_focus(anchor, tx.focus_visible());
+    }
+    tx.instant();
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn close_from_native(s: &mut State, tx: &mut Tx) {
+    s.shell.direct.opened = false;
+    s.shell.direct.thread_in_flight = None;
+    s.shell.direct.rendered_last_message.borrow_mut().take();
+    s.shell.direct.read_wake_sent.borrow_mut().take();
     tx.instant();
 }
 
@@ -75,15 +107,77 @@ fn anchor_key(s: &State) -> &'static str {
 }
 
 pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
-    if !s.shell.direct.opened {
+    if !s.shell.direct.opened || window::is_hosting(s) {
         return;
     }
     let scope = s.input_scope.clone();
     let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
-    match &s.shell.direct.view {
-        View::Inbox => render_inbox(s, &scope, rtl, output),
-        View::Thread(thread_id) => render_thread(s, thread_id, &scope, rtl, output),
+    if is_split_active(s) {
+        render_split_overlay(s, &scope, rtl, output);
+        return;
     }
+    match &s.shell.direct.view {
+        View::Inbox => render_inbox_overlay(s, &scope, rtl, output),
+        View::Thread(thread_id) => render_thread_overlay(s, thread_id, &scope, rtl, output),
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn render_native_window(s: &State) -> El {
+    let scope = s.input_scope.clone();
+    let split = window::is_split(s);
+    let (content, on_escape) = if split {
+        let active_id = match &s.shell.direct.view {
+            View::Thread(id) => Some(id.as_str()),
+            View::Inbox => None,
+        };
+        let sidebar_toolbar = Some(build_filter_toolbar(s, &scope));
+        let sidebar_items = build_inbox_items(s, &scope, active_id);
+        let (detail_header, detail_items, detail_footer, stick_bottom) =
+            build_split_detail(s, active_id, &scope);
+        (
+            theme::split_body(
+                sidebar_toolbar,
+                sidebar_items,
+                detail_header,
+                detail_items,
+                detail_footer,
+                stick_bottom,
+            ),
+            None,
+        )
+    } else {
+        match &s.shell.direct.view {
+            View::Inbox => {
+                s.shell.direct.rendered_last_message.borrow_mut().take();
+                let toolbar = Some(build_filter_toolbar(s, &scope));
+                let items = build_inbox_items(s, &scope, None);
+                (
+                    theme::single_column_body(None, toolbar, items, None, false),
+                    None,
+                )
+            }
+            View::Thread(thread_id) => {
+                let (header_info, items, footer) = build_thread_parts(s, thread_id, &scope);
+                let back = Some(theme::back_button(
+                    t("direct.back"),
+                    screen::action_tx(&scope, back_to_inbox),
+                ));
+                let header = Some(theme::thread_header(
+                    header_info.title,
+                    header_info.agent_label,
+                    header_info.title_is_agent,
+                    back,
+                ));
+                (
+                    theme::single_column_body(header, None, items, Some(footer), true),
+                    Some(Box::new(screen::action_tx(&scope, back_to_inbox))
+                        as Box<dyn Fn(&mut State, &mut Tx)>),
+                )
+            }
+        }
+    };
+    theme::native_frame(content, on_escape, window::measure_width)
 }
 
 fn on_drag(
@@ -109,29 +203,27 @@ fn on_resize(
     }
 }
 
-fn render_inbox(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<El>) {
-    s.shell.direct.rendered_last_message.borrow_mut().take();
-    let unread_chip =
-        crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
+fn build_filter_toolbar(s: &State, scope: &std::rc::Rc<()>) -> El {
     let labels = [
         (theme::Filter::All, t("direct.filter.all")),
         (theme::Filter::NeedsReply, t("direct.filter.needsReply")),
     ];
-    let toolbar = Some(theme::filter_bar(
-        t("direct.filter.label"),
-        s.shell.direct.filter,
-        labels,
-        {
-            let scope = scope.clone();
-            move |s: &mut State, filter, tx| {
-                if s.current_scope(&scope) {
-                    s.shell.direct.filter = filter;
-                    tx.instant();
-                }
+    theme::filter_bar(t("direct.filter.label"), s.shell.direct.filter, labels, {
+        let scope = scope.clone();
+        move |s: &mut State, filter, tx| {
+            if s.current_scope(&scope) {
+                s.shell.direct.filter = filter;
+                tx.instant();
             }
-        },
-    ));
+        }
+    })
+}
 
+fn build_inbox_items(
+    s: &State,
+    scope: &std::rc::Rc<()>,
+    active_thread_id: Option<&str>,
+) -> Vec<El> {
     let filtered: Vec<_> = s
         .shell
         .direct
@@ -143,7 +235,7 @@ fn render_inbox(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<
         })
         .collect();
 
-    let body_items = if s.shell.direct.is_loading_list() && filtered.is_empty() {
+    if s.shell.direct.is_loading_list() && filtered.is_empty() {
         vec![theme::status_state::<State>(
             "direct-inbox-loading",
             t("direct.loading"),
@@ -183,12 +275,15 @@ fn render_inbox(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<
                 let unread_aria = (thread.unread_count > 0).then(|| {
                     crate::shell::tab_strip_menu::unread_label(thread.unread_count, "direct.unread")
                 });
+                let header = split_title_and_agent(&thread.title, thread.label.as_deref());
                 let scope = scope.clone();
                 theme::thread_row(
                     theme::ThreadRow {
                         id: &thread.id,
-                        title: thread_display_title(&thread.title, thread.label.as_deref()),
-                        label: thread.label.as_deref(),
+                        title: header.title,
+                        label: header.agent_label,
+                        title_is_agent: header.title_is_agent,
+                        active: active_thread_id == Some(thread.id.as_str()),
                         preview,
                         time: &time,
                         unread_count: thread.unread_count,
@@ -204,47 +299,88 @@ fn render_inbox(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<
                 )
             })
             .collect()
-    };
-
-    output.push(theme::panel(
-        theme::PanelChrome {
-            title: t("direct.title"),
-            subtitle_chip: None,
-            unread_badge: unread_chip,
-            back_control: None,
-            close_control: close_button(CloseKind::Window, t("direct.close"), close)
-                .key(theme::CLOSE_KEY),
-            toolbar,
-            footer: None,
-            stick_bottom: false,
-        },
-        body_items,
-        s.shell.direct.viewport,
-        rtl,
-        &s.shell.direct.floating,
-        on_drag(scope),
-        on_resize(scope),
-        close,
-        None,
-    ));
+    }
 }
 
-fn render_thread(
+struct ThreadHeaderInfo<'a> {
+    title: &'a str,
+    agent_label: Option<&'a str>,
+    title_is_agent: bool,
+}
+
+fn split_title_and_agent<'a>(title: &'a str, label: Option<&'a str>) -> ThreadHeaderInfo<'a> {
+    let trimmed_title = title.trim();
+    let trimmed_label = label.map(str::trim).filter(|s| !s.is_empty());
+    match (trimmed_title.is_empty(), trimmed_label) {
+        (false, Some(lbl)) if lbl == trimmed_title => ThreadHeaderInfo {
+            title: trimmed_title,
+            agent_label: None,
+            title_is_agent: true,
+        },
+        (false, lbl) => ThreadHeaderInfo {
+            title: trimmed_title,
+            agent_label: lbl,
+            title_is_agent: false,
+        },
+        (true, Some(lbl)) => ThreadHeaderInfo {
+            title: lbl,
+            agent_label: None,
+            title_is_agent: true,
+        },
+        (true, None) => ThreadHeaderInfo {
+            title: t("direct.title"),
+            agent_label: None,
+            title_is_agent: false,
+        },
+    }
+}
+
+fn build_split_detail(
     s: &State,
+    active_id: Option<&str>,
+    scope: &std::rc::Rc<()>,
+) -> (Option<El>, Vec<El>, Option<El>, bool) {
+    let Some(thread_id) = active_id else {
+        s.shell.direct.rendered_last_message.borrow_mut().take();
+        return (
+            None,
+            vec![theme::status_state::<State>(
+                "direct-split-empty",
+                t("direct.title"),
+                None,
+            )],
+            None,
+            false,
+        );
+    };
+    let (header_info, items, footer) = build_thread_parts(s, thread_id, scope);
+    let header = Some(theme::thread_header(
+        header_info.title,
+        header_info.agent_label,
+        header_info.title_is_agent,
+        None,
+    ));
+    (header, items, Some(footer), true)
+}
+
+fn build_thread_parts<'a>(
+    s: &'a State,
     thread_id: &str,
     scope: &std::rc::Rc<()>,
-    rtl: bool,
-    output: &mut Vec<El>,
-) {
+) -> (ThreadHeaderInfo<'a>, Vec<El>, El) {
     let summary = s.shell.direct.threads.iter().find(|t| t.id == thread_id);
     let detail = s.shell.direct.details.get(thread_id);
-    let title = detail
-        .map(|d| thread_display_title(&d.title, d.label.as_deref()))
-        .or_else(|| summary.map(|t| thread_display_title(&t.title, t.label.as_deref())))
-        .unwrap_or_else(|| t("direct.title"));
-    let label = detail
-        .and_then(|d| d.label.as_deref())
-        .or_else(|| summary.and_then(|t| t.label.as_deref()));
+    let header_info = if let Some(d) = detail {
+        split_title_and_agent(&d.title, d.label.as_deref())
+    } else if let Some(t_sum) = summary {
+        split_title_and_agent(&t_sum.title, t_sum.label.as_deref())
+    } else {
+        ThreadHeaderInfo {
+            title: t("direct.title"),
+            agent_label: None,
+            title_is_agent: false,
+        }
+    };
 
     let sending = s.shell.direct.is_sending(thread_id);
     let body_items = if let Some(thread) = detail {
@@ -327,14 +463,100 @@ fn render_thread(
         .as_ref()
         .filter(|(tid, _)| tid == thread_id)
         .map(|(_, key)| t(key));
-    let footer = Some(theme::reply_footer(
+    let footer = theme::reply_footer(
         input,
         t("direct.reply.send"),
         send_disabled,
         send_err,
         screen::action_tx(scope, submit_draft_reply),
-    ));
+    );
+    (header_info, body_items, footer)
+}
 
+fn render_split_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<El>) {
+    let unread_chip =
+        crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
+    let active_id = match &s.shell.direct.view {
+        View::Thread(id) => Some(id.as_str()),
+        View::Inbox => None,
+    };
+    let sidebar_toolbar = Some(build_filter_toolbar(s, scope));
+    let sidebar_items = build_inbox_items(s, scope, active_id);
+    let (detail_header, detail_items, detail_footer, stick_bottom) =
+        build_split_detail(s, active_id, scope);
+    let split = theme::split_body(
+        sidebar_toolbar,
+        sidebar_items,
+        detail_header,
+        detail_items,
+        detail_footer,
+        stick_bottom,
+    );
+    output.push(theme::panel(
+        theme::PanelChrome {
+            title: t("direct.title"),
+            agent_label: None,
+            title_is_agent: false,
+            unread_badge: unread_chip,
+            back_control: None,
+            close_control: close_button(CloseKind::Window, t("direct.close"), close)
+                .key(theme::CLOSE_KEY),
+            toolbar: None,
+            footer: None,
+            stick_bottom: false,
+        },
+        Vec::new(),
+        Some(split),
+        s.shell.direct.viewport,
+        rtl,
+        &s.shell.direct.floating,
+        on_drag(scope),
+        on_resize(scope),
+        close,
+        None,
+    ));
+}
+
+fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<El>) {
+    s.shell.direct.rendered_last_message.borrow_mut().take();
+    let unread_chip =
+        crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
+    let toolbar = Some(build_filter_toolbar(s, scope));
+    let body_items = build_inbox_items(s, scope, None);
+
+    output.push(theme::panel(
+        theme::PanelChrome {
+            title: t("direct.title"),
+            agent_label: None,
+            title_is_agent: false,
+            unread_badge: unread_chip,
+            back_control: None,
+            close_control: close_button(CloseKind::Window, t("direct.close"), close)
+                .key(theme::CLOSE_KEY),
+            toolbar,
+            footer: None,
+            stick_bottom: false,
+        },
+        body_items,
+        None,
+        s.shell.direct.viewport,
+        rtl,
+        &s.shell.direct.floating,
+        on_drag(scope),
+        on_resize(scope),
+        close,
+        None,
+    ));
+}
+
+fn render_thread_overlay(
+    s: &State,
+    thread_id: &str,
+    scope: &std::rc::Rc<()>,
+    rtl: bool,
+    output: &mut Vec<El>,
+) {
+    let (header_info, body_items, footer) = build_thread_parts(s, thread_id, scope);
     let back = Some(theme::back_button(
         t("direct.back"),
         screen::action_tx(scope, back_to_inbox),
@@ -342,17 +564,19 @@ fn render_thread(
 
     output.push(theme::panel(
         theme::PanelChrome {
-            title,
-            subtitle_chip: label,
+            title: header_info.title,
+            agent_label: header_info.agent_label,
+            title_is_agent: header_info.title_is_agent,
             unread_badge: None,
             back_control: back,
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar: None,
-            footer,
+            footer: Some(footer),
             stick_bottom: true,
         },
         body_items,
+        None,
         s.shell.direct.viewport,
         rtl,
         &s.shell.direct.floating,
@@ -387,13 +611,9 @@ fn build_message_card(
     };
     let source_badge = msg.source_ref.as_ref().map(format_source_ref);
     let time = format_hhmm(msg.created_at);
-    let delivery = msg.delivery.as_ref().map(|d| match d.status {
-        DeliveryStatus::Pending => (theme::DeliveryTone::Pending, t("direct.delivery.pending")),
-        DeliveryStatus::Delivered => (
-            theme::DeliveryTone::Delivered,
-            t("direct.delivery.delivered"),
-        ),
-        DeliveryStatus::Failed => (theme::DeliveryTone::Failed, t("direct.delivery.failed")),
+    let delivery = msg.delivery.as_ref().and_then(|d| match d.status {
+        DeliveryStatus::Failed => Some((theme::DeliveryTone::Failed, t("direct.delivery.failed"))),
+        DeliveryStatus::Pending | DeliveryStatus::Delivered => None,
     });
     let is_failed = msg
         .delivery
@@ -477,18 +697,6 @@ fn thread_agent_author<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
         .unwrap_or_else(|| t("missions.control.execution.agent"))
 }
 
-fn thread_display_title<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
-    let trimmed = title.trim();
-    if !trimmed.is_empty() {
-        trimmed
-    } else {
-        label
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| t("direct.title"))
-    }
-}
-
 fn format_source_ref(source: &SourceRef) -> String {
     let short_id: String = source.id.chars().take(12).collect();
     if source.kind == "mission-run" {
@@ -499,25 +707,6 @@ fn format_source_ref(source: &SourceRef) -> String {
 }
 
 fn format_hhmm(epoch_ms: u64) -> String {
-    if epoch_ms == 0 {
-        return String::new();
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(epoch_ms as f64));
-        if date.get_time().is_nan() {
-            return String::new();
-        }
-        format!("{:02}:{:02}", date.get_hours(), date.get_minutes())
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let secs = (epoch_ms / 1000) as i64;
-        if let Some((_, _, _, hours, minutes)) = codenomad_host_process::local_clock(secs) {
-            format!("{hours:02}:{minutes:02}")
-        } else {
-            let total_minutes = (epoch_ms / 60_000) % (24 * 60);
-            format!("{:02}:{:02}", total_minutes / 60, total_minutes % 60)
-        }
-    }
+    let mins = (epoch_ms / 60_000) % (24 * 60);
+    format!("{:02}:{:02}", mins / 60, mins % 60)
 }

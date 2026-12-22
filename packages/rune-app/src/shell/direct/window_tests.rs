@@ -227,8 +227,8 @@ fn desktop_window_drags_resizes_guards_scope_and_keeps_keyboard_and_a11y() {
     settle(&mut rt);
 
     // Widen from the left edge while pinning the right edge and preserving focus.
-    drag_at(&mut rt, lx0, hy0, -160.0, 0.0);
-    let lx1 = lx0 - 160.0;
+    drag_at(&mut rt, lx0, hy0, -100.0, 0.0);
+    let lx1 = lx0 - 100.0;
     moved(&rt, theme::RESIZE_LEFT_KEY, (lx0, hy0), (lx1, hy0));
     hit(&rt, rx0, hy0, theme::RESIZE_RIGHT_KEY);
     assert_eq!(rt.presented_focus_key(), Some(theme::CLOSE_KEY));
@@ -243,9 +243,9 @@ fn desktop_window_drags_resizes_guards_scope_and_keeps_keyboard_and_a11y() {
     hit(&rt, rx2, hy2, theme::RESIZE_RIGHT_KEY);
     assert_eq!(rt.presented_focus_key(), Some(theme::CLOSE_KEY));
 
-    // Widen from the right edge while pinning the left edge.
-    drag_at(&mut rt, rx2, hy2, 120.0, 0.0);
-    let rx3 = rx2 + 120.0;
+    // Widen from the right edge while pinning the left edge (still below split breakpoint).
+    drag_at(&mut rt, rx2, hy2, 60.0, 0.0);
+    let rx3 = rx2 + 60.0;
     moved(&rt, theme::RESIZE_RIGHT_KEY, (rx2, hy2), (rx3, hy2));
     hit(&rt, lx2, hy2, theme::RESIZE_LEFT_KEY);
 
@@ -321,9 +321,9 @@ fn first_gesture_cancel_non_finite_delta_and_double_click_reset() {
         Some(true),
     );
     let (lx, rx, bx, by) = thread_anchors(&rt);
-    begin_drag(&mut rt, lx, by, -240.0, 0.0);
-    moved(&rt, theme::RESIZE_LEFT_KEY, (lx, by), (lx - 240.0, by));
-    moved(&rt, theme::BACK_KEY, (bx, by), (bx - 240.0, by));
+    begin_drag(&mut rt, lx, by, -160.0, 0.0);
+    moved(&rt, theme::RESIZE_LEFT_KEY, (lx, by), (lx - 160.0, by));
+    moved(&rt, theme::BACK_KEY, (bx, by), (bx - 160.0, by));
     hit(&rt, rx, by, theme::RESIZE_RIGHT_KEY);
 
     rt.update(|s, tx| {
@@ -336,8 +336,8 @@ fn first_gesture_cancel_non_finite_delta_and_double_click_reset() {
         }
     });
     rt.frame(1.0 / 60.0);
-    hit(&rt, lx - 240.0, by, theme::RESIZE_LEFT_KEY);
-    hit(&rt, bx - 240.0, by, theme::BACK_KEY);
+    hit(&rt, lx - 160.0, by, theme::RESIZE_LEFT_KEY);
+    hit(&rt, bx - 160.0, by, theme::BACK_KEY);
 
     rt.cancel_pointer();
     rt.frame(1.0 / 60.0);
@@ -402,13 +402,13 @@ fn authors_hebrew_rtl_gestures_and_mobile_sheet_actions() {
     moved(&he, theme::DRAG_HANDLE_KEY, (hx, hy), (hx + 220.0, hy2));
     moved(&he, theme::BACK_KEY, (bx, by), (bx + 220.0, by + 90.0));
 
-    drag_at(&mut he, lx2, hy2, -120.0, 0.0);
-    let lx3 = lx2 - 120.0;
+    drag_at(&mut he, lx2, hy2, -100.0, 0.0);
+    let lx3 = lx2 - 100.0;
     moved(&he, theme::RESIZE_LEFT_KEY, (lx2, hy2), (lx3, hy2));
     hit(&he, rx2, hy2, theme::RESIZE_RIGHT_KEY);
 
-    drag_at(&mut he, rx2, hy2, 180.0, 0.0);
-    moved(&he, theme::RESIZE_RIGHT_KEY, (rx2, hy2), (rx2 + 180.0, hy2));
+    drag_at(&mut he, rx2, hy2, 60.0, 0.0);
+    moved(&he, theme::RESIZE_RIGHT_KEY, (rx2, hy2), (rx2 + 60.0, hy2));
     hit(&he, lx3, hy2, theme::RESIZE_LEFT_KEY);
     he.click(theme::BACK_KEY);
     assert_eq!(he.state.shell.direct.view, View::Inbox);
@@ -445,4 +445,146 @@ fn authors_hebrew_rtl_gestures_and_mobile_sheet_actions() {
     assert_eq!(mobile.state.shell.direct.view, View::Inbox);
     mobile.click(theme::CLOSE_KEY);
     assert!(!is_open(&mobile.state));
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[test]
+fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
+    use rune::WindowHandle;
+    use std::sync::Arc;
+
+    let ready_window = |key: &'static str| {
+        let handle = WindowHandle::new(key);
+        handle.bind_callback(Arc::new(|_| {}), 0);
+        handle.set_ready(true);
+        handle
+    };
+
+    let mut main = runtime_with(french, (1100.0, 800.0));
+    let mut failed_msg = user_msg("dth_orion", "u_fail", "Retry me");
+    failed_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Failed;
+    let mut pending_msg = user_msg("dth_orion", "u_pend", "Sending");
+    pending_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Pending;
+
+    let mut orion = make_thread(
+        "dth_orion",
+        "Point rapide",
+        1,
+        vec![
+            agent_msg(
+                "dth_orion",
+                "a_orion",
+                MessageKind::Update,
+                "Prêt",
+                vec![],
+                None,
+            ),
+            user_msg("dth_orion", "u_ok", "OK"),
+            pending_msg,
+            failed_msg,
+        ],
+    );
+    orion.label = Some("Orion".into());
+
+    let mut marc = make_thread(
+        "dth_marc",
+        "Marc",
+        2,
+        vec![agent_msg(
+            "dth_marc",
+            "a_marc",
+            MessageKind::Update,
+            "Campagne prête",
+            vec![],
+            None,
+        )],
+    );
+    marc.label = Some("Marc".into());
+    marc.updated_at = 1_700_000_090_000;
+
+    main.update(|s, _| {
+        s.preview.window = Some(ready_window("main"));
+        s.shell.direct.native.handle = Some(ready_window(theme::WINDOW_KEY));
+        s.shell.direct.apply_thread(orion);
+        s.shell.direct.apply_thread(marc);
+    });
+    settle(&mut main);
+
+    // Clicking the trigger opens Direct in the native OS window without blocking main shortcuts.
+    main.click(theme::ANCHOR);
+    settle(&mut main);
+    assert!(is_open(&main.state));
+    assert!(!blocks_shell_shortcuts(&main.state));
+    assert!(main.find(theme::PANEL_KEY).is_none());
+
+    // Mount the shared native window at desktop default width (720x620) -> 2-column split.
+    let state = std::mem::replace(&mut main.state, crate::init());
+    let mut win = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("fr", || window::content(s, cx)),
+        theme::NATIVE_DEFAULT_SIZE,
+        Env::new(false, 1.0),
+    );
+    settle(&mut win);
+    assert!(win.find(theme::SPLIT_SIDEBAR_KEY).is_some());
+    assert!(win.find(theme::SPLIT_DETAIL_KEY).is_some());
+    assert!(win.find(theme::CLOSE_KEY).is_none());
+
+    // 1-click from Marc to Orion in the sidebar without returning to inbox.
+    win.click("direct-thread-row-dth_marc");
+    settle(&mut win);
+    assert_eq!(win.state.shell.direct.view, View::Thread("dth_marc".into()));
+    assert!(win.find(theme::BACK_KEY).is_none());
+    let marc_headers: Vec<String> = win
+        .elements()
+        .iter()
+        .filter(|el| !el.exiting && el.key.as_deref() == Some(theme::AGENT_HEADER_KEY))
+        .filter_map(|el| el.text.clone())
+        .collect();
+    assert_eq!(marc_headers, vec!["Marc"]);
+
+    win.click("direct-thread-row-dth_orion");
+    settle(&mut win);
+    assert_eq!(
+        win.state.shell.direct.view,
+        View::Thread("dth_orion".into())
+    );
+    let orion_headers: Vec<String> = win
+        .elements()
+        .iter()
+        .filter(|el| !el.exiting && el.key.as_deref() == Some(theme::AGENT_HEADER_KEY))
+        .filter_map(|el| el.text.clone())
+        .collect();
+    assert_eq!(orion_headers, vec!["Orion"]);
+
+    // Delivered and Pending user messages show no delivery badge; Failed shows badge + retry.
+    assert!(win.find("direct-delivery-u_ok").is_none());
+    assert!(win.find("direct-delivery-u_pend").is_none());
+    assert!(win.find("direct-delivery-u_fail").is_some());
+    assert!(win.find("direct-retry-u_fail").is_some());
+
+    // Resizing narrow (< 600px) collapses to single-column with Back and Escape -> Inbox.
+    let narrow_state = std::mem::replace(&mut win.state, crate::init());
+    let mut narrow = Runtime::new(
+        narrow_state,
+        |s, cx| crate::strings::with_locale("fr", || window::content(s, cx)),
+        (420.0, 620.0),
+        Env::new(false, 1.0),
+    );
+    settle(&mut narrow);
+    assert!(narrow.find(theme::SPLIT_SIDEBAR_KEY).is_none());
+    assert!(narrow.find(theme::BACK_KEY).is_some());
+    press_key(&mut narrow, Key::Escape, false);
+    assert!(is_open(&narrow.state));
+    assert_eq!(narrow.state.shell.direct.view, View::Inbox);
+
+    // OS window close request marks Direct closed cleanly.
+    narrow.update(|s, tx| {
+        assert_eq!(
+            window::close_request(s, tx),
+            rune_theme_codenomad::shell::CloseResponse::Close
+        );
+        window::closed(s, tx);
+    });
+    assert!(!is_open(&narrow.state));
 }
