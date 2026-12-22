@@ -31,11 +31,11 @@ Before promoting changes to `main`:
 ## Packages are uploaded but the release is still a draft
 
 For `vX.Y.Z` and `vX.Y.Z-dev-*`, follow the release ID through the two
-workflows. A retry can reuse a draft
-while `dev` advances. Compare its tag, target commit and prerelease flag
+workflows. A retry can reuse a draft while `dev` advances.
+Compare its tag, target commit and prerelease flag
 with the [original plan](TAURI_UPDATER.md#rune).
 
-1. **Check the first failed platform job.** The [wrapper](../.github/workflows/reusable-release.yml)
+1. **Check the first failed or cancelled platform job.** The [wrapper](../.github/workflows/reusable-release.yml)
    calls the [packaging workflow](../.github/workflows/reusable-rune-release.yml)
    with `publish_release: false`. If `build-rune-android` fails, other uploads
    can finish while APK signing, upload and `publish-rune-updater` are skipped.
@@ -53,6 +53,34 @@ In the [retry tests](../.github/scripts/unified-release.test.cjs), a stable
 draft with code `42` stays private when another channel has published `42`
 or `43`. With `41` it can publish. Retrying a published release requires
 the matching tag and leaves the publication count at one.
+
+### All website downloads are present but the iPhone app is missing
+
+The [download catalog](../docs/help/downloads.json) lists desktop, server
+and Android packages. The [release workflow](../.github/workflows/reusable-rune-release.yml)
+also checks the unsigned iPhone app when the pinned commit contains
+[`bundle-ios.sh`](../scripts/rune/bundle-ios.sh). Check `gate.outputs.ios_release`:
+`ios_release_for` derives it from that commit on a fresh run and when
+restoring a plan. A 404 means the script is absent. Other read errors stop the gate.
+
+| `ios_release` | `build-rune-ios` / `upload-rune-ios` | Effect on `publish-rune-updater` |
+|---|---|---|
+| `true` | Both succeed | The job verifies the IPA alongside the other release assets. |
+| `true` | Build cancelled, upload skipped | The job stays blocked, including the step that produces the signed manifest. |
+| `false` | Both skipped | The iOS condition is satisfied. |
+
+The [iOS build follows macOS arm64](../.github/scripts/binary-build-order.test.cjs).
+If the job has no steps, check its annotation for a runner assignment failure.
+Before a [job retry](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs),
+check that the other build artifacts are still available. GitHub reruns
+dependent jobs too, so the retry can publish the release. Follow the same
+release ID through upload and promotion. The IPA belongs to the release;
+the [updater](TAURI_UPDATER.md#rune) signs entries for desktop, server and Android.
+
+The [stable retry fixture](../.github/scripts/unified-release.test.cjs)
+omits the IPA from the draft asset list while keeping the local file.
+Verification refuses to record promotion. Restoring the upload lets the
+same draft publish once. The preview fixture exercises a commit without the script.
 
 ## Rollback Procedure
 
