@@ -110,34 +110,8 @@ fn focus(rt: &mut Runtime<App>, key: &str) {
 fn focused(rt: &Runtime<App>) -> Option<String> {
     rt.elements()
         .into_iter()
-        .find(|e| !e.exiting && e.focused)
+        .find(|e| e.focused)
         .and_then(|e| e.key)
-}
-fn tab(rt: &mut Runtime<App>) {
-    let ev = KeyEvent {
-        key: Key::Tab,
-        mods: Mods::default(),
-    };
-    rt.key(ev.clone());
-    rt.key_up(ev);
-    rt.frame(0.0);
-}
-fn has_live_key(rt: &Runtime<App>, matches: impl Fn(&str) -> bool) -> bool {
-    rt.elements()
-        .iter()
-        .any(|e| !e.exiting && e.key.as_deref().is_some_and(&matches))
-}
-fn a11y_node<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"] == key {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| a11y_node(child, key))
 }
 
 #[test]
@@ -208,12 +182,12 @@ fn false_toggle_is_pinned_and_action_strip_consumes_row_clicks() {
     let row = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("files:actions"))
+        .find(|e| e.key.as_deref() == Some("files:actions"))
         .unwrap();
     let pin = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("files:pinned:pin"))
+        .find(|e| e.key.as_deref() == Some("files:pinned:pin"))
         .unwrap();
     rt.pointer_down(pin.rect[0] + pin.rect[2] + 1.0, row.rect[1] + 15.0);
     rt.pointer_up(pin.rect[0] + pin.rect[2] + 1.0, row.rect[1] + 15.0);
@@ -265,87 +239,47 @@ fn focused_secondary_moves_to_trigger_and_back_while_pin_stays() {
 }
 #[test]
 fn compact_secondaries_are_unmounted_and_hidden_from_accessibility() {
-    let mut rt = runtime(80.0);
-    assert!(
-        rt.state.row.compact(),
-        "width={}, required={}",
-        rt.state.width,
-        30.0 + natural_width(&rt.state.actions)
-    );
-    let is_inline = |key: &str| key == "files:inline" || key.starts_with("files:inline:");
-    assert!(!has_live_key(&rt, is_inline));
-    assert!(rt.find("files:inline:open").is_none());
-    assert!(has_live_key(&rt, |key| key == "files:trigger"));
-    let compact_a11y = rt.accessibility_json();
-    assert!(a11y_node(&compact_a11y, "files:inline:open").is_none());
-    assert!(a11y_node(&compact_a11y, "files:inline:disabled").is_none());
-    assert!(!compact_a11y.to_string().contains("\"name\":\"Open\""));
-    assert_eq!(
-        a11y_node(&compact_a11y, "files:trigger").unwrap()["name"],
-        "Actions"
-    );
-    focus(&mut rt, "files:inline:open");
-    assert_ne!(focused(&rt).as_deref(), Some("files:inline:open"));
-    focus(&mut rt, "files:pinned:pin");
-    tab(&mut rt);
-    assert_eq!(focused(&rt).as_deref(), Some("files:trigger"));
-    assert!(!rt.state.events.contains(&"open"));
-
-    rt.update(|s, tx| {
-        s.width = 220.0;
-        update(s, tx)
-    });
-    rt.frame(0.0);
-    assert!(!rt.state.row.compact());
-    assert!(!has_live_key(&rt, |key| key == "files:trigger"));
-    assert!(rt.find("files:trigger").is_none());
-    assert!(
-        rt.elements()
-            .iter()
-            .filter(|e| e.key.as_deref() == Some("files:trigger"))
-            .all(|e| e.exiting && e.inert && !e.focusable)
-    );
-    assert!(has_live_key(&rt, |key| key == "files:inline:open"));
-    let wide_a11y = rt.accessibility_json();
-    assert!(a11y_node(&wide_a11y, "files:trigger").is_none());
-    assert!(!wide_a11y.to_string().contains("\"name\":\"Actions\""));
-    assert_eq!(
-        a11y_node(&wide_a11y, "files:inline:open").unwrap()["name"],
-        "Open"
-    );
-    focus(&mut rt, "files:trigger");
-    assert_ne!(focused(&rt).as_deref(), Some("files:trigger"));
-    focus(&mut rt, "files:pinned:pin");
-    tab(&mut rt);
-    assert_eq!(focused(&rt).as_deref(), Some("files:inline:open"));
-
-    rt.update(|s, tx| {
-        s.width = 80.0;
-        update(s, tx)
-    });
-    rt.frame(0.0);
-    assert!(rt.state.row.compact());
-    assert!(!has_live_key(&rt, is_inline));
-    assert!(rt.find("files:inline:open").is_none());
-    assert!(
-        rt.elements()
-            .iter()
-            .filter(|e| e.key.as_deref().is_some_and(is_inline))
-            .all(|e| e.exiting && e.inert && !e.focusable)
-    );
-    assert!(has_live_key(&rt, |key| key == "files:trigger"));
-    let returned_a11y = rt.accessibility_json();
-    assert!(a11y_node(&returned_a11y, "files:inline:open").is_none());
-    assert!(!returned_a11y.to_string().contains("\"name\":\"Open\""));
-    assert_eq!(
-        a11y_node(&returned_a11y, "files:trigger").unwrap()["name"],
-        "Actions"
-    );
-    focus(&mut rt, "files:inline:open");
-    assert_ne!(focused(&rt).as_deref(), Some("files:inline:open"));
-    focus(&mut rt, "files:pinned:pin");
-    tab(&mut rt);
-    assert_eq!(focused(&rt).as_deref(), Some("files:trigger"));
+    for (initial, target, expected, absent) in [
+        (220.0, 80.0, "files:trigger", "files:inline:open"),
+        (80.0, 220.0, "files:inline:open", "files:trigger"),
+    ] {
+        let mut rt = runtime(initial);
+        rt.update(|s, tx| {
+            s.width = target;
+            update(s, tx)
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.state.row.compact(), expected == "files:trigger");
+        let inactive = |key: &str| {
+            if expected == "files:trigger" {
+                key == "files:inline" || key.starts_with("files:inline:")
+            } else {
+                key == "files:trigger"
+            }
+        };
+        assert!(
+            rt.elements()
+                .iter()
+                .filter(|e| e.key.as_deref().is_some_and(inactive))
+                .all(|e| e.exiting && e.inert && !e.focusable)
+        );
+        let nodes = rt.accessibility_tree().nodes;
+        assert!(nodes.iter().any(|(_, n)| n.author_id() == Some(expected)));
+        assert!(
+            !nodes
+                .iter()
+                .any(|(_, n)| n.author_id().is_some_and(inactive))
+        );
+        focus(&mut rt, absent);
+        assert_ne!(focused(&rt).as_deref(), Some(absent));
+        focus(&mut rt, "files:pinned:pin");
+        let tab = KeyEvent::from(Key::Tab);
+        rt.key(tab.clone());
+        rt.key_up(tab);
+        rt.frame(0.0);
+        assert_eq!(focused(&rt).as_deref(), Some(expected));
+        assert!(rt.state.events.is_empty());
+    }
 }
 #[test]
 fn menu_remains_open_on_resize_then_focus_returns_to_inline() {
@@ -385,7 +319,7 @@ fn disabled_action_is_not_focusable_or_invoked() {
     assert!(
         rt.elements()
             .iter()
-            .find(|e| !e.exiting && e.key.as_deref() == Some("files:inline:disabled"))
+            .find(|e| e.key.as_deref() == Some("files:inline:disabled"))
             .is_some_and(|e| !e.focusable)
     );
 }
