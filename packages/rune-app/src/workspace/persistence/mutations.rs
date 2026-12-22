@@ -132,14 +132,22 @@ impl Persistence {
         let Some(policy) = self.profile_policy.take() else {
             return false;
         };
-        let unapplied = self.unapplied_policy.take();
+        let unapplied = self
+            .unapplied_policy
+            .take()
+            .filter(|failed| failed.policy.generation == policy.generation);
         if !store.needs_profile_policy(&policy) {
+            // The reload before Retry already turned restoration on for this generation.
+            if unapplied.is_some() && policy.reactivated {
+                self.rearm_live_state(documents, outlines);
+                self.reactivated = true;
+                wake();
+                return true;
+            }
             return false;
         }
         self.begin_startup_mutation(revision, preview_revision, documents, outlines);
-        if let Some(failed) = unapplied
-            && failed.policy.generation == policy.generation
-        {
+        if let Some(failed) = unapplied {
             self.mutation_baseline = failed.baseline;
             self.preview_history_base = failed.preview_history_base;
         }
