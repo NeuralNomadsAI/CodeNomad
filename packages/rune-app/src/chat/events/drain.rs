@@ -163,6 +163,7 @@ fn poll_previews(s: &mut State, visible: bool) -> bool {
     changed
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn drain_chat(
     s: &mut State,
     limit: usize,
@@ -171,6 +172,7 @@ pub(super) fn drain_chat(
     other_same_backend_healthy: bool,
     defer_reader_sync: bool,
     clock: Option<f64>,
+    workspace_attention: Option<bool>,
 ) -> (bool, bool, bool) {
     let visible = visible && crate::launcher::pending_selection(s).is_none();
     let mut changed = false;
@@ -250,6 +252,7 @@ pub(super) fn drain_chat(
                 content_lane,
                 stale_activity,
                 clock,
+                workspace_attention,
             },
             &mut session_deleted,
         );

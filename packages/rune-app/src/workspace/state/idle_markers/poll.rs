@@ -9,7 +9,7 @@ pub(in crate::workspace::state) use share::{refresh_idle_presentation, share_pen
 use super::super::strip::matches_launcher_host;
 use super::super::{Entry, State, Tx, Ui};
 use super::authority::attested_server;
-use super::hints::{apply_hints, entry_knows_root, observe_bound_tab};
+use super::hints::{apply_hints, apply_hints_for_source, entry_knows_root, observe_bound_tab};
 use super::{ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS, ACTIVE_HYDRATION_MAX_BACKOFF_SECS};
 use crate::{backend::Backend, catalog::Project, settings};
 
@@ -57,6 +57,7 @@ impl LauncherPollState {
         entry: &Entry,
         is_active: bool,
         s: &State,
+        bg_auth_expired: bool,
         now: f64,
         keep_unseen: bool,
     ) -> EntryContext {
@@ -65,7 +66,8 @@ impl LauncherPollState {
             .binding
             .clone()
             .or_else(|| on_launcher_host.then(|| self.shared_conn.clone()).flatten());
-        let auth_blocked = on_launcher_host && (self.auth_required || self.pairing_blocked);
+        let auth_blocked =
+            on_launcher_host && (self.auth_required || self.pairing_blocked) || bg_auth_expired;
         let project = entry.project.clone();
         EntryContext {
             is_active,
@@ -103,8 +105,9 @@ fn retry_ready(retry_after: &mut Option<f64>, now: f64, tx: &mut Tx) -> bool {
     }
 }
 
-fn apply_launcher_hints(ui: &mut Ui, s: &mut State, now: f64, keep_unseen: bool) -> bool {
-    let Some((watch_id, generation, hints)) = s
+fn apply_watch_hints(ui: &mut Ui, s: &mut State, now: f64, keep_unseen: bool) -> bool {
+    let mut changed = false;
+    if let Some((watch_id, generation, hints)) = s
         .screen
         .launcher()
         .and_then(|l| l.catalogue_watch.as_ref())
@@ -112,10 +115,24 @@ fn apply_launcher_hints(ui: &mut Ui, s: &mut State, now: f64, keep_unseen: bool)
             let (generation, hints) = watch.take_session_activity();
             (watch.id(), generation, hints)
         })
-    else {
-        return false;
-    };
-    apply_hints(ui, s, watch_id, generation, hints, now, keep_unseen)
+    {
+        changed |= apply_hints(ui, s, watch_id, generation, hints, now, keep_unseen);
+    }
+    let background = ui.background_watches.take_session_activity();
+    for (backend, watch_id, generation, hints) in background {
+        changed |= apply_hints_for_source(
+            ui,
+            s,
+            Some(backend),
+            false,
+            watch_id,
+            generation,
+            hints,
+            now,
+            keep_unseen,
+        );
+    }
+    changed
 }
 
 fn observe_entry_local(
@@ -179,7 +196,7 @@ fn mark_viewed_entry(
 
 pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     let keep_unseen = settings::keep_unseen_subagent_idle_status(s);
-    let mut changed = apply_launcher_hints(ui, s, now, keep_unseen);
+    let mut changed = apply_watch_hints(ui, s, now, keep_unseen);
     let active_index = ui.active;
     let viewed = ui
         .entries
@@ -193,7 +210,18 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
     for index in 0..ui.entries.len() {
         let is_active = index == active_index;
         changed |= observe_entry_local(&mut ui.entries[index], is_active, s, now, keep_unseen, tx);
-        let ctx = launcher.entry_context(&ui.entries[index], is_active, s, now, keep_unseen);
+        let bg_auth_expired = ui.entries[index]
+            .binding
+            .as_ref()
+            .is_some_and(|b| ui.background_watches.auth_expired(b));
+        let ctx = launcher.entry_context(
+            &ui.entries[index],
+            is_active,
+            s,
+            bg_auth_expired,
+            now,
+            keep_unseen,
+        );
         refresh_parents |= ctx.project.as_ref().is_some_and(|p| {
             ui.entries[index]
                 .idle_markers

@@ -191,6 +191,18 @@ impl SavedDrafts {
             .retain(|k| self.owner_hints.contains_key(k));
     }
 
+    /// Removes a session's drafts on one server; another server can reuse the same IDs.
+    pub(crate) fn remove_session_on(&mut self, base: &str, workspace: &str, session: &str) {
+        self.entries
+            .retain(|(b, ws, ses), _| !(b == base && ws == workspace && ses == session));
+        self.order
+            .retain(|(b, ws, ses)| !(b == base && ws == workspace && ses == session));
+        self.owner_hints
+            .retain(|(b, ws, _), owner| !(b == base && ws == workspace && owner == session));
+        self.owner_hint_order
+            .retain(|k| self.owner_hints.contains_key(k));
+    }
+
     pub(crate) fn remove_workspace(&mut self, workspace: &str) {
         self.entries.retain(|(_, ws, _), _| ws != workspace);
         self.order.retain(|(_, ws, _)| ws != workspace);
@@ -248,6 +260,8 @@ fn restored_edits_need_their_exact_directory_or_owner() {
         let mut saved = SavedDrafts::default();
         saved.save("base", "ws", "child", &child);
         assert!(saved.take("other", "ws", "parent").is_none());
+        // The same IDs deleted on another server must not lose this server's drafts.
+        saved.remove_session_on("other", "ws", "child");
         let mut parent = Ui::new(Handle::test_for_session("parent"));
         let (drafts, reasons) = saved.take("base", "ws", "parent").unwrap();
         parent.restore_saved_drafts(drafts, reasons);

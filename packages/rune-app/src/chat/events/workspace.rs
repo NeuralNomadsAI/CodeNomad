@@ -3,7 +3,13 @@ use super::connection::suspend_preserving_page_retry;
 use crate::{Phase, State, chat, git, settings};
 use codenomad_client::transport::WorkspaceEvent;
 
-pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
+pub(super) fn handle_workspace(
+    s: &mut State,
+    event: WorkspaceEvent,
+    workspace_attention: Option<bool>,
+) -> Step {
+    let has_workspace_attention =
+        workspace_attention.unwrap_or_else(|| uses_workspace_attention(s));
     match event {
         WorkspaceEvent::CommandsChanged => {
             s.composer.picker.commands_changed(&s.reads, &s.wake);
@@ -38,7 +44,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             s.composer.picker.mentions_changed(&s.reads, &s.wake);
         }
         WorkspaceEvent::SessionRequest { form, id } => {
-            let local_attention = !uses_workspace_attention(s);
+            let local_attention = !has_workspace_attention;
             if let Some(agent) = &mut s.agent {
                 if local_attention {
                     agent.notice_request(form, id);
@@ -50,7 +56,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             }
         }
         WorkspaceEvent::SessionRequestResolved { form, id } => {
-            let local_attention = !uses_workspace_attention(s);
+            let local_attention = !has_workspace_attention;
             if let Some(agent) = &mut s.agent {
                 if local_attention {
                     agent.resolve_request(form, &id);
@@ -60,9 +66,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             }
         }
         WorkspaceEvent::SessionExecution { notice } => {
-            if !uses_workspace_attention(s)
-                && let Some(agent) = &mut s.agent
-            {
+            if !has_workspace_attention && let Some(agent) = &mut s.agent {
                 let verify = notice.is_some();
                 agent.attention.execution(notice);
                 if verify {
@@ -71,15 +75,13 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             }
         }
         WorkspaceEvent::SessionCompacted { id } => {
-            if !uses_workspace_attention(s)
-                && let Some(agent) = &mut s.agent
-            {
+            if !has_workspace_attention && let Some(agent) = &mut s.agent {
                 agent.attention.compacted(id);
                 agent.refresh_session(false);
             }
         }
         event @ WorkspaceEvent::OpenCodeNotice { .. } => {
-            if !uses_workspace_attention(s) {
+            if !has_workspace_attention {
                 (s.notifications.relay_notice_fn())(s, event);
             }
         }
@@ -223,7 +225,25 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
 }
 
 fn uses_workspace_attention(s: &State) -> bool {
-    s.screen
-        .launcher()
-        .is_some_and(|launcher| launcher.catalogue_watch.is_some())
+    let Some(launcher) = s.screen.launcher() else {
+        return false;
+    };
+    if launcher.authentication_required || launcher.catalogue_watch.is_none() {
+        return false;
+    }
+    let active_binding = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.active_binding())
+        .or_else(|| s.transcript_display.messages.backend());
+    match active_binding {
+        Some(binding) => match s.workspace.as_ref() {
+            Some(ui) => ui.watches_backend(s, binding),
+            None => launcher
+                .connection
+                .as_ref()
+                .is_some_and(|conn| conn.same_authority(binding)),
+        },
+        None => true,
+    }
 }

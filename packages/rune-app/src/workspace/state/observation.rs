@@ -26,6 +26,16 @@ fn other_same_backend_healthy_stream(
         })
 }
 
+fn entry_workspace_attention(s: &State, ui: &Ui, index: usize) -> bool {
+    match ui.entries[index].binding.as_ref() {
+        Some(binding) => ui.watches_backend(s, binding),
+        None => s
+            .screen
+            .launcher()
+            .is_some_and(|l| !l.authentication_required && l.catalogue_watch.is_some()),
+    }
+}
+
 pub(super) fn poll_cached(
     s: &mut State,
     ui: &mut Ui,
@@ -59,6 +69,8 @@ pub(super) fn poll_cached(
                 }));
         let other_same_backend_healthy = ui.entries[index].cache.is_some()
             && other_same_backend_healthy_stream(ui, active_has_healthy_stream, index);
+        let workspace_attention =
+            ui.entries[index].cache.is_some() && entry_workspace_attention(s, ui, index);
         let item = &mut ui.entries[index];
         if index != ui.active {
             let checked = item.visits.poll_checks();
@@ -80,6 +92,7 @@ pub(super) fn poll_cached(
                 8,
                 other_healthy_stream,
                 other_same_backend_healthy,
+                workspace_attention,
             );
             let hidden_changed = hidden.changed;
             let session_deleted = hidden.deleted;
@@ -214,6 +227,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
         });
     let other_same_backend_healthy =
         other_same_backend_healthy_stream(&ui, active_has_healthy_stream, index);
+    let workspace_attention = entry_workspace_attention(s, &ui, index);
     let mut session_deleted = false;
     let mut drafts_changed = false;
     let mut projection_sync: Vec<(super::ProjectScope, String)> = Vec::new();
@@ -228,6 +242,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
                 1024,
                 other_healthy_stream,
                 other_same_backend_healthy,
+                workspace_attention,
             )
             .deleted;
             let next_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
@@ -295,6 +310,7 @@ pub(crate) fn poll_cached_notifications(s: &mut State, tx: &mut Tx) -> bool {
     };
     crate::platform::pairing::set_defer_checks(s, true);
     crate::settings::suspend_workspace_picture_unbinds(s);
+    ui.background_watches.sync(&ui.entries, s);
     let (mut changed, deleted_by_tab) = poll_cached(s, &mut ui, None, tx);
     s.workspace = Some(ui);
     changed |= crate::settings::resume_workspace_picture_unbinds(s);

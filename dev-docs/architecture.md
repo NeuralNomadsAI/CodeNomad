@@ -242,19 +242,22 @@ A saved `ssh: { host }` uses `packages/server-rs/src/previews/ssh.rs` for an on-
 
 ### Checking a question or completion before notifying
 
-A question arrives while another conversation is selected. Start with
+A question or completion arrives while another conversation is selected. Start with
 [`uses_workspace_attention`](../packages/rune-app/src/chat/events/workspace.rs)
-to find which observer can send the alert.
+and [`Ui::watches_backend`](../packages/rune-app/src/workspace/state/background_watches.rs)
+to check whether that tab's own backend has a live catalogue watch (either the
+launcher watch for the active server or a background server watch).
 
-**With a catalogue watch**, the [stream](../crates/codenomad-client/src/stream/catalogue/tests.rs)
+**With a catalogue watch on that backend**, the [stream](../crates/codenomad-client/src/stream/catalogue/tests.rs)
 keeps `form-1` for `ses_other`. The [background queue](../packages/rune-app/src/shell/notifications/background.rs)
-can check two events at once without switching tabs. For a question,
+drains attention hints from both the launcher watch and any background server
+watches and can check two events at once without switching tabs. For a question,
 `Cue::verify` reads the [root session](../crates/codenomad-client/src/agent_api/types.rs)
 and looks for that ID in its pending forms. A reply removes the matching
-check, even during a read. Before delivery the queue checks that the
-target and connection still match.
+check, even during a read. Before delivery the queue checks via
+`workspace_notification_for` that the target and connection still match.
 
-**Without a catalogue watch**, follow the selected conversation's
+**Without a catalogue watch on that backend**, follow the conversation's
 [agent fixture](../packages/rune-app/src/agent/tests/notifications.rs).
 Two snapshots containing `question` produce one notice after a single
 request event. The `finished` event triggers a refresh. Even with
