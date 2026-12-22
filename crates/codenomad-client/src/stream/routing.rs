@@ -327,6 +327,9 @@ fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
     if value["type"] == "telegram.statusUpdated" {
         return Some(WorkspaceEvent::TelegramStatusUpdated);
     }
+    if value["type"] == "discord.statusUpdated" {
+        return Some(WorkspaceEvent::DiscordStatusUpdated);
+    }
     if value["type"] == "storage.stateChanged"
         && matches!(
             value["owner"].as_str(),
