@@ -45,6 +45,7 @@ pub fn run(
     on_rest: fn(&mut State, &mut Tx) -> bool,
     on_memory_warning: fn(&mut State, &mut Tx) -> bool,
 ) {
+    crate::platform::touch_posture::init();
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
     let app = shell::app(spec, native_close_request, closing, available(), locale())
@@ -61,7 +62,7 @@ pub fn run(
         .on_open_url(open_url)
         .on_popup_menu(open_popup_fallback);
     #[cfg(windows)]
-    let app = app.on_window_event(super::hooks::handle_dead_key);
+    let app = app.on_window_event(super::hooks::window_event);
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let app = if crate::platform::window_restore::open_inactive() {
         app.open_inactive()

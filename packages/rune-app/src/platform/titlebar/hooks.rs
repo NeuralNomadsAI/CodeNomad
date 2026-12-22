@@ -100,8 +100,11 @@ impl super::MenuState {
     }
 }
 
+/// The main window's native event hook: the first pointer or touch input ends the startup touch
+/// posture, then `keyboard::dead_key_event` maps dead-key presses to their physical slots.
 #[cfg(windows)]
-pub(super) fn handle_dead_key(s: &mut State, event: &rune::WindowEvent, tx: &mut Tx) -> bool {
+pub(super) fn window_event(s: &mut State, event: &rune::WindowEvent, tx: &mut Tx) -> bool {
+    crate::platform::touch_posture::window_event(event);
     let Some((key, repeat)) = crate::platform::keyboard::dead_key_event(event) else {
         return false;
     };

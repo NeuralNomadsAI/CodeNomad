@@ -48,6 +48,8 @@ pub(crate) mod reads;
 pub(crate) mod speech;
 pub(crate) mod storage;
 pub(crate) mod titlebar;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod touch_posture;
 pub(crate) mod wake_lock;
 #[cfg(target_arch = "wasm32")]
 mod web_attachment;
