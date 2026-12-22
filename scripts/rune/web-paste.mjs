@@ -6,9 +6,16 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwM
 export const menuPrompt = 'Mobile menu queued prompt'
 
 export async function mobileMoreActions(page, messages, press, project) {
+  const mirror = page.locator('[data-rune-a11y]')
   const name = messages['messageItem.actions.more']
-  const composer = page.getByRole('group', {name:messages['rune.prompt'],exact:true})
+  const composer = mirror.getByRole('group', {name:messages['rune.prompt'],exact:true})
   const trigger = composer.getByRole('button', {name,exact:true})
+  const menu = mirror.getByRole('menu', {name,exact:true})
+  const menuItem = (label, options = {}) => menu.getByRole('menuitem', {
+    name: label,
+    ...(typeof label === 'string' ? {exact: true} : {}),
+    ...options,
+  })
   const editor = page.locator('textarea:focus')
   const draft = 'Brouillon mobile'
   const focus = async () => {
@@ -25,15 +32,16 @@ export async function mobileMoreActions(page, messages, press, project) {
     const box = await trigger.boundingBox()
     assert(box)
     await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2)
+    await menu.waitFor({state:'attached'})
   }
   await toggle()
   const queueName = messages['promptInput.send.queueAriaLabel']
-  const queue = page.getByText(queueName,{exact:true})
-  await queue.waitFor({state:'attached'})
-  const a11y = {menu:await page.getByRole('menu',{name,exact:true}).count(),
-    disabledRow:await page.getByRole('menuitem',{name:queueName,exact:true,disabled:true}).count()}
+  const disabledQueue = menuItem(queueName,{disabled:true})
+  await disabledQueue.waitFor({state:'attached'})
+  const a11y = {menu:await menu.count(),disabledRow:await disabledQueue.count()}
+  assert.deepEqual(a11y,{menu:1,disabledRow:1},'Composer overflow menu must expose the disabled queue menuitem')
   const focusState = async (text, caret) => {
-    await queue.waitFor({state:'detached'})
+    await menu.waitFor({state:'detached'})
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
     return page.evaluate(({text,caret})=>{
       const field=[...document.querySelectorAll('textarea')].find(el=>el.value===text)
@@ -41,10 +49,11 @@ export async function mobileMoreActions(page, messages, press, project) {
         caret:field!==undefined&&field.selectionStart===caret&&field.selectionEnd===caret}
     },{text,caret})
   }
-  await press(messages['promptInput.history.previousAriaLabel'],'menuitem')
+  const pressItem = label => press(label,'menuitem',menuItem(label,{disabled:false}))
+  await pressItem(messages['promptInput.history.previousAriaLabel'])
   const recallFocus=await focusState(menuPrompt,menuPrompt.length)
   await toggle()
-  await press(messages['promptInput.clear.title'],'menuitem')
+  await pressItem(messages['promptInput.clear.title'])
   const clearFocus=await focusState('',0)
   assert.deepEqual(recallFocus,{focused:true,caret:true},'Recall must focus the real textarea and place its caret at the end')
   assert.deepEqual(clearFocus,{focused:true,caret:true},'Clear must focus the real textarea without a second touch')
@@ -55,15 +64,15 @@ export async function mobileMoreActions(page, messages, press, project) {
   const chooser = page.waitForEvent('filechooser',{timeout:15000})
   void chooser.catch(()=>{})
   const attach = messages['promptInput.attachFiles.title'].replace(/[.…]+$/u,'')
-  await press(new RegExp(`^${RegExp.escape(attach)}[.…]*$`,'u'),'menuitem')
+  await pressItem(new RegExp(`^${RegExp.escape(attach)}[.…]*$`,'u'))
   const file = {name:'mobile-menu.txt',mimeType:'text/plain',buffer:Buffer.from('menu file')}
   await (await chooser).setFiles(file)
-  await queue.waitFor({state:'detached'})
+  await menu.waitFor({state:'detached'})
   const detail = messages['promptInput.attachFiles.deviceDetail']
     .replace('{name}',file.name).replace('{bytes}',String(file.buffer.length))
   await composer.getByText(detail,{exact:true}).waitFor({state:'attached'})
   await command('menu-live')
-  await page.getByText('Mobile menu live reply',{exact:true}).waitFor({state:'attached'})
+  await mirror.getByText('Mobile menu live reply',{exact:true}).waitFor({state:'attached'})
   await toggle()
   const sent=page.waitForResponse(res=>{
     const url=new URL(res.url())
@@ -71,7 +80,7 @@ export async function mobileMoreActions(page, messages, press, project) {
       url.searchParams.size===1&&url.searchParams.get('directory')===project&&res.request().postDataJSON()?.delivery==='queue'
   })
   void sent.catch(()=>{})
-  await press(queueName,'menuitem')
+  await pressItem(queueName)
   await sent
   return {a11y,recallFocus,clearFocus,clearUndo:true,devicePicker:true,activeQueue:true}
 }
