@@ -44,9 +44,9 @@ Masaüstü profilleri ve yapılandırması için başlatmadan önce `CODENOMAD_P
 
 1. Yapılandırmak istediğiniz masaüstü penceresinden **Ayarlar** öğesini açın. Yerel pencere kayıtlı bir uzak proje de dahil olmak üzere etkin projenin konumunu kullanır.
 2. **Genel** bölümünde **Önceki durumu geri yükle** öğesini açın veya kapatın.
-3. Bu pencerenin kayıtlı geri yükleme verilerini temizlemek, profilin kayıtlı pencere listesini sıfırlamak ve diğer pencerelerin kayıtlı konumlarını temizlemek için **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanın. İşlem onay istemeden hemen uygulanır.
+3. **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanmadan önce bu profildeki tüm açık pencerelerde bulunan önemli gönderilmemiş taslakları başka bir yere kaydedin. İşlem, onay istemeden pencere listesini sıfırlar ve kayıtlı başlangıç verileriyle pencere konumlarını siler.
 
-Geri yükleme; çalışma alanı ve SideCar sekmelerini, etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere konumunu ve yakınlaştırmayı geri getirebilir. Sekmeler, taslaklar ve düzen pencere başına kaydedilir. Başlangıç durumunu temizlemek bu pencerenin kayıtlı öğelerini kaldırır; CodeNomad yapılandırması ve OpenCode konuşmaları korunur. Önemli gönderilmemiş taslakları önce başka bir yere kaydedin.
+Geri yükleme; çalışma alanı ve SideCar sekmelerini, etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere konumunu ve yakınlaştırmayı geri getirebilir. Sekmeler, taslaklar ve düzen pencere başına kaydedilir. Her açık pencere temizleme işlemini ayrı ayrı uygular. CodeNomad ayarları ve OpenCode konuşmaları korunur.
 
 Her proje sekmesi, aynı konuşma için açılan birden fazla sekme dahil, kendi sağ panel seçimini, Dosyalar modunu ve Görev okuyucusunu/seçimini geri yükler.
 

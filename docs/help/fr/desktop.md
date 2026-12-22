@@ -44,9 +44,9 @@ Pour les profils desktop et la configuration, définissez `CODENOMAD_PROFILE` et
 
 1. Ouvrez **Paramètres** depuis la fenêtre de bureau à configurer. La fenêtre native utilise l’emplacement du projet actif, y compris pour un projet distant enregistré.
 2. Dans **Général**, activez ou désactivez **Restaurer l’état précédent**.
-3. Utilisez **Effacer l’état de démarrage enregistré** pour effacer les données de restauration de cette fenêtre, réinitialiser la liste des fenêtres du profil et effacer les positions enregistrées de ses autres fenêtres. L’action s’applique immédiatement, sans confirmation.
+3. Avant de choisir **Effacer l’état de démarrage enregistré**, sauvegardez ailleurs les brouillons importants de toutes les fenêtres ouvertes dans ce profil. L’action réinitialise la liste des fenêtres et efface les données de démarrage et les positions enregistrées, sans demander de confirmation.
 
-La restauration peut rouvrir les onglets d’espaces de travail ou de SideCars et les sessions actives, et rétablir les textes non envoyés, le défilement, les panneaux, la position des fenêtres et le zoom. Les onglets, brouillons et dispositions sont enregistrés par fenêtre. Effacer l’état de démarrage retire ces éléments enregistrés pour cette fenêtre et conserve la configuration de CodeNomad et les conversations OpenCode. Enregistrez d’abord ailleurs tout brouillon important.
+La restauration peut rouvrir les onglets d’espaces de travail ou de SideCars et les sessions actives, et rétablir les textes non envoyés, le défilement, les panneaux, la position des fenêtres et le zoom. Les onglets, brouillons et dispositions sont enregistrés par fenêtre. Chaque fenêtre ouverte applique l’effacement séparément. La configuration de CodeNomad et les conversations OpenCode sont conservées.
 
 Chaque onglet de projet retrouve sa propre sélection du panneau droit, son mode Fichiers ainsi que son lecteur et sa sélection de Mission, y compris lorsque plusieurs onglets affichent la même conversation.
 

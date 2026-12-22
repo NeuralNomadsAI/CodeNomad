@@ -668,23 +668,24 @@ so the incomplete draft cannot go out silently.
 
 ### What is saved when a desktop window closes during a clear?
 
-Choose **Clear saved startup state**, edit `a.rs`, type a message, open
-another page in the Web preview, then close the window before the result
-arrives. Follow the [shutdown callback](../packages/rune-app/src/lifecycle.rs)
-in order:
+With **Restore previous state** enabled, choose **Clear saved startup state**,
+edit `a.rs`, type a message, open another page in the Web preview, then
+quit before the result arrives. Follow the
+[shutdown callback](../packages/rune-app/src/lifecycle.rs) in order:
 
 1. [`preview::close_all`](../packages/rune-app/src/preview/session.rs) waits
-   up to five seconds for a change this window started, applies its
-   result, records which file and preview are open, then releases the pages.
+   up to five seconds for the [local command or a profile change already
+   being applied](../packages/rune-app/src/settings/startup_state.rs).
+   It applies the result, records which file and preview are open, then releases the pages.
    A successful clear keeps the history of pages that still have an owner,
    and the saved tab reopens its preview only if it was recorded as open.
    Both steps therefore come before the release.
 2. [`workspace::finish`](../packages/rune-app/src/workspace/persistence/exit.rs)
    captures the drafts, then writes panel widths, preview history, file
    drafts and the workspace snapshot. The snapshot holds the unsent messages.
-3. When the snapshot and file drafts are saved or unchanged and no oversized draft
-   remains, the window releases its projects on the server. Otherwise the
-   projects stay registered.
+3. If the snapshot and file drafts are saved in full or need no write,
+   and no oversized draft remains, the window releases its projects on
+   the server. Otherwise the projects stay registered.
 
 If the clear succeeds in time, the message, the edit and the visit all have
 newer revisions than the clear and are written. Compare the outcome when
@@ -695,22 +696,31 @@ newer revisions than the clear and are written. Compare the outcome when
 | Panel widths | Written; this writer has no `mutating` check. |
 | Preview history | [`flush_preview_history`](../packages/rune-app/src/workspace/persistence/preview_history.rs) returns without writing. |
 | File edits | [`flush_file_drafts`](../packages/rune-app/src/workspace/persistence/file_drafts.rs) reports a failure. A [recovery window](../packages/rune-app/src/files/document/recovery.rs) lists each edited file with a **Copy** button for its unsaved text. With no edited file, it shows only the save error. |
-| Workspace and unsent messages | [`flush`](../packages/rune-app/src/workspace/persistence/snapshot.rs) refuses the snapshot. The unsent messages are missing from both the saved state and the recovery window. |
+| Workspace and unsent messages | [`flush`](../packages/rune-app/src/workspace/persistence/snapshot.rs) refuses the snapshot. Text typed during the clear is missing from both the saved state and the recovery window. |
 
-Two paths reach that state. The five-second wait can expire. A change made
-in another window also arrives through
-[`poll_profile_policy`](../packages/rune-app/src/workspace/persistence/mutations.rs),
-whose result is held in `resetting_profile`; shutdown waits only for the
-[command in `startup.flight`](../packages/rune-app/src/settings/startup_state.rs).
-To tell them apart, check which of the two receivers was pending before the
-window closed.
+On timeout, check which result was pending: the window's own `startup.flight`
+or a change from another window in `resetting_profile`.
 
-When adding a step to the callback, place it after the results it depends
-on and before the owners it reads are released. `workspace::finish` also
-waits for the command, so a test that calls it alone can pass while the
-pages still have their owners. Call `preview::close_all` before it, as in the [startup fixture](../packages/rune-app/src/settings/view/tests/palettes_startup.rs)
-while Clear is running and the [restore fixture](../packages/rune-app/src/workspace/state/surface_restore_tests.rs)
-for an open preview.
+### Another window starts the clear
+
+Window A clears startup state while B stays open in the same profile. Distinguish
+[closing B from quitting the app](../packages/rune-app/src/platform/storage/native/windows.rs).
+Closing B while A remains open removes B from the restart list. Quitting
+keeps the registered windows. Clear resets that list, so check when B
+can publish its state and rejoin it.
+
+| When B quits | What happens to its draft |
+|---|---|
+| Before B starts applying the change | The profile generation has changed. `publish_window` rejects a write under B's old generation. The [watcher](../packages/rune-app/src/platform/window_restore.rs) checks for quit before reading the policy. |
+| While B applies the change | [`poll_profile_policy`](../packages/rune-app/src/workspace/persistence/mutations.rs) took B's workspace revision when it started. If the reset succeeds within the exit wait, a newer revision can be saved. An unchanged snapshot stays cleared. |
+| After B applies the change | The same revision check applies. A successful write can register B again. |
+
+In the [two-window fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs),
+quit before the next UI poll. The unedited case reopens only A. Editing
+the message during the reset brings back B with the new text. Use
+`preview::close_all` before `workspace::finish` to exercise the wait, as
+in the [local clear](../packages/rune-app/src/settings/view/tests/palettes_startup.rs)
+and [open preview](../packages/rune-app/src/workspace/state/surface_restore_tests.rs) tests.
 
 ### Transfer after session deletion
 
