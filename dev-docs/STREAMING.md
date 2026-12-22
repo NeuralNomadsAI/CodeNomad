@@ -140,6 +140,58 @@ ten complete inline results leave the count at one initial read.
 The 270 KiB result for `call_big` triggers one more read, which supplies
 the full text in `state.content`.
 
+## The tool timer stops before the result arrives
+
+Match the message and call ID in the open conversation. The
+[timer](../packages/rune-app/src/chat/tools/duration.rs) stops at `ended`
+even while `status` is `running`. In the [card test](../packages/rune-app/src/chat/tools/render/tests/duration_clock.rs),
+setting just `ended` on the running `bash` call `live` / `cmd` leaves
+`LIVE_BASH_PREVIEW` visible with a fixed `1m 6s`. The completed history
+row supplies a different end time and the card shows `1m 7s`.
+
+**`running` with an end time.** Trace the end of the execution through
+the [event handler](../crates/codenomad-client/src/recovery/transport/stream_events.rs)
+and [`apply_sync_page`](../crates/codenomad-client/src/recovery/reader/sync.rs).
+While the reader is checking that execution, an idle page at the live
+end triggers two decisions for active tools after the last user message:
+
+- `owed_tools` tracks which calls need another history read. In the
+  [reader test](../crates/codenomad-client/src/recovery/reader/tests.rs),
+  `m2` / `call_1` started at 10 and still needs confirmation at 42.
+- `frozen_tools` records a provisional end time. The [reader](../crates/codenomad-client/src/recovery/reader/dedup.rs)
+  uses the execution event's positive `created` timestamp, falling back
+  to the tool start if the timestamp is missing or earlier. After merging
+  live content, `apply_frozen_tool_end_times` fills a missing `ended`
+  on a `streaming` or `running` tool if the timestamp falls at or after
+  any known start. Here it writes 42 and leaves the status alone.
+
+**`completed` or `error` with missing output.** A [terminal tool event](../crates/codenomad-client/src/content/tool_live/apply.rs)
+can set both status and end time while the full output still needs a read.
+Compare two [successful calls](../crates/codenomad-client/src/streaming_perf_tests/tool_settlement.rs):
+`ok_empty` supplies `content: []` and returns `ToolFit::Applied`;
+`no_content` omits the field and returns `ToolFit::Settled`, asking
+the reader to fetch the result.
+
+Compare the incoming HTTP row **before** the
+[merge](../crates/codenomad-client/src/content/tool_live/merge.rs) with the
+row sent to the view. In the [reverse order test](../crates/codenomad-client/src/content/tool_live/tests.rs),
+`row` / `a` succeeds at 5000. A stale `running` page merges to `completed`
+with `ended = 5000` and output `hi`.
+
+For a pending read, `tool_settled` checks the **incoming** call for a
+status outside `pending`, `streaming` and `running`. Check the
+[decoded output](../crates/codenomad-client/src/content/decode.rs) separately.
+The [retry limit](../crates/codenomad-client/src/recovery/reader/reconcile.rs)
+can also remove a pending entry. In the [backoff test](../crates/codenomad-client/src/recovery/tail_catchup_tests.rs),
+the first four reads return `running` for `a1` / `call_1` and the fifth returns
+`completed`.
+
+**`running` without an end time.** If `started` is present, check
+[whether the clock is paused](../packages/rune-app/src/chat/actions/polling.rs)
+and whether the header is visible inside the transcript and any nested pane.
+The shared clock schedules ticks only while a live timer is visible.
+For a background task, follow [the child's latest report](RUNE.md#matching-a-report-to-a-subagent-launch).
+
 ## Reconstruct the overlap
 
 The [live SSE fixture](../crates/codenomad-client/src/recovery/wake_tests/live_sse_reconciliation.rs)
