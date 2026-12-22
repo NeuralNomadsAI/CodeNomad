@@ -35,24 +35,6 @@ pub fn surface() -> El {
         .fill(tokens(dark).color("surface-canvas"))
         .color(tokens(dark).color("text-primary"))
 }
-pub fn pages(history: El, reader: Option<El>) -> El {
-    rune::col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .child(reader.unwrap_or(history))
-}
-pub fn split(main: El, tree: Option<El>, width: f32, expanded: bool) -> El {
-    let minimum = crate::interruption::history_minimum(expanded);
-    let main = main.grow(1.0).min_w(0.0).min_h(minimum);
-    rune::row()
-        .w_full()
-        .h_full()
-        .min_h(minimum)
-        .grow(1.0)
-        .child(main)
-        .children(tree.map(|tree| rune::col().w(width).h_full().min_h(0.0).child(tree)))
-}
 pub fn image<S: 'static>(
     image: &rune::Image,
     path: &str,

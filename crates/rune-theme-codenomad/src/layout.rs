@@ -128,14 +128,6 @@ pub fn primary_button<S: 'static>(
 ) -> El {
     primary_button_tx(label, disabled, move |s, _| press(s))
 }
-pub fn disclosure_button_tx<S: 'static>(
-    label: &str,
-    disabled: bool,
-    open: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    button_tx(label, disabled, press).expanded(open)
-}
 pub fn disclosure_chevron_button<S: 'static>(
     label: &str,
     disabled: bool,
