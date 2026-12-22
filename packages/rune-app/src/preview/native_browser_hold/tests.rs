@@ -74,6 +74,29 @@ async fn request(listener: &TcpListener) -> (String, serde_json::Value) {
 }
 
 #[test]
+fn deleting_the_active_session_keeps_an_independent_hold_at_the_same_url() {
+    let mut s = shown("http://127.0.0.1:9/");
+    let origin = s
+        .workspace
+        .as_ref()
+        .unwrap()
+        .active_binding()
+        .unwrap()
+        .clone();
+    let mut other = Backend::unauthenticated(&origin.base).unwrap();
+    other.session = origin.session.clone();
+    let holds = &mut s.preview.native_browser_hold;
+    holds.seed_passive_hold_for_test("origin", origin);
+    holds.seed_passive_hold_for_test("other", other);
+
+    (s.workspace_hooks.chat().note_session_deleted)(&mut s);
+
+    let holds = &s.preview.native_browser_hold.0;
+    assert_eq!(holds.len(), 1);
+    assert_eq!(holds[0].0, "other");
+}
+
+#[test]
 fn a_failed_guest_keeps_its_error_without_protecting_the_hold() {
     let mut s = shown("http://127.0.0.1:9/");
     let session = "ses_first";

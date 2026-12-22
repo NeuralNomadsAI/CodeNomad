@@ -1,5 +1,6 @@
 use super::{State, Tab, Ui, strip};
 use crate::{Phase, backend::Backend, preview};
+use codenomad_client::http::ServerSource;
 
 /// Shared local protection check across workspace tabs and closed tabs used by both
 /// manual and automatic blank-session cleanup sweeps.
@@ -118,6 +119,16 @@ pub(crate) fn session_cleanup_protected(s: &State, project_id: &str, session_id:
     session_protected_in_workspace(s, ui, session_id)
 }
 
+impl Ui {
+    pub(crate) fn tab_uses_server(&self, key: &str, source: &ServerSource) -> bool {
+        self.entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .and_then(|entry| entry.binding.as_ref())
+            .is_some_and(|binding| source.matches(binding))
+    }
+}
+
 pub(crate) fn remove_cleaned_session(s: &mut State, source: &Backend, session_id: &str) {
     let mut ui = s.workspace.take();
     remove_cleaned_session_in(s, ui.as_mut(), source, session_id);
@@ -142,17 +153,11 @@ pub(super) fn remove_cleaned_session_in(
     {
         return;
     }
-    let server = source.client.server_identity();
+    let server = ServerSource::from(source);
     if let Some(ui) = ui {
         for (index, entry) in ui.entries.iter_mut().enumerate() {
-            // A confirmed write still belongs to its connection after the last stream closes.
             let matches = match &entry.binding {
-                Some(target) => {
-                    target.base == source.base
-                        && !target.client.server_identity_mismatch()
-                        && (target.client.same_connection(&source.client)
-                            || server.is_some_and(|id| target.client.server_identity() == Some(id)))
-                }
+                Some(target) => server.matches(target),
                 None => strip::matches_launcher_host(entry, s),
             };
             if !matches {
@@ -173,7 +178,7 @@ pub(super) fn remove_cleaned_session_in(
             }
         }
     } else {
-        preview::on_session_deleted(s, session_id);
+        preview::on_session_deleted(s, session_id, &server);
     }
     if let Some(l) = s.screen.launcher_mut() {
         let before = l.sessions.len() + l.linked.rows.len();

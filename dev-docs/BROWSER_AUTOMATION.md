@@ -273,6 +273,22 @@ by connection and closes a live page only for its owning tab. The
 [parked preview fixture](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
 delivers the same deletion first to another tab, then to the owner.
 
+### A deletion arrives after switching servers
+
+If a page closes when another tab deletes a conversation, check which
+server sent the result. A [sidebar deletion](../packages/rune-app/src/shell/session_actions/poll.rs)
+keeps the backend that performed the write. A [reader event](../packages/rune-app/src/chat/transport.rs)
+captures its [source](../crates/codenomad-client/src/http/mod.rs) when the
+stream starts. Both compare that source with the [owner's tab](../packages/rune-app/src/workspace/state/cleanup.rs)
+before closing an open preview.
+
+In the [late event fixture](../packages/rune-app/src/workspace/state/tests/drafts/recovery.rs),
+the second tab owns `ses_copy` when the first tab's deletion arrives.
+The page closes on the original connection and stays open on another
+server. Check [browser holds](../packages/rune-app/src/preview/native_browser_hold/tests.rs)
+separately: two connections can share a URL before their identities are
+known. Only the originating connection loses its hold.
+
 ### Forward after reopening a native session preview
 
 Visit A, B and C, go Back to B, then close and reopen the preview.

@@ -110,7 +110,7 @@ fn launch(
             lane.on_session_deleted = s
                 .workspace
                 .as_ref()
-                .and_then(|ui| ui.session_deleted_hook(&s.wake, &backend.session));
+                .and_then(|ui| ui.session_deleted_hook(&s.wake, backend));
             if let Some(id) = anchor {
                 reader.resume(super::reading::Bookmark::Message { id, offset: 0.0 });
             } else if let Some(previous) = &s.reader {

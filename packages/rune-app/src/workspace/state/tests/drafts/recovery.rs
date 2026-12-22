@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn late_deletion_only_releases_the_preview_on_the_originating_server() {
+    let session = "ses_copy";
+    for same_server in [false, true] {
+        let mut s = draft_state();
+        let original = s
+            .workspace
+            .as_ref()
+            .unwrap()
+            .active_binding()
+            .unwrap()
+            .clone();
+        let deleted = session_deleted_hook(&s, session).unwrap();
+        let target = if same_server {
+            original
+        } else {
+            Backend::unauthenticated("http://127.0.0.1:8/").unwrap()
+        };
+        let mut saved = closed(session, "");
+        saved.occurrence = 1;
+        if !same_server {
+            saved.server_id = Some("other-server".into());
+        }
+        let mut other = entry("other".into(), Tab::Workspace(saved));
+        other.binding = Some(target.clone());
+        let ui = s.workspace.as_mut().unwrap();
+        ui.entries.push(other);
+        ui.active = 1;
+        s.screen.launcher_mut().unwrap().connection = Some(target);
+        s.preview.owners.request(session, "main", "other", None);
+        s.preview.sessions.insert(
+            session.into(),
+            crate::preview::SessionPreview::new("https://example.test/".into(), false),
+        );
+
+        deleted();
+        crate::workspace::state::drafts::drain_window_deleted_sessions(&mut s);
+        assert_eq!(s.preview.owners.get(session).is_some(), !same_server);
+        assert_eq!(s.preview.sessions.contains_key(session), !same_server);
+    }
+}
+
+#[test]
 fn late_deletion_after_empty_composer_binding_preserves_recovered_draft() {
     let mut s = draft_state();
     let entry = &mut s.workspace.as_mut().unwrap().entries[0];

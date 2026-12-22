@@ -61,14 +61,10 @@ impl SessionHolds {
         });
     }
 
-    pub(super) fn forget_session(&mut self, session: &str, backend: Option<&Backend>) {
+    pub(super) fn forget_session(&mut self, session: &str, matches: impl Fn(&Backend) -> bool) {
         self.0.retain(|(_, hold)| {
             hold.0.as_ref().is_some_and(|active| {
-                active.backend.session != session
-                    || backend.is_some_and(|source| {
-                        source.base != active.backend.base
-                            || !source.client.same_connection(&active.backend.client)
-                    })
+                active.backend.session != session || !matches(&active.backend)
             })
         });
     }

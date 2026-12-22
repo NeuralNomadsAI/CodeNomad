@@ -116,6 +116,38 @@ pub struct Http(
     Arc<crate::stream::Hub>,
     Option<Arc<RelayAuthority>>,
 );
+
+/// Origin of an already observed result. A queued event can keep this identity
+/// without holding the HTTP client, credentials or its own stream subscription.
+#[derive(Clone)]
+pub struct ServerSource {
+    base: String,
+    connection: Arc<OnceLock<String>>,
+}
+
+impl From<&crate::backend::Backend> for ServerSource {
+    fn from(backend: &crate::backend::Backend) -> Self {
+        Self {
+            base: backend.base.clone(),
+            connection: backend.client.1.clone(),
+        }
+    }
+}
+
+impl ServerSource {
+    /// A closed stream can expire live attestation after a write has succeeded.
+    /// Only use this for local reconciliation, never to authorize another request.
+    pub fn matches(&self, target: &crate::backend::Backend) -> bool {
+        self.base == target.base
+            && !target.client.server_identity_mismatch()
+            && (Arc::ptr_eq(&self.connection, &target.client.1)
+                || self
+                    .connection
+                    .get()
+                    .is_some_and(|id| target.client.server_identity() == Some(id)))
+    }
+}
+
 struct RelayAuthority {
     base: String,
     proof: reqwest::header::HeaderValue,

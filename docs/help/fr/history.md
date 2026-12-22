@@ -89,7 +89,9 @@ Supprimer une session parente supprime aussi ses sous-sessions descendantes et l
 1. Préférez **Supprimer la session** sur une ligne précise lorsque vous savez exactement quelle conversation doit disparaître.
 2. Pour une maintenance plus large, exécutez **Nettoyer les sessions** et lisez la confirmation **Nettoyage approfondi des sessions**.
 
-Le nettoyage automatique et **Nettoyer les sessions** suppriment uniquement les sessions vérifiées comme vides, inactives et sans sous-session. Les favoris et leurs ancêtres sont préservés même s’ils sont marqués dans un autre dossier. Les aperçus web des autres serveurs restent ouverts.
+Le nettoyage automatique et **Nettoyer les sessions** suppriment uniquement les sessions vérifiées comme vides, inactives et sans sous-session. Les favoris et leurs ancêtres sont préservés même s’ils sont marqués dans un autre dossier.
+
+Supprimer une session ferme son aperçu web. Les aperçus des autres serveurs restent ouverts, même si deux sessions ont le même identifiant.
 
 Si une conversation disparaît pendant le nettoyage, retrouvez son texte non envoyé et ses pièces jointes dans le composeur de nouvelle conversation du projet. Utilisez **Changer de brouillon** pour ouvrir un brouillon enregistré sans écraser celui en cours. La récupération fonctionne aussi à la réouverture du projet.
 
