@@ -246,7 +246,7 @@ async fn put_binding(
         validate_message_thread_id(mtid).map_err(|m| crate::error(Status::BAD_REQUEST, m))?;
     }
 
-    let (message_thread_id, topic_name) = if body.create_topic {
+    let (message_thread_id, topic_name, expected_epoch) = if body.create_topic {
         let requested_name = body
             .topic_name
             .as_deref()
@@ -254,29 +254,32 @@ async fn put_binding(
             .or_else(|| thread.label.as_deref().and_then(sanitize_topic_name))
             .or_else(|| sanitize_topic_name(&thread.title))
             .unwrap_or_else(|| "CodeNomad".to_owned());
-        let (token, is_private, topics_enabled) =
+        let (epoch, token, is_private, topics_enabled) =
             app.telegram.topic_creation_context(body.chat_id).map_err(map_store_error)?;
         let test_base = app.telegram.test_api_base();
         if is_private && !topics_enabled {
-            api::set_my_settings(&token, Some(true), Some(true), test_base.as_deref()).await.map_err(map_api_error)?;
+            api::set_my_settings(&token, Some(true), Some(true), test_base.as_deref(), &principal.0)
+                .await
+                .map_err(map_api_error)?;
             principal.live()?;
-            app.telegram.mark_bot_topics_enabled(true).map_err(map_store_error)?;
+            app.telegram.mark_bot_topics_enabled(epoch, true).map_err(map_store_error)?;
         }
-        let created = api::create_forum_topic(&token, body.chat_id, &requested_name, test_base.as_deref())
-            .await
-            .map_err(map_api_error)?;
+        let created =
+            api::create_forum_topic(&token, body.chat_id, &requested_name, test_base.as_deref(), &principal.0)
+                .await
+                .map_err(map_api_error)?;
         principal.live()?;
         let valid_mtid =
             validate_message_thread_id(created.message_thread_id).map_err(|m| crate::error(Status::BAD_GATEWAY, m))?;
         let final_name = sanitize_topic_name(&created.name).unwrap_or(requested_name);
-        (Some(valid_mtid), Some(final_name))
+        (Some(valid_mtid), Some(final_name), Some(epoch))
     } else {
-        (body.message_thread_id, body.topic_name.as_deref().and_then(sanitize_topic_name))
+        (body.message_thread_id, body.topic_name.as_deref().and_then(sanitize_topic_name), None)
     };
 
     let status = app
         .telegram
-        .set_binding(thread_id, body.chat_id, message_thread_id, topic_name, now_ms())
+        .set_binding(thread_id, body.chat_id, message_thread_id, topic_name, expected_epoch, now_ms())
         .map_err(map_store_error)?;
     emit_status_updated(&app);
     Ok(Json(json!(status)))

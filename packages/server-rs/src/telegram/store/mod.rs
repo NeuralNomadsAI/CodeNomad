@@ -579,7 +579,7 @@ impl TelegramState {
         Ok(self.status_from(doc, &rt, now_ms))
     }
 
-    pub fn topic_creation_context(&self, chat_id: i64) -> Result<(String, bool, bool), StoreError> {
+    pub fn topic_creation_context(&self, chat_id: i64) -> Result<(u64, String, bool, bool), StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
         doc.ensure_unlocked()?;
@@ -592,13 +592,18 @@ impl TelegramState {
             .iter()
             .find(|c| c.chat_id == chat_id)
             .ok_or(StoreError::Invalid("chatId must reference a paired Telegram chat"))?;
-        Ok((token, chat.chat_type == "private", doc.bot_topics_enabled))
+        let epoch = self.runtime.lock().unwrap().config_epoch;
+        Ok((epoch, token, chat.chat_type == "private", doc.bot_topics_enabled))
     }
 
-    pub fn mark_bot_topics_enabled(&self, enabled: bool) -> Result<(), StoreError> {
+    pub fn mark_bot_topics_enabled(&self, expected_epoch: u64, enabled: bool) -> Result<(), StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
         doc.ensure_unlocked()?;
+        let rt_epoch = self.runtime.lock().unwrap().config_epoch;
+        if !doc.is_configured() || rt_epoch != expected_epoch {
+            return Err(StoreError::Invalid("Telegram configuration changed while updating topic settings"));
+        }
         if doc.bot_topics_enabled == enabled {
             return Ok(());
         }

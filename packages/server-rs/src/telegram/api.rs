@@ -258,6 +258,7 @@ pub async fn set_my_settings(
     has_topics_enabled: Option<bool>,
     has_topic_sidebar: Option<bool>,
     test_base: Option<&str>,
+    cancel: &CancellationToken,
 ) -> Result<(), ApiError> {
     let client = shared_client()?;
     let url = method_url(&resolve_base(test_base), token, "setMySettings");
@@ -268,14 +269,9 @@ pub async fn set_my_settings(
     if let Some(sidebar) = has_topic_sidebar {
         body.insert("has_topic_sidebar".to_owned(), json!(sidebar));
     }
-    let response = client
-        .post(url)
-        .timeout(SHORT_REQUEST_TIMEOUT)
-        .json(&Value::Object(body))
-        .send()
-        .await
-        .map_err(|e| sanitize_transport_err(&e))?;
-    let _: Value = read_envelope(response, token).await?;
+    let _: Value =
+        send_cancellable(client.post(url).timeout(SHORT_REQUEST_TIMEOUT).json(&Value::Object(body)), token, cancel)
+            .await?;
     Ok(())
 }
 
@@ -285,6 +281,7 @@ pub async fn create_forum_topic(
     chat_id: i64,
     name: &str,
     test_base: Option<&str>,
+    cancel: &CancellationToken,
 ) -> Result<TgForumTopic, ApiError> {
     let client = shared_client()?;
     let url = method_url(&resolve_base(test_base), token, "createForumTopic");
@@ -292,14 +289,7 @@ pub async fn create_forum_topic(
         "chat_id": chat_id,
         "name": name,
     });
-    let response = client
-        .post(url)
-        .timeout(SHORT_REQUEST_TIMEOUT)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| sanitize_transport_err(&e))?;
-    read_envelope(response, token).await
+    send_cancellable(client.post(url).timeout(SHORT_REQUEST_TIMEOUT).json(&body), token, cancel).await
 }
 
 pub async fn get_updates(

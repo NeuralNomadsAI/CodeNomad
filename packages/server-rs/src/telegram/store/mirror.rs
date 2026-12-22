@@ -22,11 +22,18 @@ impl TelegramState {
         chat_id: i64,
         message_thread_id: Option<i64>,
         topic_name: Option<String>,
+        expected_epoch: Option<u64>,
         now_ms: u64,
     ) -> Result<TelegramStatus, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
         doc.ensure_unlocked()?;
+        if let Some(expected) = expected_epoch {
+            let rt_epoch = self.runtime.lock().unwrap().config_epoch;
+            if !doc.is_configured() || rt_epoch != expected {
+                return Err(StoreError::Invalid("Telegram configuration changed while binding topic"));
+            }
+        }
         if !doc.paired_chats.iter().any(|c| c.chat_id == chat_id) {
             return Err(StoreError::Invalid("chatId must reference a paired Telegram chat"));
         }

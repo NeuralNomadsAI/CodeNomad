@@ -149,7 +149,7 @@ impl ScopedSecretBackend for SystemScopedSecretBackend {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-pub fn zeroize_bytes(buf: &mut [u8]) {
+fn zeroize_bytes(buf: &mut [u8]) {
     for b in buf.iter_mut() {
         // SAFETY: `b` is a valid mutable reference to an initialized byte.
         unsafe { std::ptr::write_volatile(b, 0) };

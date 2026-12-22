@@ -174,6 +174,29 @@ async fn private_topics_isolate_agents_preserve_root_and_reject_cross_topic_repl
         call_tg_route(&h.app, Method::POST, "/api/telegram/test", principal.clone(), true, Some(json!({}))).await;
     assert_eq!(st, Status::NOT_FOUND);
 
+    // Unbound threadId must fail closed (404, never fall back to root); mismatched chatId fails with 400.
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::POST,
+        "/api/telegram/test",
+        principal.clone(),
+        false,
+        Some(json!({ "threadId": "dth_unbound_123" })),
+    )
+    .await;
+    assert_eq!(st, Status::NOT_FOUND);
+
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::POST,
+        "/api/telegram/test",
+        principal.clone(),
+        false,
+        Some(json!({ "threadId": a_tid, "chatId": 9999 })),
+    )
+    .await;
+    assert_eq!(st, Status::BAD_REQUEST);
+
     // 6. Publish agent messages into Root, Topic A (with sourceRef), and Topic B.
     let src_a = SourceRef { kind: "mission-run".into(), id: "run_a".into(), version: Some("v3".into()) };
     let _ = direct::bridge(
@@ -328,4 +351,73 @@ async fn private_topics_isolate_agents_preserve_root_and_reject_cross_topic_repl
     stop.cancel();
     assert!(tokio::time::timeout(Duration::from_secs(5), worker).await.unwrap().unwrap());
     assert!(!h.app.telegram.status(model::now_ms()).unwrap().running);
+}
+
+#[tokio::test]
+async fn truncate_utf16_handles_tiny_budgets_and_topic_writes_fence_stale_config_epoch() {
+    use crate::direct::bridge_common::truncate_utf16;
+
+    assert_eq!(truncate_utf16("hello", 0), "");
+    assert_eq!(truncate_utf16("😀", 0), "");
+    assert_eq!(truncate_utf16("hello", 1), "…");
+    assert_eq!(truncate_utf16("😀", 1), "…");
+    assert_eq!(truncate_utf16("a", 1), "a");
+    assert_eq!(truncate_utf16("a😀b", 3), "a…");
+
+    let h = setup("stale-epoch-fencing").await;
+    let principal = Principal(CancellationToken::new());
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        "/api/telegram/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+
+    let (st, _, challenge) =
+        call_tg_route(&h.app, Method::POST, "/api/telegram/pairing", principal.clone(), false, None).await;
+    assert_eq!(st, Status::OK);
+    let code = challenge["code"].as_str().unwrap().to_owned();
+    let normalized = model::parse_pairing_command(&format!("/pair {code}"), None).unwrap();
+    let paired = h
+        .app
+        .telegram
+        .try_complete_pairing_at_epoch(
+            None,
+            &normalized,
+            model::PairedChat {
+                chat_id: 9001,
+                chat_type: "private".into(),
+                title: Some("Alice".into()),
+                username: Some("alice".into()),
+                paired_by_user_id: 9001,
+                paired_at: model::now_ms(),
+            },
+            model::now_ms(),
+        )
+        .unwrap();
+    assert!(matches!(paired, super::store::PairingOutcome::Paired(_)));
+
+    let (stale_epoch, _, is_private, topics_enabled) = h.app.telegram.topic_creation_context(9001).unwrap();
+    assert!(is_private);
+    assert!(!topics_enabled);
+
+    // Deleting the config bumps config_epoch; subsequent fenced writes from an earlier epoch fail closed.
+    let (st, _, _) = call_tg_route(&h.app, Method::DELETE, "/api/telegram/config", principal, false, None).await;
+    assert_eq!(st, Status::NO_CONTENT);
+
+    assert!(h.app.telegram.mark_bot_topics_enabled(stale_epoch, true).is_err());
+    assert!(
+        h.app
+            .telegram
+            .set_binding("dth_stale".into(), 9001, Some(101), Some("Stale".into()), Some(stale_epoch), model::now_ms())
+            .is_err()
+    );
+    let after = h.app.telegram.status(model::now_ms()).unwrap();
+    assert!(!after.configured);
+    assert!(!after.bot_topics_enabled);
+    assert!(after.bindings.is_empty());
 }

@@ -62,6 +62,9 @@ pub fn sanitize_label(raw: &str, max_chars: usize) -> Option<String> {
 
 /// Truncates plain text to at most `max_utf16` UTF-16 code units without splitting UTF-8 codepoints.
 pub fn truncate_utf16(text: &str, max_utf16: usize) -> String {
+    if max_utf16 == 0 {
+        return String::new();
+    }
     let mut units = 0usize;
     let mut end = 0usize;
     for (idx, ch) in text.char_indices() {
@@ -70,9 +73,13 @@ pub fn truncate_utf16(text: &str, max_utf16: usize) -> String {
             let suffix = "…";
             let mut out = text[..end].to_owned();
             while out.encode_utf16().count() + suffix.encode_utf16().count() > max_utf16 {
-                out.pop();
+                if out.pop().is_none() {
+                    break;
+                }
             }
-            out.push_str(suffix);
+            if out.encode_utf16().count() + suffix.encode_utf16().count() <= max_utf16 {
+                out.push_str(suffix);
+            }
             return out;
         }
         units += len16;
