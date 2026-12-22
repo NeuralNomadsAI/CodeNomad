@@ -22,21 +22,44 @@ const activeDescendant = page => page.evaluate(() => {
 const focusedSearchInput = (page, name) =>
   page.locator('input[type="search"]:focus').and(page.getByRole('searchbox', {name, exact: true}))
 
+// Rune's web a11y mirror omits the focused field's mirror textbox on its next
+// coalesced/deferred flush (250 ms commit coalesce, or 750 ms max scroll defer + 250 ms idle).
+const FILES_SEARCH_MIRROR_SYNC_MS = 1200
+
 export async function isOwnedFilesSearchInput({page, rightRegion, m, cur}) {
   const filesTabLabel = m['instanceShell.rightPanel.tabs.files']
   const filesSearchLabel = m['files.contentSearch.ariaLabel']
   if (!filesTabLabel || !filesSearchLabel) return false
-  if (cur?.role !== 'searchbox' || cur?.label !== filesSearchLabel) return false
-  if ((await rightRegion.count()) !== 1) return false
+  const isSearchStop = stop => stop?.role === 'searchbox' && stop?.label === filesSearchLabel
+  if (!isSearchStop(cur)) return false
   const filesTab = rightRegion.getByRole('tab', {name: filesTabLabel, exact: true})
-  if ((await filesTab.count()) !== 1 || (await filesTab.getAttribute('aria-selected')) !== 'true') return false
   const filesRegion = rightRegion.getByRole('region', {name: filesTabLabel, exact: true})
-  if ((await filesRegion.count()) !== 1) return false
   const filesSearch = filesRegion.getByRole('search', {name: filesSearchLabel, exact: true})
-  if ((await filesSearch.count()) !== 1) return false
-  if ((await filesSearch.getByRole('textbox', {name: filesSearchLabel, exact: true}).count()) !== 0) return false
-  if ((await page.getByRole('searchbox', {name: filesSearchLabel, exact: true}).count()) !== 1) return false
-  return (await focusedSearchInput(page, filesSearchLabel).count()) === 1
+  const mirrorTextbox = filesSearch.getByRole('textbox', {name: filesSearchLabel, exact: true})
+  const searchboxes = page.getByRole('searchbox', {name: filesSearchLabel, exact: true})
+  const focusedSearch = focusedSearchInput(page, filesSearchLabel)
+  const hasOwnedSearch = async () => (
+    (await rightRegion.count()) === 1 &&
+    (await filesTab.count()) === 1 &&
+    (await filesTab.getAttribute('aria-selected')) === 'true' &&
+    (await filesRegion.count()) === 1 &&
+    (await filesSearch.count()) === 1 &&
+    (await searchboxes.count()) === 1 &&
+    (await focusedSearch.count()) === 1
+  )
+  if (!(await hasOwnedSearch())) return false
+  const mirrorCount = await mirrorTextbox.count()
+  if (mirrorCount === 0) return true
+  if (mirrorCount !== 1) return false
+  try {
+    await mirrorTextbox.waitFor({state: 'detached', timeout: FILES_SEARCH_MIRROR_SYNC_MS})
+  } catch (error) {
+    if (error?.name === 'TimeoutError') return false
+    throw error
+  }
+  return isSearchStop(await activeDescendant(page)) &&
+    (await hasOwnedSearch()) &&
+    (await mirrorTextbox.count()) === 0
 }
 
 export async function isInsideRightRegion({page, rightRegion, m, cur}) {
