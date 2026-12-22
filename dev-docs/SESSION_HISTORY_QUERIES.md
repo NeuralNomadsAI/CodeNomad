@@ -40,7 +40,7 @@ expression with its own read budgets and source checks.
 
 The [timeline index](../packages/opencode-plugins/src/opencode/session-pruning/outline-index.ts)
 uses the same schema check and projects markers directly. `headersSQL`
-combines the message and split-part byte counts and update times for
+and `readSessionOutline` combine the message and split-part sizes and update times for
 [checkpoint reuse](SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again).
 For changed ranges, `projectOutlineSQL` checks part ownership, ordinal,
 type and tool call ID. In the [mixed storage test](../packages/opencode-plugins/src/opencode/session-pruning/outline-tools.test.ts),

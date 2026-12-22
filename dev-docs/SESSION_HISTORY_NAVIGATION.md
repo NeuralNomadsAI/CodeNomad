@@ -63,9 +63,14 @@ The bundled plugin implements these operations in
   visible. A target absent from the undo-visible sequence returns
   `anchor_missing`. The content-filter pass preserves an explicitly requested
   anchor row even when it would normally be filtered out.
-  The output limits are 16 MiB per message and 24 MiB per window.
+  [Window admission](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts)
+  checks stored size before projection. Any selected ordinary row over
+  16 MiB blocks the page, even an outer row whose hidden output would
+  shrink. Boundary rows and user messages read by reference take separate
+  paths. The projected limits are 16 MiB per message and 24 MiB per window.
   A [filtered page can end early](#a-filtered-page-ends-after-two-messages)
-  to fit. A required message that cannot fit returns `blocked: unsupported_storage`.
+  to fit the window. An oversized projected message or a required set of
+  rows that cannot fit returns `blocked: unsupported_storage`.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
   SHA-256 references. A projected window includes `userFiles: "reference-v1"`,
   which the client checks when decoding (`crates/codenomad-client/src/history.rs`).
@@ -320,6 +325,10 @@ for the [reader](../packages/rune-app/src/chat/reader/mod.rs) to install
 its window. A visible parked reader eligible for Retry releases that wait.
 In the test, [`install(false)`](../packages/rune-app/src/chat/reader/lifecycle.rs)
 lets the next poll start the scan. Look for `hist-1` when it finishes.
+If the project has no in-memory outline and the scan allows reuse,
+[`prepare_seed`](../packages/rune-app/src/workspace/outlines.rs) can also
+wait for the saved indexes to load. In the same fixture, `row-0` appears
+while the store is loading. An empty store lets the live scan proceed.
 
 #### A restored timeline scans every message again
 
