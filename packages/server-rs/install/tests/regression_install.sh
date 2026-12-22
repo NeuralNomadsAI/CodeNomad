@@ -128,6 +128,7 @@ for scenario in control-id control-mismatch I1 I1-custom I1-quoted I1-single I1-
   else check test "$rc" = 0; fi
 done
 rm -rf "$CNRS_HOME/current"
+cp "$work/health.sh" "$work/health.real.sh"
 cat > "$work/health.sh" <<'STUB'
 [[ $(cat "$HOME/active") == "$(cat "$CNRS_HOME/current")" ]] || exit 1
 [[ $scenario == I4 || $scenario == control-current || $(cat "$HOME/active") == A ]]
@@ -143,6 +144,19 @@ for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I
     mv "$CNRS_HOME/bin/cnrs-release" "$work/cnrs-release.real"
     printf '#!/bin/sh\necho "cnrs-release: usage: old" >&2\nexit 1\n' > "$CNRS_HOME/bin/cnrs-release"
     chmod +x "$CNRS_HOME/bin/cnrs-release"
+    u_rc=0 r_rc=0 h_rc=0
+    u_out=$(bash "$work/update.sh" B 2>&1) || u_rc=$?
+    r_out=$(bash "$work/rollback.sh" 2>&1) || r_rc=$?
+    h_out=$(bash "$work/health.real.sh" 1 2>&1) || h_rc=$?
+    mv -f "$work/cnrs-release.real" "$CNRS_HOME/bin/cnrs-release"
+    current=$(cat "$CNRS_HOME/current")
+    previous=$(cat "$CNRS_HOME/previous" 2>/dev/null || true)
+    active=$(cat "$work/active")
+    msg_ok=0
+    [[ $u_out == *--verifier* && $r_out == *--verifier* && $h_out == *--verifier* ]] && msg_ok=1
+    echo "update=$u_rc rollback=$r_rc health=$h_rc msg_ok=$msg_ok current=$current previous=$previous active=$active starts=$(paste -sd, "$work/restarts")"
+    check test "$u_rc:$r_rc:$h_rc:$msg_ok:$current:$previous:$active:$(cat "$work/restarts")" = 1:1:1:1:A:P:A:
+    continue
   fi
   if [[ $scenario == I4-prior ]]; then echo P > "$CNRS_HOME/prior"; fi
   if [[ $scenario == I4* || $scenario == I5-manual || $scenario == control-current ]]; then
@@ -152,9 +166,6 @@ for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I
   fi
   if [[ $scenario == I5-manual ]]; then bash "$work/rollback.sh" || rc=$?
   else bash "$work/update.sh" B || rc=$?; fi
-  if [[ $scenario == old-tool ]]; then
-    mv -f "$work/cnrs-release.real" "$CNRS_HOME/bin/cnrs-release"
-  fi
   current=$(cat "$CNRS_HOME/current")
   previous=$(cat "$CNRS_HOME/previous" 2>/dev/null || true)
   active=$(cat "$work/active")
@@ -165,13 +176,13 @@ for scenario in control-return control-current I4 I4-failed I4-prior I5-manual I
     I4) check test "$rc:$current:$previous:$active" = 0:B:A:B ;;
     I4-failed) check test "$rc:$current:$previous:$active" = 2:A::A ;;
     I5*) check test "$rc:$current:$(grep -c '^A$' "$work/restarts"):$(cat "$work/verified")" = 1:B:0:staged ;;
-    old-tool) check test "$rc:$current:$previous:$active:$(cat "$work/restarts")" = 1:A:P:A: ;;
   esac
 done
 
 # An already running systemd unit reads the environment file only on restart.
 export XDG_CONFIG_HOME=$work/units
 printf '#!/bin/sh\nexit 0\n' > "$CNRS_HOME/opencode/current/bin/opencode"
+chmod +x "$CNRS_HOME/opencode/current/bin/opencode"
 echo fixture > "$CNRS_CONFIG/release-trust"
 echo OPENCODE_SERVER_PASSWORD=fixture > "$CNRS_CONFIG/opencode.env"
 echo 'CLI_CONFIG=A.yml' >> "$CNRS_CONFIG/codenomad-rs.env"
@@ -194,4 +205,15 @@ scenario=profile-unchanged
 restarts=$(wc -l < "$work/unit-restarts")
 bash "$work/install.sh" B
 check test "$(wc -l < "$work/unit-restarts")" -eq "$restarts"
+scenario=upgrade-verifier
+mkdir -p "$work/decoy" "$work/good" "$work/bad"
+printf '#!/bin/sh\nexit 1\n' > "$work/decoy/cnrs-release"
+cp "$work/decoy/cnrs-release" "$work/bad/cnrs-release"
+cp "$CNRS_HOME/bin/cnrs-release" "$work/good/cnrs-release"
+cp "$work/decoy/cnrs-release" "$CNRS_HOME/bin/cnrs-release"
+chmod +x "$work/decoy/cnrs-release" "$work/bad/cnrs-release" "$work/good/cnrs-release" "$CNRS_HOME/bin/cnrs-release"
+up_rc=0 bad_rc=0
+(cd "$work/good" && PATH="$work/decoy:$PATH" bash "$work/install.sh" B --verifier cnrs-release) || up_rc=$?
+(cd "$work/bad" && PATH="$work/good:$PATH" bash "$work/install.sh" B --verifier cnrs-release) 2>/dev/null || bad_rc=$?
+check test "$up_rc:$bad_rc:$("$CNRS_HOME/bin/cnrs-release" identity --check 2>/dev/null)" = '0:1:identity'
 exit "$fail"

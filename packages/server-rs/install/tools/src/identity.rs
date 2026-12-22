@@ -118,17 +118,22 @@ fn resolve_config(state: &Path, env_text: &str, format: Format) -> Result<PathBu
     Ok(config)
 }
 
-/// Accepts simple (32 hex), hyphenated, braced `{...}` and `urn:uuid:` UUIDs; emits lowercase hyphenated.
+/// Accepts simple (32 hex), hyphenated, braced `{...}` and `urn:uuid:` (case-insensitive) UUIDs;
+/// emits lowercase hyphenated.
 fn parse_uuid(raw: &str) -> Option<String> {
     if raw.len() == 32 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         let s = raw.to_ascii_lowercase();
         return Some(format!("{}-{}-{}-{}-{}", &s[0..8], &s[8..12], &s[12..16], &s[16..20], &s[20..32]));
     }
-    let inner = raw
-        .strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .or_else(|| raw.strip_prefix("urn:uuid:"))
-        .unwrap_or(raw);
+    let inner = if let Some(braced) = raw.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        braced
+    } else if let Some((prefix, rest)) = raw.split_at_checked(9)
+        && prefix.eq_ignore_ascii_case("urn:uuid:")
+    {
+        rest
+    } else {
+        raw
+    };
     let bytes = inner.as_bytes();
     if bytes.len() != 36 {
         return None;
@@ -300,6 +305,23 @@ mod tests {
                     "server:\n  serverId: urn:uuid:EC7A951B-779C-411A-88DF-24E64C907CBF\n",
                 )],
                 expected: Some(UUID),
+            },
+            Case {
+                name: "uppercase and mixed-case URN:UUID prefix accepted",
+                format: Format::Systemd,
+                env: "",
+                files: &[(
+                    "host.data/config.yaml",
+                    "server:\n  serverId: Urn:UUID:ec7a951b-779c-411a-88df-24e64c907cbf\n",
+                )],
+                expected: Some(UUID),
+            },
+            Case {
+                name: "non-ASCII serverId crossing byte 9 rejected without panic",
+                format: Format::Systemd,
+                env: "",
+                files: &[("host.data/config.yaml", "server:\n  serverId: 'éééééééééééééééééé'\n")],
+                expected: None,
             },
             Case {
                 name: "malformed UUID rejected",

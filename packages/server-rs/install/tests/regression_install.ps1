@@ -17,6 +17,7 @@ function Check($case, $ok, $detail) {
 try {
   New-Item -ItemType Directory $work | Out-Null
   Copy-Item "$PSScriptRoot/../windows/*.ps1" $work
+  Copy-Item "$work/health.ps1" "$work/health.real.ps1"
   Add-Content "$work/common.ps1" @'
 
 function Assert-PrivateTree {}
@@ -119,9 +120,11 @@ function Set-FakeDaemon($key, $value) {
         if ($case -ne 'I1-missing') { Set-Text "$Root/state/profile.yml" "server: {serverId: '$custom'}" }
       }
       try {
+        $PSNativeCommandUseErrorActionPreference = $true
         $result = & "$work/health.ps1" -Root $Root -TimeoutSeconds 1 | ConvertFrom-Json
         Check $case ($result.healthy -eq ($case -notin 'control-mismatch','I1-stale','I1-missing','I1-invalid','I1-terminal-mismatch')) ($result | ConvertTo-Json -Compress)
       } catch { Check $case $false $_.Exception.Message }
+      $PSNativeCommandUseErrorActionPreference = $false
       $env:CLI_CONFIG = $null
       continue
     }
@@ -259,7 +262,22 @@ exit 0
     if ($case -ne 'I2-log') { Set-Text "$Root/run/logs/supervisor.log" 'fixture' }
     Set-Text "$Root/previous.txt" 'P'
     Set-Text "$Root/releases/A/codenomad-rs.exe" ''
-    if ($case -eq 'old-tool') { Copy-Item "$env:SystemRoot\System32\where.exe" "$Root/bin/cnrs-release.exe" }
+    if ($case -eq 'old-tool') {
+      Copy-Item "$env:SystemRoot\System32\where.exe" "$Root/bin/cnrs-release.exe"
+      $uErr = try { & "$work/update.ps1" -Root $Root -Release B; '' } catch { $_.Exception.Message }
+      $rErr = try { & "$work/rollback.ps1" -Root $Root; '' } catch { $_.Exception.Message }
+      $PSNativeCommandUseErrorActionPreference = $true
+      $hJson = & "$work/health.real.ps1" -Root $Root -TimeoutSeconds 1 | ConvertFrom-Json
+      $hRc = $LASTEXITCODE
+      $PSNativeCommandUseErrorActionPreference = $false
+      $current = Get-Pointer (Get-Layout $Root) 'current'
+      $prev = Get-Pointer (Get-Layout $Root) 'previous'
+      $active = [IO.File]::ReadAllText("$Root/run/active")
+      $starts = @(Get-Content "$Root/run/restarts" -ErrorAction SilentlyContinue)
+      $ok = $uErr -like '*-Tools*' -and $rErr -like '*-Tools*' -and $hRc -eq 1 -and !$hJson.healthy -and $hJson.reason -like '*-Tools*' -and $current -eq 'A' -and $prev -eq 'P' -and $active -eq 'A' -and !$starts
+      Check $case $ok "update=$uErr rollback=$rErr health=$($hJson.reason) current=$current previous=$prev active=$active starts=$($starts -join ',')"
+      continue
+    }
     if ($case -like 'I4*' -or $case -in 'I5-manual','control-current') { Set-Text "$Root/current.txt" 'B'; Set-Text "$Root/previous.txt" 'A' }
     if ($case -eq 'I4-prior') { Set-Text "$Root/prior.txt" 'P' }
     if ($case -in 'I5-manual','control-current') { Set-Text "$Root/run/active" 'B' }
@@ -279,7 +297,6 @@ exit 0
       I4-failed { $rc -eq 2 -and $current -eq 'A' -and $active -eq 'A' -and !$prev }
       I5-manual { $rc -eq 'A missing plugin' -and !$starts }
       I5 { $starts -notcontains 'A' -and $rc -eq 'A missing plugin' -and $current -eq 'B' }
-      old-tool { $rc -like '*-Tools*' -and $current -eq 'A' -and $prev -eq 'P' -and $active -eq 'A' -and !$starts }
       default { $rc -eq 2 -and $active -eq 'A' -and $current -eq 'A' -and $prev -eq 'P' }
     }
     Check $case $ok "exit=$rc current=$current previous=$prev active=$active starts=$($starts -join ',')"

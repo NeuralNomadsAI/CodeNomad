@@ -1,5 +1,6 @@
 # Shared layout for the CodeNomad Rust per-user background service. Dot-sourced.
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version 3
 
 function Get-Layout([string]$Root) {

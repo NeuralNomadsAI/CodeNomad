@@ -20,7 +20,7 @@ TRUST_COPY=$CNRS_STATE/release-trust
 
 has_identity_tool() {
   local tool=${1:-$VERIFIER} out
-  [ -x "$tool" ] || return 1
+  [ -f "$tool" ] && [ -x "$tool" ] || return 1
   out=$("$tool" identity --check 2>/dev/null) || return 1
   [ "$out" = identity ]
 }
