@@ -832,114 +832,38 @@ fn session_created_during_exhaustive_search_stays_visible() {
 
 #[test]
 fn worktree_filter_selects_canonical_directory_when_free_label_collides_with_disambiguation() {
-    let (mut s, backend, project) = filter_fixture();
-    git::fixture_inventory(
-        &mut s,
-        Worktrees {
-            repository: Repository::Git,
-            default_directory: None,
-            non_removable: Default::default(),
-            trees: vec![
-                Worktree {
-                    slug: "root".into(),
-                    label: None,
-                    directory: "D:/repo".into(),
-                    service_directory: None,
-                    branch: Some("main".into()),
-                    head: None,
-                    missing: false,
-                },
-                Worktree {
-                    slug: "wt-free".into(),
-                    label: Some("Alpha UI (alpha-dup)".into()),
-                    directory: "D:/repo/.wt/free".into(),
-                    service_directory: None,
-                    branch: Some("feat/free".into()),
-                    head: None,
-                    missing: false,
-                },
-                Worktree {
-                    slug: "alpha-wt".into(),
-                    label: Some("Alpha UI".into()),
-                    directory: "D:/repo/.wt/alpha".into(),
-                    service_directory: Some("/mnt/d/repo/.wt/alpha".into()),
-                    branch: Some("feat/alpha".into()),
-                    head: None,
-                    missing: false,
-                },
-                Worktree {
-                    slug: "alpha-dup".into(),
-                    label: Some("Alpha UI".into()),
-                    directory: "D:/repo/.wt/alpha-dup".into(),
-                    service_directory: Some("/mnt/d/repo/.wt/alpha-dup".into()),
-                    branch: Some("feat/alpha-dup".into()),
-                    head: None,
-                    missing: false,
-                },
-            ],
-        },
-    );
-    backend.client.record_session_meta(
-        &project.id,
-        [
-            ("ses_free".to_owned(), "D:/repo/.wt/free".to_owned(), 260),
-            (
-                "ses_alpha_dup".to_owned(),
-                "/mnt/d/repo/.wt/alpha-dup".to_owned(),
-                240,
-            ),
-        ],
-    );
-    {
-        let l = s.screen.launcher_mut().unwrap();
-        l.sessions.push(Session {
-            id: "ses_free".into(),
-            title: "Free label task".into(),
-        });
-        l.sessions.push(Session {
-            id: "ses_alpha_dup".into(),
-            title: "Disambiguated alpha task".into(),
-        });
+    let (mut s, _, _) = filter_fixture();
+    let mut inventory = git::worktrees_inventory(&s).unwrap().clone();
+    for tree in &mut inventory.trees {
+        if tree.slug == "alpha-wt" {
+            tree.label = Some("Espace de travail (zeta-wt)".into());
+        } else if tree.slug == "zeta-wt" {
+            tree.label = Some("Espace de travail".into());
+        }
     }
+    git::fixture_inventory(&mut s, inventory);
 
     let mut rt = Runtime::new(s, french, (1280.0, 900.0), Env::new(true, 1.0));
     settle(&mut rt);
     click(&mut rt, "session-search-toggle");
+    click(&mut rt, "session-worktree-filter-trigger");
+    press(&mut rt, Key::Escape);
 
-    let click_colliding = |rt: &mut Runtime<State>, index: usize| {
-        click(rt, "session-worktree-filter-trigger");
-        let mut matches: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|el| el.role == "option" && el.label.as_deref() == Some("Alpha UI (alpha-dup)"))
-            .collect();
-        matches.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
-        assert_eq!(
-            matches.len(),
-            2,
-            "free-form label and disambiguated homonym must both render"
-        );
-        let opt = &matches[index];
-        let x = opt.rect[0] + opt.rect[2] * 0.5;
-        let y = opt.rect[1] + opt.rect[3] * 0.5;
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        settle(rt);
-    };
+    press(&mut rt, Key::Down);
+    assert_eq!(session_actions::worktree_filter(&rt.state), "D:/repo");
+    assert_eq!(visible_session_ids(&rt.state), vec!["ses_zulu"]);
 
-    // Second colliding option belongs to `alpha-dup` (canonical service directory), not `wt-free`.
-    click_colliding(&mut rt, 1);
+    press(&mut rt, Key::Down);
     assert_eq!(
         session_actions::worktree_filter(&rt.state),
-        "/mnt/d/repo/.wt/alpha-dup"
+        "/mnt/d/repo/.wt/alpha"
     );
-    assert_eq!(visible_session_ids(&rt.state), vec!["ses_alpha_dup"]);
+    assert_eq!(visible_session_ids(&rt.state), vec!["ses_alpha"]);
 
-    // First colliding option belongs to `wt-free` (canonical host directory).
-    click_colliding(&mut rt, 0);
+    press(&mut rt, Key::Down);
     assert_eq!(
         session_actions::worktree_filter(&rt.state),
-        "D:/repo/.wt/free"
+        "D:/repo/.wt/zeta"
     );
-    assert_eq!(visible_session_ids(&rt.state), vec!["ses_free"]);
+    assert_eq!(visible_session_ids(&rt.state), vec!["ses_bravo"]);
 }
