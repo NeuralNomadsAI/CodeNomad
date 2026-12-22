@@ -73,6 +73,7 @@ start at the last result you can confirm.
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - Config Files: [locate the daemon's directory](OPENCODE_RUNTIME_SETUP.md#finding-the-config-files-directory), [check which file Save targets](architecture.md#saving-an-opencode-configuration-file) and [trace a draft that becomes dirty on reconnect](SETTINGS.md#recovering-a-config-files-draft).
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
+- A saved server restarted: [Retry fails but reopening the folder works](PROJECTS.md#retry-fails-but-reopening-the-folder-works).
 - Closing a temporary project: follow [Keep or Discard](PROJECTS.md#temporary-projects), [which deletions succeeded](architecture.md#discarding-a-temporary-project) and [what happens to the draft](SESSION_RECOVERY.md#when-a-temporary-project-closes).
 - [Public user help](USER_HELP.md): multilingual static site, stable anchors, local search, app entry points and Pages validation.
 - [Files panel](FILES_PANEL.md): workspace editing, Git changes/history and preview lifecycle. Follow a save through the [editor check](FILES_PANEL.md#saving-a-source-file), [server write](architecture.md#conditional-file-write-path) and [draft recovery](RUNE.md#settling-a-file-save-after-put).
