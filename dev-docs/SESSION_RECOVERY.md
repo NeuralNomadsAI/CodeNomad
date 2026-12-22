@@ -648,6 +648,7 @@ started in A before that clear fails in the sibling test. A must
 and retire the old startup files before publishing fresh state. The
 [workspace mutation handler](../packages/rune-app/src/workspace/persistence/mutations.rs)
 reloads preserved state after a repair, keeping writers idle until loading finishes.
+Compare [turning restoration back on in one of two windows](SETTINGS.md#only-one-draft-returns-after-turning-restoration-back-on).
 
 **If the text returns without a file**, inspect the
 [attachment store](../packages/rune-app/src/platform/storage/native/draft_blobs.rs).
@@ -700,9 +701,9 @@ newer revisions than the clear and are written. Compare the outcome when
 | File edits | [`flush_file_drafts`](../packages/rune-app/src/workspace/persistence/file_drafts.rs) reports a failure. A [recovery window](../packages/rune-app/src/files/document/recovery.rs) lists each edited file with a **Copy** button for its unsaved text. With no edited file, it shows only the save error. |
 | Workspace and unsent messages | [`flush`](../packages/rune-app/src/workspace/persistence/snapshot.rs) refuses the snapshot. Text typed during the clear is missing from both the saved state and the recovery window. |
 
-Inspect the receivers before the wait: `startup.flight` holds the local
-command and `resetting_profile` holds the change from another window.
-Both paths drop their receiver on timeout.
+Trace a local command from `startup.pending` to `startup.flight` in
+`poll_main`. A change from another window uses `resetting_profile`.
+Inspect the receiver before the wait: both paths drop it on timeout.
 
 ### Another window starts the clear
 

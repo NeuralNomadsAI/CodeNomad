@@ -69,6 +69,33 @@ host, General stays open and the switch should keep focus as Memory appears.
 For a disabled switch, check primary workspace ownership and pending startup
 commands before investigating focus.
 
+## Only one draft returns after turning restoration back on
+
+Use two desktop windows in one temporary profile. Turn **Restore previous
+state** off in A, let B apply the change, then type a short unsent message
+in each window. Turn restoration on in A, let B finish again and quit
+without changing either workspace. Compare the two `state.json` files:
+
+- **A issued the command.** After a confirmed disable, the
+  [store](../packages/rune-app/src/platform/storage/native/lifecycle.rs)
+  removes old startup files before enabling restoration. The
+  [workspace](../packages/rune-app/src/workspace/state/persistence_state.rs)
+  marks its live state for saving. A's draft returns.
+- **B received a new generation.** The
+  [profile policy](../packages/rune-app/src/platform/storage/native/windows.rs)
+  carries the generation and the enabled flag. An explicit clear can also
+  produce a new generation with restoration enabled. B therefore follows
+  [the clear path](../packages/rune-app/src/workspace/persistence/mutations.rs).
+  Its unchanged revision [suppresses the snapshot](../packages/rune-app/src/workspace/persistence/snapshot.rs)
+  even on exit. Repeat with an edit in B after it starts applying the change:
+  the newer revision lets B save the message and
+  [rejoin the restart list](SESSION_RECOVERY.md#another-window-starts-the-clear).
+
+If the preference was unreadable, check the generation first. With the
+same generation, [repair](../packages/rune-app/src/platform/storage/native/profile_policy.rs)
+reloads the existing data. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)
+blocks a blank revision 8 from overwriting revision 7 during that read.
+
 ## Why did a file draft return after clearing startup state?
 
 Follow `startup_state_card_renders_and_controls_native_persistence` in
