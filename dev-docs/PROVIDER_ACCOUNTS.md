@@ -81,20 +81,20 @@ starts. Reading Usage for A takes two seconds. With exhaustion confirmed,
 the next retry is due **two seconds after the read finishes**: B's wait
 has elapsed and only the short retry margin remains.
 
-Follow [`schedule_retry`](../packages/server-rs/src/provider_usage/quota_recovery.rs)
-with both timestamps:
-
-1. **At lookup start**, establish the cutoff for valid resets. For the
-   active account, resolve quota and any independent budget together:
-   both must clear, so the later applicable reset wins. Usage can supply
-   missing evidence from built-in or plugin providers. Recheck account
-   ownership after that read. Across accounts, take the earliest reset
-   strictly after the cutoff. If none qualifies, check the
+1. **Before reading Usage**, [`decide_retry`](../packages/server-rs/src/provider_usage/quota_recovery.rs)
+   records the start time and selection epoch. Built-in and plugin providers
+   can supply missing quota data. After the read, a stale native connection
+   or a changed epoch returns `keep`. A [manual switch](../packages/server-rs/src/provider_usage/selection/service.rs)
+   changes the epoch even if the user switches back.
+2. **For the active account**, `ActiveWait::resolve` combines quota and any
+   independent budget. Both must clear, so the later applicable reset wins.
+3. **Across accounts**, `schedule_retry` takes the earliest reset strictly
+   after the start time. If none qualifies, it uses a valid
    [error hint](../packages/server-rs/src/provider_usage/quota_marks/parse.rs)
-   (`retryAfterMs`, then the body or message).
-2. **At completion**, subtract the current time, flooring the wait at zero.
-   A reset already stale at the start was excluded. A reset crossed during
-   the read still wins, even when A and B exchange roles.
+   (`retryAfterMs`, then the body or message). It subtracts the completion
+   time, flooring the wait at zero. This excludes resets already stale at
+   the start and preserves those crossed during the read, whichever account
+   recovered first.
 
 The [retry hook](../packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts)
 uses OpenCode's timer to preserve the live turn. With neither confirmed
