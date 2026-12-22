@@ -461,6 +461,16 @@ Keep explicit row deletion on its own confirmed mutation path.
 See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
 for staged undo.
 
+After `deleted: true`, the [automatic sweep](../packages/rune-app/src/workspace/state/blank_cleanup/poll.rs)
+matches bound tabs by server URL and either the original connection or
+the same known server identity. A confirmed result survives a lapse in
+attestation; an identity mismatch blocks it. Unbound tabs use the
+[launcher's saved host](../packages/rune-app/src/workspace/state/strip.rs).
+In the [sweep fixture](../packages/rune-app/src/workspace/state/blank_cleanup/sweep_tests.rs),
+`peer` and `renewed` lose `ses_blank`. A different server and a separate
+connection with only the URL in common keep their rows, activity markers
+and visit history.
+
 ### Cleanup stops before the first POST
 
 Compare the activity requests. The [sidebar](#the-last-activity-page-is-empty-but-working-remains)

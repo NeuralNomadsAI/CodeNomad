@@ -123,7 +123,7 @@ Für Konfigurationsdateien muss eine Verbindung zu einem laufenden OpenCode-Dien
 
 | Option | Wirkung und Vorsicht |
 | --- | --- |
-| Automatische Bereinigung leerer Sitzungen | Bereinigt leere Sitzungen beim Erstellen neuer; zum Behalten deaktiviert lassen. |
+| Automatische Bereinigung leerer Sitzungen | Beim Erstellen einer Sitzung werden leere Sitzungen im aktuellen Projekt bereinigt. Tabs anderer Server behalten ihren Navigationsverlauf. Lassen Sie die Option aus, um leere Sitzungen zu behalten. |
 | Statusanzeigen von Unteragenten beibehalten | Behält ungesehene Inaktivitätsmarkierungen bis zur Ansicht, statt sie nach fünf Sekunden auszublenden. |
 | Vorhandenes Fenster beim zweiten Start fokussieren | Nur nativer Desktop; ändert Zweitstartverhalten, nicht Tab-Erstellung. |
 | Anbieterguthaben | Zeigt zusätzliche Guthaben unter Nutzung; kauft keine Guthaben und wechselt keine Konten. |

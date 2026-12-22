@@ -28,7 +28,13 @@ async fn serve_cleanup_server(
             };
             let req = String::from_utf8_lossy(&buf[..n]);
             let first = req.lines().next().unwrap_or("");
-            let (status, body): (u16, Value) = if let Some(rest) =
+            let (status, body): (u16, Value) = if first.starts_with("GET /api/meta ") {
+                if deleted.lock().unwrap().is_empty() {
+                    (200, json!({"apiContract":1,"serverId":"origin"}))
+                } else {
+                    (403, json!({}))
+                }
+            } else if let Some(rest) =
                 first.strip_prefix("POST /api/workspaces/ws1/session-cleanup/")
             {
                 let sid = rest.split_whitespace().next().unwrap_or("");
@@ -74,6 +80,9 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
         let server = tokio::spawn(serve_cleanup_server(listener, "ses_used", deleted.clone()));
 
         let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        backend.attest_server().await.unwrap();
+        let renewed = Backend::unauthenticated(&backend.base).unwrap();
+        renewed.attest_server().await.unwrap();
         let project = Project {
             id: "ws1".into(),
             path: "/repo".into(),
@@ -89,7 +98,7 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
         );
         {
             let l = state.screen.launcher_mut().unwrap();
-            l.connection = Some(backend);
+            l.connection = Some(backend.clone());
             l.project = Some(project.clone());
             l.sessions = vec![
                 Session {
@@ -111,6 +120,37 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             ];
         }
         workspace::opened(&mut state, &project);
+        let ui = state.workspace.as_mut().unwrap();
+        for (id, connection) in [
+            ("peer", backend.clone()),
+            ("renewed", renewed),
+            ("unknown", Backend::unauthenticated(&backend.base).unwrap()),
+            (
+                "other",
+                Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            ),
+        ] {
+            let Tab::Workspace(mut saved) = ui.entries[ui.active].saved.clone() else {
+                panic!("expected an open project");
+            };
+            saved.workspace_id = Some(id.into());
+            let mut tab = super::super::entry(id.into(), Tab::Workspace(saved));
+            tab.binding = Some(connection);
+            tab.project = Some(Project {
+                id: id.into(),
+                ..project.clone()
+            });
+            tab.sessions.push(Session {
+                id: "ses_blank".into(),
+                title: "Copy".into(),
+            });
+            tab.listed_sessions.insert("ses_blank".into());
+            tab.visits.record("ses_blank", None, true);
+            tab.idle_markers
+                .observe_working("ses_blank", Some(None), 0.0, true);
+            tab.idle_markers.observe_idle("ses_blank", Some(None), 1.0);
+            ui.entries.push(tab);
+        }
         if let Some(ui) = &mut state.workspace
             && let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
         {
@@ -140,6 +180,24 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             .active()
         {
             assert!(Instant::now() < deadline, "blank cleanup sweep timed out");
+            // Revoke attestation after the write succeeds and before the UI consumes it.
+            if let Some(dispatch) = rt.state.workspace.as_ref().unwrap().entries[0]
+                .blank_cleanup
+                .sweep
+                .as_ref()
+                .unwrap()
+                .in_flight
+                .as_ref()
+                .filter(|step| step.step == Step::Dispatch)
+            {
+                if dispatch.reply.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    continue;
+                }
+                assert!(backend.attest_server().await.is_err());
+                assert!(backend.client.attestation_revoked());
+                assert!(!backend.client.server_identity_mismatch());
+            }
             rt.update(|s, tx| {
                 let Some(mut ui) = s.workspace.take() else {
                     return;
@@ -150,6 +208,7 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(deleted.lock().unwrap().as_slice(), ["ses_blank"]);
+        assert!(backend.client.attestation_revoked());
         let ids: Vec<_> = rt
             .state
             .screen
@@ -160,6 +219,19 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             .map(|row| row.id.as_str())
             .collect();
         assert_eq!(ids, ["ses_new", "ses_draft", "ses_used"]);
+        let tabs = &rt.state.workspace.as_ref().unwrap().entries;
+        for tab in &tabs[1..] {
+            let retained = matches!(tab.key.as_str(), "other" | "unknown");
+            assert_eq!(
+                tab.sessions.iter().any(|row| row.id == "ses_blank"),
+                retained,
+                "tab {}",
+                tab.key
+            );
+            assert_eq!(tab.listed_sessions.contains("ses_blank"), retained);
+            assert_eq!(tab.visits.current() == Some("ses_blank"), retained);
+            assert_eq!(tab.idle_markers.tracks("ses_blank"), retained);
+        }
         server.abort();
     });
 }
