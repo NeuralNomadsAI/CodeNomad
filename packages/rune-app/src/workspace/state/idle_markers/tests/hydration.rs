@@ -707,8 +707,12 @@ fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching
         path: "/repo".into(),
         temporary: false,
     };
+    // Activity hints only ever come from a catalogue watch.
+    let (watch, _task) =
+        codenomad_client::stream::CatalogueWatch::new(conn_a.clone(), state.wake.clone());
     if let Some(l) = state.screen.launcher_mut() {
         l.connection = Some(conn_a.clone());
+        l.catalogue_watch = Some(watch);
         l.project = Some(project.clone());
     }
     let mut ui = crate::workspace::Ui::new();
@@ -802,8 +806,12 @@ fn live_rename_updates_header_title_for_active_session_only() {
         path: "/repo".into(),
         temporary: false,
     };
+    // Activity hints only ever come from a catalogue watch.
+    let (watch, _task) =
+        codenomad_client::stream::CatalogueWatch::new(conn.clone(), state.wake.clone());
     if let Some(l) = state.screen.launcher_mut() {
         l.connection = Some(conn.clone());
+        l.catalogue_watch = Some(watch);
         l.project = Some(project.clone());
     }
     let mut ui = crate::workspace::Ui::new();
