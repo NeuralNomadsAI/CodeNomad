@@ -1,8 +1,8 @@
 //! Step 3 (Direct thread link + private Telegram topic + test delivery) inside
 //! Settings -> Remote Access -> Telegram.
 use super::{
-    Action, Preferences, Remote, TelegramBridge, chats_view::chat_display_name, is_bridge_ready,
-    valid_bot_username,
+    Action, Preferences, Remote, TelegramBridge, bridge_state, chats_view::chat_display_name,
+    is_bridge_ready, valid_bot_username,
 };
 use crate::strings::t;
 use codenomad_client::{
@@ -241,7 +241,7 @@ impl TelegramBridge {
                 None
             };
 
-            let mut row_actions = layout::action_row();
+            let mut row_actions: Vec<El> = Vec::with_capacity(3);
             let is_private_chat = status
                 .paired_chats
                 .iter()
@@ -251,7 +251,7 @@ impl TelegramBridge {
                 && mtid > 0
             {
                 let topic_url = format!("https://t.me/{user}/{mtid}");
-                row_actions = row_actions.child(
+                row_actions.push(
                     chrome::secondary_action_tx(
                         t("remoteControl.telegram.threads.openTopic"),
                         false,
@@ -269,7 +269,7 @@ impl TelegramBridge {
 
             let test_shared = shared.clone();
             let test_tid = tid.clone();
-            row_actions = row_actions.child(
+            row_actions.push(
                 chrome::secondary_action(
                     t("remoteControl.telegram.test.send"),
                     !ready || !status.enabled,
@@ -301,7 +301,7 @@ impl TelegramBridge {
 
             let unlink_shared = shared.clone();
             let unlink_tid = tid.clone();
-            row_actions = row_actions.child(
+            row_actions.push(
                 chrome::secondary_action(
                     t("remoteControl.telegram.threads.unlink"),
                     !ready,
@@ -334,12 +334,16 @@ impl TelegramBridge {
                 status_tag,
                 &binding.thread_id,
                 false,
-                row_actions,
+                chrome::remote_device_actions(row_actions),
             ));
         }
 
-        if status.bindings.is_empty() && status.auto_mirror_new_threads {
+        if status.bindings.is_empty()
+            && status.auto_mirror_new_threads
+            && status.default_chat_id.is_some()
+        {
             let test_shared = shared.clone();
+            let (tone, state_key, _) = bridge_state(status);
             let sent_tag =
                 (self.test_sent_for == Some(None)).then(|| t("remoteControl.telegram.test.sent"));
             let test_btn = chrome::secondary_action(
@@ -363,12 +367,8 @@ impl TelegramBridge {
             .key("remote-telegram-test-default");
             card = card.child(chrome::remote_status_card_with_key(
                 "remote-telegram-auto-mirror-ready",
-                if is_bridge_ready(status) {
-                    "connected"
-                } else {
-                    "connecting"
-                },
-                sent_tag.unwrap_or_else(|| t("remoteControl.telegram.state.ready")),
+                tone,
+                sent_tag.unwrap_or_else(|| t(state_key)),
                 None,
                 t("remoteControl.telegram.autoMirror.label"),
                 false,

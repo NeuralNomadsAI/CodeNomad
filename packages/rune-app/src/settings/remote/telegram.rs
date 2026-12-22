@@ -142,7 +142,32 @@ pub(super) fn is_bridge_ready(status: &TelegramStatus) -> bool {
         && status.running
         && status.last_error.is_none()
         && !status.paired_chats.is_empty()
-        && (!status.bindings.is_empty() || status.auto_mirror_new_threads)
+        && (!status.bindings.is_empty()
+            || (status.auto_mirror_new_threads && status.default_chat_id.is_some()))
+}
+
+pub(super) fn bridge_state(status: &TelegramStatus) -> (&'static str, &'static str, bool) {
+    if !status.configured {
+        (
+            "stopped",
+            "remoteControl.telegram.state.notConfigured",
+            false,
+        )
+    } else if !status.enabled {
+        ("stopped", "remoteControl.telegram.state.paused", true)
+    } else if status.last_error.is_some() {
+        ("error", "remoteControl.telegram.state.error", true)
+    } else if is_bridge_ready(status) {
+        ("connected", "remoteControl.telegram.state.ready", false)
+    } else if status.running {
+        ("connected", "remoteControl.telegram.state.connected", false)
+    } else {
+        (
+            "connecting",
+            "remoteControl.telegram.state.connecting",
+            false,
+        )
+    }
 }
 
 impl TelegramBridge {

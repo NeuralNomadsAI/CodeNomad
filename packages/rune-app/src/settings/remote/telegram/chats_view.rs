@@ -285,6 +285,8 @@ impl TelegramBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
+                            state.telegram.token_form_open = false;
+                            state.telegram.wipe_token_field();
                             state.telegram.confirm = Some(Confirm::UnpairChat(chat_id));
                         }
                     },

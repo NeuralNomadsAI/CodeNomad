@@ -114,12 +114,14 @@ impl TelegramBridge {
             return;
         }
         self.token_error = None;
+        let enable_on_first_setup = !self.status.as_ref().is_some_and(|s| s.configured);
         self.start(
             prefs,
             backend,
             wake,
             Action::UpdateConfig(UpdateConfigRequest {
                 bot_token: Some(token),
+                enabled: enable_on_first_setup.then_some(true),
                 ..UpdateConfigRequest::default()
             }),
         );
@@ -498,6 +500,8 @@ impl TelegramBridge {
             }
             Reply::Unpaired(Ok(status)) => {
                 self.confirm = None;
+                self.token_form_open = false;
+                self.wipe_token_field();
                 self.reconcile_selected_thread(&status);
                 self.apply_status(status, true);
             }

@@ -1,7 +1,7 @@
 //! View builder for the host-only native Telegram bridge disclosure inside Settings -> Remote Access.
 use super::{
-    Action, Confirm, Preferences, Remote, TelegramBridge, chats_view::chat_picker_label,
-    is_bridge_ready,
+    Action, Confirm, Preferences, Remote, TelegramBridge, bridge_state,
+    chats_view::chat_picker_label,
 };
 use crate::strings::t;
 use codenomad_client::telegram::{TelegramStatus, UpdateConfigRequest};
@@ -31,19 +31,7 @@ fn status_presentation(status: &TelegramStatus) -> (&'static str, &'static str, 
     } else {
         t("remoteControl.telegram.state.notConfiguredSubtitle").to_owned()
     };
-    let (tone, key) = if !status.configured {
-        ("stopped", "remoteControl.telegram.state.notConfigured")
-    } else if !status.enabled {
-        ("stopped", "remoteControl.telegram.state.paused")
-    } else if status.last_error.is_some() {
-        ("error", "remoteControl.telegram.state.error")
-    } else if is_bridge_ready(status) {
-        ("connected", "remoteControl.telegram.state.ready")
-    } else if status.running {
-        ("connected", "remoteControl.telegram.state.connected")
-    } else {
-        ("connecting", "remoteControl.telegram.state.connecting")
-    };
+    let (tone, key, _) = bridge_state(status);
     (tone, key, subtitle, status.configured)
 }
 
@@ -58,17 +46,8 @@ fn collapsed_badge(
     if !status.configured {
         return None;
     }
-    if status.last_error.is_some() {
-        Some((t("remoteControl.telegram.state.error"), true))
-    } else if !status.enabled {
-        Some((t("remoteControl.telegram.state.paused"), true))
-    } else if is_bridge_ready(status) {
-        Some((t("remoteControl.telegram.state.ready"), false))
-    } else if status.running {
-        Some((t("remoteControl.telegram.state.connected"), false))
-    } else {
-        Some((t("remoteControl.telegram.state.connecting"), false))
-    }
+    let (_, key, warning) = bridge_state(status);
+    Some((t(key), warning))
 }
 
 impl TelegramBridge {
@@ -121,10 +100,15 @@ impl TelegramBridge {
             Some(b) => std::slice::from_ref(b),
             None => &[],
         };
+        let title = t("remoteControl.telegram.title");
+        let a11y_label = match badge {
+            Some((label, _)) => format!("{title} · {label}"),
+            None => title.to_owned(),
+        };
         Some(
             chrome::disclosure_with_badges(
-                t("remoteControl.telegram.title"),
-                t("remoteControl.telegram.title"),
+                &a11y_label,
+                title,
                 badges,
                 open,
                 body,
