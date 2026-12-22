@@ -94,18 +94,13 @@ impl Entry {
 }
 
 #[derive(Default)]
-pub(crate) struct LiveShells {
+pub(in crate::chat) struct LiveShells {
     bind_gen: u64,
     entries: VecDeque<Entry>,
 }
 
 fn can_poll(s: &State) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    let tab_visible = !crate::platform::notifications_web::hidden();
-    #[cfg(not(target_arch = "wasm32"))]
-    let tab_visible = true;
-    tab_visible
-        && crate::timeline::conversation_shown(s)
+    crate::timeline::conversation_shown(s)
         && !s.history_detached
         && !s.stream_offline
         && matches!(s.phase, Phase::Ready | Phase::Streaming)
@@ -127,20 +122,17 @@ fn card_output_expanded(s: &State, message: &str, tool: &Tool, key: &str) -> boo
     )
     .is_some_and(|q| q.active);
     let default = settings::transcript_mode(s, TranscriptRow::tool(&tool.name)) == "expanded";
-    (active || s.transcript_display.expanded(key, default))
-        && (active
-            || s.transcript_display
-                .expanded(&format!("{key}-tool_output_section"), true))
+    active || s.transcript_display.expanded(key, default)
 }
 
-fn find_tool<'a>(messages: &'a [Row], key: &str) -> Option<(&'a Row, &'a Tool)> {
+fn find_tool<'a>(messages: &'a [Row], key: &str) -> Option<&'a Tool> {
     let rest = key.strip_prefix("tool-")?;
     messages.iter().rev().find_map(|row| {
         rest.strip_prefix(&row.id)?
             .starts_with(':')
             .then(|| {
                 row.parts.iter().find_map(|part| match part {
-                    Part::Tool(t) if tool_key(&row.id, &t.id) == key => Some((row, t.as_ref())),
+                    Part::Tool(t) if tool_key(&row.id, &t.id) == key => Some(t.as_ref()),
                     _ => None,
                 })
             })
@@ -219,16 +211,16 @@ impl LiveShells {
         let mut dropped_text = false;
         self.entries.retain_mut(|e| {
             let keep = match find_tool(messages, &e.key) {
-                Some((_, tool)) if tool.status == "running" && tool.ended.is_none() => {
+                Some(tool) if tool.status == "running" && tool.ended.is_none() => {
                     shell::native_output(tool).is_empty()
                         && shell::shell_id(tool) == Some(e.shell_id.as_str())
                 }
-                Some((row, tool)) => {
+                Some(tool) => {
                     e.cancel_read();
                     // Keep last live text across pending backfill (`Fit::Settled`) until
                     // final output or an authoritative message/sync arrives.
                     !authoritative
-                        && !row.completed
+                        && tool.error.is_empty()
                         && shell::native_output(tool).is_empty()
                         && !e.output.is_empty()
                 }
@@ -270,7 +262,7 @@ impl LiveShells {
             .and_then(|b| valid_session_dir(b).map(|d| (b.clone(), d.to_owned())));
         let mut eligible = Vec::new();
         if backend_dir.is_some() {
-            for row in s.messages.iter().rev().filter(|r| !r.completed) {
+            for row in s.messages.iter().rev() {
                 for part in &row.parts {
                     let Part::Tool(tool) = part else { continue };
                     let Some(shell_id) = (shell::matches(tool)
@@ -304,9 +296,18 @@ impl LiveShells {
                         entry.cancel_read();
                     }
                 }
-                if live.entries.len() + eligible.len() > MAX_CARDS {
-                    live.entries
-                        .retain(|e| eligible.iter().any(|(key, _)| key == &e.key));
+                let added = eligible
+                    .iter()
+                    .filter(|(key, _)| !live.entries.iter().any(|e| key == &e.key))
+                    .count();
+                while live.entries.len() + added > MAX_CARDS
+                    && let Some(idle) = live
+                        .entries
+                        .iter()
+                        .position(|e| !eligible.iter().any(|(key, _)| key == &e.key))
+                    && let Some(evicted) = live.entries.remove(idle)
+                {
+                    changed |= !evicted.output.is_empty();
                 }
                 let mut earliest_due: Option<f64> = None;
                 for (key, shell_id) in eligible {
