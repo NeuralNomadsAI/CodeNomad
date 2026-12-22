@@ -143,8 +143,8 @@ fn focused(rt: &Runtime<App>) -> Option<String> {
 fn short_menu_scrolls_to_last_action() {
     for viewport_width in [None, Some(360.0)] {
         let mut rt = Runtime::new(
-            viewport_width,
-            |width, cx| {
+            (viewport_width, None::<usize>),
+            |(width, _), cx| {
                 layout::render(cx, |_| {
                     let trigger = MenuTrigger::compact("Actions")
                         .build(true, Some("menu"))
@@ -153,7 +153,7 @@ fn short_menu_scrolls_to_last_action() {
                         Item::new(
                             &format!("action-{i}"),
                             "Action",
-                            |_: &mut Option<f32>, _| {},
+                            move |s: &mut (Option<f32>, Option<usize>), _| s.1 = Some(i),
                         )
                     });
                     let menu = surface(
@@ -165,7 +165,7 @@ fn short_menu_scrolls_to_last_action() {
                             ..Default::default()
                         },
                         controlled_rows(items, false),
-                        |_: &mut Option<f32>, _| panic!("wheel dismissed menu"),
+                        |_: &mut (Option<f32>, Option<usize>), _| panic!("wheel dismissed menu"),
                     );
                     layout::with_overlays(rune::col().pt(50.0).child(trigger), vec![menu])
                 })
@@ -174,13 +174,20 @@ fn short_menu_scrolls_to_last_action() {
             Env::new(false, 1.0),
         );
         rt.frame(0.0);
+        assert!(
+            matches!(
+                rt.try_click("action-5"),
+                Err(rune::ClickError::NotVisible { .. })
+            ),
+            "{viewport_width:?}"
+        );
+        assert_eq!(rt.state.1, None, "{viewport_width:?}");
         let (x, y) = rt.find("menu").unwrap();
-        assert!(rt.find("action-5").unwrap().1 > 140.0);
         rt.wheel(x, y, -240.0);
         rt.frame(0.2);
         rt.frame(0.4);
-        let [_, top, _, height] = rt.presented("action-5").unwrap().0;
-        assert!(top >= 0.0 && top + height <= 140.0, "{viewport_width:?}");
+        rt.click("action-5");
+        assert_eq!(rt.state.1, Some(5), "{viewport_width:?}");
     }
 }
 
