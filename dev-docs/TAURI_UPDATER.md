@@ -138,12 +138,13 @@ when the URL is available and the page has no other download action
 Before retrying a submission, trace the same package ID and version:
 
 1. **GitHub release.** The [shared workflow](../.github/workflows/reusable-release.yml)
-   submits after successful stable publication. The [direct Rune workflow](../.github/workflows/reusable-rune-release.yml)
-   can reuse a published installer on Stable. For `v2.x`, match
+   submits after successful stable publication. For `v2.x`, match
    `CodeNomad-windows-x64-{version}-setup.exe` to the
    [`windows-x86_64-rune` entry](../scripts/rune/updater-artifacts.mjs)
    in `latest-rune.json`.
-   The [resolver tests](../scripts/winget/resolve-release-asset.test.cjs)
+   For a [direct Stable run](../.github/workflows/reusable-rune-release.yml)
+   reusing a published release, check the selected release ID, tag and
+   installer template together. The [resolver tests](../scripts/winget/resolve-release-asset.test.cjs)
    cover installer selection and template overrides.
 2. **Submission.** Find the package ID selected by [Update Winget](../.github/workflows/update-winget.yml)
    and its PR in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs).
@@ -151,7 +152,10 @@ Before retrying a submission, trace the same package ID and version:
    With `verify_signature` or `SIGNPATH_RELEASE_SIGNING` enabled for the
    setup executable, the workflow downloads it again, checks the SHA-256
    and verifies Authenticode against the release-signing policy.
-   See [workflow configuration](../docs/guides/winget-release-automation.md).
+   If the PR is missing, inspect the submission log and
+   [workflow configuration](../docs/guides/winget-release-automation.md).
+   For a PR awaiting merge or closed without merging, check its validation
+   labels and comments.
 3. **Catalog.** After merge, look for `Publish-Pipeline-Succeeded` or
    the bot's publication result on that PR.
    [Microsoft publishes the catalog separately](https://learn.microsoft.com/en-us/windows/package-manager/package/repository).
@@ -164,10 +168,11 @@ winget source list --name winget
 winget show --id NeuralNomadsAI.CodeNomad --exact --source winget --versions
 ```
 
-Use the workflow's package ID if it overrides the default above. If the
-source's `Updated` time predates publication, repeat the query after the
-next source refresh. To check a specific installer, replace `--versions`
-with `--version X.Y.Z` using the package version without the tag's `v`.
+Use the workflow's package ID if it overrides the default above. `Updated`
+records the client's last source update. If the version is missing, compare
+the list again after the next refresh. On a test machine,
+`winget source update --name winget` refreshes just that source. To check the installer,
+replace `--versions` with `--version X.Y.Z` using the package version.
 
 ## A desktop update is visible but installation is unavailable
 
