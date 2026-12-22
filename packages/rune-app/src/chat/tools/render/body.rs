@@ -128,10 +128,10 @@ pub(super) fn render_body(
     // composer `!` shells are unchanged.
     let root_agent_shell = !nested && !user_shell && shell::matches(tool);
     let live_shell_text = (root_agent_shell && !pending)
-        .then(|| s.transcript_display.live_shells.text(key))
+        .then(|| s.transcript_display.live_shells.tail(key, tool))
         .flatten();
     let lang = if root_agent_shell {
-        parts = shell::output_with_live(tool, live_shell_text);
+        parts = shell::output_with_live(tool, live_shell_text.as_deref());
         "bash"
     } else {
         output(tool, &mut parts)

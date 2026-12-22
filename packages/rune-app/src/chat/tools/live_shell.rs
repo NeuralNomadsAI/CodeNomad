@@ -7,6 +7,7 @@ use super::{Tool, shell, tool_key};
 use crate::{
     Phase, State,
     backend::Backend,
+    chat::document,
     content::Part,
     history::Row,
     platform,
@@ -184,6 +185,23 @@ impl LiveShells {
             .iter()
             .find(|e| e.key == key && !e.output.is_empty())
             .map(|e| e.output.as_str())
+    }
+
+    /// The newest live text that fits the card with its command. The card shows the start of a
+    /// text over its display limit, which would hide everything that arrives after it.
+    pub(super) fn tail(&self, key: &str, tool: &Tool) -> Option<String> {
+        let room = document::TOOL_LIMIT.saturating_sub(
+            shell::output(tool)
+                .iter()
+                .map(|part| part.len())
+                .sum::<usize>()
+                + 2,
+        );
+        let (tail, trimmed) = append_shell_output("", self.text(key)?, room);
+        Some(match tail.split_once('\n') {
+            Some((_, whole_lines)) if trimmed && !whole_lines.is_empty() => whole_lines.to_owned(),
+            _ => tail,
+        })
     }
 
     pub(in crate::chat) fn card_version(&self, key: &str) -> Option<u64> {
