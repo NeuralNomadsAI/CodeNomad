@@ -211,19 +211,36 @@ two incomplete assistant messages:
 | `msg_live` | Text 0 is empty | Text 0 adds `Chunk0 ` | Emit the text delta after the page. |
 | `msg_live` | Reasoning absent | Start reasoning 0 and add `Reason0` | Emit both the start and the delta. |
 
-[History sync](../crates/codenomad-client/src/recovery/reader/sync.rs) records
-`stamp` before reading. For a non-quiescent page it builds
-[`OverlapSnapshot`](../crates/codenomad-client/src/recovery/reader/dedup.rs)
-from the returned rows **before merging resident content**. Otherwise text
-already on screen could make an empty saved part look populated.
+[History sync](../crates/codenomad-client/src/recovery/reader/sync.rs)
+merges resident content into the page, then compares it with the previous
+resident rows. For each unfinished assistant message,
+[`OverlapSnapshot::renewed`](../crates/codenomad-client/src/recovery/reader/dedup.rs)
+tracks nonempty text and reasoning parts that differ from the live copy
+and have `bounded: false`. A tracked part with unchanged text keeps
+any fragments already held for comparison across a refresh.
 
-When `live_version` has advanced, the overlap covers `stamp < v <= live_version`.
-Within that interval `is_overlap_delta` suppresses deltas for recorded parts of
-incomplete assistant rows. It compares part identity, without comparing strings.
-Reasoning with a positive unit count qualifies even when its text is empty.
-The first later stream event reaching this check clears the overlap. A repeated
-letter after the boundary can therefore be a legitimate continuation. The fixture
-sends `Chunk1` after the overlap and checks that the reader emits it.
+Follow [`unseen_delta`](../crates/codenomad-client/src/recovery/transport/stream_events.rs)
+by message ID, part kind and ordinal. A text delta without an ordinal
+targets the last resident text part. Reasoning needs an explicit ordinal.
+The comparison can continue past `overlap_fence`, which the handler uses
+for repeated step starts.
+
+In the [fragment test](../crates/codenomad-client/src/recovery/reader/tests.rs)
+the snapshot contains `the cat saw é`. For each tracked part, the reader holds incoming text
+while the accumulated string occurs anywhere in that snapshot. Once it
+differs, it removes the longest prefix matching the snapshot's end and
+releases the remainder.
+
+| Incoming fragments | Text to append |
+|---|---|
+| `"saw "`, `"é"`, `" the"`, `" dog"` | `" the dog"` |
+| `"saw é and"`, `" ran"` | `" and ran"` |
+| `"the"`, `" dog"` | `"the dog"` (the first word alone also occurs at the start) |
+
+An exact repetition at the join can delay or hide characters until
+[`TextEvent::End`](../crates/codenomad-client/src/content/text.rs) supplies
+the whole part. For text beyond the live budget, follow
+[final settlement](#execution-ended-but-the-last-message-is-incomplete).
 
 ### Returning to Latest during a reply
 
@@ -242,14 +259,25 @@ In the [live SSE test](../crates/codenomad-client/src/recovery/wake_tests/live_s
 `latest_resumes_live_updates_while_the_reply_keeps_streaming`, watch
 `ReaderNavigation` for message `tail`:
 
-1. `B` arrives during the window read. The page already contains `AB`.
-   The reader captures `window_version` and sends `preview: true`.
+1. `B` arrives during the window read. Both the page and the native
+   message list contain `AB`. The reader sends `preview: true`.
 2. `C` arrives while the reader checks session activity. The same page
    arrives with `preview: false` and `running: true`. [UI dispatch](../packages/rune-app/src/chat/events/dispatch.rs)
    converts this event to `ReaderSync` while its history fence is current.
-3. Send `D`. Expect live deltas `C`, then `D`. For this read,
-   `window_version` sets the upper limit of the [overlap](#reconstruct-the-overlap).
-   Extending it through the status check would suppress `C` along with `B`.
+3. Send `D`. Expect live deltas `C`, then `D`. The [overlap check](#reconstruct-the-overlap)
+   holds `B`, matches it to the end of `AB` when `C` arrives, then
+   passes `D` through.
+
+**The reply starts in the middle.** Compare the history page with
+[`complete_open_reply`](../crates/codenomad-client/src/backend/window.rs).
+When the page reaches the live end and its last assistant row is unfinished,
+the helper allows two seconds for a native `message?limit=4&order=desc`
+read. On `JumpLatest` with an active reading lane, this happens before
+the preview. Other syncs try it after missed events or when the page
+has no unfinished assistant row already present by ID in the resident window.
+The [merge](../crates/codenomad-client/src/content/merge.rs) can extend an
+open prefix for a matching message. On timeout or a failed read the
+reader keeps the history page. Check the next end event and settled history.
 
 If the preview is visible but [paging still waits](SESSION_HISTORY_NAVIGATION.md#earlier-messages-are-missing-at-the-top),
 check the second event. In the [preview expiry test](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs),
