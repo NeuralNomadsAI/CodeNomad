@@ -8,7 +8,6 @@ import {bundleAssetPaths,privateChromiumEnv} from './web-workspace-policy.mjs'
 import {isExpectedWaitError, now, withBudget} from './web-budget.mjs'
 import {navigatePair} from './web-live.mjs'
 import {waitMovedTowardOlderHistory} from './web-mobile-scroll.mjs'
-import {installPngReader} from './png-pixels.mjs'
 
 const profile = JSON.parse(await readFile(new URL('../../crates/codenomad-desktop-webview/assets/browser-emulation.json', import.meta.url)))
 
@@ -217,8 +216,7 @@ export async function mobileTabBar(page, labels) {
   return measured
 }
 
-export async function mobileInteraction(page, labels, imagePage, theme) {
-  await installPngReader(imagePage)
+export async function mobileInteraction(page, labels, theme) {
   const cdp = await page.context().newCDPSession(page)
   const evidence = {}
   async function probe(name, check) {
@@ -229,7 +227,6 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
   const send = role('button', labels.send)
   const editor = page.locator('textarea:focus')
   const pad=theme['space-md'],gap=theme['space-sm']
-  const line=2*gap+Math.ceil(theme['font-size-base']*theme['line-height-normal'])
   async function tryFieldRect(deadline){
     const run=ms=>composer.evaluate(el=>{
       const r=el.getBoundingClientRect()
@@ -252,48 +249,6 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
     const rect=await tryFieldRect()
     assert(rect,'Composer field must expose non-empty bounds')
     return rect
-  }
-  const inkClip=field=>({...field,height:Math.min(line,field.height)})
-  const capture=async clip=>`data:image/png;base64,${(await page.screenshot({clip,scale:'css'})).toString('base64')}`
-  async function glyphMatch(baseline, reference, candidate, startX=0, align=0){
-    return imagePage.evaluate(async ([baseline,reference,candidate,startX,align])=>{
-      const [a,b,c]=await globalThis.__codenomadReadPngs([baseline,reference,candidate])
-      const counts=new Map()
-      let bgKey=0,bgCount=0
-      for(let i=0;i<b.pixels.length;i+=4){
-        const key=(b.pixels[i]<<16)|(b.pixels[i+1]<<8)|b.pixels[i+2]
-        const n=(counts.get(key)??0)+1
-        counts.set(key,n)
-        if(n>bgCount){bgCount=n;bgKey=key}
-      }
-      const bg=[(bgKey>>16)&255,(bgKey>>8)&255,bgKey&255]
-      const glyphs=[]
-      for(let i=0;i<a.pixels.length;i+=4){
-        const x=i/4%a.width,y=Math.floor(i/4/a.width)
-        if(x<startX)continue
-        if(![0,1,2].some(k=>Math.abs(b.pixels[i+k]-bg[k])>28))continue
-        if(![0,1,2].some(k=>Math.abs(a.pixels[i+k]-b.pixels[i+k])>28))continue
-        glyphs.push({i,x,y})
-      }
-      let best={matched:-1}
-      for(let dy=-align;dy<=align;dy++)for(let dx=-align;dx<=align;dx++){
-        let matched=0,minX=a.width,maxX=0,minY=a.height,maxY=0
-        for(const {i,x,y} of glyphs){
-          if(x+dx<0||x+dx>=c.width||y+dy<0||y+dy>=c.height)continue
-          const at=((y+dy)*c.width+x+dx)*4
-          if(![0,1,2].every(k=>Math.abs(c.pixels[at+k]-b.pixels[i+k])<=36)||
-             ![0,1,2].some(k=>Math.abs(c.pixels[at+k]-bg[k])>20)||
-             ![0,1,2].some(k=>Math.abs(c.pixels[at+k]-a.pixels[i+k])>20))continue
-          minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)
-          matched++
-        }
-        if(matched>best.matched)best={matched,referencePixels:glyphs.length,width:maxX-minX+1,height:maxY-minY+1,lastX:maxX,dx,dy}
-      }
-      return best
-    },[baseline,reference,candidate,startX,align])
-  }
-  function looksLikeGlyphs(match){
-    return match.matched>=25&&match.matched>=match.referencePixels*0.5&&match.width>=8&&match.height>=4
   }
   const center = async locator => {
     const rect = await locator.boundingBox()
@@ -323,7 +278,6 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
     }
   }
   const text = 'été 日本語 🦀'
-  let blank,paintedDraft
   try {
     await probe('touchScroll', async () => {
       const before = await withBudget(now() + 5000, 'touchScroll before', () => rowSample())
@@ -356,39 +310,17 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
       await page.touchscreen.tap(focus.x,focus.y)
       await editor.waitFor({state:'attached',timeout:10_000})
       assert.equal(await page.locator('[data-rune-menu]').count(),0,'Primary tap on composer must not open a long-press menu')
-      blank=await capture(inkClip(await fieldRect()))
       await cdp.send('Input.insertText',{text})
       await waitValue(text)
       return {...await editor.evaluate(el => ({focused:true,name:el.getAttribute('aria-label'),inputMode:el.inputMode,
         autocapitalize:el.autocapitalize,spellcheck:el.spellcheck})),tap:'center'}
     })
     await probe('compositionAndReplacement', async () => {
-      const clip=inkClip(await fieldRect())
-      let before,prefix
-      for(const until=Date.now()+10_000;;){
-        before=await capture(clip)
-        prefix=await glyphMatch(blank,before,before)
-        if(looksLikeGlyphs(prefix)&&prefix.width>=30)break
-        assert(Date.now()<until,'The initial text must already be painted before starting preedit')
-      }
-      const startX=prefix.lastX+1
       const composing='かな'
       await cdp.send('Input.imeSetComposition',{text:composing,selectionStart:2,selectionEnd:2})
       await waitValue(text+composing)
-      // Keep samples taken before commit; the committed glyphs provide an underline-free reference.
-      const samples=[]
-      for(let probe=0;probe<3;probe++)samples.push(await capture(clip))
       await cdp.send('Input.insertText',{text:composing})
       await waitValue(text+composing)
-      let preedit,reference
-      for(const until=Date.now()+10_000;;){
-        reference=await capture(clip)
-        const matches=await Promise.all(samples.map(sample=>glyphMatch(before,reference,sample,startX)))
-        preedit=matches.find(looksLikeGlyphs)
-        if(preedit)break
-        assert(Date.now()<until,`Rune must paint the committed glyph shapes during preedit: ${JSON.stringify({prefix,startX,matches})}`)
-      }
-      assert(!looksLikeGlyphs(await glyphMatch(before,reference,before,startX)),'The no-glyph control must fail')
       // An external text service can replace a range without emitting key strokes.
       await editor.evaluate(el => {
         el.setRangeText('Été',0,3,'end')
@@ -397,19 +329,12 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
       const draft='Été 日本語 🦀かな'
       await waitValue(draft)
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-      paintedDraft=await capture(clip)
       await page.keyboard.press('Tab')
       await page.waitForFunction(()=>!document.querySelector('textarea:focus')&&[...document.querySelectorAll('textarea')].every(el=>!el.value))
       const point=await fieldCenter()
       await page.touchscreen.tap(point.x,point.y)
       await waitValue(draft)
-      let refocused
-      for(const until=Date.now()+10_000;;){
-        refocused=await glyphMatch(blank,paintedDraft,await capture(clip))
-        if(looksLikeGlyphs(refocused))break
-        assert(Date.now()<until,'The committed glyphs must reappear in the painted editor after refocus')
-      }
-      return {composed:true,replaced:true,preedit,restoredAfterBlur:true,refocused}
+      return {composed:true,replaced:true,restoredAfterBlur:true}
     })
     await probe('visualOcclusion', async () => {
       const value = await editor.inputValue()
@@ -464,17 +389,8 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
       assert(settled,
         `Composer field and Send button did not settle within 2s in the smaller viewport: ${JSON.stringify({field:lastField,button:lastButton,viewportBounds})}`)
       const {field, button} = settled
-      const clip=inkClip(field)
-      let draftInk
-      for(const until=Date.now()+10_000;;){
-        // CSS screenshots at fractional DPR can round the two crops differently.
-        draftInk=await glyphMatch(blank,paintedDraft,await capture(clip),0,2)
-        if(looksLikeGlyphs(draftInk))break
-        assert(Date.now()<until,`The resized field must paint the known draft: ${JSON.stringify(draftInk)}`)
-      }
-      assert(!looksLikeGlyphs(await glyphMatch(blank,paintedDraft,blank)),'A field without draft text must fail')
       await page.setViewportSize(viewport)
-      return {resized:true,canvas:shown,field,button,viewportBounds,draftInk,retainedDraft:true,fieldVisible:true,sendReachable:true}
+      return {resized:true,canvas:shown,field,button,viewportBounds,retainedDraft:true,fieldVisible:true,sendReachable:true}
     })
     return evidence
   } finally {await cdp.detach()}

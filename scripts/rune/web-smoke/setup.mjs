@@ -193,7 +193,6 @@ export async function initSmokeSession({root, rootReal, out, url, values}, runti
     ...(url.protocol === 'http:' && realCookieHeader ? {injectCookie: realCookieHeader} : {}),
   })
   runtime.browser = runtime.ownedBrowser.browser
-  const imagePage = await runtime.browser.newPage()
 
   const attestedFetch = (...args) => runtime.attestedFetch(...args)
 
@@ -294,7 +293,6 @@ export async function initSmokeSession({root, rootReal, out, url, values}, runti
 
   return {
     browser: runtime.browser,
-    imagePage,
     browserStorageState,
     attestedFetch,
     cookieHeaderFor,

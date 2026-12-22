@@ -40,7 +40,6 @@ let primaryError = null
 try {
   const {
     browser,
-    imagePage,
     browserStorageState,
     attestedFetch,
     cookieHeaderFor,
@@ -310,10 +309,8 @@ try {
         } else {
           const {earlyRecord} = await runSyntheticScene({
             page,
-            imagePage,
             values,
             messages,
-            palette,
             out,
             name,
             colorScheme,
@@ -332,7 +329,6 @@ try {
         const {canvas} = await verifyAndMeasureScene({
           page,
           context,
-          imagePage,
           url,
           values,
           messages,
