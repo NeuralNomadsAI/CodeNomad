@@ -93,7 +93,10 @@ The bundled plugin implements these operations in
   The whole header value is limited to 256 bytes and admits no whitespace.
   An invalid value selects the unfiltered window. The filtered RPC scans
   batches of 256, up to 16,384 rows per scan, preserving anchors, errors and
-  active tools.
+  active tools. The [row filter](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filter.ts)
+  keeps `idle` rows with an error. An `idle` marker without an error normally
+  drops out unless the [scan](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts)
+  needs it as an anchor or window boundary.
   For completed assistant messages, it strips hidden reasoning and hidden
   inactive tool parts before projecting stored media.
   Kept parts after the first omission carry `partIndex` and, where applicable,
@@ -392,6 +395,12 @@ the probe checks `message-00400` after the first delta, transport recovery,
 replay and upstream reconnection. Each offset must stay within half a point.
 Removing that row triggers one fresh `latest` read. Count one prompt across
 the whole run. The private OpenCode probe checks each sampled frame.
+
+The [private fixture](../packages/rune-app/fixtures/real-history-fixture.mjs)
+also checks the exported turn: one user message, one assistant reply and
+a successful `idle` marker. The export has 603 rows in total. From index
+400, expect 203 stored rows and 202 in the filtered window. Compare every
+retained ID and text in order.
 
 #### The last 60 messages are hidden
 
