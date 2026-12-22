@@ -29,13 +29,6 @@ fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant()
         }
     }
 
-    fn focused_key(rt: &Runtime<State>) -> Option<String> {
-        rt.elements()
-            .into_iter()
-            .find(|el| el.focused)
-            .and_then(|el| el.key)
-    }
-
     fn make_agent() -> crate::agent::Ui {
         let backend = holding_backend();
         let mut ui = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
@@ -110,10 +103,7 @@ fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant()
         node(&closed_tree, "composer-thinking-selector").expect("thinking closed"),
         "expanded"
     ));
-    assert_eq!(
-        focused_key(&rt).as_deref(),
-        Some("composer-thinking-selector")
-    );
+    assert_eq!(rt.presented_focus_key(), Some("composer-thinking-selector"));
 
     // Tab dismisses an open Thinking menu instead of leaving the popup dangling when focus leaves.
     press_key(&mut rt, Key::Down);
@@ -325,11 +315,7 @@ fn ba108_streaming_can_change_agent_thinking_and_available_models() {
     rt.frame(0.02);
     assert!(matches!(jobs.try_recv(), Ok(Job::PickModel(model, _, _)) if model == available));
     assert!(rt.find("composer-model-menu").is_none());
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|el| { el.focused && el.key.as_deref() == Some("composer-model-selector") })
-    );
+    assert_eq!(rt.presented_focus_key(), Some("composer-model-selector"));
 
     open(&mut rt);
     click(&mut rt, &available_key);

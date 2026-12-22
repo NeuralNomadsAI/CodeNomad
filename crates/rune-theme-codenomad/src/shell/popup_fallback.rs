@@ -81,13 +81,6 @@ mod tests {
             .is_some_and(|states| states.iter().any(|s| s.as_str() == Some(state)))
     }
 
-    fn focused_key(rt: &rune::Runtime<FallbackApp>) -> Option<String> {
-        rt.elements()
-            .into_iter()
-            .find(|el| el.focused)
-            .and_then(|el| el.key)
-    }
-
     fn key(rt: &mut rune::Runtime<FallbackApp>, key: Key) {
         rt.key(KeyEvent {
             key,
@@ -191,7 +184,7 @@ mod tests {
         key(&mut rt, Key::Right);
         rt.frame(0.016);
         assert_eq!(
-            focused_key(&rt).as_deref(),
+            rt.presented_focus_key(),
             Some("popup-fallback-item-pdf"),
             "Right on submenu row must open submenu and focus first child"
         );
@@ -202,7 +195,7 @@ mod tests {
             "first Escape must close only the submenu"
         );
         assert_eq!(
-            focused_key(&rt).as_deref(),
+            rt.presented_focus_key(),
             Some("popup-fallback-sub-4"),
             "closing submenu must return focus to parent submenu row"
         );

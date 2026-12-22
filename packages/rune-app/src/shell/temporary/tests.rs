@@ -348,13 +348,6 @@ fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     settle(rt);
 }
 
-fn focused_key(rt: &Runtime<State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key)
-}
-
 fn open_fixture_tab(
     rt: &mut Runtime<State>,
     id: &str,

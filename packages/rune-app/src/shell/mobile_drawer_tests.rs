@@ -38,13 +38,6 @@ fn press_key(rt: &mut Runtime<State>, key: Key, shift: bool) {
     rt.key_up(event);
 }
 
-fn focused_key(rt: &Runtime<State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.focused)
-        .and_then(|e| e.key)
-}
-
 fn focus_inside(rt: &Runtime<State>, fragment: &str) -> bool {
     rt.elements()
         .iter()
@@ -161,7 +154,7 @@ fn keyboard_shrink_in_portrait_keeps_floating_drawer_and_search_focus_then_rotat
     rt.set_viewport((844.0, 240.0), 1.0);
     settle(&mut rt);
     assert!(!rt.state.shell.has_floating() && !rt.state.shell.visible(0));
-    assert_eq!(focused_key(&rt).as_deref(), Some("sessions-panel-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("sessions-panel-toggle"));
 
     // Rotating back to portrait with keyboard still open recognizes portrait width again.
     rt.set_viewport((390.0, 350.0), 1.0);
@@ -211,10 +204,10 @@ fn floating_right_panel_tab_reaches_panel_controls_and_wraps() {
     assert!(
         focus_inside(&rt, "/right-panel/"),
         "Shift+Tab from sessions-panel-toggle must wrap into floating right-panel, got {:?}",
-        focused_key(&rt)
+        rt.presented_focus_key()
     );
     assert_ne!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("right-panel-tab-files"),
         "Shift+Tab must land on the last focusable Files control, not stop on the tab header"
     );
@@ -222,7 +215,7 @@ fn floating_right_panel_tab_reaches_panel_controls_and_wraps() {
     // Forward Tab from that last control must wrap back to sessions-panel-toggle instead of escaping to the project tab bar.
     press_key(&mut rt, Key::Tab, false);
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("sessions-panel-toggle"),
         "Tab from the last floating right-panel control must wrap back to sessions-panel-toggle"
     );
@@ -236,13 +229,13 @@ fn floating_right_panel_tab_reaches_panel_controls_and_wraps() {
         assert!(
             focus_inside(&rt, "/right-panel/")
                 || matches!(
-                    focused_key(&rt).as_deref(),
+                    rt.presented_focus_key(),
                     Some("sessions-panel-toggle" | "right-panel-toggle")
                 ),
             "Tab escaped floating right drawer to {:?}",
-            focused_key(&rt)
+            rt.presented_focus_key()
         );
-        match focused_key(&rt).as_deref() {
+        match rt.presented_focus_key() {
             Some("right-panel-tab-files") => reached_tab = true,
             Some("git-worktree-trigger") => reached_worktree = true,
             Some("sessions-panel-toggle") => {
@@ -277,11 +270,11 @@ fn floating_right_panel_tab_reaches_panel_controls_and_wraps() {
     assert!(
         focus_inside(&rt, "/status-permissions/"),
         "Shift+Tab on collapsed Status section must reach status-permissions trigger, got {:?}",
-        focused_key(&rt)
+        rt.presented_focus_key()
     );
     press_key(&mut rt, Key::Tab, false);
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("sessions-panel-toggle"),
         "Tab from collapsed Status collapsible trigger must wrap back to sessions-panel-toggle"
     );
@@ -305,7 +298,7 @@ fn escape_with_open_worktree_picker_in_floating_right_panel_closes_picker_only()
     assert!(
         crate::git::overlay_open(&rt.state)
             && !matches!(
-                focused_key(&rt).as_deref(),
+                rt.presented_focus_key(),
                 Some("sessions-panel-toggle" | "right-panel-toggle")
             ),
         "Tab while worktree Select is open must remain inside the Select modal"
@@ -322,7 +315,7 @@ fn escape_with_open_worktree_picker_in_floating_right_panel_closes_picker_only()
         "first Escape must keep the floating right panel open"
     );
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("git-worktree-trigger"),
         "closing the worktree Select must return focus to its trigger"
     );
@@ -330,7 +323,7 @@ fn escape_with_open_worktree_picker_in_floating_right_panel_closes_picker_only()
     // Second Escape closes the floating right panel and returns focus to its toggle.
     press_key(&mut rt, Key::Escape, false);
     assert!(!rt.state.shell.has_floating() && !rt.state.shell.visible(1));
-    assert_eq!(focused_key(&rt).as_deref(), Some("right-panel-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("right-panel-toggle"));
 
     // Reopen right panel + worktree picker, then rotate to landscape -> closes panel & picker and returns focus to toggle.
     click(&mut rt, "right-panel-toggle");
@@ -340,7 +333,7 @@ fn escape_with_open_worktree_picker_in_floating_right_panel_closes_picker_only()
     settle(&mut rt);
     assert!(!rt.state.shell.has_floating() && !rt.state.shell.visible(1));
     assert!(!crate::git::overlay_open(&rt.state));
-    assert_eq!(focused_key(&rt).as_deref(), Some("right-panel-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("right-panel-toggle"));
 }
 
 #[test]
@@ -364,7 +357,7 @@ fn outside_top_bar_actions_dismiss_floating_drawer_without_stealing_focus() {
     assert!(
         rt.state.shell.has_floating() && rt.state.shell.visible(1) && !rt.state.shell.visible(0)
     );
-    assert_eq!(focused_key(&rt).as_deref(), Some("right-panel-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("right-panel-toggle"));
 
     // Reopen left floating with search focused, then tap the top-bar overflow trigger -> dismisses drawer and opens notifications.
     click(&mut rt, "sessions-panel-toggle");
@@ -378,10 +371,7 @@ fn outside_top_bar_actions_dismiss_floating_drawer_without_stealing_focus() {
     );
     assert!(rt.state.shell.tab_strip_menu_open);
     click(&mut rt, "tab-strip-menu-notifications");
-    assert_eq!(
-        focused_key(&rt).as_deref(),
-        Some("notification-history-close")
-    );
+    assert_eq!(rt.presented_focus_key(), Some("notification-history-close"));
 }
 
 #[test]
@@ -549,7 +539,7 @@ fn offline_git_worktree_picker_does_not_block_floating_drawer_escape() {
         !rt.state.shell.has_floating() && !rt.state.shell.visible(1),
         "Escape must close the floating right drawer once the hidden Git picker is cleared"
     );
-    assert_eq!(focused_key(&rt).as_deref(), Some("right-panel-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("right-panel-toggle"));
 }
 
 #[test]
@@ -580,7 +570,7 @@ fn rotating_from_portrait_floating_right_to_landscape_docked_closes_git_picker()
         "rotating from floating right panel to docked landscape must close the anchored Git picker"
     );
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("right-panel-toggle"),
         "closing the floating drawer on rotation must return focus to right-panel-toggle"
     );
@@ -742,14 +732,14 @@ fn rotating_while_notification_bubble_has_focus_keeps_bubble_focus() {
         "precondition: notification bubble scroll area must be mounted"
     );
     click(&mut rt, "notification-text");
-    assert_eq!(focused_key(&rt).as_deref(), Some("notification-text"));
+    assert_eq!(rt.presented_focus_key(), Some("notification-text"));
 
     // Rotate phone to landscape: floating drawer closes, but focus must remain on the still-open bubble.
     rt.set_viewport((844.0, 390.0), 1.0);
     settle(&mut rt);
     assert!(!rt.state.shell.has_floating());
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("notification-text"),
         "closing a floating drawer on rotation must not steal focus from a notification bubble"
     );
@@ -793,6 +783,6 @@ fn offline_during_session_placement_picker_returns_focus_to_composer() {
     assert!(
         focus_inside(&rt, "/composer/"),
         "going offline while placement_picker is open must let git::poll return focus to composer, got {:?}",
-        focused_key(&rt)
+        rt.presented_focus_key()
     );
 }

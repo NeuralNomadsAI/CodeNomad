@@ -22,13 +22,6 @@ fn collect_row_headers(node: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn focused_key(rt: &Runtime<Dashboard>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key)
-}
-
 fn press_enter(rt: &mut Runtime<Dashboard>) {
     press(rt, Key::Enter);
 }
@@ -154,7 +147,7 @@ fn keyboard_selection_stays_within_the_focused_filter() {
     rt.update(|_, tx| tx.focus("stats-tools-0", true));
     rt.frame(0.02);
     press(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-tools-1"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-tools-1"));
     assert_eq!(rt.state.tools, ToolMode::None);
     press_enter(&mut rt);
     assert_eq!(rt.state.tools, ToolMode::Summary);
@@ -162,7 +155,7 @@ fn keyboard_selection_stays_within_the_focused_filter() {
     rt.update(|_, tx| tx.focus("stats-scope-0", true));
     rt.frame(0.02);
     press(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-scope-1"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-scope-1"));
     press_enter(&mut rt);
     assert_eq!(rt.state.scope_filter, StatsScope::Project);
     assert_eq!(rt.state.tools, ToolMode::Summary);
@@ -323,12 +316,12 @@ fn view_paginates_all_2000_models_and_tools_to_last_item_and_back_with_keyboard_
     rt.update(|_, tx| tx.focus("stats-models-last", true));
     rt.frame(0.02);
     press_enter(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-models-prev"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-models-prev"));
 
     rt.update(|_, tx| tx.focus("stats-tools-last", true));
     rt.frame(0.02);
     press_enter(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-tools-prev"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-tools-prev"));
 
     // Paging never resets active scope, tools filter, or anchored period window.
     assert_eq!(rt.state.scope_filter, StatsScope::Project);
@@ -374,12 +367,12 @@ fn view_paginates_all_2000_models_and_tools_to_last_item_and_back_with_keyboard_
     rt.update(|_, tx| tx.focus("stats-models-first", true));
     rt.frame(0.02);
     press_enter(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-models-next"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-models-next"));
 
     rt.update(|_, tx| tx.focus("stats-tools-first", true));
     rt.frame(0.02);
     press_enter(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-tools-next"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-tools-next"));
 
     let back_tree = rt.accessibility_json();
     model_rows.clear();
@@ -428,7 +421,7 @@ fn next_period_to_initial_window_keeps_anchor_and_latest_action_with_focus() {
     assert_eq!(rt.state.window_offset, 0);
     assert_eq!(rt.state.window_anchor_to, Some(anchor));
     assert!(!rt.state.is_default_view());
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-period-latest"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-period-latest"));
     assert!(find_key(&rt.accessibility_json(), "stats-period-latest").is_some());
 
     // Explicit Latest releases the anchor and transfers focus to Previous period.
@@ -436,7 +429,7 @@ fn next_period_to_initial_window_keeps_anchor_and_latest_action_with_focus() {
     assert_eq!(rt.state.window_offset, 0);
     assert_eq!(rt.state.window_anchor_to, None);
     assert!(rt.state.is_default_view());
-    assert_eq!(focused_key(&rt).as_deref(), Some("stats-period-prev"));
+    assert_eq!(rt.presented_focus_key(), Some("stats-period-prev"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
