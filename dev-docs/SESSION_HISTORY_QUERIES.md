@@ -35,8 +35,7 @@ beside an inline tail. History, search, navigation windows, gallery and pruning
 use the [shared storage relation](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts).
 Split rows in ordinal order precede the inline tail. Stored-byte bounds cover
 both forms before reconstruction. Existing split rows retain this read behavior
-after `part_rows` is disabled. Missions uses the same ordered-content SQL
-expression with its own read budgets and source checks.
+after `part_rows` is disabled.
 
 The [timeline index](../packages/opencode-plugins/src/opencode/session-pruning/outline-index.ts)
 uses the same schema check and projects markers directly. `headersSQL`
