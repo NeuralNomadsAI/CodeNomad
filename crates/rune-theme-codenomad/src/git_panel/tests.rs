@@ -206,8 +206,8 @@ fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
     let warning = format!("{}untracked.rs · Delete", "x".repeat(90));
     paths.push(warning.clone());
     let mut rt = rune::Runtime::new(
-        paths,
-        |paths, cx| {
+        (paths, 0usize, 0usize),
+        |(paths, _, _), cx| {
             crate::layout::render(cx, |_| {
                 let modal = discard_confirmation(
                     "Discard changes",
@@ -218,8 +218,8 @@ fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
                     "Discard",
                     false,
                     false,
-                    |_: &mut Vec<String>, _| {},
-                    |_, _| panic!("unexpected discard"),
+                    |s: &mut (Vec<String>, usize, usize), _| s.1 += 1,
+                    |s, _| s.2 += 1,
                 );
                 crate::layout::with_overlays(col().w_full().h_full(), vec![modal])
             })
@@ -229,21 +229,22 @@ fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
     );
     rt.frame(0.0);
     assert_eq!(rt.presented_focus_key(), Some(DISCARD_CANCEL));
+    assert_eq!(rt.scroll_at_bottom("git-discard-paths"), Some(false));
     rt.update(|_, tx| tx.focus("git-discard-paths", true));
     rt.frame(0.0);
-    rt.key(rune::KeyEvent {
+    let end = rune::KeyEvent {
         key: rune::Key::End,
         mods: Default::default(),
-    });
+    };
+    rt.key(end.clone());
+    rt.key_up(end);
     rt.frame(0.016);
+    assert_eq!(rt.scroll_at_bottom("git-discard-paths"), Some(true));
     assert!(rt.accessibility_json().to_string().contains(&warning));
-    let last = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.text.as_ref() == Some(&warning))
-        .unwrap();
-    assert!(last.visible[3] > 0.0 && last.visible[3] >= last.rect[3] - 1.0);
-    assert!(rt.find(DISCARD_CONFIRM).unwrap().1 < 320.0);
+    assert_eq!(rt.state.2, 0);
+    rt.click(DISCARD_CONFIRM);
+    assert_eq!(rt.state.1, 0);
+    assert_eq!(rt.state.2, 1);
 }
 
 #[test]
