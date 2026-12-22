@@ -71,7 +71,7 @@ async fn accept_window(
 }
 
 #[test]
-fn latest_publishes_a_display_snapshot_while_live_sse_prevents_authoritative_sync() {
+fn latest_resumes_live_updates_while_the_reply_keeps_streaming() {
     async fn send_frame(stream: &mut BufReader<tokio::net::TcpStream>, frame: &serde_json::Value) {
         stream
             .get_mut()
@@ -136,22 +136,40 @@ fn latest_publishes_a_display_snapshot_while_live_sse_prevents_authoritative_syn
                 assert!(fence.is_current());
                 assert_eq!(page.rows[0].body, "AB");
             }
-            // The same demand reconciles once a window can be confirmed without intervening SSE.
-            let (mut window, _, _) = accept_window(&listener).await;
-            write_json(&mut window, r#"{"status":"window","latest":true,"messages":[{"id":"tail","type":"assistant","time":{"completed":3},"content":[{"type":"text","text":"ABC"}]}]}"#).await;
+            // The delta above arrived during the read; the window is admitted anyway.
             let (mut status, _, _) = accept_window(&listener).await;
-            write_json(&mut status, r#"{"id":"session","time":{"busy":2,"idle":4}}"#).await;
+            write_json(&mut status, r#"{"id":"session","time":{"busy":4,"idle":2}}"#).await;
             let page = loop {
                 match snapshots.recv().await.unwrap().2 {
-                    Event::Inbox { .. } | Event::ReaderNavigation { preview: true, .. } => {}
+                    Event::Inbox { .. } => {}
                     Event::ReaderNavigation { page, fence, preview: false, .. } => {
                         assert!(fence.is_current());
                         break page;
                     }
-                    other => panic!("retry should trigger direct reconciliation: {other:?}"),
+                    other => panic!("expected the live tail to be admitted, got {other:?}"),
                 }
             };
-            assert_eq!(page.rows[0].body, "ABC");
+            assert_eq!(page.rows[0].body, "AB");
+            assert!(page.running);
+            // Later text arrives live, once, without another window read.
+            send_frame(&mut sse, &serde_json::json!({
+                "type":"instance.event","instanceId":"workspace","event":{
+                    "id":"next","type":"session.text.delta","data":{
+                        "sessionID":"session","assistantMessageID":"tail","delta":"C"
+                    }
+                }
+            })).await;
+            let event = loop {
+                match snapshots.recv().await.unwrap().2 {
+                    Event::Inbox { .. } => {}
+                    event => break event,
+                }
+            };
+            assert!(
+                matches!(&event, Event::Text(id, crate::content::TextEvent::Delta { text, .. })
+                    if id == "tail" && text == "C"),
+                "got {event:?}"
+            );
             drop(commands);
             task.abort();
         }).await.unwrap();
@@ -433,7 +451,7 @@ fn hot_streaming_session_installs_window_without_abort_livelock_and_reconciles_o
             while !matches!(events.recv().await.unwrap(), Event::AgentHint(true)) {}
 
             // Switch to a hot session (Target::Latest) while deltas arrive every 20 ms during a
-            // 100 ms window read — previously Fence::Live aborted this request repeatedly (499).
+            // 100 ms window read.
             let generation = demand_tx.publish(Some(demand::Target::Latest));
             let window_requests = Arc::new(AtomicUsize::new(0));
             let (mut window_sock, route, body) = accept_window(&listener).await;

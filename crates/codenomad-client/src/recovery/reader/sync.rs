@@ -47,9 +47,6 @@ impl Reader {
         let preview_tail = reading.is_some() && self.latest_snapshot_pending();
         let navigation_fence = (oldest || preview_tail).then(|| backend.history_fence());
         let interruption = wire.interruption_revision.load(SeqCst);
-        let mut shown_tail = false;
-        let mut auth_expired = false;
-        let mut status_cancelled = false;
         let historical_target = matches!(
             self.anchored,
             Some(demand::Target::Around(_) | demand::Target::Oldest)
@@ -81,7 +78,7 @@ impl Reader {
                     && !page.rows.is_empty()
                     && wire.history_current(revision)
                 {
-                    shown_tail = reader_event(
+                    reader_event(
                         reading,
                         self.generation,
                         out,
@@ -95,33 +92,7 @@ impl Reader {
                     )
                     .await;
                 }
-                // The display can survive live deltas; the status read must yield to the
-                // reducer so permission and execution events are not held behind it.
-                let Some(status) = read_fenced(
-                    backend,
-                    reading,
-                    self.generation,
-                    wire,
-                    Fence::Live(stamp),
-                    backend.read_running(&mut page),
-                )
-                .await
-                else {
-                    status_cancelled = true;
-                    return Ok((page, errors));
-                };
-                match status {
-                    Ok(()) => {}
-                    Err(PageFailure::Read(error)) => return Err(error),
-                    Err(PageFailure::AuthenticationExpired) => {
-                        auth_expired = true;
-                        return Ok((page, errors));
-                    }
-                    Err(PageFailure::StreamClosed) => {
-                        status_cancelled = true;
-                        return Ok((page, errors));
-                    }
-                }
+                backend.read_running(&mut page).await?;
                 Ok((page, errors))
             } else if let Some(target) = &self.anchored {
                 backend.reading_window(target).await
@@ -152,10 +123,6 @@ impl Reader {
         else {
             return Ok(Turn::Next);
         };
-        if auth_expired {
-            expire_reading(reading, wire, out).await;
-            return Ok(Turn::AuthenticationExpired);
-        }
         match snapshot {
             Ok((page, errors)) => {
                 let reused_or_cold_fence = reused || cold_fence.is_some();
@@ -169,8 +136,6 @@ impl Reader {
                 let admission = fence::decide_sync_admission(SyncAdmissionInput {
                     reused_or_cold_fence,
                     historical_target,
-                    preview_tail,
-                    status_cancelled,
                     page_has_newer: page.newer.is_some(),
                     wire_history_current: wire.history_current(revision),
                     wire_valid_stamp: wire.valid(stamp),
@@ -224,8 +189,7 @@ impl Reader {
                                 return Ok(Turn::Stop);
                             }
                         }
-                        self.quiet = Instant::now()
-                            + Duration::from_millis(if shown_tail { 500 } else { 200 });
+                        self.quiet = Instant::now() + Duration::from_millis(200);
                         Ok(Turn::Process)
                     }
                 }

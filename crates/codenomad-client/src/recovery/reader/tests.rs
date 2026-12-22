@@ -105,8 +105,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
     let base = SyncAdmissionInput {
         reused_or_cold_fence: false,
         historical_target: false,
-        preview_tail: false,
-        status_cancelled: false,
         page_has_newer: false,
         wire_history_current: true,
         wire_valid_stamp: true,
@@ -133,16 +131,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
             ..base
         }),
         SyncAdmission::Streaming
-    );
-
-    // Preview tail with cancelled status read must defer instead of admitting as streaming.
-    assert_eq!(
-        decide_sync_admission(SyncAdmissionInput {
-            preview_tail: true,
-            status_cancelled: true,
-            ..base
-        }),
-        SyncAdmission::Defer
     );
 
     // Cold/reused window requires matching execution revision and current window fence for quiescence.
@@ -476,7 +464,7 @@ fn stream_close_aborts_in_flight_page_with_stream_closed_failure() {
             None,
             0,
             &wire,
-            Fence::Live(0),
+            Fence::History(0),
             std::future::pending(),
         ));
         assert!(futures_lite::future::poll_once(&mut fut).await.is_none());
@@ -502,7 +490,7 @@ fn stream_close_aborts_in_flight_page_with_stream_closed_failure() {
             None,
             0,
             &closing_wire,
-            Fence::Live(0),
+            Fence::History(0),
             std::future::poll_fn(move |_| {
                 close_on_poll.close_stream();
                 std::task::Poll::Ready(Err("transient read failure".into()))
@@ -536,28 +524,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             wire
         };
 
-        // 1. Fence::Live cancels immediately when wire.bump_version() fires.
-        let wire = active_wire();
-        let mut live_fut = std::pin::pin!(read_page(
-            &backend,
-            None,
-            0,
-            &wire,
-            Fence::Live(0),
-            std::future::pending(),
-        ));
-        assert!(
-            futures_lite::future::poll_once(&mut live_fut)
-                .await
-                .is_none()
-        );
-        wire.bump_version();
-        assert!(matches!(
-            futures_lite::future::poll_once(&mut live_fut).await,
-            Some(None)
-        ));
-
-        // 2. Fence::History ignores version bumps and cancels immediately on history revision.
+        // 1. Fence::History ignores version bumps and cancels immediately on history revision.
         let wire = active_wire();
         let mut hist_fut = std::pin::pin!(read_page(
             &backend,
@@ -584,7 +551,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             Some(None)
         ));
 
-        // 3. Fence::Navigation cancels immediately on interruption revision bump.
+        // 2. Fence::Navigation cancels immediately on interruption revision bump.
         let wire = active_wire();
         let mut nav_fut = std::pin::pin!(read_page(
             &backend,
@@ -605,7 +572,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             Some(None)
         ));
 
-        // 4. Fence::Cold cancels immediately when HistoryFence's hub location changes.
+        // 3. Fence::Cold cancels immediately when HistoryFence's hub location changes.
         let wire = active_wire();
         let boundary = backend.history_fence();
         let mut cold_fut = std::pin::pin!(read_page(
@@ -633,7 +600,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             Some(None)
         ));
 
-        // 5. Fence::Cold cancels immediately when WindowFence::invalidate() revokes boundary.
+        // 4. Fence::Cold cancels immediately when WindowFence::invalidate() revokes boundary.
         let wire = active_wire();
         let boundary = backend.history_fence();
         let window_fence = boundary.prefetched_window_fence();
