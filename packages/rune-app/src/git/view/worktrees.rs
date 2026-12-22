@@ -211,6 +211,18 @@ pub(crate) fn relative_worktree_path(root: &str, target: &str) -> String {
     }
 }
 
+pub(super) fn worktree_label(tree: &codenomad_client::git::Worktree) -> &str {
+    if tree.slug == "root" {
+        t("sessionList.worktree.workspace")
+    } else {
+        tree.label
+            .as_deref()
+            .or(tree.branch.as_deref())
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(&tree.slug)
+    }
+}
+
 pub(crate) fn session_worktree(
     s: &State,
     bar: &rune_theme_codenomad::composer::WorktreeBarContext,
@@ -220,156 +232,52 @@ pub(crate) fn session_worktree(
             && s.workspace.as_ref().and_then(|ui| ui.active_session())
                 == Some(ui.backend.session.as_str())
     })?;
+    let list = ui.inventory.as_ref()?;
     let enabled = git::can_open_worktree_menu(s);
-    let can_place = git::can_place(s);
     let open = git::placement_picker_open(s);
+    let current_label = list
+        .trees
+        .iter()
+        .find(|tree| !tree.missing && tree.slug == ui.session_slug)
+        .map(worktree_label);
+    let mut entries = Vec::new();
+    let (can_create, can_open_in_file_manager) = if open {
+        let can_place = git::can_place(s);
+        let can_delete = s.shell.worktree_dialogs.can_delete_tree(s);
+        let repo_root = list
+            .trees
+            .iter()
+            .find(|tree| tree.slug == "root")
+            .map(|tree| tree.directory.as_str())
+            .or(ui.root.as_deref())
+            .unwrap_or("");
+        entries.extend(list.trees.iter().filter(|tree| !tree.missing).map(|tree| {
+            let selected = tree.slug == ui.session_slug;
+            theme::WorktreeMenuEntry {
+                slug: &tree.slug,
+                label: worktree_label(tree),
+                directory: &tree.directory,
+                display_path: relative_worktree_path(repo_root, &tree.directory),
+                selected,
+                removable: tree.slug != "root"
+                    && can_delete
+                    && !list.non_removable.contains(&tree.slug),
+                selectable: selected || can_place,
+            }
+        }));
+        entries.sort_by_cached_key(|entry| {
+            (entry.slug != "root", entry.label.to_lowercase(), entry.slug)
+        });
+        (
+            s.shell.worktree_dialogs.can_create(s),
+            s.workspace_open.can_open_worktree(s),
+        )
+    } else {
+        (false, false)
+    };
     let toggle_scope = s.input_scope.clone();
     let close_scope = toggle_scope.clone();
     let choose_scope = toggle_scope.clone();
-    let workspace_label = t("sessionList.worktree.workspace");
-    let can_create = s.shell.worktree_dialogs.can_create(s);
-    let can_delete = s.shell.worktree_dialogs.can_delete_tree(s);
-    let mut owned_current_label: Option<String> = None;
-    let fallback_entries: Vec<(String, String, String, String, bool, bool)> = if open {
-        let repo_root = ui
-            .inventory
-            .as_ref()
-            .and_then(|list| {
-                list.trees
-                    .iter()
-                    .find(|tree| tree.slug == "root")
-                    .map(|tree| tree.directory.as_str())
-            })
-            .or(ui.root.as_deref())
-            .unwrap_or("");
-        let mut owned_entries: Vec<(String, String, String, String, String, bool, bool)> = ui
-            .inventory
-            .iter()
-            .flat_map(|list| list.trees.iter().map(move |tree| (list, tree)))
-            .filter(|(_, tree)| !tree.missing)
-            .map(|(list, tree)| {
-                let label = if tree.slug == "root" {
-                    workspace_label.to_owned()
-                } else {
-                    tree.label
-                        .as_deref()
-                        .or(tree.branch.as_deref())
-                        .filter(|v| !v.trim().is_empty())
-                        .unwrap_or(&tree.slug)
-                        .to_owned()
-                };
-                let sort_key = label.to_lowercase();
-                let display_path = relative_worktree_path(repo_root, &tree.directory);
-                let selected = tree.slug == ui.session_slug;
-                let removable =
-                    tree.slug != "root" && can_delete && !list.non_removable.contains(&tree.slug);
-                (
-                    tree.slug.clone(),
-                    label,
-                    sort_key,
-                    tree.directory.clone(),
-                    display_path,
-                    selected,
-                    removable,
-                )
-            })
-            .collect();
-        owned_entries.sort_by(|a, b| {
-            let a_root = a.0 == "root";
-            let b_root = b.0 == "root";
-            b_root
-                .cmp(&a_root)
-                .then_with(|| a.2.cmp(&b.2))
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        if owned_entries.is_empty() {
-            let mut items: Vec<_> = ui
-                .placement_picker
-                .clone()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(label, slug)| {
-                    let selected = slug == ui.session_slug;
-                    let removable = slug != "root" && can_delete;
-                    let display = if slug == "root" {
-                        workspace_label.to_owned()
-                    } else {
-                        label
-                    };
-                    let sort_key = display.to_lowercase();
-                    (
-                        slug,
-                        display,
-                        sort_key,
-                        String::new(),
-                        String::new(),
-                        selected,
-                        removable,
-                    )
-                })
-                .collect();
-            items.sort_by(|a, b| {
-                let a_root = a.0 == "root";
-                let b_root = b.0 == "root";
-                b_root
-                    .cmp(&a_root)
-                    .then_with(|| a.2.cmp(&b.2))
-                    .then_with(|| a.0.cmp(&b.0))
-            });
-            items
-                .into_iter()
-                .map(|(slug, display, _, dir, path, sel, rem)| (slug, display, dir, path, sel, rem))
-                .collect()
-        } else {
-            owned_entries
-                .into_iter()
-                .map(|(slug, display, _, dir, path, sel, rem)| (slug, display, dir, path, sel, rem))
-                .collect()
-        }
-    } else {
-        owned_current_label = ui.inventory.as_ref().and_then(|list| {
-            list.trees
-                .iter()
-                .find(|tree| !tree.missing && tree.slug == ui.session_slug)
-                .map(|tree| {
-                    if tree.slug == "root" {
-                        workspace_label.to_owned()
-                    } else {
-                        tree.label
-                            .as_deref()
-                            .or(tree.branch.as_deref())
-                            .filter(|v| !v.trim().is_empty())
-                            .unwrap_or(&tree.slug)
-                            .to_owned()
-                    }
-                })
-        });
-        Vec::new()
-    };
-    let entries: Vec<theme::WorktreeMenuEntry<'_>> = fallback_entries
-        .iter()
-        .map(
-            |(slug, label, directory, display_path, selected, removable)| {
-                theme::WorktreeMenuEntry {
-                    slug,
-                    label,
-                    directory,
-                    display_path,
-                    selected: *selected,
-                    removable: *removable,
-                    selectable: *selected || can_place,
-                }
-            },
-        )
-        .collect();
-    let current_label = if open {
-        fallback_entries
-            .iter()
-            .find(|(slug, _, _, _, _, _)| slug == &ui.session_slug)
-            .map(|(_, label, _, _, _, _)| label.as_str())
-    } else {
-        owned_current_label.as_deref()
-    };
     let create_scope = toggle_scope.clone();
     let copy_scope = toggle_scope.clone();
     let open_scope = toggle_scope.clone();
@@ -385,7 +293,7 @@ pub(crate) fn session_worktree(
             create_disabled: !can_create,
             copy_label: t("instanceShell.filesShell.actions.copyPath"),
             open_in_file_manager_label: t("instanceShell.worktree.openInFileManager.action"),
-            can_open_in_file_manager: s.workspace_open.can_open_worktree(s),
+            can_open_in_file_manager,
             delete_label: t("instanceShell.worktree.delete.action"),
             viewport_width: s.shell.width(),
             open,
@@ -399,27 +307,22 @@ pub(crate) fn session_worktree(
                 return;
             }
             if let Some(ui) = &mut s.git.owner {
-                ui.placement_picker = Some(choices(ui));
+                ui.placement_picker = true;
                 ui.dirty(&[git::Lane::Worktrees]);
                 ui.demand();
             }
         },
         move |s: &mut State| {
-            if s.current_scope(&close_scope)
-                && let Some(ui) = &mut s.git.owner
-            {
-                ui.placement_picker = None;
+            if s.current_scope(&close_scope) {
+                git::dismiss_placement_picker(s);
             }
         },
         move |s: &mut State, slug: String, _tx: &mut Tx| {
             if !s.current_scope(&choose_scope) {
                 return;
             }
-            let current = s.git.owner.as_mut().map(|ui| {
-                ui.placement_picker = None;
-                ui.session_slug.clone()
-            });
-            if current.as_deref() != Some(slug.as_str()) && git::can_place(s) {
+            git::dismiss_placement_picker(s);
+            if git::placement(s) != Some(slug.as_str()) && git::can_place(s) {
                 request_place(s, slug);
             }
         },
@@ -427,9 +330,7 @@ pub(crate) fn session_worktree(
             if !s.current_scope(&create_scope) {
                 return;
             }
-            if let Some(ui) = &mut s.git.owner {
-                ui.placement_picker = None;
-            }
+            git::dismiss_placement_picker(s);
             let open_create = s.git.hooks.open_worktree_create;
             let _ = open_create(
                 s,
@@ -441,18 +342,14 @@ pub(crate) fn session_worktree(
             if !s.current_scope(&copy_scope) {
                 return;
             }
-            if let Some(ui) = &mut s.git.owner {
-                ui.placement_picker = None;
-            }
+            git::dismiss_placement_picker(s);
             s.workspace_open.copy_path(&dir, &s.wake, tx);
         },
         move |s: &mut State, slug: String, dir: String, _tx: &mut Tx| {
             if !s.current_scope(&open_scope) {
                 return;
             }
-            if let Some(ui) = &mut s.git.owner {
-                ui.placement_picker = None;
-            }
+            git::dismiss_placement_picker(s);
             let open_folder = s.git.hooks.open_worktree_folder;
             let _ = open_folder(s, slug, dir);
         },
@@ -460,9 +357,7 @@ pub(crate) fn session_worktree(
             if !s.current_scope(&delete_scope) {
                 return;
             }
-            if let Some(ui) = &mut s.git.owner {
-                ui.placement_picker = None;
-            }
+            git::dismiss_placement_picker(s);
             let open_delete = s.git.hooks.open_worktree_delete;
             let _ = open_delete(
                 s,

@@ -30,13 +30,7 @@ pub(crate) fn reader(s: &State, on_draft_changed: fn(&mut State, &mut Tx)) -> El
         t("sessionList.worktree.workspace")
     } else {
         ui.tree()
-            .and_then(|tree| {
-                tree.label
-                    .as_deref()
-                    .or(tree.branch.as_deref())
-                    .filter(|v| !v.trim().is_empty())
-            })
-            .unwrap_or(&ui.slug)
+            .map_or(ui.slug.as_str(), super::worktrees::worktree_label)
     };
     let mut subtitle = theme::diff_subtitle(format!("{checkout_label} · {label}"));
     if let Some(directory) = ui.tree().map(|tree| tree.directory.as_str()) {
