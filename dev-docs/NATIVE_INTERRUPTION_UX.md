@@ -459,6 +459,35 @@ These fallback reads supply Form coverage. Rune keeps
 uncovered queues and form drafts and uses bounded follow-ups for incomplete
 project scans.
 
+### The dock is empty but the active tab still cannot close
+
+After signing in again, follow the [active tab check](../packages/rune-app/src/workspace/state/tabs/close.rs)
+to [`Ui::navigation_blocked`](../packages/rune-app/src/agent/mod.rs).
+A dirty Form field or a nonempty denial reason can block closing even
+when both request lists are empty.
+
+In the [recovery tests](../packages/rune-app/src/agent/external_form_reconcile_tests.rs),
+type `unfinished` in the child session's Form `q` or in the denial reason
+for permission `p`. Both examples use `/wt/sub`.
+[`reauthenticate` and `rebind`](../packages/rune-app/src/agent/session.rs)
+retain the edit and its owner while clearing the lists.
+For a conversation switch, trace the same owner and directory through
+[`SavedDrafts`](../packages/rune-app/src/agent/drafts.rs).
+
+Compare three results in [`apply_forms_with_authority`](../packages/rune-app/src/agent/forms_sync/apply.rs):
+
+| What the scan returns | What happens to `unfinished` |
+| --- | --- |
+| An empty result for `/repo` | The edit still blocks closing. |
+| The request returns in `/wt/sub` | The editor keeps the text. |
+| A scan covering `/wt/sub` omits the request | The edit is removed and this block clears. |
+
+Check which requests the scan covered. For a Form, a direct scan of the
+[owning session](../crates/codenomad-client/src/agent_api/types.rs)
+also counts. For the restored denial reason in this example, check
+`external_permissions_known` and the saved directory against
+`scanned_global_directories`. A Form-only read leaves the reason pending.
+
 ## Transcript history
 
 The completed question card reads native input and `metadata.answers`
