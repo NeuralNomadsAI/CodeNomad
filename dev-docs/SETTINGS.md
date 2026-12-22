@@ -113,7 +113,10 @@ Before removing files, the [store](../packages/rune-app/src/platform/storage/nat
 rereads both values. A stale notification leaves the live draft eligible
 for saving. If the read fails, [writes stay blocked](../packages/rune-app/src/platform/storage/native/windows/tests.rs).
 **Retry** applies the same policy again, because the watcher reports each
-change once. Repairing an unreadable preference within the same generation reloads the
+change once. It keeps the revisions of the first attempt, so text typed since
+the clear is saved.
+
+Repairing an unreadable preference within the same generation reloads the
 existing files. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)
 blocks a blank revision 8 from overwriting revision 7 during that read.
 

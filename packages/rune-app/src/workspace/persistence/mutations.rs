@@ -129,17 +129,27 @@ impl Persistence {
         else {
             return false;
         };
-        let Some(policy) = self
-            .profile_policy
-            .take()
-            .filter(|policy| store.needs_profile_policy(policy))
-        else {
+        let Some(policy) = self.profile_policy.take() else {
             return false;
         };
+        let unapplied = self.unapplied_policy.take();
+        if !store.needs_profile_policy(&policy) {
+            return false;
+        }
         self.begin_startup_mutation(revision, preview_revision, documents, outlines);
+        if let Some(failed) = unapplied
+            && failed.policy.generation == policy.generation
+        {
+            self.mutation_baseline = failed.baseline;
+            self.preview_history_base = failed.preview_history_base;
+        }
         let (out, input) = bounded(1);
         self.resetting_profile = Some(input);
-        self.unapplied_policy = Some(policy.clone());
+        self.unapplied_policy = Some(super::UnappliedPolicy {
+            policy: policy.clone(),
+            baseline: self.mutation_baseline,
+            preview_history_base: self.preview_history_base,
+        });
         crate::platform::spawn(async move {
             let _ = out.send(store.apply_profile_policy(policy).await).await;
             wake();

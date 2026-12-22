@@ -332,7 +332,7 @@ fn turning_restore_back_on_keeps_a_siblings_unchanged_draft_until_an_explicit_cl
 }
 
 #[test]
-fn retry_after_a_failed_policy_read_saves_new_text_again() {
+fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
     let profile = TempProfile::new();
     let main = profile.open_window(Start::Ordinary);
     let other = profile.open_window(Start::New);
@@ -350,6 +350,9 @@ fn retry_after_a_failed_policy_read_saves_new_text_again() {
     settle_policy(&mut s, &done, &mut tx);
     assert!(!s.workspace.as_ref().unwrap().restore_enabled());
 
+    s.draft = TextEdit::new("typed before retry");
+    crate::workspace::capture(&mut s);
+
     // Back to the state the watcher already reported: only Retry can apply it.
     fs::remove_file(&marker).unwrap();
     crate::workspace::retry(&mut s, &mut tx);
@@ -357,8 +360,6 @@ fn retry_after_a_failed_policy_read_saves_new_text_again() {
         done.recv_timeout(Duration::from_secs(5)).unwrap();
         crate::workspace::poll(&mut s, 1.0, &mut tx);
     }
-    s.draft = TextEdit::new("after retry");
-    crate::workspace::capture(&mut s);
     crate::lifecycle::close_previews(&mut s);
     crate::workspace::finish(&mut s, &mut tx);
     drop((s, owner, other, main));
@@ -366,7 +367,7 @@ fn retry_after_a_failed_policy_read_saves_new_text_again() {
     let main = profile.open_window(Start::Ordinary);
     let args = [main.child_arg(&main.children[0])];
     let other = profile.open_window(Start::from_args(&args).unwrap());
-    assert_reopened_draft(&other, "after retry");
+    assert_reopened_draft(&other, "typed before retry");
 }
 
 #[test]
