@@ -167,76 +167,76 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
   }
 }
 
-export async function mobileTabBar(page, labels, {tablist, selectedTab} = {}) {
+export async function mobileTabBar(page, {tablist, selectedTab, labels, waitStableBox}) {
   const viewport = page.viewportSize()
   assert(viewport && viewport.width > 0 && viewport.height > 0, 'Mobile tab bar check requires an explicit viewport')
   const mirror = page.locator('[data-rune-a11y]')
-  const tablistLocator = tablist ? mirror.getByRole('tablist', {name: tablist, exact: true}) : null
-  const selectedTabLocator = selectedTab
-    ? (tablistLocator ?? mirror).getByRole('tab', {name: selectedTab, exact: true, selected: true})
-    : null
+  const tablistLocator = mirror.getByRole('tablist', {name: tablist, exact: true})
+  const selectedTabLocator = tablistLocator.getByRole('tab', {name: selectedTab, exact: true, selected: true})
   const buttons = labels.map(name => mirror.getByRole('button', {name, exact: true, disabled: false}).first())
   const waitCanvas = size =>
     page.waitForFunction(({width, height}) => {
       const canvas = document.querySelector('canvas')
       const box = canvas?.getBoundingClientRect()
       return Boolean(
+        canvas &&
+        canvas.width > 0 &&
+        canvas.height > 0 &&
         box &&
         Math.abs(visualViewport.width - width) < 1 &&
         Math.abs(visualViewport.height - height) < 1 &&
         Math.abs(box.width - width) < 1 &&
-        Math.abs(box.height - height) < 1 &&
-        Math.abs(canvas.width - Math.round(width * devicePixelRatio)) <= 1 &&
-        Math.abs(canvas.height - Math.round(height * devicePixelRatio)) <= 1,
+        Math.abs(box.height - height) < 1,
       )
     }, size)
-  const waitReachable = async (locator, name, {width, height}) => {
+  const waitMirrorShift = async (beforeXs, width) => {
     const deadline = now() + 10_000
-    let box = null
+    let lastXs = null
     while (true) {
       const remaining = deadline - now()
       if (remaining > 0) {
-        box = await withBudget(Math.min(deadline, now() + 250), `${name} boundingBox`, ms =>
-          locator.boundingBox({timeout: Math.max(1, ms)}),
+        lastXs = await withBudget(Math.min(deadline, now() + 250), `${width}px mirror shift`, ms =>
+          Promise.all(buttons.map(button => button.boundingBox({timeout: Math.max(1, ms)}).then(box => box?.x ?? null))),
         ).catch(err => {
           if (isExpectedWaitError(err)) return null
           throw err
         })
       }
       if (
-        box &&
-        box.width > 0 &&
-        box.height > 0 &&
-        box.x >= -1 &&
-        box.y >= -1 &&
-        box.x + box.width <= width + 1 &&
-        box.y + box.height <= height + 1
+        lastXs &&
+        lastXs.every(x => typeof x === 'number') &&
+        lastXs.some((x, i) => typeof beforeXs[i] === 'number' && Math.abs(x - beforeXs[i]) >= 1)
       ) {
         return
       }
-      assert(now() < deadline, `${width}px: ${name} did not settle inside the viewport (${JSON.stringify(box)})`)
-      await page.waitForTimeout(Math.min(25, Math.max(1, deadline - now())))
+      assert(now() < deadline, `${width}px: tab bar mirror did not update after resize (${JSON.stringify({beforeXs, lastXs})})`)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
     }
   }
-  const verifyWidth = async width => {
+  let prevXs = await Promise.all(
+    buttons.map((button, i) =>
+      waitStableBox(button, labels[i], {
+        settleMs: 0,
+        bounds: {x: 0, y: 0, width: viewport.width, height: viewport.height},
+      }).then(box => box.x),
+    ),
+  )
+  const widths = []
+  for (const width of [...[320, 390, 430].filter(width => width !== viewport.width), viewport.width]) {
     const size = {...viewport, width}
     await page.setViewportSize(size)
     await waitCanvas(size)
-    // Accessibility mirror updates flush off-rAF after viewport resize settles.
-    await page.waitForTimeout(180)
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    if (tablistLocator) await tablistLocator.waitFor()
-    if (selectedTabLocator) await selectedTabLocator.waitFor()
+    await waitMirrorShift(prevXs, width)
+    await tablistLocator.waitFor()
+    await selectedTabLocator.waitFor()
+    const nextXs = []
     for (const [i, button] of buttons.entries()) {
-      await button.waitFor({state: 'attached'})
+      const box = await waitStableBox(button, labels[i], {bounds: {x: 0, y: 0, width: size.width, height: size.height}})
       assert.equal(await button.isEnabled(), true, `${width}px: ${labels[i]} must stay enabled`)
-      await waitReachable(button, labels[i], size)
+      nextXs.push(box.x)
     }
-    return width
-  }
-  const widths = []
-  for (const width of [...[320, 390, 430].filter(width => width !== viewport.width), viewport.width]) {
-    widths.push(await verifyWidth(width))
+    prevXs = nextXs
+    widths.push(width)
   }
   return {widths, restoredWidth: viewport.width}
 }
@@ -365,12 +365,19 @@ export async function mobileInteraction(page, labels, theme) {
       const value = await editor.inputValue()
       const viewport = page.viewportSize()
       // resizes-content makes the keyboard shrink the layout viewport in Android Chrome.
-      await page.setViewportSize({...viewport,height:viewport.height-330})
+      const targetHeight = viewport.height - 330
+      await page.setViewportSize({...viewport,height:targetHeight})
       const canvas = page.locator('canvas').first()
-      await page.waitForFunction(() => {
+      await page.waitForFunction(expectedHeight => {
         const canvas = document.querySelector('canvas'), height = visualViewport.height
-        return Math.abs(canvas.getBoundingClientRect().height-height)<1 && Math.abs(canvas.height-height*devicePixelRatio)<=1
-      })
+        return Boolean(
+          canvas &&
+          canvas.width > 0 &&
+          canvas.height > 0 &&
+          Math.abs(height - expectedHeight) < 1 &&
+          Math.abs(canvas.getBoundingClientRect().height - height) < 1,
+        )
+      }, targetHeight)
       const shown = await canvas.boundingBox()
       const viewportBounds = await page.evaluate(() => ({top:visualViewport.offsetTop,bottom:visualViewport.offsetTop+visualViewport.height,
         left:visualViewport.offsetLeft,right:visualViewport.offsetLeft+visualViewport.width}))

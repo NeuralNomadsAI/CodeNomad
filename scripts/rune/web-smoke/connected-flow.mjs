@@ -26,7 +26,7 @@ export async function connectAndCheckMobile({
   errors,
   touches,
 }) {
-  const {press, sessions, openSessions, row} = controls
+  const {press, sessions, openSessions, row, waitStableBox} = controls
   let tabBar
   let linkedAcrossSwitch
   let linkedContinuationRecovered
@@ -81,14 +81,15 @@ export async function connectAndCheckMobile({
     const projectTablist = page.getByRole('tablist', {name: projectTablistName, exact: true})
     await projectTablist.waitFor()
     await projectTablist.getByRole('tab', {name: projectName, exact: true, selected: true}).waitFor()
-    tabBar = await mobileTabBar(
-      page,
-      [
+    tabBar = await mobileTabBar(page, {
+      tablist: projectTablistName,
+      selectedTab: projectName,
+      labels: [
         messages['instanceTabs.new.ariaLabel'],
         messages['messageItem.actions.more'],
       ],
-      {tablist: projectTablistName, selectedTab: projectName},
-    )
+      waitStableBox,
+    })
     const permission = page.getByRole('button', {
       name: messages['settings.notifications.requestPermission.action'],
       exact: true,
