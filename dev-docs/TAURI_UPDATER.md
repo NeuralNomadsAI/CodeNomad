@@ -138,14 +138,16 @@ when the URL is available and the page has no other download action
 Before retrying a submission, trace the same package ID and version:
 
 1. **GitHub release.** The [shared workflow](../.github/workflows/reusable-release.yml)
-   submits after successful stable publication. For `v2.x`, match
+   submits after successful stable publication. For `v2.x` and `rune-v2.x`, match
    `CodeNomad-windows-x64-{version}-setup.exe` to the
    [`windows-x86_64-rune` entry](../scripts/rune/updater-artifacts.mjs)
    in `latest-rune.json`.
    For a [direct Stable run](../.github/workflows/reusable-rune-release.yml)
    reusing a published release, check the selected release ID, tag and
    installer template together. The [resolver tests](../scripts/winget/resolve-release-asset.test.cjs)
-   cover installer selection and template overrides.
+   check the exact setup name even when an override matches a different file.
+   `rune-v1.x` selects `CodeNomad-Rune-windows-x64-{version}-setup.exe`
+   and its dedicated package.
 2. **Submission.** Find the package ID selected by [Update Winget](../.github/workflows/update-winget.yml)
    and its PR in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs).
    Compare the x64 `InstallerUrl` and `InstallerSha256` with the release.
