@@ -301,16 +301,37 @@ export async function runDesktopTimeline({
   const answer = await mirror.getByRole('paragraph').filter({hasText: 'Existing answer'}).boundingBox()
   assert(answer && answer.y >= box.y && answer.y + answer.height <= box.y + box.height, 'One Latest click must show the final answer')
   assert.equal(pages(), beforeLatest + 1, 'Latest must make exactly one window request')
-  const older = async () => {
+  const older = async edge => {
+    let requested = false
     const started = page.waitForRequest(
       req => req.url().endsWith('/session-history/window') && req.postDataJSON()?.target?.kind === 'before',
     )
+    started.then(
+      () => {
+        requested = true
+      },
+      () => {},
+    )
     await page.mouse.move(box.x - 130, box.y + 55)
     await page.mouse.wheel(0, -100000)
-    // Measuring previously unmounted rows can move the edge again.
-    for (let i = 0; i < 8; i++) {
-      if (await Promise.race([started, present().then(() => false)])) break
-      await page.mouse.wheel(0, -150)
+    if (edge) {
+      const settled = waitStableBox(edge.locator, edge.label, {
+        bounds: edge.bounds,
+        settleMs: SCROLL_DEFER_SETTLE_MS,
+        tolerance: 0,
+      })
+      void settled.catch(() => {})
+      const winner = await Promise.race([
+        started.then(() => 'started'),
+        settled.then(() => 'edge'),
+      ])
+      if (winner === 'edge' && !requested) await page.mouse.wheel(0, -150)
+    } else {
+      // Measuring previously unmounted rows can move the edge again.
+      for (let i = 0; i < 8; i++) {
+        if (await Promise.race([started, present().then(() => false)])) break
+        await page.mouse.wheel(0, -150)
+      }
     }
     return (await started).postDataJSON().target
   }
@@ -372,68 +393,21 @@ export async function runDesktopTimeline({
   const forwardResponse = await forward
   assert.deepEqual(forwardResponse.request().postDataJSON().target, firstWindow.newer)
   const forwardWindow = await forwardResponse.json()
-  await waitOrderedPassages(page, regionName, 'Fixture passage 196', 'Fixture passage 197')
+  const {bounds} = await waitOrderedPassages(page, regionName, 'Fixture passage 196', 'Fixture passage 197')
   await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
   const beforeReturn = pages()
-  let beforeRequest = null
-  const returnStarted = page.waitForRequest(
-    req => req.url().endsWith('/session-history/window') && req.postDataJSON()?.target?.kind === 'before',
-  )
-  returnStarted.then(req => {
-    beforeRequest = req
-  }, () => {})
   const backward = readEdge('before')
   void backward.catch(() => {})
-  const viewportBounds = await viewport.boundingBox()
-  assert(viewportBounds, 'Conversation viewport must expose bounds before returning to the previous page')
-  await page.mouse.move(box.x - 130, box.y + 55)
-  await page.mouse.wheel(0, -100000)
-  const firstEdge = viewport.getByText('Fixture passage 181', {exact: true})
-  const edgeDeadline = Date.now() + 15000
-  let prevEdge = null
-  let edgeStableSince = 0
-  while (!beforeRequest) {
-    const stepTimeout = Math.max(1, Math.min(250, edgeDeadline - Date.now()))
-    const edgeBox = await Promise.race([
-      returnStarted.then(() => null, () => null),
-      firstEdge.boundingBox({timeout: stepTimeout}).catch(err => {
-        if (err?.name === 'TimeoutError') return null
-        throw err
-      }),
-    ])
-    if (beforeRequest) break
-    const visibleEdge =
-      edgeBox &&
-      edgeBox.width > 0 &&
-      edgeBox.height > 0 &&
-      edgeBox.x >= viewportBounds.x &&
-      edgeBox.y >= viewportBounds.y &&
-      edgeBox.x + edgeBox.width <= viewportBounds.x + viewportBounds.width &&
-      edgeBox.y + edgeBox.height <= viewportBounds.y + viewportBounds.height
-    if (visibleEdge) {
-      const same =
-        prevEdge &&
-        Math.abs(edgeBox.x - prevEdge.x) < 0.5 &&
-        Math.abs(edgeBox.y - prevEdge.y) < 0.5 &&
-        Math.abs(edgeBox.width - prevEdge.width) < 0.5 &&
-        Math.abs(edgeBox.height - prevEdge.height) < 0.5
-      if (same) {
-        if (Date.now() - edgeStableSince >= SCROLL_DEFER_SETTLE_MS) break
-      } else {
-        prevEdge = edgeBox
-        edgeStableSince = Date.now()
-      }
-    } else {
-      prevEdge = null
-      edgeStableSince = 0
-    }
-    assert(Date.now() < edgeDeadline, 'Returning to the previous page did not reach Fixture passage 181')
-    await Promise.race([returnStarted.then(() => true, () => false), present().then(() => false)])
-  }
-  if (!beforeRequest) await page.mouse.wheel(0, -150)
-  const [backwardResponse, startedRequest] = await Promise.all([backward, returnStarted])
+  const [backwardResponse, requestedTarget] = await Promise.all([
+    backward,
+    older({
+      locator: viewport.getByRole('paragraph').and(viewport.getByText('Fixture passage 181', {exact: true})),
+      label: 'Fixture passage 181',
+      bounds,
+    }),
+  ])
   assert.equal(pages(), beforeReturn + 1, 'Returning to the previous page must make exactly one window request')
-  assert.deepEqual(startedRequest.postDataJSON().target, forwardWindow.older)
+  assert.deepEqual(requestedTarget, forwardWindow.older)
   assert.deepEqual(backwardResponse.request().postDataJSON().target, forwardWindow.older)
   await waitOrderedPassages(page, regionName, 'Fixture passage 180', 'Fixture passage 181')
   await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
