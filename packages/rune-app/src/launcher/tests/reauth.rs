@@ -139,8 +139,19 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace() {
+    retry_after_restart(false);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn retry_after_a_saved_server_restart_reopens_the_folder() {
+    retry_after_restart(true);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn retry_after_restart(saved_server: bool) {
     crate::platform::block_on(async {
-        use tokio::io::{AsyncBufReadExt, BufReader};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut s = crate::init();
         crate::gallery::shell::fixture(&mut s);
@@ -157,6 +168,17 @@ fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace(
         let l = s.screen.launcher_mut().unwrap();
         l.connection = Some(backend.clone());
         l.server_id = Some("srv-1".into());
+        if saved_server {
+            let profile = serde_json::from_value(serde_json::json!({
+                "id": "studio", "name": "Studio", "baseUrl": "https://studio.invalid"
+            }))
+            .unwrap();
+            l.saved_server = Some(super::super::saved_server::Selection::fixture_connected(
+                profile,
+                backend.clone(),
+                "srv-1".into(),
+            ));
+        }
         l.project = Some(project.clone());
         crate::workspace::opened(&mut s, &project);
         let bound = Backend {
@@ -189,16 +211,33 @@ fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace(
         assert!(s.screen.launcher().unwrap().pending);
 
         let folder_opened = async {
+            let mut identity_checked = false;
             loop {
                 let (socket, _) = server.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
                 let mut request = String::new();
-                BufReader::new(socket)
-                    .read_line(&mut request)
-                    .await
-                    .unwrap();
+                socket.read_line(&mut request).await.unwrap();
                 assert!(!request.contains("before-restart"), "{request}");
                 if request.starts_with("POST /api/workspaces ") {
+                    assert!(identity_checked);
                     return;
+                }
+                if request.starts_with("GET /api/meta ") {
+                    identity_checked = true;
+                    let mut header = String::new();
+                    while socket.read_line(&mut header).await.unwrap() > 2 {
+                        header.clear();
+                    }
+                    let body = r#"{"apiContract":1,"serverId":"srv-1"}"#;
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    socket
+                        .get_mut()
+                        .write_all(response.as_bytes())
+                        .await
+                        .unwrap();
                 }
             }
         };

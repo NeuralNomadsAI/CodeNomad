@@ -276,6 +276,11 @@ async fn bind_saved_session(
 }
 
 pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
+    restore_on(s, saved, None);
+}
+
+/// Opens the saved folder, after checking that `server` still answers when it is given.
+fn restore_on(s: &mut State, saved: crate::workspace::Workspace, server: Option<String>) {
     let intent = s
         .workspace
         .as_ref()
@@ -305,6 +310,11 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
         }
     };
     l.job("rune.restore_error", async move {
+        if let Some(server) = server
+            && backend.server_id().await? != server
+        {
+            return Err("server identity changed".into());
+        }
         let opening = pending.create(&saved.folder).await?;
         let (rows, bound) = codenomad_client::runtime::zip(
             backend.sessions(&opening.project, None),
@@ -327,7 +337,8 @@ pub(crate) fn reopen_missing(s: &mut State) {
     // Binding from the launcher rebuilds the panels that still hold the old ID.
     s.incoming = None;
     s.show_launcher();
-    restore(s, saved);
+    let server = s.screen.launcher().and_then(|l| l.server_id.clone());
+    restore_on(s, saved, server);
 }
 
 pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::workspace::Workspace) {
