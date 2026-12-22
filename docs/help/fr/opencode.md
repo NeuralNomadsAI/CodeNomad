@@ -2,7 +2,7 @@
 
 ## Sélectionner ou installer la CLI {#select-cli}
 
-1. Utilisez l’application de bureau ou ouvrez la **Local Connection URL** affichée dans un navigateur sur le serveur. Ouvrez **Paramètres → OpenCode** et sélectionnez **Cet ordinateur** si le sélecteur de serveur est visible. Choisissez l’exécutable dans la carte **Binaire OpenCode**, sous **Version d’OpenCode**.
+1. Utilisez l’application de bureau ou ouvrez la **Local Connection URL** affichée dans un navigateur sur le serveur. Un navigateur [jumelé en HTTPS](remote-control.md) convient aussi. Ouvrez **Paramètres → OpenCode** et sélectionnez **Cet ordinateur** si le sélecteur de serveur est visible. Choisissez l’exécutable dans la carte **Binaire OpenCode**, sous **Version d’OpenCode**.
 2. Conservez la sélection automatique ou dépliez **Choisir un autre binaire…**, saisissez le chemin de l’exécutable et choisissez **Ajouter**.
 3. Utilisez **Vérifier l’état et les mises à jour**. Si OpenCode manque, choisissez **Installer et démarrer OpenCode** ; vérifiez d’abord l’hôte et la portée d’installation.
 4. Si la configuration propose **Connecter et continuer**, utilisez-le après résolution du problème signalé.

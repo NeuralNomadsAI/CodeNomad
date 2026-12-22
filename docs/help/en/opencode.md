@@ -2,7 +2,7 @@
 
 ## Select or install the CLI {#select-cli}
 
-1. Use the desktop app or open the printed **Local Connection URL** in a browser on the server host. Open **Settings → OpenCode** and select **This computer** if the server selector is visible. Use the **OpenCode Binary** card below **OpenCode version** to select the executable.
+1. Use the desktop app or open the printed **Local Connection URL** in a browser on the server host. A browser [paired over HTTPS](remote-control.md) works too. Open **Settings → OpenCode** and select **This computer** if the server selector is visible. Use the **OpenCode Binary** card below **OpenCode version** to select the executable.
 2. Leave the automatic entry selected, or expand **Choose another binary…**, enter the executable path and choose **Add**.
 3. Use **Check status and updates**. If OpenCode is missing, choose **Install and start OpenCode**; review the host and installation scope first.
 4. If setup offers **Connect and continue**, use it after resolving the reported problem.
