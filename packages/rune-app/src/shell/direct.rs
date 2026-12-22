@@ -83,6 +83,7 @@ pub(crate) struct Host {
     pub(super) filter: theme::Filter,
     pub(super) viewport: (f32, f32),
     pub(super) floating: FloatingWindow,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     native: window::NativeWindow,
     pub(super) bound: Option<Backend>,
     pub(super) generation: u64,
@@ -126,6 +127,7 @@ impl Default for Host {
             filter: theme::Filter::All,
             viewport: (0.0, 0.0),
             floating: FloatingWindow::default(),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             native: window::NativeWindow::default(),
             bound: None,
             generation: 0,

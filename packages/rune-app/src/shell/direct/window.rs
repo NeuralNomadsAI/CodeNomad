@@ -35,10 +35,6 @@ impl Default for NativeWindow {
     }
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-#[derive(Default)]
-pub(super) struct NativeWindow;
-
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn available(s: &State) -> bool {
     s.preview.window.is_some()
