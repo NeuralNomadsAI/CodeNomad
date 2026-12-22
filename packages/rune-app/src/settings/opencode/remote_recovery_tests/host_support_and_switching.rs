@@ -425,7 +425,7 @@ fn switching_to_remote_cancels_inflight_local_install_check_so_returning_never_p
         .await;
         assert!(rt.find("opencode-install").is_some());
 
-        // Start Local install pre-check (`local_opencode_offer` -> GET /api/meta).
+        // Start Local install pre-check (`opencode_offer` -> GET /api/meta).
         click(&mut rt, "opencode-install");
         assert!(rt.state.shared.borrow().opencode_install.busy());
         let deadline = Instant::now() + Duration::from_secs(4);

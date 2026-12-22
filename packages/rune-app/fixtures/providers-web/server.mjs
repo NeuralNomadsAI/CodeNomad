@@ -49,7 +49,7 @@ export function createFixtureServer(ctx) {
     try {
       if (p === '/api/meta') {
         const meta = {apiContract:1,serverId,
-          capabilities:['integrations','settings-atomic-patches','device-tabs',...(ctx.configFiles?['config-files']:[]),...(ctx.stats?['service-usage']:[])],localRequest:ctx.local,
+          capabilities:['integrations','settings-atomic-patches','device-tabs','opencode-admin',...(ctx.configFiles?['config-files']:[]),...(ctx.stats?['service-usage']:[])],localRequest:ctx.local,
           ...(ctx.websearchKey && {serversUsable:true,secretEntryAllowed:ctx.secretEntryAllowed})}
         if (!ctx.about) return json(meta)
         ctx.infoReads++
