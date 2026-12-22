@@ -44,7 +44,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .close_palette_on_slot_change(prefs.dark(system_dark));
     render_with(cx, &prefs, system_more, true, |cx| {
         let section = s.section.label();
-        let touch = cx.touch_controls();
+        let touch = layout::resolve_touch_controls(cx.touch_controls());
         let narrow = s.is_narrow();
         let nav_items: Vec<_> = Section::ORDER
             .into_iter()

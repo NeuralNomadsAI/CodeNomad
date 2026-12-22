@@ -131,3 +131,31 @@ fn selected_extension_suspends_status_plugin_reads() {
     crate::shell::status_services::poll(&mut s, 2.0, &mut tx);
     assert!(s.status_services.plugins.reading());
 }
+
+#[test]
+fn distrusted_startup_posture_keeps_docked_panels_open_while_rune_reports_touch() {
+    struct TrustedOnDrop;
+
+    impl Drop for TrustedOnDrop {
+        fn drop(&mut self) {
+            rune_theme_codenomad::layout::trust_startup_touch_posture();
+        }
+    }
+    let _trusted = TrustedOnDrop;
+    let mut s = init();
+    fixture(&mut s);
+    let mut rt = Runtime::new(s, english, (1000.0, 1600.0), Env::new(false, 1.0));
+    rt.set_touch_controls(true);
+    rune_theme_codenomad::layout::distrust_startup_touch_posture();
+    settle(&mut rt);
+    assert!(rt.state.shell.visible(0), "the sessions panel docks open");
+    assert!(rt.state.shell.visible(1), "the right panel docks open");
+
+    rune_theme_codenomad::layout::trust_startup_touch_posture();
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(
+        !rt.state.shell.visible(0) && !rt.state.shell.visible(1),
+        "after input the touch layout returns"
+    );
+}

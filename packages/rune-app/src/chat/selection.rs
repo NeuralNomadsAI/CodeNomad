@@ -93,7 +93,7 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
     }
     let scope = s.input_scope.clone();
     let boxes = cx.selection_rects();
-    if cx.touch_controls() {
+    if rune_theme_codenomad::layout::resolve_touch_controls(cx.touch_controls()) {
         if let (Some(host), Some(view)) = (
             cx.window_layout(crate::timeline::search::HOST),
             cx.window_layout("history"),

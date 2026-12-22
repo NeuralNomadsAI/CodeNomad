@@ -158,7 +158,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         s.composer.height_ratio,
         None,
     );
-    let touch = cx.touch_controls();
+    let touch = layout::resolve_touch_controls(cx.touch_controls());
     let history = interruption::history(layout)
         .role("region")
         .label(t("settings.voice.conversation.title"));
@@ -230,8 +230,17 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let has_controls =
         !s.shell.header_mounted(s) && crate::settings::transcript_filters::available(s);
     let controls = if has_controls {
-        crate::settings::transcript_filters::overlay(s, &mut overlays, cx.touch_controls(), 0.0);
-        crate::settings::transcript_filters::trigger(s, cx.touch_controls()).map(|button| {
+        crate::settings::transcript_filters::overlay(
+            s,
+            &mut overlays,
+            layout::resolve_touch_controls(cx.touch_controls()),
+            0.0,
+        );
+        crate::settings::transcript_filters::trigger(
+            s,
+            layout::resolve_touch_controls(cx.touch_controls()),
+        )
+        .map(|button| {
             layout::action_row()
                 .key("transcript-controls")
                 .child(button)
@@ -332,7 +341,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(restore)
             .child(s.shell.reader(s, layout, compact_preview, || {
                 let empty = session_is_empty(s);
-                let touch = cx.touch_controls();
+                let touch = layout::resolve_touch_controls(cx.touch_controls());
                 let history = super::tools::duration::observe_clip(
                     s,
                     rune_theme_codenomad::interruption::history(layout)

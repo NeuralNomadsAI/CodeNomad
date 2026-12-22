@@ -171,7 +171,7 @@ fn touch_controls(s: &State, cx: &Cx<State>) -> bool {
     if s.shell.touch_override {
         return true;
     }
-    cx.touch_controls()
+    layout::resolve_touch_controls(cx.touch_controls())
 }
 
 pub fn view(

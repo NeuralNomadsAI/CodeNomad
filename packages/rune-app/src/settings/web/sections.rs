@@ -97,7 +97,7 @@ pub(super) fn body(
             let actions_width = cx
                 .window_layout_with("palette-actions", |rect| rect[2])
                 .unwrap_or(0.0);
-            let coarse = cx.touch_controls();
+            let coarse = layout::resolve_touch_controls(cx.touch_controls());
             panel
                 .general
                 .close_palette_on_slot_change(prefs.dark(system_dark));
