@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     model, run, store,
-    tests::{VALID_APP_TOKEN, VALID_BOT_TOKEN, call_slack_route, setup},
+    tests::{VALID_APP_TOKEN, VALID_APP_TOKEN_2, VALID_BOT_TOKEN, VALID_BOT_TOKEN_2, call_slack_route, setup},
 };
 use crate::{
     auth::Principal,
@@ -90,7 +90,26 @@ async fn bidirectional_mirror_choices_thread_reply_idempotency_and_echo_suppress
     let (_, approve_action_id, approve_token) = sent[0].buttons[0].clone();
     assert!(approve_action_id.starts_with("c:"));
 
-    // 2. User clicks Approve button -> Socket Mode acks immediately, delivers ONCE, clears buttons via chat.update.
+    // 2a. BlockAction from a mismatched workspace team_id must be ignored (no prompt, no chat.update).
+    h.sl.push_frame(json!({
+        "envelope_id": "env_btn_wrong_team",
+        "type": "interactive",
+        "payload": {
+            "type": "block_actions",
+            "team": { "id": "T99999999" },
+            "user": { "id": "U0OWNER01" },
+            "channel": { "id": "D0BIDI001" },
+            "message": { "ts": sent[0].ts, "text": sent[0].text },
+            "actions": [
+                { "action_id": approve_action_id, "value": approve_token }
+            ]
+        }
+    }));
+    h.sl.wait_ack("env_btn_wrong_team").await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(h.oc.prompts.lock().unwrap().is_empty(), "mismatched team_id block_actions must be rejected");
+
+    // 2b. User clicks Approve button -> Socket Mode acks immediately, delivers ONCE, clears buttons via chat.update.
     h.sl.push_frame(json!({
         "envelope_id": "env_btn_1",
         "type": "interactive",
@@ -553,4 +572,99 @@ async fn socket_disconnect_reconnects_and_shutdown_revokes_in_flight_delivery() 
         h.oc.prompts.lock().unwrap().is_empty(),
         "graceful shutdown must revoke active Slack Principal before POST /prompt"
     );
+}
+
+#[tokio::test]
+async fn metadata_update_keeps_socket_open_while_disable_and_rotation_reset_running() {
+    let h = setup("sl-lifecycle").await;
+    let principal = Principal(CancellationToken::new());
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run(h.app.clone(), stop.clone()));
+
+    let (st, _, _) = call_slack_route(
+        &h.app,
+        Method::PUT,
+        "/api/slack/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_BOT_TOKEN, "appToken": VALID_APP_TOKEN, "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    h.sl.wait_ws_connections(1).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !h.app.slack.status(model::now_ms()).unwrap().running {
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for running=true after hello");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let (challenge, _) = h.app.slack.issue_pairing_code(model::now_ms()).unwrap();
+    let normalized = model::normalize_pairing_code(&challenge.code).unwrap();
+    h.app
+        .slack
+        .try_complete_pairing_at_epoch(
+            None,
+            &normalized,
+            model::PairedChannel {
+                channel_id: "D0META001".into(),
+                team_id: "T11111111".into(),
+                team_name: Some("CodeNomad Test".into()),
+                paired_by_user_id: "U0OWNER01".into(),
+                label: None,
+                paired_at: model::now_ms(),
+            },
+            model::now_ms(),
+        )
+        .unwrap();
+
+    // 1. Metadata-only config update must NOT tear down the live WebSocket or clear running.
+    let (st, _, body) = call_slack_route(
+        &h.app,
+        Method::PUT,
+        "/api/slack/config",
+        principal.clone(),
+        false,
+        Some(json!({ "autoMirrorNewThreads": true, "defaultChannelId": "D0META001" })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    assert_eq!(body["running"], true);
+    assert_eq!(body["autoMirrorNewThreads"], true);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(
+        h.sl.ws_connections.load(Ordering::SeqCst),
+        1,
+        "metadata-only update must keep existing Socket Mode WebSocket open"
+    );
+
+    // 2. Rotating tokens immediately returns running=false, then worker reconnects with new credentials.
+    let (st, _, body) = call_slack_route(
+        &h.app,
+        Method::PUT,
+        "/api/slack/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_BOT_TOKEN_2, "appToken": VALID_APP_TOKEN_2 })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+    assert_eq!(body["running"], false, "token rotation must immediately report running=false");
+    assert_eq!(body["teamId"], "T22222222");
+    h.sl.wait_ws_connections(2).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !h.app.slack.status(model::now_ms()).unwrap().running {
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for running=true after rotation");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // 3. Disabling the bridge immediately returns running=false.
+    let (st, _, body) =
+        call_slack_route(&h.app, Method::PUT, "/api/slack/config", principal, false, Some(json!({ "enabled": false })))
+            .await;
+    assert_eq!(st, Status::OK);
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["running"], false, "disabling bridge must immediately report running=false");
+
+    stop.cancel();
+    assert!(worker.await.unwrap());
 }

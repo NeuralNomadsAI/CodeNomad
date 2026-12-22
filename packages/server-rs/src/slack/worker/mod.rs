@@ -6,7 +6,7 @@ mod inbound;
 
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -25,6 +25,10 @@ use crate::{
 
 const BACKOFF_SECS: &[u64] = &[1, 2, 5, 15, 30];
 const INBOUND_QUEUE_CAPACITY: usize = 64;
+const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_IDLE_PING_INTERVAL: Duration = Duration::from_secs(45);
+const PONG_TIMEOUT: Duration = Duration::from_secs(15);
+const RAPID_DISCONNECT_WINDOW: Duration = Duration::from_secs(5);
 
 pub(in crate::slack) fn emit_status_updated(app: &Shared) {
     if let Ok(status) = app.slack.status(now_ms()) {
@@ -165,7 +169,9 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
         }
         Err(err) => {
             app.slack.remove_callback_tokens(&registered_tokens);
-            app.slack.set_last_error_for_epoch(target.epoch, Some(err.summary()));
+            if app.slack.set_last_error_for_epoch(target.epoch, Some(err.summary())) {
+                emit_status_updated(app);
+            }
         }
     }
 }
@@ -186,6 +192,7 @@ async fn socket_loop(
     stop: CancellationToken,
 ) {
     let mut consecutive_errors = 0usize;
+    let mut rapid_disconnects = 0usize;
     loop {
         if stop.is_cancelled() {
             break;
@@ -199,10 +206,12 @@ async fn socket_loop(
         let snap = match app.slack.socket_snapshot() {
             Ok(Some(s)) => s,
             Ok(None) => {
-                if app.slack.set_running(false) {
+                rapid_disconnects = 0;
+                let err_changed = app.slack.set_last_error(None);
+                let run_changed = app.slack.set_running(false);
+                if run_changed || err_changed {
                     emit_status_updated(&app);
                 }
-                app.slack.set_last_error(None);
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
@@ -211,10 +220,12 @@ async fn socket_loop(
             }
             Err(err) => {
                 eprintln!("slack bridge storage read failed: {err:?}");
-                if app.slack.set_running(false) {
+                rapid_disconnects = 0;
+                let err_changed = app.slack.set_last_error(Some(err.public_message()));
+                let run_changed = app.slack.set_running(false);
+                if run_changed || err_changed {
                     emit_status_updated(&app);
                 }
-                app.slack.set_last_error(Some(err.public_message()));
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
@@ -235,6 +246,7 @@ async fn socket_loop(
             _ = &mut wake => {
                 cycle_cancel.cancel();
                 consecutive_errors = 0;
+                rapid_disconnects = 0;
                 continue;
             }
             res = api::open_socket_connection(&snap.app_token, test_base.as_deref(), &cycle_cancel) => res,
@@ -246,16 +258,20 @@ async fn socket_loop(
             Err(ApiError::Unauthorized(msg)) => {
                 if app.slack.config_epoch() != snap.epoch {
                     consecutive_errors = 0;
+                    rapid_disconnects = 0;
                     continue;
                 }
-                app.slack.set_last_error_for_epoch(snap.epoch, Some(msg));
-                app.slack.set_running_for_epoch(snap.epoch, false);
-                emit_status_updated(&app);
+                let err_changed = app.slack.set_last_error_for_epoch(snap.epoch, Some(msg));
+                let run_changed = app.slack.set_running_for_epoch(snap.epoch, false);
+                if run_changed || err_changed {
+                    emit_status_updated(&app);
+                }
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
                     _ = &mut wake => {
                         consecutive_errors = 0;
+                        rapid_disconnects = 0;
                     }
                 }
                 continue;
@@ -263,12 +279,14 @@ async fn socket_loop(
             Err(err) => {
                 if app.slack.config_epoch() != snap.epoch {
                     consecutive_errors = 0;
+                    rapid_disconnects = 0;
                     continue;
                 }
-                if app.slack.set_running_for_epoch(snap.epoch, false) {
+                let err_changed = app.slack.set_last_error_for_epoch(snap.epoch, Some(err.summary()));
+                let run_changed = app.slack.set_running_for_epoch(snap.epoch, false);
+                if run_changed || err_changed {
                     emit_status_updated(&app);
                 }
-                app.slack.set_last_error_for_epoch(snap.epoch, Some(err.summary()));
                 let wait = BACKOFF_SECS[consecutive_errors.min(BACKOFF_SECS.len() - 1)];
                 consecutive_errors = consecutive_errors.saturating_add(1);
                 tokio::select! {
@@ -276,6 +294,7 @@ async fn socket_loop(
                     _ = stop.cancelled() => break,
                     _ = &mut wake => {
                         consecutive_errors = 0;
+                        rapid_disconnects = 0;
                     }
                     _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
                 }
@@ -292,6 +311,7 @@ async fn socket_loop(
             _ = &mut wake => {
                 cycle_cancel.cancel();
                 consecutive_errors = 0;
+                rapid_disconnects = 0;
                 continue;
             }
             res = socket::connect(&ws_url, &cycle_cancel) => res,
@@ -303,12 +323,14 @@ async fn socket_loop(
             Err(err) => {
                 if app.slack.config_epoch() != snap.epoch {
                     consecutive_errors = 0;
+                    rapid_disconnects = 0;
                     continue;
                 }
-                if app.slack.set_running_for_epoch(snap.epoch, false) {
+                let err_changed = app.slack.set_last_error_for_epoch(snap.epoch, Some(err.summary()));
+                let run_changed = app.slack.set_running_for_epoch(snap.epoch, false);
+                if run_changed || err_changed {
                     emit_status_updated(&app);
                 }
-                app.slack.set_last_error_for_epoch(snap.epoch, Some(err.summary()));
                 let wait = BACKOFF_SECS[consecutive_errors.min(BACKOFF_SECS.len() - 1)];
                 consecutive_errors = consecutive_errors.saturating_add(1);
                 tokio::select! {
@@ -316,6 +338,7 @@ async fn socket_loop(
                     _ = stop.cancelled() => break,
                     _ = &mut wake => {
                         consecutive_errors = 0;
+                        rapid_disconnects = 0;
                     }
                     _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
                 }
@@ -323,51 +346,120 @@ async fn socket_loop(
             }
         };
 
-        // Read loop for one Socket Mode WebSocket connection.
+        // Read loop for one Socket Mode WebSocket connection with bounded hello, keepalive,
+        // and write/close timeouts.
+        let connected_at = tokio::time::Instant::now();
+        let mut last_activity = connected_at;
+        let mut hello_received = false;
+        let mut ping_sent_at: Option<tokio::time::Instant> = None;
         let mut clean_reconnect = false;
         let mut disconnect_error: Option<String> = None;
         loop {
+            let deadline = if !hello_received {
+                connected_at + HELLO_TIMEOUT
+            } else if let Some(sent_at) = ping_sent_at {
+                sent_at + PONG_TIMEOUT
+            } else {
+                last_activity + READ_IDLE_PING_INTERVAL
+            };
+
             let next_msg = tokio::select! {
                 biased;
                 _ = stop.cancelled() => {
-                    let _ = ws.close(None).await;
+                    socket::close_bounded(&mut ws, &stop).await;
                     app.slack.set_running(false);
                     return;
                 }
                 _ = &mut wake => {
-                    let _ = ws.close(None).await;
+                    if app.slack.config_epoch() == snap.epoch {
+                        wake.set(app.slack.wake.notified());
+                        wake.as_mut().enable();
+                        continue;
+                    }
+                    socket::close_bounded(&mut ws, &stop).await;
                     consecutive_errors = 0;
+                    rapid_disconnects = 0;
                     clean_reconnect = true;
                     break;
+                }
+                _ = tokio::time::sleep_until(deadline) => {
+                    if !hello_received {
+                        socket::close_bounded(&mut ws, &stop).await;
+                        disconnect_error = Some("Slack Socket Mode hello timed out".to_owned());
+                        break;
+                    }
+                    if ping_sent_at.is_some() {
+                        socket::close_bounded(&mut ws, &stop).await;
+                        disconnect_error = Some("Slack Socket Mode keepalive timed out".to_owned());
+                        break;
+                    }
+                    match socket::send_ping(&mut ws, &stop).await {
+                        Ok(()) => {
+                            ping_sent_at = Some(tokio::time::Instant::now());
+                            continue;
+                        }
+                        Err(SocketError::Cancelled) => {
+                            app.slack.set_running(false);
+                            return;
+                        }
+                        Err(err) => {
+                            disconnect_error = Some(err.summary());
+                            break;
+                        }
+                    }
                 }
                 msg = ws.next() => msg,
             };
 
             match next_msg {
                 Some(Ok(WsMessage::Text(text))) => {
+                    last_activity = tokio::time::Instant::now();
+                    ping_sent_at = None;
                     let Some((ack_id, frame)) = socket::parse_envelope(&text, snap.bot_user_id.as_deref()) else {
                         continue;
                     };
-                    if let Some(envelope_id) = ack_id
-                        && let Err(err) = socket::send_ack(&mut ws, &envelope_id).await
-                    {
-                        disconnect_error = Some(err.summary());
-                        break;
+                    if let Some(envelope_id) = ack_id {
+                        match socket::send_ack(&mut ws, &envelope_id, &stop).await {
+                            Ok(()) => {}
+                            Err(SocketError::Cancelled) => {
+                                app.slack.set_running(false);
+                                return;
+                            }
+                            Err(err) => {
+                                disconnect_error = Some(err.summary());
+                                break;
+                            }
+                        }
                     }
                     match frame {
                         SocketFrame::Hello => {
+                            hello_received = true;
                             consecutive_errors = 0;
-                            app.slack.set_event_ok_for_epoch(snap.epoch, now_ms());
-                            if app.slack.set_running_for_epoch(snap.epoch, true) {
+                            let err_cleared = app.slack.set_event_ok_for_epoch(snap.epoch, now_ms());
+                            let run_changed = app.slack.set_running_for_epoch(snap.epoch, true);
+                            if run_changed || err_cleared {
                                 emit_status_updated(&app);
                             }
                         }
                         SocketFrame::Disconnect { reason } => {
-                            let _ = ws.close(None).await;
+                            socket::close_bounded(&mut ws, &stop).await;
                             if reason.as_deref() == Some("link_disabled") {
                                 disconnect_error = Some("Slack Socket Mode link disabled for this app".to_owned());
                             } else {
                                 clean_reconnect = true;
+                                let wait = if connected_at.elapsed() < RAPID_DISCONNECT_WINDOW {
+                                    rapid_disconnects = rapid_disconnects.saturating_add(1);
+                                    if rapid_disconnects >= 2 {
+                                        Duration::from_secs(
+                                            BACKOFF_SECS[(rapid_disconnects - 2).min(BACKOFF_SECS.len() - 1)],
+                                        )
+                                    } else {
+                                        Duration::from_millis(50)
+                                    }
+                                } else {
+                                    rapid_disconnects = 0;
+                                    Duration::from_millis(50)
+                                };
                                 tokio::select! {
                                     biased;
                                     _ = stop.cancelled() => {
@@ -375,40 +467,74 @@ async fn socket_loop(
                                         return;
                                     }
                                     _ = &mut wake => {}
-                                    _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                                    _ = tokio::time::sleep(wait) => {}
                                 }
                             }
                             break;
                         }
                         SocketFrame::Event(event) => {
-                            app.slack.set_event_ok_for_epoch(snap.epoch, now_ms());
-                            let send_res = tokio::select! {
-                                biased;
-                                _ = stop.cancelled() => return,
-                                _ = &mut wake => {
-                                    clean_reconnect = true;
-                                    break;
-                                }
-                                res = inbound_tx.send((snap.clone(), event)) => res,
-                            };
-                            if send_res.is_err() {
-                                return;
+                            if app.slack.set_event_ok_for_epoch(snap.epoch, now_ms()) {
+                                emit_status_updated(&app);
                             }
+                            let permit = loop {
+                                tokio::select! {
+                                    biased;
+                                    _ = stop.cancelled() => {
+                                        app.slack.set_running(false);
+                                        return;
+                                    }
+                                    _ = &mut wake => {
+                                        if app.slack.config_epoch() == snap.epoch {
+                                            wake.set(app.slack.wake.notified());
+                                            wake.as_mut().enable();
+                                            continue;
+                                        }
+                                        socket::close_bounded(&mut ws, &stop).await;
+                                        consecutive_errors = 0;
+                                        rapid_disconnects = 0;
+                                        clean_reconnect = true;
+                                        break None;
+                                    }
+                                    res = inbound_tx.reserve() => match res {
+                                        Ok(permit) => break Some(permit),
+                                        Err(_) => return,
+                                    },
+                                }
+                            };
+                            let Some(permit) = permit else {
+                                break;
+                            };
+                            permit.send((snap.clone(), event));
                         }
                         SocketFrame::Ignored => {}
                     }
                 }
                 Some(Ok(WsMessage::Ping(payload))) => {
-                    if ws.send(WsMessage::Pong(payload)).await.is_err() {
-                        disconnect_error = Some("Slack Socket Mode connection closed".to_owned());
-                        break;
+                    last_activity = tokio::time::Instant::now();
+                    match socket::send_pong(&mut ws, payload, &stop).await {
+                        Ok(()) => {}
+                        Err(SocketError::Cancelled) => {
+                            app.slack.set_running(false);
+                            return;
+                        }
+                        Err(err) => {
+                            disconnect_error = Some(err.summary());
+                            break;
+                        }
                     }
+                }
+                Some(Ok(WsMessage::Pong(_))) => {
+                    last_activity = tokio::time::Instant::now();
+                    ping_sent_at = None;
                 }
                 Some(Ok(WsMessage::Close(_))) | None => {
                     disconnect_error = Some("Slack Socket Mode connection closed".to_owned());
                     break;
                 }
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => {
+                    last_activity = tokio::time::Instant::now();
+                    ping_sent_at = None;
+                }
                 Some(Err(_)) => {
                     disconnect_error = Some("Slack Socket Mode transport error".to_owned());
                     break;
@@ -420,11 +546,11 @@ async fn socket_loop(
             consecutive_errors = 0;
             continue;
         }
-        if app.slack.set_running_for_epoch(snap.epoch, false) {
+        let err_changed =
+            disconnect_error.map(|msg| app.slack.set_last_error_for_epoch(snap.epoch, Some(msg))).unwrap_or(false);
+        let run_changed = app.slack.set_running_for_epoch(snap.epoch, false);
+        if run_changed || err_changed {
             emit_status_updated(&app);
-        }
-        if let Some(err_msg) = disconnect_error {
-            app.slack.set_last_error_for_epoch(snap.epoch, Some(err_msg));
         }
         let wait = BACKOFF_SECS[consecutive_errors.min(BACKOFF_SECS.len() - 1)];
         consecutive_errors = consecutive_errors.saturating_add(1);
@@ -433,6 +559,7 @@ async fn socket_loop(
             _ = stop.cancelled() => break,
             _ = &mut wake => {
                 consecutive_errors = 0;
+                rapid_disconnects = 0;
             }
             _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
         }

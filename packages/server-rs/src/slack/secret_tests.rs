@@ -14,10 +14,7 @@ use serde_json::json;
 
 use super::{
     model::now_ms,
-    secret::{
-        MACOS_KEYCHAIN_SERVICE, ProtectedToken, SLACK_APP_TOKEN_SCOPE, SLACK_BOT_TOKEN_SCOPE, ScopedSecretBackend,
-        SecretError,
-    },
+    secret::{MACOS_KEYCHAIN_SERVICE, ProtectedToken, ScopedSecretBackend, SecretError},
     store::{ConfigUpdate, SlackState, StoreError, VerifiedBot},
 };
 use crate::direct::secret::SecretScope;
@@ -232,6 +229,7 @@ fn foreign_or_corrupt_protected_records_fail_closed_without_overwriting_disk() {
 #[cfg(windows)]
 #[test]
 fn windows_dpapi_protects_both_slack_tokens_with_distinct_entropy() {
+    use super::secret::{SLACK_APP_TOKEN_SCOPE, SLACK_BOT_TOKEN_SCOPE};
     use crate::direct::secret::SystemScopedSecretBackend;
 
     let dir = TempDir::new("win-dpapi");

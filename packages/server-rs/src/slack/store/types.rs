@@ -25,6 +25,8 @@ pub enum OutboundEvent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct StoredPairing {
+    #[serde(default)]
+    pub(super) salt: String,
     pub(super) code_hash: String,
     pub(super) expires_at: u64,
     pub(super) remaining_attempts: u8,

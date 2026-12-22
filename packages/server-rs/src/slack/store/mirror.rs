@@ -122,23 +122,34 @@ impl SlackState {
         }
     }
 
-    pub(in crate::slack) fn set_event_ok_for_epoch(&self, expected_epoch: u64, now_ms: u64) {
+    pub(in crate::slack) fn set_event_ok_for_epoch(&self, expected_epoch: u64, now_ms: u64) -> bool {
         let mut rt = self.runtime.lock().unwrap();
         if rt.config_epoch == expected_epoch {
+            let cleared_error = rt.last_error.is_some();
             rt.last_event_at = Some(now_ms);
             rt.last_error = None;
+            cleared_error
+        } else {
+            false
         }
     }
 
-    pub(in crate::slack) fn set_last_error_for_epoch(&self, expected_epoch: u64, err: Option<String>) {
+    pub(in crate::slack) fn set_last_error_for_epoch(&self, expected_epoch: u64, err: Option<String>) -> bool {
         let mut rt = self.runtime.lock().unwrap();
         if rt.config_epoch == expected_epoch {
+            let changed = rt.last_error != err;
             rt.last_error = err;
+            changed
+        } else {
+            false
         }
     }
 
-    pub(in crate::slack) fn set_last_error(&self, err: Option<String>) {
-        self.runtime.lock().unwrap().last_error = err;
+    pub(in crate::slack) fn set_last_error(&self, err: Option<String>) -> bool {
+        let mut rt = self.runtime.lock().unwrap();
+        let changed = rt.last_error != err;
+        rt.last_error = err;
+        changed
     }
 
     pub(in crate::slack) fn revoke_all_principals(&self) {

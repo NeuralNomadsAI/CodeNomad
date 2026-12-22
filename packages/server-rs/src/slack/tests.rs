@@ -61,6 +61,7 @@ pub(super) struct FakeSlackState {
     sent_notify: Notify,
     updated: Mutex<Vec<UpdatedSlackMessage>>,
     updated_notify: Notify,
+    pub(super) auth_test_count: AtomicU64,
     pub(super) open_count: AtomicU64,
     pub(super) ws_connections: AtomicU64,
     ws_conn_notify: Notify,
@@ -79,6 +80,7 @@ impl Default for FakeSlackState {
             sent_notify: Notify::new(),
             updated: Mutex::new(Vec::new()),
             updated_notify: Notify::new(),
+            auth_test_count: AtomicU64::new(0),
             open_count: AtomicU64::new(0),
             ws_connections: AtomicU64::new(0),
             ws_conn_notify: Notify::new(),
@@ -202,6 +204,7 @@ pub(super) struct TestHarness {
     pub(super) app: Shared,
     pub(super) sl: Arc<FakeSlackState>,
     pub(super) oc: Arc<FakeOpenCode>,
+    pub(super) data_dir: std::path::PathBuf,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -376,6 +379,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
     });
 
     // 3. Fake Slack Web API HTTP server.
+    let sl_auth = sl.clone();
     let sl_open = sl.clone();
     let sl_post = sl.clone();
     let sl_update = sl.clone();
@@ -383,33 +387,37 @@ pub(super) async fn setup(name: &str) -> TestHarness {
     let sl_router = Router::new()
         .route(
             "/auth.test",
-            post(move |headers: HeaderMap| async move {
-                let token = bearer_token(&headers);
-                if token == VALID_BOT_TOKEN {
-                    (
-                        Status::OK,
-                        Json(json!({
-                            "ok": true,
-                            "team_id": "T11111111",
-                            "team": "CodeNomad Test",
-                            "user_id": "U0BOT0001",
-                            "bot_id": "B0BOT0001"
-                        })),
-                    )
-                } else if token == VALID_BOT_TOKEN_2 {
-                    (
-                        Status::OK,
-                        Json(json!({
-                            "ok": true,
-                            "team_id": "T22222222",
-                            "team": "CodeNomad Two",
-                            "user_id": "U0BOT0002",
-                            "bot_id": "B0BOT0002"
-                        })),
-                    )
-                } else {
-                    // Deliberately echo token in error string to prove redaction scrubs it.
-                    (Status::OK, Json(json!({ "ok": false, "error": format!("invalid_auth:{token}") })))
+            post(move |headers: HeaderMap| {
+                let sl = sl_auth.clone();
+                async move {
+                    sl.auth_test_count.fetch_add(1, Ordering::SeqCst);
+                    let token = bearer_token(&headers);
+                    if token == VALID_BOT_TOKEN {
+                        (
+                            Status::OK,
+                            Json(json!({
+                                "ok": true,
+                                "team_id": "T11111111",
+                                "team": "CodeNomad Test",
+                                "user_id": "U0BOT0001",
+                                "bot_id": "B0BOT0001"
+                            })),
+                        )
+                    } else if token == VALID_BOT_TOKEN_2 {
+                        (
+                            Status::OK,
+                            Json(json!({
+                                "ok": true,
+                                "team_id": "T22222222",
+                                "team": "CodeNomad Two",
+                                "user_id": "U0BOT0002",
+                                "bot_id": "B0BOT0002"
+                            })),
+                        )
+                    } else {
+                        // Deliberately echo token in error string to prove redaction scrubs it.
+                        (Status::OK, Json(json!({ "ok": false, "error": format!("invalid_auth:{token}") })))
+                    }
                 }
             }),
         )
@@ -504,10 +512,11 @@ pub(super) async fn setup(name: &str) -> TestHarness {
     ));
     let native = Native::test_connection(oc_addr);
     let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let data_dir = root.join("data");
     let app = Arc::new(App::new(
         auth_svc,
         0,
-        root.join("data"),
+        data_dir.clone(),
         root.clone(),
         false,
         settings,
@@ -537,7 +546,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
         temporary: None,
     });
 
-    TestHarness { app, sl, oc, servers: vec![oc_server, ws_server, sl_server] }
+    TestHarness { app, sl, oc, data_dir, servers: vec![oc_server, ws_server, sl_server] }
 }
 
 pub(super) async fn call_slack_route(
@@ -586,7 +595,7 @@ async fn config_verifies_both_tokens_masks_secrets_never_leaks_and_blocks_remote
     assert_eq!(st, Status::NOT_FOUND);
     assert_eq!(cc.as_deref(), Some("no-store"));
 
-    // 3. Initial config with only botToken (missing appToken) is rejected.
+    // 3. Initial config with only botToken (missing appToken) is rejected BEFORE calling auth.test.
     let (st, _, _) = call_slack_route(
         &h.app,
         Method::PUT,
@@ -597,6 +606,7 @@ async fn config_verifies_both_tokens_masks_secrets_never_leaks_and_blocks_remote
     )
     .await;
     assert_eq!(st, Status::BAD_REQUEST);
+    assert_eq!(h.sl.auth_test_count.load(Ordering::SeqCst), 0, "partial initial config must not call auth.test");
 
     // 4. Invalid botToken rejected by auth.test is never persisted and never echoed.
     let (st, cc, body) = call_slack_route(
@@ -714,6 +724,41 @@ async fn one_time_pairing_enforces_single_use_attempts_and_sender_user_id() {
     assert!(!status_resp.to_string().contains(&code), "pairing code must not be re-exposed by GET /status");
     assert_eq!(status_resp["activePairing"]["remainingAttempts"], model::PAIRING_MAX_ATTEMPTS);
 
+    // Persisted challenge stores a per-challenge 16-byte random hex salt and salted SHA-256 hash.
+    let on_disk: Value = serde_json::from_slice(&fs::read(h.data_dir.join("slack-bridge.json")).unwrap()).unwrap();
+    let salt = on_disk["activePairing"]["salt"].as_str().unwrap();
+    let code_hash = on_disk["activePairing"]["codeHash"].as_str().unwrap();
+    assert_eq!(salt.len(), 32, "expected 16-byte hex salt");
+    assert_eq!(code_hash.len(), 64, "expected SHA-256 hex digest");
+    let normalized_code = model::normalize_pairing_code(&code).unwrap();
+    assert_ne!(
+        code_hash,
+        crate::direct::bridge_common::hash_pairing_code(&normalized_code),
+        "pairing code hash must be salted"
+    );
+
+    // Valid code from a different workspace team_id must be rejected before pairing or burning attempts.
+    h.sl.push_frame(json!({
+        "envelope_id": "env_wrong_team",
+        "type": "events_api",
+        "payload": {
+            "team_id": "T99999999",
+            "event": {
+                "type": "message",
+                "channel_type": "im",
+                "channel": "D0FOREIGN",
+                "user": "U0ALICE01",
+                "ts": "1700000000.000001",
+                "text": code
+            }
+        }
+    }));
+    h.sl.wait_ack("env_wrong_team").await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let st_after_foreign = h.app.slack.status(model::now_ms()).unwrap();
+    assert!(st_after_foreign.paired_channels.is_empty());
+    assert_eq!(st_after_foreign.active_pairing.unwrap().remaining_attempts, model::PAIRING_MAX_ATTEMPTS);
+
     // Wrong code decrements remainingAttempts, acks Socket Mode envelope, and stays silent.
     h.sl.push_frame(json!({
         "envelope_id": "env_wrong_1",
@@ -820,4 +865,73 @@ async fn one_time_pairing_enforces_single_use_attempts_and_sender_user_id() {
 
     stop.cancel();
     assert!(worker.await.unwrap());
+}
+
+#[test]
+fn malformed_non_null_thread_ts_is_rejected_instead_of_downgraded_to_root() {
+    use super::socket::{SocketFrame, parse_envelope};
+
+    for bad_ts in [json!("not-a-timestamp"), json!("1700000001.abc"), json!(12345), json!({ "ts": "1.1" })] {
+        let im_raw = json!({
+            "envelope_id": "env_bad_im",
+            "type": "events_api",
+            "payload": {
+                "team_id": "T11111111",
+                "event": {
+                    "type": "message",
+                    "channel_type": "im",
+                    "channel": "D0TEST001",
+                    "user": "U0ALICE01",
+                    "ts": "1700000002.000100",
+                    "thread_ts": bad_ts,
+                    "text": "hello"
+                }
+            }
+        })
+        .to_string();
+        assert_eq!(
+            parse_envelope(&im_raw, Some("U0BOT0001")),
+            Some((Some("env_bad_im".to_owned()), SocketFrame::Ignored)),
+            "malformed thread_ts in events_api must be ignored, never treated as DM root"
+        );
+
+        let action_raw = json!({
+            "envelope_id": "env_bad_act",
+            "type": "interactive",
+            "payload": {
+                "type": "block_actions",
+                "team": { "id": "T11111111" },
+                "user": { "id": "U0ALICE01" },
+                "channel": { "id": "D0TEST001" },
+                "message": { "ts": "1700000002.000100", "thread_ts": bad_ts, "text": "Q" },
+                "actions": [{ "action_id": "c:tok123", "value": "tok123" }]
+            }
+        })
+        .to_string();
+        assert_eq!(
+            parse_envelope(&action_raw, Some("U0BOT0001")),
+            Some((Some("env_bad_act".to_owned()), SocketFrame::Ignored)),
+            "malformed thread_ts in block_actions must be ignored, never treated as DM root"
+        );
+    }
+
+    // Explicit JSON null and valid thread_ts continue to parse normally.
+    let null_ts = json!({
+        "envelope_id": "env_null",
+        "type": "events_api",
+        "payload": {
+            "team_id": "T11111111",
+            "event": {
+                "type": "message",
+                "channel_type": "im",
+                "channel": "D0TEST001",
+                "user": "U0ALICE01",
+                "ts": "1700000002.000100",
+                "thread_ts": null,
+                "text": "hello"
+            }
+        }
+    })
+    .to_string();
+    assert!(matches!(parse_envelope(&null_ts, None), Some((Some(_), SocketFrame::Event(_)))));
 }

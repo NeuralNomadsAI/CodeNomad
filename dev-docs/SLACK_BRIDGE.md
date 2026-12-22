@@ -10,17 +10,17 @@ The native Slack bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bidi
   - App-Level Socket Mode Token (`xapp-...`, `connections:write`, scope `SLACK_APP_TOKEN_SCOPE`)
   - **Windows**: Current-User DPAPI (`CRYPTPROTECT_UI_FORBIDDEN`) with distinct per-token application entropy. Only base64 ciphertexts (`botTokenProtected`, `appTokenProtected`) are written to `slack-bridge.json`.
   - **macOS**: User login Keychain (`kSecClassGenericPassword`, service `ai.neuralnomads.codenomad.slack`, distinct account prefixes `bot-token:` and `app-token:`). Only `(service, account)` references are written to `slack-bridge.json`.
-  - **Linux / other Unix**: Owner-only (`0600`) storage in `slack-bridge.json`; status exposes `secretStorage: "plaintext-owner-only"`.
-  - **Locked-store recovery**: If either credential cannot be unlocked at load time, the bridge fails closed (`secretLocked: true`, `secretError`) without clearing stored configuration and retries automatically on subsequent accesses.
+  - **Linux / other Unix**: Owner-only (`0600`) storage in `slack-bridge.json`.
+  - **Locked-store recovery**: If either credential cannot be unlocked at load time, the bridge fails closed without clearing stored configuration (`GET /api/slack/status` reports `configured: true`, `running: false`, masked tokens, and the unlock detail in `lastError`; mutations return `503`) and retries automatically on subsequent accesses.
 - Every `/api/slack/*` route is mounted strictly on the local loopback listener, marked host-only in [remote_admin.rs](../packages/server-rs/src/auth/remote_admin.rs), excluded from the remote catalog and paired-server admin routes, refused when `x-codenomad-server-request` is present, and served with `Cache-Control: no-store`.
-- Saving tokens verifies `botToken` via `auth.test` and `appToken` via `apps.connections.open` before persisting. Responses expose only `maskedBotToken` and `maskedAppToken`; raw tokens are scrubbed from error summaries.
+- Saving tokens verifies `botToken` via `auth.test` and `appToken` via `apps.connections.open` before persisting. `SlackStatus` exposes `configured`, `enabled`, `running`, `teamId`, `teamName`, `botUserId`, `botId`, `maskedBotToken`, `maskedAppToken`, `autoMirrorNewThreads`, `defaultChannelId`, `activePairing`, `pairedChannels`, `bindings`, `lastError`, and `lastEventAt`; raw tokens are never returned and are scrubbed from error summaries.
 - State mutations emit a minimal `slack.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::SlackStatusUpdated` and `PreferencesWatch::take_slack_status_updated`.
 
 ## One-time pairing, authorization and revocation
 
-- `POST /api/slack/pairing` mints a single-use code (`CN-XXXX-XXXX`, 10-minute TTL, 10-attempt cap) and persists only its salted SHA-256 hash. `GET /api/slack/status` returns only `{ expiresAt, remainingAttempts }`.
+- `POST /api/slack/pairing` mints a single-use code (`CN-XXXXX-XXXXX`, 10-minute TTL, 10-attempt cap) and persists only its per-challenge 16-byte random salt and salted SHA-256 hash. `GET /api/slack/status` returns only `{ expiresAt, remainingAttempts }`.
 - Sending `pair <CODE>`, `/pair <CODE>`, or the code alone in a direct message (`channel_type == "im"`) with the Slack app consumes the challenge atomically and pairs `(channelId, pairedByUserId)` together with the verified workspace `teamId`.
-- Every inbound `events_api` DM message and `interactive` `block_actions` payload requires BOTH a paired `channelId` and `userId == pairedByUserId`. Bot messages and message subtypes are ignored.
+- Every inbound `events_api` DM message and `interactive` `block_actions` payload requires matching workspace `teamId` (when both event and configured IDs are present), a paired `channelId`, and `userId == pairedByUserId`. Bot messages, message subtypes, and malformed `thread_ts` payloads are ignored.
 - Each paired DM owns a revocable `Principal` linked to server shutdown. Unpairing a DM, disabling the bridge, rotating credentials, deleting config, or shutting down cancels the principal immediately so in-flight Direct reply deliveries abort before `POST /prompt`.
 
 ## Outbound mirroring, Slack threads and fail-closed routing

@@ -42,11 +42,23 @@ pub(super) async fn inbound_loop(
         }
         match event {
             SocketInboundEvent::ImMessage { team_id, channel_id, user_id, text, ts, thread_ts } => {
+                if !team_id_matches(team_id.as_deref(), snap.team_id.as_deref()) {
+                    continue;
+                }
                 handle_im_message(&app, &snap, team_id, channel_id, user_id, text, ts, thread_ts, &stop).await;
             }
             SocketInboundEvent::BlockAction {
-                channel_id, user_id, message_ts, thread_ts, message_text, token, ..
+                team_id,
+                channel_id,
+                user_id,
+                message_ts,
+                thread_ts,
+                message_text,
+                token,
             } => {
+                if !team_id_matches(team_id.as_deref(), snap.team_id.as_deref()) {
+                    continue;
+                }
                 handle_block_action(
                     &app,
                     &snap,
@@ -61,6 +73,13 @@ pub(super) async fn inbound_loop(
                 .await;
             }
         }
+    }
+}
+
+fn team_id_matches(event_team: Option<&str>, configured_team: Option<&str>) -> bool {
+    match (event_team, configured_team) {
+        (Some(ev), Some(cfg)) => ev == cfg,
+        _ => true,
     }
 }
 

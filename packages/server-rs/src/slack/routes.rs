@@ -135,9 +135,18 @@ async fn put_config(
         None => None,
     };
 
+    let raw_bot = match body.bot_token {
+        Some(raw) => Some(validate_bot_token(&raw).map_err(|m| crate::error(Status::BAD_REQUEST, m))?),
+        None => None,
+    };
+    let raw_app = match body.app_token {
+        Some(raw) => Some(validate_app_token(&raw).map_err(|m| crate::error(Status::BAD_REQUEST, m))?),
+        None => None,
+    };
+    app.slack.preflight_config_tokens(raw_bot.is_some(), raw_app.is_some(), body.enabled).map_err(map_store_error)?;
+
     let test_base = app.slack.test_api_base();
-    let verified_bot = if let Some(raw_bot) = body.bot_token {
-        let token = validate_bot_token(&raw_bot).map_err(|m| crate::error(Status::BAD_REQUEST, m))?;
+    let verified_bot = if let Some(token) = raw_bot {
         let info = api::auth_test(&token, test_base.as_deref(), &principal.0).await.map_err(map_api_error)?;
         principal.live()?;
         Some(VerifiedBot {
@@ -151,8 +160,7 @@ async fn put_config(
         None
     };
 
-    let verified_app = if let Some(raw_app) = body.app_token {
-        let token = validate_app_token(&raw_app).map_err(|m| crate::error(Status::BAD_REQUEST, m))?;
+    let verified_app = if let Some(token) = raw_app {
         let _ = api::open_socket_connection(&token, test_base.as_deref(), &principal.0).await.map_err(map_api_error)?;
         principal.live()?;
         Some(token)

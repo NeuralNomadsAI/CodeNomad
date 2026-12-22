@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
 };
 
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -32,10 +33,7 @@ use super::{
 };
 use crate::{
     auth::Principal,
-    direct::{
-        bridge_common::{generate_pairing_code, hash_pairing_code},
-        secret::SecretScope,
-    },
+    direct::{bridge_common::generate_pairing_code, secret::SecretScope},
     fs_util::private_io,
     shared::panic_guard::Lock,
 };
@@ -495,6 +493,7 @@ impl SlackState {
         }
         if token_changed || !doc.enabled {
             cancel_all_principals(&mut rt);
+            rt.running = false;
         }
         if token_changed || (enabled_changed && doc.enabled) {
             rt.last_error = None;
@@ -502,8 +501,30 @@ impl SlackState {
         let status = self.status_from(doc, &rt, now_ms);
         drop(rt);
         drop(slot);
-        self.wake.notify_waiters();
+        if token_changed || enabled_changed {
+            self.wake.notify_waiters();
+        }
         Ok(status)
+    }
+
+    pub(in crate::slack) fn preflight_config_tokens(
+        &self,
+        has_bot: bool,
+        has_app: bool,
+        requested_enabled: Option<bool>,
+    ) -> Result<(), StoreError> {
+        let mut slot = self.store.lock().unwrap();
+        let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
+        let will_have_bot = doc.bot_token.is_present() || has_bot;
+        let will_have_app = doc.app_token.is_present() || has_app;
+        if will_have_bot != will_have_app {
+            return Err(StoreError::Invalid("Configure both Slack bot token (xoxb-) and app-level token (xapp-)"));
+        }
+        if requested_enabled == Some(true) && !(will_have_bot && will_have_app) {
+            return Err(StoreError::Invalid("Configure Slack tokens before enabling the bridge"));
+        }
+        Ok(())
     }
 
     pub fn delete_config(&self) -> Result<(), StoreError> {
@@ -551,11 +572,13 @@ impl SlackState {
         }
         let code = generate_pairing_code().map_err(|e| StoreError::Io(e.into()))?;
         let normalized = super::model::normalize_pairing_code(&code).expect("generated code normalizes");
+        let salt = generate_pairing_salt().map_err(|e| StoreError::Io(e.into()))?;
         let expires_at = now_ms.saturating_add(PAIRING_TTL_MS);
 
         let mut next = doc.clone();
         next.active_pairing = Some(StoredPairing {
-            code_hash: hash_pairing_code(&normalized),
+            code_hash: hash_salted_pairing_code(&salt, &normalized),
+            salt,
             expires_at,
             remaining_attempts: PAIRING_MAX_ATTEMPTS,
         });
@@ -603,13 +626,13 @@ impl SlackState {
             return Ok(PairingOutcome::NoChallenge);
         };
         let mut next = doc.clone();
-        if now_ms > challenge.expires_at || challenge.remaining_attempts == 0 {
+        if now_ms > challenge.expires_at || challenge.remaining_attempts == 0 || challenge.salt.is_empty() {
             next.active_pairing = None;
             self.persist(&mut next)?;
             *doc = next;
             return Ok(PairingOutcome::InvalidOrExpired);
         }
-        let candidate_hash = hash_pairing_code(normalized_code);
+        let candidate_hash = hash_salted_pairing_code(&challenge.salt, normalized_code);
         let matched = bool::from(candidate_hash.as_bytes().ct_eq(challenge.code_hash.as_bytes()));
         if !matched {
             let remaining = challenge.remaining_attempts.saturating_sub(1);
@@ -739,4 +762,18 @@ fn cancel_all_principals(rt: &mut RuntimeState) {
     for (_, principal) in rt.principals.drain() {
         principal.0.cancel();
     }
+}
+
+fn generate_pairing_salt() -> Result<String, &'static str> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| "Secure random source unavailable")?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn hash_salted_pairing_code(salt: &str, normalized: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(salt.as_bytes());
+    hasher.update(normalized.as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }

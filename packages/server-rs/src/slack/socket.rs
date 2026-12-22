@@ -15,6 +15,9 @@ use tokio_util::sync::CancellationToken;
 use super::model::{validate_channel_id, validate_thread_ts, validate_user_id};
 
 const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const WS_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const WS_SHUTDOWN_CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_WS_MESSAGE_BYTES: usize = 1024 * 1024;
 pub(super) const ACTION_PREFIX: &str = "c:";
 
@@ -97,11 +100,67 @@ pub(super) async fn connect(ws_url: &str, cancel: &CancellationToken) -> Result<
     }
 }
 
-pub(super) async fn send_ack(ws: &mut SlackWs, envelope_id: &str) -> Result<(), SocketError> {
+async fn send_bounded(
+    ws: &mut SlackWs,
+    msg: WsMessage,
+    cancel: &CancellationToken,
+    err_msg: &'static str,
+) -> Result<(), SocketError> {
+    let fut = tokio::time::timeout(WS_WRITE_TIMEOUT, ws.send(msg));
+    let res = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(SocketError::Cancelled),
+        res = fut => res,
+    };
+    match res {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(SocketError::Transient(err_msg.to_owned())),
+    }
+}
+
+pub(super) async fn send_ack(
+    ws: &mut SlackWs,
+    envelope_id: &str,
+    cancel: &CancellationToken,
+) -> Result<(), SocketError> {
     let ack = json!({ "envelope_id": envelope_id }).to_string();
-    ws.send(WsMessage::Text(ack.into()))
-        .await
-        .map_err(|_| SocketError::Transient("Failed to acknowledge Slack Socket Mode envelope".to_owned()))
+    send_bounded(ws, WsMessage::Text(ack.into()), cancel, "Failed to acknowledge Slack Socket Mode envelope").await
+}
+
+pub(super) async fn send_ping(ws: &mut SlackWs, cancel: &CancellationToken) -> Result<(), SocketError> {
+    send_bounded(ws, WsMessage::Ping(Vec::new().into()), cancel, "Failed to send Slack Socket Mode ping").await
+}
+
+pub(super) async fn send_pong(
+    ws: &mut SlackWs,
+    payload: bytes::Bytes,
+    cancel: &CancellationToken,
+) -> Result<(), SocketError> {
+    send_bounded(ws, WsMessage::Pong(payload), cancel, "Slack Socket Mode connection closed").await
+}
+
+pub(super) async fn close_bounded(ws: &mut SlackWs, cancel: &CancellationToken) {
+    if cancel.is_cancelled() {
+        let _ = tokio::time::timeout(WS_SHUTDOWN_CLOSE_TIMEOUT, ws.close(None)).await;
+        return;
+    }
+    let fut = tokio::time::timeout(WS_CLOSE_TIMEOUT, ws.close(None));
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {}
+        _ = fut => {}
+    }
+}
+
+fn parse_optional_thread_ts(obj: &Value, own_ts: &str) -> Result<Option<String>, ()> {
+    match obj.get("thread_ts") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let valid = validate_thread_ts(raw).map_err(|_| ())?;
+            Ok((valid != own_ts).then_some(valid))
+        }
+        Some(_) => Err(()),
+    }
 }
 
 /// Parses a Socket Mode text frame into `(envelope_id_to_ack, frame)`.
@@ -148,11 +207,7 @@ fn parse_events_api(payload: &Value, bot_user_id: Option<&str>) -> Option<Socket
     }
     let channel_id = validate_channel_id(event.get("channel").and_then(Value::as_str)?).ok()?;
     let ts = validate_thread_ts(event.get("ts").and_then(Value::as_str)?).ok()?;
-    let thread_ts = event
-        .get("thread_ts")
-        .and_then(Value::as_str)
-        .and_then(|raw| validate_thread_ts(raw).ok())
-        .filter(|tts| tts != &ts);
+    let thread_ts = parse_optional_thread_ts(event, &ts).ok()?;
     let text = event.get("text").and_then(Value::as_str)?.to_owned();
     let team_id = payload
         .get("team_id")
@@ -172,11 +227,7 @@ fn parse_interactive(payload: &Value) -> Option<SocketInboundEvent> {
     let channel_id = validate_channel_id(payload.get("channel")?.get("id").and_then(Value::as_str)?).ok()?;
     let message = payload.get("message")?;
     let message_ts = validate_thread_ts(message.get("ts").and_then(Value::as_str)?).ok()?;
-    let thread_ts = message
-        .get("thread_ts")
-        .and_then(Value::as_str)
-        .and_then(|raw| validate_thread_ts(raw).ok())
-        .filter(|tts| tts != &message_ts);
+    let thread_ts = parse_optional_thread_ts(message, &message_ts).ok()?;
     let message_text = message.get("text").and_then(Value::as_str).map(str::to_owned);
     let team_id = payload
         .get("team")
