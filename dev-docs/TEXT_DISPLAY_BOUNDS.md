@@ -29,10 +29,14 @@ can match against a larger bounded prefix
 
 Code highlighting uses the entire visible Markdown window's UTF-16 length:
 up to 100,000 units when settled and 10,000 while streaming. Beyond that
-limit, even short code blocks render without highlighting. Larger streaming
-Markdown and reasoning renders use the 200 ms render clock in
-`packages/rune-app/src/chat/actions.rs`; completion renders
-with the settled budget. Diff panes use the bounded text fallback when the
+limit, even short code blocks render without highlighting. For a long reply,
+check [when the render clock advances](STREAMING.md#a-long-reply-appears-in-bursts)
+and whether the visible prefix changed. In the [reasoning tests](../packages/rune-app/src/chat/reasoning/tests/live_streaming.rs),
+opening a collapsed block exposes `Body latest fragment`. In an expanded
+block, reveal the clipped text, then append `WAITING-TAIL`. It appears
+after the clock advances. The end event supplies `Settled final reasoning`.
+
+Diff panes use the bounded text fallback when the
 patch is over 10,000 units; multi-file patch panes share a 10,000-unit initial
 budget (`packages/rune-app/src/chat/tool_diff/view.rs`,
 `packages/rune-app/src/chat/tools/apply_patch.rs`).
