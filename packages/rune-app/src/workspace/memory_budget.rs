@@ -351,9 +351,7 @@ pub(crate) fn enforce(s: &mut State) {
 
 fn trim_active_offscreen_pictures(s: &mut State) -> bool {
     let bounds = s.tool_diff_preferences.history_bounds.get();
-    let view =
-        (bounds[2] > 0.0 && bounds[3] > 0.0).then_some((&s.transcript_display.tool_clock, bounds));
-    s.transcript_display.pictures.trim_offscreen_decoded(view)
+    s.transcript_display.trim_offscreen_pictures(bounds)
 }
 
 /// Releases transient non-visible caches once Rune reports that the window has settled at rest.

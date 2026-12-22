@@ -43,7 +43,7 @@ mod workspace;
 use codenomad_client::bounded;
 use codenomad_client::{Receiver, Sender};
 use rune::{Tx, edit::TextEdit};
-use rune_theme_codenomad::attachment::StageZoom;
+use rune_theme_codenomad::{attachment::StageZoom, layout};
 use transport::{Command, Event};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -448,7 +448,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.instant();
     }
     if std::mem::take(&mut s.composer.announce_unconfirmed) {
-        rune_theme_codenomad::layout::announce_alert(
+        layout::announce_alert(
             tx,
             strings::t("missionsPanel.action.requestUpdateUncertain"),
         );
