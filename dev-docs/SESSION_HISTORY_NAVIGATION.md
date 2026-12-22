@@ -344,6 +344,32 @@ resume toward the active marker. The fixture uses a local notification
 and disables the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
 to keep network timing out of the measurement.
 
+#### The last 60 messages are hidden
+
+In the [compact window fixture](../packages/rune-app/src/chat/transcript/first_frame_tests/sparse_tail.rs),
+140 Markdown messages precede 60 hidden `read` calls. On the first frame
+with these messages, the list must reach the bottom and earlier messages
+must fill the viewport. Check both: the scroll position alone can miss a gap.
+
+Follow the two estimates that [`rows`](../packages/rune-app/src/chat/transcript.rs)
+passes to the [virtual list](../crates/rune-theme-codenomad/src/transcript/rows.rs):
+
+1. The [tail sample](../packages/rune-app/src/chat/transcript/height_estimate.rs)
+   can raise the list-wide estimate for tall messages. Here the sample
+   contains only hidden calls, so the list keeps its default estimate.
+2. [`empty_row_estimate`](../packages/rune-app/src/chat/transcript/row_estimates.rs)
+   still gives each completed, hidden row a one-point estimate before
+   measurement. Zero would select the list-wide estimate again. A collapsed
+   group keeps its header; only rows with nothing else to show qualify.
+   Even a blank reply keeps the normal estimate while streaming.
+
+If the viewport fills slowly, compare `total_builds` across layout passes
+with `painted_builds` (nonempty builds) and `mounted` (rows in the final tree).
+The fixture bounds all three and [checks coverage](../packages/rune-app/src/chat/transcript/first_frame_tests.rs)
+at both edges and between rows. Its detached case targets `filtered-00100`
+among 150 hidden rows. Neighboring messages must fill the viewport there;
+the bottom check belongs to live follow.
+
 #### A queued prompt disappears during a scroll
 
 In the [wheel replay tests](../packages/rune-app/src/chat/reader/resume_tests/replay_inbox_and_queue.rs),
