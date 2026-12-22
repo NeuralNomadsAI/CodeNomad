@@ -204,10 +204,8 @@ order, follow `confirmed_prompt_ignores_late_rejection` in the
 To isolate the boundary, compare [refusal and loss after upload](../crates/codenomad-client/src/prompt_transport_tests.rs),
 [marked and unmarked HTTP errors](../crates/codenomad-client/src/transport_tests/prompt_http_errors.rs)
 and [revocation before the POST](../crates/codenomad-client/src/transport_tests/queued_prompt_revocation.rs).
-If confirmation never arrives, follow [Keep as draft](SESSION_RECOVERY.md):
-after the local POST settles, the user can request an exact message lookup and
-a fresh activity check. Only a matching missing-message result followed by an
-idle session releases the hold through this action. Never automatically replay the prompt.
+If confirmation never arrives, follow [Keep as draft](SESSION_RECOVERY.md#unconfirmed-sends)
+for the exact absence and activity checks. Never automatically replay the prompt.
 
 ## Recalling a rejected prompt
 
