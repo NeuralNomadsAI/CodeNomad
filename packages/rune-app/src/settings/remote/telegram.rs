@@ -55,6 +55,43 @@ pub(super) enum Confirm {
     UnpairChat(i64),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TestedDestination {
+    pub bot_id: Option<i64>,
+    pub thread_id: Option<String>,
+    pub chat_id: i64,
+    pub message_thread_id: Option<i64>,
+}
+
+impl TestedDestination {
+    pub(super) fn matches_binding(
+        &self,
+        binding: &codenomad_client::telegram::ThreadBinding,
+    ) -> bool {
+        self.thread_id.as_deref() == Some(binding.thread_id.as_str())
+            && self.chat_id == binding.chat_id
+            && self.message_thread_id == binding.message_thread_id
+    }
+
+    pub(super) fn matches_default_chat(&self, status: &TelegramStatus) -> bool {
+        self.thread_id.is_none()
+            && self.message_thread_id.is_none()
+            && status.bindings.is_empty()
+            && status.auto_mirror_new_threads
+            && status.default_chat_id == Some(self.chat_id)
+    }
+
+    pub(super) fn matches_status(&self, status: &TelegramStatus) -> bool {
+        status.configured
+            && status.enabled
+            && self.bot_id == status.bot_id
+            && match &self.thread_id {
+                Some(_) => status.bindings.iter().any(|b| self.matches_binding(b)),
+                None => self.matches_default_chat(status),
+            }
+    }
+}
+
 pub(super) struct TelegramBridge {
     owner: Option<String>,
     owner_server: Option<String>,
@@ -84,7 +121,7 @@ pub(super) struct TelegramBridge {
     thread_picker_open: bool,
     selected_thread_id: Option<String>,
     create_topic: bool,
-    test_sent_for: Option<Option<String>>,
+    test_sent_for: Option<TestedDestination>,
     pairing_code: Option<(String, u64)>,
     copy: pairing_view::Copy,
     confirm: Option<Confirm>,
@@ -269,7 +306,12 @@ impl TelegramBridge {
 
     #[cfg(test)]
     pub(super) fn test_sent_target(&self) -> Option<Option<&str>> {
-        self.test_sent_for.as_ref().map(|t| t.as_deref())
+        self.test_sent_for.as_ref().map(|t| t.thread_id.as_deref())
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_sent_destination(&self) -> Option<&TestedDestination> {
+        self.test_sent_for.as_ref()
     }
 
     #[cfg(test)]

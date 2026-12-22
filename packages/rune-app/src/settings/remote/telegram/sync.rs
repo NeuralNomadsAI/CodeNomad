@@ -388,6 +388,13 @@ impl TelegramBridge {
         {
             self.confirm = None;
         }
+        if self
+            .test_sent_for
+            .as_ref()
+            .is_some_and(|dest| !dest.matches_status(&status))
+        {
+            self.test_sent_for = None;
+        }
         self.hidden_unavailable = false;
         self.status = Some(status);
         self.status_verified = true;
@@ -517,9 +524,19 @@ impl TelegramBridge {
                 self.error = Some(error_key_for_action(err));
                 self.pending_refresh = true;
             }
-            Reply::TestSent(Ok(_), thread_id) => {
+            Reply::TestSent(Ok(resp), thread_id) => {
                 self.error = None;
-                self.test_sent_for = Some(thread_id);
+                let dest = super::TestedDestination {
+                    bot_id: self.status.as_ref().and_then(|s| s.bot_id),
+                    thread_id,
+                    chat_id: resp.chat_id,
+                    message_thread_id: resp.message_thread_id,
+                };
+                self.test_sent_for = self
+                    .status
+                    .as_ref()
+                    .is_some_and(|status| dest.matches_status(status))
+                    .then_some(dest);
             }
             Reply::TestSent(Err(err), _) => {
                 self.test_sent_for = None;
