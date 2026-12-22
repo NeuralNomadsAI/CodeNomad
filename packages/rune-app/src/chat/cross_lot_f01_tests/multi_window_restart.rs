@@ -341,6 +341,7 @@ fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
     let (wake, done) = completion_signal();
     s.wake = wake;
     let mut tx = Tx::default();
+    s.documents.insert_test_file_draft("a.rs", "v1");
 
     assert!(block_on(owner.clear_startup_state()).unwrap().all_ok());
     let observed = policy(&profile.0).unwrap();
@@ -350,6 +351,7 @@ fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
     settle_policy(&mut s, &done, &mut tx);
     assert!(!s.workspace.as_ref().unwrap().restore_enabled());
 
+    s.documents.insert_test_file_draft("a.rs", "v2");
     s.draft = TextEdit::new("typed before retry");
     crate::workspace::capture(&mut s);
 
@@ -368,6 +370,10 @@ fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
     let args = [main.child_arg(&main.children[0])];
     let other = profile.open_window(Start::from_args(&args).unwrap());
     assert_reopened_draft(&other, "typed before retry");
+    let store = block_on(TempProfile::open_store(&other));
+    let files = block_on(store.load_file_drafts()).unwrap().unwrap();
+    let files = String::from_utf8(files).unwrap();
+    assert!(files.contains("\"v2\"") && !files.contains("\"v1\""));
 }
 
 #[test]
