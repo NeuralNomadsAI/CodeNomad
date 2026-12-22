@@ -434,14 +434,21 @@ impl Panels {
     }
 
     pub fn dismiss_outside(s: &mut State, tx: &mut Tx) {
-        let mut changed = s.shell.floating.take().is_some()
-            | std::mem::take(&mut s.shell.header_menu_open)
-            | std::mem::take(&mut s.shell.tab_strip_menu_open)
-            | s.titlebar_menu.dismiss()
-            | s.composer.thinking_picker.take().is_some()
-            | crate::git::dismiss_placement_picker(s);
+        let mut changed = s.shell.floating.take().is_some();
+        if std::mem::take(&mut s.shell.header_menu_open) {
+            changed = true;
+        }
+        if std::mem::take(&mut s.shell.tab_strip_menu_open) {
+            changed = true;
+        }
+        if s.titlebar_menu.dismiss() {
+            changed = true;
+        }
         if s.composer.agent_picker.take().is_some() {
             s.composer.agent_search = rune::edit::TextEdit::new("");
+            changed = true;
+        }
+        if s.composer.thinking_picker.take().is_some() {
             changed = true;
         }
         s.composer.model_picker_active = None;
@@ -451,6 +458,7 @@ impl Panels {
             agent.close_picker();
             changed = true;
         }
+        changed |= crate::git::dismiss_placement_picker(s);
         if changed {
             tx.instant();
         }
@@ -580,9 +588,7 @@ pub fn toggle(s: &mut State, index: usize, tx: &mut Tx) {
         s.shell.resizing = None;
     }
     s.shell.toggle(index, tx);
-    if s.shell.has_floating() {
-        crate::git::dismiss_placement_picker(s);
-    }
+    let _ = s.shell.has_floating() && crate::git::dismiss_placement_picker(s);
 }
 
 pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
@@ -703,6 +709,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         center = center.drawn_rect_into(drawn);
     }
     let mut header_overlays = Vec::new();
+    header_overlays.extend(crate::git::placement_picker_open(s).then(shell::composer_overlay_host));
     if show_header {
         if collapsed_actions {
             header_menu::overlay(s, &center_key, center_width, &mut header_overlays);
@@ -755,9 +762,6 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         root = root.child(panel(index, s.shell.floating_width(index), true));
     }
     header_overlays.extend(panel_overlays);
-    if crate::git::placement_picker_open(s) {
-        header_overlays.push(shell::composer_overlay_host());
-    }
     rune_theme_codenomad::layout::with_overlays(root, header_overlays)
 }
 

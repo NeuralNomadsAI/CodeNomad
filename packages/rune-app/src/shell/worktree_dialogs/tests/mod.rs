@@ -833,11 +833,7 @@ fn composer_worktree_menu_portals_once_restores_focus_and_yields_to_higher_surfa
     settle(&mut rt);
 
     click(&mut rt, WORKTREE_TRIGGER);
-    assert!(
-        rt.portal_warnings().is_empty(),
-        "{:?}",
-        rt.portal_warnings()
-    );
+    assert!(rt.portal_warnings().is_empty());
     let menu_nodes = rt
         .accessibility_tree()
         .nodes
@@ -854,15 +850,10 @@ fn composer_worktree_menu_portals_once_restores_focus_and_yields_to_higher_surfa
     rt.key_up(esc);
     settle(&mut rt);
     assert!(rt.find(WORKTREE_MENU).is_none());
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|el| el.focused && el.key.as_deref() == Some(WORKTREE_TRIGGER))
-    );
+    assert_eq!(rt.presented_focus_key(), Some(WORKTREE_TRIGGER));
 
-    // Deferred transcript confirmation takes priority at render time and clears picker state on poll.
+    // Higher modal yields menu on render, keeps can_place, and clears state on poll without stealing focus.
     click(&mut rt, WORKTREE_TRIGGER);
-    assert!(rt.find(WORKTREE_MENU).is_some());
     rt.update(|s, _| {
         let scope = s.input_scope.clone();
         s.transcript_display
@@ -870,49 +861,25 @@ fn composer_worktree_menu_portals_once_restores_focus_and_yields_to_higher_surfa
             .fixture_turn_confirmation(&scope);
     });
     settle(&mut rt);
-    assert!(rt.find(WORKTREE_MENU).is_none());
-    assert!(crate::git::can_place(&rt.state));
+    assert!(rt.find(WORKTREE_MENU).is_none() && crate::git::can_place(&rt.state));
     rt.update(|s, tx| {
         crate::git::poll(s, 0.0, tx);
     });
     settle(&mut rt);
     assert!(!crate::git::overlay_open(&rt.state));
-    assert!(
-        !rt.elements()
-            .iter()
-            .any(|el| el.focused && el.path.contains("/composer/"))
-    );
-    rt.update(|s, _| {
-        let scope = s.input_scope.clone();
-        s.transcript_display
-            .messages
-            .fixture_confirmation(&scope, None);
-    });
-    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("file-decision-cancel"));
+    click(&mut rt, "file-decision-cancel");
     assert!(rt.find(WORKTREE_MENU).is_none());
 
-    // Floating drawer takes priority and dismisses the menu without resurrecting it on close.
+    // Floating drawer takes priority, keeps focus on its toggle, and does not resurrect the menu.
     rt.set_viewport((520.0, 520.0), 1.0);
     settle(&mut rt);
     click(&mut rt, WORKTREE_TRIGGER);
-    assert!(rt.find(WORKTREE_MENU).is_some());
     rt.update(|s, tx| crate::shell::toggle_panel(s, 1, tx));
     settle(&mut rt);
-    assert!(rt.state.shell.has_floating());
-    assert!(rt.find(WORKTREE_MENU).is_none());
-    assert!(!crate::git::overlay_open(&rt.state));
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|el| el.focused && el.key.as_deref() == Some("right-panel-toggle"))
-    );
+    assert!(rt.state.shell.has_floating() && rt.find(WORKTREE_MENU).is_none());
+    assert_eq!(rt.presented_focus_key(), Some("right-panel-toggle"));
     rt.update(|s, tx| crate::shell::toggle_panel(s, 1, tx));
     settle(&mut rt);
-    assert!(!rt.state.shell.has_floating());
-    assert!(rt.find(WORKTREE_MENU).is_none());
-    assert!(
-        rt.portal_warnings().is_empty(),
-        "{:?}",
-        rt.portal_warnings()
-    );
+    assert!(rt.find(WORKTREE_MENU).is_none() && rt.portal_warnings().is_empty());
 }

@@ -29,7 +29,7 @@ pub(crate) use binding::{
     online, overlay_open, panel_overlay_open, placeable, placement, placement_hold,
     placement_picker_open, placement_unconfirmed, poll, release_placement,
     restore_reading_if_closed, session_checkout, session_directory, set_diff_preferences, set_mode,
-    show, worktree_menu_surface_eligible, worktrees_inventory,
+    show, worktree_menu_blocked, worktrees_inventory,
 };
 pub(crate) use diff::DiffPreferences;
 pub(crate) use placement::{PlacementServer, can_reconcile_placement, placement_server};
@@ -50,6 +50,7 @@ pub(crate) struct ShellHooks {
     pub(crate) open_worktree_folder: fn(&mut crate::State, String, String) -> bool,
     pub(crate) open_worktree_delete:
         fn(&mut crate::State, String, Option<String>, &mut rune::Tx) -> bool,
+    pub(crate) worktree_menu_blocked: fn(&crate::State) -> bool,
 }
 
 pub(super) fn observe_git_inventory(s: &mut crate::State, tx: &mut rune::Tx) {

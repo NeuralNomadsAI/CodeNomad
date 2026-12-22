@@ -268,8 +268,22 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let workspace_preview = files_has_preview(s);
     let event_closed = std::mem::take(&mut s.git.preview_closed_by_event);
     let had_preview = has_preview(s) || event_closed;
-    let can_open_menu = can_open_worktree_menu(s);
-    let occluded = worktree_menu_occluded(s);
+    let close_picker = if s
+        .git
+        .owner
+        .as_ref()
+        .is_some_and(|owner| owner.placement_picker.is_some())
+    {
+        if worktree_menu_blocked(s) {
+            Some(false)
+        } else if !can_open_worktree_menu(s) {
+            Some(true)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let Some(owner) = &mut s.git.owner else {
         return false;
     };
@@ -282,13 +296,12 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         None
     };
     let preference_changed = owner.active && apply_preference(owner, preference);
-    let closed_by_occlusion = occluded && owner.placement_picker.take().is_some();
-    let closed_picker = !can_open_menu && owner.placement_picker.take().is_some();
-    if closed_picker && owner.active {
+    let closed_picker = close_picker.is_some() && owner.placement_picker.take().is_some();
+    if close_picker == Some(true) && closed_picker && owner.active {
         tx.focus_when_shown("composer", tx.focus_visible());
     }
     let before_inventory = owner.inventory_revision;
-    let changed = owner.poll(now) || preference_changed || closed_picker || closed_by_occlusion;
+    let changed = owner.poll(now) || preference_changed || closed_picker;
     #[cfg(target_arch = "wasm32")]
     let changed = {
         let (generation, _) = rune_theme_codenomad::markdown::web_renderers();
@@ -636,24 +649,17 @@ pub(crate) fn can_open_worktree_menu(s: &State) -> bool {
         })
 }
 
-fn worktree_menu_occluded(s: &State) -> bool {
-    s.shell.has_floating()
-        || s.transcript_display
-            .messages
-            .confirmation_open(&s.input_scope)
-        || s.transcript_display.pictures.preview_open()
-}
-
-pub(crate) fn worktree_menu_surface_eligible(s: &State) -> bool {
-    can_open_worktree_menu(s) && !worktree_menu_occluded(s)
+pub(crate) fn worktree_menu_blocked(s: &State) -> bool {
+    (s.git.hooks.worktree_menu_blocked)(s)
 }
 
 pub(crate) fn placement_picker_open(s: &State) -> bool {
-    worktree_menu_surface_eligible(s)
-        && s.git
-            .owner
-            .as_ref()
-            .is_some_and(|ui| ui.placement_picker.is_some())
+    s.git
+        .owner
+        .as_ref()
+        .is_some_and(|ui| ui.placement_picker.is_some())
+        && can_open_worktree_menu(s)
+        && !worktree_menu_blocked(s)
 }
 
 pub(crate) fn can_place(s: &State) -> bool {
