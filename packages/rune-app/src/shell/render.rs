@@ -23,6 +23,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         if s.composer_active() {
             composer::view::overlays(s, &mut layer);
         }
+        layer.push(rune_theme_codenomad::shell::composer_overlay_host());
         crate::platform::titlebar::overlay(s, &mut layer);
         shell::tab_strip_menu::overlay(s, &mut layer);
         layer.extend(crate::workspace::mission_confirmation(s));

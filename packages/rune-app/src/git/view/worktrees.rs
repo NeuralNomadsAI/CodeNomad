@@ -214,7 +214,6 @@ pub(crate) fn relative_worktree_path(root: &str, target: &str) -> String {
 pub(crate) fn session_worktree(
     s: &State,
     bar: &rune_theme_codenomad::composer::WorktreeBarContext,
-    overlays: &mut Vec<El>,
 ) -> Option<El> {
     let ui = s.git.owner.as_ref().filter(|ui| {
         ui.repository() == git::Repository::Git
@@ -471,6 +470,5 @@ pub(crate) fn session_worktree(
                 tx,
             );
         },
-        overlays,
     ))
 }

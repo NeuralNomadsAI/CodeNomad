@@ -4,11 +4,9 @@ use crate::{
     icon_button::{ButtonIntent, IconButton as ThemeIconButton},
     kit,
     layout::{self, Layout, dark},
-    popup_list::{
-        DISABLED_OPTION_OPACITY, mount_anchored_picker, option_a11y, option_row_colors,
-        overlay_listbox,
-    },
+    popup_list::{DISABLED_OPTION_OPACITY, option_a11y, option_row_colors, overlay_listbox},
     select::{self, Select, SelectOption},
+    shell::popover::{PopoverElevation, PopoverTransition, anchor_surface},
     tokens,
 };
 pub use rune::Icon as Glyph;
@@ -208,7 +206,6 @@ pub fn session_worktree_bar<S: 'static>(
     on_copy: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
     on_open_in_file_manager: impl Fn(&mut S, String, String, &mut Tx) + Clone + 'static,
     on_delete: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
-    overlays: &mut Vec<El>,
 ) -> El {
     let ctx = props.bar;
     let dark_mode = dark();
@@ -477,15 +474,16 @@ pub fn session_worktree_bar<S: 'static>(
             .child(create_row)
             .child(crate::primitives::horizontal_divider())
             .child(list.hover_scrollbar());
-        mount_anchored_picker(
+        let menu = anchor_surface(
             surface,
             crate::composer::WORKTREE_TRIGGER,
             rune_kit::Placement::TopStart,
             crate::tokens::POPOVER_ATTACHED_GAP,
             None,
-            true,
-            overlays,
+            PopoverElevation::Floating,
+            PopoverTransition::None,
         );
+        return trigger.portal(crate::shell::COMPOSER_OVERLAY_TARGET, menu);
     }
 
     trigger

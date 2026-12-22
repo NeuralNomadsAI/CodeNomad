@@ -223,7 +223,6 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 compact_icon_only: composer_width
                     < rune_theme_codenomad::composer::COMPACT_PADDING_BREAKPOINT,
             },
-            &mut overlays,
         )
     });
     overlays.extend(super::media::preview(s, cx.is_reduced_motion()));
