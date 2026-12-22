@@ -125,7 +125,7 @@ Le pont Telegram natif reflète de façon bidirectionnelle les fils directs entr
 Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre bot ou relais Telegram : Telegram n’autorise qu’un seul lecteur `getUpdates` actif par jeton de bot, et séparer le bot du Fil direct évite tout conflit de routage.
 
 1. Sur l’hôte local, ouvrez **Paramètres → Accès distant → Telegram**.
-2. Choisissez **Configurer le bot**, collez le jeton fourni par BotFather dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Telegram avant de l’enregistrer avec des droits réservés au propriétaire, puis vide immédiatement le champ.
+2. Choisissez **Configurer le bot**, collez le jeton fourni par BotFather dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Telegram avant de l’enregistrer de manière protégée (Windows DPAPI sous Windows, trousseau de session sous macOS ou permissions `0600` réservées au propriétaire sous Linux), puis vide immédiatement le champ.
 3. Activez **Activer le pont Telegram** et choisissez **Créer un code d’appairage**.
 4. Envoyez la commande `/pair <CODE>` générée à votre bot depuis un compte Telegram personnel (chat privé ou sujet de forum). Chaque code expire après **dix minutes**, autorise **dix essais** et ne fonctionne qu’**une seule fois**.
 5. En option : choisissez un **Chat par défaut** et activez **Refléter automatiquement les nouveaux fils directs** pour miroiter automatiquement les nouveaux fils directs vers ce chat.

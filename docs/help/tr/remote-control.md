@@ -125,7 +125,7 @@ Yerleşik Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetler
 **Her CodeNomad ana bilgisayarı için tek bir özel Telegram botu** kullanın ve bunu diğer Telegram botlarından veya rölelerinden ayrı tutun: Telegram her bot belirteci için yalnızca bir etkin `getUpdates` tüketicisine izin verir ve Doğrudan kanal botunu ayrı tutmak yönlendirme çakışmalarını önler.
 
 1. Yerel ana bilgisayarda **Ayarlar → Uzaktan Erişim → Telegram** bölümünü açın.
-2. **Botu yapılandır** seçeneğini seçin, BotFather belirtecini **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** seçeneğine tıklayın. CodeNomad belirteci yalnızca sahibin erişebileceği izinlerle kaydetmeden önce Telegram üzerinden doğrular ve alanı hemen temizler.
+2. **Botu yapılandır** seçeneğini seçin, BotFather belirtecini **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** seçeneğine tıklayın. CodeNomad belirteci korumalı olarak kaydetmeden önce Telegram üzerinden doğrular (Windows üzerinde Windows DPAPI, macOS üzerinde oturum açma Anahtar Zinciri veya Linux üzerinde yalnızca sahip `0600` dosya izinleri) ve alanı hemen temizler.
 3. **Telegram köprüsünü etkinleştir** anahtarını açın ve **Eşleştirme kodu oluştur** seçeneğini seçin.
 4. Oluşturulan `/pair <CODE>` komutunu kişisel bir Telegram hesabından (özel sohbet veya forum konusu) botunuza gönderin. Her kod **on dakika** geçerlidir, **on deneme** hakkı tanır ve **bir kez** kullanılır.
 5. İsteğe bağlı: Yeni Doğrudan ileti dizilerinin otomatik yansıtılması için bir **Varsayılan sohbet** seçin ve **Yeni Doğrudan ileti dizilerini otomatik yansıt** anahtarını açın.

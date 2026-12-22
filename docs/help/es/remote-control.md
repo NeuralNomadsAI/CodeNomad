@@ -125,7 +125,7 @@ El puente nativo de Telegram refleja de forma bidireccional los hilos directos e
 Usa **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier otro bot o relé de Telegram: Telegram solo permite un consumidor activo de `getUpdates` por token de bot y mantener separado el bot del canal directo evita conflictos de enrutamiento.
 
 1. En el host local, abre **Ajustes → Acceso remoto → Telegram**.
-2. Elige **Configurar bot**, pega el token de BotFather en **Token del bot** y elige **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo con permisos solo para el propietario y limpia el campo de inmediato.
+2. Elige **Configurar bot**, pega el token de BotFather en **Token del bot** y elige **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo de forma protegida (Windows DPAPI en Windows, Llavero de inicio de sesión en macOS o permisos `0600` solo para el propietario en Linux) y limpia el campo de inmediato.
 3. Activa **Activar puente de Telegram** y elige **Crear código de vinculación**.
 4. Envía el comando `/pair <CODE>` generado a tu bot desde una cuenta personal de Telegram (chat privado o tema de foro). Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
 5. Opcional: selecciona un **Chat predeterminado** y activa **Reflejar automáticamente nuevos hilos directos** para reflejar nuevos hilos directos automáticamente en ese chat.

@@ -455,7 +455,7 @@ async fn shutdown_revokes_in_flight_delivery_and_preserves_interrupted_update_of
     assert!(h.oc.prompts.lock().unwrap().is_empty(), "shutdown must cancel chat Principal before POST /prompt");
     assert!(!h.app.telegram.status(model::now_ms()).unwrap().running);
     assert_eq!(h.tg.last_observed_offset.load(Ordering::SeqCst), 40);
-    let reopened = store::TelegramState::new(&h.app.data);
+    let reopened = store::TelegramState::with_secret_backend(&h.app.data, h.app.telegram.secret_backend_for_test());
     assert_eq!(reopened.poll_snapshot().unwrap().unwrap().last_update_id, Some(39));
 }
 

@@ -201,6 +201,7 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 app.telegram.set_running(false);
+                app.telegram.set_last_error(None);
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
@@ -210,7 +211,7 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
             Err(err) => {
                 eprintln!("telegram bridge storage read failed: {err:?}");
                 app.telegram.set_running(false);
-                app.telegram.set_last_error(Some("Telegram bridge storage unavailable".to_owned()));
+                app.telegram.set_last_error(Some(err.public_message()));
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,

@@ -125,7 +125,7 @@ The native Telegram bridge mirrors Direct channel threads bidirectionally betwee
 Use **one dedicated Telegram bot per CodeNomad host**, separate from any other Telegram bot or relay: Telegram allows only one active `getUpdates` consumer per bot token, and keeping the Direct channel bot distinct avoids routing conflicts.
 
 1. On the local host, open **Settings → Remote Access → Telegram**.
-2. Choose **Configure bot**, paste the bot token from BotFather into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Telegram before saving it with owner-only file permissions and clears the input immediately.
+2. Choose **Configure bot**, paste the bot token from BotFather into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Telegram before saving it (protected by Windows DPAPI on Windows, the user login Keychain on macOS, or owner-only `0600` file permissions on Linux) and clears the input immediately.
 3. Turn on **Enable Telegram bridge** and choose **Create pairing code**.
 4. Send the generated `/pair <CODE>` command to your bot from a personal Telegram account (private chat or forum topic). Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
 5. Optional: select a **Default chat** and turn on **Auto-mirror new Direct threads** so new Direct threads mirror to that chat automatically.

@@ -1,205 +1,45 @@
-//! Atomic owner-only persistence, one-time pairing verification, thread/chat bindings,
-//! mirrored message/callback indices, epoch fencing, and shutdown-linked revocable Principals.
+//! Atomic owner-only persistence with OS-protected bot tokens, one-time pairing verification,
+//! thread/chat bindings, mirrored message/callback indices, epoch fencing, and shutdown-linked
+//! revocable Principals.
 mod mirror;
+mod types;
 
 use std::{
-    collections::HashMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use super::model::{
-    MAX_OUTBOUND_QUEUE, MAX_PAIRED_CHATS, MAX_STORE_BYTES, PAIRING_MAX_ATTEMPTS, PAIRING_TTL_MS, PairedChat,
-    PairingChallengeInfo, PairingPreview, TelegramStatus, ThreadBinding, mask_bot_token, validate_bot_token,
+pub use types::{
+    CallbackTarget, ConfigUpdate, InboundRoute, MirroredMessage, OutboundEvent, OutboundTarget, PairingOutcome,
+    PollSnapshot, StoreError,
 };
-use crate::{auth::Principal, direct::model::SourceRef, fs_util::private_io, shared::panic_guard::Lock};
+use types::{LoadedStore, PersistedStore, PersistedToken, RuntimeState, STORE_VERSION, StoredPairing, TokenState};
 
-const STORE_VERSION: u32 = 1;
+use super::{
+    model::{
+        MAX_OUTBOUND_QUEUE, MAX_PAIRED_CHATS, MAX_STORE_BYTES, PAIRING_MAX_ATTEMPTS, PAIRING_TTL_MS, PairedChat,
+        PairingChallengeInfo, PairingPreview, TelegramStatus, validate_bot_token,
+    },
+    secret::{ProtectedToken, SecretBackend, SystemSecretBackend},
+};
+use crate::{auth::Principal, fs_util::private_io, shared::panic_guard::Lock};
+
 const STORE_FILENAME: &str = "telegram-bridge.json";
 const PAIRING_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-#[derive(Clone, Debug)]
-pub enum OutboundEvent {
-    DirectMessage { thread_id: String, message_id: String },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredPairing {
-    code_hash: String,
-    expires_at: u64,
-    remaining_attempts: u8,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MirroredMessage {
-    pub chat_id: i64,
-    pub telegram_message_id: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_thread_id: Option<i64>,
-    pub thread_id: String,
-    pub direct_message_id: String,
-    #[serde(default)]
-    pub is_agent: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_ref: Option<SourceRef>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CallbackTarget {
-    pub token: String,
-    pub chat_id: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_thread_id: Option<i64>,
-    pub thread_id: String,
-    pub direct_message_id: String,
-    pub choice_id: String,
-    pub choice_label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_ref: Option<SourceRef>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PersistedStore {
-    version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    bot_token: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    bot_id: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    bot_username: Option<String>,
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default = "default_true")]
-    auto_mirror_new_threads: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    default_chat_id: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    active_pairing: Option<StoredPairing>,
-    #[serde(default)]
-    paired_chats: Vec<PairedChat>,
-    #[serde(default)]
-    bindings: Vec<ThreadBinding>,
-    #[serde(default)]
-    mirrored_messages: Vec<MirroredMessage>,
-    #[serde(default)]
-    mirrored_direct_ids: Vec<(String, String)>,
-    #[serde(default)]
-    callback_tokens: Vec<CallbackTarget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_update_id: Option<i64>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-impl Default for PersistedStore {
-    fn default() -> Self {
-        Self {
-            version: STORE_VERSION,
-            bot_token: None,
-            bot_id: None,
-            bot_username: None,
-            enabled: false,
-            auto_mirror_new_threads: true,
-            default_chat_id: None,
-            active_pairing: None,
-            paired_chats: Vec::new(),
-            bindings: Vec::new(),
-            mirrored_messages: Vec::new(),
-            mirrored_direct_ids: Vec::new(),
-            callback_tokens: Vec::new(),
-            last_update_id: None,
-        }
-    }
-}
-
-struct RuntimeState {
-    config_epoch: u64,
-    running: bool,
-    last_error: Option<String>,
-    last_poll_at: Option<u64>,
-    shutdown: CancellationToken,
-    principals: HashMap<i64, Principal>,
-}
-
-impl Default for RuntimeState {
-    fn default() -> Self {
-        Self {
-            config_epoch: 1,
-            running: false,
-            last_error: None,
-            last_poll_at: None,
-            shutdown: CancellationToken::new(),
-            principals: HashMap::new(),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum StoreError {
-    Invalid(&'static str),
-    NotFound(&'static str),
-    Io(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PairingOutcome {
-    Paired(PairedChat),
-    NoChallenge,
-    InvalidOrExpired,
-    TooManyChats,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InboundRoute {
-    ExactMessage { thread_id: String, in_reply_to: Option<String>, source_ref: Option<SourceRef> },
-    DedicatedBinding { thread_id: String },
-    SoleMirroredThread { thread_id: String },
-    Ambiguous,
-}
-
-/// Snapshot of active bot credentials for one poll cycle (intentionally does not derive `Debug`).
-#[derive(Clone)]
-pub struct PollSnapshot {
-    pub epoch: u64,
-    pub bot_token: String,
-    pub bot_username: Option<String>,
-    pub last_update_id: Option<i64>,
-}
-
-/// Snapshot of resolved outbound target and config epoch for one mirror send.
-#[derive(Clone)]
-pub struct OutboundTarget {
-    pub epoch: u64,
-    pub bot_token: String,
-    pub chat_id: i64,
-    pub message_thread_id: Option<i64>,
-}
-
-pub struct ConfigUpdate {
-    pub bot_token: Option<(String, i64, Option<String>)>,
-    pub enabled: Option<bool>,
-    pub auto_mirror_new_threads: Option<bool>,
-    pub default_chat_id: Option<Option<i64>>,
-}
 
 /// Lock order: always acquire `store` before `runtime` whenever both are needed.
 pub struct TelegramState {
     file: PathBuf,
-    store: Lock<Option<PersistedStore>>,
+    secret: Arc<dyn SecretBackend>,
+    store: Lock<Option<LoadedStore>>,
     runtime: Lock<RuntimeState>,
     outbound_tx: mpsc::Sender<OutboundEvent>,
     outbound_rx: Lock<Option<mpsc::Receiver<OutboundEvent>>>,
@@ -208,13 +48,20 @@ pub struct TelegramState {
     pub(super) test_api_base: Lock<Option<String>>,
     #[cfg(test)]
     pub(super) test_poll_timeout_secs: Lock<Option<u64>>,
+    #[cfg(test)]
+    test_secret: Lock<Option<Arc<dyn SecretBackend>>>,
 }
 
 impl TelegramState {
     pub fn new(data_dir: &Path) -> Self {
+        Self::with_secret_backend(data_dir, Arc::new(SystemSecretBackend))
+    }
+
+    pub(crate) fn with_secret_backend(data_dir: &Path, secret: Arc<dyn SecretBackend>) -> Self {
         let (outbound_tx, outbound_rx) = mpsc::channel(MAX_OUTBOUND_QUEUE);
         Self {
             file: data_dir.join(STORE_FILENAME),
+            secret,
             store: Lock::new(None),
             runtime: Lock::new(RuntimeState::default()),
             outbound_tx,
@@ -224,7 +71,33 @@ impl TelegramState {
             test_api_base: Lock::new(None),
             #[cfg(test)]
             test_poll_timeout_secs: Lock::new(None),
+            #[cfg(test)]
+            test_secret: Lock::new(None),
         }
+    }
+
+    fn secret_backend(&self) -> Arc<dyn SecretBackend> {
+        #[cfg(test)]
+        if let Some(overridden) = self.test_secret.lock().unwrap().as_ref() {
+            return overridden.clone();
+        }
+        self.secret.clone()
+    }
+
+    #[cfg(test)]
+    pub fn set_test_secret_backend(&self, secret: Arc<dyn SecretBackend>) {
+        let mut slot = self.store.lock().unwrap();
+        *self.test_secret.lock().unwrap() = Some(secret);
+        *slot = None;
+    }
+
+    fn data_dir(&self) -> &Path {
+        self.file.parent().unwrap_or_else(|| Path::new("."))
+    }
+
+    #[cfg(test)]
+    pub(in crate::telegram) fn secret_backend_for_test(&self) -> Arc<dyn SecretBackend> {
+        self.secret_backend()
     }
 
     #[cfg(test)]
@@ -268,41 +141,120 @@ impl TelegramState {
         let _ = self.outbound_tx.try_send(OutboundEvent::DirectMessage { thread_id, message_id });
     }
 
-    fn load_locked<'a>(&self, slot: &'a mut Option<PersistedStore>) -> Result<&'a mut PersistedStore, StoreError> {
-        if slot.is_none() {
-            let loaded = match fs::File::open(&self.file) {
-                Ok(file) => {
-                    let mut bytes = Vec::new();
-                    file.take((MAX_STORE_BYTES + 1) as u64)
-                        .read_to_end(&mut bytes)
-                        .map_err(|e| StoreError::Io(e.to_string()))?;
-                    if bytes.len() > MAX_STORE_BYTES {
-                        return Err(StoreError::Io("telegram bridge store exceeds size bound".into()));
-                    }
-                    let mut parsed: PersistedStore =
-                        serde_json::from_slice(&bytes).map_err(|e| StoreError::Io(e.to_string()))?;
-                    if parsed.version != STORE_VERSION {
-                        return Err(StoreError::Io("unsupported telegram bridge store version".into()));
-                    }
-                    if let Some(ref token) = parsed.bot_token {
-                        match validate_bot_token(token) {
-                            Ok(valid) => parsed.bot_token = Some(valid),
-                            Err(_) => return Err(StoreError::Io("persisted telegram bot token is malformed".into())),
-                        }
-                    }
-                    parsed
+    fn read_raw_persisted(&self) -> Result<Option<PersistedStore>, StoreError> {
+        match fs::File::open(&self.file) {
+            Ok(file) => {
+                let mut bytes = Vec::new();
+                file.take((MAX_STORE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| StoreError::Io(e.to_string()))?;
+                if bytes.len() > MAX_STORE_BYTES {
+                    return Err(StoreError::Io("telegram bridge store exceeds size bound".into()));
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => PersistedStore::default(),
-                Err(e) => return Err(StoreError::Io(e.to_string())),
-            };
-            *slot = Some(loaded);
+                let parsed: PersistedStore =
+                    serde_json::from_slice(&bytes).map_err(|e| StoreError::Io(e.to_string()))?;
+                if parsed.version != STORE_VERSION {
+                    return Err(StoreError::Io("unsupported telegram bridge store version".into()));
+                }
+                Ok(Some(parsed))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(StoreError::Io(e.to_string())),
         }
-        Ok(slot.as_mut().expect("loaded telegram store"))
     }
 
-    fn persist(&self, doc: &mut PersistedStore) -> Result<(), StoreError> {
+    fn load_locked<'a>(&self, slot: &'a mut Option<LoadedStore>) -> Result<&'a mut LoadedStore, StoreError> {
+        let (doc, unlocked_now) = self.load_locked_raw(slot)?;
+        if unlocked_now {
+            self.wake.notify_waiters();
+        }
+        Ok(doc)
+    }
+
+    fn load_locked_raw<'a>(
+        &self,
+        slot: &'a mut Option<LoadedStore>,
+    ) -> Result<(&'a mut LoadedStore, bool), StoreError> {
+        let secret = self.secret_backend();
+        let mut unlocked_now = false;
+        if slot.is_none() {
+            let loaded = match self.read_raw_persisted()? {
+                None => LoadedStore::default(),
+                Some(parsed) => {
+                    if parsed.bot_token.is_some() && parsed.bot_token_protected.is_some() {
+                        return Err(StoreError::Io(
+                            "telegram bridge store contains both plaintext and protected bot tokens".into(),
+                        ));
+                    }
+                    match (parsed.bot_token.clone(), parsed.bot_token_protected.clone()) {
+                        (None, None) => LoadedStore::from_persisted(parsed, TokenState::None),
+                        (None, Some(protected)) => {
+                            let token_state = match secret.unprotect(&protected) {
+                                Ok(plaintext) => {
+                                    TokenState::Available { plaintext, persisted: PersistedToken::Protected(protected) }
+                                }
+                                Err(err) => {
+                                    TokenState::Locked { reason: err.message().to_owned(), persisted: protected }
+                                }
+                            };
+                            LoadedStore::from_persisted(parsed, token_state)
+                        }
+                        (Some(raw), None) => {
+                            let valid = validate_bot_token(&raw)
+                                .map_err(|_| StoreError::Io("persisted telegram bot token is malformed".into()))?;
+                            if secret.uses_os_protection() {
+                                let protected = secret
+                                    .protect(self.data_dir(), &valid)
+                                    .map_err(|err| StoreError::Secret(err.message().to_owned()))?;
+                                let mut migrated = LoadedStore::from_persisted(
+                                    parsed,
+                                    TokenState::Available {
+                                        plaintext: valid,
+                                        persisted: PersistedToken::Protected(protected.clone()),
+                                    },
+                                );
+                                if let Err(err) = self.persist(&mut migrated) {
+                                    let _ = secret.delete(&protected);
+                                    return Err(err);
+                                }
+                                migrated
+                            } else {
+                                LoadedStore::from_persisted(
+                                    parsed,
+                                    TokenState::Available {
+                                        plaintext: valid.clone(),
+                                        persisted: PersistedToken::PlaintextOwnerOnly(valid),
+                                    },
+                                )
+                            }
+                        }
+                        (Some(_), Some(_)) => unreachable!("dual-field case rejected above"),
+                    }
+                }
+            };
+            *slot = Some(loaded);
+        } else if let Some(doc) = slot.as_mut()
+            && let TokenState::Locked { persisted, .. } = &doc.token
+        {
+            let persisted = persisted.clone();
+            match secret.unprotect(&persisted) {
+                Ok(plaintext) => {
+                    doc.token = TokenState::Available { plaintext, persisted: PersistedToken::Protected(persisted) };
+                    unlocked_now = true;
+                }
+                Err(err) => {
+                    doc.token = TokenState::Locked { reason: err.message().to_owned(), persisted };
+                }
+            }
+        }
+        Ok((slot.as_mut().expect("loaded telegram store"), unlocked_now))
+    }
+
+    fn persist(&self, doc: &mut LoadedStore) -> Result<(), StoreError> {
+        let uses_os_protection = self.secret_backend().uses_os_protection();
         let bytes = loop {
-            let encoded = serde_json::to_vec(doc).map_err(|e| StoreError::Io(e.to_string()))?;
+            let wire = doc.to_persisted(uses_os_protection)?;
+            let encoded = serde_json::to_vec(&wire).map_err(|e| StoreError::Io(e.to_string()))?;
             if encoded.len() <= MAX_STORE_BYTES {
                 break encoded;
             }
@@ -325,24 +277,24 @@ impl TelegramState {
         private_io::write_private(&self.file, &bytes).map_err(|e| StoreError::Io(e.to_string()))
     }
 
-    fn status_from(&self, doc: &PersistedStore, rt: &RuntimeState, now_ms: u64) -> TelegramStatus {
+    fn status_from(&self, doc: &LoadedStore, rt: &RuntimeState, now_ms: u64) -> TelegramStatus {
         let active_pairing = doc.active_pairing.as_ref().and_then(|p| {
             (now_ms <= p.expires_at && p.remaining_attempts > 0)
                 .then_some(PairingPreview { expires_at: p.expires_at, remaining_attempts: p.remaining_attempts })
         });
         TelegramStatus {
-            configured: doc.bot_token.is_some(),
-            enabled: doc.enabled && doc.bot_token.is_some(),
-            running: rt.running,
+            configured: doc.is_configured(),
+            enabled: doc.enabled && doc.is_configured(),
+            running: rt.running && !doc.is_locked(),
             bot_id: doc.bot_id,
             bot_username: doc.bot_username.clone(),
-            masked_token: doc.bot_token.as_deref().map(mask_bot_token),
+            masked_token: doc.masked_token(),
             auto_mirror_new_threads: doc.auto_mirror_new_threads,
             default_chat_id: doc.default_chat_id,
             active_pairing,
             paired_chats: doc.paired_chats.clone(),
             bindings: doc.bindings.clone(),
-            last_error: rt.last_error.clone(),
+            last_error: doc.lock_error().or_else(|| rt.last_error.clone()),
             last_poll_at: rt.last_poll_at,
         }
     }
@@ -355,16 +307,39 @@ impl TelegramState {
     }
 
     pub fn update_config(&self, update: ConfigUpdate, now_ms: u64) -> Result<TelegramStatus, StoreError> {
+        let secret = self.secret_backend();
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        if update.bot_token.is_none() {
+            doc.ensure_unlocked()?;
+        }
+
         let mut next = doc.clone();
         let mut token_changed = false;
         let prev_enabled = next.enabled;
+        let old_protected = doc.protected_token().cloned();
+        let mut newly_created_protected: Option<ProtectedToken> = None;
 
         if let Some((token, bot_id, bot_username)) = update.bot_token {
             let bot_switched = next.bot_id.is_some_and(|prev| prev != bot_id);
-            token_changed = next.bot_token.as_deref() != Some(token.as_str()) || bot_switched;
-            next.bot_token = Some(token);
+            let was_locked = next.is_locked();
+            let same_plaintext = !was_locked && next.plaintext_token() == Some(token.as_str());
+            token_changed = was_locked || !same_plaintext || bot_switched;
+            if !same_plaintext {
+                if secret.uses_os_protection() {
+                    let protected = secret
+                        .protect(self.data_dir(), &token)
+                        .map_err(|err| StoreError::Secret(err.message().to_owned()))?;
+                    newly_created_protected = Some(protected.clone());
+                    next.token =
+                        TokenState::Available { plaintext: token, persisted: PersistedToken::Protected(protected) };
+                } else {
+                    next.token = TokenState::Available {
+                        plaintext: token.clone(),
+                        persisted: PersistedToken::PlaintextOwnerOnly(token),
+                    };
+                }
+            }
             next.bot_id = Some(bot_id);
             next.bot_username = bot_username;
             if token_changed {
@@ -381,7 +356,10 @@ impl TelegramState {
             }
         }
         if let Some(enabled) = update.enabled {
-            if enabled && next.bot_token.is_none() {
+            if enabled && !next.is_configured() {
+                if let Some(created) = newly_created_protected {
+                    let _ = secret.delete(&created);
+                }
                 return Err(StoreError::Invalid("Configure a Telegram bot token before enabling the bridge"));
             }
             next.enabled = enabled;
@@ -393,13 +371,28 @@ impl TelegramState {
             if let Some(cid) = default_chat
                 && !next.paired_chats.iter().any(|c| c.chat_id == cid)
             {
+                if let Some(created) = newly_created_protected {
+                    let _ = secret.delete(&created);
+                }
                 return Err(StoreError::Invalid("defaultChatId must reference a paired Telegram chat"));
             }
             next.default_chat_id = default_chat;
         }
 
-        self.persist(&mut next)?;
+        if let Err(err) = self.persist(&mut next) {
+            if let Some(created) = newly_created_protected {
+                let _ = secret.delete(&created);
+            }
+            return Err(err);
+        }
         *doc = next;
+
+        if let (Some(old), Some(created)) = (old_protected, newly_created_protected)
+            && old != created
+            && let Err(err) = secret.delete(&old)
+        {
+            eprintln!("telegram bridge previous secret cleanup failed: {}", err.message());
+        }
 
         let mut rt = self.runtime.lock().unwrap();
         let enabled_changed = doc.enabled != prev_enabled;
@@ -420,11 +413,22 @@ impl TelegramState {
     }
 
     pub fn delete_config(&self) -> Result<(), StoreError> {
+        let secret = self.secret_backend();
         let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
-        let mut next = PersistedStore::default();
+        let old_protected = if let Some(doc) = slot.as_ref() {
+            doc.protected_token().cloned()
+        } else {
+            self.read_raw_persisted().ok().flatten().and_then(|raw| raw.bot_token_protected)
+        };
+        let mut next = LoadedStore::default();
         self.persist(&mut next)?;
-        *doc = next;
+        *slot = Some(next);
+
+        if let Some(old) = old_protected
+            && let Err(err) = secret.delete(&old)
+        {
+            eprintln!("telegram bridge secret cleanup failed: {}", err.message());
+        }
 
         let mut rt = self.runtime.lock().unwrap();
         rt.config_epoch = rt.config_epoch.wrapping_add(1);
@@ -441,7 +445,8 @@ impl TelegramState {
     pub fn issue_pairing_code(&self, now_ms: u64) -> Result<(PairingChallengeInfo, TelegramStatus), StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
-        if doc.bot_token.is_none() {
+        doc.ensure_unlocked()?;
+        if doc.plaintext_token().is_none() {
             return Err(StoreError::Invalid("Configure a Telegram bot token before creating a pairing code"));
         }
         let code = generate_pairing_code().map_err(|e| StoreError::Io(e.into()))?;
@@ -465,6 +470,7 @@ impl TelegramState {
     pub fn cancel_pairing(&self) -> Result<(), StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
         if doc.active_pairing.is_none() {
             return Ok(());
         }
@@ -484,7 +490,7 @@ impl TelegramState {
     ) -> Result<PairingOutcome, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
-        if !doc.enabled || doc.bot_token.is_none() {
+        if !doc.enabled || doc.plaintext_token().is_none() {
             return Ok(PairingOutcome::NoChallenge);
         }
         {
@@ -542,6 +548,7 @@ impl TelegramState {
     pub fn unpair_chat(&self, chat_id: i64, now_ms: u64) -> Result<TelegramStatus, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
         if !doc.paired_chats.iter().any(|c| c.chat_id == chat_id) {
             return Err(StoreError::NotFound("Paired Telegram chat not found"));
         }
