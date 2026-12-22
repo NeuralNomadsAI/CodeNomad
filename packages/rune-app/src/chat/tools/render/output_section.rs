@@ -332,7 +332,11 @@ pub(super) fn render_output_section(
                             fallback,
                         ));
                     } else {
-                        push_section(block, has_body_content, fallback());
+                        // Keyed on the block's own child: opening the input above must not
+                        // reset the output's scroll position.
+                        let mut section = col().full_width().key(format!("{output_key}-section"));
+                        push_section(&mut section, has_body_content, fallback());
+                        *block = std::mem::replace(block, col()).child(section);
                     }
                 }
             }
