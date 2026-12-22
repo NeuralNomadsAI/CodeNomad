@@ -224,7 +224,8 @@ leave a conversation mid-history and return. Compare three moments:
 
 1. **Before placement:** the [cache lookup](../packages/rune-app/src/chat/session_cache/store.rs)
    checks server, project, workspace, history fence and filter. A readable
-   hit skips [cold prefetch](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail).
+   hit skips the [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+   but can still [prefetch the history window](../packages/rune-app/src/launcher/sessions/select.rs).
    The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
    bookmark and usage. Keep the preview inert: static file chips, suspended
    observers, timeline and image reads, and no departing permissions.
