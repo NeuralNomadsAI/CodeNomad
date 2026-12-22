@@ -289,9 +289,9 @@ pub(super) fn render_output_section(
                         let pane = if shell {
                             tool_card::shell_output_pane(
                                 content,
-                                s.window_size[1],
                                 tool.status == "running" && !active,
                             )
+                            .key(format!("{output_key}-scroll"))
                         } else {
                             tool_card::tool_pane(
                                 content,

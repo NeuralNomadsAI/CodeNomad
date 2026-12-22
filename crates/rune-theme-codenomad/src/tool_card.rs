@@ -302,8 +302,8 @@ fn bounded_tool_pane(content: El, large: bool, max_height: Option<f32>, stick_bo
 /// stays visible, and never less than the compact 15. The window is the reference because the
 /// conversation's own height changes while a prompt is being typed. `follow` keeps the newest
 /// line in view until the reader scrolls up.
-pub fn shell_output_pane(content: El, window_height: f32, follow: bool) -> El {
-    let max_h = (window_height > 0.0).then(|| (window_height * 0.45).max(tool_lines(15)));
+pub fn shell_output_pane(content: El, follow: bool) -> El {
+    let max_h = rune::memo::window_height().map(|h| (h * 0.45).max(tool_lines(15)));
     bounded_tool_pane(content, true, max_h, follow)
 }
 
