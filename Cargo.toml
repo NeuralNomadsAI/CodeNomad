@@ -8,9 +8,9 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "1e46fcb9042bca9597dbc53c7a0294bb809d1920", default-features = false, features = ["embedded-fonts", "accessibility", "animated", "cpu-boot", "desktop-shell", "layer-effects", "macos-standard-menus", "partial-damage", "retained-paint", "text-edit", "virtual-list", "web-browser", "x11", "tooling", "svg", "avif"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1e46fcb9042bca9597dbc53c7a0294bb809d1920", default-features = false, features = ["syntax", "markdown", "mermaid"] }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "1e46fcb9042bca9597dbc53c7a0294bb809d1920" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "ab03fbb16d6923814e0661aef22d581c3004adb3", default-features = false, features = ["embedded-fonts", "accessibility", "animated", "cpu-boot", "desktop-shell", "layer-effects", "macos-standard-menus", "partial-damage", "retained-paint", "text-edit", "virtual-list", "web-browser", "x11", "tooling", "svg", "avif"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ab03fbb16d6923814e0661aef22d581c3004adb3", default-features = false, features = ["syntax", "markdown", "mermaid"] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "ab03fbb16d6923814e0661aef22d581c3004adb3" }
 serde_json = "1"
 codenomad-client = { path = "crates/codenomad-client" }
 rune-theme-codenomad = { path = "crates/rune-theme-codenomad" }
