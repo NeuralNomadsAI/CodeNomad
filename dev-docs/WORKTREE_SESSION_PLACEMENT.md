@@ -165,6 +165,32 @@ The [shutdown fixture](../packages/server-rs/src/opencode_proxy/active_sessions/
 drops the last lease after Tokio's blocking pool closes and checks that
 the registry has zero subscribers, pending releases and watched paths.
 
+#### An active session lookup failed
+
+In the [pre-init fixture](../packages/server-rs/src/opencode_proxy/regression_proxy.rs),
+`ses_pre_init` is running in a checkout but still belongs to the native
+project `"global"`. The Git project list is empty. Compare both requests
+from the main checkout and again from the linked checkout:
+
+| Evidence for `ses_pre_init` | Paginated activity | [Unpaginated activity for cleanup](SESSION_RECOVERY.md#cleanup-stops-before-the-first-post) |
+|---|---|---|
+| The individual session read returns its owned directory. | Running | Running |
+| The read fails with 500 and the directory list contains the session. | HTTP 200, `incomplete: true` | HTTP 502 |
+| The read still fails but all relevant lists finish without the session. | Complete empty map | Complete empty map |
+
+The [fallback](../packages/server-rs/src/opencode_proxy/active_sessions/catalogue.rs)
+answers whether the failed IDs can safely be omitted. When a project
+search leaves IDs unseen, it also searches the service directories of
+the validated checkouts. Look for `order=asc` at the start of each scope.
+The [eight-page budget](../packages/server-rs/src/opencode_proxy/active_sessions/budgets.rs)
+is shared across scopes and continuations. With eight or more checkouts,
+`pre_init_directories` stops before the directory queries because the
+project already used at least one page. Finding an owned match or
+running out of pages before the search finishes leaves the
+[scan](../packages/server-rs/src/opencode_proxy/active_sessions/scan.rs)
+unresolved. In the [stalled lookup case](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions.rs),
+the lists rule out `ses_foreign` and both requests retain `ses_linked`.
+
 #### Which checkout proofs authorize a request?
 
 Non-root strict media reads that reach inventory admission scan fresh
