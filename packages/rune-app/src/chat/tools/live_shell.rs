@@ -7,7 +7,6 @@ use super::{Tool, shell, tool_key};
 use crate::{
     Phase, State,
     backend::Backend,
-    chat::document,
     content::Part,
     history::Row,
     platform,
@@ -15,7 +14,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, Sender, TryRecvError,
-    background_shells::{ShellOutput, ShellOutputError, append_shell_output},
+    background_shells::{ShellOutput, ShellOutputError, append_shell_output, tail_shell_output},
     bounded,
     history::valid_id,
 };
@@ -187,19 +186,18 @@ impl LiveShells {
             .map(|e| e.output.as_str())
     }
 
-    /// The newest live text that fits the card with its command. The card shows the start of a
-    /// text over its display limit, which would hide everything that arrives after it.
-    pub(super) fn tail(&self, key: &str, tool: &Tool) -> Option<String> {
-        let room = document::TOOL_LIMIT.saturating_sub(
-            shell::output(tool)
-                .iter()
-                .map(|part| part.len())
-                .sum::<usize>()
-                + 2,
-        );
-        let (tail, trimmed) = append_shell_output("", self.text(key)?, room);
+    /// The newest live text that fits the card's display `limit` with its command. The card shows
+    /// the start of a longer text, which would hide everything that arrives after it.
+    pub(super) fn tail(&self, key: &str, tool: &Tool, limit: usize) -> Option<&str> {
+        let command = shell::output(tool)
+            .iter()
+            .flat_map(|part| part.encode_utf16())
+            .count();
+        let text = self.text(key)?;
+        // A byte count never understates UTF-16 units; 2 leaves room for the separating newline.
+        let tail = tail_shell_output(text, limit.saturating_sub(command + 2));
         Some(match tail.split_once('\n') {
-            Some((_, whole_lines)) if trimmed && !whole_lines.is_empty() => whole_lines.to_owned(),
+            Some((_, lines)) if tail.len() < text.len() && !lines.trim().is_empty() => lines,
             _ => tail,
         })
     }
