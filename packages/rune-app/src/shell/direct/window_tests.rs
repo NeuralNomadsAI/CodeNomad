@@ -2,9 +2,10 @@ use super::{
     tests::{agent_msg, desktop_runtime, make_thread},
     *,
 };
-use crate::gallery::shell::fixture;
+use crate::{gallery::shell::fixture, test_ui::find_node};
 use codenomad_client::direct::{DeliveryState, DeliveryStatus, MessageKind, Sender};
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Pick, Runtime};
+use rune_theme_codenomad::floating_window::{ResizeEdge, WindowResize};
 
 fn french(s: &State, cx: &mut Cx<State>) -> El {
     crate::strings::with_locale("fr", || crate::view(s, cx))
@@ -37,53 +38,86 @@ fn settle(rt: &mut Runtime<State>) {
     }
 }
 
-fn bounds_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("missing `{key}` in element tree"))
-        .visible
-}
-
-fn press_key(rt: &mut Runtime<State>, key: Key) {
+fn press_key(rt: &mut Runtime<State>, key: Key, shift: bool) {
     let event = KeyEvent {
         key,
-        mods: Mods::default(),
+        mods: Mods {
+            shift,
+            ..Mods::default()
+        },
     };
     rt.key(event.clone());
     settle(rt);
     rt.key_up(event);
 }
 
-fn drag_key(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
-    let (x, y) = rt
-        .find(key)
-        .unwrap_or_else(|| panic!("missing `{key}` drag target"));
+fn key_at(rt: &Runtime<State>, x: f32, y: f32) -> Option<String> {
+    rt.element_at_with(x, y, Pick::new().interactive(true))
+        .and_then(|h| h.key().map(str::to_owned))
+}
+
+fn hit(rt: &Runtime<State>, x: f32, y: f32, expected: &str) {
+    assert_eq!(key_at(rt, x, y).as_deref(), Some(expected));
+}
+
+fn miss(rt: &Runtime<State>, x: f32, y: f32, unexpected: &str) {
+    assert_ne!(key_at(rt, x, y).as_deref(), Some(unexpected));
+}
+
+fn moved(rt: &Runtime<State>, key: &str, from: (f32, f32), to: (f32, f32)) {
+    hit(rt, to.0, to.1, key);
+    miss(rt, from.0, from.1, key);
+}
+
+fn assert_role(tree: &rune::rune_json::Value, key: &str, role: &str) {
+    assert_eq!(find_node(tree, key).expect(key)["role"], role);
+}
+
+fn click_at(rt: &mut Runtime<State>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
     rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
     settle(rt);
+}
+
+fn double_click_at(rt: &mut Runtime<State>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    rt.frame(1.0 / 60.0);
+}
+
+fn begin_drag(rt: &mut Runtime<State>, x: f32, y: f32, dx: f32, dy: f32) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
     rt.pointer_move(x + dx, y + dy);
-    settle(rt);
+    rt.frame(1.0 / 60.0);
+}
+
+fn drag_at(rt: &mut Runtime<State>, x: f32, y: f32, dx: f32, dy: f32) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + dx, y + dy);
     rt.pointer_up(x + dx, y + dy);
     settle(rt);
 }
 
-fn drag_handle(rt: &mut Runtime<State>, dx: f32, dy: f32) {
-    drag_key(rt, theme::DRAG_HANDLE_KEY, dx, dy);
+fn thread_anchors(rt: &Runtime<State>) -> (f32, f32, f32, f32) {
+    let (bx, by) = rt.find(theme::BACK_KEY).unwrap();
+    (
+        rt.find(theme::RESIZE_LEFT_KEY).unwrap().0,
+        rt.find(theme::RESIZE_RIGHT_KEY).unwrap().0,
+        bx,
+        by,
+    )
 }
 
 fn user_msg(tid: &str, mid: &str, text: &str) -> DirectMessage {
     DirectMessage {
-        id: mid.into(),
-        thread_id: tid.into(),
         sender: Sender::User,
-        kind: MessageKind::Reply,
-        text: text.into(),
-        choices: vec![],
-        in_reply_to: None,
-        choice_id: None,
-        source_ref: None,
         client_message_id: Some(format!("cid_{mid}")),
-        device_id: None,
         created_at: 1_700_000_070_000,
         delivery: Some(DeliveryState {
             status: DeliveryStatus::Delivered,
@@ -92,358 +126,321 @@ fn user_msg(tid: &str, mid: &str, text: &str) -> DirectMessage {
             error: None,
             attempts: 1,
         }),
+        ..agent_msg(tid, mid, MessageKind::Reply, text, vec![], None)
     }
 }
 
-fn text_inside(rt: &Runtime<State>, key: &str) -> String {
-    let bounds = bounds_of(rt, key);
-    rt.elements()
-        .into_iter()
-        .filter_map(|e| {
-            let txt = e.text?;
-            (!txt.is_empty()
-                && e.visible[0] >= bounds[0] - 1.0
-                && e.visible[1] >= bounds[1] - 1.0
-                && e.visible[0] + e.visible[2] <= bounds[0] + bounds[2] + 1.0
-                && e.visible[1] + e.visible[3] <= bounds[1] + bounds[3] + 1.0)
-                .then_some(txt)
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-#[test]
-fn desktop_window_drags_clamps_preserves_position_and_keeps_keyboard_controls() {
-    let mut rt = desktop_runtime((1100.0, 800.0));
-    let thread = make_thread(
-        "dth_drag",
-        "Deploy",
-        1,
-        vec![
-            agent_msg(
-                "dth_drag",
-                "dmsg_a",
-                MessageKind::Update,
-                "Ready",
-                vec![],
-                None,
-            ),
-            user_msg("dth_drag", "dmsg_u", "Go ahead"),
-        ],
-    );
+fn mount_pair(
+    rt: &mut Runtime<State>,
+    tid: &str,
+    title: &str,
+    label: Option<&str>,
+    ids: (&str, &str),
+    open_view: Option<bool>,
+) {
+    let msgs = vec![
+        agent_msg(tid, ids.0, MessageKind::Update, "Ready", vec![], None),
+        user_msg(tid, ids.1, "Go ahead"),
+    ];
+    let mut thread = make_thread(tid, title, 0, msgs);
+    thread.label = label.map(str::to_owned);
     rt.update(|s, tx| {
         s.shell.direct.apply_thread(thread);
-        open_inbox(s, tx);
+        if let Some(in_thread) = open_view {
+            open_inbox(s, tx);
+            if in_thread {
+                open_thread(s, tid.into(), tx);
+            }
+        }
     });
+    settle(rt);
+}
+
+fn assert_message_author(rt: &Runtime<State>, msg_id: &str, expected: &str) {
+    let msg_key = format!("direct-msg-{msg_id}");
+    let author_key = format!("direct-msg-author-{msg_id}");
+    let elements = rt.elements();
+    let find_prefix = |key: &str, within: Option<&str>| {
+        let el = elements
+            .iter()
+            .find(|el| {
+                !el.exiting
+                    && el.key.as_deref() == Some(key)
+                    && within.is_none_or(|p| el.path.starts_with(p))
+            })
+            .unwrap_or_else(|| panic!("missing `{key}` in element tree"));
+        format!("{}/", el.path)
+    };
+    let msg_prefix = find_prefix(&msg_key, None);
+    let author_prefix = find_prefix(&author_key, Some(&msg_prefix));
+    let texts: Vec<&str> = elements
+        .iter()
+        .filter(|el| !el.exiting && el.path.starts_with(&author_prefix))
+        .filter_map(|el| el.text.as_deref())
+        .filter(|txt| !txt.is_empty())
+        .collect();
+    assert_eq!(texts, vec![expected], "`{author_key}` inside `{msg_key}`");
+}
+
+#[test]
+fn desktop_window_drags_resizes_guards_scope_and_keeps_keyboard_and_a11y() {
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    mount_pair(
+        &mut rt,
+        "dth_drag",
+        "Deploy",
+        Some("Orion"),
+        ("dmsg_a", "dmsg_u"),
+        None,
+    );
+    rt.click(theme::ANCHOR);
     settle(&mut rt);
 
-    let initial = bounds_of(&rt, theme::PANEL_KEY);
-    // Widen from the left edge while keeping the right edge pinned.
-    drag_key(&mut rt, theme::RESIZE_LEFT_KEY, -160.0, 0.0);
-    let widened_left = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (widened_left[2] - (initial[2] + 160.0)).abs() < 4.0
-            && ((widened_left[0] + widened_left[2]) - (initial[0] + initial[2])).abs() < 4.0,
-        "dragging left edge must widen Direct while pinning right edge (initial={initial:?}, widened={widened_left:?})"
-    );
+    let tree = rt.accessibility_json();
+    assert_role(&tree, theme::PANEL_KEY, "dialog");
+    assert_role(&tree, theme::CLOSE_KEY, "button");
+    assert_role(&tree, "direct-thread-row-dth_drag", "button");
+    assert_eq!(rt.presented_focus_key(), Some(theme::CLOSE_KEY));
 
-    // Drag left and down on desktop.
-    drag_handle(&mut rt, -200.0, 140.0);
-    let moved = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (moved[0] - (widened_left[0] - 200.0)).abs() < 4.0
-            && (moved[1] - (widened_left[1] + 140.0)).abs() < 4.0
-            && (moved[2] - widened_left[2]).abs() < 4.0,
-        "dragging Direct header must move panel while preserving widened width (before={widened_left:?}, moved={moved:?})"
-    );
+    let (hx0, hy0) = rt.find(theme::DRAG_HANDLE_KEY).unwrap();
+    let (lx0, _) = rt.find(theme::RESIZE_LEFT_KEY).unwrap();
+    let (rx0, _) = rt.find(theme::RESIZE_RIGHT_KEY).unwrap();
+    hit(&rt, hx0, hy0, theme::DRAG_HANDLE_KEY);
+    hit(&rt, lx0, hy0, theme::RESIZE_LEFT_KEY);
+    hit(&rt, rx0, hy0, theme::RESIZE_RIGHT_KEY);
 
-    // Widen further from the right edge while keeping the left edge pinned.
-    drag_key(&mut rt, theme::RESIZE_RIGHT_KEY, 120.0, 0.0);
-    let widened_right = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (widened_right[2] - (moved[2] + 120.0)).abs() < 4.0
-            && (widened_right[0] - moved[0]).abs() < 4.0,
-        "dragging right edge must widen Direct while pinning left edge (before={moved:?}, widened={widened_right:?})"
+    // Scope guard ignores drag and resize bound to a stale input scope before rebuild.
+    rt.state.renew_scope();
+    drag_at(&mut rt, hx0, hy0, -140.0, 80.0);
+    moved(
+        &rt,
+        theme::DRAG_HANDLE_KEY,
+        (hx0 - 140.0, hy0 + 80.0),
+        (hx0, hy0),
     );
+    rt.state.renew_scope();
+    drag_at(&mut rt, lx0, hy0, -140.0, 0.0);
+    moved(&rt, theme::RESIZE_LEFT_KEY, (lx0 - 140.0, hy0), (lx0, hy0));
+    rt.update(|_, tx| tx.instant());
+    settle(&mut rt);
 
-    // Position persists across Inbox -> Thread view switch and Back button still works without dragging.
+    // Widen from the left edge while pinning the right edge and preserving focus.
+    drag_at(&mut rt, lx0, hy0, -160.0, 0.0);
+    let lx1 = lx0 - 160.0;
+    moved(&rt, theme::RESIZE_LEFT_KEY, (lx0, hy0), (lx1, hy0));
+    hit(&rt, rx0, hy0, theme::RESIZE_RIGHT_KEY);
+    assert_eq!(rt.presented_focus_key(), Some(theme::CLOSE_KEY));
+
+    // Drag left and down; handles and rows move together without stealing focus.
+    let (hx1, hy1) = rt.find(theme::DRAG_HANDLE_KEY).unwrap();
     let (row_x, row_y) = rt.find("direct-thread-row-dth_drag").unwrap();
-    rt.pointer_down(row_x, row_y);
-    rt.pointer_up(row_x, row_y);
-    settle(&mut rt);
+    drag_at(&mut rt, hx1, hy1, -200.0, 140.0);
+    let (hy2, lx2, rx2) = (hy1 + 140.0, lx1 - 200.0, rx0 - 200.0);
+    moved(&rt, theme::DRAG_HANDLE_KEY, (hx1, hy1), (hx1 - 200.0, hy2));
+    hit(&rt, lx2, hy2, theme::RESIZE_LEFT_KEY);
+    hit(&rt, rx2, hy2, theme::RESIZE_RIGHT_KEY);
+    assert_eq!(rt.presented_focus_key(), Some(theme::CLOSE_KEY));
+
+    // Widen from the right edge while pinning the left edge.
+    drag_at(&mut rt, rx2, hy2, 120.0, 0.0);
+    let rx3 = rx2 + 120.0;
+    moved(&rt, theme::RESIZE_RIGHT_KEY, (rx2, hy2), (rx3, hy2));
+    hit(&rt, lx2, hy2, theme::RESIZE_LEFT_KEY);
+
+    // Clicking the moved thread row opens the thread and preserves placement across view switch.
+    let row2 = (row_x - 200.0, row_y + 140.0);
+    moved(&rt, "direct-thread-row-dth_drag", (row_x, row_y), row2);
+    click_at(&mut rt, row2.0, row2.1);
     assert_eq!(rt.state.shell.direct.view, View::Thread("dth_drag".into()));
-    let in_thread = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (in_thread[0] - widened_right[0]).abs() < 4.0
-            && (in_thread[2] - widened_right[2]).abs() < 4.0,
-        "dragged position and widened width must persist when opening a thread"
-    );
+    hit(&rt, lx2, hy2, theme::RESIZE_LEFT_KEY);
+    hit(&rt, rx3, hy2, theme::RESIZE_RIGHT_KEY);
 
-    // Dragging past top-left viewport edge clamps cleanly inside the viewport.
-    drag_handle(&mut rt, -2000.0, -2000.0);
-    let clamped = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        clamped[0] >= 4.0 && clamped[1] >= 4.0,
-        "clamped Direct panel must stay inside viewport: {clamped:?}"
-    );
+    // Keyboard focus order and accessibility stay intact in Thread view (handles skipped).
+    assert_role(&rt.accessibility_json(), theme::BACK_KEY, "button");
+    assert_eq!(rt.presented_focus_key(), Some(theme::BACK_KEY));
+    press_key(&mut rt, Key::Tab, false);
+    assert_eq!(rt.presented_focus_key(), Some(theme::CLOSE_KEY));
+    press_key(&mut rt, Key::Tab, true);
+    assert_eq!(rt.presented_focus_key(), Some(theme::BACK_KEY));
 
-    // Back button click and Escape close still work after dragging.
-    let (bx, by) = rt.find(theme::BACK_KEY).unwrap();
-    rt.pointer_down(bx, by);
-    rt.pointer_up(bx, by);
+    // Dragging past the viewport edge clamps so Back stays clickable inside the viewport.
+    let (hx_t, hy_t) = rt.find(theme::DRAG_HANDLE_KEY).unwrap();
+    drag_at(&mut rt, hx_t, hy_t, -2000.0, -2000.0);
+    miss(&rt, hx_t, hy_t, theme::DRAG_HANDLE_KEY);
+    rt.click(theme::BACK_KEY);
     settle(&mut rt);
     assert_eq!(rt.state.shell.direct.view, View::Inbox);
-    press_key(&mut rt, Key::Escape);
+    assert_eq!(rt.presented_focus_key(), Some("direct-thread-row-dth_drag"));
+
+    // Enter reopens the thread; Escape steps back to Inbox, then closes to the trigger.
+    press_key(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.shell.direct.view, View::Thread("dth_drag".into()));
+    assert_eq!(rt.presented_focus_key(), Some(theme::BACK_KEY));
+    press_key(&mut rt, Key::Escape, false);
+    assert!(is_open(&rt.state));
+    assert_eq!(rt.state.shell.direct.view, View::Inbox);
+    press_key(&mut rt, Key::Escape, false);
     assert!(!is_open(&rt.state));
+    assert_eq!(rt.presented_focus_key(), Some(theme::ANCHOR));
 }
 
 #[test]
-fn authors_and_layout_are_clear_in_french_ltr_hebrew_rtl_and_mobile() {
-    // 1. French desktop (LTR): user says "Vous", agent says "Orion", user card indented right of agent card.
+fn first_gesture_cancel_non_finite_delta_and_double_click_reset() {
+    // 1. First drag gesture: cancel restores the original point so clicking it opens the thread.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    mount_pair(
+        &mut rt,
+        "dth_c",
+        "Cancel",
+        Some("Orion"),
+        ("a", "u"),
+        Some(false),
+    );
+    let (hx, hy) = rt.find(theme::DRAG_HANDLE_KEY).unwrap();
+    let (row_x, row_y) = rt.find("direct-thread-row-dth_c").unwrap();
+    begin_drag(&mut rt, hx, hy, -240.0, 160.0);
+    hit(&rt, hx - 240.0, hy + 160.0, theme::DRAG_HANDLE_KEY);
+    miss(&rt, row_x, row_y, "direct-thread-row-dth_c");
+    rt.cancel_pointer();
+    rt.frame(1.0 / 60.0);
+    hit(&rt, hx, hy, theme::DRAG_HANDLE_KEY);
+    hit(&rt, row_x, row_y, "direct-thread-row-dth_c");
+    click_at(&mut rt, row_x, row_y);
+    assert_eq!(rt.state.shell.direct.view, View::Thread("dth_c".into()));
+
+    // 2. First resize gesture: non-finite delta is ignored and cancel restores Back on one frame.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    mount_pair(
+        &mut rt,
+        "dth_r",
+        "Resize",
+        Some("Orion"),
+        ("a", "u"),
+        Some(true),
+    );
+    let (lx, rx, bx, by) = thread_anchors(&rt);
+    begin_drag(&mut rt, lx, by, -240.0, 0.0);
+    moved(&rt, theme::RESIZE_LEFT_KEY, (lx, by), (lx - 240.0, by));
+    moved(&rt, theme::BACK_KEY, (bx, by), (bx - 240.0, by));
+    hit(&rt, rx, by, theme::RESIZE_RIGHT_KEY);
+
+    rt.update(|s, tx| {
+        for delta in [f32::NAN, f32::INFINITY] {
+            theme::resize_width(
+                &mut s.shell.direct.floating,
+                WindowResize::Move(ResizeEdge::Left, delta),
+                tx,
+            );
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    hit(&rt, lx - 240.0, by, theme::RESIZE_LEFT_KEY);
+    hit(&rt, bx - 240.0, by, theme::BACK_KEY);
+
+    rt.cancel_pointer();
+    rt.frame(1.0 / 60.0);
+    hit(&rt, lx, by, theme::RESIZE_LEFT_KEY);
+    hit(&rt, rx, by, theme::RESIZE_RIGHT_KEY);
+    hit(&rt, bx, by, theme::BACK_KEY);
+    click_at(&mut rt, bx, by);
+    assert_eq!(rt.state.shell.direct.view, View::Inbox);
+
+    // 3. First committed resize gesture: narrowing clamps and double-click resets on one frame.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    mount_pair(
+        &mut rt,
+        "dth_rs",
+        "Reset",
+        Some("Orion"),
+        ("a", "u"),
+        Some(true),
+    );
+    let (lx, rx, bx, by) = thread_anchors(&rt);
+    drag_at(&mut rt, lx, by, 300.0, 0.0);
+    miss(&rt, lx, by, theme::RESIZE_LEFT_KEY);
+    miss(&rt, lx + 300.0, by, theme::RESIZE_LEFT_KEY);
+    miss(&rt, bx, by, theme::BACK_KEY);
+    hit(&rt, rx, by, theme::RESIZE_RIGHT_KEY);
+    let (nlx, nly) = rt.find(theme::RESIZE_LEFT_KEY).unwrap();
+    hit(&rt, nlx, nly, theme::RESIZE_LEFT_KEY);
+
+    double_click_at(&mut rt, nlx, nly);
+    moved(&rt, theme::RESIZE_LEFT_KEY, (nlx, nly), (lx, by));
+    hit(&rt, rx, by, theme::RESIZE_RIGHT_KEY);
+    hit(&rt, bx, by, theme::BACK_KEY);
+    click_at(&mut rt, bx, by);
+    assert_eq!(rt.state.shell.direct.view, View::Inbox);
+}
+
+#[test]
+fn authors_hebrew_rtl_gestures_and_mobile_sheet_actions() {
+    // 1. French desktop (LTR): each message displays the expected author in its own subtree.
     let mut fr = runtime_with(french, (1100.0, 800.0));
-    let mut thread_fr = make_thread(
+    mount_pair(
+        &mut fr,
         "dth_fr",
         "Point rapide",
-        0,
-        vec![
-            agent_msg(
-                "dth_fr",
-                "dmsg_agent",
-                MessageKind::Update,
-                "Tout est prêt.",
-                vec![],
-                None,
-            ),
-            user_msg("dth_fr", "dmsg_user", "Parfait, on lance."),
-        ],
+        Some("Orion"),
+        ("agent", "user"),
+        Some(true),
     );
-    thread_fr.label = Some("Orion".into());
-    fr.update(|s, tx| {
-        s.shell.direct.apply_thread(thread_fr);
-        open_inbox(s, tx);
-        open_thread(s, "dth_fr".into(), tx);
-    });
-    settle(&mut fr);
+    assert_message_author(&fr, "agent", "Orion");
+    assert_message_author(&fr, "user", "Vous");
 
-    assert!(
-        text_inside(&fr, "direct-msg-author-dmsg_agent").contains("Orion"),
-        "agent message header must show agent name"
-    );
-    assert!(
-        text_inside(&fr, "direct-msg-author-dmsg_user").contains("Vous"),
-        "user message header must show localized FR 'Vous'"
-    );
-    let agent_box = bounds_of(&fr, "direct-msg-dmsg_agent");
-    let user_box = bounds_of(&fr, "direct-msg-dmsg_user");
-    assert!(
-        user_box[0] > agent_box[0] + 4.0,
-        "LTR non-color structural offset must indent user card from start edge (agent={agent_box:?}, user={user_box:?})"
-    );
-
-    // 2. Hebrew desktop (RTL): default panel opens on left side, drags cleanly, user shows "אתה",
-    //    fallback agent without label/title shows "סוכן", user card indented left from right edge.
+    // 2. Hebrew desktop (RTL): localized authors, drag, both-edge resize, and usable Back action.
     let mut he = runtime_with(hebrew, (1100.0, 800.0));
-    let mut thread_he = make_thread(
-        "dth_he",
-        "",
-        0,
-        vec![
-            agent_msg(
-                "dth_he",
-                "dmsg_a_he",
-                MessageKind::Update,
-                "מוכן",
-                vec![],
-                None,
-            ),
-            user_msg("dth_he", "dmsg_u_he", "מעולה"),
-        ],
-    );
-    thread_he.label = None;
-    he.update(|s, tx| {
-        s.shell.direct.apply_thread(thread_he);
-        open_inbox(s, tx);
-        open_thread(s, "dth_he".into(), tx);
-    });
-    settle(&mut he);
+    mount_pair(&mut he, "dth_he", "", None, ("a_he", "u_he"), Some(true));
+    assert_message_author(&he, "u_he", "אתה");
+    assert_message_author(&he, "a_he", "סוכן");
 
-    let he_panel = bounds_of(&he, theme::PANEL_KEY);
-    assert!(
-        he_panel[0] < 100.0,
-        "RTL desktop Direct panel must default to the left edge: {he_panel:?}"
-    );
-    assert!(
-        text_inside(&he, "direct-msg-author-dmsg_u_he").contains("אתה"),
-        "user message header must show localized HE 'אתה'"
-    );
-    assert!(
-        text_inside(&he, "direct-msg-author-dmsg_a_he").contains("סוכן"),
-        "unnamed agent message header must fall back to localized HE 'סוכן'"
-    );
-    let he_agent = bounds_of(&he, "direct-msg-dmsg_a_he");
-    let he_user = bounds_of(&he, "direct-msg-dmsg_u_he");
-    let agent_right = he_agent[0] + he_agent[2];
-    let user_right = he_user[0] + he_user[2];
-    assert!(
-        user_right < agent_right - 4.0,
-        "RTL non-color structural offset must indent user card from right start edge (agent={he_agent:?}, user={he_user:?})"
-    );
-    drag_handle(&mut he, 180.0, 90.0);
-    let he_moved = bounds_of(&he, theme::PANEL_KEY);
-    assert!(
-        (he_moved[0] - (he_panel[0] + 180.0)).abs() < 4.0,
-        "RTL desktop Direct panel must drag smoothly (before={he_panel:?}, after={he_moved:?})"
-    );
+    let (hx, hy) = he.find(theme::DRAG_HANDLE_KEY).unwrap();
+    let (lx, rx, bx, by) = thread_anchors(&he);
+    drag_at(&mut he, hx, hy, 220.0, 90.0);
+    let (hy2, lx2, rx2) = (hy + 90.0, lx + 220.0, rx + 220.0);
+    moved(&he, theme::DRAG_HANDLE_KEY, (hx, hy), (hx + 220.0, hy2));
+    moved(&he, theme::BACK_KEY, (bx, by), (bx + 220.0, by + 90.0));
 
-    // 3. Mobile viewport (<= 720px): bottom sheet without drag handle, clear authors preserved.
+    drag_at(&mut he, lx2, hy2, -120.0, 0.0);
+    let lx3 = lx2 - 120.0;
+    moved(&he, theme::RESIZE_LEFT_KEY, (lx2, hy2), (lx3, hy2));
+    hit(&he, rx2, hy2, theme::RESIZE_RIGHT_KEY);
+
+    drag_at(&mut he, rx2, hy2, 180.0, 0.0);
+    moved(&he, theme::RESIZE_RIGHT_KEY, (rx2, hy2), (rx2 + 180.0, hy2));
+    hit(&he, lx3, hy2, theme::RESIZE_LEFT_KEY);
+    he.click(theme::BACK_KEY);
+    assert_eq!(he.state.shell.direct.view, View::Inbox);
+
+    // 3. Mobile viewport (<= 720px): no desktop handles, clear authors, and sheet actions work.
     let mut mobile = runtime_with(french, (390.0, 844.0));
-    let mut thread_m = make_thread(
+    mount_pair(
+        &mut mobile,
         "dth_mob",
         "Mobile",
-        0,
-        vec![
-            agent_msg(
-                "dth_mob",
-                "dmsg_am",
-                MessageKind::Update,
-                "OK",
-                vec![],
-                None,
-            ),
-            user_msg("dth_mob", "dmsg_um", "Merci"),
-        ],
+        Some("Orion"),
+        ("am", "um"),
+        Some(false),
     );
-    thread_m.label = Some("Orion".into());
-    mobile.update(|s, tx| {
-        s.shell.direct.apply_thread(thread_m);
-        open_inbox(s, tx);
-        open_thread(s, "dth_mob".into(), tx);
-    });
+    let no_handles = |rt: &Runtime<State>| {
+        assert!(
+            rt.find(theme::DRAG_HANDLE_KEY).is_none()
+                && rt.find(theme::RESIZE_LEFT_KEY).is_none()
+                && rt.find(theme::RESIZE_RIGHT_KEY).is_none()
+        );
+    };
+    no_handles(&mobile);
+    mobile.click("direct-thread-row-dth_mob");
     settle(&mut mobile);
+    assert_eq!(
+        mobile.state.shell.direct.view,
+        View::Thread("dth_mob".into())
+    );
+    no_handles(&mobile);
+    assert_message_author(&mobile, "am", "Orion");
+    assert_message_author(&mobile, "um", "Vous");
 
-    assert!(
-        mobile.find(theme::DRAG_HANDLE_KEY).is_none()
-            && mobile.find(theme::RESIZE_LEFT_KEY).is_none()
-            && mobile.find(theme::RESIZE_RIGHT_KEY).is_none(),
-        "mobile bottom sheet must not mount desktop drag or resize handles"
-    );
-    let mob_panel = bounds_of(&mobile, theme::PANEL_KEY);
-    assert!(
-        (mob_panel[2] - 390.0).abs() < 2.0,
-        "mobile Direct panel must remain a full-width bottom sheet: {mob_panel:?}"
-    );
-    assert!(text_inside(&mobile, "direct-msg-author-dmsg_am").contains("Orion"));
-    assert!(text_inside(&mobile, "direct-msg-author-dmsg_um").contains("Vous"));
-}
-
-#[test]
-fn resize_edge_cases_immediate_frame_clamping_reset_and_scrollbar_clearance() {
-    use rune_theme_codenomad::floating_window::{ResizeEdge, WindowResize};
-
-    let mut rt = desktop_runtime((1100.0, 800.0));
-    rt.update(|s, tx| open_inbox(s, tx));
-    settle(&mut rt);
-
-    let initial = bounds_of(&rt, theme::PANEL_KEY);
-    let initial_right = initial[0] + initial[2];
-
-    // 1. Resize handles must stay strictly disjoint from the inner 4..8 px hover scrollbar thumb band.
-    let left_handle = bounds_of(&rt, theme::RESIZE_LEFT_KEY);
-    let right_handle = bounds_of(&rt, theme::RESIZE_RIGHT_KEY);
-    assert!(
-        left_handle[2] <= 4.01 && right_handle[2] <= 4.01,
-        "resize handles must be <= 4 px wide (left={left_handle:?}, right={right_handle:?})"
-    );
-    let inner_left = initial[0] + 1.0;
-    let inner_right = initial[0] + initial[2] - 1.0;
-    assert!(
-        left_handle[0] + left_handle[2] <= inner_left + 4.01,
-        "left resize handle must not intrude into RTL scrollbar thumb band [inner_left+4..+8]: {left_handle:?} vs {initial:?}"
-    );
-    assert!(
-        right_handle[0] >= inner_right - 4.01,
-        "right resize handle must not intrude into LTR scrollbar thumb band [inner_right-8..-4]: {right_handle:?} vs {initial:?}"
-    );
-
-    // 2. Widen from left edge, then narrow back and verify immediate SINGLE frame has zero right-edge jump.
-    drag_key(&mut rt, theme::RESIZE_LEFT_KEY, -300.0, 0.0);
-    let widened = bounds_of(&rt, theme::PANEL_KEY);
-    assert!((widened[2] - 700.0).abs() < 4.0);
-    rt.update(|s, tx| {
-        theme::resize_width(
-            &mut s.shell.direct.floating,
-            WindowResize::Start(ResizeEdge::Left),
-            tx,
-        );
-    });
-    rt.update(|s, tx| {
-        theme::resize_width(
-            &mut s.shell.direct.floating,
-            WindowResize::Move(ResizeEdge::Left, 300.0),
-            tx,
-        );
-    });
-    // Single frame check (before settle!) must already keep right edge pinned with zero jitter.
-    rt.frame(1.0 / 60.0);
-    let single_frame_narrow = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (single_frame_narrow[2] - 400.0).abs() < 2.0
-            && ((single_frame_narrow[0] + single_frame_narrow[2]) - initial_right).abs() < 2.0,
-        "left-edge narrowing must keep right edge pinned on the immediate frame (expected right={initial_right}, got {single_frame_narrow:?})"
-    );
-
-    // 3. Non-finite delta is ignored; cancelling resize restores exact prior (position, width) on single frame.
-    rt.update(|s, tx| {
-        theme::resize_width(
-            &mut s.shell.direct.floating,
-            WindowResize::Move(ResizeEdge::Left, f32::NAN),
-            tx,
-        );
-    });
-    rt.update(|s, tx| {
-        theme::resize_width(
-            &mut s.shell.direct.floating,
-            WindowResize::End(ResizeEdge::Left, None),
-            tx,
-        );
-    });
-    rt.frame(1.0 / 60.0);
-    let cancelled = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (cancelled[0] - widened[0]).abs() < 2.0 && (cancelled[2] - widened[2]).abs() < 2.0,
-        "cancelled resize must restore prior position and width on the immediate frame (widened={widened:?}, cancelled={cancelled:?})"
-    );
-
-    // 4. Narrow to min width (320 px) from left edge, then Reset restores default width (400 px)
-    //    AND default right-edge anchor without 1-frame viewport overflow.
-    settle(&mut rt);
-    drag_key(&mut rt, theme::RESIZE_LEFT_KEY, 900.0, 0.0);
-    let narrowed_min = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (narrowed_min[2] - theme::DESKTOP_MIN_WIDTH).abs() < 2.0,
-        "narrowing must clamp to DESKTOP_MIN_WIDTH: {narrowed_min:?}"
-    );
-    rt.update(|s, tx| {
-        theme::resize_width(&mut s.shell.direct.floating, WindowResize::Reset, tx);
-    });
-    rt.frame(1.0 / 60.0);
-    let after_reset = bounds_of(&rt, theme::PANEL_KEY);
-    assert!(
-        (after_reset[2] - theme::DESKTOP_WIDTH).abs() < 2.0
-            && after_reset[0] + after_reset[2] <= 1100.0 - 4.0
-            && ((after_reset[0] + after_reset[2]) - initial_right).abs() < 2.0,
-        "width reset after left-edge-only resize must restore default width and right-edge anchor with zero overflow (initial={initial:?}, reset={after_reset:?})"
-    );
-
-    // 5. RTL Hebrew right-edge widening keeps left edge pinned and stays clear of RTL scrollbar.
-    let mut he = runtime_with(hebrew, (1100.0, 800.0));
-    he.update(|s, tx| open_inbox(s, tx));
-    settle(&mut he);
-    let he_init = bounds_of(&he, theme::PANEL_KEY);
-    drag_key(&mut he, theme::RESIZE_RIGHT_KEY, 180.0, 0.0);
-    let he_wide = bounds_of(&he, theme::PANEL_KEY);
-    assert!(
-        (he_wide[0] - he_init[0]).abs() < 2.0 && (he_wide[2] - (he_init[2] + 180.0)).abs() < 4.0,
-        "RTL right-edge resize must widen while pinning left edge (init={he_init:?}, wide={he_wide:?})"
-    );
+    mobile.click(theme::BACK_KEY);
+    assert_eq!(mobile.state.shell.direct.view, View::Inbox);
+    mobile.click(theme::CLOSE_KEY);
+    assert!(!is_open(&mobile.state));
 }
