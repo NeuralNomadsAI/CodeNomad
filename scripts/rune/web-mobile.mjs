@@ -7,7 +7,7 @@ import {launchOwnedChromium} from './web-chromium.mjs'
 import {bundleAssetPaths,privateChromiumEnv} from './web-workspace-policy.mjs'
 import {isExpectedWaitError, now, withBudget} from './web-budget.mjs'
 import {navigatePair} from './web-live.mjs'
-import {movedTowardOlderHistory} from './web-mobile-scroll.mjs'
+import {waitMovedTowardOlderHistory} from './web-mobile-scroll.mjs'
 import {installPngReader} from './png-pixels.mjs'
 
 const profile = JSON.parse(await readFile(new URL('../../crates/codenomad-desktop-webview/assets/browser-emulation.json', import.meta.url)))
@@ -346,23 +346,10 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
         }
         requestAnimationFrame(frame)
       })))
-      // Post-scroll accessibility mirror updates flush off-rAF after scroll settle and idle timeout.
-      let after = [], moved = false
-      const settleDeadline = now() + 1500
-      while (now() < settleDeadline) {
-        const sample = await withBudget(Math.min(settleDeadline, now() + 250), 'touchScroll mirror', () => rowSample())
-          .catch(err => { if (isExpectedWaitError(err)) return null; throw err })
-        if (sample) {
-          after = sample
-          if (movedTowardOlderHistory(before, sample)) {
-            moved = true
-            break
-          }
-        }
-        const wait = Math.min(25, settleDeadline - now())
-        if (wait <= 0) break
-        await page.waitForTimeout(wait)
-      }
+      const {moved, after} = await waitMovedTowardOlderHistory(before, rowSample, {
+        label: 'touchScroll mirror',
+        wait: ms => page.waitForTimeout(ms),
+      })
       const latest = await withBudget(now() + 5000, 'touchScroll latest', () => center(role('button', labels.latest)))
       await withBudget(now() + 5000, 'touchScroll tap latest', () => page.touchscreen.tap(latest.x, latest.y))
       return {moved,before,after,frameP95Ms:frames[Math.floor(frames.length*0.95)]}
