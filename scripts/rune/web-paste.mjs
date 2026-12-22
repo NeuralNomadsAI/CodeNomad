@@ -85,76 +85,189 @@ export async function mobileMoreActions(page, messages, press, project) {
 }
 
 export async function longPaste(page, messages) {
-  const field = page.locator('textarea:focus')
+  const mirror = page.locator('[data-rune-a11y]')
+  const promptLabel = messages['rune.prompt']
+  const composer = mirror.getByRole('group', {name: promptLabel, exact: true})
+  const conversation = mirror.getByRole('region', {
+    name: messages['settings.voice.conversation.title'],
+    exact: true,
+  })
+  const more = composer.getByRole('button', {name: messages['messageItem.actions.more'], exact: true})
+  const menu = mirror.getByRole('menu', {name: messages['messageItem.actions.more'], exact: true})
+  const sendButton = composer.getByRole('button', {name: messages['promptInput.overlay.send'], exact: true})
+  const sendEnabled = composer.getByRole('button', {
+    name: messages['promptInput.overlay.send'],
+    exact: true,
+    disabled: false,
+  })
+  const field = page.locator('textarea:focus').and(page.getByRole('textbox', {name: promptLabel, exact: true}))
+  const touch = await page.evaluate(() => matchMedia('(pointer:coarse)').matches)
+  const pointer = (x, y) => (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
   const text = `Fixture web @./literal [pasted #8] 🦀 ${'contenu '.repeat(24)}fin`
   const initial = 'avant retirer après'
   const token = 'avant [pasted #9] après'
-  const expectDraft = value => page.waitForFunction(text => document.activeElement?.value === text, value)
+  const imageCaret = 6
+  const draftWithImage = `${token.slice(0, imageCaret)}[Image #1]${token.slice(imageCaret)}`
+  const expanded = `avant [Image #1]${text} après`
+  const imageBytes = Buffer.from(png, 'base64').length
+  const imageDetail = messages['promptInput.attachFiles.deviceDetail']
+    .replace('{name}', 'clipboard.png')
+    .replace('{bytes}', String(imageBytes))
+  const chip = composer.getByText(`${messages['messagePart.pastedText.summary']} #9`, {exact: true})
+  const imageChip = composer.getByText(`${imageDetail} ([Image #1])`, {exact: true})
+  const anyImageMention = composer.getByText('clipboard.png')
+  const refused = composer.getByRole('alert').filter({
+    hasText: new RegExp(`^\\s*${RegExp.escape(messages['promptInput.send.errorTitle'])}\\s*$`, 'u'),
+  })
+  const sent = conversation.getByText(expanded, {exact: true})
+  const sentImage = conversation.getByText('clipboard.png', {exact: true})
   const present = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  await field.fill(initial)
-  await expectDraft(initial)
-  await field.evaluate(el => el.setSelectionRange(6, 13))
-  await present()
-  assert(await field.evaluate((el, {text, png}) => {
-    const clipboardData = new DataTransfer()
-    clipboardData.setData('text/plain', text)
-    clipboardData.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'capture.png', {type:'image/png'}))
-    return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}))
-  }, {text, png}), 'Rune must handle both formats in one browser paste event')
-  await expectDraft(token)
-  const chip = page.getByText(`${messages['messagePart.pastedText.summary']} #9`, {exact: true})
-  const image = page.getByText('clipboard.png', {exact: true})
-  await chip.waitFor({state: 'attached'})
-  await image.waitFor({state: 'attached'})
-  const mac = process.platform === 'darwin'
-  await page.keyboard.press(mac ? 'Meta+z' : 'Control+z')
-  await expectDraft(initial)
-  await page.keyboard.press(mac ? 'Meta+Shift+z' : 'Control+Shift+z')
-  await expectDraft(token)
-  await page.keyboard.press('Enter')
-  const sent = page.getByText(`avant ${text} après`, {exact: true})
-  await sent.waitFor({state: 'attached'})
-  await expectDraft('')
-  await field.fill('nouveau brouillon')
-  await expectDraft('nouveau brouillon')
-  const refused = page.getByText(messages['promptInput.send.errorTitle'], {exact:true})
-  assert.equal(await refused.count(), 0, 'The new draft must be entered before the first receipt')
-  await refused.waitFor()
-  await sent.waitFor({state:'detached'})
-  await expectDraft('nouveau brouillon')
-  const composer = page.getByRole('group', {name: messages['rune.prompt'], exact:true})
-  const more = composer.getByRole('button', {name: messages['messageItem.actions.more'], exact:true})
-  const click = async locator => {
+  const expectFocusedDraft = value => page.waitForFunction(
+    ({label, text}) => {
+      const el = document.activeElement
+      return el?.tagName === 'TEXTAREA' && el.getAttribute('aria-label') === label && el.value === text
+    },
+    {label: promptLabel, text: value},
+  )
+  const expectComposerText = expected => page.waitForFunction(
+    ({label, expected}) => {
+      const proxy = [...document.querySelectorAll('textarea')]
+        .find(el => !el.inert && !el.closest('[data-rune-a11y]') && el.getAttribute('aria-label') === label)
+      const mirrored = [...document.querySelectorAll('[data-rune-a11y] [role="textbox"], [data-rune-a11y] textarea')]
+        .find(el => el.getAttribute('aria-label') === label)
+      if (!proxy && !mirrored) return false
+      if (proxy && proxy.value !== expected) return false
+      if (mirrored && (mirrored.value ?? mirrored.textContent) !== expected) return false
+      return true
+    },
+    {label: promptLabel, expected},
+  )
+  const focusComposer = async () => {
+    if (await field.count()) return
     await present()
-    const {x, y, width, height} = await locator.boundingBox()
-    await page.mouse.click(x + width / 2, y + height / 2)
+    const group = await composer.boundingBox()
+    const action = await sendButton.boundingBox()
+    assert(group && action && action.y > group.y, 'Composer field must have a visible area above its actions')
+    await pointer(group.x + group.width / 2, (group.y + action.y) / 2)
+    await field.waitFor({state: 'attached'})
+  }
+  const dispatchPaste = payload => field.evaluate((el, {text, png}) => {
+    const clipboardData = new DataTransfer()
+    if (text !== undefined) clipboardData.setData('text/plain', text)
+    if (png !== undefined) {
+      clipboardData.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'capture.png', {type: 'image/png'}))
+    }
+    return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}))
+  }, payload)
+  const click = async locator => {
+    await locator.waitFor({state: 'attached'})
+    await present()
+    const box = await locator.boundingBox()
+    assert(box, 'Interactive target must expose its drawn bounds')
+    await pointer(box.x + box.width / 2, box.y + box.height / 2)
   }
   const press = async name => {
     await click(more)
-    const item = page.getByRole('menuitem', {name: messages[`promptInput.history.${name}AriaLabel`], exact:true})
-    await item.waitFor({state:'attached'})
+    await menu.waitFor({state: 'attached'})
+    const item = menu.getByRole('menuitem', {
+      name: messages[`promptInput.history.${name}AriaLabel`],
+      exact: true,
+      disabled: false,
+    })
     await click(item)
-    await item.waitFor({state:'detached'})
+    await menu.waitFor({state: 'detached'})
   }
-  const expectRecalled = value => page.waitForFunction(text => document.querySelector('textarea')?.value === text, value)
-  await press('previous')
-  await expectRecalled(token)
-  await chip.waitFor({state:'attached'})
-  await image.waitFor({state:'attached'})
-  await press('next')
-  await expectRecalled('nouveau brouillon')
-  await press('previous')
-  await expectRecalled(token)
-  assert.equal(await sent.count(), 0, 'Browsing history must not send a prompt')
-  await click(page.getByRole('button', {name: messages['promptInput.overlay.send'], exact:true}))
-  await sent.waitFor({state:'attached'})
-  assert.equal(await sent.count(), 1)
-  await chip.waitFor({state: 'detached'})
-  await refused.waitFor({state: 'detached'})
+
+  // Mixed rich text + preview bitmap replaces the selection with the pasted-text token and ignores the bitmap.
+  await field.fill(initial)
+  await expectFocusedDraft(initial)
+  await field.evaluate(el => el.setSelectionRange(6, 13))
   await present()
-  const group = await composer.boundingBox()
-  await page.mouse.click(group.x + group.width / 2, group.y + 24)
-  await expectDraft('nouveau brouillon')
-  return {insertedAtSelection: true, undo: true, retainedPng: true, recalledAfterRefusal: true,
-    nextDraftIntact: true, expandedExactlyOnce: true}
+  assert(await dispatchPaste({text, png}), 'Rune must handle a mixed text and image browser paste event')
+  await expectFocusedDraft(token)
+  await chip.waitFor({state: 'attached'})
+  await present()
+  assert.equal(await anyImageMention.count(), 0, 'Mixed text and image paste must ignore the preview bitmap')
+  assert.equal(await composer.getByRole('alert').count(), 0, 'Mixed text and image paste must not raise a device notice')
+
+  // Undo and redo restore the original text and re-apply the pasted-text token without attaching the bitmap.
+  const mac = process.platform === 'darwin'
+  await page.keyboard.press(mac ? 'Meta+z' : 'Control+z')
+  await expectFocusedDraft(initial)
+  await chip.waitFor({state: 'detached'})
+  await page.keyboard.press(mac ? 'Meta+Shift+z' : 'Control+Shift+z')
+  await expectFocusedDraft(token)
+  await chip.waitFor({state: 'attached'})
+  assert.equal(await anyImageMention.count(), 0, 'Redo must not attach an ignored bitmap')
+
+  // A separate PNG-only paste at a known caret in the same draft attaches one clipboard.png with [Image #1].
+  await field.evaluate((el, caret) => el.setSelectionRange(caret, caret), imageCaret)
+  await present()
+  assert.deepEqual(
+    await field.evaluate(el => [el.selectionStart, el.selectionEnd]),
+    [imageCaret, imageCaret],
+    'Caret must stay at the known offset before pasting the PNG',
+  )
+  assert(await dispatchPaste({png}), 'Rune must handle a PNG-only browser paste event')
+  await expectFocusedDraft(draftWithImage)
+  await imageChip.waitFor({state: 'attached'})
+  await chip.waitFor({state: 'attached'})
+  assert.equal(await anyImageMention.count(), 1, 'PNG-only paste must attach a single clipboard.png chip')
+  assert.equal(await composer.getByRole('alert').count(), 0, 'PNG-only paste must not raise a device notice')
+
+  // Optimistic send expands the pasted token and attaches clipboard.png; entering a new draft precedes refusal.
+  await page.keyboard.press('Enter')
+  await sent.waitFor({state: 'attached'})
+  await sentImage.waitFor({state: 'attached'})
+  await chip.waitFor({state: 'detached'})
+  await imageChip.waitFor({state: 'detached'})
+  await expectComposerText('')
+  await focusComposer()
+  await field.fill('nouveau brouillon')
+  await expectFocusedDraft('nouveau brouillon')
+  assert.equal(await refused.count(), 0, 'The new draft must be entered before the first receipt')
+  await refused.waitFor({state: 'attached'})
+  await sent.waitFor({state: 'detached'})
+  await sentImage.waitFor({state: 'detached'})
+  await expectComposerText('nouveau brouillon')
+
+  // Recall via the real history menu restores the pasted token and PNG chip, and Next restores the new draft.
+  await press('previous')
+  await expectComposerText(draftWithImage)
+  await chip.waitFor({state: 'attached'})
+  await imageChip.waitFor({state: 'attached'})
+  assert.equal(await anyImageMention.count(), 1, 'Recalled draft must retain a single clipboard.png chip')
+  await press('next')
+  await expectComposerText('nouveau brouillon')
+  await chip.waitFor({state: 'detached'})
+  await imageChip.waitFor({state: 'detached'})
+  await press('previous')
+  await expectComposerText(draftWithImage)
+  await chip.waitFor({state: 'attached'})
+  await imageChip.waitFor({state: 'attached'})
+  assert.equal(await sent.count(), 0, 'Browsing history must not send a prompt')
+  assert.equal(await sentImage.count(), 0, 'Browsing history must not send an attachment')
+
+  // Resending expands tokens once, delivers clipboard.png, clears the error, and restores the new draft.
+  await click(sendEnabled)
+  await sent.waitFor({state: 'attached'})
+  await sentImage.waitFor({state: 'attached'})
+  assert.equal(await sent.count(), 1, 'Resent prompt must appear once with expanded tokens')
+  assert.equal(await sentImage.count(), 1, 'Resent prompt must carry a single clipboard.png attachment')
+  await chip.waitFor({state: 'detached'})
+  await imageChip.waitFor({state: 'detached'})
+  await refused.waitFor({state: 'detached'})
+  await expectComposerText('nouveau brouillon')
+  await focusComposer()
+  await expectFocusedDraft('nouveau brouillon')
+  return {
+    insertedAtSelection: true,
+    ignoredMixedBitmap: true,
+    undo: true,
+    imageMarkerAtCaret: true,
+    retainedPng: true,
+    recalledAfterRefusal: true,
+    nextDraftIntact: true,
+    expandedExactlyOnce: true,
+  }
 }
