@@ -174,6 +174,7 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
 
 ### Project occurrences
 
+- For a [browser tab recovering after a server restart](RUNE_WEB.md#the-server-restarts-while-session-search-is-open), compare the workspace ID in the history request with the IDs of other tabs on the same folder.
 - Each tab owns its selection, draft and view state. New tabs start at Browse;
   opening a folder or SideCar fills the selected empty slot. Closing the active
   tab selects the last visited surviving tab, then an adjacent tab if needed.
