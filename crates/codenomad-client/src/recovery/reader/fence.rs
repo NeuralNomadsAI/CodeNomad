@@ -80,7 +80,6 @@ pub(super) enum PageFailure {
 
 #[derive(Clone, Copy)]
 pub(super) enum Fence<'a> {
-    Live(u64),
     History(u64),
     Navigation(u64, u64),
     Cold {
@@ -92,7 +91,6 @@ pub(super) enum Fence<'a> {
 impl Fence<'_> {
     pub(super) fn valid(self, wire: &stream::State) -> bool {
         match self {
-            Self::Live(stamp) => wire.valid(stamp),
             Self::History(revision) => wire.history_current(revision),
             Self::Navigation(revision, interruption) => {
                 wire.history_current(revision)
@@ -174,8 +172,6 @@ pub(super) enum SyncAdmission {
 pub(super) struct SyncAdmissionInput {
     pub(super) reused_or_cold_fence: bool,
     pub(super) historical_target: bool,
-    pub(super) preview_tail: bool,
-    pub(super) status_cancelled: bool,
     pub(super) page_has_newer: bool,
     pub(super) wire_history_current: bool,
     pub(super) wire_valid_stamp: bool,
@@ -193,14 +189,12 @@ pub(super) fn decide_sync_admission(input: SyncAdmissionInput) -> SyncAdmission 
     } else if input.historical_target && input.page_has_newer {
         input.wire_history_current
     } else {
-        !input.status_cancelled && input.wire_valid_stamp && input.rx_empty
+        input.wire_valid_stamp && input.rx_empty
     };
     if quiescent {
         return SyncAdmission::Quiescent;
     }
     let streaming_admitted = !input.historical_target
-        && !input.preview_tail
-        && !input.status_cancelled
         && input.wire_history_current
         && input.cold_boundary_current
         && !input.page_has_newer;

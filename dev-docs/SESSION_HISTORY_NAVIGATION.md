@@ -205,7 +205,8 @@ For an already open conversation, distinguish two [reader actions](../packages/r
 - When **Latest** needs a fresh read, `jump_latest` targets `JumpLatest`
   and records the scroll sequence. That path can show a
   [temporary latest page](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs)
-  through `preview_latest`.
+  through `preview_latest`. The window is then admitted even while the reply
+  streams, so live updates resume right after that single read.
 
 ### Busy-session revert recovery
 
