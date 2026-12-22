@@ -21,7 +21,9 @@ plugins for all desktop jobs. The desktop matrix publishes the Windows x64 setup
 executable, macOS x64 and arm64 `.app.tar.gz`, and Linux x64 and arm64 AppImages.
 Linux x64 builds on `ubuntu-22.04` with a `GLIBC_2.35` ceiling; arm64 builds on
 `ubuntu-24.04-arm` with a `GLIBC_2.39` ceiling. `readelf --version-info` checks
-both bundled binaries before assembly. Android arm64 is optional. Its APK enters
+both bundled binaries before assembly. The [shared stable and preview workflows](RUNE_SWITCHOVER.md#packages-are-uploaded-but-the-release-is-still-a-draft)
+require the Android arm64 APK. A direct **Rune Stable Release** dispatch
+can omit Android with `include_android: false`. The APK enters
 the update feed when it is signed with the Android release keystore
 (`ANDROID_SIGNED`) and updater signing keys are configured (`HAS_UPDATER_KEYS`).
 
