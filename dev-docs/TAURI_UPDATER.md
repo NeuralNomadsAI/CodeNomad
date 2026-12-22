@@ -144,7 +144,8 @@ Before retrying a submission, trace the same package ID and version:
    in `latest-rune.json`.
    For a [direct Stable run](../.github/workflows/reusable-rune-release.yml)
    reusing a published release, check the selected release ID, tag and
-   installer template together. The [resolver tests](../scripts/winget/resolve-release-asset.test.cjs)
+   installer template together. For `rune-v` tags, the
+   [resolver tests](../scripts/winget/resolve-release-asset.test.cjs)
    check the exact setup name even when an override matches a different file.
    `rune-v1.x` selects `CodeNomad-Rune-windows-x64-{version}-setup.exe`
    and its dedicated package.
