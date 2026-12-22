@@ -12,7 +12,7 @@ Service workers stay disabled in remote previews.
 
 Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in your system browser, where the address refers to your device. To preview it on the project’s server, choose **Open web preview** and enter the URL there.
 
-Save unsent form entries and other page work before closing the preview. **Open here** also closes the live page if the preview is floating or the destination uses another server.
+Save unsent forms and other page work before closing the preview or choosing **Open here**. Moving a floating preview, switching servers or reconnecting a remote preview can reload the page.
 
 On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Dock in conversation** or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agents can use the preview even when its floating window is minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked. Detaching and docking keep the page running, including unsent form entries, selected files and the agent’s browser tab.
 

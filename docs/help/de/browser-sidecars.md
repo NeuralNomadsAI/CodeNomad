@@ -12,7 +12,7 @@ Service Worker bleiben in entfernten Vorschauen deaktiviert.
 
 Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn im Systembrowser. Dort verweist die Adresse auf Ihr Gerät. Für eine Vorschau auf dem Projektserver wählen Sie **Web-Vorschau öffnen** und geben die URL dort ein.
 
-Speichern Sie Ihre Arbeit einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen. Auch **Hier öffnen** beendet die laufende Seite, wenn die Vorschau in einem schwebenden Fenster läuft oder der Ziel-Tab einen anderen Server verwendet.
+Speichern Sie Ihre Arbeit einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen oder **Hier öffnen** wählen. Beim Übertragen einer schwebenden Vorschau, beim Serverwechsel oder beim erneuten Verbinden einer Remote-Vorschau kann die Seite neu geladen werden.
 
 Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie **In Unterhaltung andocken** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Agenten können die Vorschau auch bei minimiertem Fenster verwenden. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar. Beim Abdocken und Andocken bleiben die Seite, ungesendete Formulareingaben, ausgewählte Dateien und der Browser-Tab des Agenten erhalten.
 

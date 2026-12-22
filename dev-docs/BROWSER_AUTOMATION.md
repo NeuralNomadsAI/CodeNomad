@@ -322,8 +322,8 @@ restarting A on another port, A can still go Back to `/a`.
 Close and reopen the preview in one tab, then restart the app. The first
 reopen can use the [session entry](../packages/rune-app/src/preview/session.rs).
 Closing the owning tab instead [evicts that entry](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
-unless another tab still has the preview selected.
-For the second, compare the history revision with `saved_preview_history`
+unless [another tab still has the preview selected](../packages/rune-app/src/preview/tests/lifecycle.rs).
+After restart, compare the history revision with `saved_preview_history`
 and `attempted_preview_history` in the
 [window writer](../packages/rune-app/src/workspace/persistence/preview_history.rs).
 
@@ -397,7 +397,9 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
 ownership to the requesting tab. If the preview was detached, the transfer
 closes the floating guest and its children and opens a docked preview.
 On the same server, an already docked direct preview can keep the live
-form and its children. [Changing servers](#a-closed-preview-reopens-at-an-unexpected-address)
+form and its children. A [proxy](../packages/rune-app/src/preview/state.rs)
+needs the same connection to reuse its content address.
+[Changing servers](#a-closed-preview-reopens-at-an-unexpected-address)
 closes that page and selects the destination server's history.
 
 **`tabID`, invalidation and isolation.**

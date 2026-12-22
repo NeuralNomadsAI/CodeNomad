@@ -12,7 +12,7 @@ Los service workers permanecen desactivados en las vistas previas remotas.
 
 Al pulsar un enlace `localhost` o `127.0.0.1` en una conversación, se abre en el navegador del sistema, donde la dirección apunta a tu dispositivo. Para previsualizarlo en el servidor del proyecto, elige **Abrir vista previa web** e introduce allí la URL.
 
-Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa. **Abrir aquí** también cierra la página activa si la vista previa es flotante o la pestaña de destino usa otro servidor.
+Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa o elegir **Abrir aquí**. Mover una vista previa flotante, cambiar de servidor o volver a conectar una vista previa remota puede recargar la página.
 
 En escritorio, elige **Ventana flotante** en la barra de herramientas de la vista previa para separar la vista previa de la sesión en una ventana flotante mientras el chat permanece visible en la ventana principal. Elige **Acoplar en la conversación** o el botón de vista previa de la cabecera de la conversación para acoplarla de nuevo; cerrar la ventana flotante cierra la vista previa. Los agentes pueden usar la vista previa aunque la ventana flotante esté minimizada. **Modo de comentarios** y el selector **Tamaño del viewport** siguen disponibles cuando la vista previa está acoplada. Al separar y volver a acoplar la vista, se conservan la página, los datos de formularios sin enviar, los archivos seleccionados y la pestaña del agente.
 

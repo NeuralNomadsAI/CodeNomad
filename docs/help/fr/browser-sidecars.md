@@ -12,7 +12,7 @@ Les service workers restent désactivés dans les aperçus distants.
 
 Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l’ouvre dans le navigateur système, où l’adresse désigne votre appareil. Pour l’afficher sur le serveur du projet, choisissez **Ouvrir l'aperçu web** et saisissez-y l’URL.
 
-Enregistrez vos saisies, y compris les formulaires non envoyés, avant de fermer l’aperçu. **L’ouvrir ici** ferme aussi la page en cours si l’aperçu est flottant ou si l’onglet de destination utilise un autre serveur.
+Enregistrez vos saisies, y compris les formulaires non envoyés, avant de fermer l’aperçu ou de choisir **L’ouvrir ici**. Le transfert d’un aperçu flottant, un changement de serveur ou la reconnexion d’un aperçu distant peuvent recharger la page.
 
 Sur ordinateur, choisissez **Fenêtre flottante** dans la barre d’outils de l’aperçu pour détacher l’aperçu de la session dans une fenêtre flottante tout en gardant le chat visible dans la fenêtre principale. Choisissez **Rattacher à la conversation** ou le bouton d’aperçu dans l’en-tête de la conversation pour le rattacher ; fermer la fenêtre flottante ferme l’aperçu. Les agents peuvent utiliser l’aperçu même si la fenêtre flottante est réduite. **Mode commentaire** et le sélecteur **Taille du viewport** restent disponibles lorsque l’aperçu est rattaché. Le détachement et le rattachement conservent la page en cours, les formulaires non envoyés, les fichiers sélectionnés et l’onglet de l’agent.
 
