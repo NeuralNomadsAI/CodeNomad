@@ -63,12 +63,13 @@ export async function guardJourney(context,{origin,project,web,refused,attestedF
       return {status:response.status,headers:outHeaders,ok:response.ok,bytes,fulfill:()=>route.fulfill({status:response.status,headers:outHeaders,body:bytes})}
     }finally{clearTimeout(timer)}
   }
-  const policy=workspacePolicy({origin,project,menuPrompt:prompt,assets:await bundleAssetPaths(web),allowOwned({method,path,body,query,native}){
+  const policy=workspacePolicy({origin,project,typedFolder:true,menuPrompt:prompt,assets:await bundleAssetPaths(web),allowOwned({method,path,body,query,native}){
     if(native){
       if(query.has('directory')&&query.get('directory')!==project)return false
       if(method==='GET'&&session&&path===`session/${session}/inbox`)return query.size===0
       if(method==='GET')return /^(agent|command|model(?:\/default)?|provider|location|project|session|session\/active|vcs\/status)$/.test(path)
-        || Boolean(session&&[`session/${session}`,`session/${session}/permission`,`session/${session}/form`].includes(path))
+        || Boolean(session&&([`session/${session}`,`session/${session}/permission`,`session/${session}/form`].includes(path)
+          || new RegExp(`^session/${session}/permission/per_[\\w-]+$`).test(path)))
       if(method==='PATCH')return Boolean(session&&path===`session/${session}`&&isDeepStrictEqual(body,{title}))
       if(session&&(method==='DELETE'||method==='PUT')){
         if(query.size!==1||query.get('directory')!==project)return false
@@ -88,6 +89,7 @@ export async function guardJourney(context,{origin,project,web,refused,attestedF
     }
     if(method==='POST'&&path==='session-history/window')return Boolean(session&&body?.sessionID===session)
     if(method==='GET'&&['','worktrees','pending-requests'].includes(path))return true
+    if(method==='GET'&&path==='background-shells')return query.size===1&&query.get('directory')===project
     if(method==='GET'&&path==='session-favorites')return query.size===0||query.toString()==='reconcile=1'
     if(method==='GET'&&session&&[`sessions/${session}/permission-mode`,`sessions/${session}/permission-receipts`].includes(path))return true
     if(method==='GET'&&path==='files')return query.get('directory')===project&&[null,'.',''].includes(query.get('path'))
@@ -105,12 +107,14 @@ export async function guardJourney(context,{origin,project,web,refused,attestedF
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url())
     try{
-      if(req.method()==='GET'&&url.pathname==='/api/direct/threads'){
-        const json=await policy.synthetic(req)
-        if(json){
-          await route.fulfill({json})
-          return
-        }
+      const json=await policy.synthetic(req)
+      if(json){
+        await route.fulfill({json})
+        return
+      }
+      if(req.method()==='GET'&&url.origin===origin&&url.pathname==='/api/speech/capabilities'&&!url.search&&!url.href.includes('?')&&req.postDataBuffer?.()==null&&(await req.allHeaders()).cookie){
+        await route.fulfill({json:{available:false,configured:false}})
+        return
       }
       if(await policy.request(req)){
         if(req.method()==='PUT'&&url.pathname.startsWith('/api/storage/instances/')){

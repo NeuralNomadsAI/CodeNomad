@@ -60,19 +60,25 @@ test('one mobile journey admits the full send, recall, permission, preview, comm
   const session=`${sessions}/${id}`, git=`${workspace}/worktrees/root/git-`
   const window={sessionID:id,target:{kind:'latest'}}
   for(const request of [
+    ['GET','/api/filesystem?includeFiles='],
+    ['GET',`/api/filesystem?includeFiles=&path=${directory}`],
+    ['GET','/api/sidecars'],['GET','/api/direct/threads'],['GET','/api/speech/capabilities'],
+    ['PATCH','/api/storage/state/ui',{recentFolders:[{path:project,lastAccessed:1}]},undefined,{'content-type':'application/json'}],
     ['GET',`${sessions}?directory=${directory}&limit=200&order=desc`],
     ['GET',`${native}/agent`],['GET',`${native}/model/default`],
     ['POST',sessions,{location,model},{data:{id,location,title:'New session'}}],
     ['GET',session],['POST',`${workspace}/session-history/window`,window],
     ['GET',`${workspace}/session-favorites?reconcile=1`],['GET',`${session}/inbox`],
-    ['GET',`${workspace}/worktrees`],['GET',`${workspace}/pending-requests?directories=${directory}`],
+    ['GET',`${workspace}/worktrees`],['GET',`${workspace}/background-shells?directory=${directory}`],
+    ['GET',`${workspace}/pending-requests?directories=${directory}`],
     ['GET',`${session}/permission`],['GET',`${session}/form`],
     ['PATCH',session,{title}],['GET',history],
     ['DELETE',voice,undefined,undefined,scope],
     ['GET',history],['PUT',history,document],
     ['PUT',placement,{value:instruction+parent},undefined,scope],
     ['POST',`${session}/prompt?directory=${directory}`,{id:'msg_0123456789ab0123456789abcd',text:prompt,delivery:'steer'},undefined,scope],
-    ['GET',`${session}/permission`],['POST',`${session}/permission/per_trial/reply`,{decision:'once',message:''}],
+    ['GET',`${session}/permission`],['GET',`${session}/permission/per_trial`],
+    ['POST',`${session}/permission/per_trial/reply`,{decision:'once',message:''}],
     ['GET',`${workspace}/sessions/${id}/permission-receipts?unanchored=true`],
     ['GET',`${workspace}/files?path=&directory=${directory}`],
     ['GET',`${workspace}/files/preview?path=${filename}&directory=${directory}`,undefined,{relativePath:filename}],
@@ -201,22 +207,88 @@ test('an uncertain creation cannot be repeated',async()=>{
   assert.deepEqual(forwarded,[sessions])
 })
 
-test('direct thread listing is simulated read-only without opening other synthetic routes',async()=>{
+test('passive UI routes are simulated read-only without forwarding or opening subpaths',async()=>{
   const {send,forwarded,refused,reply}=await setup()
-  assert.equal(await send('GET','/api/direct/threads'),'fulfilled')
-  assert.deepEqual(reply(),{json:{threads:[]}})
-  assert.deepEqual(forwarded,[])
-  assert.deepEqual(refused,[])
-  assert.equal(await send('GET','/api/direct/threads',undefined,undefined,{cookie:''}),'refused')
-  assert.equal(await send('GET','/api/direct/threads',undefined,undefined,{},'http://localhost:1'),'refused')
-  assert.equal(await send('GET','/api/direct/threads?extra=1'),'refused')
-  for(const method of ['POST','PATCH','DELETE','HEAD'])
-    assert.equal(await send(method,'/api/direct/threads'),'refused')
-  for(const path of ['/api/direct/threads/dth_1','/api/direct/threads/dth_1/replies','/api/direct/threads/dth_1/read']){
-    assert.equal(await send('GET',path),'refused')
-    assert.equal(await send('POST',path,{}),'refused')
+  const syntheticRoutes=[
+    ['/api/direct/threads',{threads:[]},['/api/direct/threads/dth_1','/api/direct/threads/dth_1/replies','/api/direct/threads/dth_1/read']],
+    ['/api/sidecars',{sidecars:[]},['/api/sidecars/sc_1','/api/sidecars/sc_1/start']],
+    ['/api/speech/capabilities',{available:false,configured:false},['/api/speech/transcribe','/api/speech/synthesize/stream','/api/speech/engine']],
+  ]
+  for(const [route,expected,subpaths] of syntheticRoutes){
+    assert.equal(await send('GET',route),'fulfilled',route)
+    assert.deepEqual(reply(),{json:expected})
+    assert.equal(await send('GET',route,undefined,undefined,{cookie:''}),'refused',`${route} no cookie`)
+    assert.equal(await send('GET',route,undefined,undefined,{},'http://localhost:1'),'refused',`${route} wrong origin`)
+    assert.equal(await send('GET',`${route}?extra=1`),'refused',`${route} query`)
+    for(const method of ['POST','PATCH','DELETE','HEAD'])
+      assert.equal(await send(method,route),'refused',`${method} ${route}`)
+    for(const subpath of subpaths){
+      assert.equal(await send('GET',subpath),'refused',`GET ${subpath}`)
+      assert.equal(await send('POST',subpath,{}),'refused',`POST ${subpath}`)
+    }
   }
-  assert.equal(await send('GET','/api/sidecars'),'refused')
-  assert.equal(await send('PATCH','/api/storage/state/ui',{recentFolders:[{path:project,lastAccessed:1}]},undefined,{'content-type':'application/json'}),'refused')
+  assert.equal(await send('GET','/api/speech/capabilities?'),'refused')
+  assert.equal(await send('GET','/api/speech/capabilities',{}),'refused')
+  const recent={recentFolders:[{path:project,lastAccessed:1}]}
+  const jsonHeader={'content-type':'application/json'}
+  assert.equal(await send('PATCH','/api/storage/state/ui',recent,undefined,jsonHeader),'fulfilled')
+  assert.deepEqual(reply(),{json:recent})
+  for(const [body,headers] of [
+    [{recentFolders:[{path:'/other',lastAccessed:1}]},jsonHeader],
+    [{recentFolders:[{path:project,lastAccessed:1},{path:project,lastAccessed:2}]},jsonHeader],
+    [{recentFolders:[{path:project,lastAccessed:1}],extra:true},jsonHeader],
+    [{deviceTabs:{mobile:{os:'web'}}},jsonHeader],
+    [recent,{}],
+    [recent,{...jsonHeader,cookie:''}],
+  ])assert.equal(await send('PATCH','/api/storage/state/ui',body,undefined,headers),'refused')
+  assert.equal(await send('PATCH','/api/storage/state/ui?extra=1',recent,undefined,jsonHeader),'refused')
   assert.deepEqual(forwarded,[])
+  assert.ok(refused.length>0)
+})
+
+test('directory browser reads only the launcher root and exact journey project',async()=>{
+  const {send,refused}=await setup()
+  const target=`/api/filesystem?includeFiles=&path=${directory}`
+  assert.equal(await send('GET','/api/filesystem?includeFiles='),'continued')
+  assert.equal(await send('GET',target),'continued')
+  assert.deepEqual(refused,[])
+  for(const [method,route,headers,base] of [
+    ['GET','/api/filesystem'],
+    ['GET','/api/filesystem?includeFiles=true'],
+    ['GET',`/api/filesystem?includeFiles=&path=${encodeURIComponent(project+'/other')}`],
+    ['GET','/api/filesystem?includeFiles=&path=..'],
+    ['GET','/api/filesystem?includeFiles=&path=.'],
+    ['GET',`${target}&extra=1`],
+    ['POST',target],
+    ['GET',target,{cookie:''}],
+    ['GET',target,{},'http://localhost:1'],
+  ])assert.equal(await send(method,route,undefined,undefined,headers,base),'refused',`${method} ${route}`)
+})
+
+test('background shells and individual permission detail reads stay bound to the journey project and session',async()=>{
+  const {send,refused}=await setup()
+  const shells=`${workspace}/background-shells`
+  assert.equal(await send('GET',`${shells}?directory=${directory}`),'continued')
+  assert.deepEqual(refused,[])
+  for(const [method,route] of [
+    ['GET',shells],
+    ['GET',`${shells}?directory=${encodeURIComponent('/other')}`],
+    ['GET',`${shells}?directory=${directory}&extra=1`],
+    ['GET',`/api/workspaces/ws_other/background-shells?directory=${directory}`],
+    ['POST',`${shells}?directory=${directory}`],
+  ])assert.equal(await send(method,route),'refused',`${method} ${route}`)
+
+  const detail=`${sessions}/${id}/permission/per_trial`
+  assert.equal(await send('GET',detail),'refused')
+  assert.equal(await send('POST',sessions,{location},{data:{id,location}}),'fulfilled')
+  assert.equal(await send('GET',detail),'continued')
+  assert.equal(await send('GET',`${detail}?directory=${directory}`),'continued')
+  for(const [method,route] of [
+    ['GET',`${sessions}/ses_other/permission/per_trial`],
+    ['GET',`${sessions}/${id}/permission/other`],
+    ['GET',`${detail}/extra`],
+    ['GET',`${detail}?directory=${encodeURIComponent('/other')}`],
+    ['POST',detail],
+    ['DELETE',detail],
+  ])assert.equal(await send(method,route),'refused',`${method} ${route}`)
 })
