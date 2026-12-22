@@ -39,7 +39,7 @@ impl Ui {
             index_revision: 0,
             index_checked: None,
             picker: false,
-            placement_picker: None,
+            placement_picker: false,
             zones: [[0.0; 4]; 2],
             body_bounds: [0.0; 4],
             active: true,
@@ -130,7 +130,7 @@ impl Ui {
         self.backend.session.clear();
         self.backend.session_directory = None;
         self.session_slug = "root".into();
-        self.placement_picker = None;
+        self.placement_picker = false;
         self.pending_discard = None;
         self.close_preview();
     }
@@ -161,7 +161,7 @@ impl Ui {
     pub(crate) fn activate(&mut self, active: bool) {
         if !active {
             self.keep_scroll();
-            self.placement_picker = None;
+            self.placement_picker = false;
             self.pending_discard = None;
             self.init_sessions = None;
         } else if !self.active {

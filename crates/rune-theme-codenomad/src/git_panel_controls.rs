@@ -172,7 +172,7 @@ pub struct WorktreeMenuEntry<'a> {
     pub slug: &'a str,
     pub label: &'a str,
     pub directory: &'a str,
-    pub display_path: &'a str,
+    pub display_path: String,
     pub selected: bool,
     pub removable: bool,
     pub selectable: bool,
@@ -317,7 +317,7 @@ pub fn session_worktree_bar<S: 'static>(
             let path_text = if entry.display_path.is_empty() {
                 entry.directory
             } else {
-                entry.display_path
+                entry.display_path.as_str()
             };
             let mut label_col = col()
                 .key(format!("session-worktree-option-{}", entry.slug))

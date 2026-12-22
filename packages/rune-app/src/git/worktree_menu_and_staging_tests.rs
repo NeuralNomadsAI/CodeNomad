@@ -129,7 +129,7 @@ fn worktree_menu_sorts_root_first_formats_relative_paths_and_exposes_actions() {
     ];
     let mut owner = sample_owner(trees, vec![]);
     let backend = owner.backend.clone();
-    owner.placement_picker = Some(vec![]);
+    owner.placement_picker = true;
     s.git.owner = Some(owner);
     let project = crate::catalog::Project {
         id: "ws_1".into(),
@@ -444,7 +444,7 @@ fn worktree_selector_shows_open_in_file_manager_for_local_projects_and_emits_cop
     let mut s = crate::init();
     let mut owner = sample_owner(trees, vec![]);
     let backend = owner.backend.clone();
-    owner.placement_picker = Some(vec![]);
+    owner.placement_picker = true;
     s.git.owner = Some(owner);
     let project = crate::catalog::Project {
         id: "ws_1".into(),
@@ -516,7 +516,7 @@ fn worktree_selector_shows_open_in_file_manager_for_local_projects_and_emits_cop
             launcher: Some(Box::new(remote_launcher)),
         };
         if let Some(ui) = s.git.owner.as_mut() {
-            ui.placement_picker = Some(vec![]);
+            ui.placement_picker = true;
         }
     });
     settle(&mut rt);
@@ -774,7 +774,7 @@ fn session_worktree_menu_refreshes_choices_when_inventory_arrives_while_open() {
     let mut s = crate::init();
     let mut owner = sample_owner(initial, vec![]);
     let backend = owner.backend.clone();
-    owner.placement_picker = Some(vec![("repo · main".into(), "root".into())]);
+    owner.placement_picker = true;
     s.git.owner = Some(owner);
     let project = crate::catalog::Project {
         id: "ws_1".into(),
@@ -868,13 +868,7 @@ fn session_worktree_menu_refreshes_choices_when_inventory_arrives_while_open() {
     assert!(!rt.state.screen.launcher().unwrap().pending);
     click(&mut rt, "session-worktree-option-wt-fresh");
     assert!(
-        rt.state
-            .git
-            .owner
-            .as_ref()
-            .unwrap()
-            .placement_picker
-            .is_none(),
+        !rt.state.git.owner.as_ref().unwrap().placement_picker,
         "selecting the newly arrived worktree must close the menu"
     );
     assert!(

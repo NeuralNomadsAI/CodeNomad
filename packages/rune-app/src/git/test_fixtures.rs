@@ -92,7 +92,7 @@ pub(crate) fn fixture_unstaged_change(s: &mut State, path: &str) {
 
 pub(crate) fn fixture_open_placement_picker(s: &mut State) {
     if let Some(ui) = s.git.owner.as_mut() {
-        ui.placement_picker = Some(vec![("review".into(), "review · feature".into())]);
+        ui.placement_picker = true;
     }
 }
 

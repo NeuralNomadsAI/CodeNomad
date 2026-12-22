@@ -187,7 +187,7 @@ pub(crate) struct Ui {
     index_revision: u64,
     index_checked: Option<u64>,
     picker: bool,
-    placement_picker: Option<Vec<(String, String)>>,
+    placement_picker: bool,
     zones: [[f32; 4]; 2],
     body_bounds: [f32; 4],
     active: bool,
