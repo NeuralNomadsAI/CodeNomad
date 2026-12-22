@@ -31,7 +31,8 @@ where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is
 in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
 
 `window-response` marks the start of the reply. A switch can cancel a
-window or outline read while the [fixture writes the body](../packages/rune-app/src/files/test_http.rs).
+window, outline or [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+read while the [fixture writes the body](../packages/rune-app/src/files/test_http.rs).
 Check delivery on the selected session: `ses-b` must show `First cold transcript`
 and its reader must leave the provisional state. For the deliberately held
 reads, compare `cancelled-window` and `cancelled-outline` with the end of
