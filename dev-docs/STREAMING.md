@@ -227,6 +227,10 @@ sends `Chunk1` after the overlap and checks that the reader emits it.
 
 ### Returning to Latest during a reply
 
+While offline or reconnecting, [**Latest**](../packages/rune-app/src/main.rs)
+scrolls to the end of the loaded window. The [offline case](../packages/rune-app/src/timeline/tests/full_history.rs)
+keeps the failed page's retry direction and the existing reader demand.
+
 When [**Latest** needs a fresh page](../packages/rune-app/src/chat/reader/lifecycle.rs),
 trace `JumpLatest` in the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs).
 The read starts only when `rx.is_empty()`. A backlog can delay it.

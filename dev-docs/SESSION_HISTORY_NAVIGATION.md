@@ -258,12 +258,9 @@ triggers `DELETE .../session/copy`. Successful cleanup returns the error
 
 ### Restoration of structural indexes
 
-`packages/rune-app/src/workspace/outlines.rs` retains completed, display-only
-indexes with independently compressed and checked saved records
-(`crates/codenomad-client/src/timeline/saved.rs`). The reader checks the
-restored server, project, session, placement and undo identity before
-seeding, then revalidates checkpoints. An index with a multi-tool step
-missing `toolNames` requires a fresh scan without saved checkpoints.
+[Workspace storage](../packages/rune-app/src/workspace/outlines.rs) retains
+completed, display-only indexes. The [client](../crates/codenomad-client/src/timeline/saved.rs)
+compresses and checks each saved record independently.
 Saving and restoring admit up to 16
 indexes and 200,000 total entries, with a 16 MiB retained-index budget and
 encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
@@ -281,6 +278,28 @@ later save. If clearing fails, the resumed load honors invalidations from
 before and during the freeze
 (`packages/rune-app/src/workspace/persistence.rs`,
 `packages/rune-app/src/workspace/outlines.rs`).
+
+#### A restored timeline scans every message again
+
+Follow [`read_outline_cached`](../crates/codenomad-client/src/timeline/mod.rs)
+from the saved markers to the first `outline` request. In the
+[sparse range test](../crates/codenomad-client/src/timeline/tests.rs), the
+saved markers show `old` and `gone`. Revalidation keeps `old` and replaces
+`gone` with `new`.
+
+| Observation | What to check |
+|---|---|
+| `show_saved` receives `None` for a supplied index. | Compare the server, project, root, session, directory and undo boundary. Changing just the undo boundary rejects the saved view. |
+| The markers appear, then the first request omits `known`. | Check [`has_complete_metadata`](../crates/codenomad-client/src/timeline/saved.rs). One step with two tools and only `toolName` forces a full scan. In the [plugin test](../packages/opencode-plugins/src/opencode/session-pruning/outline-tools.test.ts), `read` followed by `edit` or `grep` gives the same `XX` layout. Only `toolNames` distinguishes the second tool. |
+| The request includes `known`. | Count `changed: false` ranges in the response. `Scan::accept_with` copies those entries from the saved index. A change of [projection](#read-contract) changes the digests. The plugin also rebuilds the live tail on every scan. |
+
+In the [full replay](../packages/rune-app/src/timeline/tests/full_history.rs),
+`restored timeline seed` times the display callback. Run the
+[synthetic case](../scripts/rune/QUALIFICATION.md) and check the
+[loopback server](../packages/rune-app/tests/fixtures/full-history-replay.ts)
+for `with checkpoints`, unchanged ranges and returned entries on **each**
+page. With 513 unchanged rows in the plugin test, the second named scan
+returns only sequence 512. The first 512 rows come from the saved range.
 
 ### Markers and the active marker
 
