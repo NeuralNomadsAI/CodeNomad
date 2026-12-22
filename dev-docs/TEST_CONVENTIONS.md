@@ -30,6 +30,14 @@ sample and a duplicate read need separate investigations. For the case
 where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is_still_opening`
 in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
 
+`window-response` marks the start of the reply. A switch can cancel a
+window, outline or [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+read while the [fixture writes the body](../packages/rune-app/src/files/test_http.rs).
+In the timed case, `ses-b` must show `First cold transcript`
+and its reader must leave the provisional state. For the deliberately held
+reads, compare `cancelled-window` and `cancelled-outline` with the end of
+the next placement check. Each socket must close first.
+
 ## Checking the synthetic OpenCode request log
 
 The [Android server fixture test](../packages/rune-app/fixtures/android-native-serve.test.mjs)
