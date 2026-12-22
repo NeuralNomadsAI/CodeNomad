@@ -137,11 +137,13 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
     const tab=key=>messages[`instanceShell.rightPanel.tabs.${key}`]
     const retry=messages['missionsPanel.reader.retry']
     const refresh=messages['missions.control.refresh'], search=messages['missionsPanel.picker.search']
-    const tree=page.getByRole('tree',{name:messages['missions.control.mapLabel'],exact:true})
+    const mirror=page.locator('[data-rune-a11y]')
+    const missions=mirror.getByRole('region',{name:messages['missions.control.mapLabel'],exact:true})
+    const tree=missions.getByRole('tree',{name:messages['missions.control.mapLabel'],exact:true})
     const row=name=>tree.getByRole('treeitem',{name,exact:true})
     // The pending cleanup has its own Retry.
     const cleanup=JSON.stringify(messages['missions.progress.cleanupHistory'])
-    const retryDirectory=page.getByRole('button',{name:retry,exact:true,disabled:false}).and(page.locator(`:not([aria-label=${cleanup}] *)`))
+    const retryDirectory=missions.getByRole('button',{name:retry,exact:true,disabled:false}).and(page.locator(`:not([aria-label=${cleanup}] *)`))
     const filter=async value=>{
       const input=page.locator('textarea:focus,input:focus')
       for(let i=0;i<72;i++){
@@ -152,9 +154,9 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       assert.fail('Mission search must be reachable by keyboard')
     }
     const right=messages['window.menu.rightPanel']
-    const toggle=page.getByRole('button',{name:right,exact:true})
+    const toggle=mirror.getByRole('button',{name:right,exact:true})
     if(await toggle.getAttribute('aria-expanded')!=='true')await press(right)
-    await page.getByRole('tab',{name:tab('missions'),exact:true}).waitFor()
+    await mirror.getByRole('tab',{name:tab('missions'),exact:true}).waitFor()
     assert.equal(reads.length,0,'Status must not request Mission directory pages')
     await hold('summaries',50,()=>press(tab('missions'),'tab'))
     await row('Alpha 🦀').waitFor()
@@ -165,11 +167,11 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       const field=id?document.getElementById(id):document.activeElement
       return field?.getAttribute('aria-label')===search&&field.getAttribute('aria-description')===help
     },{search,help:messages['missionsPanel.pages.searchLoaded']})
-    assert.equal(await page.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).count(),0)
-    await page.getByText('Nettoyage vérifié',{exact:true}).waitFor()
-    await page.getByText(messages['missions.cleanup.documentPending'],{exact:true}).waitFor()
+    assert.equal(await missions.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).count(),0)
+    await missions.getByText('Nettoyage vérifié',{exact:true}).waitFor()
+    await missions.getByText(messages['missions.cleanup.documentPending'],{exact:true}).waitFor()
     await release()
-    await page.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).waitFor()
+    await missions.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).waitFor()
     await filter('Bêta')
     await row('Bêta').waitFor()
     assert(!reads.some(read=>read.source==='mission'||read.source==='tasks'),'Directory discovery does not prefetch maps')
@@ -209,7 +211,7 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
         .replace('{activity}',messages['missionsPanel.row.childActivity.input']),exact:true,expanded:false}))
     await press(expand,'button',disclosure)
     await press(messages['missionsPanel.overview'])
-    const overview=page.getByRole('region',{name:messages['missions.control.overview'],exact:true})
+    const overview=mirror.getByRole('region',{name:messages['missions.control.overview'],exact:true})
       .filter({has:page.getByRole('heading',{name:messages['missions.control.overview'],exact:true})})
     await overview.getByRole('button',{name:/^Fiche gamma · /}).waitFor()
     assert.equal(await overview.getByRole('button',{name:/^Fiche beta · /}).count(),0)
