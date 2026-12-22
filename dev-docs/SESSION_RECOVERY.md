@@ -102,9 +102,10 @@ markers.
 ### Which server can update a hidden tab?
 
 Keep tab A selected. Read B's [accessible status description](../crates/rune-theme-codenomad/src/tabs/item.rs)
-**before returning to B**. Working and Compacting share the activity icon.
-The [theme](../crates/rune-theme-codenomad/assets/theme.json) gives Working
-different colors in light and dark mode. For a shield, check
+**before returning to B**. A Working tab can include a
+[compacting session](../packages/rune-app/src/workspace/state/idle_markers/tracker/observe.rs).
+Check the session's [sidebar badge](../packages/rune-app/src/shell/sidebar/badges.rs)
+for Compacting. For a shield, check
 [pending permissions and forms](../packages/rune-app/src/workspace/state/idle_markers/tracker/scope.rs):
 the [tab strip](../packages/rune-app/src/workspace/state/strip.rs) gives
 requests in B's scope priority over Working.
@@ -117,10 +118,11 @@ Each group shares one watch on its existing `Http.sse_hub()`. Closing the
 last tab on B's connection drops its watch.
 
 If several tabs stop updating together, check `BackgroundWatches::sync`.
-An absent launcher connection or a host sign-in requirement clears all
-background watches. When only a relayed server requires sign-in, other
-servers can keep their watches. An expired background watch waits for a
-fresh connection.
+It clears all background watches if the launcher has no connection or
+requires sign-in on a direct connection to the host. A sign-in request
+on a relayed connection lets other servers keep their watches. On desktop
+with a saved server selected, [host recovery](../packages/rune-app/src/settings/poll.rs)
+can run separately. An expired background watch waits for a fresh connection.
 
 **B stays Working after a child finishes.** In the [two-server test](../packages/rune-app/src/workspace/state/idle_markers/tests/background_watches.rs),
 B shows `ses_parent`. Wait for B's watch to read active sessions, then
