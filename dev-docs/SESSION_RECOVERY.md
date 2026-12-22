@@ -23,10 +23,10 @@ reader reconciles both authoritative history order and inbox state on the new
 SSE connection without duplicating silently delivered prompts
 (`crates/codenomad-client/src/inbox_tests/reconciliation.rs`).
 
-During concurrent sync, [the streaming reader](STREAMING.md) suppresses
-overlapping deltas for populated parts of incomplete assistant messages.
-The [snapshot tests](../crates/codenomad-client/src/recovery/reader/tests.rs)
-cover the distinction between empty and populated parts. On close or auth expiry,
+During sync, [the streaming reader](STREAMING.md#reconstruct-the-overlap)
+matches live fragments against the text of unfinished replies. For a
+reply missing its beginning, check the [native tail read](STREAMING.md#returning-to-latest-during-a-reply).
+On close or auth expiry,
 `recovery/transport/settle.rs` closes command admission before drain, waits for
 admitted shell receipts and keeps current-epoch inbox evidence
 (`recovery/transport/tests.rs`).

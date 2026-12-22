@@ -329,9 +329,9 @@ In the test, [`install(false)`](../packages/rune-app/src/chat/reader/lifecycle.r
 lets the next poll start the scan. Look for `hist-1` when it finishes.
 If the project has no in-memory outline and the scan allows reuse,
 [`prepare_seed`](../packages/rune-app/src/workspace/outlines.rs) can also
-wait for the saved indexes to load. In the same file's store-loading test,
-`row-0` appears while the store is loading. An empty store lets the live
-scan proceed.
+wait for the saved indexes to load. In the [store-loading test](../packages/rune-app/src/timeline/tests/rail_mount_and_scroll_corner.rs)
+`first_outline_scan_waits_for_the_store_but_resident_markers_do_not`,
+`row-0` appears while the store is loading. An empty store lets the live scan proceed.
 
 #### A restored timeline scans every message again
 
@@ -457,9 +457,12 @@ even while the offset is still negative.
    reader on detached history. A full command channel can leave `paging`
    true while the send waits for space.
 2. [Client](../crates/codenomad-client/src/recovery/reader/pages.rs):
-   check the cursor, open and active reader and upstream connection. In the
-   `dirty_live_window` test a pending refresh blocks the neighboring
-   `Before` read but allows `Oldest`. A neighbor must advance its cursor.
+   check the cursor, open and active reader and upstream connection.
+   Compare the two tests with `dirty` set. `dirty_live_window` rejects
+   `Before` but allows `Oldest`. In `older_messages_load_while_a_reply_is_being_written`,
+   `streaming_reconcile` permits `Before` and the page contains `old`, `live`.
+   A historical window also permits a neighbor read during a pending
+   refresh. A neighbor must advance its cursor.
    For two nonempty windows, the [overlap check](../crates/codenomad-client/src/history/join.rs)
    looks for the resident first row on `Before` or last row on `After`.
 3. [Installation](../packages/rune-app/src/chat/events/dispatch.rs):
