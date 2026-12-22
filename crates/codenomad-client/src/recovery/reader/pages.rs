@@ -44,7 +44,8 @@ impl Reader {
             self.active_reader
                 && opened
                 // Neighbor cursors describe the resident window; endpoints have no overlap to prove.
-                && (disjoint || !self.dirty || self.historical)
+                // While a reply is being written the window waits for its next sync, but stays valid.
+                && (disjoint || !self.dirty || self.streaming_reconcile || self.historical)
                 && wire.upstream.load(SeqCst)
         }) {
             let revision = wire.history_revision.load(SeqCst);
@@ -102,6 +103,8 @@ impl Reader {
                             let reordered = !history::order_consistent(&self.resident, &page.rows);
                             self.historical = page.newer.is_some();
                             self.fence = stamp;
+                            self.overlap_snapshot = std::mem::take(&mut self.overlap_snapshot)
+                                .renewed(&page.rows, &self.resident);
                             let next_resident = if cancel.is_some() {
                                 std::mem::take(&mut page.rows)
                             } else {
@@ -378,6 +381,57 @@ fn dirty_live_window_accepts_a_disjoint_oldest_page_but_not_its_neighbor_cursor(
             assert!(reader.historical);
             assert!(reader.older.is_none());
             assert_eq!(reader.resident[1].id, "old-prompt");
+        },
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn older_messages_load_while_a_reply_is_being_written() {
+    use crate::{Wake, stream};
+    use std::sync::Arc;
+    let target = serde_json::json!({"kind":"before","messageID":"live"});
+    crate::timeline::tests::http_probe(
+        vec![(
+            "POST /api/workspaces/workspace/session-history/window HTTP/1.1",
+            Some(serde_json::json!({"sessionID":"session","target":target})),
+            serde_json::json!({"status":"window","messages":[
+                {"id":"old","type":"user","text":"Earlier"},
+                {"id":"live","type":"user","text":"Tail"}
+            ],"older":null,"newer":{"kind":"after","messageID":"live"},"latest":false}),
+            false,
+        )],
+        async |backend, _| {
+            let mut reader = Reader::new();
+            reader.resident.push(
+                history::decode_message(&serde_json::json!({
+                    "id":"live","type":"user","text":"Tail"
+                }))
+                .unwrap()
+                .into(),
+            );
+            reader.older = Some(target.clone());
+            reader.streaming_reconcile = true;
+            let wire = Arc::new(stream::State::default());
+            wire.alive.store(true, SeqCst);
+            wire.upstream.store(true, SeqCst);
+            let (_in, rx) = crate::bounded(2);
+            let (out, events) = crate::bounded(2);
+            let wake: Wake = Arc::new(|| {});
+            let lane = Lane {
+                backend: &backend,
+                reading: None,
+                rx: &rx,
+                wire: &wire,
+                out: &out,
+                wake: &wake,
+            };
+            reader
+                .page(&lane, true, HistoryEdge::Before, None)
+                .await
+                .unwrap();
+            assert!(matches!(events.try_recv(), Ok(Event::Older(_))));
+            assert_eq!(reader.resident[0].id, "old");
         },
     );
 }

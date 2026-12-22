@@ -290,6 +290,7 @@ impl<'a> TransportLoop<'a> {
             Some(Input::Unavailable(e, mark)) if e == self.epoch => {
                 self.reader.initial_window = None;
                 self.upstream_gap = true;
+                self.connection_lost = true;
                 // Upstream SSE unavailability over an open backend SSE stream is always a stream gap,
                 // never a revocation of HTTP send authority. Always publish ConnectionLost so detached
                 // history also reflects stream_offline for pagination buttons.

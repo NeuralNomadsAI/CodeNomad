@@ -2,7 +2,7 @@
 use super::{
     Reader,
     dedup::{
-        OverlapSnapshot, Seen, apply_frozen_tool_end_times, can_restart,
+        OverlapKind, OverlapSnapshot, Seen, apply_frozen_tool_end_times, can_restart,
         collect_unsettled_turn_tools, drain_resident_inbox_overlaps, evicted_live_prefix,
         reconcile_owed_synthetics, retain_unclosed_owed_text, same_synthetic_report, tool_settled,
     },
@@ -900,24 +900,52 @@ fn overlap_snapshot_only_tracks_non_empty_incomplete_assistant_parts() {
             ]}),
         ),
     ];
-    let mut snapshot = OverlapSnapshot::from_rows(&rows);
-    assert!(!snapshot.has_text("user_1"));
-    assert!(!snapshot.has_text("empty_parts"));
-    assert!(!snapshot.contains_text("empty_parts", 0));
-    assert!(!snapshot.contains_reasoning("empty_parts", 0));
-    assert!(!snapshot.has_text("empty_text"));
-    assert!(!snapshot.contains_text("empty_text", 0));
-    assert!(!snapshot.contains_reasoning("empty_text", 0));
-    assert!(!snapshot.has_text("reasoning_only"));
-    assert!(!snapshot.contains_text("reasoning_only", 0));
-    assert!(snapshot.contains_reasoning("reasoning_only", 0));
-    assert!(snapshot.has_text("multi_text"));
-    assert!(snapshot.contains_text("multi_text", 0));
-    assert!(!snapshot.contains_text("multi_text", 1));
-    assert!(!snapshot.has_text("completed_row"));
-    assert!(!snapshot.contains_text("completed_row", 0));
-    assert!(!snapshot.contains_reasoning("completed_row", 0));
-    snapshot.clear();
-    assert!(!snapshot.has_text("multi_text"));
-    assert!(!snapshot.contains_reasoning("reasoning_only", 0));
+    let mut snapshot = OverlapSnapshot::default().renewed(&rows, &[]);
+    let mut unseen =
+        |id: &str, kind, ordinal, delta: &str| snapshot.unseen(id, kind, ordinal, delta);
+    for id in ["user_1", "empty_parts", "empty_text", "completed_row"] {
+        assert_eq!(unseen(id, OverlapKind::Text, 0, "x"), None);
+        assert_eq!(unseen(id, OverlapKind::Reasoning, 0, "x"), None);
+    }
+    assert_eq!(unseen("reasoning_only", OverlapKind::Text, 0, "x"), None);
+    assert_eq!(
+        unseen("reasoning_only", OverlapKind::Reasoning, 0, "x").as_deref(),
+        Some("x")
+    );
+    assert_eq!(unseen("multi_text", OverlapKind::Text, 1, "x"), None);
+    assert_eq!(
+        unseen("multi_text", OverlapKind::Text, 0, "x").as_deref(),
+        Some("x")
+    );
+    assert!(
+        OverlapSnapshot::default()
+            .renewed(&rows, &rows)
+            .unseen("multi_text", OverlapKind::Text, 0, "x")
+            .is_none(),
+        "text already followed live needs no comparison"
+    );
+}
+
+#[test]
+fn deltas_already_in_a_snapshot_are_dropped_and_none_is_lost() {
+    let rows = vec![decode_row(
+        json!({"id":"open","type":"assistant","content":[
+            {"type":"text","text":"the cat saw é"}
+        ]}),
+    )];
+    let admit = |deltas: &[&str]| {
+        let mut snapshot = OverlapSnapshot::default().renewed(&rows, &[]);
+        deltas
+            .iter()
+            .map(|delta| {
+                snapshot
+                    .unseen("open", OverlapKind::Text, 0, delta)
+                    .unwrap_or_else(|| (*delta).to_owned())
+            })
+            .collect::<String>()
+    };
+    assert_eq!(admit(&["saw ", "é", " the", " dog"]), " the dog");
+    assert_eq!(admit(&["saw é and", " ran"]), " and ran");
+    // New text that also occurs earlier waits for the next words instead of vanishing.
+    assert_eq!(admit(&["the", " dog"]), "the dog");
 }
