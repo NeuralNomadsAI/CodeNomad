@@ -222,7 +222,7 @@ pub(crate) fn session_worktree(
     })?;
     let enabled = git::can_open_worktree_menu(s);
     let can_place = git::can_place(s);
-    let open = enabled && ui.placement_picker.is_some();
+    let open = git::worktree_menu_surface_eligible(s) && ui.placement_picker.is_some();
     let toggle_scope = s.input_scope.clone();
     let close_scope = toggle_scope.clone();
     let choose_scope = toggle_scope.clone();
@@ -393,7 +393,7 @@ pub(crate) fn session_worktree(
         },
         move |s: &mut State| {
             if s.current_scope(&toggle_scope)
-                && git::can_open_worktree_menu(s)
+                && git::worktree_menu_surface_eligible(s)
                 && let Some(ui) = &mut s.git.owner
             {
                 if ui.placement_picker.take().is_none() {
