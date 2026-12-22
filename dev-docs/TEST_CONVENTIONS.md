@@ -35,7 +35,10 @@ bun test --timeout 60000 ./packages/opencode-plugins/src/automation/page/native-
   timeout and a 3-second Playwright page default. On a timeout waiting for the
   next `load`, compare the guest's input, requests and navigation commit
   with the wrapper's visit signals. Both frames fit the controls without
-  scrolling. For `#save`, look for `pointerdown`, `click` and `submit`;
+  scrolling. After `traverse`, Chromium can still send pointer events to
+  the wrapper's iframe element. The fixture moves the pointer until the
+  guest target matches `:hover`, then clicks once. A hover timeout puts
+  the failure before activation. For `#save`, look for `pointerdown`, `click` and `submit`;
   `#save-link` goes straight from `click` to the save. Both issue
   `POST .../save` before navigating to `.../next`. A commit with both
   signals shifts the investigation to delivery of the incoming document's
