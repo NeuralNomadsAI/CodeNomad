@@ -9,12 +9,13 @@ impl Persistence {
         self.loaded_preview_history.take()
     }
 
-    pub fn mark_preview_history_cleared(&mut self, current_revision: u64) {
+    /// Navigation recorded while the clear was running stays unsaved.
+    pub fn mark_preview_history_cleared(&mut self) {
         self.saving_preview_history = None;
         self.loaded_preview_history = None;
-        self.saved_preview_history = current_revision;
-        self.attempted_preview_history = current_revision;
-        self.preview_history_dirty_revision = current_revision;
+        self.saved_preview_history = self.preview_history_base;
+        self.attempted_preview_history = self.preview_history_base;
+        self.preview_history_dirty_revision = self.preview_history_base;
         self.preview_history_due = 0.0;
     }
 

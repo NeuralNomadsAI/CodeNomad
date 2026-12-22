@@ -181,6 +181,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
         .preview
         .owners
         .request("ses_open", "main", "tab-0", None);
+    rt.state.preview.mark_history_dirty_if_nonempty();
     let history_path = root.join("preview-history.json");
     let entries = crate::preview::persistence::snapshot_entries(&rt.state.preview);
     assert_eq!(entries.len(), 2);
@@ -190,6 +191,17 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     assert!(history_path.exists());
     pref_rt.frame(0.02);
     click_key(&mut pref_rt, "startup-clear-button");
+    // The first frame starts Clear; its result waits for the next one.
+    rt.frame(0.02);
+    assert!(rt.state.settings.shared.borrow().startup.busy());
+    rt.state
+        .preview
+        .sessions
+        .get_mut("ses_open")
+        .unwrap()
+        .history
+        .visit("https://example.test/next");
+    rt.state.preview.mark_history_dirty_if_nonempty();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while rt.state.settings.shared.borrow().startup.busy() {
         rt.frame(0.02);
@@ -202,15 +214,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
         "Clear must leave workspace-file-drafts.json absent while idle"
     );
     assert!(!history_path.exists());
-    // A later navigation saves the open page without bringing back the closed one.
-    rt.state
-        .preview
-        .sessions
-        .get_mut("ses_open")
-        .unwrap()
-        .history
-        .visit("https://example.test/next");
-    rt.state.preview.mark_history_dirty_if_nonempty();
+    // Exit saves the navigation made during Clear without bringing back the closed page.
     rt.update(|s, tx| crate::workspace::finish(s, tx));
     let histories = crate::preview::persistence::decode(&std::fs::read(&history_path).unwrap());
     assert_eq!(histories.len(), 1);
@@ -228,6 +232,30 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     assert!(
         flushed_drafts.contains("a.rs") && flushed_drafts.contains("draft"),
         "expected flushed active draft in {flushed_drafts}"
+    );
+
+    // Closing the window while Clear is running also keeps the open page's navigation.
+    pref_rt.frame(0.02);
+    click_key(&mut pref_rt, "startup-clear-button");
+    rt.frame(0.02);
+    assert!(rt.state.settings.shared.borrow().startup.busy());
+    rt.state
+        .preview
+        .sessions
+        .get_mut("ses_open")
+        .unwrap()
+        .history
+        .visit("https://example.test/last");
+    rt.state.preview.mark_history_dirty_if_nonempty();
+    rt.update(|s, tx| {
+        crate::preview::close_all(s);
+        crate::workspace::finish(s, tx);
+    });
+    let histories = crate::preview::persistence::decode(&std::fs::read(&history_path).unwrap());
+    assert_eq!(histories.len(), 1);
+    assert_eq!(
+        histories[0].1.urls().last().map(String::as_str),
+        Some("https://example.test/last")
     );
 
     // Pre-Clear save future admitted BEFORE Clear and polled AFTER Clear cannot recreate files.
