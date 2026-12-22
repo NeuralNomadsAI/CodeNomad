@@ -82,15 +82,8 @@ installations, Rune stages a verified update before gracefully closing its
 windows and embedded backend (`packages/rune-app/src/platform/updater.rs`).
 Windows uses the registered per-user install; macOS requires a writable `.app`
 and parent, Linux a writable AppImage directory and valid target. A release
-page is available for unsupported desktop installs. WinGet handoff requires
-successful non-prerelease publication (`.github/workflows/reusable-release.yml`).
-The direct Rune workflow limits its WinGet job to Stable and can reuse an already
-published installer (`.github/workflows/reusable-rune-release.yml`). When
-release signing is enabled (`verify_signature` or `SIGNPATH_RELEASE_SIGNING`),
-`.github/workflows/update-winget.yml` downloads the published installer, checks
-its SHA-256 and verifies its Authenticode signature against the release-signing
-policy before submitting.
-See [WinGet release automation](../docs/guides/winget-release-automation.md).
+page is available for unsupported desktop installs. Windows package distribution
+has a [separate WinGet publication check](#winget-still-lists-the-previous-version).
 
 For Google Play, `scripts/rune/bundle-android.mjs --play --release` requires
 `--version`, `--version-code`, `--abi arm64-v8a` and `--lib` pointing to the
@@ -139,6 +132,42 @@ clears staging left by an interrupted attempt. After an install failure, the
 updater returns the release URL. Settings → Info uses it for **Download update**
 when the URL is available and the page has no other download action
 (`packages/rune-app/src/platform/updater.rs`, `packages/rune-app/src/settings/info.rs`).
+
+## WinGet still lists the previous version
+
+Before retrying a submission, trace the same package ID and version:
+
+1. **GitHub release.** The [shared workflow](../.github/workflows/reusable-release.yml)
+   submits after successful stable publication. The [direct Rune workflow](../.github/workflows/reusable-rune-release.yml)
+   can reuse a published installer on Stable. For `v2.x`, match
+   `CodeNomad-windows-x64-{version}-setup.exe` to the
+   [`windows-x86_64-rune` entry](../scripts/rune/updater-artifacts.mjs)
+   in `latest-rune.json`.
+   The [resolver tests](../scripts/winget/resolve-release-asset.test.cjs)
+   cover installer selection and template overrides.
+2. **Submission.** Find the package ID selected by [Update Winget](../.github/workflows/update-winget.yml)
+   and its PR in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs).
+   Compare the x64 `InstallerUrl` and `InstallerSha256` with the release.
+   With `verify_signature` or `SIGNPATH_RELEASE_SIGNING` enabled for the
+   setup executable, the workflow downloads it again, checks the SHA-256
+   and verifies Authenticode against the release-signing policy.
+   See [workflow configuration](../docs/guides/winget-release-automation.md).
+3. **Catalog.** After merge, look for `Publish-Pipeline-Succeeded` or
+   the bot's publication result on that PR.
+   [Microsoft publishes the catalog separately](https://learn.microsoft.com/en-us/windows/package-manager/package/repository).
+   If publication failed, inspect the linked job. If it succeeded, compare
+   the client's [source information](https://learn.microsoft.com/en-us/windows/package-manager/winget/source)
+   and [available versions](https://learn.microsoft.com/en-us/windows/package-manager/winget/show).
+
+```powershell
+winget source list --name winget
+winget show --id NeuralNomadsAI.CodeNomad --exact --source winget --versions
+```
+
+Use the workflow's package ID if it overrides the default above. If the
+source's `Updated` time predates publication, repeat the query after the
+next source refresh. To check a specific installer, replace `--versions`
+with `--version X.Y.Z` using the package version without the tag's `v`.
 
 ## A desktop update is visible but installation is unavailable
 
