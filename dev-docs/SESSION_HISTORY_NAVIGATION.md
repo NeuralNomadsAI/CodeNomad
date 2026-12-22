@@ -384,7 +384,7 @@ at offset zero:
 
 | Gesture | Where to look |
 |---|---|
-| Scroll up from inside the page. | `observe_history_scroll` sees the offset decrease. A direct user scroll counts even on an instant frame. At the measured top (offset ≤ 0.5), it records `Before` for the [next call to `poll_edge`](../packages/rune-app/src/main.rs). |
+| Scroll up from inside the page. | `observe_history_scroll` sees the offset decrease. The theme's [`user_scrolled`](../crates/rune-theme-codenomad/src/timeline/mod.rs) counts direct input even on an instant frame. At the measured top (offset ≤ 0.5), the observer records `Before` for the [next call to `poll_edge`](../packages/rune-app/src/main.rs). |
 | [Turn the wheel up at the top](../packages/rune-app/tests/probes/native_store.rs). | `observe_history_wheel` checks the existing position and wheel direction. A mostly vertical wheel event can request `Before` immediately if the [viewport](../packages/rune-app/src/chat/reading/viewport.rs) passes it through and momentum is off. The offset can stay at zero. |
 
 In the [wheel tests](../packages/rune-app/src/timeline/tests/edge_wheel_burst.rs),

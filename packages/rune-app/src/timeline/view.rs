@@ -222,10 +222,6 @@ pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     (show_oldest, show_latest)
 }
 
-fn direct_user_scroll(at: timeline::ScrollPosition) -> bool {
-    rune::scroll_watch_state().0 && at.source == timeline::ScrollSource::Direct
-}
-
 pub(crate) fn observe_history_scroll(s: &State) -> impl Fn(timeline::ScrollPosition) + 'static {
     let scroll = s.transcript_display.timeline.scroll.clone();
     let wake = s.wake.clone();
@@ -243,7 +239,7 @@ pub(crate) fn observe_history_scroll(s: &State) -> impl Fn(timeline::ScrollPosit
                 if gesture.in_edge_return => {}
             _ => gesture.in_edge_return = false,
         }
-        if !gesture.in_edge_return && (timeline::user_scrolled(at) || direct_user_scroll(at)) {
+        if !gesture.in_edge_return && timeline::user_scrolled(at) {
             gesture.last_hand_rail = false;
             gesture.transcript = gesture.transcript.wrapping_add(1);
             if let Some(delta) = directed_delta(previous, at) {
