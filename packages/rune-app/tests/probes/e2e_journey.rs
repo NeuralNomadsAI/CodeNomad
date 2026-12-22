@@ -228,7 +228,7 @@ pub(super) fn run() {
     step(&mut rt, &path, "tool-result", |rt| {
         tap(rt, "allow_once");
         ui(rt, REPLY, |rt| text(rt, REPLY));
-        ui(rt, "tool card", |rt| text(rt, "Write journey.txt"));
+        ui(rt, "tool card", |rt| text(rt, "write journey.txt"));
         assert_eq!(
             std::fs::read_to_string(Path::new(&folder).join("journey.txt")).unwrap(),
             "Journey after permission\n"
