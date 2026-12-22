@@ -26,6 +26,7 @@ Before promoting changes to `main`:
 1. Confirm the selected `dev` commit has passed the gates and `package.json` carries the intended new version. Record the current `main` commit and stable release as recovery targets.
 2. Use GitHub’s **Create a merge commit** option for the `dev` → `main` release PR so the `dev` commits are in `main`’s ancestry. **Release Binaries** builds the push commit. Check the tag `vX.Y.Z` against the version in that checkout.
 3. Once GitHub reports `draft: false` and `prerelease: false`, verify the tag resolves to the release commit. Check the [expected assets](../BUILD.md#release-workflows-and-deliverables), signed manifest and public help download links. From older installations with the updater key, verify the desktop Stable offer and run `codenomad-rs upgrade stable --check` for the standalone offer.
+4. For Windows, follow [the installer from submission to the WinGet catalog](TAURI_UPDATER.md#winget-still-lists-the-previous-version). Record the publication result and the version visible to the client separately.
 
 ## Packages are uploaded but the release is still a draft
 
