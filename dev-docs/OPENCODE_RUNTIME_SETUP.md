@@ -137,7 +137,7 @@ The prefix lock is acquired by exclusive creation. A competing installer receive
 
 When the running daemon is older than the selected executable, an admitted daemon reports `restart_available` and can stay in use. An older daemon found incompatible reports `restart_required` (`packages/server-rs/src/opencode/update.rs`).
 
-Troubleshooting's **Restart OpenCode service** requires confirmation and can replace a running daemon at the same version (`packages/rune-app/src/settings/opencode.rs`, `packages/server-rs/src/opencode/update.rs`). Both versions must be comparable and the selected version must be at least as new as the running one. Restart stops and replaces the shared daemon for every connected client (`packages/server-rs/src/opencode/service_action.rs`, `packages/server-rs/src/opencode/daemon.rs`). Identical concurrent actions join; conflicting actions are refused.
+Troubleshooting's **Restart OpenCode service** runs immediately on click and can replace a running daemon at the same version (`packages/rune-app/src/settings/opencode.rs`, `packages/server-rs/src/opencode/update.rs`). Both versions must be comparable and the selected version must be at least as new as the running one. Restart stops and replaces the shared daemon for every connected client (`packages/server-rs/src/opencode/service_action.rs`, `packages/server-rs/src/opencode/daemon.rs`). Identical concurrent actions join; conflicting actions are refused.
 
 Reload is a separate, capability-checked native `POST /api/location/reload`. It rebuilds loaded Locations, cancels pending Forms and permissions, closes interactive PTY terminals and preserves session history. In OpenCode 2.4.5, background Shell commands owned by the persistent process daemon survive reload. Reload tears down Location-owned commands, including fallback spawns when that daemon is unavailable ([OpenCode `shell.ts` teardown](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L692-L721) and [spawn paths](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L947-L961)). Never use reload as an automatic watcher fallback or restart as part of a status check.
 
@@ -247,4 +247,4 @@ Check which request failed before retrying:
 ## Agent conventions
 
 - Keep the required, recommended and unverified versions distinct. Each refusal needs an actual consumed contract; inspect authenticated daemon identity and capability before granting authority.
-- Keep install, start/reconnect, restart and reload distinct. Confirm restart and reload explicitly, and reconcile uncertain mutations from fresh status. Never replay a session input from setup or settings maintenance.
+- Keep install, start/reconnect, restart and reload distinct. Confirm legacy replacement explicitly, and reconcile uncertain mutations from fresh status. Never replay a session input from setup or settings maintenance.

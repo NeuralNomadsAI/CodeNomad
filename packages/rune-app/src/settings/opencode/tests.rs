@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn opencode_connect_and_troubleshooting_confirm_and_dispatch() {
+fn opencode_connect_and_troubleshooting_direct_dispatch() {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -171,8 +171,8 @@ fn opencode_connect_and_troubleshooting_confirm_and_dispatch() {
         rt.frame(0.02);
         assert!(rt.find("opencode-connect").is_none());
 
-        // Open Troubleshooting disclosure, trigger Reload confirmation, verify modal autofocus
-        // and Escape dismissal, then reopen, confirm, and observe reloaded feedback.
+        // Open Troubleshooting disclosure and verify Reload and Restart dispatch directly
+        // without rendering an intermediate confirmation dialog.
         rt.update(|s, _| {
             s.status.troubleshooting_open = true;
         });
@@ -183,39 +183,53 @@ fn opencode_connect_and_troubleshooting_confirm_and_dispatch() {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
-        assert!(rt.find("opencode-troubleshooting-confirm").is_some());
-        let mut focused = None;
-        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
-        assert_eq!(focused.as_deref(), Some("opencode-confirm-cancel"));
-        rt.key(rune::Key::Escape.into());
-        rt.frame(0.02);
         assert!(rt.find("opencode-troubleshooting-confirm").is_none());
-
-        let (x, y) = rt
-            .find("opencode-troubleshooting-reload")
-            .expect("troubleshooting reload button after escape");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.02);
-        assert!(rt.find("opencode-troubleshooting-confirm").is_some());
-        let (x, y) = rt
-            .find("opencode-confirm-proceed")
-            .expect("confirm proceed");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.02);
+        rt.update(|s, _| {
+            assert!(s.status.confirm.is_none());
+            assert_eq!(s.status.queued_action, Some(ServiceAction::Reload));
+        });
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
             let mut reloaded = false;
             rt.update(|s, _| {
                 s.status.step(&mut s.prefs, &wake);
-                reloaded = s.status.feedback == Some(Feedback::Reloaded);
+                reloaded = s.status.service_flight.is_none()
+                    && s.status.feedback == Some(Feedback::Reloaded);
             });
             if reloaded {
                 break;
             }
             assert!(std::time::Instant::now() < deadline, "timed out reloading");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        rt.frame(0.02);
+
+        let (x, y) = rt
+            .find("opencode-troubleshooting-restart")
+            .expect("troubleshooting restart button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.find("opencode-troubleshooting-confirm").is_none());
+        rt.update(|s, _| {
+            assert!(s.status.confirm.is_none());
+            assert_eq!(s.status.queued_action, Some(ServiceAction::Restart));
+            s.status.step(&mut s.prefs, &wake);
+            assert!(s.status.service_flight.is_some());
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let mut restarted = false;
+            rt.update(|s, _| {
+                s.status.step(&mut s.prefs, &wake);
+                restarted = s.status.service_flight.is_none();
+            });
+            if restarted {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out restarting");
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
 
@@ -227,6 +241,10 @@ fn opencode_connect_and_troubleshooting_confirm_and_dispatch() {
         assert!(log.iter().any(
             |(first, body)| first.starts_with("POST /api/opencode/service")
                 && body.contains("\"reload\":true")
+        ));
+        assert!(log.iter().any(
+            |(first, body)| first.starts_with("POST /api/opencode/service")
+                && body.contains("\"restart\":true")
         ));
     });
 }

@@ -44,7 +44,7 @@ Turning it off removes only that task, LaunchAgent or service; a running OpenCod
 1. In **Settings → OpenCode**, pick **Server** when remote servers are configured (**This computer** by default), then choose **Check status and updates**.
 2. To replace installed CLI files, choose **Update to OpenCode {version}** when offered. Wait for completion.
 3. Review the running-service status. Use **Restart shared service** only when you intend to activate the selected installation for every connected client.
-4. For a process restart without installing anything, expand **Troubleshooting** and choose **Restart OpenCode service**, then confirm.
+4. For a process restart without installing anything, expand **Troubleshooting** and choose **Restart OpenCode service** to restart immediately.
 
 Selecting a saved remote **Server** lets you manage its OpenCode runtime, updates, shared service and **Launch at startup**. To select the executable, open CodeNomad on that server host and use its **OpenCode Binary** card. Log level and logs are also host-local.
 
@@ -56,7 +56,7 @@ CodeNomad passes the saved log level when it starts the shared OpenCode service.
 | Restart service | Replaces the shared process and interrupts active work in all connected OpenCode clients; session history remains. |
 | Reload OpenCode configuration | Keeps the process. For all connected clients, cancels pending permissions/Forms, closes interactive terminals and can interrupt active work. Background Shell commands keep running. |
 
-Use **Reload OpenCode configuration**, under **Troubleshooting** when the running service supports it, when a saved configuration or installed plugin remains unavailable. Review and confirm the warning: reloading can interrupt active work in all connected clients. CodeNomad will not use an older selected CLI to downgrade a newer running daemon.
+Use **Reload OpenCode configuration**, under **Troubleshooting** when the running service supports it, when a saved configuration or installed plugin remains unavailable. Selecting it starts the reload immediately and can interrupt active work in all connected clients. CodeNomad will not use an older selected CLI to downgrade a newer running daemon.
 
 ## Session environment {#session-environment}
 
