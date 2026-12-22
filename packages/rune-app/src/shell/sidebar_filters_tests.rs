@@ -829,3 +829,41 @@ fn session_created_during_exhaustive_search_stays_visible() {
         );
     });
 }
+
+#[test]
+fn worktree_filter_selects_canonical_directory_when_free_label_collides_with_disambiguation() {
+    let (mut s, _, _) = filter_fixture();
+    let mut inventory = git::worktrees_inventory(&s).unwrap().clone();
+    for tree in &mut inventory.trees {
+        if tree.slug == "alpha-wt" {
+            tree.label = Some("Espace de travail (zeta-wt)".into());
+        } else if tree.slug == "zeta-wt" {
+            tree.label = Some("Espace de travail".into());
+        }
+    }
+    git::fixture_inventory(&mut s, inventory);
+
+    let mut rt = Runtime::new(s, french, (1280.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    click(&mut rt, "session-search-toggle");
+    click(&mut rt, "session-worktree-filter-trigger");
+    press(&mut rt, Key::Escape);
+
+    press(&mut rt, Key::Down);
+    assert_eq!(session_actions::worktree_filter(&rt.state), "D:/repo");
+    assert_eq!(visible_session_ids(&rt.state), vec!["ses_zulu"]);
+
+    press(&mut rt, Key::Down);
+    assert_eq!(
+        session_actions::worktree_filter(&rt.state),
+        "/mnt/d/repo/.wt/alpha"
+    );
+    assert_eq!(visible_session_ids(&rt.state), vec!["ses_alpha"]);
+
+    press(&mut rt, Key::Down);
+    assert_eq!(
+        session_actions::worktree_filter(&rt.state),
+        "D:/repo/.wt/zeta"
+    );
+    assert_eq!(visible_session_ids(&rt.state), vec!["ses_bravo"]);
+}
