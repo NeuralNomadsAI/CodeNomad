@@ -54,10 +54,10 @@ const attestedFulfillWorkspaceCreation=async(route,policy)=>{
   await route.fulfill({status:res.status,headers:outHeaders,body:bytes})
   return {status:res.status,admitted:res.ok}
 }
-const metrics=page=>page.evaluate(()=>({height:visualViewport.height,top:visualViewport.offsetTop,layout:innerHeight,
-  canvas:document.querySelector('canvas')?.getBoundingClientRect().height,
+const metrics=page=>page.evaluate(selector=>({height:visualViewport.height,top:visualViewport.offsetTop,layout:innerHeight,
+  canvas:document.querySelector(selector)?.getBoundingClientRect().height,
   dpr:devicePixelRatio,mobile:navigator.userAgentData?.mobile,ua:navigator.userAgent,
-  active:document.activeElement?.tagName,inputMode:document.activeElement?.inputMode}))
+  active:document.activeElement?.tagName,inputMode:document.activeElement?.inputMode}),solid?'canvas':'canvas[data-rune-canvas]')
 async function runAndroid() {
   attestedFetch=createAttestedFetch(origin,Number(new URL(origin).port),currentServerPid,{ca:caCert,targetStartId:currentServerStartId})
   openedDevices=await _android.devices({port:Number(port),omitDriverInstall:true})
@@ -107,7 +107,10 @@ async function runAndroid() {
   assets.add('/remote-pair')
   const start=performance.now()
   await navigatePair(page,link,{fromLink:true,assets,waitForRune:!solid,returnLocale:solid?null:locale})
-  const connect=solid?page.locator('.folder-home-root').first():page.getByRole('button',{name:messages['folderSelection.servers.dialog.connect'],exact:true})
+  const mirror=page.locator('[data-rune-a11y]')
+  const scope=solid?page:mirror
+  const button=name=>scope.getByRole('button',{name,exact:true})
+  const connect=solid?page.locator('.folder-home-root').first():button(messages['folderSelection.servers.dialog.connect'])
   const paint=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
   await connect.waitFor()
   await paint()
@@ -167,22 +170,22 @@ async function runAndroid() {
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
   }
   const center=async locator=>{
-    await locator.scrollIntoViewIfNeeded()
-    const box=await locator.boundingBox();assert(box)
+    if(solid)await locator.scrollIntoViewIfNeeded()
+    else await locator.waitFor()
+    const box=await locator.boundingBox();assert(box&&box.width>0&&box.height>0)
     return [box.x+box.width/2,box.y+box.height/2]
   }
   const hit=async locator=>tap(...await center(locator))
-  const button=name=>page.getByRole('button',{name,exact:true})
   const left=messages['window.menu.leftPanel']
   const row=solid?page.locator('.session-item-base[data-session-id="ses_existing"] .session-item-select'):
-    page.getByRole('region',{name:left,exact:true}).getByRole('treeitem',{name:'Existing history',exact:true})
+    mirror.getByRole('region',{name:left,exact:true}).getByRole('treeitem',{name:'Existing history',exact:true})
   if(solid){
     const folder=page.getByRole('button',{name:'This computer',exact:true}).first()
     await folder.click()
     await page.getByRole('option',{name:'synthetic Select'}).getByRole('button',{name:'Select',exact:true}).click()
   }else{
     await hit(connect)
-    await browseProject(page,messages,project,hit)
+    await browseProject(page,messages,project,target=>hit(mirror.locator(target)))
   }
   if(!await row.isVisible()){
     await button(left).waitFor()
@@ -191,12 +194,12 @@ async function runAndroid() {
   const sessionTarget=await center(row)
   const opened=performance.now()
   await tap(...sessionTarget)
-  await page.getByText('Existing answer',{exact:true}).waitFor()
+  await scope.getByText('Existing answer',{exact:true}).waitFor()
   await paint()
   evidence.timings.selectConversationToAnswerMs=performance.now()-opened
   evidence.memory.conversation=await chromeMemory(run,cdp)
   if(gpuProbe==='webgl')assertWebGL(await gpuState(page))
-  const group=solid?page.locator('textarea.prompt-input:visible').first():page.getByRole('group',{name:messages['rune.prompt'],exact:true})
+  const group=solid?page.locator('textarea.prompt-input:visible').first():mirror.getByRole('group',{name:messages['rune.prompt'],exact:true})
   const viewport=()=>metrics(page)
   const dump=async()=>{
     await run('shell','uiautomator','dump',hierarchy)
@@ -222,11 +225,11 @@ async function runAndroid() {
   const goLatest=()=>solid?latest.click():hit(latest)
   evidence.scroll=await scrollMeasure(page,swipe,solid?'.message-stream p':undefined)
   await goLatest()
-  await page.getByText('Existing answer',{exact:true}).waitFor()
+  await scope.getByText('Existing answer',{exact:true}).waitFor()
   if(trace) {
     evidence.profiledScroll=await traceSwipe(page,cdp,profile,()=>scrollMeasure(page,swipe,solid?'.message-stream p':undefined),trace)
     await goLatest()
-    await page.getByText('Existing answer',{exact:true}).waitFor()
+    await scope.getByText('Existing answer',{exact:true}).waitFor()
   }
   if(scrollOnly){
     if(gpuProbe==='webgl'){
@@ -248,7 +251,10 @@ async function runAndroid() {
   const editor=page.locator('textarea:focus')
   await editor.waitFor()
   await page.waitForFunction(height=>visualViewport.height<height-100,before.height)
-  if(!solid)await page.waitForFunction(()=>Math.abs(document.querySelector('canvas').getBoundingClientRect().height-visualViewport.height)<1)
+  if(!solid)await page.waitForFunction(()=>{
+    const canvas=document.querySelector('canvas[data-rune-canvas]')
+    return Boolean(canvas)&&Math.abs(canvas.getBoundingClientRect().height-visualViewport.height)<1
+  })
   await paint()
   const keyboard=await viewport()
   const ime=(await run('shell','settings','get','secure','default_input_method')).stdout.trim()
@@ -279,19 +285,19 @@ async function runAndroid() {
   const accepted=await outgoing
   assert(accepted.ok(),`Android prompt admission returned ${accepted.status()}`)
   const live=evidence.live={promptAccepted:accepted.status()}
-  await page.getByText(androidLive,{exact:true}).waitFor()
+  await scope.getByText(androidLive,{exact:true}).waitFor()
   await paint()
   live.liveOnlyBeforeCut=true
   evidence.timings.sendToLiveReplyMs=performance.now()-sent
   const documentStarted=await page.evaluate(()=>performance.timeOrigin)
   const cut=performance.now()
   await command('cut')
-  const connecting=solid?page.getByText(messages['instanceShell.connection.connecting'],{exact:true}):page.getByRole('img',{name:messages['instanceShell.connection.connecting'],exact:true})
+  const connecting=solid?page.getByText(messages['instanceShell.connection.connecting'],{exact:true}):mirror.getByRole('img',{name:messages['instanceShell.connection.connecting'],exact:true})
   const recovering=solid?page.getByText(messages['instanceShell.connection.disconnected'],{exact:true}).or(connecting).first():connecting
   if(!comparison)await recovering.waitFor()
   const resume=performance.now()
   await command('resume')
-  await page.getByText('Mobile recovered history',{exact:true}).waitFor()
+  await scope.getByText('Mobile recovered history',{exact:true}).waitFor()
   await recovering.waitFor({state:'hidden'})
   await paint()
   live.recovered=true
@@ -311,7 +317,7 @@ async function runAndroid() {
   currentServerStartId=restartedStartId
   attestedFetch=createAttestedFetch(origin,Number(new URL(origin).port),currentServerPid,{ca:caCert,targetStartId:currentServerStartId})
   await previousFetch?.close().catch(()=>{})
-  try { await page.getByText('Mobile Rust restart history',{exact:true}).waitFor({timeout:45000}) }
+  try { await scope.getByText('Mobile Rust restart history',{exact:true}).waitFor({timeout:45000}) }
   catch(error){evidence.restartWaitMs=performance.now()-restart;throw error}
   await recovering.waitFor({state:'hidden'})
   await paint()
