@@ -180,6 +180,10 @@ pub fn placed_app<S: 'static>(app: App<S>, saved: SavedWindowPlacement) -> App<S
     })
 }
 
+/// Delay before a minimized desktop window releases its GPU device, renderer, and swap-chain
+/// surface while keeping the native window, node tree, focus, and timers intact.
+pub const MINIMIZED_GPU_RELEASE_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub fn app<S: 'static>(
     spec: AppSpec<S>,
     close_request: fn(&mut S, &mut Tx) -> CloseResponse,
@@ -189,7 +193,8 @@ pub fn app<S: 'static>(
 ) -> App<S> {
     let mut app = App::new(spec)
         .on_close_request(close_request)
-        .on_close(closing);
+        .on_close(closing)
+        .release_gpu_when_minimized(MINIMIZED_GPU_RELEASE_DELAY);
     // Browser pagehide also fires for cached pages. The web store handles departure.
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -223,7 +228,9 @@ fn secondary_chrome() -> rune::Chrome {
 
 /// A separate window drawing its text as the app's main window does, with standard OS chrome.
 pub fn window<S: 'static>(spec: rune::WindowSpec<S>) -> rune::WindowSpec<S> {
-    let spec = spec.chrome(secondary_chrome());
+    let spec = spec
+        .chrome(secondary_chrome())
+        .release_gpu_when_minimized(MINIMIZED_GPU_RELEASE_DELAY);
     match text_smoothing() {
         Some(mode) => spec.font_smoothing(mode),
         None => spec,
@@ -419,6 +426,14 @@ pub fn overlay_surface(element: El) -> El {
 
 pub fn cover(element: El) -> El {
     element.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+}
+
+pub(crate) const COMPOSER_OVERLAY_TARGET: rune::OverlayTarget =
+    rune::OverlayTarget::new("composer-overlays");
+
+/// Full-window overlay host for anchored composer menus portaled from the conversation column.
+pub fn composer_overlay_host() -> El {
+    cover(el().key("composer-overlay-host")).overlay_target(COMPOSER_OVERLAY_TARGET)
 }
 
 pub fn viewport_probe<S: 'static>(

@@ -1,7 +1,7 @@
 use super::{
     full_res::StepOutcome,
     gallery::{AuthorityStamp, PreviewItem, PreviewOrigin},
-    navigation_tests::{focused_key, has_dialog_named, pump_until, send_key, tagged_png_b64},
+    navigation_tests::{has_dialog_named, pump_until, send_key, tagged_png_b64},
     poll_in_view,
     view::item_authorized,
 };
@@ -258,7 +258,7 @@ fn mounted_child_tool_gallery_is_isolated_from_parent_and_closes_on_revocation()
         assert!(has_dialog_named(&rt.accessibility_json(), "Child3.png"));
         send_key(&mut rt, Key::Escape, Mods::default());
         assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
-        assert_eq!(focused_key(&rt).as_deref(), Some(child1_key.as_str()));
+        assert_eq!(rt.presented_focus_key(), Some(child1_key.as_str()));
 
         // Re-open Child1.png, then revoke the child session: poll closes the preview cleanly.
         send_key(&mut rt, Key::Enter, Mods::default());
@@ -617,7 +617,7 @@ fn root_source_and_queued_prompt_removal_blocks_late_reads_closes_preview_and_re
         send_key(&mut rt, Key::Right, Mods::default());
         assert!(!rt.state.transcript_display.pictures.preview_open());
         assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
-        assert_eq!(focused_key(&rt).as_deref(), Some(root_a_key.as_str()));
+        assert_eq!(rt.presented_focus_key(), Some(root_a_key.as_str()));
 
         // Deleting the entire root message closes an open preview on the next poll.
         send_key(&mut rt, Key::Enter, Mods::default());

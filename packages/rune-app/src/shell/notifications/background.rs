@@ -1,33 +1,38 @@
 use super::{Category, Notice, RETAINED, Target, deliver};
-use crate::{State, settings::Delivery};
+use crate::{State, backend::Backend, settings::Delivery};
 use codenomad_client::{
     Receiver, TryRecvError, bounded, stream::AttentionHint, transport::WorkspaceEvent,
 };
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 #[derive(Default)]
 pub(super) struct Background {
-    watch_id: u64,
-    generation: u64,
+    watches: HashMap<u64, u64>,
     waiting: VecDeque<Cue>,
     reading: Vec<(Cue, Receiver<Option<String>>)>,
 }
 
 struct Cue {
+    watch_id: u64,
     target: Target,
     project: String,
     category: Category,
     id: String,
     request: Option<bool>,
-    backend: crate::backend::Backend,
+    backend: Backend,
 }
 
 impl Cue {
     fn current(&self, s: &State) -> bool {
-        crate::workspace::workspace_notification(s, &self.target.workspace, &self.target.session)
-            .is_some_and(|(target, _, backend)| {
-                target == self.target && backend.client.same_connection(&self.backend.client)
-            })
+        crate::workspace::workspace_notification_for(
+            s,
+            &self.backend,
+            &self.target.workspace,
+            &self.target.session,
+        )
+        .is_some_and(|(target, _, backend)| {
+            target == self.target && backend.client.same_connection(&self.backend.client)
+        })
     }
 
     fn verify(self, s: &State) -> (Self, Receiver<Option<String>>) {
@@ -78,9 +83,9 @@ impl Background {
         self.waiting.remove(position)
     }
 
-    fn observe(&mut self, s: &mut State, hint: AttentionHint) {
+    fn observe(&mut self, s: &mut State, source: &Backend, watch_id: u64, hint: AttentionHint) {
         let Some((target, project, backend)) =
-            crate::workspace::workspace_notification(s, &hint.workspace, &hint.session)
+            crate::workspace::workspace_notification_for(s, source, &hint.workspace, &hint.session)
         else {
             return;
         };
@@ -120,6 +125,7 @@ impl Background {
             _ => return,
         };
         let cue = Cue {
+            watch_id,
             target,
             project,
             category,
@@ -141,25 +147,36 @@ impl Background {
 
 pub(super) fn poll(s: &mut State) {
     let mut pending = std::mem::take(&mut s.notifications.background_attention);
-    if let Some(watch) = s
-        .screen
-        .launcher()
-        .and_then(|launcher| launcher.catalogue_watch.as_ref())
-    {
-        let watch_id = watch.id();
+    let mut batches = Vec::new();
+    if let Some((source, watch_id, generation, hints)) = s.screen.launcher().and_then(|launcher| {
+        let watch = launcher.catalogue_watch.as_ref()?;
+        let source = launcher.connection.as_ref()?.clone();
         let (generation, hints) = watch.take_attention();
-        if (watch_id, generation) != (pending.watch_id, pending.generation) {
-            pending = Background {
-                watch_id,
-                generation,
-                ..Default::default()
-            };
-        }
-        for hint in hints {
-            pending.observe(s, hint);
-        }
-    } else {
+        Some((source, watch.id(), generation, hints))
+    }) {
+        batches.push((source, watch_id, generation, hints));
+    }
+    batches.extend(crate::workspace::take_background_attention(s));
+    if batches.is_empty() {
         return;
+    }
+    let active: HashMap<u64, u64> = batches
+        .iter()
+        .map(|(_, watch_id, generation, _)| (*watch_id, *generation))
+        .collect();
+    let still_valid = |cue: &Cue| {
+        pending
+            .watches
+            .get(&cue.watch_id)
+            .is_some_and(|prev| active.get(&cue.watch_id) == Some(prev))
+    };
+    pending.waiting.retain(still_valid);
+    pending.reading.retain(|(cue, _)| still_valid(cue));
+    pending.watches = active;
+    for (source, watch_id, _, hints) in batches {
+        for hint in hints {
+            pending.observe(s, &source, watch_id, hint);
+        }
     }
     let policy = |s: &State, cue: &Cue| {
         if cue.category == Category::Sessions {
@@ -253,6 +270,7 @@ mod tests {
     fn a_slow_compaction_keeps_its_sessions_order_without_blocking_other_sessions() {
         let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
         let cue = |session: &str, id: &str| Cue {
+            watch_id: 1,
             target: Target {
                 tab: Some(id.into()),
                 backend_url: backend.base.clone(),
@@ -320,6 +338,7 @@ mod tests {
                 let mut backend = http.backend.clone();
                 backend.session = session.into();
                 let (_, reply) = Cue {
+                    watch_id: 1,
                     target: Target {
                         tab: Some("other-tab".into()),
                         backend_url: backend.base.clone(),

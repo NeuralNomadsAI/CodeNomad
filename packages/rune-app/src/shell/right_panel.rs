@@ -212,12 +212,17 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             .child(match (script_view, active_tab) {
                 (Some(script), _) => script.remaining(),
                 (None, RightPanelTab::Files) => {
-                    let tree = if crate::git::mode(s) == crate::git::Mode::Workspace {
-                        crate::files::tree(s, width, touch)
+                    if s.git.owner.is_some() {
+                        let (tree, overlays) = if crate::git::mode(s) == crate::git::Mode::Workspace
+                        {
+                            crate::files::tree_with_overlays(s, width, touch)
+                        } else {
+                            (rune::el(), Vec::new())
+                        };
+                        crate::git::panel(s, width, tree, overlays).remaining()
                     } else {
-                        rune::el()
-                    };
-                    crate::git::panel(s, width, tree).remaining()
+                        crate::files::tree(s, width, touch).remaining()
+                    }
                 }
                 (None, RightPanelTab::Missions) => workspace::mission_panel(s, touch).remaining(),
                 (None, RightPanelTab::Status) => {

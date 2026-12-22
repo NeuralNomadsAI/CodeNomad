@@ -125,11 +125,11 @@ The native Telegram bridge mirrors Direct channel threads bidirectionally betwee
 Use **one dedicated Telegram bot per CodeNomad host**, separate from any other Telegram bot or relay: Telegram allows only one active `getUpdates` consumer per bot token, and keeping the Direct channel bot distinct avoids routing conflicts.
 
 1. On the local host, open **Settings → Remote Access → Telegram**.
-2. Choose **Configure bot**, paste the bot token from BotFather into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Telegram before saving it with owner-only file permissions and clears the input immediately.
-3. Turn on **Enable Telegram bridge** and choose **Create pairing code**.
-4. Send the generated `/pair <CODE>` command to your bot from a personal Telegram account (private chat or forum topic). Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
-5. Optional: select a **Default chat** and turn on **Auto-mirror new Direct threads** so new Direct threads mirror to that chat automatically.
+2. Choose **Open BotFather** to create a dedicated bot with `/newbot` (or reuse an existing dedicated bot), paste the token into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Telegram before saving it (protected by Windows DPAPI on Windows, the user login Keychain on macOS, or owner-only `0600` file permissions on Linux) and clears the input immediately.
+3. Choose **Create pairing code**, then scan the QR code, choose **Open in Telegram**, or send the generated `/pair <CODE>` command to your bot from a personal Telegram account. Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
+4. Under **Linked Direct threads**, pick a **Direct thread**, keep **Create dedicated Telegram topic** turned on to isolate each agent in its own named private Telegram topic, and choose **Link thread**. Use **Send test** to verify delivery and **Open topic** to jump straight to that topic in Telegram; the bridge shows **Ready** once linked and running.
+5. Optional: open **Advanced** to pause or enable the bridge, turn on **Auto-mirror new Direct threads**, choose a **Default chat**, manage paired chats, **Replace token**, or remove the bot.
 
-Telegram bridge administration is **host-only** (`/api/telegram/*` is blocked on paired remote clients). Each paired chat accepts replies only from the Telegram user who redeemed its pairing code. Swipe-replies and inline choice buttons route back to the owning session; ambiguous plain messages fail closed until you reply to a specific message.
+Telegram bridge administration is **host-only** (`/api/telegram/*` is blocked on paired remote clients). Each paired chat accepts replies only from the Telegram user who redeemed its pairing code. Replies in a dedicated topic, swipe-replies, and inline choice buttons route back to the owning session; cross-topic replies and ambiguous plain messages fail closed until you reply to a specific message.
 
-Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Choose **Unpair** on a chat or **Remove bot** to revoke access immediately.
+Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Open **Advanced** and choose **Unpair** on a chat or **Remove bot** to revoke access immediately.

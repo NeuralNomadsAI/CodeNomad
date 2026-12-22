@@ -116,7 +116,7 @@ Client paths below are relative to `packages/rune-app/src/`.
 - Desktop `platform/storage/native/windows.rs` stores the profile's `windows-v1.json`. The saved primary window opens first, secondary windows open by ID, and the last focused window requests activation. Ordinary secondary close removes that window; profile quit retains the open set. On Wayland a second launch forwards the compositor activation token through the authenticated launch channel.
 - `workspace/persistence.rs` can import a saved desktop snapshot for the same profile and config when no current state exists. Import verifies referenced partitions, carries tabs, panel widths and bounded drafts, and revalidates placement; saved remote targets retain their backend identity and require their own sign-in. Clearing startup state prevents reimport.
 - Web departure (`platform/storage/web.rs`) checkpoints drafts, snapshot and release marker before keepalive deletion of owned occurrences. Storage failure, unknown restoration preference or an unsettled startup-state change keeps the records. With restoration disabled or a snapshot suppressed after Clear, departure can release records without writing the snapshot. BFCache preserves the live document and occurrences.
-- `workspace/memory_budget.rs` tracks transcripts, rendered content, Files/Git, Missions, window caches and protected drafts. Global eviction starts above 256 MiB native or 96 MiB WebAssembly, with inactive history targets of 64 MiB and 48 MiB respectively. It evicts eligible caches in deterministic order; the active transcript, visible previews and unsaved drafts are protected, so usage can remain above the threshold.
+- `workspace/memory_budget.rs` tracks transcripts, rendered content, Files/Git, Missions, window caches and protected drafts. Global eviction starts above 256 MiB native or 96 MiB WebAssembly, with inactive history targets of 64 MiB and 48 MiB respectively. It evicts eligible caches in deterministic order; the active transcript, visible previews and unsaved drafts are protected, so usage can remain above the threshold. Desktop windows built through `rune_theme_codenomad::shell::{app,window}` release their GPU device, renderer and swap-chain surface after 30 s minimized (`release_gpu_when_minimized`). `App::on_rest` trims transient non-visible caches (streaming Markdown prefixes when idle, inactive-scope timeline hover excerpts and off-screen decoded transcript images) without requesting a redraw; `App::on_memory_warning` also clears thread-local syntax-highlight caches and evicts all unprotected reloadable tiers while preserving the active transcript, visible previews and unsaved drafts.
 - Temporary workspaces retain their identity and hourglass in saved and live tabs (`workspace/state/temporary.rs`, `shell/temporary/`). Closing an untouched one attempts an empty-only discard; Keep/Discard/Cancel rechecks the owned occurrence, and refusal restores the displaced tab. A successful discard or `workspace.stopped` detaches locally without another deletion. Active and cached tabs share close guards for pending replies and edited Forms. `shell/blank_cleanup/` checks native emptiness before deletion and protects active, draft, attachment, unconfirmed and scheduled sessions.
 
 ### Preferences and Status
@@ -164,14 +164,14 @@ eligible child would exceed the limit, the retained total is partial.
 
 ### Files and Git
 
-- File trees keep eight departed directory snapshots. Reads belong to the folder and occurrence, cancel on suspension, and coalesce workspace observations. Native ICU and browser Intl sort before publication, retaining input order on ties; a failed refresh preserves the last complete listing. The tree and central reader have independent visibility and read admission. Secondary reads share two slots; the preview slot stays reserved through decode or cancellation.
-- File previews, Git diffs and Mission readers share the central region. A Files mode switch preserves the open reader and tree position. Confirmed session moves or checkout removal close placement-owned previews. Relative path copy uses the displayed row; local shell/open/reveal actions revalidate the host checkout. File actions and keyboard row controls live in `files/view/`.
+- The [tree](FILES_PANEL.md#large-inventories) and [central reader](FILES_PANEL.md#central-reader) have independent visibility and demand. Tree suspension cancels obsolete reads. Native ICU and browser Intl preserve input order on ties. A failed refresh retains the last complete listing.
+- File previews, Git diffs and Mission readers share the central region. Status and history use the platform's [shared read budget](CACHE_REFRESH_CONVENTIONS.md#implementations-and-limits); preview and diff reads have a separate slot through decode or cancellation.
+- [Row actions](../packages/rune-app/src/files/view/actions.rs) copy relative paths from the displayed row. Local shell, open and reveal actions revalidate the host checkout. For focus and clipping see [short panels](FILES_PANEL.md#can-you-click-the-last-row-in-a-short-panel).
 - On Windows, the Files panel classifies the resolved file by extension before opening it (`platform/workspace_open/windows.rs`). Scripts such as `.ps1` use the Windows **Edit** verb and fall back to **Choose an application** if it fails. Executables such as `.exe` go directly to the chooser.
 - `files/document/` classifies strict UTF-8/BOM text and falls back to binary. Source wrap is window-wide and Web shares it through localStorage. Source selection and scroll restore per checkout/path using line and UTF-16 column, clamped to valid UTF-8 boundaries. Markdown `<details>` uses a keyboard disclosure; source and rendered scroll positions are retained independently.
 - The reader owns both scroll axes. `document_reader/editor.rs` builds `rune_kit::TextArea` on `code_kit` with external scrolling and the reader's syntax and search spans. Read-only views pair a selectable `file-source-text` element with `LineNumberGutter` or the projected `file-line-numbers` gutter and localized `file-fold-*` controls. `files/document/folding.rs` derives visible lines and a reusable `FoldByteMap` from `FoldMap` on each fold change. `document_reader/editor/anchor.rs` converts UTF-16 columns to bytes and queries `CodeLayoutSnapshot` on the target line.
-- Pre-save checks live in [Files panel](FILES_PANEL.md#central-reader); post-`PUT` settlement lives in [Settling a file save after PUT](#settling-a-file-save-after-put). Refresh asks before discarding dirty edits. `files/document/store.rs` keys drafts by server, project, checkout and exact path, permitting up to 32 saved drafts within 256 KiB. With **Restore previous state** enabled, `workspace/persistence.rs` checkpoints them asynchronously on native hosts and uses sessionStorage on Web. The same setting gates the close-time flush. On native close, the copy window offers dirty drafts that were not retained, including drafts over budget when the checkpoint succeeds for the rest. If restoration is disabled or the checkpoint fails, it offers all dirty drafts. A malformed store keeps its bytes. The editor restores BOM and line-ending convention on write.
-- `git/` owns status, commit history and staged/unstaged changes. Status/history use the shared secondary read slots and diff uses the preview slot. Mutations use the captured checkout and selection, including both paths for renames. Refresh index authority before dependent writes; retain the open reader while file observations coalesce.
-- The composer's worktree selector moves the conversation family through the server transaction; the Files checkout selector only changes what is browsed. Confirm placement and activity before rebinding and preserve the draft and reading anchor. An unconfirmed move retains its hold.
+- [Draft recovery](FILES_PANEL.md#central-reader) and [saving the file](FILES_PANEL.md#saving-a-source-file) have different destinations. **Restore previous state** gates the close-time checkpoint. A successful checkpoint can still leave over-budget drafts for copying. If disabled or failed, offer all dirty drafts. Preserve malformed store bytes.
+- [Browsing a checkout](FILES_PANEL.md#which-checkout-did-the-user-select) and [moving a conversation](PROJECTS.md#moving-a-conversation-to-another-worktree) have different owners. Git mutations retain the captured checkout and selection, including both paths for renames. Refresh index authority before dependent writes.
 
 ### Settling a file save after PUT
 
@@ -304,6 +304,39 @@ renders several frames after switching from `ses_prev` to `ses_short`.
 For a reconnect, follow `terminal_ruptures_block_stale_reads_and_resume_after_real_bind`.
 Clear the attachment log and close the incoming channel. The log stays
 empty until a fresh connection triggers both reads again.
+
+#### Which tabs lose access when a connection expires?
+
+In the [two-server fixture](../packages/rune-app/src/chat/media/binding_tests/connections.rs),
+tabs 0 and 1 share a connection to `srv-a`. Tab 2 uses `srv-b`. Both
+servers call the workspace `owned` and the session `ses_short`. Clear
+both attachment logs and expire tab 0 while tab 2 is active.
+
+1. Compare the picture backend with the expired client using
+   [`same_connection`](../crates/codenomad-client/src/http/auth.rs).
+   [`authentication_required`](../packages/rune-app/src/settings/connection.rs)
+   requests revocation before comparing the expired client with the current
+   connection. Check that tab 2 keeps both enlargement buttons
+   without a fresh read. Revisit tabs 1 and 0: expect zero reads on A.
+2. Repeat with tab 1 active. [`poll_cached`](../packages/rune-app/src/workspace/state/observation.rs)
+   parks the active tab while processing tab 0. [Settings](../packages/rune-app/src/settings/mod.rs)
+   records the expired client during that interval. When the
+   [workspace poll](../packages/rune-app/src/workspace/state/polling.rs)
+   restores the workspace, `resume_workspace_picture_unbinds` repeats the
+   check across the active transcript, cached tabs and stashed temporary tab.
+   On tab 1, `assert_pictures_unbound` expects no backend, zero decode
+   slots and zero live `-enlarge` buttons. The [shared helper](../packages/rune-app/src/chat/media/binding_tests.rs)
+   `live_media_keys` skips elements marked `exiting`.
+3. Replace A's client while tab 0 is cached. In
+   [`renew_connection`](../packages/rune-app/src/workspace/state/lifecycle.rs),
+   follow `rebind_after_send` for the saved session. Expect zero reads on
+   the old connection and two visible attachments after the new binding.
+
+For a catalogue `Stopped` event, inspect
+[`unbind_stopped_pictures`](../packages/rune-app/src/workspace/state/panel_state/detached.rs).
+It matches the workspace ID and, when available, the catalogue connection.
+Check the picture binding directly: `deliver_detached_events` also reports
+events handled by Git, Files and status services.
 
 ### Switching images while a read is pending
 
@@ -472,15 +505,59 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 - `composer/recall/` keeps up to 100 resolved inputs in instance storage owned by the backend and exact directory, including linked checkouts. Reads start on focus after the visible transcript installs. Draft edits retain priority across refused or lost sends; cached command attempts cannot be replayed automatically.
 - `!` at the start of an empty composer enters session Shell mode and changes the field and Send action. Empty Backspace or the configured exit shortcut returns to normal. Shell expands pasted text inside the 128 KiB bound and submits the native attempt ID. Prompt, command and Shell paths preserve uncertain delivery until exact native evidence or an authoritative route settles it. Local sends waiting for admission can be cancelled without discarding the draft.
 
-An SSE drop alone keeps the bound session's HTTP send authority. Preserve the original attempt across a lost response: exact native confirmation takes precedence over its HTTP receipt, and startup restore preserves pending prompt IDs and draft ownership, including closed tabs. A lost slash-command receipt holds its input; settlement requires a receipt for that exact command. Shell requires the native `204` acknowledgement, rejects redirects, and rechecks uncertain attempts against native Shell history. A `401` without `x-codenomad-before-dispatch: 1` leaves delivery uncertain.
-
-After the local prompt send settles, **Keep as draft** checks the exact message and fresh session activity on demand. Only an exact `MessageNotFoundError` and an idle session release the receipt. The action preserves the draft, respects newer session activity, and performs no send. Autosave sheds the oldest receipts for sessions without an open tab first and drops empty archives. If the archive cap still overflows, it prioritizes archives with drafts and leaves open tabs in place.
+An SSE drop alone keeps the bound session's HTTP send authority. For a lost
+response, check [delivery evidence](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt)
+before [recovering the draft](SESSION_RECOVERY.md#unconfirmed-sends).
+A slash command needs its exact receipt. An unmarked `401` leaves Shell
+delivery uncertain. Autosave sheds the oldest receipts for sessions without an open tab first,
+drops empty archives and prioritizes archives with drafts. Open tabs stay
+in place.
 
 For a command entered with `!`, trace the [session Shell receipt](PROMPT_DELIVERY.md#did-the-shell-command-run).
 For a running process in Status, follow the [workspace inventory](OPENCODE_COMPATIBILITY.md#background-shell-inventory)
 and [output window](UI_SHELL.md#following-a-background-shell). The server proxy
 allowlists PTY list, get, create, update and delete operations. Attaching an
 interactive terminal requires routes outside that allowlist.
+
+### Why can a root session still offer Explore?
+
+Compare three cases in the [agent picker tests](../packages/rune-app/src/composer/aside_and_focus_tests/selectors.rs).
+Build is a primary agent and Explore is a subagent.
+
+| Session | What the picker offers |
+| --- | --- |
+| Root using Build | Build only |
+| Child using Build | Build and Explore, with a subagent badge on Explore |
+| Root with `Explore` saved as its current agent | Build and Explore. Selecting Explore again requests the native ID `explore`. |
+
+The [picker](../packages/rune-app/src/composer/selectors.rs) checks
+[`active_is_child`](../packages/rune-app/src/workspace/state/idle_markers/api.rs).
+At the root, [`selectable_agents_for`](../packages/rune-app/src/agent/session.rs)
+keeps primary agents and the current agent. Check the directory's catalog:
+`decode` skips hidden entries and counts both `primary` and `all` as primary.
+[`resolve_agent_id`](../crates/codenomad-client/src/prompt_catalogue.rs)
+prefers an exact ID and accepts a display name only when it matches one entry.
+
+To confirm a change, follow the [client requests](../crates/codenomad-client/src/agent_api/actions.rs).
+The client rereads the session and its directory's catalog, checks eligibility,
+posts the exact ID and checks that the session returns that ID. In the
+[HTTP fixture](../crates/codenomad-client/src/agent_api/tests/control_tests.rs),
+the client rejects `Plan` before the POST. The server records `build`,
+`my-Custom_Agent` and `explore`.
+
+#### The model change failed. Which agent was saved?
+
+`default_model_for_agent` checks the agent's configured model, the saved
+choice for that agent, then recent models. The [model selection test](../packages/rune-app/src/composer/parity_batch3_tests.rs)
+shows which pair the picker sends. `apply_agent_and_model` confirms the
+agent before attempting the model change.
+
+On failure the [worker](../packages/rune-app/src/agent/worker.rs) reads the
+session again. Check `data.agent` in that [session read](../crates/codenomad-client/src/agent_api/control.rs).
+[`Result::Act`](../packages/rune-app/src/agent/poll.rs) can report an error
+and still apply the new agent. [`apply_session`](../packages/rune-app/src/agent/session.rs)
+updates `current_agent` only for a known session and a matching model
+generation. If the read also fails, get a fresh session before retrying.
 
 ### Which bytes does a line mention send?
 
@@ -563,6 +640,27 @@ leaves the prose intact. For a valid marker repeated twice,
 [`delete_mention`](../packages/rune-app/src/composer/draft.rs) keeps the
 attachment when only the first occurrence is deleted. Extending that
 selection into the second occurrence detaches it.
+
+### Which file dialog can release Send?
+
+Choose **Attach file…** on a native host. While the dialog is open,
+[`can_send`](../packages/rune-app/src/composer/actions/send.rs) sees the
+device as busy. The [picker tests](../packages/rune-app/src/composer/device_picker.rs)
+show why `finish_choose` checks two identities in order:
+
+1. **Dialog owner.** A second dialog can open in the same composer or a
+   replacement composer. A late cancellation from the first leaves the
+   second busy, even if the input scope stayed the same.
+2. **Input scope.** The current dialog clears `choosing` before checking
+   its captured scope. If a reconnect renewed the scope, the fixture can
+   send the original text again and `note.txt` stays out of the draft.
+
+If the dialog returned before the scope changed, follow the queued file
+into [`device::poll`](../packages/rune-app/src/composer/device.rs). It checks
+the document's scope before reading and again before attaching the bytes.
+The Web picker supplies its result through a
+[browser input](../packages/rune-app/src/platform/device_picker.rs);
+`poll` checks the saved scope before queuing those files.
 
 ### Pasting into a changing draft
 

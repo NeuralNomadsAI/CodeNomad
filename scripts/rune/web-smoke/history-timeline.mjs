@@ -1,19 +1,75 @@
 import assert from 'node:assert/strict'
 import {markerFilters} from '../web-marker-filters.mjs'
 
+// Rune's web a11y mirror defers scroll-only geometry updates up to 750 ms + 250 ms idle (schedule.rs).
+const SCROLL_DEFER_SETTLE_MS = 1200
+
+// Read two passages and the conversation viewport atomically from [data-rune-a11y], rejecting on timeout.
+async function waitOrderedPassages(page, regionName, firstText, secondText, requireOverflow = false) {
+  const handle = await page.waitForFunction(
+    ({regionName, firstText, secondText, requireOverflow}) => {
+      const root = document.querySelector('[data-rune-a11y]')
+      const regions = root
+        ? [...root.querySelectorAll('[role="region"],section[aria-label],aside[aria-label]')].filter(
+            el => (el.getAttribute('aria-label') ?? '').trim() === regionName,
+          )
+        : []
+      if (regions.length !== 1) return null
+      const rectOf = el => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 ? {x: r.x, y: r.y, width: r.width, height: r.height} : null
+      }
+      const find = text => {
+        const matches = [...regions[0].querySelectorAll('p,[role="paragraph"]')].filter(
+          el => (el.textContent ?? '').trim() === text,
+        )
+        return matches.length === 1 ? rectOf(matches[0]) : null
+      }
+      const bounds = rectOf(regions[0])
+      const first = find(firstText)
+      const second = find(secondText)
+      if (!bounds || !first || !second || !(first.y + first.height <= second.y + 1)) return null
+      if (
+        requireOverflow &&
+        (!(first.y + first.height < bounds.y) ||
+          !(second.y >= bounds.y && second.y + second.height <= bounds.y + bounds.height) ||
+          !(first.y + first.height < second.y))
+      ) {
+        return null
+      }
+      return {bounds, first, second}
+    },
+    {regionName, firstText, secondText, requireOverflow},
+    {timeout: 15000},
+  )
+  try {
+    return await handle.jsonValue()
+  } finally {
+    await handle.dispose()
+  }
+}
+
 export async function runTouchHistory({page, context, messages, history, controls, gates}) {
-  const {present, press, reading} = controls
+  const {waitStableBox, press, reading} = controls
   const cdp = await context.newCDPSession(page)
   const release = Promise.withResolvers()
   const isBefore = res => res.url().endsWith('/session-history/window') && res.postDataJSON()?.target?.kind === 'before'
   const requestedBody = history.findLast(r => r.input.sessionID === 'ses_existing' && r.input.target.kind === 'latest').body
   assert.equal(requestedBody.messages.length, 12)
   assert.deepEqual(requestedBody.older, {kind: 'before', messageID: requestedBody.messages[0].id})
-  const viewport = page.getByRole('region', {name: messages['settings.voice.conversation.title'], exact: true})
+  const mirror = page.locator('[data-rune-a11y]')
+  const regionName = messages['settings.voice.conversation.title']
+  const viewport = mirror.getByRole('region', {name: regionName, exact: true})
   const anchor = viewport.getByText('Fixture passage 210', {exact: true})
-  const bounds = await viewport.boundingBox()
-  const initial = await anchor.boundingBox()
-  assert(bounds && initial && initial.y + initial.height < bounds.y, 'The latest window must overflow before the swipe')
+  // Wait for one atomic mirror reading with passage 210 above the viewport, Existing answer visible, and chronological order.
+  const {bounds, first: initial} = await waitOrderedPassages(
+    page,
+    regionName,
+    'Fixture passage 210',
+    'Existing answer',
+    true,
+  )
   const before = []
   const record = req => {
     if (isBefore(req)) before.push(req.postDataJSON())
@@ -23,7 +79,7 @@ export async function runTouchHistory({page, context, messages, history, control
   const received = page.waitForResponse(res => res.ok() && isBefore(res.request()))
   void requested.catch(() => {})
   void received.catch(() => {})
-  const loading = page.locator('[data-rune-a11y]').getByText(messages['history.navigation.loading'], {exact: true}).first()
+  const loading = mirror.getByText(messages['history.navigation.loading'], {exact: true}).first()
   gates.setHoldOlder(release.promise)
   const touchAt = (type, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: y ? [{x: 180, y}] : []})
   let held
@@ -39,10 +95,9 @@ export async function runTouchHistory({page, context, messages, history, control
     await loading.waitFor()
     await touchAt('touchEnd')
     touching = false
-    // Let the real renderer settle touch momentum before releasing the held HTTP read.
-    await page.waitForTimeout(800)
+    // Wait for touch momentum and deferred scroll-mirror updates to settle while Before is held.
+    held = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS, tolerance: 0})
     await loading.waitFor()
-    held = await anchor.boundingBox()
     assert(
       held && held.y >= bounds.y && held.y + held.height <= bounds.y + bounds.height && held.y > initial.y,
       'The swipe must reveal the first passage while Before is pending',
@@ -60,15 +115,13 @@ export async function runTouchHistory({page, context, messages, history, control
   )
   await loading.waitFor({state: 'detached'})
   await viewport.getByText('Fixture passage 209', {exact: true}).waitFor({state: 'attached'})
-  // Scroll-only changes reach the accessibility mirror on a throttled frame.
-  await page.waitForTimeout(200)
-  await present()
-  const after = await anchor.boundingBox()
+  await waitOrderedPassages(page, regionName, 'Fixture passage 209', 'Fixture passage 210')
+  const after = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS, tolerance: 0})
   assert(after && Math.abs(after.y - held.y) <= 2, `Before moved passage 210 from ${held.y} to ${after?.y}`)
   assert.equal(history.filter(item => item.input.target.kind === 'before').length, 1)
   await press(messages['rune.latest'])
   await reading()
-  await page.getByRole('button', {name: messages['rune.latest'], exact: true}).waitFor({state: 'detached'})
+  await mirror.getByRole('button', {name: messages['rune.latest'], exact: true}).waitFor({state: 'detached'})
   page.off('request', record)
   assert.deepEqual(before, [{sessionID: 'ses_existing', target: requestedBody.older}])
 }
@@ -88,7 +141,10 @@ export async function runDesktopTimeline({
   attestedPatch,
 }) {
   const {present, waitStableBox, press, reading} = controls
-  const rail = page.getByRole('navigation', {name: messages['messageTimeline.ariaLabel']})
+  const mirror = page.locator('[data-rune-a11y]')
+  const regionName = messages['settings.voice.conversation.title']
+  const viewport = mirror.getByRole('region', {name: regionName, exact: true})
+  const rail = mirror.getByRole('navigation', {name: messages['messageTimeline.ariaLabel']})
   const box = await rail.boundingBox()
   assert(box, 'The conversation must mount the timeline')
   const outline = page.waitForResponse(res => res.url().endsWith('/session-history/outline') && res.ok())
@@ -103,7 +159,7 @@ export async function runDesktopTimeline({
   assert(toolBox)
   const pages = () => routes.filter(route => route.path.endsWith('/session-history/window')).length
   const noPage = pages()
-  const tip = page.locator('[data-rune-a11y] p').and(page.getByText('Indexed tool excerpt message-00000', {exact: true}))
+  const tip = mirror.locator('p').and(mirror.getByText('Indexed tool excerpt message-00000', {exact: true}))
   await page.mouse.move(box.x - 420, box.y + 190)
   const cdp = await context.newCDPSession(page)
   const touchPoint = {x: toolBox.x + toolBox.width / 2, y: toolBox.y + toolBox.height / 2}
@@ -152,7 +208,7 @@ export async function runDesktopTimeline({
   )
   await run.click({force: true})
   assert.equal((await result).request().postDataJSON().target.messageID, 'message-00000')
-  const exact = page.getByRole('paragraph').filter({hasText: 'Exact position in the old message'})
+  const exact = mirror.getByRole('paragraph').filter({hasText: 'Exact position in the old message'})
   await exact.waitFor()
   assert(Math.abs((await exact.boundingBox()).y - box.y) < 8, 'The text block, not its message header, must land at the reading line')
   assert.equal(history.filter(r => r.input.target.kind === 'around').length, before + 1)
@@ -161,7 +217,7 @@ export async function runDesktopTimeline({
   const reasoningBox = await reasoning.boundingBox()
   assert(reasoningBox)
   await page.mouse.click(reasoningBox.x + reasoningBox.width / 2, reasoningBox.y + reasoningBox.height / 2)
-  const group = page.getByRole('button', {
+  const group = mirror.getByRole('button', {
     name: messages['messageBlock.reasoning.thinkingLabel'] + ' Second fixture reasoning',
     exact: true,
   })
@@ -171,12 +227,21 @@ export async function runDesktopTimeline({
   assert.equal(history.filter(r => r.input.target.kind === 'around').length, before + 1, 'A resident jump uses no window')
   await page.mouse.move(box.x - 40, box.y + 25)
   await reasoning.and(rail.locator(`[aria-description="${messages['messageTimeline.current']}"]`)).waitFor()
+  const runTarget = 'Exact position in the old message'
+  await run.and(rail.getByRole('button', {name: runTarget, exact: true})).waitFor()
+  const runLabel = (await run.getAttribute('aria-label'))?.trim() ?? ''
+  assert.equal(runLabel, runTarget, 'Timeline text marker must expose its target label in aria-label')
   await page.keyboard.press('Shift+Tab')
-  // The mirror buttons are not DOM tab stops; Rune keeps focus on its canvas.
+  // The mirror buttons are not DOM tab stops; Rune keeps focus on its active application canvas.
   await page.waitForFunction(label => {
-    const id = document.querySelector('canvas[aria-activedescendant]')?.getAttribute('aria-activedescendant')
-    return document.getElementById(id)?.getAttribute('aria-label') === label
-  }, await run.textContent())
+    const active = document.activeElement
+    if (!active?.matches?.('canvas[data-rune-canvas]')) return false
+    const id = active.getAttribute('aria-activedescendant')
+    const desc = id ? document.getElementById(id) : null
+    const role = desc?.getAttribute('role') ?? (desc?.localName === 'button' ? 'button' : null)
+    const name = (desc?.getAttribute('aria-label') ?? desc?.textContent ?? '').trim()
+    return role === 'button' && name === label
+  }, runLabel)
   const focusedPreview = run.and(rail.locator('[aria-description*="Exact position in the old message"]'))
   await focusedPreview.waitFor()
   await page.setViewportSize({width: width - 40, height})
@@ -184,7 +249,7 @@ export async function runDesktopTimeline({
   await page.setViewportSize({width, height})
   await page.waitForFunction(
     ({w, h, right}) => {
-      const c = document.querySelector('canvas')?.getBoundingClientRect()
+      const c = document.querySelector('canvas[data-rune-canvas]')?.getBoundingClientRect()
       const nav = document.querySelector('[data-rune-a11y] nav')?.getBoundingClientRect()
       return c && nav && Math.abs(c.width - w) <= 1 && Math.abs(c.height - h) <= 1 && Math.abs(nav.right - right) <= 2
     },
@@ -195,7 +260,7 @@ export async function runDesktopTimeline({
     const marker = rail.getByRole('button', {name: passage, exact: true})
     await marker.click({force: true})
     await marker.and(rail.locator(`[aria-description^="${messages['messageTimeline.current']}"]`)).waitFor()
-    const content = page.getByRole('paragraph').filter({hasText: passage})
+    const content = mirror.getByRole('paragraph').filter({hasText: passage})
     await content.waitFor()
     await page.evaluate(
       ({text, top}) =>
@@ -204,7 +269,9 @@ export async function runDesktopTimeline({
           let prev = null
           let frames = 0
           const step = timestamp => {
-            const el = [...document.querySelectorAll('p,[role="paragraph"]')].find(node => node.textContent?.includes(text))
+            const el = [...document.querySelectorAll('[data-rune-a11y] p,[data-rune-a11y] [role="paragraph"]')].find(node =>
+              node.textContent?.includes(text),
+            )
             const y = el ? el.getBoundingClientRect().top : null
             if (y !== null && Math.abs(y - top) < 65 && prev !== null && Math.abs(y - prev) < 0.5) {
               if (++frames >= 2) return resolve()
@@ -225,25 +292,46 @@ export async function runDesktopTimeline({
     page.waitForResponse(
       res => res.ok() && res.url().endsWith('/session-history/window') && res.request().postDataJSON()?.target?.kind === kind,
     )
-  const latest = page.getByRole('button', {name: messages['rune.latest'], exact: true})
+  const latest = mirror.getByRole('button', {name: messages['rune.latest'], exact: true})
   const beforeLatest = pages()
   const [tail] = await Promise.all([readEdge('latest'), press(messages['rune.latest'])])
   assert.equal((await tail.json()).messages.at(-1).id, 'message-00224')
   await reading()
   await latest.waitFor({state: 'detached'})
-  const answer = await page.getByRole('paragraph').filter({hasText: 'Existing answer'}).boundingBox()
+  const answer = await mirror.getByRole('paragraph').filter({hasText: 'Existing answer'}).boundingBox()
   assert(answer && answer.y >= box.y && answer.y + answer.height <= box.y + box.height, 'One Latest click must show the final answer')
   assert.equal(pages(), beforeLatest + 1, 'Latest must make exactly one window request')
-  const older = async () => {
+  const older = async edge => {
+    let requested = false
     const started = page.waitForRequest(
       req => req.url().endsWith('/session-history/window') && req.postDataJSON()?.target?.kind === 'before',
     )
+    started.then(
+      () => {
+        requested = true
+      },
+      () => {},
+    )
     await page.mouse.move(box.x - 130, box.y + 55)
     await page.mouse.wheel(0, -100000)
-    // Measuring previously unmounted rows can move the edge again.
-    for (let i = 0; i < 8; i++) {
-      if (await Promise.race([started, present().then(() => false)])) break
-      await page.mouse.wheel(0, -150)
+    if (edge) {
+      const settled = waitStableBox(edge.locator, edge.label, {
+        bounds: edge.bounds,
+        settleMs: SCROLL_DEFER_SETTLE_MS,
+        tolerance: 0,
+      })
+      void settled.catch(() => {})
+      const winner = await Promise.race([
+        started.then(() => 'started'),
+        settled.then(() => 'edge'),
+      ])
+      if (winner === 'edge' && !requested) await page.mouse.wheel(0, -150)
+    } else {
+      // Measuring previously unmounted rows can move the edge again.
+      for (let i = 0; i < 8; i++) {
+        if (await Promise.race([started, present().then(() => false)])) break
+        await page.mouse.wheel(0, -150)
+      }
     }
     return (await started).postDataJSON().target
   }
@@ -285,6 +373,8 @@ export async function runDesktopTimeline({
     held.release.resolve()
     gates.setHoldAnchor(undefined)
   }
+  await waitOrderedPassages(page, regionName, 'Fixture passage 21', 'Fixture passage 22')
+  await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
   await press(messages['rune.latest'])
   await reading()
   const oldestRead = readEdge('oldest')
@@ -292,25 +382,35 @@ export async function runDesktopTimeline({
   const firstWindow = await (await oldestRead).json()
   assert.equal(firstWindow.older, null)
   assert.equal(firstWindow.messages[0].id, 'message-00000')
-  await page.getByRole('paragraph').filter({hasText: 'Lead before the anchor'}).waitFor()
-  const firstBlock = await page.getByRole('paragraph').filter({hasText: 'Lead before the anchor'}).boundingBox()
+  await mirror.getByRole('paragraph').filter({hasText: 'Lead before the anchor'}).waitFor()
+  const firstBlock = await mirror.getByRole('paragraph').filter({hasText: 'Lead before the anchor'}).boundingBox()
   assert(firstBlock)
   await page.mouse.move(firstBlock.x + 10, firstBlock.y + 10)
   const forward = readEdge('after')
   await page.mouse.wheel(0, 100000)
-  await page.getByRole('paragraph').filter({hasText: 'Fixture passage 196'}).waitFor()
+  await mirror.getByRole('paragraph').filter({hasText: 'Fixture passage 196'}).waitFor()
   await page.mouse.wheel(0, 150)
   const forwardResponse = await forward
   assert.deepEqual(forwardResponse.request().postDataJSON().target, firstWindow.newer)
   const forwardWindow = await forwardResponse.json()
-  await page.getByRole('paragraph').filter({hasText: 'Fixture passage 196'}).waitFor()
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const {bounds} = await waitOrderedPassages(page, regionName, 'Fixture passage 196', 'Fixture passage 197')
+  await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
   const beforeReturn = pages()
   const backward = readEdge('before')
-  await Promise.all([backward, older()])
+  void backward.catch(() => {})
+  const [backwardResponse, requestedTarget] = await Promise.all([
+    backward,
+    older({
+      locator: viewport.getByRole('paragraph').and(viewport.getByText('Fixture passage 181', {exact: true})),
+      label: 'Fixture passage 181',
+      bounds,
+    }),
+  ])
   assert.equal(pages(), beforeReturn + 1, 'Returning to the previous page must make exactly one window request')
-  assert.deepEqual((await backward).request().postDataJSON().target, forwardWindow.older)
-  await page.getByRole('paragraph').filter({hasText: 'Fixture passage 181'}).waitFor()
+  assert.deepEqual(requestedTarget, forwardWindow.older)
+  assert.deepEqual(backwardResponse.request().postDataJSON().target, forwardWindow.older)
+  await waitOrderedPassages(page, regionName, 'Fixture passage 180', 'Fixture passage 181')
+  await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
   await press(messages['rune.latest'])
   await reading()
   await markerFilters(page, messages, url, values.project, {

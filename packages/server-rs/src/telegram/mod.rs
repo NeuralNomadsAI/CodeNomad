@@ -5,13 +5,18 @@ pub mod api;
 pub mod model;
 mod routes;
 mod routing;
+pub mod secret;
 pub mod store;
 mod worker;
 
 #[cfg(test)]
 mod bridge_tests;
 #[cfg(test)]
+mod secret_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod topics_tests;
 
 pub use routes::routes;
 pub use store::TelegramState;

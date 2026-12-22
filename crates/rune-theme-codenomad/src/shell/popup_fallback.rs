@@ -33,7 +33,10 @@ pub fn popup_fallback<S: 'static>(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::layout::{self, editor_menu, headless_popup_runtime, popup_menu_look};
+    use crate::{
+        layout::{self, editor_menu, headless_popup_runtime, popup_menu_look},
+        test_ui::find_node as find_a11y,
+    };
     use rune::rune_json::Value;
     use rune::{AppSpec, Cx, Env, Key, KeyEvent, Mods, PopupItem, PopupMenu, col};
 
@@ -72,27 +75,10 @@ mod tests {
         rt
     }
 
-    fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-        if node.get("key").and_then(Value::as_str) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")?
-            .as_array()?
-            .iter()
-            .find_map(|child| find_a11y(child, key))
-    }
-
     fn has_state(node: &Value, state: &str) -> bool {
         node.get("states")
             .and_then(Value::as_array)
             .is_some_and(|states| states.iter().any(|s| s.as_str() == Some(state)))
-    }
-
-    fn focused_key(rt: &rune::Runtime<FallbackApp>) -> Option<String> {
-        rt.elements()
-            .into_iter()
-            .find(|el| el.focused)
-            .and_then(|el| el.key)
     }
 
     fn key(rt: &mut rune::Runtime<FallbackApp>, key: Key) {
@@ -198,7 +184,7 @@ mod tests {
         key(&mut rt, Key::Right);
         rt.frame(0.016);
         assert_eq!(
-            focused_key(&rt).as_deref(),
+            rt.presented_focus_key(),
             Some("popup-fallback-item-pdf"),
             "Right on submenu row must open submenu and focus first child"
         );
@@ -209,7 +195,7 @@ mod tests {
             "first Escape must close only the submenu"
         );
         assert_eq!(
-            focused_key(&rt).as_deref(),
+            rt.presented_focus_key(),
             Some("popup-fallback-sub-4"),
             "closing submenu must return focus to parent submenu row"
         );

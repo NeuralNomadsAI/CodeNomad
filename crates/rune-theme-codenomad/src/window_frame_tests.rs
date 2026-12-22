@@ -3,22 +3,10 @@ use crate::{
     Space,
     button::{Button, confirm_footer},
     layout::{self, Layout},
+    test_ui::find_node as find_a11y,
     window_control::CloseKind,
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, text};
-
-fn find_a11y<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"].as_str() == Some(key) {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
-}
 
 fn has_role_and_name(node: &rune::rune_json::Value, role: &str, name: &str) -> bool {
     if node["role"].as_str() == Some(role) && node["name"].as_str() == Some(name) {
@@ -33,13 +21,6 @@ fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|s| s.as_str() == Some(state)))
-}
-
-fn focused_key<S: 'static>(rt: &Runtime<S>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key)
 }
 
 fn settle<S: 'static>(rt: &mut Runtime<S>) {
@@ -127,7 +108,7 @@ fn inline_confirm_guards_busy_escape_outside_click_double_click_and_restores_foc
     assert_eq!(dlg["description"], "This action cannot be undone.");
     assert!(has_state(dlg, "modal"));
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("inline-delete-cancel"),
         "Cancel must receive initial focus so reflex Enter does not destroy data"
     );
@@ -137,7 +118,7 @@ fn inline_confirm_guards_busy_escape_outside_click_double_click_and_restores_foc
     assert!(!rt.state.open);
     assert_eq!(rt.state.cancels, 1);
     assert_eq!(rt.state.confirms, 0);
-    assert_eq!(focused_key(&rt).as_deref(), Some("delete-trigger"));
+    assert_eq!(rt.presented_focus_key(), Some("delete-trigger"));
 
     // Reopen and confirm once -> transitions into busy state; double-click, Cancel, Escape,
     // and outside clicks must all be blocked while busy.
@@ -319,7 +300,7 @@ fn centered_alert_dialog_blocks_outside_click_guards_busy_and_restores_focus() {
     press_key(&mut rt, Key::Escape);
     assert!(!rt.state.open);
     assert_eq!(rt.state.cancels, 1);
-    assert_eq!(focused_key(&rt).as_deref(), Some("discard-trigger"));
+    assert_eq!(rt.presented_focus_key(), Some("discard-trigger"));
 
     // Reopen, confirm -> enters busy state where Escape and second confirm click are blocked.
     click_key(&mut rt, "discard-trigger");
@@ -419,7 +400,7 @@ fn persistent_dialog_and_waiting_modal_enforce_distinct_close_contracts() {
     press_key(&mut rt, Key::Escape);
     assert!(!rt.state.persistent_open);
     assert_eq!(rt.state.closes, 1);
-    assert_eq!(focused_key(&rt).as_deref(), Some("open-persistent"));
+    assert_eq!(rt.presented_focus_key(), Some("open-persistent"));
 
     // Busy persistent dialog locks both header close button and Escape.
     rt.update(|s, _| {

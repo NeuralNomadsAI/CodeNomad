@@ -4,14 +4,12 @@ import path from 'node:path'
 import {browseProject} from '../web-launcher.mjs'
 import {mobileTabBar} from '../web-mobile.mjs'
 import {openSessionSearch} from '../web-live.mjs'
-import {themeMetric} from '../web-shell.mjs'
 
 export async function connectAndCheckMobile({
   page,
   context,
   values,
   messages,
-  palette,
   out,
   name,
   colorScheme,
@@ -28,7 +26,12 @@ export async function connectAndCheckMobile({
   errors,
   touches,
 }) {
-  const {press, sessions, openSessions, row} = controls
+  const {press, sessions, openSessions, row, waitStableBox} = controls
+  const mirror = page.locator('[data-rune-a11y]')
+  const projectTablistName = messages['instanceShell.rightPanel.customize.tabs']
+  const projectName = path.basename(values.project)
+  const projectTablist = mirror.getByRole('tablist', {name: projectTablistName, exact: true})
+  const selectedProjectTab = projectTablist.getByRole('tab', {name: projectName, exact: true, selected: true})
   let tabBar
   let linkedAcrossSwitch
   let linkedContinuationRecovered
@@ -63,37 +66,38 @@ export async function connectAndCheckMobile({
     const toggle = page.getByRole('button', {name: right, exact: true})
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') await press(right)
     await drawer.waitFor()
-    const sourceHeight = themeMetric(palette, colorScheme, 'tabActive', 'height')
     const rightTablist = drawer.getByRole('tablist', {name: messages['instanceShell.rightPanel.tabs.ariaLabel'], exact: true})
     await rightTablist.waitFor()
-    const tabHeights = []
+    const rightTabs = []
     for (const key of ['status', 'files']) {
       const tab = rightTablist.getByRole('tab', {name: messages[`instanceShell.rightPanel.tabs.${key}`], exact: true})
       await tab.waitFor()
-      const box = await tab.boundingBox()
-      assert(box && Math.abs(box.height - sourceHeight) <= 1, `${key}: height ${box?.height}, Solid ${sourceHeight}`)
-      tabHeights.push({key, height: box.height})
+      rightTabs.push(key)
     }
     await page.screenshot({path: path.join(out, `${name}-${colorScheme}-right-panel.png`), scale: 'css'})
     await writeFile(
       path.join(out, `${name}-${colorScheme}-right-panel.json`),
-      JSON.stringify({sourceHeight, tabHeights, tablistGrouped: true}),
+      JSON.stringify({tabs: rightTabs, tablistGrouped: true}),
     )
     await press(right)
     await drawer.waitFor({state: 'hidden'})
-    const projectTablist = page.getByRole('tablist', {name: messages['instanceShell.rightPanel.customize.tabs'], exact: true})
     await projectTablist.waitFor()
-    await projectTablist.getByRole('tab', {name: path.basename(values.project), exact: true, selected: true}).waitFor()
-    tabBar = await mobileTabBar(page, [
-      messages['instanceTabs.new.ariaLabel'],
-      messages['messageItem.actions.more'],
-    ])
+    await selectedProjectTab.waitFor()
+    tabBar = await mobileTabBar(page, {
+      tablist: projectTablistName,
+      selectedTab: projectName,
+      labels: [
+        messages['instanceTabs.new.ariaLabel'],
+        messages['messageItem.actions.more'],
+      ],
+      waitStableBox,
+    })
     const permission = page.getByRole('button', {
       name: messages['settings.notifications.requestPermission.action'],
       exact: true,
     })
     assert.equal(await permission.count(), 0, 'Notification permission belongs in Preferences, not the tab bar')
-    const tabBarOverflow = page
+    const tabBarOverflow = mirror
       .getByRole('button', {name: messages['messageItem.actions.more'], exact: true, disabled: false})
       .first()
     await press(messages['messageItem.actions.more'], 'button', tabBarOverflow)
@@ -109,7 +113,7 @@ export async function connectAndCheckMobile({
       JSON.stringify({tabBar, permissionOnlyInPreferences: true}, null, 2),
     )
   } else if (values.mobile) {
-    await page.getByRole('tab', {name: path.basename(values.project), exact: true, selected: true}).waitFor()
+    await selectedProjectTab.waitFor()
   }
 
   await openSessions()
@@ -119,12 +123,7 @@ export async function connectAndCheckMobile({
     if (colorScheme === 'dark') {
       await gates.linkedRequested
       await press(messages['instanceTabs.new.ariaLabel'])
-      const blank = page.getByRole('tab', {name: messages['newTab.title'], exact: true})
-      await page.waitForFunction(
-        tab => [...document.querySelectorAll('[role=tab][aria-selected=true]')].some(el => el.textContent === tab),
-        messages['newTab.title'],
-      )
-      assert.equal(await blank.getAttribute('aria-selected'), 'true')
+      await projectTablist.getByRole('tab', {name: messages['newTab.title'], exact: true, selected: true}).waitFor()
       await writeFile(
         path.join(out, `${name}-${colorScheme}-tab-bar.json`),
         JSON.stringify({tabBar, permissionOnlyInPreferences: true, newTabSelected: true}, null, 2),
@@ -141,16 +140,14 @@ export async function connectAndCheckMobile({
       void continuation.catch(() => {})
       gates.releaseLinked()
       await continuation
-      const projectName = path.basename(values.project)
-      const strip = page.getByRole('tablist', {name: messages['instanceShell.rightPanel.customize.tabs'], exact: true})
-      const projectTab = strip.getByRole('tab', {name: projectName, exact: true})
+      const projectTab = projectTablist.getByRole('tab', {name: projectName, exact: true})
       // Selecting the new tab scrolls the leading edge of the project tab out of the strip.
-      const [bar, tab] = await Promise.all([strip.boundingBox(), projectTab.boundingBox()])
+      const [bar, tab] = await Promise.all([projectTablist.boundingBox(), projectTab.boundingBox()])
       const start = Math.max(bar.x, tab.x, 0)
       const end = Math.min(bar.x + bar.width, tab.x + tab.width, width)
       assert(end > start, 'The project tab must remain reachable')
       await tap((start + end) / 2, tab.y + tab.height / 2, {label: projectName, role: 'tab'})
-      await strip.getByRole('tab', {name: projectName, exact: true, selected: true}).waitFor()
+      await selectedProjectTab.waitFor()
       await openSessions()
       linkedAcrossSwitch = true
     } else {

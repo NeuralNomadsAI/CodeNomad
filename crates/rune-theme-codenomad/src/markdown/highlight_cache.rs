@@ -306,6 +306,18 @@ pub(super) fn syntax_cache_stats() -> SyntaxCacheStats {
     })
 }
 
+pub(super) fn trim_for_memory_pressure() {
+    THEME_CACHE.with_borrow_mut(|cache| {
+        cache.entries.clear();
+        cache.entries.shrink_to_fit();
+    });
+    SPAN_CACHE.with_borrow_mut(|cache| {
+        cache.map.clear();
+        cache.map.shrink_to_fit();
+        cache.total_bytes = 0;
+    });
+}
+
 #[cfg(test)]
 pub(super) fn clear_syntax_cache() {
     THEME_CACHE.with_borrow_mut(|cache| cache.entries.clear());

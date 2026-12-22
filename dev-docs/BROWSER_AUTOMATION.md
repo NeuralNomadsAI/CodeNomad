@@ -257,6 +257,27 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 - Native WebViews read Comment mode selections with a fixed main-frame program in an isolated world (`packages/rune-app/src/preview/comment.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). For WebAssembly previews the proxy injects the comment handler into the guest page (`packages/server-rs/src/previews/rewrite.rs`, `packages/server-rs/src/previews/runtime.html`); Rune checks the active guest's window, expected origin, issued proxy base and current document ID before accepting its messages (`packages/rune-app/src/preview/web/bridge.rs`). Confirmed comments enter the current conversation's draft.
 - `packages/rune-app/src/preview/owners.rs` coordinates ownership across tabs within each desktop window, allowing at most one primary native preview per session in that window (plus its direct floating child windows). Closing the owning tab or window releases the preview and its child windows.
 
+### Forward after reopening a native session preview
+
+Visit A, B and C, go Back to B, then close and reopen the preview.
+The [new view](../packages/rune-app/src/preview/sync.rs) starts with a copy
+of the session's logical history in `native_restore`. Compare two cases in
+the [lifecycle tests](../packages/rune-app/src/preview/tests/lifecycle.rs):
+
+- **Reopen at B.** The first native history report shows both Back and
+  Forward unavailable. The [toolbar](../packages/rune-app/src/preview/navigation.rs)
+  can still reach C through
+  [`restore_native_step`](../packages/rune-app/src/preview/state.rs).
+- **Push another entry at B.** After that initial report, `pushState` at
+  the same URL makes native Back available while native Forward stays
+  unavailable. [`apply_session_events`](../packages/rune-app/src/preview/poll.rs)
+  detects this transition (`gained_back`) and drops C from both `history`
+  and `native_restore`. Keeping either copy could bring C back.
+
+The three `same_url_push_after_reopen_*` cases deliver `HistoryChanged`
+alone or with `SourceChanged` on either side. For the Web iframe, follow
+[visit and reload detection](RUNE_WEB.md#web-preview-iframe-navigation-after-back).
+
 ### Preserving a live form across windows
 
 Type `draft` into `#field` in a direct desktop preview. Keep the primary

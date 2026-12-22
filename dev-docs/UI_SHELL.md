@@ -317,12 +317,38 @@ the header now shows a summary.
   **Retry** changes `job_a` from running to completed. A `403` clears
   the rows and a `401` also starts sign-in recovery.
 
-The [view](../packages/rune-app/src/shell/status_jobs/view.rs) checks the
-[session target](../packages/rune-app/src/shell/session_target.rs) before
-showing cached rows. Hiding or folding the section, pending placement and
-authentication loss cancel pending reads. Switching sessions, servers or
-checkouts resets the section to collapsed. Reads require a visible,
-expanded, online section and use `Reads::visible` with `cancellable`.
+Reads require a visible, expanded, online section and use `Reads::visible`
+with [`cancellable`](../packages/rune-app/src/platform/reads.rs). Hiding or
+folding the section, pending placement and authentication loss cancel
+pending reads.
+
+### Can a late job list appear in another checkout?
+
+Start with `job_s1` in the [session switch fixture](../packages/rune-app/src/shell/status_jobs/tests.rs).
+The first GET for `ses_1` in `/repo` returns one running subagent.
+
+1. **Before the next poll**, keep `ses_1` and change `session_directory`
+   to `/repo-other`, then to `None`. Both hide `job_s1`. The
+   [view](../packages/rune-app/src/shell/status_jobs/view.rs) checks the
+   [active session target](../packages/rune-app/src/shell/session_target.rs)
+   before displaying rows. [`same_checkout_scope`](../packages/rune-app/src/shell/status_jobs/state.rs)
+   compares the directory exactly, alongside the server base, connection,
+   workspace and session.
+2. **Switch to `ses_2`.** The section collapses and clears its snapshot.
+   Expect zero GETs until expansion. Expand, accept the request and switch
+   to `ses_3` before replying with `job_stale_session`.
+3. **Move the location.** Expand again, accept the `ses_3` request and
+   call `location_moved` before replying with `job_stale_location`.
+   After each late reply attempt, the section must stay collapsed with
+   an empty snapshot. The final `http.quiet()` checks for an extra request.
+
+`reset_scope` advances the generation and drops the pending read. The
+client may close the socket before the fixture writes either late reply.
+The [HTTP fixture](../packages/rune-app/src/files/test_http.rs) uses
+`try_reply` for those two attempts and requires `reply` to succeed for
+the initial list. For a result already in the channel, inspect `still_current`
+in `apply_poll`: publication requires the same generation and checkout
+with the section still visible and expanded.
 
 ### Finding the last job
 

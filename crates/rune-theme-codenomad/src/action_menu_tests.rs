@@ -1,5 +1,5 @@
 use super::*;
-use crate::{kit, layout};
+use crate::{kit, layout, test_ui::find_node};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 use rune_kit::Button;
 
@@ -133,18 +133,12 @@ fn deliver(rt: &mut Runtime<App>) {
     });
     rt.frame(0.0);
 }
-fn focused(rt: &Runtime<App>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.focused)
-        .and_then(|e| e.key)
-}
 #[test]
 fn short_menu_scrolls_to_last_action() {
     for viewport_width in [None, Some(360.0)] {
         let mut rt = Runtime::new(
-            viewport_width,
-            |width, cx| {
+            (viewport_width, None::<usize>),
+            |(width, _), cx| {
                 layout::render(cx, |_| {
                     let trigger = MenuTrigger::compact("Actions")
                         .build(true, Some("menu"))
@@ -153,7 +147,7 @@ fn short_menu_scrolls_to_last_action() {
                         Item::new(
                             &format!("action-{i}"),
                             "Action",
-                            |_: &mut Option<f32>, _| {},
+                            move |s: &mut (Option<f32>, Option<usize>), _| s.1 = Some(i),
                         )
                     });
                     let menu = surface(
@@ -165,7 +159,7 @@ fn short_menu_scrolls_to_last_action() {
                             ..Default::default()
                         },
                         controlled_rows(items, false),
-                        |_: &mut Option<f32>, _| panic!("wheel dismissed menu"),
+                        |_: &mut (Option<f32>, Option<usize>), _| panic!("wheel dismissed menu"),
                     );
                     layout::with_overlays(rune::col().pt(50.0).child(trigger), vec![menu])
                 })
@@ -174,13 +168,20 @@ fn short_menu_scrolls_to_last_action() {
             Env::new(false, 1.0),
         );
         rt.frame(0.0);
+        assert!(
+            matches!(
+                rt.try_click("action-5"),
+                Err(rune::ClickError::NotVisible { .. })
+            ),
+            "{viewport_width:?}"
+        );
+        assert_eq!(rt.state.1, None, "{viewport_width:?}");
         let (x, y) = rt.find("menu").unwrap();
-        assert!(rt.find("action-5").unwrap().1 > 140.0);
         rt.wheel(x, y, -240.0);
         rt.frame(0.2);
         rt.frame(0.4);
-        let [_, top, _, height] = rt.presented("action-5").unwrap().0;
-        assert!(top >= 0.0 && top + height <= 140.0, "{viewport_width:?}");
+        rt.click("action-5");
+        assert_eq!(rt.state.1, Some(5), "{viewport_width:?}");
     }
 }
 
@@ -195,14 +196,14 @@ fn pointer_opened_container_admits_the_first_keyboard_arrow() {
         .unwrap();
     println!(
         "MENU_FOCUS opened focused={:?} focusable={}",
-        focused(&rt),
+        rt.presented_focus_key(),
         container.focusable
     );
-    assert_eq!(focused(&rt).as_deref(), Some("actions:menu"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:menu"));
     assert!(container.focusable);
     key(&mut rt, Key::Down);
-    println!("MENU_FOCUS down focused={:?}", focused(&rt));
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:open"));
+    println!("MENU_FOCUS down focused={:?}", rt.presented_focus_key());
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:open"));
     key(&mut rt, Key::Enter);
     assert!(!rt.state.menu.is_open("actions"));
     deliver(&mut rt);
@@ -225,20 +226,26 @@ fn pointer_container_admits_home_end_and_typeahead() {
         let mut rt = runtime();
         rt.state.many = true;
         tap(&mut rt, "actions:trigger");
-        assert_eq!(focused(&rt).as_deref(), Some("actions:menu"));
+        assert_eq!(rt.presented_focus_key(), Some("actions:menu"));
         key(&mut rt, entry);
-        assert_eq!(focused(&rt), Some(format!("actions:item:{target}")));
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some(format!("actions:item:{target}").as_str())
+        );
         // Container tab_index(-1) keeps it out of Tab cycling inside the open menu.
         key(&mut rt, Key::Tab);
-        assert_eq!(focused(&rt), Some(format!("actions:item:{target}")));
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some(format!("actions:item:{target}").as_str())
+        );
     }
     // Tab directly from the pointer-focused container enters the first item, not the container.
     let mut rt = runtime();
     rt.state.many = true;
     tap(&mut rt, "actions:trigger");
-    assert_eq!(focused(&rt).as_deref(), Some("actions:menu"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:menu"));
     key(&mut rt, Key::Tab);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:open"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:open"));
 }
 #[test]
 fn selection_runs_after_actual_focus_return_and_captures_original_descriptor() {
@@ -247,7 +254,7 @@ fn selection_runs_after_actual_focus_return_and_captures_original_descriptor() {
     key(&mut rt, Key::Down);
     key(&mut rt, Key::Enter);
     assert!(!rt.state.menu.is_open("actions"));
-    assert_eq!(focused(&rt).as_deref(), Some("actions:trigger"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:trigger"));
     assert!(!rt.state.events.iter().any(|e| e.starts_with("select:")));
     rt.state.replacement = true;
     deliver(&mut rt);
@@ -257,7 +264,7 @@ fn selection_runs_after_actual_focus_return_and_captures_original_descriptor() {
             .contains(&"select:Some(\"actions:trigger\")".into())
     );
     assert!(!rt.state.events.contains(&"replacement".into()));
-    assert_eq!(focused(&rt).as_deref(), Some("cancel"));
+    assert_eq!(rt.presented_focus_key(), Some("cancel"));
     deliver(&mut rt);
     let select = rt
         .state
@@ -280,7 +287,7 @@ fn selection_runs_after_actual_focus_return_and_captures_original_descriptor() {
     // Advance past frame 0 of the dialog's entrance fade so its Cancel button is hittable.
     rt.frame(0.016);
     tap(&mut rt, "cancel");
-    assert_eq!(focused(&rt).as_deref(), Some("actions:trigger"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:trigger"));
 }
 #[test]
 fn immediate_action_keeps_gesture_and_precedes_close() {
@@ -302,7 +309,7 @@ fn immediate_action_keeps_gesture_and_precedes_close() {
         .position(|e| e == "open:false")
         .unwrap();
     assert!(select < close);
-    assert_eq!(focused(&rt).as_deref(), Some("cancel"));
+    assert_eq!(rt.presented_focus_key(), Some("cancel"));
     deliver(&mut rt);
     assert!(rt.state.events.iter().any(|e| e.starts_with("restored:")));
 }
@@ -319,7 +326,7 @@ fn gesture_target_preserves_dialog_focus_but_moves_returned_trigger_focus() {
         deliver(&mut rt);
         deliver(&mut rt);
         let target = if inline { "accept" } else { "cancel" };
-        assert_eq!(focused(&rt).as_deref(), Some(target));
+        assert_eq!(rt.presented_focus_key(), Some(target));
         assert!(
             rt.state
                 .events
@@ -334,24 +341,24 @@ fn trigger_arrows_open_at_edges_and_keep_menu_navigation() {
     rt.frame(0.0);
     key(&mut rt, Key::Tab);
     key(&mut rt, Key::Up);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:last"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:last"));
     key(&mut rt, Key::Home);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:open"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:open"));
     key(&mut rt, Key::Text("l".into()));
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:last"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:last"));
     key(&mut rt, Key::Escape);
     deliver(&mut rt);
     key(&mut rt, Key::Down);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:open"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:open"));
     key(&mut rt, Key::Escape);
     deliver(&mut rt);
     key(&mut rt, Key::Enter);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:open"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:open"));
     key(&mut rt, Key::Escape);
     deliver(&mut rt);
     key(&mut rt, Key::Text(" ".into()));
     assert!(rt.state.menu.is_open("actions"));
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:open"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:open"));
     assert_eq!(
         rt.state.events.iter().filter(|e| *e == "open:true").count(),
         4
@@ -444,9 +451,9 @@ fn all_disabled_actions_remain_reachable_and_inert() {
     rt.update(|s, _| s.all_disabled = true);
     key(&mut rt, Key::Tab);
     key(&mut rt, Key::Enter);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:open"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:open"));
     key(&mut rt, Key::Down);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:item:disabled"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:item:disabled"));
     assert!(
         rt.elements()
             .iter()
@@ -473,7 +480,7 @@ fn all_disabled_actions_remain_reachable_and_inert() {
     assert!(rt.state.menu.is_open("actions"));
     assert_eq!(rt.state.events, ["open:true"]);
     key(&mut rt, Key::Escape);
-    assert_eq!(focused(&rt).as_deref(), Some("actions:trigger"));
+    assert_eq!(rt.presented_focus_key(), Some("actions:trigger"));
 }
 #[test]
 fn removing_visible_owner_preserves_the_admitted_selection() {
@@ -496,18 +503,6 @@ fn removing_visible_owner_preserves_the_admitted_selection() {
 fn menu_trigger_exposes_haspopup_expanded_and_controls_in_native_and_web_a11y() {
     let mut rt = runtime();
     let closed_tree = rt.accessibility_json();
-    fn find_node<'a>(
-        node: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_node(child, key))
-    }
     let closed_trigger = find_node(&closed_tree, "actions:trigger").expect("trigger");
     assert_eq!(closed_trigger["role"], "button");
     assert_eq!(closed_trigger["hasPopup"], "menu");
@@ -658,12 +653,7 @@ fn touch_surface_dismisses_on_escape_and_outside_tap_with_focus_return() {
     });
     rt.frame(0.048);
     assert!(!rt.state.open, "Escape must dismiss touch action menu");
-    let focused_key = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.focused)
-        .and_then(|e| e.key);
-    assert_eq!(focused_key.as_deref(), Some("touch-trigger"));
+    assert_eq!(rt.presented_focus_key(), Some("touch-trigger"));
 
     // Reopen, then tap outside both surface and trigger to dismiss.
     rt.update(|s, _| s.open = true);

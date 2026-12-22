@@ -4,7 +4,9 @@ use crate::{
     backend::Backend,
     catalog::{Project, Session},
     gallery::shell::fixture,
-    init, settings, strings, workspace,
+    init, settings, strings,
+    test_ui::find_node as find_a11y_by_key,
+    workspace,
 };
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
@@ -41,13 +43,6 @@ pub(super) fn click(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(rt);
-}
-
-fn focused_key(rt: &Runtime<State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key)
 }
 
 fn focused_path_contains(rt: &Runtime<State>, fragment: &str) -> bool {
@@ -146,7 +141,7 @@ fn shortcut_trigger_escape_close_and_focus_restoration_work() {
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     assert!(!is_open(&rt.state));
     assert!(rt.find("command-palette").is_none());
-    assert_eq!(focused_key(&rt).as_deref(), Some("sessions-panel-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("sessions-panel-toggle"));
 
     // Click trigger to open, then Escape to close and restore focus to trigger.
     click(&mut rt, theme::TRIGGER);
@@ -159,7 +154,7 @@ fn shortcut_trigger_escape_close_and_focus_restoration_work() {
     assert_eq!(trigger_open.expanded, Some(true));
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!is_open(&rt.state));
-    assert_eq!(focused_key(&rt).as_deref(), Some(theme::TRIGGER));
+    assert_eq!(rt.presented_focus_key(), Some(theme::TRIGGER));
 
     // Open via trigger, close via close button in the top search toolbar.
     click(&mut rt, theme::TRIGGER);
@@ -281,10 +276,7 @@ fn keyboard_navigation_wraps_and_executes_real_commands_with_guards() {
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(!is_open(&rt.state));
     assert!(crate::shell::notifications::history_open(&rt.state));
-    assert_eq!(
-        focused_key(&rt).as_deref(),
-        Some("notification-history-close")
-    );
+    assert_eq!(rt.presented_focus_key(), Some("notification-history-close"));
 }
 
 #[test]
@@ -505,7 +497,7 @@ fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_saf
     assert!(rt.state.shell.floating_sessions().is_none());
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!is_open(&rt.state));
-    assert_eq!(focused_key(&rt).as_deref(), Some("sessions-panel-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("sessions-panel-toggle"));
 }
 
 fn find_a11y_by_name<'a>(
@@ -685,7 +677,7 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
     // 2. Executing a command from the palette with no prior focus falls back to theme::TRIGGER
     //    both via Enter (execute_selected) and via row click (execute_by_entry).
     let mut rt_enter = runtime(workspace_state(2));
-    assert_eq!(focused_key(&rt_enter), None);
+    assert_eq!(rt_enter.presented_focus_key(), None);
     send_key(&mut rt_enter, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt_enter.state));
     rt_enter.paste("next tab");
@@ -694,13 +686,13 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
     assert!(!is_open(&rt_enter.state));
     assert_eq!(rt_enter.state.workspace.as_ref().unwrap().active_index(), 1);
     assert_eq!(
-        focused_key(&rt_enter).as_deref(),
+        rt_enter.presented_focus_key(),
         Some(theme::TRIGGER),
         "command executed by Enter without prior focus must restore focus to theme::TRIGGER"
     );
 
     let mut rt_click = runtime(workspace_state(2));
-    assert_eq!(focused_key(&rt_click), None);
+    assert_eq!(rt_click.presented_focus_key(), None);
     send_key(&mut rt_click, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt_click.state));
     rt_click.paste("next tab");
@@ -709,7 +701,7 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
     assert!(!is_open(&rt_click.state));
     assert_eq!(rt_click.state.workspace.as_ref().unwrap().active_index(), 1);
     assert_eq!(
-        focused_key(&rt_click).as_deref(),
+        rt_click.presented_focus_key(),
         Some(theme::TRIGGER),
         "command executed by click without prior focus must restore focus to theme::TRIGGER"
     );
@@ -843,19 +835,6 @@ fn search_field_uses_search_input_mode_and_disables_autofill() {
         search_active_descendant(&rt).as_deref(),
         Some(item_key("next-instance").as_str())
     );
-}
-
-fn find_a11y_by_key<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y_by_key(child, key))
 }
 
 #[test]

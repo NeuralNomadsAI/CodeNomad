@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout;
+use crate::{layout, test_ui::find_node as find_key};
 use rune::rune_json::Value;
 use rune::{Key, KeyEvent, Mods, col};
 
@@ -13,16 +13,6 @@ fn collect_roles(node: &Value, out: &mut Vec<(String, String)>) {
             collect_roles(child, out);
         }
     }
-}
-
-fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node["key"] == key {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_key(child, key))
 }
 
 #[test]

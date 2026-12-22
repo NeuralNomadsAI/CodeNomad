@@ -70,6 +70,8 @@ pub enum WorkspaceEvent {
         thread_id: String,
     },
     TelegramStatusUpdated,
+    DiscordStatusUpdated,
+    SlackStatusUpdated,
     PanelScriptsChanged,
     DeviceRequestsChanged,
     /// A panel script wrote a note: package `id`'s panels read their notes again.

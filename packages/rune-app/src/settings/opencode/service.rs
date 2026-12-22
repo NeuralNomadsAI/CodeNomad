@@ -92,8 +92,6 @@ impl ServiceAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ConfirmKind {
-    RestartTroubleshooting,
-    ReloadConfig,
     LegacyReplacement(LegacyReplacement),
 }
 

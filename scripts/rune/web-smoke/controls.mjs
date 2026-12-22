@@ -9,18 +9,10 @@ export function createConnectedControls({page, messages, width, height, touch, m
   const waitStableBox = async (
     locator,
     label,
-    {settleMs = mobile ? 180 : 0, timeoutMs = 15000, bounds = {x: 0, y: 0, width, height}} = {},
+    {settleMs = mobile ? 180 : 0, timeoutMs = 15000, bounds = {x: 0, y: 0, width, height}, tolerance = 1} = {},
   ) => {
     const deadline = now() + timeoutMs
     await withBudget(deadline, `${label} waitFor`, ms => locator.waitFor({state: 'attached', timeout: Math.max(1, ms)}))
-    const scrollDeadline = Math.min(deadline, now() + 1000)
-    if (scrollDeadline > now()) {
-      await withBudget(scrollDeadline, `${label} scrollIntoView`, ms =>
-        locator.scrollIntoViewIfNeeded({timeout: Math.max(1, ms)}),
-      ).catch(err => {
-        if (!isExpectedWaitError(err)) throw err
-      })
-    }
     let prev = null
     let stableSince = 0
     while (true) {
@@ -39,10 +31,10 @@ export function createConnectedControls({page, messages, width, height, touch, m
         box &&
         box.width > 0 &&
         box.height > 0 &&
-        box.x >= bounds.x - 1 &&
-        box.y >= bounds.y - 1 &&
-        box.x + box.width <= bounds.x + bounds.width + 1 &&
-        box.y + box.height <= bounds.y + bounds.height + 1
+        box.x >= bounds.x - tolerance &&
+        box.y >= bounds.y - tolerance &&
+        box.x + box.width <= bounds.x + bounds.width + tolerance &&
+        box.y + box.height <= bounds.y + bounds.height + tolerance
       if (usable) {
         const same =
           prev &&

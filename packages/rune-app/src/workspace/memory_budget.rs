@@ -89,6 +89,14 @@ impl Limits {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const DEFAULT: Self = Self::NATIVE;
+
+    /// Target used on OS memory warnings: evicts every unprotected reloadable cache tier while
+    /// keeping the active transcript, visible previews, protected recall, and all unsaved drafts.
+    pub(crate) const PRESSURE: Self = Self {
+        global_bytes: 0,
+        inactive_history_bytes: 0,
+        inactive_history_rows: 0,
+    };
 }
 
 /// Lock-free per-pool byte ledger backed by RAII [`Reservation`] handles.
@@ -339,6 +347,44 @@ pub(crate) fn measure(s: &State) -> PoolUsage {
 
 pub(crate) fn enforce(s: &mut State) {
     let _ = enforce_with_recall(s, Limits::DEFAULT, None);
+}
+
+fn trim_active_offscreen_pictures(s: &mut State) -> bool {
+    let bounds = s.tool_diff_preferences.history_bounds.get();
+    s.transcript_display.trim_offscreen_pictures(bounds)
+}
+
+/// Releases transient non-visible caches once Rune reports that the window has settled at rest.
+/// Keeps visible content, warm session snapshots, and drafts intact so returning from rest does
+/// not trigger a redraw.
+pub(crate) fn trim_on_rest(s: &mut State) {
+    if !s.phase.running() {
+        rune_theme_codenomad::markdown::trim_rest_caches();
+    }
+    let active_excerpt_scope = s.transcript_display.timeline.excerpt_scope();
+    let freed_excerpts = s.rail_excerpts.evict_inactive_scopes(active_excerpt_scope);
+    let evicted_pictures = trim_active_offscreen_pictures(s);
+    if freed_excerpts > 0 || evicted_pictures {
+        let _ = sync_and_total(s, measure(s));
+    }
+}
+
+/// Drops reloadable caches across all tiers when the OS reports memory pressure while strictly
+/// protecting the active transcript, visible previews, active recall, and every unsaved draft.
+pub(crate) fn trim_on_memory_warning(s: &mut State) {
+    rune_theme_codenomad::markdown::trim_memory_pressure_caches();
+    let _ = trim_active_offscreen_pictures(s);
+    let _ = enforce_with_recall(s, Limits::PRESSURE, None);
+}
+
+pub(crate) fn on_rest(s: &mut State, _tx: &mut rune::Tx) -> bool {
+    trim_on_rest(s);
+    false
+}
+
+pub(crate) fn on_memory_warning(s: &mut State, _tx: &mut rune::Tx) -> bool {
+    trim_on_memory_warning(s);
+    false
 }
 
 const POLL_ENFORCE_INTERVAL_SECS: f64 = 0.5;

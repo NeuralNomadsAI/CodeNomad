@@ -5,7 +5,10 @@ use super::{
     },
     *,
 };
-use crate::missions::{Panel, panel as panel_view};
+use crate::{
+    missions::{Panel, panel as panel_view},
+    test_ui::find_node,
+};
 use codenomad_client::missions::{
     CalendarLaunchHistoryEntry, LaunchCriterion, LaunchPolicy, RepositoryEvent, RepositoryProvider,
     RunState, Status, Summary,
@@ -104,19 +107,6 @@ fn calendar_json(
 
 fn decode_calendar(value: Value) -> CalendarView {
     serde_json::from_value(value).unwrap()
-}
-
-fn find_node<'a>(
-    tree: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_node(child, key))
 }
 
 #[test]

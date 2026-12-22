@@ -160,23 +160,12 @@ impl Status {
         let Some(confirm) = &self.confirm else {
             return false;
         };
-        let kind_valid = match &confirm.kind {
-            ConfirmKind::RestartTroubleshooting => self
-                .extras
-                .as_ref()
-                .is_some_and(|extras| extras.can_restart),
-            ConfirmKind::ReloadConfig => {
-                self.flight.is_none()
-                    && self.extras.as_ref().is_some_and(|extras| extras.can_reload)
-            }
-            ConfirmKind::LegacyReplacement(legacy) => {
-                self.flight.is_none()
-                    && self.value.as_ref().is_some_and(|status| {
-                        install::Install::offered(status)
-                            && status.legacy_replacement.as_ref() == Some(legacy)
-                    })
-            }
-        };
+        let ConfirmKind::LegacyReplacement(legacy) = &confirm.kind;
+        let kind_valid = self.flight.is_none()
+            && self.value.as_ref().is_some_and(|status| {
+                install::Install::offered(status)
+                    && status.legacy_replacement.as_ref() == Some(legacy)
+            });
         let still_valid = !self.failed
             && self.active_backend(prefs).is_some()
             && !self.active_install(prefs).busy()

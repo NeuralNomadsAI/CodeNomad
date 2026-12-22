@@ -85,11 +85,14 @@ pub(crate) fn panel_overlay_open(s: &State) -> bool {
 }
 
 pub(crate) fn overlay_open(s: &State) -> bool {
+    placement_picker_open(s) || panel_overlay_open(s)
+}
+
+pub(crate) fn dismiss_placement_picker(s: &mut State) -> bool {
     s.git
         .owner
-        .as_ref()
-        .is_some_and(|ui| ui.placement_picker.is_some())
-        || panel_overlay_open(s)
+        .as_mut()
+        .is_some_and(|ui| std::mem::take(&mut ui.placement_picker))
 }
 
 pub(crate) fn dismiss_panel_overlays(s: &mut State, tx: &mut rune::Tx) {
@@ -265,7 +268,19 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let workspace_preview = files_has_preview(s);
     let event_closed = std::mem::take(&mut s.git.preview_closed_by_event);
     let had_preview = has_preview(s) || event_closed;
-    let can_open_menu = can_open_worktree_menu(s);
+    let mut closed_picker = false;
+    let mut return_focus = false;
+    if s.git
+        .owner
+        .as_ref()
+        .is_some_and(|owner| owner.placement_picker)
+    {
+        let blocked = worktree_menu_blocked(s);
+        if blocked || !can_open_worktree_menu(s) {
+            closed_picker = dismiss_placement_picker(s);
+            return_focus = closed_picker && !blocked;
+        }
+    }
     let Some(owner) = &mut s.git.owner else {
         return false;
     };
@@ -278,8 +293,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         None
     };
     let preference_changed = owner.active && apply_preference(owner, preference);
-    let closed_picker = !can_open_menu && owner.placement_picker.take().is_some();
-    if closed_picker && owner.active {
+    if return_focus && owner.active {
         tx.focus_when_shown("composer", tx.focus_visible());
     }
     let before_inventory = owner.inventory_revision;
@@ -629,6 +643,16 @@ pub(crate) fn can_open_worktree_menu(s: &State) -> bool {
                 && s.workspace.as_ref().and_then(|ui| ui.active_session())
                     == Some(owner.backend.session.as_str())
         })
+}
+
+pub(crate) fn worktree_menu_blocked(s: &State) -> bool {
+    (s.git.hooks.worktree_menu_blocked)(s)
+}
+
+pub(crate) fn placement_picker_open(s: &State) -> bool {
+    s.git.owner.as_ref().is_some_and(|ui| ui.placement_picker)
+        && can_open_worktree_menu(s)
+        && !worktree_menu_blocked(s)
 }
 
 pub(crate) fn can_place(s: &State) -> bool {

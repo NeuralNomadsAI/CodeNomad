@@ -7,6 +7,8 @@ mod sync_tests;
 #[cfg(test)]
 mod tests;
 mod view;
+#[cfg(test)]
+mod window_tests;
 
 use crate::{State, backend::Backend, platform};
 use codenomad_client::{
@@ -18,7 +20,7 @@ use codenomad_client::{
     push::{self, PushAlertKind, PushRouteTarget},
 };
 use rune::{Tx, edit::TextEdit};
-use rune_theme_codenomad::shell::direct as theme;
+use rune_theme_codenomad::{floating_window::FloatingWindow, shell::direct as theme};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -78,6 +80,7 @@ pub(crate) struct Host {
     pub(super) view: View,
     pub(super) filter: theme::Filter,
     pub(super) viewport: (f32, f32),
+    pub(super) floating: FloatingWindow,
     pub(super) bound: Option<Backend>,
     pub(super) generation: u64,
     pub(super) threads: Vec<DirectThreadSummary>,
@@ -119,6 +122,7 @@ impl Default for Host {
             view: View::Inbox,
             filter: theme::Filter::All,
             viewport: (0.0, 0.0),
+            floating: FloatingWindow::default(),
             bound: None,
             generation: 0,
             threads: Vec::new(),
@@ -174,15 +178,15 @@ pub(crate) fn unread_count(s: &State) -> usize {
         .sum()
 }
 
-pub(crate) fn measure(s: &mut State, [_, _, w, h]: [f32; 4], _tx: &mut Tx) -> bool {
-    let next = (w, h);
-    if (s.shell.direct.viewport.0 - next.0).abs() < 0.5
-        && (s.shell.direct.viewport.1 - next.1).abs() < 0.5
-    {
-        return false;
+pub(crate) fn measure(s: &mut State, bounds: [f32; 4], _tx: &mut Tx) -> bool {
+    let host_changed = s.shell.direct.floating.set_host_bounds(bounds);
+    let next = (bounds[2], bounds[3]);
+    let size_changed = (s.shell.direct.viewport.0 - next.0).abs() >= 0.5
+        || (s.shell.direct.viewport.1 - next.1).abs() >= 0.5;
+    if size_changed {
+        s.shell.direct.viewport = next;
     }
-    s.shell.direct.viewport = next;
-    s.shell.direct.opened
+    (host_changed || size_changed) && s.shell.direct.opened
 }
 
 pub(crate) fn invalidate(s: &mut State, thread_id: Option<&str>) {

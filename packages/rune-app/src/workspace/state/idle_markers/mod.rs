@@ -18,7 +18,9 @@ pub(crate) use api::{
 };
 #[cfg(test)]
 pub(crate) use api::{fixture_confirm_session_absent, fixture_session_marker};
-pub(super) use authority::{flush_before_close, same_host_binding, same_server_attachment};
+pub(super) use authority::{
+    flush_before_close, same_backend_authority, same_host_binding, same_server_attachment,
+};
 pub(crate) use hydration::SessionStatus;
 pub(super) use poll::{poll, refresh_idle_presentation, share_pending};
 

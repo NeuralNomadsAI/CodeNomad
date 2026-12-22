@@ -1,5 +1,5 @@
 use super::{integration_layers, plugins::ADD_TRIGGER, view};
-use crate::{State, files::test_http::Http, strings::t};
+use crate::{State, files::test_http::Http, strings::t, test_ui::find_node as node};
 use codenomad_client::transport::WorkspaceEvent;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col};
 use rune_theme_codenomad::{
@@ -162,16 +162,6 @@ async fn reply_session_location_at(http: &Http, directory: &str) {
             json!({"data":{"id":"session","location":{"directory":directory}}}),
         )
         .await;
-}
-
-fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
 }
 
 fn press(rt: &mut Runtime<State>, key: Key, now: f64) {

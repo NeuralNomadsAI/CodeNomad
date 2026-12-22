@@ -8,6 +8,7 @@ use crate::{
         Action, ArtifactPublishReview, ArtifactVisibility, AutomationPayload, AutomationReview,
         AutomationTrigger, FormsSnapshot, Permission, PermissionDiff, PermissionReviewDetail,
     },
+    test_ui::find_node,
 };
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
@@ -729,4 +730,145 @@ fn guarded_review_load_anchors_focus_preserves_modality_and_respects_refusal_and
         rt.state.agent.as_ref().unwrap().reasons["per_code"].text,
         "x"
     );
+}
+
+fn a11y_scroll(rt: &Runtime<State>, key: &str) -> (f64, f64) {
+    let tree = rt.accessibility_json();
+    let node = find_node(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
+    let scroll = &node["scroll"];
+    (
+        scroll[1]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing scroll y for {key}: {scroll}")),
+        scroll[2]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing scroll max for {key}: {scroll}")),
+    )
+}
+
+#[test]
+fn permission_source_and_long_tools_panes_support_keyboard_focus_and_scrolling() {
+    use rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR;
+
+    let focus_key = |rt: &mut Runtime<State>| {
+        let mut key = None;
+        rt.update(|_, tx| key = tx.focused().map(str::to_owned));
+        key
+    };
+    let press = |rt: &mut Runtime<State>, key: Key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        rt.settle_all();
+        rt.frame(0.02);
+    };
+    let assert_region = |rt: &Runtime<State>, key: &str, name: &str, pending_id: &str| {
+        let tree = rt.accessibility_json();
+        let node = find_node(&tree, key).unwrap_or_else(|| panic!("missing region {key}"));
+        assert_eq!(node["role"], "region");
+        assert_eq!(node["name"], name);
+        assert_eq!(
+            focused_control_key(&rt.state, Some(key)),
+            Some((key.into(), Some(format!("pending-content-{pending_id}"))))
+        );
+        let (y, max) = a11y_scroll(rt, key);
+        assert_eq!(y, 0.0);
+        assert!(max > 0.0);
+        max
+    };
+
+    let perm = loaded_auto(
+        "per_keys",
+        "ses_own",
+        "code",
+        AutomationTrigger::Every {
+            every: "1h".into(),
+            tz: Some("UTC".into()),
+        },
+        AutomationPayload::Code {
+            code: "await tools.check()\n".repeat(1_000).into(),
+            tools: (1..=24).map(|i| format!("tool_{i}")).collect(),
+        },
+    );
+    let (mut rt, perm_rx, _) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(vec![perm]));
+    });
+
+    let tools_max = assert_region(&rt, "permission-review-tools", "Tools", "per_keys");
+    let code_max = assert_region(&rt, "permission-review-source-per_keys", "Code", "per_keys");
+
+    rt.update(|_, tx| tx.focus(FORM_FOCUS_ANCHOR, true));
+    rt.frame(0.02);
+    press(&mut rt, Key::Tab);
+    assert_eq!(
+        focus_key(&mut rt).as_deref(),
+        Some("permission-review-tools")
+    );
+    press(&mut rt, Key::PageDown);
+    let tools_paged = a11y_scroll(&rt, "permission-review-tools").0;
+    assert!(tools_paged > 0.0);
+    press(&mut rt, Key::End);
+    assert_eq!(a11y_scroll(&rt, "permission-review-tools").0, tools_max);
+    press(&mut rt, Key::Home);
+    assert_eq!(a11y_scroll(&rt, "permission-review-tools").0, 0.0);
+
+    for expected in [
+        "permission-review-copy",
+        "permission-review-next",
+        "permission-review-source-per_keys",
+    ] {
+        press(&mut rt, Key::Tab);
+        assert_eq!(focus_key(&mut rt).as_deref(), Some(expected));
+    }
+    press(&mut rt, Key::PageDown);
+    let paged = a11y_scroll(&rt, "permission-review-source-per_keys").0;
+    assert!(paged > 0.0);
+    press(&mut rt, Key::Down);
+    let stepped = a11y_scroll(&rt, "permission-review-source-per_keys").0;
+    assert!(stepped > paged);
+    press(&mut rt, Key::End);
+    let bottom = a11y_scroll(&rt, "permission-review-source-per_keys").0;
+    assert_eq!(bottom, code_max);
+    assert!(bottom > stepped);
+    press(&mut rt, Key::PageUp);
+    assert!(a11y_scroll(&rt, "permission-review-source-per_keys").0 < bottom);
+    press(&mut rt, Key::Home);
+    assert_eq!(a11y_scroll(&rt, "permission-review-source-per_keys").0, 0.0);
+    assert!(perm_rx.try_recv().is_err());
+
+    press(&mut rt, Key::Tab);
+    assert!(rt.state.agent.as_ref().unwrap().reasons["per_keys"].focused);
+
+    let mut diff_perm = base_permission("diff_keys", "ses_own", "edit");
+    diff_perm.diff = Some(PermissionDiff::Source {
+        text: "-old\n+new\n".repeat(1_500).into(),
+        path: Some("src/main.rs".into()),
+    });
+    let (mut drt, diff_rx, _) = runtime_for_session("ses_own", |ui| {
+        ui.apply_permissions(Some(vec![diff_perm]));
+    });
+    let diff_max = assert_region(
+        &drt,
+        "permission-diff-source-diff_keys",
+        "Requested diff · main.rs",
+        "diff_keys",
+    );
+    drt.update(|_, tx| tx.focus("permission-diff-next", true));
+    drt.frame(0.02);
+    press(&mut drt, Key::Tab);
+    assert_eq!(
+        focus_key(&mut drt).as_deref(),
+        Some("permission-diff-source-diff_keys")
+    );
+    press(&mut drt, Key::End);
+    assert_eq!(
+        a11y_scroll(&drt, "permission-diff-source-diff_keys").0,
+        diff_max
+    );
+    press(&mut drt, Key::Home);
+    assert_eq!(a11y_scroll(&drt, "permission-diff-source-diff_keys").0, 0.0);
+    assert!(diff_rx.try_recv().is_err());
+    press(&mut drt, Key::Tab);
+    assert!(drt.state.agent.as_ref().unwrap().reasons["diff_keys"].focused);
 }

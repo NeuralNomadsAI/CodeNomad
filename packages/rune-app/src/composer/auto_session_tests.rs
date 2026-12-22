@@ -5,6 +5,7 @@ use crate::{
     composer::draft::Attachment,
     launcher::Launcher,
     strings::t,
+    test_ui::find_node,
     workspace::{self, NO_SESSION_DRAFT_ID, Tab, Ui},
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
@@ -312,19 +313,6 @@ fn no_session_project_runtime(base: Option<&str>) -> Runtime<State> {
     rt.frame(0.0);
     rt.frame(0.02);
     rt
-}
-
-fn find_node<'a>(
-    tree: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_node(child, key))
 }
 
 fn find_label(rt: &Runtime<State>, key: &str) -> Option<String> {

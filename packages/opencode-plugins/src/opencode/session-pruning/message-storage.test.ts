@@ -250,7 +250,7 @@ test("pruneBatchSlice reclaims committed blob_v2 disk files post-COMMIT while sa
   const slice = pruneBatchSlice(db, "s", [
     { messageID: "m_ok", revision: rev(okMsg) },
     { messageID: "m_fail", revision: rev(rolledMsg) },
-  ], 0, () => undefined, "receipt/")
+  ], 0, () => undefined, "receipt/", { maxMs: Number.POSITIVE_INFINITY })
 
   assert.equal(slice.blocked, undefined)
   assert.equal(slice.entries[0]?.result.status, "pruned")

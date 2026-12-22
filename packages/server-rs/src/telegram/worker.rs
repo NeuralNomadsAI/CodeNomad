@@ -92,8 +92,8 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
     let Some(message) = thread.messages.iter().find(|m| m.id == message_id) else {
         return;
     };
-    // Suppress echo loops for replies that originated from Telegram.
-    if message.device_id.as_deref().is_some_and(|d| d.starts_with("telegram:")) {
+    // Suppress echo loops and involuntary cross-bridge fan-out for replies from any external bridge.
+    if crate::direct::bridge_common::is_external_bridge_device(message.device_id.as_deref()) {
         return;
     }
     // Mirror user messages only once delivered so failed/pending local drafts do not spam Telegram.
@@ -201,6 +201,7 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 app.telegram.set_running(false);
+                app.telegram.set_last_error(None);
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
@@ -210,7 +211,7 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
             Err(err) => {
                 eprintln!("telegram bridge storage read failed: {err:?}");
                 app.telegram.set_running(false);
-                app.telegram.set_last_error(Some("Telegram bridge storage unavailable".to_owned()));
+                app.telegram.set_last_error(Some(err.public_message()));
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,

@@ -293,6 +293,8 @@ impl Policy {
                 "open_window",
                 "Env",
                 "ElementInfo",
+                "Pick",
+                "Picked",
                 "Runtime",
                 "Image",
                 "ImageCache",

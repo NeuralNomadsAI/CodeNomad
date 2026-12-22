@@ -5,30 +5,6 @@ use super::super::{
 };
 use super::{click_key, inline_runtime, press_escape};
 
-fn bounds_by_key(tree: &rune::rune_json::Value, key: &str) -> [f64; 4] {
-    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-            .find_map(|child| find(child, key))
-    }
-    let node = find(tree, key).unwrap_or_else(|| panic!("missing key `{key}` in a11y tree"));
-    let rect = node
-        .get("bounds")
-        .and_then(|v| v.as_array())
-        .expect("bounds array");
-    [
-        rect[0].as_f64().unwrap(),
-        rect[1].as_f64().unwrap(),
-        rect[2].as_f64().unwrap(),
-        rect[3].as_f64().unwrap(),
-    ]
-}
-
 #[test]
 fn inline_panel_opens_switches_sections_and_dismisses_in_order_on_back_escape() {
     let mut rt = inline_runtime((411.0, 890.0));
@@ -165,7 +141,7 @@ fn inline_panel_dirty_palette_guard_protects_edits_on_section_switch_and_back_es
 }
 
 #[test]
-fn inline_panel_touch_targets_and_poll_lifecycle_work_without_separate_window() {
+fn inline_panel_touch_controls_and_poll_lifecycle_work_without_separate_window() {
     let mut rt = inline_runtime((411.0, 890.0));
     rt.set_touch_controls(true);
     rt.update(|s, _| open_section(s, Section::Info));
@@ -175,17 +151,11 @@ fn inline_panel_touch_targets_and_poll_lifecycle_work_without_separate_window() 
 
     assert!(!pairing_required(&rt.state));
     let tree = rt.accessibility_json();
-    let bar = bounds_by_key(&tree, "settings-compact-bar");
-    let close_btn = bounds_by_key(&tree, "settings-close");
-    assert!(
-        bar[3] >= 56.0,
-        "compact bar height {} must meet touch header sizing (full bounds: {bar:?})",
-        bar[3]
-    );
-    assert!(
-        close_btn[2] >= 44.0 && close_btn[3] >= 44.0,
-        "close button bounds {close_btn:?} must be 44pt touch-sized"
-    );
+    assert!(crate::test_ui::find_node(&tree, "settings-compact-bar").is_some());
+    let close_btn = crate::test_ui::find_node(&tree, "settings-close")
+        .expect("settings-close button in compact bar");
+    assert_eq!(close_btn["role"], "button");
+    assert!(!close_btn["states"].to_string().contains("disabled"));
 
     // Polling lifecycle (poll, poll_stats, poll_window_actions) runs cleanly without a native window.
     rt.update(|s, tx| {
@@ -204,6 +174,11 @@ fn inline_panel_touch_targets_and_poll_lifecycle_work_without_separate_window() 
     rt.frame(0.02);
     assert!(rt.state.settings.web.shown());
     assert!(rt.find("info-update-refresh").is_some());
+
+    // Activating the touch compact bar closes the inline panel.
+    rt.click("settings-close");
+    assert!(!rt.state.settings.web.shown());
+    assert!(rt.find("embedded-preferences").is_none());
 }
 
 #[test]

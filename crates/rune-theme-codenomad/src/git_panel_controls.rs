@@ -4,11 +4,9 @@ use crate::{
     icon_button::{ButtonIntent, IconButton as ThemeIconButton},
     kit,
     layout::{self, Layout, dark},
-    popup_list::{
-        DISABLED_OPTION_OPACITY, mount_anchored_picker, option_a11y, option_row_colors,
-        overlay_listbox,
-    },
-    select::{self, Select},
+    popup_list::{DISABLED_OPTION_OPACITY, option_a11y, option_row_colors, overlay_listbox},
+    select::{self, Select, SelectOption},
+    shell::popover::{PopoverElevation, PopoverTransition, anchor_surface},
     tokens,
 };
 pub use rune::Icon as Glyph;
@@ -134,7 +132,7 @@ pub fn fit_modes<S: 'static>(
 }
 
 pub fn worktree_picker<S: 'static>(
-    labels: &[String],
+    options: impl IntoIterator<Item = SelectOption>,
     current: Option<&str>,
     name: &str,
     directory: Option<&str>,
@@ -148,7 +146,7 @@ pub fn worktree_picker<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let selector_w = super::selector_width(width);
-    let mut select = Select::new("git-worktree", labels)
+    let mut select = Select::options("git-worktree", options)
         .label(name)
         .current(current)
         .width(selector_w)
@@ -169,54 +167,12 @@ pub fn worktree_picker<S: 'static>(
     select.build(overlay)
 }
 
-pub fn session_worktree_picker<S: 'static>(
-    labels: &[String],
-    current: Option<&str>,
-    name: &str,
-    unavailable: &str,
-    open: bool,
-    disabled: bool,
-    toggle: impl Fn(&mut S) + 'static,
-    close: impl Fn(&mut S) + 'static,
-    choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
-    overlays: &mut Vec<El>,
-) -> El {
-    if let Some(ctx) = crate::composer::worktree_bar_context() {
-        return crate::composer::worktree_bar_trigger(
-            &ctx,
-            labels,
-            current,
-            unavailable,
-            open,
-            disabled,
-            toggle,
-            close,
-            choose,
-            overlays,
-        );
-    }
-    Select::new("session-worktree", labels)
-        .label(name)
-        .placeholder(unavailable)
-        .current(current)
-        .width(160.0)
-        .height(28.0)
-        .open(open)
-        .disabled(disabled)
-        .step_closed(true)
-        .on_toggle(toggle)
-        .on_close(close)
-        .on_choose(choose)
-        .build(overlays)
-        .shrink()
-}
-
 /// Entry rendered in the rich session worktree menu (`session_worktree_bar`).
 pub struct WorktreeMenuEntry<'a> {
     pub slug: &'a str,
     pub label: &'a str,
     pub directory: &'a str,
-    pub display_path: &'a str,
+    pub display_path: String,
     pub selected: bool,
     pub removable: bool,
     pub selectable: bool,
@@ -224,6 +180,7 @@ pub struct WorktreeMenuEntry<'a> {
 
 /// Properties for the rich session worktree menu (`~440px` wide with full path, Copy, Open, and Delete).
 pub struct WorktreeMenuProps<'a> {
+    pub bar: &'a crate::composer::WorktreeBarContext,
     pub entries: &'a [WorktreeMenuEntry<'a>],
     pub current_label: Option<&'a str>,
     pub unavailable: &'a str,
@@ -249,9 +206,8 @@ pub fn session_worktree_bar<S: 'static>(
     on_copy: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
     on_open_in_file_manager: impl Fn(&mut S, String, String, &mut Tx) + Clone + 'static,
     on_delete: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
-    overlays: &mut Vec<El>,
-) -> Option<El> {
-    let ctx = crate::composer::worktree_bar_context()?;
+) -> El {
+    let ctx = props.bar;
     let dark_mode = dark();
     let t = tokens(dark_mode);
     let k = kit(dark_mode);
@@ -361,7 +317,7 @@ pub fn session_worktree_bar<S: 'static>(
             let path_text = if entry.display_path.is_empty() {
                 entry.directory
             } else {
-                entry.display_path
+                entry.display_path.as_str()
             };
             let mut label_col = col()
                 .key(format!("session-worktree-option-{}", entry.slug))
@@ -518,18 +474,19 @@ pub fn session_worktree_bar<S: 'static>(
             .child(create_row)
             .child(crate::primitives::horizontal_divider())
             .child(list.hover_scrollbar());
-        mount_anchored_picker(
+        let menu = anchor_surface(
             surface,
             crate::composer::WORKTREE_TRIGGER,
             rune_kit::Placement::TopStart,
             crate::tokens::POPOVER_ATTACHED_GAP,
             None,
-            true,
-            overlays,
+            PopoverElevation::Floating,
+            PopoverTransition::None,
         );
+        return trigger.portal(crate::shell::COMPOSER_OVERLAY_TARGET, menu);
     }
 
-    Some(trigger)
+    trigger
 }
 
 pub fn with_file_drop<S: 'static>(

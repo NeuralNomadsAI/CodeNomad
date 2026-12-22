@@ -154,9 +154,11 @@ pub async fn submit_user_reply(
         if let Ok((ref thread, ref message)) = finished {
             emit_thread_updated(&task_app, thread);
             if message.delivery.as_ref().is_some_and(|d| d.status == super::model::DeliveryStatus::Delivered)
-                && !message.device_id.as_deref().is_some_and(|d| d.starts_with("telegram:"))
+                && !super::bridge_common::is_external_bridge_device(message.device_id.as_deref())
             {
                 task_app.telegram.notify_direct_message(thread.id.clone(), message.id.clone());
+                task_app.discord.notify_direct_message(thread.id.clone(), message.id.clone());
+                task_app.slack.notify_direct_message(thread.id.clone(), message.id.clone());
             }
         }
         (finished, reconciled)
@@ -416,6 +418,8 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                     &outcome.message.id,
                 );
                 app.telegram.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
+                app.discord.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
+                app.slack.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
             }
             Ok(Json(json!({
                 "result": {

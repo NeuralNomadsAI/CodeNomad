@@ -4,7 +4,6 @@ mod dock;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use bounds::history_minimum;
 pub use bounds::{
     SessionLayout, clamp_composer_height, composer_height_bounds, composer_height_ratio,
     default_composer_height, history, reference_viewport_height, scroll_region, session_layout,

@@ -90,7 +90,7 @@ fn note_session_deleted(s: &mut State) {
 }
 
 pub(crate) fn poll_chat(s: &mut State, limit: usize) -> bool {
-    let (changed, deleted, _) = drain::drain_chat(s, limit, true, true, false, false, None);
+    let (changed, deleted, _) = drain::drain_chat(s, limit, true, true, false, false, None, None);
     if deleted {
         note_session_deleted(s);
     }
@@ -103,8 +103,17 @@ pub(crate) fn poll_hidden_chat(
     limit: usize,
     active_has_stream: bool,
 ) -> (bool, bool) {
-    let poll = poll_hidden_chat_with_peer(s, limit, active_has_stream, false);
-    (poll.changed, poll.deleted)
+    let (changed, deleted, _) = drain::drain_chat(
+        s,
+        limit,
+        false,
+        !active_has_stream,
+        false,
+        false,
+        None,
+        None,
+    );
+    (changed, deleted)
 }
 
 pub(crate) fn poll_hidden_chat_with_peer(
@@ -112,6 +121,7 @@ pub(crate) fn poll_hidden_chat_with_peer(
     limit: usize,
     active_has_stream: bool,
     other_same_backend_healthy: bool,
+    workspace_attention: bool,
 ) -> HiddenChatPoll {
     let (changed, deleted, has_more) = drain::drain_chat(
         s,
@@ -121,6 +131,7 @@ pub(crate) fn poll_hidden_chat_with_peer(
         other_same_backend_healthy,
         false,
         None,
+        Some(workspace_attention),
     );
     HiddenChatPoll {
         changed,
@@ -135,8 +146,16 @@ pub(crate) fn poll_chat_for_window(
     defer_reader_sync: bool,
     clock: f64,
 ) -> ChatPoll {
-    let (changed, deleted, has_more) =
-        drain::drain_chat(s, limit, true, true, false, defer_reader_sync, Some(clock));
+    let (changed, deleted, has_more) = drain::drain_chat(
+        s,
+        limit,
+        true,
+        true,
+        false,
+        defer_reader_sync,
+        Some(clock),
+        None,
+    );
     if deleted {
         note_session_deleted(s);
     }
@@ -147,5 +166,5 @@ pub(crate) fn poll_chat_for_window(
 /// non-deletion updates if closure is deferred, returning whether `Event::SessionDeleted` arrived.
 pub(crate) fn drain_active_incoming_deleted(s: &mut State) -> bool {
     let _ = chat::reader::settle_discarded_inbox(s);
-    drain::drain_chat(s, 1024, true, true, false, false, None).1
+    drain::drain_chat(s, 1024, true, true, false, false, None, None).1
 }

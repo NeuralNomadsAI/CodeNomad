@@ -1,5 +1,5 @@
 use super::*;
-use crate::{files::test_http::Http, strings::t};
+use crate::{files::test_http::Http, strings::t, test_ui::find_node as node};
 use codenomad_client::plugins::mcp::McpState;
 use rune::{Cx, El, Env, Runtime, Tx, col};
 use rune_theme_codenomad::{
@@ -16,16 +16,6 @@ fn render(s: &State, cx: &mut Cx<State>) -> El {
         });
         layout::with_overlays(content, overlays)
     })
-}
-
-fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"].as_str() == Some(key) {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
 }
 
 fn poll_mcp_until(s: &mut State, now: f64, tx: &mut Tx, cond: impl Fn(&State) -> bool) {

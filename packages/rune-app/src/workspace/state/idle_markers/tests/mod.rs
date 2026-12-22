@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod background_watches;
 mod edge_cases;
 mod hydration;
 mod markers_and_reconcile;

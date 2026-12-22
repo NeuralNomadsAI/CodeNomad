@@ -77,6 +77,31 @@ Rune's **Status → Plugins** (`packages/rune-app/src/shell/status_services/plug
 
 Catalog and application installation dialogs initially focus **Cancel** and require a 600 ms wait before confirmation. A recognised integration keeps ordinary package and source actions where available; ambiguous sources remain unassociated. For an eligible host, `host.action` selects **Install in application…** or **Update application…**; an absent action gives **Reinstall in application…**. Each sends the same `install-host` request. The backend checks fresh status before calling `installHost({ target: "default" })`. Reopening or refreshing Plugins reconciles its current Location; keep catalog loads and status reads on demand.
 
+### Did the application install request leave the panel?
+
+In **Status → Plugins**, a catalog refresh can follow either a revoked
+confirmation or a failed installation. Check the HTTP method and path in the
+[recovery fixtures](../packages/rune-app/src/shell/status_services/integration_recovery_tests.rs)
+before interpreting the refreshed rows.
+
+| What the fixture observes | What happened |
+|---|---|
+| Consent is revoked while dispatch is held | The next request is `GET /api/workspaces/owned/integrations`. The panel skipped the install POST. |
+| `POST …/install-host` returns HTTP 500 | The request reached the server. The panel reads the catalog again. |
+| `POST …/install-host` returns HTTP 200 with `outcome: "failed"` | The [reply handler](../packages/rune-app/src/settings/integrations/installation.rs) reports installation failure. The same catalog read follows. |
+
+[Confirmation](../packages/rune-app/src/shell/status_services/plugins/integration_actions.rs)
+pauses integration reads. The task must claim dispatch once and recheck
+placement before sending. A reply or a closed reply channel releases the
+pending action and marks the catalog dirty.
+
+For the opposite order, hold the POST open and deliver an integration
+change event or an old catalog result. [Polling](../packages/rune-app/src/shell/status_services/plugins/poll.rs)
+keeps the previous rows and defers the next read until the action settles.
+With the panel still visible, expanded and online, the fixtures regain
+write access after the fresh read succeeds. For an uncertain result, follow
+the [installation safety rule](#application-installation).
+
 ## Test fixtures
 
 - `cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml integrations` exercises the HTTP routes against the mock OpenCode server in `packages/server-rs/src/integrations/tests/mod.rs`, covering recognition, output projection, consent boundaries, pinned Location/connection, WSL refusal and remote admission.

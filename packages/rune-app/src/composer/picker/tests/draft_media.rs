@@ -199,7 +199,7 @@ fn selects_reuses_markers_and_computes_utf16_file_mention_after_expansion_and_pa
         // and `@./src/main.rs`, keeping composer focus intact and leaving trailing text unmarked.
         s.draft
             .replace_text("See [Image #1] [pasted #1] @./src/main.rs ");
-        crate::composer::literal::restore(&mut s.draft, &[4..14]);
+        crate::composer::literal::restore(&mut s.draft, std::slice::from_ref(&(4..14)));
     });
 
     // Mention the pasted image via `@pasted` -> reuses `[Image #1]` without duplicating attachment.
@@ -483,7 +483,7 @@ fn supports_native_restore_excludes_lost_parts_handles_removal_and_recall() {
             .attachments
             .push(media_device("pic.png", "image/png", b"PIC", None));
         s.draft.replace_text("Keep [Image #1] and ");
-        crate::composer::literal::restore(&mut s.draft, &[5..15]);
+        crate::composer::literal::restore(&mut s.draft, std::slice::from_ref(&(5..15)));
     });
     rt.paste("@pic");
     rt.frame(0.0);

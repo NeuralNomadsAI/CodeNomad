@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {movedTowardOlderHistory} from './web-mobile-scroll.mjs'
+import {waitMovedTowardOlderHistory} from './web-mobile-scroll.mjs'
 
 export async function chromeMemory(run,cdp) {
   const {stdout}=await run('shell','ps','-A','-o','PID,NAME')
@@ -17,7 +17,7 @@ export async function chromeMemory(run,cdp) {
     jsHeapUsedBytes:metrics.find(row=>row.name==='JSHeapUsedSize')?.value}
 }
 
-export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p') {
+export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p',settleMs) {
   const sample=()=>page.evaluate(selector=>{
     const viewport=visualViewport.height
     return [...document.querySelectorAll(selector)]
@@ -50,7 +50,6 @@ export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p') {
     resolve()
   })))
   await swipe()
-  const after=await sample()
   const timing=await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
     const state=globalThis.__runeAndroidScroll
     state.stop=true
@@ -60,7 +59,8 @@ export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p') {
   })))
   const {started,frames,point}=timing
   assert(started,'The native Android touch must reach the page')
-  assert(movedTowardOlderHistory(before,after),`The native Android swipe must move the visible transcript down: ${JSON.stringify(point)}`)
+  const {moved,after}=await waitMovedTowardOlderHistory(page,before,sample,settleMs)
+  assert(moved,`The native Android swipe must move the visible transcript down: ${JSON.stringify(point)}`)
   assert(frames.length>=5,'The swipe must produce a usable frame sample')
   frames.sort((a,b)=>a-b)
   return {before,after,point,frames:frames.length,p50Ms:frames[Math.floor(frames.length*0.5)],

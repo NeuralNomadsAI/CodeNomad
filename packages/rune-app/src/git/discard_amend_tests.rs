@@ -73,7 +73,7 @@ pub(super) fn render_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) ->
     crate::strings::with_locale("en", || {
         crate::settings::render(s, cx, |_| {
             rune_theme_codenomad::layout::with_overlays(
-                panel(s, 420.0, rune::el()),
+                panel(s, 420.0, rune::el(), Vec::new()),
                 discard_overlay(s).into_iter().collect(),
             )
         })
@@ -84,7 +84,7 @@ fn render_compact_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> ru
     crate::strings::with_locale("en", || {
         crate::settings::render(s, cx, |_| {
             rune_theme_codenomad::layout::with_overlays(
-                panel(s, 260.0, rune::el()),
+                panel(s, 260.0, rune::el(), Vec::new()),
                 discard_overlay(s).into_iter().collect(),
             )
         })
@@ -134,18 +134,7 @@ fn press_key(rt: &mut Runtime<crate::State>, key: Key) {
     settle(rt);
 }
 
-pub(super) fn find_node<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_node(child, key))
-}
+pub(super) use crate::test_ui::find_node;
 
 fn collect_text(node: &rune::rune_json::Value, out: &mut Vec<String>) {
     for field in ["name", "label", "value"] {

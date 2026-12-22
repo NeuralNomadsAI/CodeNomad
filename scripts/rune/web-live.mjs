@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import {now, withBudget} from './web-budget.mjs'
 
+function pairingDialog(page, messages) {
+  const name = messages['authRecovery.pairingTitle']
+  assert(typeof name === 'string' && name.length > 0, 'Missing localized pairing dialog title')
+  return page.locator('[data-rune-a11y]').getByRole('dialog', {name, exact: true})
+}
+
 export function command(action) {
   assert(process.send,'Run the mobile smoke through launcher-fixture.mjs')
   return new Promise((resolve,reject)=>{
@@ -200,6 +206,7 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
       assert.equal(eventSources(),before+1,'Re-pairing must open one real EventSource')
       assert.equal(page.url(),url.href,'Original document stays on its conversation')
     }
+    const dialog=pairingDialog(page,messages)
     // Prepare the pairing link and second tab and restore front focus BEFORE revoking the device,
     // so neither tab creation nor bringToFront can trigger an unintercepted FocusCheck probe.
     const again=new URL(await command('pair'))
@@ -213,7 +220,6 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
       try {
         await page.bringToFront()
         beforeRevoke=eventSources()
-        const dialog=page.getByRole('dialog',{name:messages['authRecovery.pairingTitle']})
         const staleCaptured=Promise.withResolvers()
         const releaseStale=Promise.withResolvers()
         const staleSettled=Promise.withResolvers()
@@ -410,8 +416,7 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
     later.searchParams.set('locale','he')
     const beforeWait=eventSources()
     await command('revoke')
-    const waiting=page.getByRole('dialog',{name:messages['authRecovery.pairingTitle'],exact:true})
-    await waiting.waitFor()
+    await dialog.waitFor()
     const attempts=[]
     const observe=req=>{
       const path=new URL(req.url()).pathname
@@ -420,7 +425,7 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
     page.on('request',observe)
     try { await page.waitForTimeout(4500) } finally { page.off('request',observe) }
     assert.deepEqual(attempts,[],'No automatic stream or history retries while waiting for pairing')
-    assert(await waiting.isVisible())
+    assert(await dialog.isVisible())
     assert.equal(eventSources(),beforeWait)
     const other=await context.newPage()
     const resumed=reread()
@@ -429,7 +434,7 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
       await navigatePair(other,later,{waitUntil:'commit'})
       await page.bringToFront()
       await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
-      await waiting.waitFor({state:'detached'})
+      await dialog.waitFor({state:'detached'})
     } finally { await other.close().catch(()=>{}) }
     await verifyRecovery(resumed,beforeWait)
     evidence.suspendedUntilPaired=true
@@ -445,12 +450,14 @@ export async function revokedLauncher({context,url,messages}){
     const connect=page.getByRole('button',{name:messages['folderSelection.servers.dialog.connect'],exact:true})
     await connect.waitFor()
     const password=messages['authRecovery.password']
+    const genericPassword=messages['window.input.password']
+    assert(typeof genericPassword==='string'&&genericPassword.length>0,'Missing localized password input label')
     // Playwright's DOM-based snapshot still lists inert controls.
     const accessibility=await context.newCDPSession(page)
     const observePassword=async()=>{
       assert.equal(await page.getByText(password,{exact:true}).count(),0)
       assert.equal(await page.getByLabel(password,{exact:true}).count(),0)
-      const generic=await page.getByLabel('Password input',{exact:true}).evaluateAll(fields=>fields.map(field=>{
+      const generic=await page.getByLabel(genericPassword,{exact:true}).evaluateAll(fields=>fields.map(field=>{
         const rect=field.getBoundingClientRect(),style=getComputedStyle(field),parent=field.parentElement
         const hostForm=parent instanceof HTMLFormElement&&parent.parentElement===document.body&&parent.noValidate&&getComputedStyle(parent).pointerEvents==='none'
         return {bridge:field instanceof HTMLInputElement&&field.type==='password'&&field.autocomplete==='current-password'&&
@@ -462,7 +469,7 @@ export async function revokedLauncher({context,url,messages}){
       assert(generic.length<=1&&generic.every(field=>field.bridge),`Only Rune's hidden password proxy may carry the generic label: ${JSON.stringify(generic)}`)
       assert.equal(await page.locator('input[type=password]').count(),generic.length,'Reject password controls with any other label')
       const {nodes}=await accessibility.send('Accessibility.getFullAXTree')
-      assert(!nodes.some(node=>!node.ignored&&node.name?.value==='Password input'),'The inactive password proxy must stay out of the accessibility tree')
+      assert(!nodes.some(node=>!node.ignored&&node.name?.value===genericPassword),'The inactive password proxy must stay out of the accessibility tree')
       return generic[0]?.autocomplete??null
     }
     const addressLabel=messages['folderSelection.browseMenu.addField']
@@ -500,7 +507,7 @@ export async function revokedLauncher({context,url,messages}){
     await command('revoke')
     const box=await connect.boundingBox();assert(box)
     await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2)
-    await page.getByRole('dialog',{name:messages['authRecovery.pairingTitle'],exact:true}).waitFor()
+    await pairingDialog(page,messages).waitFor()
     await observePassword()
     assert.equal(await connect.count(),0,'Pairing replaces the launcher form instead of covering it')
     return {launcherRevokedNoPassword:true,launcherUrlInputMode:urlSemantics.inputMode,hiddenPasswordAutocomplete}

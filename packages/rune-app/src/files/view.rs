@@ -1,7 +1,7 @@
-use crate::{State, screen, strings::t};
+use crate::{State, screen};
 use rune::El;
 use rune_theme_codenomad::{
-    button, document_reader as theme,
+    button,
     layout::{self, Layout},
 };
 
@@ -21,38 +21,7 @@ pub(super) use actions::{
 };
 pub(crate) use attach::attach_path_to_composer;
 use search::{is_find_shortcut, open_search};
-pub(crate) use tree::tree;
-
-pub fn toggle(s: &State) -> El {
-    let Some(ui) = &s.files else {
-        return rune::el();
-    };
-    if ui.shell_managed {
-        return rune::el();
-    }
-    let drawer = ui.drawer();
-    let disabled = ui.stopped || (!drawer.room && !ui.panel);
-    let press = screen::action_tx(&s.input_scope, |s, _| {
-        if let Some(ui) = &mut s.files {
-            if ui.panel || ui.drawer().room {
-                ui.show(!ui.panel);
-            }
-        }
-    });
-    layout::disclosure_button_tx(
-        t(if !drawer.room && !ui.panel {
-            "filesPanel.widenWindow"
-        } else if ui.panel {
-            "instanceShell.filesShell.hideFiles"
-        } else {
-            "instanceShell.filesShell.showFiles"
-        }),
-        disabled,
-        drawer.pinned,
-        press,
-    )
-    .key("files-toggle")
-}
+pub(crate) use tree::{tree, tree_with_overlays};
 
 fn document_action_tx(
     s: &State,
@@ -98,22 +67,6 @@ fn reader_action(
     run: fn(&mut super::Ui, &mut rune::Tx),
 ) -> El {
     button::toolbar_button(label, disabled, document_action_tx(s, run)).key(key)
-}
-
-fn reader_view_width(ui: &super::Ui) -> Option<f32> {
-    if ui.detached {
-        return ui.reader_width;
-    }
-    let drawer = ui.drawer();
-    ui.reader_width.or_else(|| {
-        ui.host_width.map(|width| {
-            if !ui.shell_managed && drawer.pinned {
-                width - drawer.width
-            } else {
-                width
-            }
-        })
-    })
 }
 
 #[derive(Clone, Copy)]

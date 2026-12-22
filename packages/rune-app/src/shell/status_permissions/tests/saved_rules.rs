@@ -1,6 +1,7 @@
 use super::super::*;
 use crate::catalog::Project;
 use crate::files::test_http::{Http, Request, settle_until, wake_signal};
+use crate::test_ui::find_node as find_a11y;
 use codenomad_client::{
     agent_api::{SavedPermission, SavedPermissions},
     git::{Repository, Worktree, Worktrees},
@@ -38,19 +39,6 @@ fn click_key(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
-}
-
-fn find_a11y<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"].as_str() == Some(key) {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
 }
 
 async fn accept_saved(http: &Http, expected_prefix: &str) -> Request {

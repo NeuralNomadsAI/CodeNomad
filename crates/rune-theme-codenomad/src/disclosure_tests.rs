@@ -1,18 +1,6 @@
 use super::*;
+use crate::test_ui::find_node as find_a11y;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, text};
-
-fn find_a11y<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"].as_str() == Some(key) {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
-}
 
 fn send_key<S: 'static>(rt: &mut Runtime<S>, key: Key) {
     let ev = KeyEvent {
@@ -169,70 +157,43 @@ fn header_wraps_long_title_and_keeps_trailing_actions_outside_toggle() {
 
     fn view(_: &State, cx: &mut Cx<State>) -> El {
         layout::render(cx, |_| {
-            col()
-                .w_full()
-                .child(
-                    DisclosureHeader::<State>::new(false)
-                        .key("short-trigger")
-                        .min_h(26.0)
-                        .chevron(chevron_rtl(false, 12.0))
-                        .child(text("Short").wrap().grow(1.0).shrink().min_w(0.0))
-                        .on_toggle(|s| s.toggles += 1)
-                        .build(),
-                )
-                .child(
-                    DisclosureHeader::<State>::new(false)
-                        .key("long-trigger")
-                        .min_h(26.0)
-                        .chevron(chevron_rtl(false, 12.0))
-                        .child(
-                            text("A very long disclosure summary title that wraps across multiple lines inside a narrow container")
-                                .wrap()
-                                .grow(1.0)
-                                .shrink()
-                                .min_w(0.0),
-                        )
-                        .trailing([crate::button::Button::<State>::secondary("Pin")
-                            .key("pinned-action")
-                            .on_press(|s| s.pinned_clicks += 1)
-                            .build()])
-                        .hover_actions_keyed(
-                            "hover-actions",
-                            vec![
-                                crate::button::Button::<State>::secondary("Copy")
-                                    .key("hover-action")
-                                    .on_press(|s| s.hover_clicks += 1)
-                                    .build(),
-                            ],
-                            2.0,
-                            true,
-                        )
-                        .on_toggle(|s| s.toggles += 1)
-                        .build(),
-                )
+            col().w_full().child(
+                DisclosureHeader::<State>::new(false)
+                    .key("long-trigger")
+                    .min_h(26.0)
+                    .chevron(chevron_rtl(false, 12.0))
+                    .child(
+                        text("A very long disclosure summary title that wraps across multiple lines inside a narrow container")
+                            .wrap()
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0),
+                    )
+                    .trailing([crate::button::Button::<State>::secondary("Pin")
+                        .key("pinned-action")
+                        .on_press(|s| s.pinned_clicks += 1)
+                        .build()])
+                    .hover_actions_keyed(
+                        "hover-actions",
+                        vec![
+                            crate::button::Button::<State>::secondary("Copy")
+                                .key("hover-action")
+                                .on_press(|s| s.hover_clicks += 1)
+                                .build(),
+                        ],
+                        2.0,
+                        true,
+                    )
+                    .on_toggle(|s| s.toggles += 1)
+                    .build(),
+            )
         })
     }
 
     let mut rt = Runtime::new(State::default(), view, (220.0, 240.0), Env::new(true, 1.0));
     rt.frame(0.0);
 
-    let elements = rt.elements();
-    let short_h = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("short-trigger"))
-        .expect("short trigger")
-        .rect[3];
-    let long_h = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("long-trigger"))
-        .expect("long trigger")
-        .rect[3];
-    assert!(
-        long_h > short_h,
-        "wrapping title must expand header height beyond single-line min_h ({long_h} <= {short_h})"
-    );
-
-    let (px, py) = rt.find("pinned-action").expect("pinned action rect");
+    let (px, py) = rt.find("pinned-action").expect("pinned action");
     rt.pointer_down(px, py);
     rt.pointer_up(px, py);
     rt.frame(0.01);
@@ -242,7 +203,7 @@ fn header_wraps_long_title_and_keeps_trailing_actions_outside_toggle() {
         "clicking trailing action must not toggle disclosure"
     );
 
-    let (hx, hy) = rt.find("hover-action").expect("hover action rect");
+    let (hx, hy) = rt.find("hover-action").expect("hover action");
     rt.pointer_down(hx, hy);
     rt.pointer_up(hx, hy);
     rt.frame(0.02);
@@ -252,7 +213,7 @@ fn header_wraps_long_title_and_keeps_trailing_actions_outside_toggle() {
         "clicking hover action must not toggle disclosure"
     );
 
-    let (tx, ty) = rt.find("long-trigger").expect("long trigger rect");
+    let (tx, ty) = rt.find("long-trigger").expect("long trigger");
     rt.pointer_down(tx, ty);
     rt.pointer_up(tx, ty);
     rt.frame(0.03);

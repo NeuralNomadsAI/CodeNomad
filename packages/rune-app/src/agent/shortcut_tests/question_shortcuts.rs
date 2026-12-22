@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_api::{FormKind, ToolSource};
+use crate::test_ui::find_node as a11y_node;
 
 pub(super) fn question_form(id: &str, fields: Vec<serde_json::Value>) -> Form {
     Form {
@@ -607,6 +608,10 @@ fn enter_on_dock_disclosures_toggles_collapse_and_external_preview_without_submi
     );
     rt.frame(0.85);
 
+    // A screen reader hears which request the dock holds, not only the collapse action.
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Your response"), "{tree}");
+
     // Enter on pending-toggle collapses and re-expands the dock without Answer or Cancel.
     rt.update(|_, tx| tx.focus("pending-toggle", true));
     rt.frame(0.02);
@@ -644,19 +649,6 @@ fn enter_on_dock_disclosures_toggles_collapse_and_external_preview_without_submi
         perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
         "Enter on pending-external-preview must not submit or cancel a ready Question"
     );
-}
-
-fn a11y_node<'a>(
-    tree: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| a11y_node(child, key))
 }
 
 #[test]

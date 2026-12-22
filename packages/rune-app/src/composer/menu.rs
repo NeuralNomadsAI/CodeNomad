@@ -233,13 +233,6 @@ mod tests {
         rt.frame(0.02);
     }
 
-    fn focused(rt: &Runtime<State>) -> Option<String> {
-        rt.elements()
-            .into_iter()
-            .find(|element| element.focused)
-            .and_then(|element| element.key)
-    }
-
     #[test]
     fn keyboard_menu_queues_while_running_and_escape_dismisses() {
         let (commands, received) = codenomad_client::bounded(1);
@@ -258,7 +251,7 @@ mod tests {
 
         click(&mut rt, "composer-more:trigger");
         key(&mut rt, Key::Down);
-        assert_eq!(focused(&rt).as_deref(), Some("composer-more:item:queue"));
+        assert_eq!(rt.presented_focus_key(), Some("composer-more:item:queue"));
         key(&mut rt, Key::Enter);
         assert!(!rt.state.composer.menu.is_open(KEY));
         rt.frame(0.02);
@@ -325,18 +318,6 @@ mod tests {
 
     #[test]
     fn idle_menu_has_a_menu_role_and_an_inactive_queue_item() {
-        fn node<'a>(
-            tree: &'a rune::rune_json::Value,
-            key: &str,
-        ) -> Option<&'a rune::rune_json::Value> {
-            if tree["key"] == key {
-                return Some(tree);
-            }
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| node(child, key))
-        }
         let mut s = crate::init();
         s.phase = Phase::Ready;
         s.draft = rune::edit::TextEdit::new("draft");
@@ -344,8 +325,11 @@ mod tests {
         rt.frame(0.0);
         click(&mut rt, "composer-more:trigger");
         let tree = rt.accessibility_json();
-        assert_eq!(node(&tree, "composer-more:menu").unwrap()["role"], "menu");
-        let queue = node(&tree, "composer-more:item:queue").unwrap();
+        assert_eq!(
+            crate::test_ui::find_node(&tree, "composer-more:menu").unwrap()["role"],
+            "menu"
+        );
+        let queue = crate::test_ui::find_node(&tree, "composer-more:item:queue").unwrap();
         assert_eq!(queue["role"], "menu-item");
         assert!(
             queue["states"]

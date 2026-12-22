@@ -82,6 +82,7 @@ impl Logging {
                 .child(chrome::picker_row(title, None, trigger))
                 .children(prefs.log_level_failed().map(|error| {
                     layout::action_row()
+                        .key("opencode-log-level-error")
                         .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                         .child(chrome::secondary_action(
                             t("sessionList.loadError.retry"),
@@ -89,7 +90,8 @@ impl Logging {
                             move |_: &mut S| retry.borrow_mut().retry_log_level(),
                         ))
                 }))
-                .child(logs_action),
+                .child(logs_action.key("opencode-logs-action")),
         )
+        .key("opencode-logging-card")
     }
 }

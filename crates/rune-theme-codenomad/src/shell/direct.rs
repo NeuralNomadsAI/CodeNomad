@@ -3,23 +3,30 @@ use crate::{
     Length, Space, TextRole,
     button::{Button, ButtonSurface},
     chip::{Chip, ChipTone},
+    floating_window::{self, FloatingWindow, ResizeEdge, WindowDrag, WindowResize},
     icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
+    timeline::icons as timeline_icons,
     tokens,
 };
-use rune::{Align, El, ScrollSpec, Side, TextStyle, Tx, col, icon, row, text};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 pub const ANCHOR: &str = "direct-inbox-toggle";
 pub const BADGE_KEY: &str = "direct-inbox-badge";
 pub const PANEL_KEY: &str = "direct-panel";
+pub const DRAG_HANDLE_KEY: &str = "direct-panel-drag";
+pub const RESIZE_LEFT_KEY: &str = "direct-panel-resize-left";
+pub const RESIZE_RIGHT_KEY: &str = "direct-panel-resize-right";
 pub const CLOSE_KEY: &str = "direct-panel-close";
 pub const BACK_KEY: &str = "direct-thread-back";
 pub const REPLY_INPUT_KEY: &str = "direct-reply-input";
 pub const REPLY_SEND_KEY: &str = "direct-reply-send";
 
 const MOBILE_BREAKPOINT: f32 = 720.0;
-const DESKTOP_WIDTH: f32 = 400.0;
+pub const DESKTOP_MIN_WIDTH: f32 = 320.0;
+pub const DESKTOP_WIDTH: f32 = 400.0;
+pub const DESKTOP_MAX_WIDTH: f32 = 960.0;
 const BADGE_HEIGHT: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,11 +105,27 @@ pub fn back_button<S: 'static>(label: &str, invoke: impl Fn(&mut S, &mut Tx) + '
         .build()
 }
 
+pub fn resize_width(floating: &mut FloatingWindow, gesture: WindowResize, tx: &mut Tx) {
+    let inset = tokens(layout::dark()).space(Space::Sm).px();
+    floating.resize_width(
+        gesture,
+        DESKTOP_WIDTH,
+        DESKTOP_MIN_WIDTH,
+        DESKTOP_MAX_WIDTH,
+        inset,
+        tx,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn panel<S: 'static>(
     chrome: PanelChrome<'_>,
     body_items: impl IntoIterator<Item = El>,
     viewport: (f32, f32),
-    anchor: &str,
+    rtl: bool,
+    floating: &FloatingWindow,
+    on_drag: impl Fn(&mut S, WindowDrag, &mut Tx) + 'static,
+    on_resize: impl Fn(&mut S, WindowResize, &mut Tx) + Clone + 'static,
     on_close: impl Fn(&mut S, &mut Tx) + 'static,
     on_escape: Option<Box<dyn Fn(&mut S, &mut Tx)>>,
 ) -> El {
@@ -114,19 +137,19 @@ pub fn panel<S: 'static>(
     let chrome_h = t.length(Length::Chrome).px();
     let control_h = t.length(Length::Control).px();
     let icon_size = t.length(Length::Icon).px();
+    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1100.0 };
+    let vh = if viewport.1 > 0.0 { viewport.1 } else { 800.0 };
     let mobile = is_mobile_viewport(viewport.0);
 
-    let mut header_left = row().center_y().gap(sm).min_w(0.0).shrink();
-    if let Some(back) = chrome.back_control {
-        header_left = header_left.child(back);
-    } else {
-        header_left = header_left.child(
+    let mut title_row = row().center_y().gap(sm).min_w(0.0).grow(1.0);
+    if chrome.back_control.is_none() {
+        title_row = title_row.child(
             icon(&super::icons::CONVERSATION, icon_size)
                 .color(t.color("text-muted"))
                 .a11y_hidden(),
         );
     }
-    header_left = header_left.child(
+    title_row = title_row.child(
         text(chrome.title)
             .font(t.text(TextRole::Title))
             .color(t.color("text-primary"))
@@ -136,7 +159,7 @@ pub fn panel<S: 'static>(
             .role("heading"),
     );
     if let Some(chip) = chrome.subtitle_chip {
-        header_left = header_left.child(
+        title_row = title_row.child(
             Chip::new(chip)
                 .tone(ChipTone::Neutral)
                 .padding(xs, 0.0)
@@ -147,7 +170,7 @@ pub fn panel<S: 'static>(
         );
     }
     if let Some((count_text, aria_label)) = chrome.unread_badge {
-        header_left = header_left.child(
+        title_row = title_row.child(
             Chip::new(count_text)
                 .key("direct-panel-unread-badge")
                 .tone(ChipTone::AccentSolid)
@@ -161,14 +184,24 @@ pub fn panel<S: 'static>(
                 .justify_center(),
         );
     }
+    let title_part = if mobile {
+        title_row
+    } else {
+        floating_window::drag_surface(title_row.key(DRAG_HANDLE_KEY).min_h(control_h), on_drag)
+    };
 
-    let header =
-        crate::window_frame::UtilityHeader::custom_heading(header_left.grow(1.0).min_w(0.0))
-            .surface(crate::window_frame::HeaderSurface::Chrome)
-            .min_height_px(chrome_h)
-            .pad_xy(Space::Md, Space::Xs)
-            .close_control(chrome.close_control)
-            .build();
+    let mut header_left = row().center_y().gap(sm).min_w(0.0).grow(1.0);
+    if let Some(back) = chrome.back_control {
+        header_left = header_left.child(back);
+    }
+    header_left = header_left.child(title_part);
+
+    let header = crate::window_frame::UtilityHeader::custom_heading(header_left)
+        .surface(crate::window_frame::HeaderSurface::Chrome)
+        .min_height_px(chrome_h)
+        .pad_xy(Space::Md, Space::Xs)
+        .close_control(chrome.close_control)
+        .build();
 
     let overhead = chrome_h
         + if chrome.toolbar.is_some() {
@@ -183,9 +216,9 @@ pub fn panel<S: 'static>(
         }
         + 4.0;
     let panel_max_h = if mobile {
-        (viewport.1 * 0.80).max(200.0)
+        (vh * 0.80).max(200.0)
     } else {
-        (viewport.1 - chrome_h - lg).max(220.0)
+        (vh - chrome_h - lg).max(220.0)
     };
     let list_max_h = (panel_max_h - overhead).max(120.0);
 
@@ -220,10 +253,34 @@ pub fn panel<S: 'static>(
             .modal_tx(true, on_close)
             .raise()
     } else {
-        frame
-            .w((viewport.0 - md * 2.0).max(0.0).min(DESKTOP_WIDTH))
+        let inset = sm;
+        let width = floating.width_in(
+            DESKTOP_WIDTH,
+            DESKTOP_MIN_WIDTH,
+            DESKTOP_MAX_WIDTH,
+            vw,
+            inset,
+        );
+        let default_top = (chrome_h + sm).min((vh - inset).max(inset));
+        let default_left = if rtl { md } else { (vw - width - md).max(md) };
+        let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, inset);
+        let resizable = frame
+            .w(width)
             .max_h(panel_max_h)
-            .anchored_fit(anchor, Side::Bottom, Align::End, sm)
+            .child(floating_window::horizontal_resize_handle(
+                RESIZE_LEFT_KEY,
+                ResizeEdge::Left,
+                on_resize.clone(),
+            ))
+            .child(floating_window::horizontal_resize_handle(
+                RESIZE_RIGHT_KEY,
+                ResizeEdge::Right,
+                on_resize,
+            ));
+        floating
+            .track_frame::<S>(resizable)
+            .pin(Some(left), Some(top), None, None)
+            .unmirrored()
             .modal_tx(true, on_close)
             .raise()
     }
@@ -358,7 +415,7 @@ pub fn thread_row<S: 'static>(
         .role("button")
         .cursor(rune::Cursor::Pointer)
         .focusable(true)
-        .label(item.title)
+        // Named from its content: a label would hide the badges, preview and time.
         .on_press(move |s: &mut S, tx: &mut rune::Tx| open_press(s, tx))
         .on_key(crate::primitives::enter_or_space_action(open_act))
         .child(top)
@@ -375,6 +432,7 @@ pub struct ChoiceAction<S> {
 pub struct MessageCard<'a, S> {
     pub id: &'a str,
     pub from_user: bool,
+    pub author: &'a str,
     pub kind_badge: Option<&'a str>,
     pub source_badge: Option<String>,
     pub body: &'a str,
@@ -392,8 +450,35 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
     let xs = t.space(Space::Xs).px();
     let sm = t.space(Space::Sm).px();
     let md = t.space(Space::Md).px();
+    let (glyph, bg, accent) = if card.from_user {
+        (
+            &timeline_icons::USER,
+            crate::palettes::mix_oklab_color(
+                t.color("message-user-bg"),
+                0.5,
+                t.color("surface-canvas"),
+            ),
+            t.color("message-user-border"),
+        )
+    } else {
+        (
+            &timeline_icons::BOT,
+            t.color("surface-canvas"),
+            t.color("message-assistant-border"),
+        )
+    };
+    let author_icon = icon(glyph, t.length(Length::Icon).px())
+        .key(format!("direct-msg-author-{}", card.id))
+        .color(accent)
+        .role("img")
+        .label(card.author);
 
-    let mut meta = row().full_width().center_y().gap(xs).wrap();
+    let mut meta = row()
+        .full_width()
+        .center_y()
+        .gap(xs)
+        .wrap()
+        .child(author_icon);
     if let Some(kind) = card.kind_badge {
         meta = meta.child(
             Chip::new(kind)
@@ -438,11 +523,6 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
             .color(t.color("text-muted")),
     );
 
-    let bg = if card.from_user {
-        t.color("surface-inset")
-    } else {
-        t.color("surface-canvas")
-    };
     let mut inner = col()
         .key(format!("direct-msg-{}", card.id))
         .full_width()

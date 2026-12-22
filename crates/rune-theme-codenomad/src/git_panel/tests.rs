@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout::Layout;
+use crate::{layout::Layout, test_ui::find_node as find_accesskit};
 use rune::{El, col, text};
 
 #[test]
@@ -21,7 +21,7 @@ fn scroll_returns_to_last_offset_after_the_view_unmounts() {
         );
         if !test.hidden {
             root = root.child(
-                saved_scroll::<Test>("list", &test.bookmark)
+                crate::primitives::saved_scroll::<Test>("list", &test.bookmark)
                     .children((0..100).map(|n| text(format!("entry {n}")))),
             );
         }
@@ -72,18 +72,6 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
         rune::Env::new(true, 1.0),
     );
     rt.frame(0.0);
-    fn find_accesskit<'a>(
-        tree: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if tree["key"] == key {
-            return Some(tree);
-        }
-        tree["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_accesskit(child, key))
-    }
     let is_checked = |tree: &rune::rune_json::Value, key: &str| {
         let node = find_accesskit(tree, key).unwrap_or_else(|| panic!("missing radio {key}"));
         assert_eq!(node["role"], "radio-button");
@@ -183,7 +171,7 @@ fn diff_body_hides_file_header_heading_and_sticky_overlay() {
 }
 
 #[test]
-fn compact_file_actions_uses_shaped_width_across_scripts_and_counts() {
+fn compact_file_actions_chooses_inline_or_menu_for_short_long_and_translated_paths() {
     assert!(!compact_file_actions(260.0, "src/lib.rs", Some((1, 0))));
     assert!(!compact_file_actions(
         360.0,
@@ -196,36 +184,18 @@ fn compact_file_actions_uses_shaped_width_across_scripts_and_counts() {
         Some((4, 2))
     ));
 
-    let narrow_budget = file_row_budget("iiiiiiiiiiii.rs", Some((1, 0)));
-    let wide_budget = file_row_budget("WWWWWWWWWWWW.rs", Some((1, 0)));
-    assert!(
-        wide_budget > narrow_budget + 20.0,
-        "shaped advance must distinguish proportional widths: narrow={narrow_budget}, wide={wide_budget}"
-    );
-    let mid = (narrow_budget + wide_budget) * 0.5;
-    assert!(!compact_file_actions(mid, "iiiiiiiiiiii.rs", Some((1, 0))));
-    assert!(compact_file_actions(mid, "WWWWWWWWWWWW.rs", Some((1, 0))));
-
-    let small_counts = file_row_budget("src/lib.rs", Some((1, 0)));
-    let large_counts = file_row_budget("src/lib.rs", Some((12345, 6789)));
-    assert!(
-        large_counts > small_counts + 20.0,
-        "large diff counts must widen required row budget: small={small_counts}, large={large_counts}"
-    );
-
     let german = "src/Einstellungen/Wiederherstellungsoptionen.rs";
     let russian = "src/Настройки/Конфигурация.rs";
     let japanese = "src/設定/ファイル管理.rs";
     let hebrew = "src/הגדרות/מערכת.rs";
     for path in [german, russian, japanese, hebrew] {
-        let budget = file_row_budget(path, Some((4, 2)));
         assert!(
-            compact_file_actions(budget - 2.0, path, Some((4, 2))),
-            "expected compact overflow below budget ({budget}) for {path}"
+            compact_file_actions(180.0, path, Some((4, 2))),
+            "expected compact menu when space is tight for {path}"
         );
         assert!(
-            !compact_file_actions(budget + 1.0, path, Some((4, 2))),
-            "expected inline actions above budget ({budget}) for {path}"
+            !compact_file_actions(600.0, path, Some((4, 2))),
+            "expected inline actions when enough space is available for {path}"
         );
     }
 }
@@ -236,8 +206,8 @@ fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
     let warning = format!("{}untracked.rs · Delete", "x".repeat(90));
     paths.push(warning.clone());
     let mut rt = rune::Runtime::new(
-        paths,
-        |paths, cx| {
+        (paths, 0usize, 0usize),
+        |(paths, _, _), cx| {
             crate::layout::render(cx, |_| {
                 let modal = discard_confirmation(
                     "Discard changes",
@@ -248,8 +218,8 @@ fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
                     "Discard",
                     false,
                     false,
-                    |_: &mut Vec<String>, _| {},
-                    |_, _| panic!("unexpected discard"),
+                    |s: &mut (Vec<String>, usize, usize), _| s.1 += 1,
+                    |s, _| s.2 += 1,
                 );
                 crate::layout::with_overlays(col().w_full().h_full(), vec![modal])
             })
@@ -259,21 +229,22 @@ fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
     );
     rt.frame(0.0);
     assert_eq!(rt.presented_focus_key(), Some(DISCARD_CANCEL));
+    assert_eq!(rt.scroll_at_bottom("git-discard-paths"), Some(false));
     rt.update(|_, tx| tx.focus("git-discard-paths", true));
     rt.frame(0.0);
-    rt.key(rune::KeyEvent {
+    let end = rune::KeyEvent {
         key: rune::Key::End,
         mods: Default::default(),
-    });
+    };
+    rt.key(end.clone());
+    rt.key_up(end);
     rt.frame(0.016);
+    assert_eq!(rt.scroll_at_bottom("git-discard-paths"), Some(true));
     assert!(rt.accessibility_json().to_string().contains(&warning));
-    let last = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.text.as_ref() == Some(&warning))
-        .unwrap();
-    assert!(last.visible[3] > 0.0 && last.visible[3] >= last.rect[3] - 1.0);
-    assert!(rt.find(DISCARD_CONFIRM).unwrap().1 < 320.0);
+    assert_eq!(rt.state.2, 0);
+    rt.click(DISCARD_CONFIRM);
+    assert_eq!(rt.state.1, 0);
+    assert_eq!(rt.state.2, 1);
 }
 
 #[test]

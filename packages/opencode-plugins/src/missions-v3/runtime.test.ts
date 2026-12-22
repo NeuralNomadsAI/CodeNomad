@@ -360,7 +360,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       // Failed sendGoalCommand must NOT increment restartResumes or mark goal active
       failGoal = true
       await h.emitGoalChanged(root.sessionID!, {
-        id: "g_fail",
+        id: root.goal!.goalID!,
         objective: "Root",
         status: "paused",
         reason: MISSION_GOAL_RESTART_REASON,

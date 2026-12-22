@@ -52,6 +52,53 @@ Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the local
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
 
+## Keeping keyboard focus when Memory appears
+
+Preserve the identity of the containing card as well as the focused control.
+In both [desktop](../packages/rune-app/src/settings/view/general.rs) and
+[inline](../packages/rune-app/src/settings/web/sections.rs) General,
+[Memory](AGENT_MEMORY.md#when-does-general-read-the-memory-setting) can
+appear above the [startup card](../packages/rune-app/src/settings/startup_state.rs).
+Its insertion changes the card's position while `general-startup-state`
+and `startup-restore-switch` stay stable.
+
+During a [cold Servers opening](COMMAND_PALETTE.md#why-did-preferences-open-on-general-instead-of-servers),
+delay `GET /api/meta` and tab to **Restore previous state**. A supported
+destination replaces General. If support is withdrawn on a verified local
+host, General stays open and the switch should keep focus as Memory appears.
+For a disabled switch, check primary workspace ownership and pending startup
+commands before investigating focus.
+
+## Why did a file draft return after clearing startup state?
+
+Follow `startup_state_card_renders_and_controls_native_persistence` in
+the [desktop fixture](../packages/rune-app/src/settings/view/tests/palettes_startup.rs).
+With **Restore previous state** enabled, the fixture puts the text `draft`
+in an open editor for `a.rs`, then chooses **Clear saved startup state**.
+Check the profile twice, without editing anything else:
+
+| When | `state.json` | `workspace-file-drafts.json` |
+|---|---|---|
+| Clear succeeds and the window stays idle | Absent | Absent |
+| The window quits normally | Absent | Contains `a.rs` and `draft` |
+
+The [startup command](../packages/rune-app/src/settings/startup_state.rs)
+passes the result to the workspace. [`apply_cleared`](../packages/rune-app/src/workspace/persistence/mutations.rs)
+discards unopened saved drafts and marks the open edits dirty. Compare
+the two revision checks:
+
+- [`cleared_revision`](../packages/rune-app/src/workspace/persistence/snapshot.rs)
+  suppresses the unchanged workspace snapshot even on exit.
+- [`cleared_file_drafts_revision`](../packages/rune-app/src/workspace/persistence/file_drafts.rs)
+  keeps the idle writer quiet. On [exit](../packages/rune-app/src/workspace/persistence/exit.rs),
+  `flush_file_drafts` compares the live draft revision with `saved_file_drafts`
+  and saves the open edits.
+
+If a file edit arrives **during** Clear, its revision exceeds `base_drafts`.
+That branch schedules a fresh save while the window is still open.
+For a message with an attachment, follow the
+[composer draft through restart](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
+
 ## Which model does Enter select after a star click?
 
 In the [keyboard fixture](../packages/rune-app/src/composer/chrome_tests/model_picker_and_thinking.rs),
@@ -394,6 +441,28 @@ to the [standalone server](../packages/server-rs/src/host/upgrade/api.rs):
    for its supervisor. Info waits three seconds after acknowledgement before
    requesting fresh metadata. Check the returned server version to confirm
    the upgrade, especially if the original response was lost.
+
+### Which files survived a failed portable server update?
+
+For `502 update_failed` from `POST /api/server/update`, check the server's
+`upgrade` log for `Server update failed` and the paths following
+`rollback incomplete`. The [handler](../packages/server-rs/src/host/upgrade/api.rs)
+schedules a restart only on `Upgraded`. Inspect the executable, `public/`
+and `plugins/` separately before retrying.
+
+The [portable installer](../packages/server-rs/src/host/upgrade/mod.rs)
+records each successful rename and installs the executable last. Compare
+three cases in the [rollback tests](../packages/server-rs/src/host/upgrade/tests.rs):
+
+| Failure | Expected state |
+|---|---|
+| Incomplete archive | Validation precedes the swap. The current executable and any existing `.old` copy remain intact. |
+| A broken `plugins/` link blocks installation after a new `public/` was installed | Undo runs in reverse order. The original executable returns and the newly added `public/` disappears, restoring its initial absence. |
+| A restore destination is occupied | The saved copy and the occupant both survive. Rollback still attempts the remaining paths and reports each failed move. Preserve those backups. |
+
+For a [managed user service](../packages/server-rs/install/README.md#release-serial-and-key-rotation),
+use its release rollback procedure. Never replace files in a managed release
+directory in place.
 
 ## Recovering a Config Files draft
 

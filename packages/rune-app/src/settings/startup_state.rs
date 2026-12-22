@@ -357,4 +357,5 @@ pub(super) fn view<S: 'static>(
         feedback,
         profiles,
     ))
+    .key("general-startup-state")
 }

@@ -11,7 +11,6 @@ fn owner() -> Ui {
         Reads::default(),
         std::sync::Arc::new(|| {}),
     );
-    ui.host_width = Some(1000.0);
     ui.tree.activate(true);
     let read = ui.tree.take_refresh().pop().unwrap();
     assert!(ui.tree.complete(
@@ -72,20 +71,19 @@ fn suspension_preserves_selection_and_expansion_while_revoking_pending_reads() {
     let mut ui = owner();
     ui.panel = true;
     ui.online = true;
+    ui.reader_width = Some(640.0);
     ui.activate(true);
     ui.tree.select("src".into());
     let read = ui.tree.toggle("src").pop().unwrap();
     ui.activate(false);
     assert!(read.cancelled());
+    assert!(ui.reader_width.is_none());
     assert!(!ui.tree.complete(read, Ok(vec![]), Ok));
     assert_eq!(ui.rows.len(), 1);
     assert_eq!(ui.tree.selected(), Some("src"));
     assert!(ui.tree.expanded("src"));
     assert!(!ui.rows[0].busy);
     assert!(ui.tree.take_refresh().is_empty());
-    ui.activate(true);
-    assert!(ui.tree.take_refresh().is_empty());
-    ui.host_width = Some(1000.0);
     ui.activate(true);
     let next = ui.tree.take_refresh();
     assert_eq!(next.len(), 1);
@@ -108,21 +106,21 @@ fn browsed_checkout_change_closes_the_reader_and_reuses_each_listing() {
 }
 
 #[test]
-fn compressed_hidden_drawer_revokes_tree_reads_and_retains_its_intention() {
+fn hiding_panel_revokes_tree_reads_and_reopening_resumes_demand() {
     let mut ui = owner();
     ui.panel = true;
     ui.online = true;
     ui.activate(true);
-    let read = ui.tree.load("src", true).unwrap();
-    ui.host_width = Some(589.0);
-    ui.activate(true);
+    let read = ui.tree.toggle("src").pop().unwrap();
+    ui.show(false);
     assert!(read.cancelled());
     assert!(ui.tree.take_refresh().is_empty());
-    assert!(ui.panel);
-    assert!(!ui.drawer().pinned);
-    ui.host_width = Some(1000.0);
-    ui.activate(true);
-    assert!(ui.drawer().pinned);
+    assert!(!ui.tree_visible());
+    ui.show(true);
+    assert!(ui.tree_visible());
+    let next = ui.tree.take_refresh();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].path, "src");
 }
 
 #[test]

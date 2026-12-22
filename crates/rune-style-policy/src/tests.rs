@@ -845,3 +845,16 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         assert!(check(allowed).unwrap().is_empty(), "rejected {allowed}");
     }
 }
+
+#[test]
+fn allows_pick_and_picked_imports_while_rejecting_unreviewed_rune_imports() {
+    for allowed in [
+        "use rune::Pick; fn hit(rt: &rune::Runtime<()>) { let _ = rt.element_at_with(1., 2., Pick::new().interactive(true)); }",
+        "use rune::{Pick, Picked, Runtime}; fn hit(rt: &Runtime<()>) -> Option<Picked> { rt.element_at_with(1., 2., Pick::new().interactive(true)) }",
+    ] {
+        assert!(check(allowed).unwrap().is_empty(), "rejected {allowed}");
+    }
+    for rejected in ["use rune::PaintCommand;", "use rune::UnclassifiedApi;"] {
+        assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
+    }
+}

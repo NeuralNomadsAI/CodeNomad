@@ -410,6 +410,7 @@ pub(super) fn render_paged_frame(
     target_session: &str,
     paged: &PagedText,
     source: &str,
+    max_height: f32,
     spec: PagedFrameSpec<'_>,
 ) -> El {
     let mut controls = Vec::new();
@@ -490,14 +491,19 @@ pub(super) fn render_paged_frame(
     }
     let page_source = tool_card::search_code(paged.page_text(source), "", false, true, None);
     let body = body.child(
-        tool_card::tool_pane(page_source, true)
+        tool_card::readable_tool_pane(page_source, true, spec.title, max_height)
             .key(source_key)
             .hover_scrollbar(),
     );
     transcript::diff_frame(spec.heading, Some(spec.title), controls, body)
 }
 
-pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -> Option<El> {
+pub(super) fn view(
+    agent: &super::Ui,
+    scope: &Rc<()>,
+    permission: &Permission,
+    pane_max_h: f32,
+) -> Option<El> {
     let diff = permission.diff.as_ref()?;
     if permission.detail.is_some() && !guarded_detail_visible(agent, permission) {
         return None;
@@ -551,6 +557,7 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
         permission.target_session(agent.session_id()),
         paged,
         source,
+        pane_max_h,
         PagedFrameSpec {
             slot: PagedSlot::Diff,
             heading,

@@ -51,7 +51,7 @@ Para ajustar las variables de entorno, usa **Avanzado → Variables de entorno**
 2. Usa la acción compatible de instalación/actualización si falta el entorno requerido. Mínimo actual: **2.4.2**; versión recomendada/verificada: **2.6.6**.
 3. Si la CLI instalada difiere del servicio en ejecución, decide explícitamente si reiniciar el servicio compartido.
 
-**Reiniciar servicio OpenCode**, en **Solución de problemas**, requiere confirmación. Interrumpe el trabajo de todos los clientes conectados y conserva el historial de las sesiones. Recargar la configuración mantiene el proceso, reconstruye las ubicaciones cargadas y cancela las preguntas y permisos pendientes. Planifica una interrupción del trabajo antes de usar cualquiera de estas acciones.
+**Reiniciar servicio OpenCode**, en **Solución de problemas**, reinicia de inmediato. Interrumpe el trabajo de todos los clientes conectados y conserva el historial de las sesiones. **Recargar la configuración de OpenCode** también se ejecuta de inmediato; mantiene el proceso, reconstruye las ubicaciones cargadas y cancela las preguntas y permisos pendientes. Planifica una interrupción del trabajo antes de usar cualquiera de estas acciones.
 
 Para un ejecutable WSL, confirma la distribución prevista y el reenvío de localhost de Windows. El ciclo de vida del servicio se ejecuta dentro de Linux; CodeNomad aún debe alcanzar su endpoint loopback desde Windows. Nunca edites el registro/base de datos del servicio ni envíes señales desde Windows a identificadores de proceso Linux adivinados.
 

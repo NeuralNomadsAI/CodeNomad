@@ -205,7 +205,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         .filter(|w| w.is_finite() && *w > 0.0)
         .unwrap_or_else(|| s.shell.width());
     let mut overlays = Vec::new();
-    let worktree = git::placement(s).and_then(|slug| {
+    let worktree = git::placement(s).and_then(|_| {
         let locale = crate::strings::locale();
         let prefix = rune_theme_codenomad::catalogue::format(
             locale,
@@ -214,17 +214,15 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .trim()
         .to_owned();
-        rune_theme_codenomad::composer::with_worktree_bar(
-            rune_theme_codenomad::composer::WorktreeBarContext {
+        git::session_worktree(
+            s,
+            &rune_theme_codenomad::composer::WorktreeBarContext {
                 prefix,
-                workspace_label: t("sessionList.worktree.workspace").to_owned(),
-                is_root: slug == "root",
                 show_prefix: composer_width
                     >= rune_theme_codenomad::composer::PREFIX_HIDE_BREAKPOINT,
                 compact_icon_only: composer_width
                     < rune_theme_codenomad::composer::COMPACT_PADDING_BREAKPOINT,
             },
-            || git::session_worktree(s, &mut overlays),
         )
     });
     overlays.extend(super::media::preview(s, cx.is_reduced_motion()));

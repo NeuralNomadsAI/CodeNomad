@@ -106,6 +106,7 @@ pub(super) fn body(
                 .full_width()
                 .children(prefs.general_error().map(|error| {
                     layout::action_row()
+                        .key("general-load-error")
                         .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                         .child(layout::button(
                             t("sessionList.loadError.retry"),

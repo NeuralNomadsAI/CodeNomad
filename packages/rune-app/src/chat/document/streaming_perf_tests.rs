@@ -35,8 +35,7 @@ fn attach_bare_path_scope(s: &mut crate::State) {
         "/repo".into(),
         s.reads.clone(),
         s.wake.clone(),
-    )
-    .with_shell(false);
+    );
     ui.online(true);
     s.files = Some(ui);
     crate::git::connected_placed(s, &bound, "root");

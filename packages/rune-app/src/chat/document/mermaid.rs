@@ -106,22 +106,9 @@ mod tests {
         rt.frame(0.02);
     }
 
-    fn find_a11y<'a>(
-        node: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")?
-            .as_array()?
-            .iter()
-            .find_map(|child| find_a11y(child, key))
-    }
-
     fn toggle_state(rt: &Runtime<crate::State>) -> (String, Option<bool>) {
         let tree = rt.accessibility_json();
-        let node = find_a11y(&tree, "example-code-0-diagram-toggle").unwrap();
+        let node = crate::test_ui::find_node(&tree, "example-code-0-diagram-toggle").unwrap();
         let name = node["name"].as_str().unwrap().to_owned();
         let states = node.get("states").and_then(|s| s.as_array());
         let checked =

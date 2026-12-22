@@ -6,6 +6,21 @@ Before adding a new qualification driver, browser probe or standalone test harne
 
 Document new drivers, probes and standalone test harnesses in those method documents in the same change so contributors and agents can discover and reuse them.
 
+## Diagnosing a slow cold session switch
+
+The [native workflow](../.github/workflows/rune-native.yml) runs the timed
+[cold switch case](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs)
+alone on each desktop platform. The clock starts before selecting `ses-b`
+and stops when the accessibility tree contains its first transcript.
+The 400 ms limit includes scheduling, local HTTP and frame construction.
+
+Compare the elapsed time with the [request trace](../packages/rune-app/src/launcher/cold_switch_tests.rs).
+The history window must start before placement finishes. The active reader
+must reuse that window, with zero repeat workspace catalog reads. A slow
+sample and a duplicate read need separate investigations. For the case
+where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is_still_opening`
+in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
+
 ## Checking the synthetic OpenCode request log
 
 The [Android server fixture test](../packages/rune-app/fixtures/android-native-serve.test.mjs)
@@ -33,9 +48,14 @@ bun test --timeout 60000 ./packages/opencode-plugins/src/automation/page/native-
   a failure to observe `traverse`, a missing `load`, a wrong `reload` flag and
   a mismatch between the two visit signals. The case sets a 15-second test
   timeout and a 3-second Playwright page default. On a timeout waiting for the
-  next `load`, compare the guest's click or submit, requests and navigation
-  commit with the wrapper's visit signals. For example, `#save-link` should
-  issue `POST .../save` before navigating to `.../next`. A commit with both
+  next `load`, compare the guest's input, requests and navigation commit
+  with the wrapper's visit signals. Both frames fit the controls without
+  scrolling. After `traverse`, Chromium can still send pointer events to
+  the wrapper's iframe element. The fixture moves the pointer until the
+  guest target matches `:hover`, then clicks once. A hover timeout puts
+  the failure before activation. For `#save`, look for `pointerdown`, `click` and `submit`;
+  `#save-link` goes straight from `click` to the save. Both issue
+  `POST .../save` before navigating to `.../next`. A commit with both
   signals shifts the investigation to delivery of the incoming document's
   `load` and the wrapper's wait. The wrapper snapshot is taken after failure
   and can include a late result.

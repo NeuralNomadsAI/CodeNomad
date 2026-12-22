@@ -92,11 +92,21 @@ Session archive and restore send the native patch `{ "archived": true|false }` t
 
 ### Capability-checked loaded-only pending recovery
 
-`GET /api/workspaces/:id/pending-requests` (`packages/server-rs/src/sessions/pending.rs`) validates the bootstrap root and candidate ownership, then calls the fixed `codenomad.pending-requests/snapshot` RPC. Cold activation targets the owned root with up to 15 seconds inside a 30-second route budget; a warm root can reactivate once after a recognized native missing-RPC response. Dispatch and publication retain the original connection and placement fences. Only a strict HTTP 400 native `RpcError` with `rpc.unavailable` or `rpc.method_not_found` establishes unsupported capability; ordinary failures stay non-authoritative.
+The [broker](../packages/server-rs/src/sessions/pending.rs) calls
+`codenomad.pending-requests/snapshot` from a verified bootstrap root.
+Cold activation has up to 15 seconds inside the 30-second route budget.
+For recognized RPC absence, reactivation and scoped fallback, use the
+[pending recovery contract](NATIVE_INTERRUPTION_UX.md#pending-recovery).
 
 `packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts` reads the native loaded Location map through existing-only leases and rechecks identity. Cold directories can contribute empty coverage without loading them. The plugin has its own two-second read deadline and caps the read at 64 directories, 2,048 loaded keys and 4 MiB output. The 1,024-request limit applies separately to Forms and permissions, both per placement and across all placements for each requested directory. The Rust broker checks the per-directory totals (`packages/server-rs/src/sessions/pending.rs`). Preserve read bounds, per-kind mutation fences and settlement tombstones; see [Native interruption UX](NATIVE_INTERRUPTION_UX.md).
 
-The broker requires exact, distinct coverage of the admitted directories. A native `workspaceID` marks its directory `not-owned`; valid coverage for other directories can still be published. The broker synthesizes empty coverage from the verified native directory. It publishes `supported: false` when the snapshot RPC reports recognized absence after bootstrap activation, the bootstrap still resolves to the registered root, the workspace, connection and root worktree fences are current, and exact-root support is available. The RPC absence envelope needs a nonempty message of at most 4,096 bytes (`packages/server-rs/src/sessions/pending.rs`, `packages/server-rs/src/opencode/mod.rs`).
+Require a distinct result for each admitted directory. A native `workspaceID`
+marks its directory `not-owned`; other directories can retain coverage.
+Derive empty coverage from the verified native directory. Before reporting
+`supported: false`, verify exact-root support, the registered bootstrap root
+and the original workspace, connection and root worktree fences. Follow
+[reconciliation per directory](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect)
+to see which drafts survive.
 
 ### Fixed pruning broker admission
 

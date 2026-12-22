@@ -2,6 +2,7 @@ use super::MENU_ITEM_GLYPH;
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout},
+    select::{Select, SelectOption},
     shell::icons,
     tokens,
 };
@@ -73,7 +74,7 @@ pub fn search_toggle<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn filter_select<S: 'static>(
     id: &str,
-    labels: &[String],
+    options: impl IntoIterator<Item = SelectOption>,
     current: Option<&str>,
     aria_label: &str,
     selector_w: f32,
@@ -85,7 +86,7 @@ pub fn filter_select<S: 'static>(
     overlays: &mut Vec<El>,
 ) -> El {
     let t = tokens(layout::dark());
-    crate::select::Select::new(id, labels)
+    Select::options(id, options)
         .label(aria_label)
         .current(current)
         .width(selector_w)
@@ -125,7 +126,7 @@ pub fn filter_select_row(left: El, right: El) -> El {
 /// Native-style archive state selector (`Unarchived sessions` / `Archived sessions` / `All sessions`).
 #[allow(clippy::too_many_arguments)]
 pub fn archive_filter_select<S: 'static>(
-    labels: &[String],
+    options: impl IntoIterator<Item = SelectOption>,
     current: Option<&str>,
     aria_label: &str,
     panel_width: f32,
@@ -138,7 +139,7 @@ pub fn archive_filter_select<S: 'static>(
     let selector_w = crate::primitives::panel_inner_width(panel_width).max(160.0);
     filter_select(
         "session-archive-filter",
-        labels,
+        options,
         current,
         aria_label,
         selector_w,

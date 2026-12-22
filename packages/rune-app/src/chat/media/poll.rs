@@ -446,4 +446,17 @@ impl Pictures {
         }
         evicted
     }
+
+    /// Evicts off-screen decoded images on rest or OS memory pressure while keeping visible,
+    /// preview, hover, and full-res images intact and preserving `last_size` placeholder bounds.
+    pub(in crate::chat) fn trim_offscreen_decoded(
+        &mut self,
+        view: Option<(&Clock, [f32; 4])>,
+    ) -> bool {
+        let evicted = self.evict_offscreen_decoded(view, 0);
+        if evicted {
+            self.state_revision = self.state_revision.wrapping_add(1);
+        }
+        evicted
+    }
 }

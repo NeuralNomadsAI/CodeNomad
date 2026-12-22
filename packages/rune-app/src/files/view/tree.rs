@@ -1,19 +1,30 @@
 use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
-    Space, document_reader as theme, feedback,
+    Space, feedback, files_panel,
     layout::{self, Layout},
     workspace_tree,
 };
 use std::borrow::Cow;
 
+/// Standalone Workspace tree wrapped in the shared scrollable Files panel and overlay root.
 pub(crate) fn tree(s: &State, width: f32, touch: bool) -> El {
-    layout::with_source_palette(|| tree_content(s, width, touch))
+    if s.files.is_none() {
+        return rune::el();
+    }
+    let (surface, overlays) = tree_with_overlays(s, width, touch);
+    let panel = files_panel::panel(t("instanceShell.rightPanel.tabs.files")).child(surface);
+    files_panel::with_overlays(panel, overlays)
 }
 
-fn tree_content(s: &State, width: f32, touch: bool) -> El {
+/// Workspace tree surface and hoisted action overlays for composition inside `git::panel`.
+pub(crate) fn tree_with_overlays(s: &State, width: f32, touch: bool) -> (El, Vec<El>) {
+    layout::with_source_palette(|| tree_surface(s, width, touch))
+}
+
+fn tree_surface(s: &State, width: f32, touch: bool) -> (El, Vec<El>) {
     let Some(ui) = &s.files else {
-        return rune::el();
+        return (rune::el(), Vec::new());
     };
     let scope = s.input_scope.clone();
     let active_locale = crate::strings::locale();
@@ -22,20 +33,17 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let search_bar = super::content_search::bar(s, ui, touch, rtl);
     let validation = super::content_search::validation_error(ui, rtl);
     if ui.content_search.shows_results_pane() {
-        let surface = rune::col()
-            .full_width()
-            .remaining()
+        let surface = files_panel::pane_column()
             .key("files-panel")
             .child(search_bar)
             .children(validation)
             .child(super::content_search::results_pane(s, ui, touch, rtl));
-        let surface = if ui.shell_managed {
-            surface
-        } else {
-            surface.reading_surface()
-        };
-        return workspace_tree::with_actions(surface, Vec::new())
-            .key(format!("workspace-checkout-{directory}"));
+        return (
+            files_panel::pane_column()
+                .key(format!("workspace-checkout-{directory}"))
+                .child(surface),
+            Vec::new(),
+        );
     }
     let count = ui.rows.len();
     let rows_version = (
@@ -65,65 +73,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                 let path = row.entry.path.clone();
                 let folder = row.entry.kind == codenomad_client::files::EntryKind::Directory;
                 let expandable = row.expanded.is_some();
-                let legacy_eye = !ui.shell_managed && !folder;
-                let actions = if ui.shell_managed {
-                    let (actions, _) = super::actions::row(s, ui, row, width, touch);
-                    Some(actions)
-                } else {
-                    legacy_eye.then(|| {
-                        let active = ui.previews(&path);
-                        let invoke = std::rc::Rc::new(screen::action_tx(&row_scope, {
-                            let path = path.clone();
-                            let directory = ui.tree.directory().to_owned();
-                            move |s, tx| match s
-                                .files
-                                .as_mut()
-                                .and_then(|ui| ui.toggle_preview(&directory, &path))
-                            {
-                                Some(true) => {
-                                    #[cfg(target_arch = "wasm32")]
-                                    super::refresh_browser_file_wrap(s);
-                                    if let Some(ui) = &mut s.workspace {
-                                        ui.close_mission_reader();
-                                    }
-                                }
-                                Some(false) => {
-                                    let bounds = s.tool_diff_preferences.history_bounds.get();
-                                    s.transcript_display.reading_mut().restore_position(
-                                        s.reader.as_ref(),
-                                        bounds,
-                                        tx,
-                                    );
-                                }
-                                _ => {}
-                            }
-                        }));
-                        let click = invoke.clone();
-                        let disabled = ui.stopped;
-                        theme::eye(
-                            &format!("{} · {}", t("filesPanel.viewer"), path),
-                            disabled,
-                            active,
-                            move |s, tx| click(s, tx),
-                        )
-                        .key(format!("file-eye-{path}"))
-                        .on_key(move |s: &mut State, key, tx| match key.key {
-                            rune::Key::Enter if !disabled && key.mods == rune::Mods::default() => {
-                                if !tx.key_repeat() {
-                                    invoke(s, tx);
-                                }
-                                true
-                            }
-                            rune::Key::Up
-                            | rune::Key::Down
-                            | rune::Key::Left
-                            | rune::Key::Right
-                            | rune::Key::Home
-                            | rune::Key::End => true,
-                            _ => false,
-                        })
-                    })
-                };
+                let (actions, _) = super::actions::row(s, ui, row, width, touch);
                 workspace_tree::row(
                     rtl,
                     workspace_tree::Row {
@@ -137,7 +87,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                             folder.then_some(row.expanded.unwrap_or(false)),
                         ),
                         busy: row.busy,
-                        actions,
+                        actions: Some(actions),
                     },
                 )
                 .key(format!("file-row-{path}"))
@@ -167,10 +117,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     .focus_group()
     .label(t("filesPanel.workspace"))
     .virtual_rows_version(rows_version);
-    let overlays: Vec<El> = ui
-        .shell_managed
-        .then(|| super::actions::open_overlay(s, ui, width, touch))
-        .flatten()
+    let overlays: Vec<El> = super::actions::open_overlay(s, ui, width, touch)
         .into_iter()
         .collect();
     let mut status = Vec::new();
@@ -210,22 +157,20 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         tree,
         status,
     );
-    let surface = rune::col()
-        .full_width()
-        .remaining()
+    let surface = files_panel::pane_column()
         .key("files-panel")
         .child(search_bar)
         .children(validation)
         .children(super::content_search::saved_results_bar(s, ui, touch, rtl))
         .child(
-            ui.tree_scroll
-                .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll")
+            files_panel::saved_scroll::<State>("workspace-tree-scroll", &ui.tree_scroll)
+                .child(contents)
                 .hover_scrollbar(),
         );
-    let surface = if ui.shell_managed {
-        surface
-    } else {
-        surface.reading_surface()
-    };
-    workspace_tree::with_actions(surface, overlays).key(format!("workspace-checkout-{directory}"))
+    (
+        files_panel::pane_column()
+            .key(format!("workspace-checkout-{directory}"))
+            .child(surface),
+        overlays,
+    )
 }

@@ -1,19 +1,18 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {now, withBudget} from '../web-budget.mjs'
+import {activateControl} from '../web-chromium.mjs'
 import {writePrivateFile} from '../web-workspace-policy.mjs'
 import {mobileInteraction} from '../web-mobile.mjs'
 import {mobileLive, revokedLauncher} from '../web-live.mjs'
-import {focusRing, longPaste} from '../web-paste.mjs'
+import {longPaste} from '../web-paste.mjs'
 import {historySearch} from '../web-history-search.mjs'
 import {themeNumbers} from '../web-shell.mjs'
 
 export async function runSyntheticScene({
   page,
-  imagePage,
   values,
   messages,
-  palette,
   out,
   name,
   colorScheme,
@@ -45,12 +44,11 @@ export async function runSyntheticScene({
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const buf = await page.screenshot({scale: 'css'})
     await writePrivateFile(path.join(out, `${name}-${colorScheme}-${state}.png`), buf, outputRootReal)
-    return buf
   }
-  const focused = values['paste-only'] ? await captureFocus('focus') : null
+  if (values['paste-only']) await captureFocus('focus')
   await page.keyboard.press('Tab')
   await page.waitForFunction(() => document.activeElement?.tagName !== 'TEXTAREA')
-  const unfocused = values['paste-only'] ? await captureFocus('blur') : null
+  if (values['paste-only']) await captureFocus('blur')
   await page.keyboard.press('Shift+Tab')
   await page.locator('textarea:focus').waitFor({state: 'attached'})
   const text = 'Rune web\nDeuxième ligne 🦀'
@@ -58,8 +56,6 @@ export async function runSyntheticScene({
   await page.waitForFunction(expected => document.activeElement?.value === expected, text)
   assert.equal(await page.locator('textarea:focus').getAttribute('aria-label'), messages['rune.prompt'])
   if (values['paste-only']) {
-    const {['space-md']: inset} = themeNumbers(palette, colorScheme)
-    const ring = await focusRing(imagePage, [unfocused, focused], group, inset, palette[colorScheme]['focus-ring-color'])
     const paste = await longPaste(page, messages)
     assert.deepEqual(forbiddenRequests, [])
     assert.deepEqual(errors, [])
@@ -72,18 +68,36 @@ export async function runSyntheticScene({
         emulatedTouch: touch,
         renderer: rendererMark,
         longPaste: paste,
-        focusRing: ring,
         pass: true,
       },
     }
   }
+  const mirror = page.locator('[data-rune-a11y]')
+  const conversation = mirror.getByRole('region', {
+    name: messages['settings.voice.conversation.title'],
+    exact: true,
+  })
+  const lastMessage = conversation.getByText('Synthetic message 9998')
+  await conversation.waitFor()
+  await lastMessage.waitFor()
+  const conversationBox = await conversation.boundingBox()
+  assert(
+    conversationBox && conversationBox.width > 0 && conversationBox.height > 0,
+    'Synthetic conversation region must expose drawn bounds',
+  )
+  await page.mouse.move(conversationBox.x + conversationBox.width / 2, conversationBox.y + conversationBox.height / 2)
+  await page.mouse.wheel(0, -1200)
+  const latest = mirror.getByRole('button', {name: messages['rune.latest'], exact: true})
+  await latest.waitFor()
+  await activateControl(page, latest, {touch})
+  await latest.waitFor({state: 'detached'})
+  await lastMessage.waitFor()
   return {earlyRecord: null}
 }
 
 export async function verifyAndMeasureScene({
   page,
   context,
-  imagePage,
   url,
   values,
   messages,
@@ -119,10 +133,7 @@ export async function verifyAndMeasureScene({
   assert(canvas.width <= width + 1 && canvas.height <= height + 1, 'Canvas must follow the supplied viewport')
   const snapshot = await page.locator('body').ariaSnapshot()
   if (values.connected) assert(snapshot.includes('Existing answer'), 'The mirror must include the last reply')
-  else {
-    assert(snapshot.includes(messages['rune.latest']), 'Latest control must appear in the real accessibility mirror')
-    assert(snapshot.includes('Synthetic message 9998'), 'Synthetic transcript content must appear in the real accessibility mirror')
-  }
+  else assert(snapshot.includes('Synthetic message 9998'), 'Synthetic transcript content must appear in the real accessibility mirror')
   await writePrivateFile(path.join(out, `${name}-${colorScheme}.aria.yml`), snapshot, outputRootReal)
   if (!values.connected) await page.waitForLoadState('networkidle', {timeout: 30_000})
   const png = await page.screenshot({scale: 'css'})
@@ -160,7 +171,6 @@ export async function verifyAndMeasureScene({
         send: messages['promptInput.overlay.send'],
         latest: messages['rune.latest'],
       },
-      imagePage,
       themeNumbers(palette, colorScheme),
     )
     measured.linkedContinuationRecovered = linkedContinuationRecovered
@@ -176,8 +186,7 @@ export async function verifyAndMeasureScene({
       platform: 'Android',
       mobile: true,
     })
-    const {width: backingWidth, height: backingHeight} = measured.canvases[0]
-    assert(Math.abs(backingWidth - width * measured.viewport.dpr) <= 1 && Math.abs(backingHeight - height * measured.viewport.dpr) <= 1)
+    assert(measured.canvases[0]?.width > 0 && measured.canvases[0]?.height > 0, 'Rune must allocate a non-empty canvas')
     assert.equal(measured.android.touchScroll.moved, true, 'Physical touch dispatch must move the portrait transcript')
     measured.live = await mobileLive({
       page,

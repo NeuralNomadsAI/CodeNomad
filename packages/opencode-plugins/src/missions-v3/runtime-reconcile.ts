@@ -5,7 +5,7 @@ import { type MissionAutonomy, activeRun } from "./autonomy"
 import {
   canResumeRestartedWait, confirmChildDelivery, matchesChildWait, pendingChildRepair, wakeForChildren,
 } from "./child-wait"
-import { beforeArming, confirmsCreation, contradictedReadback, decideGoalRecovery, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
+import { beforeArming, confirmsCreation, contradictedReadback, decideGoalRecovery, foreignActiveGoal, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
   driftedTerminalChildIDs, isRestartResumable, isRunningShellPass, issuedGoal,
@@ -48,14 +48,8 @@ export function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<boole
   if (signal?.aborted) return Promise.resolve(false)
   if (ms <= 0) return Promise.resolve(true)
   return new Promise<boolean>(resolve => {
-    const onAbort = () => {
-      clearTimeout(timer)
-      resolve(false)
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort)
-      resolve(!signal?.aborted)
-    }, ms)
+    const onAbort = () => { clearTimeout(timer); resolve(false) }
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(!signal?.aborted) }, ms)
     timer.unref?.()
     signal?.addEventListener("abort", onAbort, { once: true })
   })
@@ -418,7 +412,15 @@ export class MissionReconciler {
   ): Promise<Reconciliation> {
     const { id: missionID, sessionID } = mission
     if (!sessionID || this.host.isAborted()) return "noop"
-    if (beforeArming(mission, goal) && !(mission.goal?.childWait && goal?.id !== mission.goal.goalID)) return "noop"
+    const unrelated = beforeArming(mission, goal) || (goal?.status === "active" && foreignActiveGoal(mission, goal))
+    if (unrelated && !(mission.goal?.childWait && goal?.id !== mission.goal.goalID)) {
+      if (mission.status === "running" && activeRun(mission) && !isShellPass(mission) && mission.goal?.goalID && goal?.status === "active" && goal.id !== mission.goal.goalID) {
+        this.host.idlePublication.cancel(sessionID, missionID)
+        const updated = await this.host.native.noteForeignActivation(mission, goal)
+        if (updated) this.host.emit(updated)
+      }
+      return "noop"
+    }
     if (mission.goal?.childWait || mission.goal?.childResult || mission.goal?.restartPending) {
       // Retain the delivery fence on a clear, another pause or a replacement.
       // Otherwise a late child would send a normal queued prompt into that session.
@@ -795,5 +797,4 @@ export class MissionReconciler {
     await this.host.syncParentNode({ ...closed, status: "failed" }, ts)
     this.host.emit(closed)
   }
-
 }

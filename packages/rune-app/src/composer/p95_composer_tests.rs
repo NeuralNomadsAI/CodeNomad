@@ -2,7 +2,7 @@ mod btw_and_floating;
 mod builtin_slash;
 mod voice;
 
-use crate::{Phase, State, transport::Command};
+use crate::{Phase, State, test_ui::find_node as node, transport::Command};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::{
     io::{Read, Write},
@@ -11,16 +11,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
-}
 
 fn has_state(node: &rune::rune_json::Value, expected: &str) -> bool {
     node["states"]

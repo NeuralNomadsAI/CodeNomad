@@ -1,6 +1,7 @@
 use super::*;
 use crate::missions::{Lifecycle, detail::Snapshot, task_rows::TaskRows};
 use crate::platform::reads::Reads;
+use crate::test_ui::find_node as find_a11y;
 use codenomad_client::{
     backend::Backend,
     missions::{ControlRow, MapHeader, ReceiptContent, Window},
@@ -79,16 +80,6 @@ fn panel_at(revision: u64, json: String) -> (Panel, Source) {
     panel.control_fields.shown = Some(receipts_page("r1", json, 2));
     let source = panel.control_source("occ").unwrap().0;
     (panel, source)
-}
-
-fn find_a11y<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
 }
 
 fn has_state(tree: &Value, key: &str, state: &str) -> bool {

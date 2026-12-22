@@ -246,22 +246,23 @@ pub(super) fn session_list_items(
                 None
             };
             let checkbox = l.show_search.then(|| {
-                let mut thread_ids = Vec::with_capacity(1 + entry.descendants.len());
-                thread_ids.push(id.clone());
-                thread_ids.extend(entry.descendants.iter().map(|(desc, _)| desc.clone()));
-                let checked = thread_ids
-                    .iter()
-                    .all(|tid| session_actions::is_selected(s, tid));
-                let click = |ids: Vec<String>| {
+                let checked = session_actions::is_selected(s, &id);
+                let click = || {
+                    let click_id = id.clone();
                     screen::action_tx(&s.input_scope, move |s, tx| {
-                        session_actions::toggle_selected_many(s, ids.clone(), !checked, tx)
+                        session_actions::toggle_selected_many(
+                            s,
+                            vec![click_id.clone()],
+                            !checked,
+                            tx,
+                        )
                     })
                 };
                 let button = rune_theme_codenomad::selection_controls::Checkbox::row_cell(
                     row_labels.select_checkbox,
                     checked,
                 )
-                .on_toggle_tx(click(thread_ids.clone()))
+                .on_toggle_tx(click())
                 .build()
                 .key(format!("session-select-{id}"))
                 .help(row_labels.select_checkbox);
@@ -269,24 +270,18 @@ pub(super) fn session_list_items(
                     return button;
                 }
                 let scope = s.input_scope.clone();
-                let click = click(thread_ids.clone());
                 s.session_actions.selection_sweep.control(
                     button,
                     "session-selection",
-                    thread_ids,
+                    id.clone(),
                     checked,
                     rune_theme_codenomad::toggle_sweep::Timing::Live,
-                    click,
-                    move |s: &mut State, threads, selected, tx| {
+                    click(),
+                    move |s: &mut State, ids, selected, tx| {
                         if s.current_scope(&scope)
                             && s.screen.launcher().is_some_and(|l| l.show_search)
                         {
-                            session_actions::toggle_selected_many(
-                                s,
-                                threads.into_iter().flatten().collect(),
-                                selected,
-                                tx,
-                            );
+                            session_actions::toggle_selected_many(s, ids, selected, tx);
                         }
                     },
                 )

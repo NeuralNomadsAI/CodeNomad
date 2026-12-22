@@ -1,4 +1,4 @@
-use super::{document_action_tx, reader_view_width};
+use super::document_action_tx;
 use crate::{
     State,
     files::{Ui, presentation::Kind},
@@ -22,7 +22,7 @@ pub(super) fn is_find_shortcut(key: &rune::KeyEvent) -> bool {
 
 fn scroll_to_match(ui: &Ui, offset: usize, wrap: bool, tx: &mut rune::Tx) {
     let text = &ui.document.edit().text;
-    let source_layout = theme::editor::source_layout(text, wrap, reader_view_width(ui));
+    let source_layout = theme::editor::source_layout(text, wrap, ui.reader_width);
     let line_px = theme::source_font().line_px();
     let (x, y) = source_layout
         .offset_position(text, offset)

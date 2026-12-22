@@ -112,6 +112,11 @@ impl Display {
         self.timeline.evict_inactive_outline();
     }
 
+    pub(crate) fn trim_offscreen_pictures(&mut self, bounds: [f32; 4]) -> bool {
+        let view = (bounds[2] > 0.0 && bounds[3] > 0.0).then_some((&self.tool_clock, bounds));
+        self.pictures.trim_offscreen_decoded(view)
+    }
+
     pub(in crate::chat) fn suspend_rendered(&mut self) {
         self.suspend_rendered_inner(false);
     }

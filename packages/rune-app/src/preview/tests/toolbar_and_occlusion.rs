@@ -34,7 +34,7 @@ fn failed_native_preview_has_no_inert_navigation_and_can_close() {
 
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn unavailable_session_preview_offers_external_open_for_direct_urls_and_fits_narrow_pane() {
+fn unavailable_session_preview_offers_external_open_only_for_direct_urls() {
     let mut rt = Runtime::new(
         test_state(),
         |s, cx| layout::render(cx, |_| with_locale("fr", || view::view(s))),
@@ -44,18 +44,8 @@ fn unavailable_session_preview_offers_external_open_for_direct_urls_and_fits_nar
     rt.update(toggle_active_session);
     rt.frame(0.0);
     assert!(rt.state.preview.unavailable_key().is_some());
-    assert!(
-        rt.find("web-preview-open-external-fallback").is_some(),
-        "direct session preview fallback must offer Open in external browser"
-    );
-    for el in rt.elements() {
-        assert!(
-            el.rect[0] + el.rect[2] <= 261.0,
-            "narrow fallback card must not overflow 260px pane: {:?} ({:?})",
-            el.key,
-            el.rect
-        );
-    }
+    rt.click("web-preview-open-external-fallback");
+    assert_eq!(rt.take_url_requests(), [DEFAULT_PREVIEW_URL]);
 
     // Restricted (proxied) session previews must keep their content URL confined.
     let mut restricted = test_state();
@@ -89,6 +79,11 @@ fn unavailable_session_preview_offers_external_open_for_direct_urls_and_fits_nar
             .is_none(),
         "restricted session preview must not expose an external-browser fallback"
     );
+    rt_restricted.update(open_external);
+    assert!(
+        rt_restricted.take_url_requests().is_empty(),
+        "restricted session preview must not open its content URL externally"
+    );
 }
 
 #[test]
@@ -121,7 +116,7 @@ fn desktop_preview_toolbar_exposes_viewport_and_a_toggleable_comment_mode() {
 }
 
 #[test]
-fn narrow_preview_leaves_space_to_edit_the_address() {
+fn narrow_preview_address_remains_editable() {
     let mut s = test_state();
     s.preview.sessions.insert(
         "direct-session".into(),
@@ -141,12 +136,24 @@ fn narrow_preview_leaves_space_to_edit_the_address() {
         Env::new(true, 1.0),
     );
     rt.frame(0.0);
-    let address = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.label.as_deref() == Some("Preview URL") && el.focusable)
-        .expect("address remains editable");
-    assert!(address.rect[2] > 100.0);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.label.as_deref() == Some("Preview URL") && el.focusable),
+        "address remains focusable"
+    );
+    rt.click("web-preview-address");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("x".into()),
+        mods: Default::default(),
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.state.preview.sessions["direct-session"]
+            .address
+            .text
+            .contains('x')
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@ use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
     settings as chrome,
-    window_frame::{InlineConfirm, InlineConfirmHeading},
+    window_frame::InlineConfirm,
 };
 use std::rc::Rc;
 
@@ -220,7 +220,11 @@ pub(in crate::settings) fn view<S: 'static>(
         );
     }
     if !primary_actions.is_empty() {
-        card = card.child(layout::action_row().children(primary_actions));
+        card = card.child(
+            layout::action_row()
+                .key("opencode-primary-actions")
+                .children(primary_actions),
+        );
     }
     if let Some(ConfirmState {
         kind: ConfirmKind::LegacyReplacement(legacy),
@@ -277,7 +281,7 @@ pub(in crate::settings) fn view<S: 'static>(
         );
     }
     card = card.child(
-        layout::action_row().child(
+        layout::action_row().key("opencode-check-actions").child(
             chrome::secondary_action(
                 t("settings.opencode.setup.check"),
                 pending || !target_online,
@@ -305,18 +309,19 @@ pub(in crate::settings) fn view<S: 'static>(
             details = details.child(rune_theme_codenomad::feedback::inline_error(t(alert_key)));
         }
         let toggle_details = status_mut.clone();
-        card = card.child(chrome::disclosure(
-            t("settings.opencode.setup.diagnostics"),
-            status.details_open,
-            details,
-            move |s: &mut S| {
-                let status = toggle_details(s);
-                status.details_open = !status.details_open;
-            },
-        ));
+        card = card.child(
+            chrome::disclosure(
+                t("settings.opencode.setup.diagnostics"),
+                status.details_open,
+                details,
+                move |s: &mut S| {
+                    let status = toggle_details(s);
+                    status.details_open = !status.details_open;
+                },
+            )
+            .key("opencode-diagnostics"),
+        );
 
-        let expected_authority = status.authority.clone();
-        let expected_binary = status.expected_binary(prefs);
         let can_restart = !status.failed
             && !action_pending
             && target_online
@@ -324,82 +329,32 @@ pub(in crate::settings) fn view<S: 'static>(
         let can_reload = extras.is_some_and(|e| e.can_reload);
         let reload_enabled = !status.failed && !pending && target_online && can_reload;
 
-        let mut troubleshooting_body = col().full_width().separate(Space::Sm);
-        let open_restart_confirm = status_mut.clone();
-        let restart_authority = expected_authority.clone();
-        let restart_binary = expected_binary.clone();
+        let restart = status_mut.clone();
         let mut troubleshooting_actions = layout::action_row().child(
             chrome::secondary_action(
                 t("settings.opencode.setup.restartTroubleshooting"),
                 !can_restart,
                 move |s: &mut S| {
-                    open_restart_confirm(s).confirm = Some(ConfirmState {
-                        kind: ConfirmKind::RestartTroubleshooting,
-                        expected_authority: restart_authority.clone(),
-                        expected_binary: restart_binary.clone(),
-                    });
+                    let st = restart(s);
+                    st.confirm = None;
+                    st.queued_action = Some(ServiceAction::Restart);
                 },
             )
             .key("opencode-troubleshooting-restart"),
         );
         if can_reload {
-            let open_reload_confirm = status_mut.clone();
-            let reload_authority = expected_authority;
-            let reload_binary = expected_binary;
+            let reload = status_mut.clone();
             troubleshooting_actions = troubleshooting_actions.child(
                 chrome::secondary_action(
                     t("settings.opencode.setup.reload"),
                     !reload_enabled,
                     move |s: &mut S| {
-                        open_reload_confirm(s).confirm = Some(ConfirmState {
-                            kind: ConfirmKind::ReloadConfig,
-                            expected_authority: reload_authority.clone(),
-                            expected_binary: reload_binary.clone(),
-                        });
+                        let st = reload(s);
+                        st.confirm = None;
+                        st.queued_action = Some(ServiceAction::Reload);
                     },
                 )
                 .key("opencode-troubleshooting-reload"),
-            );
-        }
-        troubleshooting_body = troubleshooting_body.child(troubleshooting_actions);
-
-        if let Some(confirm) = &status.confirm
-            && let Some((desc_key, confirm_label_key, trigger_key, action)) = match confirm.kind {
-                ConfirmKind::RestartTroubleshooting => Some((
-                    "settings.opencode.setup.restartDescription",
-                    "settings.opencode.setup.restartTroubleshooting",
-                    "opencode-troubleshooting-restart",
-                    ServiceAction::Restart,
-                )),
-                ConfirmKind::ReloadConfig => Some((
-                    "settings.opencode.setup.reloadDescription",
-                    "settings.opencode.setup.reload",
-                    "opencode-troubleshooting-reload",
-                    ServiceAction::Reload,
-                )),
-                ConfirmKind::LegacyReplacement(_) => None,
-            }
-        {
-            let accept = status_mut.clone();
-            let cancel = status_mut.clone();
-            let desc = t(desc_key);
-            troubleshooting_body = troubleshooting_body.child(
-                InlineConfirm::new("opencode-troubleshooting-confirm", t(confirm_label_key))
-                    .heading(InlineConfirmHeading::Hidden)
-                    .message(desc)
-                    .focus_return(trigger_key)
-                    .cancel(t("alertDialog.actions.cancel"), move |s: &mut S| {
-                        cancel(s).confirm = None;
-                    })
-                    .cancel_key("opencode-confirm-cancel")
-                    .confirm_primary(t(confirm_label_key), move |s: &mut S| {
-                        let st = accept(s);
-                        st.confirm = None;
-                        st.queued_action = Some(action);
-                    })
-                    .confirm_key("opencode-confirm-proceed")
-                    .confirm_disabled(action_pending || !target_online)
-                    .build(),
             );
         }
 
@@ -408,24 +363,16 @@ pub(in crate::settings) fn view<S: 'static>(
             chrome::disclosure(
                 t("settings.opencode.setup.troubleshooting"),
                 status.troubleshooting_open,
-                troubleshooting_body,
+                troubleshooting_actions,
                 move |s: &mut S| {
                     let status = toggle_troubleshooting(s);
                     status.troubleshooting_open = !status.troubleshooting_open;
-                    if !status.troubleshooting_open
-                        && matches!(
-                            status.confirm.as_ref().map(|c| &c.kind),
-                            Some(ConfirmKind::RestartTroubleshooting | ConfirmKind::ReloadConfig)
-                        )
-                    {
-                        status.confirm = None;
-                    }
                 },
             )
             .key("opencode-troubleshooting"),
         );
     }
-    chrome::card(card)
+    chrome::card(card).key("opencode-setup-card")
 }
 
 fn version(label: &str, value: Option<&str>) -> El {

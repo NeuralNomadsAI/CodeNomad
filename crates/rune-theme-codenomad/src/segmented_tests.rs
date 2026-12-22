@@ -1,28 +1,12 @@
 use super::*;
+use crate::test_ui::find_node as find_a11y;
 use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, el};
-
-fn find_a11y<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|c| find_a11y(c, key))
-}
 
 fn has_state(node: &Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|s| s == state))
-}
-
-fn focused_key<S: 'static>(rt: &Runtime<S>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.focused)
-        .and_then(|e| e.key)
 }
 
 fn send_key<S: 'static>(rt: &mut Runtime<S>, key: Key) {
@@ -91,17 +75,17 @@ fn committing_segments_separates_focus_from_commit_with_rtl_home_end_and_no_doub
 
     // Arrows and Home/End move focus only, without committing.
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment1"));
+    assert_eq!(rt.presented_focus_key(), Some("segment1"));
     send_key(&mut rt, Key::End);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment2"));
+    assert_eq!(rt.presented_focus_key(), Some("segment2"));
     send_key(&mut rt, Key::Home);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment0"));
+    assert_eq!(rt.presented_focus_key(), Some("segment0"));
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment2"));
+    assert_eq!(rt.presented_focus_key(), Some("segment2"));
     send_key(&mut rt, Key::Down);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment0"));
+    assert_eq!(rt.presented_focus_key(), Some("segment0"));
     send_key(&mut rt, Key::Up);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment2"));
+    assert_eq!(rt.presented_focus_key(), Some("segment2"));
     assert!(rt.state.commits.is_empty());
 
     // Enter, Space, and pointer click each commit once; repeats do not double-commit.
@@ -110,7 +94,7 @@ fn committing_segments_separates_focus_from_commit_with_rtl_home_end_and_no_doub
     assert_eq!(rt.state.commits, [2]);
 
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment1"));
+    assert_eq!(rt.presented_focus_key(), Some("segment1"));
     send_key(&mut rt, Key::Text(" ".into()));
     repeat_key(&mut rt, Key::Text(" ".into()));
     assert_eq!(rt.state.commits, [2, 1]);
@@ -126,9 +110,9 @@ fn committing_segments_separates_focus_from_commit_with_rtl_home_end_and_no_doub
     });
     rt.frame(1.0 / 60.0);
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment1"));
+    assert_eq!(rt.presented_focus_key(), Some("segment1"));
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment0"));
+    assert_eq!(rt.presented_focus_key(), Some("segment0"));
     assert!(rt.state.commits.is_empty());
 }
 
@@ -188,11 +172,11 @@ fn permissions_toggle_explicit_commit_rtl_and_aria_disabled_focus_retention() {
     rt.update(|_, tx| tx.focus("segment1", true));
     rt.frame(1.0 / 60.0);
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment0"));
+    assert_eq!(rt.presented_focus_key(), Some("segment0"));
     send_key(&mut rt, Key::End);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment1"));
+    assert_eq!(rt.presented_focus_key(), Some("segment1"));
     send_key(&mut rt, Key::Home);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment0"));
+    assert_eq!(rt.presented_focus_key(), Some("segment0"));
     assert!(rt.state.commits.is_empty());
 
     send_key(&mut rt, Key::Enter);
@@ -207,9 +191,9 @@ fn permissions_toggle_explicit_commit_rtl_and_aria_disabled_focus_retention() {
     });
     rt.frame(1.0 / 60.0);
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment1"));
+    assert_eq!(rt.presented_focus_key(), Some("segment1"));
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment0"));
+    assert_eq!(rt.presented_focus_key(), Some("segment0"));
     assert_eq!(rt.state.commits, [0]);
 
     // Busy state keeps focusable aria-disabled segments while suppressing commits and Enter leak.
@@ -221,7 +205,7 @@ fn permissions_toggle_explicit_commit_rtl_and_aria_disabled_focus_retention() {
     assert!(has_state(seg0, "disabled"));
 
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("segment1"));
+    assert_eq!(rt.presented_focus_key(), Some("segment1"));
     send_key(&mut rt, Key::Enter);
     send_key(&mut rt, Key::Text(" ".into()));
     click_key(&mut rt, "segment0");
@@ -276,14 +260,14 @@ fn custom_segmented_follows_focus_skips_disabled_and_respects_rtl() {
 
     // Right skips disabled seg-1 and selects seg-2 once.
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("seg-2"));
+    assert_eq!(rt.presented_focus_key(), Some("seg-2"));
     assert_eq!(rt.state.hits, [2]);
 
     // Right advances to seg-3, wraps to seg-0; End/Home land on last/first enabled items.
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("seg-3"));
+    assert_eq!(rt.presented_focus_key(), Some("seg-3"));
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("seg-0"));
+    assert_eq!(rt.presented_focus_key(), Some("seg-0"));
     assert_eq!(rt.state.hits, [2, 3, 0]);
     send_key(&mut rt, Key::End);
     assert_eq!(rt.state.hits, [2, 3, 0, 3]);
@@ -309,13 +293,13 @@ fn custom_segmented_follows_focus_skips_disabled_and_respects_rtl() {
     });
     rt.frame(1.0 / 60.0);
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("seg-2"));
+    assert_eq!(rt.presented_focus_key(), Some("seg-2"));
     assert_eq!(rt.state.hits, [2]);
     send_key(&mut rt, Key::Left);
-    assert_eq!(focused_key(&rt).as_deref(), Some("seg-3"));
+    assert_eq!(rt.presented_focus_key(), Some("seg-3"));
     assert_eq!(rt.state.hits, [2, 3]);
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("seg-2"));
+    assert_eq!(rt.presented_focus_key(), Some("seg-2"));
     assert_eq!(rt.state.hits, [2, 3, 2]);
 }
 

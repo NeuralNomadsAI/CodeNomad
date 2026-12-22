@@ -1,4 +1,4 @@
-use super::{Backend, Entry, State, Tab, Ui};
+use super::{Backend, Entry, State, Tab, Ui, Workspace};
 use codenomad_client::settings::servers::{display_name, same_destination};
 use codenomad_client::{Receiver, bounded};
 use rune::Tx;
@@ -142,49 +142,108 @@ fn backend(s: &State, target: &Target) -> Option<Backend> {
 }
 
 impl Ui {
+    pub(crate) fn workspace_notification_for(
+        &self,
+        s: &State,
+        source: &Backend,
+        workspace: &str,
+        session: &str,
+    ) -> Option<(Target, String, Backend)> {
+        if source.client.attestation_revoked() || source.client.server_identity_mismatch() {
+            return None;
+        }
+        let launcher_matches_source = s.screen.launcher().is_some_and(|launcher| {
+            launcher
+                .connection
+                .as_ref()
+                .is_some_and(|conn| super::idle_markers::same_backend_authority(conn, source))
+        });
+        // Catalogue hints carry workspace IDs local to the watched server.
+        let (entry, saved) = self.entries.iter().find_map(|entry| match &entry.saved {
+            Tab::Workspace(saved) if saved.workspace_id.as_deref() == Some(workspace) => {
+                let matches_backend = match entry.binding.as_ref() {
+                    Some(binding) => super::idle_markers::same_backend_authority(binding, source),
+                    None => {
+                        launcher_matches_source
+                            && s.screen
+                                .launcher()
+                                .is_some_and(|launcher| launcher.matches_saved_backend(saved))
+                    }
+                };
+                matches_backend.then_some((entry, saved))
+            }
+            _ => None,
+        })?;
+        entry_notification(s, entry, saved, source, session)
+    }
+
     pub(crate) fn workspace_notification(
         &self,
         s: &State,
         workspace: &str,
         session: &str,
     ) -> Option<(Target, String, Backend)> {
-        let launcher = s.screen.launcher()?;
-        let source = launcher.connection.as_ref()?;
-        // Catalogue hints carry workspace IDs local to the watched server.
-        let (entry, saved) = self.entries.iter().find_map(|entry| match &entry.saved {
-            Tab::Workspace(saved)
-                if saved.workspace_id.as_deref() == Some(workspace)
-                    && launcher.matches_saved_backend(saved) =>
+        let source = s.screen.launcher()?.connection.as_ref()?;
+        self.workspace_notification_for(s, source, workspace, session)
+    }
+
+    /// Resolves the target's own tab: several tabs can show the same workspace.
+    pub(crate) fn workspace_notification_for_target(
+        &self,
+        s: &State,
+        target: &Target,
+    ) -> Option<(Target, String, Backend)> {
+        if let Some(tab) = target.tab.as_deref()
+            && let Some(entry) = self.entries.iter().find(|entry| entry.key == tab)
+            && let Some(binding) = entry.binding.as_ref()
+        {
+            let Tab::Workspace(saved) = &entry.saved else {
+                return None;
+            };
+            if saved.workspace_id.as_ref() != Some(&target.workspace)
+                || binding.client.attestation_revoked()
+                || binding.client.server_identity_mismatch()
             {
-                Some((entry, saved))
+                return None;
             }
-            _ => None,
-        })?;
-        let target = Target {
-            tab: Some(entry.key.clone()),
-            backend_url: source.base.clone(),
-            server: source
-                .client
-                .server_identity()
-                .map(str::to_owned)
-                .or_else(|| saved.server_id.clone()),
-            occurrence: saved.occurrence,
-            workspace: workspace.into(),
-            session: session.into(),
-        };
-        let backend = backend(s, &target)?;
-        let title = saved
-            .folder
-            .trim_end_matches(['/', '\\'])
-            .rsplit(['/', '\\'])
-            .next()
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&saved.folder)
-            .into();
-        Some((target, title, backend))
+            return entry_notification(s, entry, saved, binding, &target.session);
+        }
+        self.workspace_notification(s, &target.workspace, &target.session)
     }
 }
 
+fn entry_notification(
+    s: &State,
+    entry: &Entry,
+    saved: &Workspace,
+    source: &Backend,
+    session: &str,
+) -> Option<(Target, String, Backend)> {
+    let target = Target {
+        tab: Some(entry.key.clone()),
+        backend_url: source.base.clone(),
+        server: source
+            .client
+            .server_identity()
+            .map(str::to_owned)
+            .or_else(|| saved.server_id.clone()),
+        occurrence: saved.occurrence,
+        workspace: saved.workspace_id.clone()?,
+        session: session.into(),
+    };
+    let backend = backend(s, &target)?;
+    let title = saved
+        .folder
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&saved.folder)
+        .into();
+    Some((target, title, backend))
+}
+
+#[cfg(test)]
 pub(crate) fn workspace_notification(
     s: &State,
     workspace: &str,
@@ -193,6 +252,17 @@ pub(crate) fn workspace_notification(
     s.workspace
         .as_ref()?
         .workspace_notification(s, workspace, session)
+}
+
+pub(crate) fn workspace_notification_for(
+    s: &State,
+    source: &Backend,
+    workspace: &str,
+    session: &str,
+) -> Option<(Target, String, Backend)> {
+    s.workspace
+        .as_ref()?
+        .workspace_notification_for(s, source, workspace, session)
 }
 
 pub(crate) fn check_notification(s: &State, target: &Target) -> Option<Receiver<bool>> {

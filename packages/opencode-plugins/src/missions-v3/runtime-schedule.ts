@@ -423,7 +423,7 @@ async function admitTick(
       ctx.emit(transitioned)
       return { outcome, mission: transitioned, armed: false }
     }
-    const armed = await ctx.native.armGoal(transitioned)
+    const armed = await ctx.native.armGoal(transitioned, undefined, undefined, true)
     if (armed.armed && armed.mission.status === "running") ctx.onGoalArmed?.(armed.mission.id)
     ctx.emit(armed.mission)
     return { outcome, ...armed }

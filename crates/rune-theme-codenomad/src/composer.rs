@@ -25,11 +25,7 @@ pub use footer::{
     send_button, stop_button, trailing_actions,
 };
 pub use voice::{VoiceButtonAction, VoiceButtonState, VoiceHoldEvent, VoiceHoldKey, voice_button};
-pub use worktree::{
-    WORKTREE_CREATE, WORKTREE_MENU, WORKTREE_TRIGGER, WorktreeBarContext, in_worktree_bar,
-    with_worktree_bar,
-};
-pub(crate) use worktree::{worktree_bar_context, worktree_bar_trigger};
+pub use worktree::{WORKTREE_CREATE, WORKTREE_MENU, WORKTREE_TRIGGER, WorktreeBarContext};
 
 #[cfg(test)]
 #[path = "composer_tests.rs"]

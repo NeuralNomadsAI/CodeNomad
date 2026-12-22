@@ -44,7 +44,7 @@ Ausschalten entfernt nur diese Aufgabe, diesen LaunchAgent oder Dienst; ein lauf
 1. Wählen Sie unter **Einstellungen → OpenCode** bei konfigurierten Remote-Servern zunächst **Server** (standardmäßig **Dieser Computer**) und dann **Status und Updates prüfen**.
 2. Um installierte CLI-Dateien zu ersetzen, wählen Sie gegebenenfalls **Auf OpenCode {version} aktualisieren**. Warten Sie den Abschluss ab.
 3. Prüfen Sie den Status des laufenden Dienstes. Verwenden Sie **Gemeinsamen Dienst neu starten** nur, wenn Sie die ausgewählte Installation für jeden verbundenen Client aktivieren möchten.
-4. Für einen Prozessneustart ohne Installation klappen Sie **Fehlerbehebung** auf, wählen **OpenCode-Dienst neu starten** und bestätigen.
+4. Für einen Prozessneustart ohne Installation klappen Sie **Fehlerbehebung** auf und wählen **OpenCode-Dienst neu starten**, um sofort neu zu starten.
 
 Wählen Sie unter **Server** einen gespeicherten Remote-Server, um dessen OpenCode-Laufzeit, Updates, gemeinsamen Dienst und **Beim Systemstart starten** zu verwalten. Um die Programmdatei auszuwählen, öffnen Sie CodeNomad auf diesem Host und verwenden Sie dort die Karte **OpenCode-Binärdatei**. Protokollstufe und Protokolle sind ebenfalls nur dort verfügbar.
 
@@ -56,7 +56,7 @@ CodeNomad übergibt die gespeicherte Protokollstufe beim Start des gemeinsamen O
 | Dienst neu starten | Ersetzt den gemeinsamen Prozess und unterbricht aktive Arbeit in allen verbundenen OpenCode-Clients; Sitzungsverlauf bleibt erhalten. |
 | OpenCode-Konfiguration neu laden | Der Prozess läuft weiter. Das Neuladen bricht für alle verbundenen Clients ausstehende Berechtigungsanfragen und Formulare ab, schließt interaktive Terminals und kann aktive Arbeit unterbrechen. Shell-Befehle im Hintergrund laufen weiter. |
 
-Verwenden Sie **OpenCode-Konfiguration neu laden** (unter **Fehlerbehebung**, wenn der laufende Dienst es unterstützt), wenn gespeicherte Konfiguration oder installierte Plugins weiter fehlen. Lesen und bestätigen Sie die Warnung: Das Neuladen kann aktive Arbeit in allen verbundenen Clients unterbrechen. CodeNomad verwendet keine ältere ausgewählte CLI, um einen neueren laufenden Daemon herunterzustufen.
+Verwenden Sie **OpenCode-Konfiguration neu laden** (unter **Fehlerbehebung**, wenn der laufende Dienst es unterstützt), wenn gespeicherte Konfiguration oder installierte Plugins weiter fehlen. Die Auswahl startet das Neuladen sofort und kann aktive Arbeit in allen verbundenen Clients unterbrechen. CodeNomad verwendet keine ältere ausgewählte CLI, um einen neueren laufenden Daemon herunterzustufen.
 
 ## Sitzungsumgebung {#session-environment}
 

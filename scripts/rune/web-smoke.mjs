@@ -40,7 +40,6 @@ let primaryError = null
 try {
   const {
     browser,
-    imagePage,
     browserStorageState,
     attestedFetch,
     cookieHeaderFor,
@@ -81,7 +80,7 @@ try {
         return page.touchscreen.tap(x,y)
       }
       const policy=values.connected?workspacePolicy({origin:url.origin,project:values.project,assets,missions:!!missions,smoke:true,
-        historySearch:values['history-search'],browseFolder:true,mobilePreferences:values.mobile===true,markerFilters:values.timeline,menuPrompt:moreActionsOnly?menuPrompt:undefined}):null
+        historySearch:values['history-search'],browseFolder:true,mobilePreferences:values.mobile===true,pushStatus:values.mobile===true&&!recallScene,markerFilters:values.timeline,menuPrompt:moreActionsOnly?menuPrompt:undefined}):null
       let eventSource=0
       let releaseLinked
       const beforeLinked=values.mobile?new Promise(resolve=>{releaseLinked=resolve}):null
@@ -257,7 +256,6 @@ try {
             context,
             values,
             messages,
-            palette,
             out,
             name,
             colorScheme,
@@ -310,10 +308,8 @@ try {
         } else {
           const {earlyRecord} = await runSyntheticScene({
             page,
-            imagePage,
             values,
             messages,
-            palette,
             out,
             name,
             colorScheme,
@@ -332,7 +328,6 @@ try {
         const {canvas} = await verifyAndMeasureScene({
           page,
           context,
-          imagePage,
           url,
           values,
           messages,

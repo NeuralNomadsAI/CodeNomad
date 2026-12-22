@@ -37,6 +37,8 @@ pub struct ThreadBinding {
     pub chat_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_thread_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_name: Option<String>,
     pub created_at: u64,
 }
 
@@ -57,6 +59,8 @@ pub struct TelegramStatus {
     pub bot_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_username: Option<String>,
+    #[serde(default)]
+    pub bot_topics_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub masked_token: Option<String>,
     pub auto_mirror_new_threads: bool,
@@ -101,6 +105,29 @@ pub struct SetBindingRequest {
     pub chat_id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_thread_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create_topic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestMessageRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestMessageResponse {
+    pub ok: bool,
+    pub chat_id: i64,
+    #[serde(default)]
+    pub message_thread_id: Option<i64>,
+    pub message_id: i64,
 }
 
 fn map_status(status: StatusCode) -> Result<(), Error> {
@@ -222,6 +249,7 @@ pub async fn set_binding(
     if !valid_thread_id(thread_id)
         || request.chat_id == 0
         || request.message_thread_id.is_some_and(|id| id <= 0)
+        || (request.create_topic == Some(true) && request.message_thread_id.is_some())
     {
         return Err(Error::Invalid);
     }
@@ -250,6 +278,29 @@ pub async fn remove_binding(backend: &Backend, thread_id: &str) -> Result<Telegr
     let resp = backend
         .client
         .delete(url)
+        .send()
+        .await
+        .map_err(|_| Error::Unavailable)?;
+    decode_json(resp).await
+}
+
+pub async fn send_test(
+    backend: &Backend,
+    request: &TestMessageRequest,
+) -> Result<TestMessageResponse, Error> {
+    if request
+        .thread_id
+        .as_deref()
+        .is_some_and(|tid| !valid_thread_id(tid))
+        || request.chat_id == Some(0)
+    {
+        return Err(Error::Invalid);
+    }
+    let url = format!("{}{ROOT}/test", backend.base.trim_end_matches('/'));
+    let resp = backend
+        .client
+        .post(url)
+        .json(request)
         .send()
         .await
         .map_err(|_| Error::Unavailable)?;
@@ -300,9 +351,97 @@ mod tests {
         }))
         .unwrap();
         assert!(status.configured && status.enabled && status.running);
+        assert!(!status.bot_topics_enabled);
         assert_eq!(status.paired_chats.len(), 1);
         assert_eq!(status.bindings[0].message_thread_id, Some(7));
+        assert_eq!(status.bindings[0].topic_name, None);
         assert!(valid_thread_id("dth_abc123"));
         assert!(!valid_thread_id("../bad"));
+
+        let status_topics: TelegramStatus = serde_json::from_value(serde_json::json!({
+            "configured": true,
+            "enabled": true,
+            "running": false,
+            "botTopicsEnabled": true,
+            "autoMirrorNewThreads": false,
+            "pairedChats": [],
+            "bindings": [{
+                "threadId": "dth_topic1",
+                "chatId": 9001,
+                "messageThreadId": 101,
+                "topicName": "Orion",
+                "createdAt": 1700000000000u64
+            }]
+        }))
+        .unwrap();
+        assert!(status_topics.bot_topics_enabled);
+        assert_eq!(
+            status_topics.bindings[0].topic_name.as_deref(),
+            Some("Orion")
+        );
+
+        let bind_create = SetBindingRequest {
+            chat_id: 9001,
+            message_thread_id: None,
+            create_topic: Some(true),
+            topic_name: Some("Orion".into()),
+        };
+        let encoded_bind = serde_json::to_value(&bind_create).unwrap();
+        assert_eq!(encoded_bind["chatId"], 9001);
+        assert_eq!(encoded_bind["createTopic"], true);
+        assert_eq!(encoded_bind["topicName"], "Orion");
+        assert!(encoded_bind.get("messageThreadId").is_none());
+
+        let test_req = TestMessageRequest {
+            thread_id: Some("dth_topic1".into()),
+            chat_id: None,
+        };
+        let encoded_test = serde_json::to_value(&test_req).unwrap();
+        assert_eq!(encoded_test["threadId"], "dth_topic1");
+        assert!(encoded_test.get("chatId").is_none());
+
+        let test_resp: TestMessageResponse = serde_json::from_value(serde_json::json!({
+            "ok": true,
+            "chatId": 9001,
+            "messageThreadId": 101,
+            "messageId": 55
+        }))
+        .unwrap();
+        assert!(test_resp.ok);
+        assert_eq!(test_resp.chat_id, 9001);
+        assert_eq!(test_resp.message_thread_id, Some(101));
+        assert_eq!(test_resp.message_id, 55);
+    }
+
+    #[test]
+    fn client_side_validation_rejects_conflicting_topic_binding_and_invalid_test_target() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:1").unwrap();
+        let conflict = SetBindingRequest {
+            chat_id: 9001,
+            message_thread_id: Some(101),
+            create_topic: Some(true),
+            topic_name: None,
+        };
+        let err = futures_lite::future::block_on(set_binding(&backend, "dth_topic1", &conflict))
+            .unwrap_err();
+        assert_eq!(err, Error::Invalid);
+
+        let bad_test_thread = TestMessageRequest {
+            thread_id: Some("../bad".into()),
+            chat_id: None,
+        };
+        assert_eq!(
+            futures_lite::future::block_on(send_test(&backend, &bad_test_thread)).unwrap_err(),
+            Error::Invalid
+        );
+
+        let zero_chat = TestMessageRequest {
+            thread_id: None,
+            chat_id: Some(0),
+        };
+        assert_eq!(
+            futures_lite::future::block_on(send_test(&backend, &zero_chat)).unwrap_err(),
+            Error::Invalid
+        );
     }
 }

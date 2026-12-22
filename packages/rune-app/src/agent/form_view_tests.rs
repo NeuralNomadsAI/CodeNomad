@@ -18,7 +18,7 @@ mod round9_regressions;
 mod tab_order_and_bounds;
 
 use super::form_view::{actions, fields};
-use crate::{State, agent_api::Form, agent_forms};
+use crate::{State, agent_api::Form, agent_forms, test_ui::find_node};
 use rune::{Cx, El, Key, KeyEvent, Mods, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
 
@@ -60,19 +60,6 @@ fn render_form(s: &State, cx: &mut Cx<State>) -> El {
             .child(actions(s, form))
             .children(a.presentation_probe(&s.input_scope))
     })
-}
-
-fn find_node<'a>(
-    tree: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_node(child, key))
 }
 
 fn find_input<'a>(

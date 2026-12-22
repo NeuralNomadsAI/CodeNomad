@@ -83,13 +83,6 @@ pub(super) fn pump_until(rt: &mut Runtime<State>, mut done: impl FnMut(&Runtime<
     }
 }
 
-pub(super) fn focused_key(rt: &Runtime<State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key)
-}
-
 #[test]
 fn user_attachment_group_steps_with_bare_arrows_respects_zoom_and_restores_initial_focus() {
     let user_one = history::decode_message(&json!({
@@ -203,7 +196,7 @@ fn user_attachment_group_steps_with_bare_arrows_respects_zoom_and_restores_initi
     assert!(has_dialog_named(&rt.accessibility_json(), "Second.png"));
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
-    assert_eq!(focused_key(&rt).as_deref(), Some(first_key.as_str()));
+    assert_eq!(rt.presented_focus_key(), Some(first_key.as_str()));
 }
 
 #[test]
@@ -342,7 +335,7 @@ fn tool_images_in_same_response_enlarge_by_click_and_keyboard_skip_unavailable_a
     // Escape closes and returns focus to the initial tool image (ToolA.png).
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
-    assert_eq!(focused_key(&rt).as_deref(), Some(tool_a_key.as_str()));
+    assert_eq!(rt.presented_focus_key(), Some(tool_a_key.as_str()));
 
     // Keyboard Space activates ToolB.png and returns focus to ToolB.png on close.
     rt.update(|_, tx| tx.focus(tool_b_key.clone(), true));
@@ -352,7 +345,7 @@ fn tool_images_in_same_response_enlarge_by_click_and_keyboard_skip_unavailable_a
     assert!(has_dialog_named(&rt.accessibility_json(), "ToolB.png"));
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
-    assert_eq!(focused_key(&rt).as_deref(), Some(tool_b_key.as_str()));
+    assert_eq!(rt.presented_focus_key(), Some(tool_b_key.as_str()));
 }
 
 #[test]
@@ -659,7 +652,7 @@ fn hebrew_rtl_attachment_group_uses_left_to_advance_right_to_step_back_and_resto
     // Escape closes and restores initial focus to First.png.
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
-    assert_eq!(focused_key(&rt).as_deref(), Some(first_key.as_str()));
+    assert_eq!(rt.presented_focus_key(), Some(first_key.as_str()));
 }
 
 #[test]

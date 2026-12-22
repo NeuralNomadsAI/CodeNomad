@@ -3,6 +3,7 @@ import {readFile, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {mobileClientHints, mobileContext} from '../../../scripts/rune/web-mobile.mjs'
 import {activateControl,launchOwnedChromium} from '../../../scripts/rune/web-chromium.mjs'
+import {routeGithubStars} from '../../../scripts/rune/web-workspace-policy.mjs'
 import {createAttestedFetch,redactSecrets} from '../../../scripts/native-fixture-http.mjs'
 import {commit, edited, filename, initial, prompt, reply, title, assertPrivateChild} from './journey-host.mjs'
 import {signInFixture,until} from './fixture-host.mjs'
@@ -35,6 +36,7 @@ export async function journeyBrowser(host, web, report, executablePath){
     report.refused=refused
     const reads=await guardJourney(context,{origin,project,web,refused,attestedFetch:rustFetch,cookieHeader})
     const page=await context.newPage()
+    await routeGithubStars(page,origin)
     await traceJourneyTouch(page,[
       labels['instanceShell.rightPanel.tabs.files'],labels['instanceShell.rightPanel.tabs.status'],
       labels['window.menu.rightPanel'],labels['window.menu.leftPanel'],
@@ -75,7 +77,7 @@ export async function journeyBrowser(host, web, report, executablePath){
       return box
     }
     async function editor(name){
-      const field=page.locator('textarea:focus')
+      const field=page.locator('textarea:focus,input:focus')
       for(let i=0;i<35;i++){
         if(await field.count()&&await field.getAttribute('aria-label')===name)return field
         await page.keyboard.press('Tab')
@@ -86,7 +88,7 @@ export async function journeyBrowser(host, web, report, executablePath){
     async function tapEditor(name,value,x,y){
       await logTouch(name,x,y)
       await page.touchscreen.tap(x,y)
-      const field=page.locator('textarea:focus')
+      const field=page.locator('textarea:focus,input:focus')
       await field.waitFor({state:'attached'})
       assert.equal(await field.getAttribute('aria-label'),name)
       await field.fill(value)
@@ -132,9 +134,22 @@ export async function journeyBrowser(host, web, report, executablePath){
     })
     await step('open-project',async()=>{
       await press(button(label('folderSelection.servers.dialog.connect')))
-      await input(label('instanceInfo.labels.folder'),project)
-      await page.keyboard.press('Enter')
-      await named('tab',project).waitFor()
+      const browse=named('region',label('folderSelection.browseMenu.title'))
+      const fsLoad=target=>page.waitForResponse(r=>{
+        const url=new URL(r.url())
+        return r.request().method()==='GET'&&r.ok()&&url.pathname==='/api/filesystem'
+          &&url.searchParams.get('includeFiles')===''&&url.searchParams.get('path')===target
+      })
+      const initialList=fsLoad(null);void initialList.catch(()=>{})
+      await press(browse.getByRole('button',{name:label('hotkeys.action.browse-folder'),exact:true}))
+      await initialList
+      await input(label('directoryBrowser.currentFolder.inputAriaLabel'),project)
+      const projectList=fsLoad(project);void projectList.catch(()=>{})
+      await press(button(label('directoryBrowser.goToTypedPath')))
+      await projectList
+      await mirror().getByRole('button',{name:label('directoryBrowser.goToParent'),exact:true,disabled:false}).waitFor()
+      await press(button(label('directoryBrowser.openCurrent')))
+      await named('tab',path.basename(project)).waitFor()
     })
     let id
     await step('new-session',async()=>{
@@ -167,7 +182,7 @@ export async function journeyBrowser(host, web, report, executablePath){
       const allowed=response('POST',new RegExp(`/session/${id}/permission/[^/]+/reply$`));void allowed.catch(()=>{})
       await press(button(label('permissionApproval.actions.allowOnce')));await allowed
       await text(reply).waitFor()
-      await button(`Write ${filename}`).waitFor()
+      await button(`write ${filename} ${label('toolCall.status.completed')}`).waitFor()
       assert.equal(await readFile(path.join(project,filename),'utf8'),edited)
     })
     await step('files',async()=>{
@@ -224,11 +239,11 @@ export async function journeyBrowser(host, web, report, executablePath){
     })
     await step('commit',async()=>{
       await panel(right)
-      const actions=named('group',label('gitPanel.actions'))
+      const changes=named('listbox',label('gitPanel.changes'))
       const stageName=`${label('instanceShell.gitChanges.actions.stage')} · ${filename}`
       const staged=button(`${label('instanceShell.gitChanges.actions.unstage')} · ${filename}`)
       const moved=response('POST',/\/git-stage$/);void moved.catch(()=>{})
-      await press(actions.getByRole('button',{name:stageName,exact:true}))
+      await press(changes.getByRole('button',{name:stageName,exact:true}))
       await moved
       await staged.first().waitFor()
       const submit=button(label('instanceShell.gitChanges.commit.submit'))

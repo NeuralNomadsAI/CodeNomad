@@ -6,6 +6,8 @@ pub(crate) mod linked;
 pub(crate) mod memory_budget;
 #[cfg(test)]
 mod memory_budget_tests;
+#[cfg(test)]
+mod memory_budget_trim_tests;
 pub(crate) use crate::platform::opening;
 pub(crate) mod outlines;
 pub(crate) use crate::panel_layout::{self, MAX_PANEL_WIDTH, PANEL_WIDTH_KEYS};
@@ -26,6 +28,7 @@ pub(crate) use cache::Cache;
 #[cfg(test)]
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use memory_budget::enforce_for_poll as enforce_memory_budget_for_poll;
+pub(crate) use memory_budget::{on_memory_warning, on_rest};
 pub(crate) use persistence::finish;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use persistence::release_window_store;
@@ -88,14 +91,15 @@ pub(crate) use state::{
     session_cleanup_protected, session_live_ids, session_pending_input_ids, session_status_version,
     set_detached_online, set_right_panel_tab, settle_unconfirmed_pending, stash_for_discard,
     stashed_has_in_memory_state, status, stop_unlisted_detached, sync_no_session_draft, tab_folder,
-    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, temporary_tab_info,
-    unbind_pictures_for_connection, unselect_missing, unselect_session, viewed_session,
-    visit_loaded_session_targets, workspace_notification, workspace_recent_folders,
+    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, take_background_attention,
+    temporary_tab_info, unbind_pictures_for_connection, unselect_missing, unselect_session,
+    viewed_session, visit_loaded_session_targets, workspace_notification_for,
+    workspace_recent_folders,
 };
 #[cfg(test)]
 pub(crate) use state::{
     MAX_WINDOW_DEVICE_FILES, conversation_stream_clients, files_tab, has_unconfirmed,
-    open_tab_for_workspace,
+    open_tab_for_workspace, workspace_notification,
 };
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
@@ -157,7 +161,7 @@ pub(crate) fn preview_hooks() -> crate::preview::WorkspaceHooks {
 }
 
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
-pub(crate) fn attach_files_to_shell_fixture(s: &mut crate::State, mut ui: crate::files::Ui) {
+pub(crate) fn attach_files_to_shell_fixture(s: &mut crate::State, ui: crate::files::Ui) {
     let backend = ui.fixture_backend();
     let project = crate::catalog::Project {
         id: backend.workspace.clone(),
@@ -170,7 +174,6 @@ pub(crate) fn attach_files_to_shell_fixture(s: &mut crate::State, mut ui: crate:
     bound(s, &backend);
     set_files_tab(s, true);
     s.shell.wanted = [Some([false, ui.panel]); 2];
-    ui.set_shell_managed(true);
     s.files = Some(ui);
     crate::git::connected(s, &backend);
 }

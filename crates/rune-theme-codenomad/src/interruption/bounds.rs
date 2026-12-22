@@ -350,10 +350,6 @@ pub fn history(layout: SessionLayout) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
 }
 
-pub(crate) fn history_minimum(reserve: bool) -> f32 {
-    if reserve { TRANSCRIPT_RESERVE } else { 0.0 }
-}
-
 pub(super) fn input_minimum() -> f32 {
     let t = tokens(layout::dark());
     t.text(TextRole::Body).line_px() + t.space(Space::Sm).px() * 2.0

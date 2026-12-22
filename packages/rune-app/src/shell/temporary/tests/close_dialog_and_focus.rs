@@ -55,7 +55,7 @@ fn untouched_temporary_tab_discards_silently_without_second_delete_and_opens_dia
         "refused quiet discard must open Keep/Discard/Cancel dialog"
     );
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some(theme::CANCEL),
         "choice dialog must focus Cancel initially"
     );
@@ -137,7 +137,7 @@ fn non_empty_dialog_handles_keep_discard_refusal_and_standalone_palette_keep() {
     rt.update(|s, tx| strings::with_locale("en", || workspace::close(s, &dialog_key, tx)));
     settle(&mut rt);
     assert!(is_open(&rt.state));
-    assert_eq!(focused_key(&rt).as_deref(), Some(theme::CANCEL));
+    assert_eq!(rt.presented_focus_key(), Some(theme::CANCEL));
 
     // Click Discard -> yields to neighbour, then temporary_running restores tab in place
     tap(&mut rt, theme::DISCARD);
@@ -229,12 +229,6 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
     rt.update(workspace::new_tab);
     open_fixture_tab(&mut rt, "ws-temp-q", "/tmp/cn-quiet-busy", true, vec![]);
     let temp_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
-    let focused_key = |rt: &Runtime<State>| {
-        rt.elements()
-            .into_iter()
-            .find(|el| el.focused)
-            .and_then(|el| el.key)
-    };
 
     // 1. Quiet discard fails while active neighbour (ws-base) becomes busy:
     //    must restore tab to the strip, emit error notification, and NOT open the modal.
@@ -248,7 +242,9 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
         }
         tx.focus(format!("t-{base_key}"), true);
     });
-    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    wait_until(&mut rt, |s| {
+        !s.temporary.in_flight() && s.notifications.queued_messages().is_empty()
+    });
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
@@ -262,7 +258,7 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
         "quiet discard refusal must not open the close modal over a busy neighbour"
     );
     assert_ne!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some(theme::CANCEL),
         "quiet discard refusal must not steal focus to modal Cancel over a busy neighbour"
     );
@@ -300,7 +296,7 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
         });
     });
     settle(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some(theme::CANCEL));
+    assert_eq!(rt.presented_focus_key(), Some(theme::CANCEL));
     rt.update(|s, tx| {
         strings::with_locale("en", || choose_discard(s, tx));
     });
@@ -310,7 +306,7 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
     }
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_key(), base_key);
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some(format!("t-{temp_key}").as_str()),
         "explicit refusal on an inactive tab must return focus when active neighbour is idle and nothing took focus"
     );
@@ -333,7 +329,7 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
     }
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_key(), base_key);
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some(format!("t-{base_key}").as_str()),
         "async refusal must never steal focus taken by the user in the meantime"
     );
@@ -358,7 +354,7 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
     }
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_key(), base_key);
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some(format!("t-{base_key}").as_str()),
         "explicit refusal on an inactive tab must not steal focus from a busy neighbour"
     );
@@ -377,7 +373,9 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
             assert!(command_palette::is_open(s));
         });
     });
-    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    wait_until(&mut rt, |s| {
+        !s.temporary.in_flight() && s.notifications.queued_messages().is_empty()
+    });
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }

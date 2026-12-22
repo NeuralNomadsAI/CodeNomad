@@ -458,6 +458,7 @@ impl Panels {
             agent.close_picker();
             changed = true;
         }
+        changed |= crate::git::dismiss_placement_picker(s);
         if changed {
             tx.instant();
         }
@@ -587,6 +588,7 @@ pub fn toggle(s: &mut State, index: usize, tx: &mut Tx) {
         s.shell.resizing = None;
     }
     s.shell.toggle(index, tx);
+    let _ = s.shell.has_floating() && crate::git::dismiss_placement_picker(s);
 }
 
 pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
@@ -707,6 +709,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         center = center.drawn_rect_into(drawn);
     }
     let mut header_overlays = Vec::new();
+    header_overlays.extend(crate::git::placement_picker_open(s).then(shell::composer_overlay_host));
     if show_header {
         if collapsed_actions {
             header_menu::overlay(s, &center_key, center_width, &mut header_overlays);

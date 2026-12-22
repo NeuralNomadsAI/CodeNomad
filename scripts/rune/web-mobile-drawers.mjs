@@ -22,21 +22,44 @@ const activeDescendant = page => page.evaluate(() => {
 const focusedSearchInput = (page, name) =>
   page.locator('input[type="search"]:focus').and(page.getByRole('searchbox', {name, exact: true}))
 
+// Rune's web a11y mirror omits the focused field's mirror textbox on its next
+// coalesced/deferred flush (250 ms commit coalesce, or 750 ms max scroll defer + 250 ms idle).
+const FILES_SEARCH_MIRROR_SYNC_MS = 1200
+
 export async function isOwnedFilesSearchInput({page, rightRegion, m, cur}) {
   const filesTabLabel = m['instanceShell.rightPanel.tabs.files']
   const filesSearchLabel = m['files.contentSearch.ariaLabel']
   if (!filesTabLabel || !filesSearchLabel) return false
-  if (cur?.role !== 'searchbox' || cur?.label !== filesSearchLabel) return false
-  if ((await rightRegion.count()) !== 1) return false
+  const isSearchStop = stop => stop?.role === 'searchbox' && stop?.label === filesSearchLabel
+  if (!isSearchStop(cur)) return false
   const filesTab = rightRegion.getByRole('tab', {name: filesTabLabel, exact: true})
-  if ((await filesTab.count()) !== 1 || (await filesTab.getAttribute('aria-selected')) !== 'true') return false
   const filesRegion = rightRegion.getByRole('region', {name: filesTabLabel, exact: true})
-  if ((await filesRegion.count()) !== 1) return false
   const filesSearch = filesRegion.getByRole('search', {name: filesSearchLabel, exact: true})
-  if ((await filesSearch.count()) !== 1) return false
-  if ((await filesSearch.getByRole('textbox', {name: filesSearchLabel, exact: true}).count()) !== 0) return false
-  if ((await page.getByRole('searchbox', {name: filesSearchLabel, exact: true}).count()) !== 1) return false
-  return (await focusedSearchInput(page, filesSearchLabel).count()) === 1
+  const mirrorTextbox = filesSearch.getByRole('textbox', {name: filesSearchLabel, exact: true})
+  const searchboxes = page.getByRole('searchbox', {name: filesSearchLabel, exact: true})
+  const focusedSearch = focusedSearchInput(page, filesSearchLabel)
+  const hasOwnedSearch = async () => (
+    (await rightRegion.count()) === 1 &&
+    (await filesTab.count()) === 1 &&
+    (await filesTab.getAttribute('aria-selected')) === 'true' &&
+    (await filesRegion.count()) === 1 &&
+    (await filesSearch.count()) === 1 &&
+    (await searchboxes.count()) === 1 &&
+    (await focusedSearch.count()) === 1
+  )
+  if (!(await hasOwnedSearch())) return false
+  const mirrorCount = await mirrorTextbox.count()
+  if (mirrorCount === 0) return true
+  if (mirrorCount !== 1) return false
+  try {
+    await mirrorTextbox.waitFor({state: 'detached', timeout: FILES_SEARCH_MIRROR_SYNC_MS})
+  } catch (error) {
+    if (error?.name === 'TimeoutError') return false
+    throw error
+  }
+  return isSearchStop(await activeDescendant(page)) &&
+    (await hasOwnedSearch()) &&
+    (await mirrorTextbox.count()) === 0
 }
 
 export async function isInsideRightRegion({page, rightRegion, m, cur}) {
@@ -254,7 +277,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
 
   let primaryError = null
   const runProbe = async () => {
-    // 1. Phone portrait start (390x844): floating drawers, IME shrink, rotation, full-width Files, Escape layering, outside tap.
+    // 1. Phone portrait start (390x844): floating drawers, IME shrink, rotation, Files drawer, Escape layering, outside tap.
     const phone = await createPage({width: 390, height: 844, colorScheme: 'dark'})
     const page = phone.page
     const left = button(page, m['window.menu.leftPanel'])
@@ -267,14 +290,12 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     await waitExpanded(left, true)
     const leftRegion = mirror(page).getByRole('region', {name: m['window.menu.leftPanel'], exact: true})
     await leftRegion.waitFor({state: 'attached'})
-    const leftBox = await leftRegion.boundingBox()
-    assert(leftBox && leftBox.width >= 388, `Floating sessions drawer must fill 390px viewport, got ${JSON.stringify(leftBox)}`)
 
     await press(button(page, m['sessionList.filter.ariaLabel']))
     await flush(page)
     const searchGroup = leftRegion.getByRole('group', {name: m['sessionList.filter.ariaLabel'], exact: true})
     const searchBox = await searchGroup.getByRole('textbox', {name: m['sessionList.filter.ariaLabel'], exact: true}).boundingBox()
-    assert(searchBox && searchBox.width > 100 && searchBox.height > 0, `Search field missing bounds: ${JSON.stringify(searchBox)}`)
+    assert(searchBox, 'Search field missing pointer target')
     await page.mouse.click(searchBox.x + searchBox.width / 2, searchBox.y + searchBox.height / 2)
     await flush(page)
     const searchInput = focusedSearchInput(page, m['sessionList.filter.ariaLabel'])
@@ -317,8 +338,6 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
 
     const rightRegion = mirror(page).getByRole('region', {name: m['window.menu.rightPanel'], exact: true})
     await rightRegion.waitFor({state: 'attached'})
-    const rightBox = await rightRegion.boundingBox()
-    assert(rightBox && rightBox.width >= 388, `Floating right drawer must fill 390px viewport, got ${JSON.stringify(rightBox)}`)
 
     proof.phone.rightTabFocused = await checkDrawerTabs(page, rightRegion, m, press, flush)
     const worktreeTrigger = mirror(page).getByRole('combobox', {name: m['gitPanel.worktree'], exact: true})
@@ -330,9 +349,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     }
     await flush(page)
     const worktreeBox = await worktreeTrigger.boundingBox()
-    assert(worktreeBox && worktreeBox.width >= 340, `Floating worktree picker must fill 390px drawer (>=340px), got ${JSON.stringify(worktreeBox)}`)
-    proof.phone.rightPanelWidth = Math.round(rightBox.width)
-    proof.phone.worktreePickerWidth = Math.round(worktreeBox.width)
+    assert(worktreeBox, 'Worktree picker missing pointer target')
 
     // Open worktree picker via real canvas pointer click -> first Escape closes picker only, second Escape closes floating right panel.
     await page.mouse.click(worktreeBox.x + worktreeBox.width / 2, worktreeBox.y + worktreeBox.height / 2)

@@ -79,6 +79,7 @@ jobs:
       CARGO_INCREMENTAL: '0'
       CODENOMAD_PROFILE: trial-rune-ci
       RUST_BACKTRACE: '1'
+      COLD_SWITCH_TEST: launcher::cold_switch_tests::cold_open::cold_switch_shares_one_window_and_keeps_the_checkout_catalogue
     defaults:
       run:
         shell: bash
@@ -141,7 +142,15 @@ jobs:
       - name: Run Rust workspace tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |
-          cargo test --locked --workspace --no-fail-fast
+          cargo test --locked --workspace --no-fail-fast -- --exact --skip "$COLD_SWITCH_TEST"
+      - name: Measure cold session switch without competing workspace tests
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
+        run: |
+          unset RUNE_BENCH_BASELINE
+          # An exact filter with zero matching tests exits successfully.
+          cargo test --locked --workspace --bin codenomad-rune "$COLD_SWITCH_TEST" -- --exact --show-output \
+            | tee "$RUNNER_TEMP/cold-switch.log"
+          grep -Fq 'cold switch first transcript=' "$RUNNER_TEMP/cold-switch.log"
       - name: Build native Rune and fixture binaries
         id: build_native
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}

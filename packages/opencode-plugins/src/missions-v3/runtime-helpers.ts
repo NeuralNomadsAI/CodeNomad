@@ -110,6 +110,10 @@ export class MissionNativeBridge {
     return this.goalBridge.observeActivation(mission, live)
   }
 
+  noteForeignActivation(mission: MissionDocV3, live: Goal.State): Promise<MissionDocV3 | undefined> {
+    return this.goalBridge.noteForeignActivation(mission, live)
+  }
+
   checkChildWake(doc: MissionDocV3, active: Goal.State) {
     return this.goalBridge.checkChildWake(doc, active)
   }
@@ -145,8 +149,9 @@ export class MissionNativeBridge {
     mission: MissionDocV3,
     prefetchedLive?: Goal.State | null | "unavailable",
     recovery?: { boot?: string },
+    adoptActive = false,
   ): Promise<ArmGoalResult> {
-    return this.goalBridge.armGoal(mission, prefetchedLive, recovery)
+    return this.goalBridge.armGoal(mission, prefetchedLive, recovery, adoptActive)
   }
 
   readControlGoal(mission: MissionDocV3) {

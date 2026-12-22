@@ -129,8 +129,8 @@ impl Select {
         let items = options
             .iter()
             .map(|o| {
-                let s = o.as_ref().to_owned();
-                SelectOption::new(&s, &s)
+                let s = o.as_ref();
+                SelectOption::new(s, s)
             })
             .collect();
         Self::base(key.as_ref().to_owned(), items, false)
@@ -314,11 +314,7 @@ impl Select {
     pub fn selected_index(mut self, index: Option<usize>) -> Self {
         self.selected_index = index;
         if let Some(opt) = index.and_then(|idx| self.options.get(idx)) {
-            self.current = Some(if self.match_by_id {
-                opt.id.clone()
-            } else {
-                opt.label.clone()
-            });
+            self.current = Some(opt.id.clone());
         }
         self
     }
@@ -400,76 +396,57 @@ impl Select {
         self
     }
 
-    fn is_selected(&self, index: usize) -> bool {
-        if let Some(sel) = self.selected_index {
-            return sel == index;
-        }
-        let Some(cur) = self.current.as_deref() else {
-            return false;
-        };
-        let opt = &self.options[index];
-        if self.match_by_id {
-            opt.id == cur
-        } else {
-            opt.label == cur
-        }
+    fn is_selected(&self, index: usize, id: &str) -> bool {
+        self.selected_index
+            .map_or_else(|| self.current.as_deref() == Some(id), |sel| sel == index)
     }
 
-    fn resolved_current_label(&self) -> Option<String> {
-        if let Some(explicit) = &self.current_label {
-            return Some(explicit.clone());
+    fn resolved_current_label(&self) -> Option<&str> {
+        if let Some(explicit) = self.current_label.as_deref() {
+            return Some(explicit);
         }
-        if let Some(sel) = self.selected_index
-            && let Some(opt) = self.options.get(sel)
-        {
-            return Some(opt.label.clone());
+        if let Some(opt) = self.selected_index.and_then(|sel| self.options.get(sel)) {
+            return Some(opt.label.as_str());
         }
         let cur = self.current.as_deref()?;
         if self.match_by_id {
             self.options
                 .iter()
                 .find(|opt| opt.id == cur)
-                .map(|opt| opt.label.clone())
+                .map(|opt| opt.label.as_str())
         } else {
-            Some(cur.to_owned())
+            Some(cur)
         }
     }
 
-    fn resolved_keys(&self) -> (String, String, String, String) {
+    fn resolved_keys(&mut self) -> (String, String) {
         let trigger_key = self
             .trigger_key
-            .clone()
+            .take()
             .unwrap_or_else(|| format!("{}-trigger", self.key));
         let popover_key = self
             .popover_key
-            .clone()
+            .take()
             .unwrap_or_else(|| format!("{}-content", self.key));
-        let list_key = self.list_key.clone().unwrap_or_else(|| "rows".to_owned());
-        let name = self
-            .label
-            .clone()
-            .unwrap_or_else(|| self.placeholder.clone());
-        (trigger_key, popover_key, list_key, name)
+        (trigger_key, popover_key)
     }
 
-    fn build_trigger_inner(
-        &mut self,
-        trigger_key: &str,
-        popover_key: &str,
-        name: &str,
-        open: bool,
-    ) -> El {
+    fn build_trigger_inner(&mut self, trigger_key: String, popover_key: String, open: bool) -> El {
         let dark = layout::dark();
         let t = tokens(dark);
+        let custom_trigger = self.trigger.take();
+        let leading = self.leading.take();
+        let font = self.trigger_font.take();
+        let name = self.label.as_deref().unwrap_or(self.placeholder.as_str());
         let current_label = self.resolved_current_label();
-        let mut trigger = match self.trigger.take() {
+        let mut trigger = match custom_trigger {
             Some(visual) => wire_trigger_aria(
                 visual,
                 TriggerAria {
-                    key: trigger_key.to_owned(),
+                    key: trigger_key,
                     label: name,
-                    current: current_label.as_deref(),
-                    controls: Some(popover_key.to_owned()),
+                    current: current_label,
+                    controls: Some(popover_key),
                     open,
                     disabled: self.disabled,
                     disabled_reason: self.disabled_reason.as_deref(),
@@ -478,21 +455,16 @@ impl Select {
                 },
             ),
             None => {
-                let display = current_label
-                    .as_deref()
-                    .unwrap_or(self.placeholder.as_str());
-                let font = self
-                    .trigger_font
-                    .clone()
-                    .unwrap_or_else(|| t.text(TextRole::Body));
+                let display = current_label.unwrap_or(self.placeholder.as_str());
+                let font = font.unwrap_or_else(|| t.text(TextRole::Body));
                 field_trigger_el(FieldTriggerChrome {
                     dark,
-                    key: trigger_key.to_owned(),
+                    key: trigger_key,
                     label: name,
                     display,
-                    current: current_label.as_deref(),
-                    controls: Some(popover_key.to_owned()),
-                    leading: self.leading.take(),
+                    current: current_label,
+                    controls: Some(popover_key),
+                    leading,
                     width: self.width,
                     height: self.height,
                     fill: self.fill,
@@ -519,27 +491,17 @@ impl Select {
             }
             if self.step_closed
                 && !open
-                && let Some(choose) = self.choose.clone()
+                && let Some(choose) = self.choose.take()
             {
-                let step_opts = self
-                    .options
-                    .iter()
-                    .map(|o| {
-                        (
-                            if self.match_by_id {
-                                o.id.clone()
-                            } else {
-                                o.label.clone()
-                            },
-                            o.disabled,
-                        )
-                    })
+                let step_opts = std::mem::take(&mut self.options)
+                    .into_iter()
+                    .map(|o| (o.id, o.disabled))
                     .collect();
                 trigger = attach_closed_step(
                     trigger,
                     step_opts,
                     self.selected_index,
-                    self.current.clone(),
+                    self.current.take(),
                     choose,
                 );
             }
@@ -547,42 +509,27 @@ impl Select {
         trigger
     }
 
-    fn build_overlay_inner(
-        &mut self,
-        trigger_key: &str,
-        popover_key: &str,
-        list_key: &str,
-        name: &str,
-        layers: &mut Vec<El>,
-    ) {
+    fn build_overlay_inner(mut self, trigger_key: &str, popover_key: String, layers: &mut Vec<El>) {
         let dark = layout::dark();
         let t = tokens(dark);
         let opt_font = t.text(TextRole::Body);
-        let count = self.options.len();
-        let initial_focus = (0..count)
-            .find(|&i| !self.options[i].disabled && self.is_selected(i))
-            .or_else(|| self.options.iter().position(|o| !o.disabled));
+        let options = std::mem::take(&mut self.options);
+        let count = options.len();
+        let initial_focus = options
+            .iter()
+            .enumerate()
+            .find_map(|(i, opt)| (!opt.disabled && self.is_selected(i, &opt.id)).then_some(i))
+            .or_else(|| options.iter().position(|o| !o.disabled));
+        let list_key = self.list_key.take().unwrap_or_else(|| "rows".to_owned());
         let mut list = col()
-            .key(list_key.to_owned())
+            .key(list_key)
             .full_width()
             .min_w(0.0)
             .padding(4.0)
             .items_stretch();
-        let mut options = std::mem::take(&mut self.options);
-        for (i, opt) in options.iter_mut().enumerate() {
-            let selected = self.selected_index.map_or_else(
-                || {
-                    self.current.as_deref().is_some_and(|cur| {
-                        if self.match_by_id {
-                            opt.id == cur
-                        } else {
-                            opt.label == cur
-                        }
-                    })
-                },
-                |sel| sel == i,
-            );
-            let opt_key = opt.key.clone().unwrap_or_else(|| format!("option{i}"));
+        for (i, opt) in options.into_iter().enumerate() {
+            let selected = self.is_selected(i, &opt.id);
+            let opt_key = opt.key.unwrap_or_else(|| format!("option{i}"));
             let (fill, _) = option_row_colors(dark, selected, false, opt.disabled);
             let mut item = row()
                 .full_width()
@@ -593,11 +540,11 @@ impl Select {
                 .gap(8.0)
                 .center_y()
                 .fill(fill);
-            if let Some(leading) = opt.leading.take() {
+            if let Some(leading) = opt.leading {
                 item = item.child(leading);
             }
             item = item.child(
-                text(opt.label.clone())
+                text(&opt.label)
                     .font(opt_font.clone())
                     .color(t.color(if opt.disabled {
                         "text-muted"
@@ -622,7 +569,7 @@ impl Select {
             }
             // Same row wiring as headless::Select / Kit Select, with app-owned option keys
             // and `.autofocus()` on the selected (or first enabled) option for `Cx::web_focus()`.
-            let mut option = ListboxItem::new(&opt.id, &opt.label)
+            let mut option = ListboxItem::new(opt.id.as_str(), opt.label)
                 .disabled(opt.disabled)
                 .visual(item)
                 .build_virtual_option(i, count, selected)
@@ -632,13 +579,8 @@ impl Select {
                 if initial_focus == Some(i) {
                     option = option.autofocus();
                 }
-                let chosen = if self.match_by_id {
-                    opt.id.clone()
-                } else {
-                    opt.label.clone()
-                };
                 if let Some(press) =
-                    option_press_handler(self.state_lens.clone(), self.choose.clone(), i, chosen)
+                    option_press_handler(self.state_lens.clone(), self.choose.clone(), i, opt.id)
                 {
                     option = option.chain_on_press(press);
                 }
@@ -646,6 +588,7 @@ impl Select {
             list = list.child(option);
         }
 
+        let name = self.label.as_deref().unwrap_or(self.placeholder.as_str());
         let mut popover = overlay_surface(popover_key, name)
             .focus_group()
             .focus_return(trigger_key.to_owned())
@@ -659,11 +602,7 @@ impl Select {
             let min_menu_w = self.width.max(160.0);
             popover.min_w(min_menu_w).max_w(min_menu_w.max(384.0))
         };
-        if let Some(close) = compose_state_tx(
-            self.state_lens.clone(),
-            self.close.take(),
-            SelectEvent::Close,
-        ) {
+        if let Some(close) = compose_state_tx(self.state_lens, self.close, SelectEvent::Close) {
             popover = Dismiss::modal_handler(scrim_key(&self.key), close).mount_anchored(
                 popover,
                 trigger_key,
@@ -683,9 +622,9 @@ impl Select {
     /// Builds only the wired trigger element without mounting any overlay (for split rendering
     /// paired with [`Self::build_overlay`] using the same `key`).
     pub fn build_trigger(mut self) -> El {
-        let (trigger_key, popover_key, _, name) = self.resolved_keys();
+        let (trigger_key, popover_key) = self.resolved_keys();
         let open = self.open && !self.disabled;
-        self.build_trigger_inner(&trigger_key, &popover_key, &name, open)
+        self.build_trigger_inner(trigger_key, popover_key, open)
     }
 
     /// Pushes only the anchored listbox overlay into `layers` (for split rendering or externally
@@ -694,19 +633,21 @@ impl Select {
         if self.disabled || !self.open {
             return;
         }
-        let (trigger_key, popover_key, list_key, name) = self.resolved_keys();
-        self.build_overlay_inner(&trigger_key, &popover_key, &list_key, &name, layers);
+        let (trigger_key, popover_key) = self.resolved_keys();
+        self.build_overlay_inner(&trigger_key, popover_key, layers);
     }
 
     /// Builds the unified trigger element and, while open and enabled, pushes the anchored
     /// listbox overlay into `layers`.
     pub fn build(mut self, layers: &mut Vec<El>) -> El {
-        let (trigger_key, popover_key, list_key, name) = self.resolved_keys();
+        let (trigger_key, popover_key) = self.resolved_keys();
         let open = self.open && !self.disabled;
-        let trigger = self.build_trigger_inner(&trigger_key, &popover_key, &name, open);
         if open {
-            self.build_overlay_inner(&trigger_key, &popover_key, &list_key, &name, layers);
+            let trigger = self.build_trigger_inner(trigger_key.clone(), popover_key.clone(), true);
+            self.build_overlay_inner(&trigger_key, popover_key, layers);
+            trigger
+        } else {
+            self.build_trigger_inner(trigger_key, popover_key, false)
         }
-        trigger
     }
 }

@@ -1,19 +1,6 @@
 use super::*;
-use crate::icons::PLUS;
+use crate::{icons::PLUS, test_ui::find_node as find_a11y_node};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
-
-fn find_a11y_node<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"] == key {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y_node(child, key))
-}
 
 #[test]
 fn intents_expose_only_their_own_accessible_state() {

@@ -14,6 +14,36 @@ Direct threads provide a short, human-facing messaging layer above raw session t
 - Schedule carrier sessions (`opencode_wire::is_carrier_session`) and unowned locations are refused.
 - Agents act only through the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
 
+## Why is a conversation missing from Direct?
+
+Open **Direct** and select **All**. The inbox lists threads on the active
+backend. A session gets its first thread when the agent publishes a Direct
+message. The [publish route](../packages/server-rs/src/direct/routes.rs)
+saves each new message, emits `direct.threadUpdated`, then notifies Web Push and the
+[optional Telegram bridge](TELEGRAM_BRIDGE.md).
+
+Follow `ses_orion_a` and `ses_orion_b` in the
+[routing fixture](../packages/server-rs/src/direct/tests.rs). Both publish
+under the label `Orion`. They get different thread IDs. Without a `threadId`,
+[`publish_agent_message`](../packages/server-rs/src/direct/store.rs) reuses
+the thread for the same session, so B's second message goes to B. If B
+explicitly supplies A's thread ID, the server refuses the publication.
+Replying to A sends one prompt to `ses_orion_a`.
+
+If a thread appears only under **All**, check its summary in
+`GET /api/direct/threads`. The [inbox](../packages/rune-app/src/shell/direct/view.rs)
+filters on `needsReply` alone.
+
+| Field | What changes it |
+|---|---|
+| `unreadCount` | Counts agent messages after `lastReadMessageId`. A read receipt advances this position. Saving a new user reply moves it to that reply, even while delivery is pending. |
+| `needsReply` | The latest [question or decision](../packages/server-rs/src/direct/model.rs) in the retained messages keeps the thread in **Needs reply** until a subsequent user reply has status `delivered`. |
+
+An unread status update alone appears only under **All**. A question can
+still need a reply after the unread count drops to zero. In the
+[lost-response case](#did-the-reply-reach-the-session), the question stays
+in **Needs reply** until the retry confirms delivery.
+
 ## User HTTP and SSE contract
 
 Authenticated local callers and paired remote clients (`auth_types::in_catalog`) consume:
@@ -76,7 +106,32 @@ session outside the owned project after the environment PUT stops that POST.
 ## Rune shell UI
 
 - `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
-- The floating panel (bottom sheet on mobile viewports `<= 720 px`) integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry (scoped to matching text, `inReplyTo`, and `sourceRef`, and reconciled when a refreshed thread already shows the persisted reply), and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
+- The desktop floating panel is draggable by its header and horizontally resizable from its left and right edges (`FloatingWindow`, clamped inside the viewport with double-click width reset, positioned on the trigger edge in LTR and RTL; bottom sheet on mobile viewports `<= 720 px`). From a thread, Back or `Escape` returns to the inbox. `Escape` there closes the panel and restores focus to the active trigger. Each thread keeps its draft across view switches and panel closes. See [reply identity](#is-the-second-ok-a-retry) and [read receipts](#a-new-message-arrives-before-the-read-receipt).
+- Each message card marks authorship with a colored user/agent icon (`message-user-border` vs `message-assistant-border`, carrying the localized speaker name as its accessible label) before the badges and timestamp. Agent messages use `surface-canvas`, and user messages blend `message-user-bg` at 50% over `surface-canvas` with a bottom hairline divider.
+
+### Is the second OK a retry?
+
+In the [reply fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
+send `OK` to Q1 and lose the HTTP response. While that attempt is unresolved,
+[`submit_draft_reply`](../packages/rune-app/src/shell/direct.rs) reuses its
+`clientMessageId` only for the same thread, trimmed text, `inReplyTo` and
+`sourceRef`. If Q2 arrives, sending `OK` to Q2 gets a fresh ID. A quick
+choice tracks retries by thread, question and choice ID.
+
+After a transport error, find the user message with the attempted ID in the
+refreshed thread. Once the local send finishes, `reconcile_pending_with_cached_thread`
+uses the recorded delivery status:
+
+| Status | Draft and retry behavior |
+|---|---|
+| `pending` | Keep the draft, error and retry IDs. |
+| `failed` | Retire the draft retry ID and clear matching text. The [message's Retry button](../packages/rune-app/src/shell/direct/view.rs) reuses its saved payload and ID. Keep the error and the choice retry ID. |
+| `delivered` | Retire the matching retry ID. For a draft reply, clear matching text and the thread's send error. A later identical free-form message gets a fresh ID. |
+
+Preserve edits whose trimmed text differs from the submitted text. On
+`409 Conflict`, [send handling](../packages/rune-app/src/shell/direct/sync.rs)
+retires the conflicting ID and requests a refresh on the active backend.
+For the check before another native prompt, follow [server delivery](#did-the-reply-reach-the-session).
 
 ### Switching threads during a read
 

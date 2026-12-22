@@ -1,42 +1,99 @@
 # Debugging state transitions
 
-Find the last user action, then identify the state that authorized it. For a late result, compare the server, checkout, session, window, operation ID and revision as applicable at both request and publication. Switching from A to B and back to A can produce the same visible address with a different owner.
+Start with the decision that went wrong. A window owns the current edit or
+reading position, the server verifies scope, and the system performing a
+write supplies the evidence that it took effect. These can change independently.
+Use the [architecture map](architecture.md) to locate each owner.
 
-Start with the closest case below. Each row links to a developer guide and a regression fixture. Reproduce the triggering order and the opposite order, count external effects, then check what the user can do after reloading. Keep the fixture link current when splitting a module. See [quality investigations](QUALITY.md) for measurements and [test conventions](TEST_CONVENTIONS.md) for drivers.
+| Symptom | First question |
+|---|---|
+| A result overwrote newer work | [Does the result still belong here?](#does-the-result-still-belong-here) |
+| A row vanished or a control stayed enabled | [What did the read cover?](#what-did-the-read-cover) |
+| A retry duplicated an effect or stayed blocked | [What actually committed?](#what-actually-committed) |
+| An event disappeared during a handoff | [Who can finish the operation?](#who-can-finish-the-operation) |
+| A check passed but the user is stuck | [What did the user reach?](#what-did-the-user-reach) |
 
-## Editing and navigation
+Change one fact while the operation is pending. Run the reverse order too.
+Compare the effect at its owner, the state visible after recovery and the
+next action available to the user. Count writes separately from reads.
 
-| Where to start | Change while an operation is pending | Expected result and regression case |
-|---|---|---|
-| [Composer](DESKTOP_SPEECH.md#where-a-late-dictation-result-goes) | With a file attached, start dictation, edit the draft and switch from A to B and back. | A retains the edits and attachment. The late transcript is discarded. Compare [cold switching](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs) with [editing in place](../packages/rune-app/src/composer/gesture_tests.rs). |
-| [Reading position](SESSION_HISTORY_NAVIGATION.md#a-search-result-moves-after-a-filter-change) | Change the filter after centering a search hit. Cancel the jump with and without a manual scroll before cancellation. | Cancellation preserves the measured position only while the jump still owns it. [Passage tests](../packages/rune-app/src/chat/reading/passage_tests.rs) |
-| [Git work item links](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree) | Recreate a linked branch and keep another branch at the same commit. | The recreated branch is omitted from the list and conflicts on lookup. The other link survives. [Branch listing](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs) |
-| [Launcher updates](TAURI_UPDATER.md#a-desktop-update-is-visible-but-installation-is-unavailable) | Check for updates with no backend, then with an offline saved server selected. | Both can show an offer. Only the first case can confirm installation from that check. [Offline selection](../packages/rune-app/src/launcher/desktop_updates/tests.rs) |
-| [Settings](SETTINGS.md#when-a-sidecar-disappears-after-delete) | Lose the deletion receipt, then compare a partial SideCar list with a complete one showing the same tools. | Only the complete read can confirm absence. [SideCar readback](../packages/rune-app/src/settings/sidecars/tests/audit.rs) and [tab closure](../packages/rune-app/src/workspace/state/tests/tabs/sidecar.rs) |
+## Does the result still belong here?
 
-## Background work and ownership
+Compare the target **and** the operation that captured it. A switch from A
+to B and back can restore the same path or text under a new owner. A result
+can release its own busy state even when it has lost permission to edit.
 
-| Where to start | Race to reproduce | Expected result and regression case |
-|---|---|---|
-| [Shared client](STREAMING.md#execution-ended-but-the-last-message-is-incomplete) | End execution with text still pending or while the user is reading older history. | Check the final text and tool status when the reader reaches the live end. [Late results](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs) |
-| [Desktop plugin readiness](OPENCODE_COMPATIBILITY.md#history-works-in-one-checkout-but-fails-in-another) | Replace a request or acknowledgement while a previous writer cleans up. | Cleanup only removes files belonging to that writer. [Ownership collisions](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts) |
-| [Missions](MISSIONS_NATIVE_CONTRACTS.md#git-trigger-racing-with-a-manual-pass-or-rule-edit) | Start a manual pass during a branch read, or replace the rule before the read returns. | The manual pass leaves the event pending. A superseded rule cannot run its command or advance the replacement's checkpoint. [Schedule races](../packages/opencode-plugins/src/missions-v3/events-schedule.test.ts) |
-| [Desktop profiles](DESKTOP_DATA_PROFILES.md#deleting-a-profile-while-another-launch-opens-it) | Request deletion while another process opens the profile. | Check which process acquired the window lock first. Recheck availability after close. [Selection and presence](../packages/rune-app/src/platform/data_profiles/selection/tests.rs) |
-| [Workspace search](SESSION_HISTORY_QUERIES.md#workspace-search-publication-and-continuations) | Move a session while ranking results, or exhaust the scan budget during setup. | Revalidate placement before publishing. A continuation must make progress or require a restart. [Ranked publication](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked.test.ts) |
-| [Event relay](CACHE_REFRESH_CONVENTIONS.md#event-relay-ordering-and-recovery) | Close a workspace while an older delivery is queued and one workspace remains. | The fast path respects pending work. Check ordering, missing events and duplicate actions. [Concurrent delivery](../packages/server-rs/src/events/bridge/tests/lanes_load.rs) |
+| Decision | Counterexample to reproduce |
+|---|---|
+| [Composer: insert dictated text](DESKTOP_SPEECH.md#where-a-late-dictation-result-goes) | [Switch away and back](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs) or [edit in place](../packages/rune-app/src/composer/gesture_tests.rs). Keep the newer draft and attachment when the transcript arrives. |
+| [Navigation: center a search hit](SESSION_HISTORY_NAVIGATION.md#a-search-result-moves-after-a-filter-change) | Cancel after a filter change, then repeat with a manual scroll. The [reading position](../packages/rune-app/src/chat/reading/passage_tests.rs) belongs to the last gesture. |
+| [Files and Git: offer a linked branch](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree) | Recreate one of [two branches at the same commit](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs). Only the surviving link remains valid. |
+| [History search: publish a ranked page](SESSION_HISTORY_QUERIES.md#workspace-search-publication-and-continuations) | Move a session while ranking. [Recheck placement](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked.test.ts) before publishing. A continuation must advance or require a restart. |
 
-## Controls and verification
+For a connection change, distinguish [the tab displaying an attachment](RUNE.md#when-attachment-names-appear-before-their-thumbnails)
+from [the connection granting access](RUNE.md#which-tabs-lose-access-when-a-connection-expires).
+The [two-server fixture](../packages/rune-app/src/chat/media/binding_tests/connections.rs)
+expires one connection while the other tab is active.
 
-| Where to start | Boundary | Expected result and regression case |
-|---|---|---|
-| [Shared controls](RUNE.md#deletion-dialog-actions-with-a-long-title) | Open a deletion dialog with a long session title. | Both actions remain reachable. Check the actual controls with keyboard and pointer. [Dialog actions](../crates/rune-theme-codenomad/src/shell/dialogs.rs) |
-| [Native fixtures](NATIVE_FIXTURES.md#when-a-fixture-child-exits-zero-with-malformed-jsonl) | A child exits successfully but writes malformed JSONL after completion. | Reject the receipt. For an early exit, inspect the last recorded stage. [Runner diagnostics](../scripts/native-fixture-diagnostics.test.mjs) |
+## What did the read cover?
 
-## Follow a result across layers
+A partial result can establish presence. To act on absence, identify the
+exact owner covered by a successful read and check for newer events. Compare
+the [display snapshot and the read that authorizes the action](CACHE_REFRESH_CONVENTIONS.md#common-rules).
 
-- **A prompt may have arrived.** [Trace the attempted message ID](PROMPT_DELIVERY.md) through the command channel, proxy, HTTP response and native history. Compare the two arrival orders before deciding whether the user can send again.
-- **A draft changes during a save.** [Trace a desktop draft through restart](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart). First supersede a save in one window, then compare preference repair and an explicit clear in a second window.
-- **A calendar write succeeds but the page order expires.** [Trace the continuation requests](MISSIONS.md#a-calendar-write-succeeds-but-the-page-order-expires) for 50 and 51 calendars. Count the mutation once across all attempts.
-- **Git status reaches the entry limit.** [Compare 8,192 entries with 8,193](FILES_PANEL.md#when-git-status-reaches-the-entry-limit). Both responses can contain 8,192 rows. Follow the truncation header to the pending discard confirmation.
-- **Only some selected paths moved.** [Trace a bulk Git action](CACHE_REFRESH_CONVENTIONS.md#a-bulk-git-action-spans-several-requests). Count the acknowledged HTTP requests, then compare the refreshed index with the selection before retrying.
-- **An account refresh partly fails.** [Trace both accounts](PROVIDER_ACCOUNTS.md#when-an-account-refresh-partly-fails) through the display cache and quota checks before the next prompt.
+| Decision | Counterexample to reproduce |
+|---|---|
+| [Settings: confirm a SideCar deletion](SETTINGS.md#when-a-sidecar-disappears-after-delete) | Lose the receipt. The same tools can appear in [partial and complete lists](../packages/rune-app/src/settings/sidecars/tests/audit.rs). Only complete coverage confirms absence and permits [closing the tab](../packages/rune-app/src/workspace/state/tests/tabs/sidecar.rs). |
+| [Shared client: settle the transcript](STREAMING.md#execution-ended-but-the-last-message-is-incomplete) | End execution with text still pending or while the user is reading older history. Check [final text and tool state](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs) at the live end. |
+| [Launcher: install an offered update](TAURI_UPDATER.md#a-desktop-update-is-visible-but-installation-is-unavailable) | Compare no selected backend with an [offline saved server](../packages/rune-app/src/launcher/desktop_updates/tests.rs). Both can display the offer. Only the former permits confirmation from that check. |
+
+Across a relay, compare the **same body with different coverage**.
+[Git status at its limit](FILES_PANEL.md#when-git-status-reaches-the-entry-limit)
+can show identical rows while a truncation header revokes a pending action.
+For [account refresh](PROVIDER_ACCOUNTS.md#when-an-account-refresh-partly-fails),
+compare the failing account, a healthy sibling and the next send separately.
+
+## What actually committed?
+
+Separate a known refusal, a confirmed effect and a missing receipt. Keep the
+attempt identity until the owner settles it. The next safe action depends
+on the operation:
+
+| Operation | After a lost or partial response |
+|---|---|
+| [Ordinary prompt](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt) | Look for the attempted ID in native history or the inbox. [Keep as draft](SESSION_RECOVERY.md#unconfirmed-sends) can release the hold after verified absence and idle activity. It never resends. |
+| [Direct reply](DIRECT_CHANNEL.md#did-the-reply-reach-the-session) | Retry with the same client ID. The server checks the recorded native message before deciding whether another POST is safe. |
+| [File save](RUNE.md#settling-a-file-save-after-put) | Compare disk bytes with the submitted snapshot. Preserve later edits even when the submitted version reached disk. |
+| [Calendar change](MISSIONS.md#a-calendar-write-succeeds-but-the-page-order-expires) | An expired page order can restart the inventory read. Count one mutation across the pages. |
+| [Bulk Git action](CACHE_REFRESH_CONVENTIONS.md#a-bulk-git-action-spans-several-requests) or [session deletion](SESSION_RECOVERY.md#when-a-bulk-session-deletion-stops-midway) | Record acknowledged items, the failing request and untouched work separately. Recheck the remaining targets before retrying. |
+
+## Who can finish the operation?
+
+Trace which participant claimed the work, which one can observe the effect
+and which one may release the claim. Reverse the order of handoff and cleanup.
+
+| Decision | Counterexample to reproduce |
+|---|---|
+| [Plugin readiness: remove a receipt](OPENCODE_COMPATIBILITY.md#history-works-in-one-checkout-but-fails-in-another) | [Replace a file during cleanup](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts). The departing writer may remove only its own files. |
+| [Missions: advance a schedule](MISSIONS_NATIVE_CONTRACTS.md#git-trigger-racing-with-a-manual-pass-or-rule-edit) | During a [branch read](../packages/opencode-plugins/src/missions-v3/events-schedule.test.ts), a manual pass leaves the event pending. A superseded rule loses both dispatch and checkpoint authority. |
+| [Desktop: delete a profile](DESKTOP_DATA_PROFILES.md#deleting-a-profile-while-another-launch-opens-it) | Race deletion with window creation. Check [lock ownership](../packages/rune-app/src/platform/data_profiles/selection/tests.rs) before the window appears and again after close. |
+| [Server: deliver queued events](CACHE_REFRESH_CONVENTIONS.md#event-relay-ordering-and-recovery) | Close a workspace with a delivery queued. The remaining workspace must still respect [earlier deliveries](../packages/server-rs/src/events/bridge/tests/lanes_load.rs). Check order and duplicates. |
+
+For [multi-window drafts](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart),
+compare repair within a generation with an explicit clear that invalidates
+older writers. For [Mission recovery](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics),
+distinguish a stored report, native execution and the parent link.
+
+## What did the user reach?
+
+- **Shared controls.** Use a [long deletion title](RUNE.md#deletion-dialog-actions-with-a-long-title).
+  Check which [action](../crates/rune-theme-codenomad/src/shell/dialogs.rs)
+  receives the click, where keyboard focus lands and whether the same action
+  is visible. Cancel before any destructive effect.
+- **Tooling and release checks.** A child can exit successfully with
+  [malformed output](NATIVE_FIXTURES.md#when-a-fixture-child-exits-zero-with-malformed-jsonl).
+  Check the [receipt and last completed stage](../scripts/native-fixture-diagnostics.test.mjs)
+  before trusting the result.
+
+Choose a [measurement](QUALITY.md#choose-a-measurement) or an existing
+[test method](TEST_CONVENTIONS.md) that reaches the disputed decision.

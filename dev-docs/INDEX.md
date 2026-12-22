@@ -3,8 +3,12 @@
 [README](../README.md): installation and usage.
 [architecture](architecture.md): ownership and code locations.
 [AGENTS.md](../AGENTS.md): global rules and binding area-document index.
-[Quality investigations](QUALITY.md): structural checks, three-domain cycles, duplicate code, dependency and performance measurements.
-[Debugging state transitions](TRANSITIONS.md): find the relevant owner, race and regression fixture by symptom.
+
+## Where to start an investigation
+
+- **A result arrived late or a retry looks unsafe:** [identify the decision and its owner](TRANSITIONS.md). Compare the failing order with its counterexample and follow the linked regression case.
+- **A change crosses modules:** [trace the dependency and measure its cost](QUALITY.md). Keep [the decision that another maintainer would have to rediscover](QUALITY.md#what-belongs-in-a-guide).
+- **A feature stops partway through:** start with the last observable result below, then follow the owning guide.
 
 ## From desktop launch to the first reply
 
@@ -27,11 +31,14 @@ start at the last result you can confirm.
 - [Worktree/session placement](WORKTREE_SESSION_PLACEMENT.md): follow the [composer selection](PROJECTS.md#moving-a-conversation-to-another-worktree), [family move and rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees) and [rebinding in another window](SESSION_RECOVERY.md#rebinding-after-a-worktree-move).
 - What changes on the next send? Follow [client instructions](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch), [an environment override in two sessions](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change) and [a memory saved in another conversation](AGENT_MEMORY.md#two-conversations-after-a-save).
 - [Session environment](SESSION_ENVIRONMENT.md): server-only execution-host snapshots, fresh profile reads at admission and fail-closed per-send synchronization.
+- [Agent picker](RUNE.md#why-can-a-root-session-still-offer-explore): check why a root session offers Explore and which agent was saved if the model change failed.
 - [Prompt delivery](PROMPT_DELIVERY.md): trace Send from the composer to OpenCode, distinguish local backpressure from the inbox and resolve conflicting delivery evidence.
 - Prompt history: [recall a rejected prompt while keeping a new draft](PROMPT_DELIVERY.md#recalling-a-rejected-prompt) and [trace a delayed write to its project](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.
 - [Direct channel](DIRECT_CHANNEL.md): canonical session-bound threads, idempotent round-trip delivery, typed client contract and `tools.codenomad.direct`.
 - [Native Telegram bridge](TELEGRAM_BRIDGE.md): host-only Bot API adapter, one-time pairing codes, per-chat revocable principals and bidirectional Direct thread mirroring.
+- [Native Discord bridge](DISCORD_BRIDGE.md): host-only Gateway/REST Bot adapter, one-time pairing codes, per-channel revocable principals and bidirectional Direct thread mirroring.
+- [Native Slack bridge](SLACK_BRIDGE.md): host-only Socket Mode and Web API adapter, dual OS-protected credentials, one-time DM pairing, per-DM revocable principals and Slack-thread Direct mirroring.
 - [Web Push](WEB_PUSH.md): principal-bound VAPID / `aes128gcm` push alerts, opaque route tokens, SSRF-hardened delivery and instant device revocation.
 - [Session recovery](SESSION_RECOVERY.md): reconciling saved activity with native state and [restoring drafts and attachments across desktop windows](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
 - [Cache refresh conventions](CACHE_REFRESH_CONVENTIONS.md): display snapshots, invalidation and authoritative mutation reads.
@@ -67,6 +74,7 @@ start at the last result you can confirm.
 - [Files panel](FILES_PANEL.md): workspace editing, Git changes/history and preview lifecycle. Follow a save through the [editor check](FILES_PANEL.md#saving-a-source-file), [server write](architecture.md#conditional-file-write-path) and [draft recovery](RUNE.md#settling-a-file-save-after-put).
 - Git commits: follow [bulk staging](CACHE_REFRESH_CONVENTIONS.md#a-bulk-git-action-spans-several-requests), [the commit controls](RUNE.md#staging-and-replacing-a-commit-in-changes), [subfolder checks](FILES_PANEL.md#committing-from-a-root-or-subfolder) and [branch replacement](architecture.md#git-commit-replacement-path).
 - [Questions and permissions](NATIVE_INTERRUPTION_UX.md): [reply to a Form](NATIVE_INTERRUPTION_UX.md#replying-to-a-native-form), [review a patch](RUNE.md#reviewing-a-permission-patch) and [recover pending requests](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect).
+- [An empty request dock still blocks tab closure](NATIVE_INTERRUPTION_UX.md#the-dock-is-empty-but-the-active-tab-still-cannot-close): trace an unfinished answer or denial reason after signing in again.
 - [Keyboard shortcuts](HOTKEYS.md): the shortcut catalog, recording and dispatch.
 - [Provider accounts](PROVIDER_ACCOUNTS.md): native account selection, usage credentials and bounded quota/rotation policy.
 - [Plugin controls](PLUGIN_CONTROLS.md): adding and removing plugin sources, explicit Global/Project activation, versions and native package check/update.

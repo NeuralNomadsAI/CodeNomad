@@ -2,31 +2,24 @@
 
 ## Common rules
 
-- Retain the last successful display snapshot during passive reads. Surface
-  explicit-operation failures and keep Retry available.
-- Share concurrent reads of the same identity where their authority matches.
-  Coalesce invalidation during a flight into one pending follow-up; an expired
-  TTL marks data stale for its next demand.
-- Fence publication by attachment, target and request generation. Release
-  busy state by request identity even when a result has lost authority.
-- A confirmed mutation must be visible to its next dependent read. Use fresh
-  ownership and transactional checks to authorize reads and writes.
-- A collection update preserves the user's selection, open state, keyboard
-  target and inline actions by stable identity.
-- Rune Preferences keeps optimistic choices and write settlement separate from
-  owner snapshots. Reattachment preserves an admitted write as a barrier only
-  at the same address with a matching nonempty attested server identity and
-  unrevoked attestation on the replacement client. Otherwise the document
-  resets. Reads and edits wait for the barrier to settle, then a fresh read
-  precedes queued edits. Reconcile uncertain choices against the admitted
-  server and document (`packages/rune-app/src/settings/preferences/`).
-- Preferences and conditional Missions writes share the `config/ui` write
-  barrier. A Missions write waits while the Preferences document is busy;
-  while the Missions write is in flight, the document defers new operations.
-  When the Missions result invalidates the snapshot, an authoritative read
-  publishes before the next Preferences patch
-  (`packages/rune-app/src/settings/preferences/sync.rs`,
-  `packages/rune-app/src/settings/preferences/document/runtime.rs`).
+Separate three decisions when a refresh races a user action:
+
+| Decision | Evidence required | Example |
+|---|---|---|
+| What can stay visible? | Keep the last successful display during passive refresh while its owner remains valid. Preserve selection, open state, focus and actions by stable identity. | A [stale queue](SESSION_RECOVERY.md#why-can-a-queued-prompt-stay-visible-with-its-actions-disabled) still permits copying. A credential switch clears Usage. |
+| Which result can replace it? | Match attachment, target and request generation. An obsolete request can release only its own busy state. A partial read proves absence only within verified coverage. | [Two Forms on different worktrees](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect) can have different outcomes in one scan. |
+| What can the user change? | Recheck ownership and transaction preconditions. A dependent read must see the confirmed mutation. Surface explicit failures and preserve a safe retry. | [Truncated status](FILES_PANEL.md#when-git-status-reaches-the-entry-limit) revokes an already prepared Git action. |
+
+Share a read only across matching identities and authority. Coalesce
+invalidations during that read into one follow-up. TTL expiry marks the
+entry stale for its next demand.
+
+**Shared writes.** [Preferences reattachment](SETTINGS.md#which-language-choice-survives-a-reconnect)
+preserves a write barrier only for the same verified owner. Preferences and
+conditional Missions writes also serialize against each other on `config/ui`.
+If a Missions write invalidates the snapshot, publish a fresh read before
+the next Preferences patch. Trace [admission](../packages/rune-app/src/settings/preferences/sync.rs)
+and [document settlement](../packages/rune-app/src/settings/preferences/document/runtime.rs).
 
 ## Implementations and limits
 
@@ -226,40 +219,26 @@ older activity read (`packages/rune-app/src/launcher/sessions/`,
 
 ### Returning to a visited conversation
 
-Visit `ses-warm`, scroll mid-history, switch to `ses-a`, then select `ses-warm`
-again ([warm preview](../packages/rune-app/src/launcher/session_switch_ux_tests/warm_preview.rs)).
-Leaving `ses-warm` saves settled rows and its `Bookmark::Message` via
-[`remember`](../packages/rune-app/src/chat/session_cache.rs). Before placement
-replies, [`choose_from_inner`](../packages/rune-app/src/launcher/sessions/select.rs)
-checks `transcript_cache_readable()` and
-[`peek_warm_session`](../packages/rune-app/src/chat/session_cache/store.rs)
-(server identity, project path, workspace, current `HistoryFence` and
-`window_filter`), attaches `ColdSelection.warm` and skips fast-tail prefetch.
+In the [warm preview fixture](../packages/rune-app/src/launcher/session_switch_ux_tests/warm_preview.rs),
+leave a conversation mid-history and return. Compare three moments:
 
-`finish_session_switch` restores `warm.bookmark` synchronously so
-[`pending_selection_view`](../packages/rune-app/src/chat/view.rs) paints
-[`rows_for_preview`](../packages/rune-app/src/chat/transcript.rs) at that
-mid-history offset on the first frame. The history container stays `.inert()`
-above `pending_composer_shell`. Check the usage figures on the incoming rows:
-they should belong to `ses-warm` even while `ses-a` is still bound. File
-chips are static. A pending selection holds back timeline tracking,
-passive observers, local-image lookups and the departing session's permissions.
-
-On placement, [`bind_at`](../packages/rune-app/src/launcher/sessions/bind.rs)
-hydrates the filtered snapshot with `mark_cached_preview` and anchors the
-bookmark; `reader.provisional()` blocks actions requiring live history. In
-[`handle_sync`](../packages/rune-app/src/chat/events/sync.rs), `reader.install`
-lifts provisional state and `reuse_unchanged_rows` keeps equal `Arc<Message>`
-rows. Compare this with [a cold selection](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
-when the previous visit has left the cache.
-
-[`pending_warm_preview`](../packages/rune-app/src/launcher/selection.rs) hides on
-ticket, connection-generation, fence, auth or readability drift, and aborted
-switches restore the active position. Invalidation drops the session on delete or
-`SessionMoved`, the workspace on `WorkspaceEvent::Stopped`, and all warm state on
-`forget_saved`, auth revocation, pairing loss or a sibling window's startup clear
-([multi-window](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)),
-and expires a bound preview on `HistoryFence` expiry or revert.
+1. **Before placement:** the [cache lookup](../packages/rune-app/src/chat/session_cache/store.rs)
+   checks server, project, workspace, history fence and filter. A readable
+   hit skips the [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+   but can still [prefetch the history window](../packages/rune-app/src/launcher/sessions/select.rs).
+   The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
+   bookmark and usage. Keep the preview inert: static file chips, suspended
+   observers, timeline and image reads, and no departing permissions.
+2. **After binding:** the [reader](../packages/rune-app/src/launcher/sessions/bind.rs)
+   is still provisional. Actions requiring live history wait for
+   [synchronization](../packages/rune-app/src/chat/events/sync.rs), which can reuse unchanged rows.
+3. **If the switch aborts:** restore the active position. Check
+   [selection validity](../packages/rune-app/src/launcher/selection.rs) for
+   ticket, connection, auth, readability or history changes. A move or
+   deletion invalidates one session; a stopped workspace loses its entries.
+   Revocation, pairing loss, forgetting saved state or a
+   [sibling clear](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
+   invalidates the warm cache. Revert or history fence expiry also expires a bound preview.
 
 ### Loading older sidebar sessions
 

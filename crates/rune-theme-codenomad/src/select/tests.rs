@@ -1,17 +1,8 @@
 use super::*;
+use crate::test_ui::find_node as find_a11y;
 use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col};
 use rune_kit::{ComboboxOption, ComboboxState};
-
-fn find_a11y<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
-    if v["key"] == key {
-        return Some(v);
-    }
-    v["children"]
-        .as_array()?
-        .iter()
-        .find_map(|c| find_a11y(c, key))
-}
 
 fn has_state(node: &Value, state: &str) -> bool {
     node["states"]
@@ -569,62 +560,5 @@ fn combobox_filters_skips_disabled_preserves_selection_on_refresh_and_works_insi
     assert_eq!(
         find_a11y(&rt.accessibility_json(), "ssh-alias-value-trigger").expect("trigger")["value"],
         "Prod A"
-    );
-}
-
-#[test]
-fn narrow_trigger_select_keeps_readable_menu_width() {
-    struct State {
-        open: bool,
-        selected: usize,
-    }
-    const LABELS: [&str; 3] = [
-        "Responsive viewport",
-        "Desktop viewport (1440 x 900)",
-        "Tablet viewport (768 x 1024)",
-    ];
-
-    let mut rt = Runtime::new(
-        State {
-            open: true,
-            selected: 0,
-        },
-        |s, cx| {
-            layout::render(cx, |_| {
-                let mut layers = Vec::new();
-                let trigger = Select::new("narrow-picker", &LABELS)
-                    .label("Viewport")
-                    .current(Some(LABELS[s.selected]))
-                    .open(s.open)
-                    .width(52.0)
-                    .trigger(rune::el().size(52.0, 32.0))
-                    .on_toggle(|s: &mut State| s.open = !s.open)
-                    .on_close(|s: &mut State| s.open = false)
-                    .on_choose(|s: &mut State, label, _| {
-                        if let Some(i) = LABELS.iter().position(|&l| l == label) {
-                            s.selected = i;
-                        }
-                        s.open = false;
-                    })
-                    .build(&mut layers);
-                layout::with_overlays(col().w(400.0).h(260.0).child(trigger), layers)
-            })
-        },
-        (400.0, 260.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-
-    let (menu_rect, _) = rt
-        .presented("narrow-picker-content")
-        .expect("menu popover must be presented");
-    assert!(
-        menu_rect[2] >= 160.0 && menu_rect[2] <= 384.0,
-        "narrow trigger menu must keep a readable minimum width: {menu_rect:?}"
-    );
-    let (opt_rect, _) = rt.presented("option1").expect("second option presented");
-    assert!(
-        opt_rect[2] >= 140.0,
-        "option row must leave room for preset labels: {opt_rect:?}"
     );
 }

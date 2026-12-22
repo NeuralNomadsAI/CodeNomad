@@ -44,7 +44,8 @@ test.each([
   const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
   try {
     const page = await browser.newPage()
-    page.setDefaultTimeout(3000)
+    const timeout = 3000
+    page.setDefaultTimeout(timeout)
     const url = "https://preview.test/previews/T/"
     await page.route("**/*", route => [url, `${url}next`].includes(route.request().url())
       ? route.fulfill({
@@ -79,6 +80,7 @@ test.each([
                   location.assign("next")
                 }
               }
+              addEventListener("pointerdown", event => console.debug("guest: pointerdown " + event.target.id), true)
               addEventListener("click", handle)
               addEventListener("submit", handle)
             </script>`,
@@ -87,7 +89,8 @@ test.each([
     await page.route(`${url}save`, route => route.fulfill({
       body: "saved", headers: { "Access-Control-Allow-Origin": "null" },
     }))
-    await page.setContent("<iframe></iframe>")
+    // Keep every target visible through both frames so a trusted click needs no nested scrolling after Back.
+    await page.setContent('<iframe width="960" height="540"></iframe>')
     const wrapper = page.frames()[1]
     await wrapper.setContent(`<meta http-equiv="Content-Security-Policy" content="frame-src ${url}"><script>
       window.intents = []
@@ -97,7 +100,7 @@ test.each([
         if (data.action === "load" && window.ready) window.result = {reload: data.reload, intents: intents.slice().sort()}
         if (ports[0]) ports[0].onmessage = () => intents.push("port")
       })
-    </script><iframe sandbox="allow-scripts allow-forms" src="${url}"></iframe>`)
+    </script><iframe width="900" height="480" sandbox="allow-scripts allow-forms" src="${url}"></iframe>`)
     const guest = page.frame({ url })
     await guest.evaluate(() => {
       history.pushState("current", "", location.href)
@@ -116,7 +119,16 @@ test.each([
       if (frame === guest) trace.push(`guest committed ${frame.url()}`)
     })
     if (trigger.startsWith("#")) {
-      await guest.locator(trigger).click()
+      // After Back, Chromium can still route pointer input to the wrapper iframe.
+      // Retry only movement until the guest sees the target, then click once.
+      const target = guest.locator(trigger)
+      const deadline = performance.now() + timeout
+      do {
+        const remaining = deadline - performance.now()
+        if (remaining <= 0) throw new Error(`Guest never received hover on ${trigger} after Back`)
+        await target.hover({ timeout: remaining })
+      } while (!await target.evaluate(el => el.matches(":hover")))
+      await target.click()
     } else {
       const target = trigger === "_self" ? guest : guest.childFrames()[0]
       const navigated = page.waitForEvent("framenavigated", frame => frame === target)

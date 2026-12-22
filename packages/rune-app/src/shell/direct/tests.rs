@@ -34,13 +34,6 @@ fn press_key(rt: &mut Runtime<State>, key: Key) {
     rt.key_up(event);
 }
 
-fn focused_key(rt: &Runtime<State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.focused)
-        .and_then(|e| e.key)
-}
-
 pub(super) fn make_thread(
     id: &str,
     title: &str,
@@ -176,6 +169,11 @@ fn tab_strip_places_direct_between_notifications_and_remote_and_handles_inbox_th
     assert!(is_open(&rt.state));
     assert_eq!(rt.state.shell.direct.view, View::Inbox);
     assert!(rt.find("direct-thread-row-dth_alpha").is_some());
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("Release check") && tree.contains("Ship now?"),
+        "thread row must announce its title and preview: {tree}"
+    );
 
     // Inbox view must never mark a thread read.
     rt.update(|s, tx| {
@@ -227,7 +225,7 @@ fn tab_strip_places_direct_between_notifications_and_remote_and_handles_inbox_th
     press_key(&mut rt, Key::Escape);
     assert!(!is_open(&rt.state));
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some(theme::ANCHOR),
         "closing Direct on desktop must restore focus to its trigger"
     );
@@ -569,7 +567,7 @@ fn collapsed_overflow_menu_shows_direct_counter_and_restores_focus_to_overflow_t
     click(&mut rt, theme::CLOSE_KEY);
     assert!(!is_open(&rt.state));
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some(crate::shell::TAB_STRIP_MENU_TRIGGER),
         "closing Direct while collapsed must return focus to overflow trigger"
     );
@@ -658,7 +656,7 @@ fn collapsed_overflow_menu_uses_direct_as_last_item_without_remote_and_keeps_sep
     press_key(&mut rt, Key::Up);
     assert!(rt.state.shell.tab_strip_menu_open);
     assert_eq!(
-        focused_key(&rt).as_deref(),
+        rt.presented_focus_key(),
         Some("tab-strip-menu-direct"),
         "without Remote Control, Direct must become last_item_key"
     );
@@ -746,7 +744,7 @@ fn round2_read_error_latch_backend_reset_unfocused_escape_stale_read_unbound_and
     // 2. Escape in Thread view steps back to Inbox even when clicking non-focusable content
     // leaves no child control focused (modal trap holds focus on `direct-panel`).
     click(&mut rt, "direct-msg-dmsg_a1");
-    assert_eq!(focused_key(&rt).as_deref(), Some(theme::PANEL_KEY));
+    assert_eq!(rt.presented_focus_key(), Some(theme::PANEL_KEY));
     press_key(&mut rt, Key::Escape);
     assert!(rt.state.shell.direct.opened);
     assert_eq!(
