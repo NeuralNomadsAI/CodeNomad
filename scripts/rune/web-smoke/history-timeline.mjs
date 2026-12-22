@@ -1,117 +1,57 @@
 import assert from 'node:assert/strict'
 import {markerFilters} from '../web-marker-filters.mjs'
 
-// Wait for an atomic [data-rune-a11y] reading of the conversation region and passage geometry,
-// optionally requiring a continuous quiet window across Rune's deferred scroll-mirror flush.
-async function waitTouchMirrorState(page, spec) {
-  return page.evaluate(
-    ({
-      regionName,
-      anchorText,
-      tailText,
-      prevText,
-      loadingText,
-      expectLoading,
-      minAnchorY,
-      requireRevealed,
-      quietMs,
-      unchangedQuietMs,
-      priorAnchorY,
-      timeoutMs,
-    }) =>
-      new Promise(resolve => {
-        const until = performance.now() + timeoutMs
-        let prevY = null
-        let stableSince = 0
-        let sawMove = priorAnchorY === undefined || priorAnchorY === null
-        const rectOf = el => {
-          if (!el) return null
-          const r = el.getBoundingClientRect()
-          return r.width > 0 && r.height > 0 ? {x: r.x, y: r.y, width: r.width, height: r.height} : null
-        }
-        const findText = (container, text) => {
-          const paras = [...container.querySelectorAll('p,[role="paragraph"]')].filter(
-            el => (el.textContent ?? '').trim() === text,
-          )
-          if (paras.length === 1) return paras[0]
-          if (paras.length > 1) return null
-          const leaves = [...container.querySelectorAll('*')].filter(
-            el => el.childElementCount === 0 && (el.textContent ?? '').trim() === text,
-          )
-          return leaves.length === 1 ? leaves[0] : null
-        }
-        const hasText = (container, text, requireVisible) =>
-          [...container.querySelectorAll('*')].some(
-            el =>
-              el.childElementCount === 0 &&
-              (el.textContent ?? '').trim() === text &&
-              (!requireVisible || rectOf(el) !== null),
-          )
-        const sample = () => {
-          const root = document.querySelector('[data-rune-a11y]')
-          if (!root) return null
-          const regions = [...root.querySelectorAll('[role="region"],section[aria-label],aside[aria-label]')].filter(
+// Rune's web a11y mirror defers scroll-only geometry updates up to 750 ms + 250 ms idle (schedule.rs).
+const SCROLL_DEFER_SETTLE_MS = 1200
+
+// Read two passages and the conversation viewport atomically from [data-rune-a11y], rejecting on timeout.
+async function waitOrderedPassages(page, regionName, firstText, secondText, requireOverflow = false) {
+  const handle = await page.waitForFunction(
+    ({regionName, firstText, secondText, requireOverflow}) => {
+      const root = document.querySelector('[data-rune-a11y]')
+      const regions = root
+        ? [...root.querySelectorAll('[role="region"],section[aria-label],aside[aria-label]')].filter(
             el => (el.getAttribute('aria-label') ?? '').trim() === regionName,
           )
-          if (regions.length !== 1) return null
-          const region = regions[0]
-          const bounds = rectOf(region)
-          const anchor = rectOf(findText(region, anchorText))
-          const tail = tailText ? rectOf(findText(region, tailText)) : null
-          const prev = prevText ? rectOf(findText(region, prevText)) : null
-          const loadingVisible = loadingText ? hasText(root, loadingText, true) : false
-          const loadingPresent = loadingText ? hasText(root, loadingText, false) : false
-          return {bounds, anchor, tail, prev, loadingVisible, loadingPresent}
-        }
-        const step = timestamp => {
-          const s = sample()
-          let ready = Boolean(s?.bounds && s.anchor)
-          if (ready && expectLoading === true) ready = s.loadingVisible
-          if (ready && expectLoading === false) ready = !s.loadingPresent
-          if (ready && tailText) {
-            ready = Boolean(
-              s.tail &&
-                s.anchor.y + s.anchor.height < s.bounds.y &&
-                s.tail.y >= s.bounds.y &&
-                s.tail.y + s.tail.height <= s.bounds.y + s.bounds.height &&
-                s.anchor.y + s.anchor.height < s.tail.y,
-            )
-          }
-          if (ready && prevText) {
-            ready = Boolean(s.prev && s.prev.y < s.anchor.y && s.prev.y + s.prev.height <= s.anchor.y + 1)
-          }
-          if (ready && requireRevealed) {
-            ready =
-              s.anchor.y >= s.bounds.y &&
-              s.anchor.y + s.anchor.height <= s.bounds.y + s.bounds.height &&
-              (minAnchorY === undefined || s.anchor.y > minAnchorY)
-          }
-          if (ready) {
-            if (!quietMs) return resolve(s)
-            if (!sawMove && Math.abs(s.anchor.y - priorAnchorY) >= 0.5) sawMove = true
-            if (prevY !== null && Math.abs(s.anchor.y - prevY) < 0.5) {
-              const needed = sawMove ? quietMs : (unchangedQuietMs ?? quietMs)
-              if (timestamp - stableSince >= needed) return resolve(s)
-            } else {
-              if (prevY !== null) sawMove = true
-              prevY = s.anchor.y
-              stableSince = timestamp
-            }
-          } else {
-            prevY = null
-            stableSince = 0
-          }
-          if (timestamp >= until) return resolve(s)
-          requestAnimationFrame(step)
-        }
-        requestAnimationFrame(step)
-      }),
-    spec,
+        : []
+      if (regions.length !== 1) return null
+      const rectOf = el => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 ? {x: r.x, y: r.y, width: r.width, height: r.height} : null
+      }
+      const find = text => {
+        const matches = [...regions[0].querySelectorAll('p,[role="paragraph"]')].filter(
+          el => (el.textContent ?? '').trim() === text,
+        )
+        return matches.length === 1 ? rectOf(matches[0]) : null
+      }
+      const bounds = rectOf(regions[0])
+      const first = find(firstText)
+      const second = find(secondText)
+      if (!bounds || !first || !second || !(first.y + first.height <= second.y + 1)) return null
+      if (
+        requireOverflow &&
+        (!(first.y + first.height < bounds.y) ||
+          !(second.y >= bounds.y && second.y + second.height <= bounds.y + bounds.height) ||
+          !(first.y + first.height < second.y))
+      ) {
+        return null
+      }
+      return {bounds, first, second}
+    },
+    {regionName, firstText, secondText, requireOverflow},
+    {timeout: 15000},
   )
+  try {
+    return await handle.jsonValue()
+  } finally {
+    await handle.dispose()
+  }
 }
 
 export async function runTouchHistory({page, context, messages, history, controls, gates}) {
-  const {press, reading} = controls
+  const {waitStableBox, press, reading} = controls
   const cdp = await context.newCDPSession(page)
   const release = Promise.withResolvers()
   const isBefore = res => res.url().endsWith('/session-history/window') && res.postDataJSON()?.target?.kind === 'before'
@@ -122,16 +62,14 @@ export async function runTouchHistory({page, context, messages, history, control
   const regionName = messages['settings.voice.conversation.title']
   const viewport = mirror.getByRole('region', {name: regionName, exact: true})
   const anchor = viewport.getByText('Fixture passage 210', {exact: true})
-  // Wait for the settled tail reading (passage 210 above the viewport, Existing answer visible, chronological order).
-  const initialState = await waitTouchMirrorState(page, {
+  // Wait for one atomic mirror reading with passage 210 above the viewport, Existing answer visible, and chronological order.
+  const {bounds, first: initial, second: tail} = await waitOrderedPassages(
+    page,
     regionName,
-    anchorText: 'Fixture passage 210',
-    tailText: 'Existing answer',
-    timeoutMs: 15000,
-  })
-  const bounds = initialState?.bounds
-  const initial = initialState?.anchor
-  const tail = initialState?.tail
+    'Fixture passage 210',
+    'Existing answer',
+    true,
+  )
   assert(
     bounds &&
       initial &&
@@ -165,24 +103,11 @@ export async function runTouchHistory({page, context, messages, history, control
     }
     assert.deepEqual((await requested).postDataJSON().target, requestedBody.older)
     await loading.waitFor()
-    const beforeRelease = await anchor.boundingBox({timeout: 250}).catch(() => null)
     await touchAt('touchEnd')
     touching = false
-    // Wait for touch rebound/momentum and Rune's deferred scroll mirror to settle before releasing Before.
-    const heldState = await waitTouchMirrorState(page, {
-      regionName,
-      anchorText: 'Fixture passage 210',
-      loadingText: messages['history.navigation.loading'],
-      expectLoading: true,
-      requireRevealed: true,
-      minAnchorY: initial.y,
-      priorAnchorY: beforeRelease?.y ?? null,
-      quietMs: 450,
-      unchangedQuietMs: 1200,
-      timeoutMs: 15000,
-    })
+    // Wait for touch momentum and deferred scroll-mirror updates to settle while Before is held.
+    held = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS})
     await loading.waitFor()
-    held = heldState?.anchor
     assert(
       held && held.y >= bounds.y && held.y + held.height <= bounds.y + bounds.height && held.y > initial.y,
       'The swipe must reveal the first passage while Before is pending',
@@ -200,17 +125,8 @@ export async function runTouchHistory({page, context, messages, history, control
   )
   await loading.waitFor({state: 'detached'})
   await viewport.getByText('Fixture passage 209', {exact: true}).waitFor({state: 'attached'})
-  // Wait for Rune's deferred scroll mirror to publish settled post-prepend passage positions.
-  const afterState = await waitTouchMirrorState(page, {
-    regionName,
-    anchorText: 'Fixture passage 210',
-    prevText: 'Fixture passage 209',
-    loadingText: messages['history.navigation.loading'],
-    expectLoading: false,
-    quietMs: 450,
-    timeoutMs: 15000,
-  })
-  const after = afterState?.anchor
+  await waitOrderedPassages(page, regionName, 'Fixture passage 209', 'Fixture passage 210')
+  const after = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS})
   assert(after && Math.abs(after.y - held.y) <= 2, `Before moved passage 210 from ${held.y} to ${after?.y}`)
   assert.equal(history.filter(item => item.input.target.kind === 'before').length, 1)
   await press(messages['rune.latest'])
@@ -327,7 +243,7 @@ export async function runDesktopTimeline({
   // The mirror buttons are not DOM tab stops; Rune keeps focus on its active application canvas.
   await page.waitForFunction(label => {
     const active = document.activeElement
-    if (active?.tagName !== 'CANVAS' || active.getAttribute('role') !== 'application') return false
+    if (!active?.matches?.('canvas[data-rune-canvas]')) return false
     const id = active.getAttribute('aria-activedescendant')
     const desc = id ? document.getElementById(id) : null
     const role = desc?.getAttribute('role') ?? (desc?.localName === 'button' ? 'button' : null)
@@ -341,7 +257,7 @@ export async function runDesktopTimeline({
   await page.setViewportSize({width, height})
   await page.waitForFunction(
     ({w, h, right}) => {
-      const c = document.querySelector('canvas[role="application"]')?.getBoundingClientRect()
+      const c = document.querySelector('canvas[data-rune-canvas]')?.getBoundingClientRect()
       const nav = document.querySelector('[data-rune-a11y] nav')?.getBoundingClientRect()
       return c && nav && Math.abs(c.width - w) <= 1 && Math.abs(c.height - h) <= 1 && Math.abs(nav.right - right) <= 2
     },

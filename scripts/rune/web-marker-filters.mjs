@@ -70,7 +70,7 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
     // App focus is on the active application canvas; walk real Tab stops to the visibility button.
     const focusedLabel=()=>page.evaluate(()=>{
       const active=document.activeElement
-      if(active?.tagName!=='CANVAS'||active.getAttribute('role')!=='application')return null
+      if(!active?.matches?.('canvas[data-rune-canvas]'))return null
       const key=active.getAttribute('aria-activedescendant')
       const desc=key?document.getElementById(key):null
       if(!desc||(desc.getAttribute('role')!=='button'&&desc.localName!=='button'))return null
@@ -128,7 +128,7 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
       await page.setViewportSize(before)
       // The canvas can resize before the mirror publishes the new text bounds.
       await page.waitForFunction(({width,height,right})=>{
-        const canvas=(document.querySelector('canvas[role="application"]')??document.querySelector('canvas'))?.getBoundingClientRect()
+        const canvas=document.querySelector('canvas[data-rune-canvas]')?.getBoundingClientRect()
         const nav=document.querySelector('[data-rune-a11y] nav')?.getBoundingClientRect()
         return canvas&&nav&&Math.abs(canvas.width-width)<=1&&Math.abs(canvas.height-height)<=1&&Math.abs(nav.right-right)<=2
       },{...before,right})
