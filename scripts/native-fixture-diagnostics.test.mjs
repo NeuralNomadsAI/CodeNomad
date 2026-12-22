@@ -27,7 +27,10 @@ for (const mode of ["complete", "early-zero", "early-seven", "throw", ...(typeof
         reporter.complete();
       `)
       const args = ['C:\\Program Files\\native.exe', 'Unicode-é-漢', '"quoted"']
-      const result = await runNativeFixture(script, [fixture, ...args], { directory })
+      // Bun turns an uncaught error into a workflow annotation, even in this expected failure.
+      const env = { ...process.env }
+      if (mode === "throw") delete env.GITHUB_ACTIONS
+      const result = await runNativeFixture(script, [fixture, ...args], { directory, env })
       assert.equal(result.exitCode, { complete: 0, "early-zero": 1, "early-seven": 7, throw: 1, "unsettled-import": 13 }[mode])
       assert.equal(result.completed, mode === "complete")
       assert.match(await readFile(path.join(result.root, "stdout.log"), "utf8"), new RegExp(JSON.stringify(args).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
