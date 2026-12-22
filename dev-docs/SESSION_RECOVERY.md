@@ -101,17 +101,28 @@ markers.
 
 ### Which server can update a hidden tab?
 
-Keep tab A selected. Check B's activity marker and completion alert
-**before returning to B**. An activity refresh can clear a Working marker.
-A completion alert also requires a verified event.
+Keep tab A selected. Read B's [accessible status description](../crates/rune-theme-codenomad/src/tabs/item.rs)
+**before returning to B**. A Working tab can include a
+[compacting session](../packages/rune-app/src/workspace/state/idle_markers/tracker/observe.rs).
+Check the session's [sidebar badge](../packages/rune-app/src/shell/sidebar/badges.rs)
+for Compacting. For a shield, check
+[pending permissions and forms](../packages/rune-app/src/workspace/state/idle_markers/tracker/scope.rs):
+the [tab strip](../packages/rune-app/src/workspace/state/strip.rs) gives
+requests in B's scope priority over Working.
 
 If both tabs share the [same saved connection](../packages/rune-app/src/launcher/saved_server/tests.rs),
 the launcher keeps its catalogue watch. [Switching servers](../packages/rune-app/src/launcher/saved_server/selection.rs)
 starts a new watch once A is connected. [`BackgroundWatches`](../packages/rune-app/src/workspace/state/background_watches.rs)
 groups the remaining workspace tabs by [live connection](../crates/codenomad-client/src/backend.rs).
 Each group shares one watch on its existing `Http.sse_hub()`. Closing the
-last tab on B's connection drops its watch. If B's authentication expires,
-the registry waits for a fresh connection.
+last tab on B's connection drops its watch.
+
+If several tabs stop updating together, check `BackgroundWatches::sync`.
+It clears all background watches if the launcher has no connection or
+requires sign-in on a direct connection to the host. A sign-in request
+on a relayed connection lets other servers keep their watches. On desktop
+with a saved server selected, [host recovery](../packages/rune-app/src/settings/poll.rs)
+can run separately. An expired background watch waits for a fresh connection.
 
 **B stays Working after a child finishes.** In the [two-server test](../packages/rune-app/src/workspace/state/idle_markers/tests/background_watches.rs),
 B shows `ses_parent`. Wait for B's watch to read active sessions, then
@@ -121,8 +132,11 @@ The child's Working marker clears and B changes from Working to Idle while
 A stays selected. Check the [parent's own marker](#tab-and-sidebar-activity-markers)
 separately.
 
-**B's main conversation finishes silently.** In the [remote notification test](../packages/rune-app/src/shell/notifications/tests.rs),
-leave the home tab selected and the window unfocused. Once the `Studio`
+**B's main conversation finishes silently.** An activity refresh can clear
+a Working marker. A completion alert also requires a verified event. If
+you are working in A, check [window focus and System routing](SETTINGS.md#when-a-notification-waits-for-settings)
+first. The [remote notification test](../packages/rune-app/src/shell/notifications/tests.rs)
+leaves the home tab selected and the window unfocused. Once the `Studio`
 watch connects, the fixture sends `session.execution.succeeded` with ID
 `done-bg`. Expect one recorded System notification containing `Studio`
 and `Remote Task`, with the remote tab as its click target.
@@ -135,10 +149,10 @@ The queue checks for a [previous System claim](SETTINGS.md#why-do-two-tabs-produ
 before starting the read and again before using its result.
 
 **Only A has a watch.** For a bound hidden tab, [`entry_workspace_attention`](../packages/rune-app/src/workspace/state/observation.rs)
-checks B's own connection. In the [unwatched case](../packages/rune-app/src/shell/notifications/tests.rs),
-the [cached conversation](../packages/rune-app/src/chat/events/workspace.rs)
-handles `done-unwatched` locally. Confirming idle queues `SessionDone`.
-With coverage, the watch handles the event and the local queue stays empty.
+checks B's own connection. The [test](../packages/rune-app/src/shell/notifications/tests.rs)
+passes both values of `workspace_attention` to the [cached conversation](../packages/rune-app/src/chat/events/workspace.rs).
+With `false`, confirming idle queues `SessionDone` for `done-unwatched`.
+With `true`, `watched-skip` leaves the local queue empty.
 
 ### The hidden tab's own conversation
 
