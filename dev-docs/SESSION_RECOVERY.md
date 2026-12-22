@@ -99,6 +99,30 @@ First identify the session that still looks busy. The
 processes a hidden tab's cached conversation before updating activity
 markers.
 
+### Which server can update a hidden tab?
+
+Leave a parent conversation open in tab B and switch to A while a child
+is working. Record the parent and child markers **before returning to B**.
+Returning can trigger a fresh activity read and hide the original symptom.
+
+Compare two runs with the same session layout:
+
+| While A is selected | What to check in B |
+|---|---|
+| A and B reuse the [same saved connection](../packages/rune-app/src/launcher/saved_server/tests.rs) | The launcher keeps its catalogue watch. Check the workspace and session IDs on the child's activity hint. |
+| A uses a different server | [Activation](../packages/rune-app/src/launcher/saved_server/selection.rs) replaces the watch. B can still drain its bound parent's cached events. A's activity hints cannot settle B's child, even if the servers share a URL and folder path. |
+
+[`entry_matches_source`](../packages/rune-app/src/workspace/state/idle_markers/authority.rs)
+checks server identity before [applying activity hints](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
+The bound parent's transition to idle clears its own working marker.
+Check the [remaining markers](#tab-and-sidebar-activity-markers) separately.
+
+For a missing completion alert, follow the [background queue](../packages/rune-app/src/shell/notifications/background.rs).
+It takes attention events from the current watch and resets pending checks
+when the watch ID or generation changes. Verify the [target workspace and server](../packages/rune-app/src/workspace/state/notification.rs),
+then the [root session and idle evidence](architecture.md#checking-a-question-or-completion-before-notifying).
+An activity refresh can clear a badge without delivering a completion event.
+
 ### The hidden tab's own conversation
 
 The [cached tab fixture](../packages/rune-app/src/workspace/state/observation.rs)
