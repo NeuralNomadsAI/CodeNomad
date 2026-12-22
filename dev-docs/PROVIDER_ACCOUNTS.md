@@ -72,8 +72,37 @@ Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's 
 
 - The bundled `codenomad` plugin (`registerQuotaRetryHook` in `packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts`, wired by `opencode/codenomad/plugin.ts`) registers OpenCode's `session.hook("retry")` when the runtime exposes it. On OpenCode's usage-limit error types (`provider.quota`, `provider.free-limit`, `provider.go-limit`, `provider.chatgpt-limit`, `provider.chatgpt-workspace-limit`, `provider.budget-limit`, `provider.model-budget-limit`) or quota-exhausted HTTP 429 failures, it calls the single owning CodeNomad backend over the authenticated loopback bridge (`mode: "quota-probe"` / `"quota-retry"` in `packages/server-rs/src/automation/mod.rs` and `packages/server-rs/src/provider_usage/quota_recovery.rs`) within an 18-second budget, failing open to OpenCode's default retry policy on transport or ownership errors.
 - Serialized on the same per-connection gate, `quota_recovery.rs` checks whether another session already rotated the integration to a usable account after the failing step started (returning a 250 ms retry without falsely marking the new account), marks the exhausted credential for its applicable model/family scope, and rotates to an available candidate when **Auto-select account** is enabled for that integration.
-- When no eligible account is available, `quota_recovery.rs` looks up the earliest future reset across checked accounts and, when still unknown, calls the unified Usage snapshot reader (`provider_usage::read_snapshot_for_session`) — covering both built-in providers and plugin providers such as `agy-agent` (`provider-usage.<id>/read`) — before falling back to the error's `retryAfterMs`, then any reset timestamp or retry delay in its body.
-- When a future reset is within 26 hours, the hook schedules OpenCode's native retry timer directly (`{ retry: true, delay: remaining + margin }`, 2 s margin under 60 s; otherwise 15 s plus up to 30 s derived from the session ID, so sessions sharing a quota resume staggered), preserving the live turn, tool loop and subagents without injecting a synthetic prompt; Rune formats multi-minute and multi-hour retry countdowns cleanly in the sidebar and session header (`packages/rune-app/src/shell/sidebar/badges.rs`, `panels.rs`). When the binding reset exceeds 26 hours or is unknown on a confirmed quota failure, the hook stops retries cleanly (`{ retry: false }`).
+
+### A quota resets during the Usage read
+
+In the [timing tests](../packages/server-rs/src/provider_usage/quota_scope_time_tests.rs),
+account A has an hour left to wait. B resets one second after the lookup
+starts. Reading Usage for A takes two seconds. With exhaustion confirmed,
+the next retry is due **two seconds after the read finishes**: B's wait
+has elapsed and only the short retry margin remains.
+
+1. **Before reading Usage**, [`decide_retry`](../packages/server-rs/src/provider_usage/quota_recovery.rs)
+   records the start time and selection epoch. Built-in and plugin providers
+   can supply missing quota data. After the read, a stale native connection
+   or a changed epoch returns `keep`. A [manual switch](../packages/server-rs/src/provider_usage/selection/service.rs)
+   changes the epoch even if the user switches back.
+2. **For the active account**, `ActiveWait::resolve` combines quota and any
+   independent budget. Both must clear, so the later applicable reset wins.
+3. **Across accounts**, `schedule_retry` takes the earliest reset strictly
+   after the start time. If none qualifies, it uses a valid
+   [error hint](../packages/server-rs/src/provider_usage/quota_marks/parse.rs)
+   (`retryAfterMs`, then the body or message). It subtracts the completion
+   time, flooring the wait at zero. This excludes resets already stale at
+   the start and preserves those crossed during the read, whichever account
+   recovered first.
+
+The [retry hook](../packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts)
+uses OpenCode's timer to preserve the live turn. With neither confirmed
+failure nor exhaustion in the active reading, an unknown wait or one under
+60 seconds leaves OpenCode's policy in charge. Otherwise an unknown wait
+or one over 26 hours stops retries. For a scheduled retry, add two seconds
+below one minute; longer waits add 15 seconds plus up to 30 seconds of
+stagger based on the session ID.
 
 ## Reactive quota marks
 
