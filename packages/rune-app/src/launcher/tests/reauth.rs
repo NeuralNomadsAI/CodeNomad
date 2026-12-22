@@ -138,7 +138,7 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn reconnecting_to_a_restarted_server_reopens_the_folder_instead_of_the_old_workspace() {
+fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace() {
     crate::platform::block_on(async {
         use tokio::io::AsyncReadExt;
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -156,6 +156,7 @@ fn reconnecting_to_a_restarted_server_reopens_the_folder_instead_of_the_old_work
         };
         let l = s.screen.launcher_mut().unwrap();
         l.connection = Some(backend.clone());
+        l.server_id = Some("srv-1".into());
         l.project = Some(project.clone());
         crate::workspace::opened(&mut s, &project);
         let bound = Backend {
@@ -164,6 +165,11 @@ fn reconnecting_to_a_restarted_server_reopens_the_folder_instead_of_the_old_work
             ..backend.clone()
         };
         crate::workspace::bound(&mut s, &bound);
+        let offline = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        s.agent = Some(crate::agent::Ui::new(crate::agent::start(
+            offline,
+            s.wake.clone(),
+        )));
         s.draft = TextEdit::new("unsent prompt");
         s.phase = Phase::Failed;
         let (out, input) = bounded(1);
@@ -175,6 +181,11 @@ fn reconnecting_to_a_restarted_server_reopens_the_folder_instead_of_the_old_work
         assert!(out.try_send(Ok(reply)).is_ok());
 
         assert!(poll(&mut s, &mut Tx::default()));
+        assert!(
+            !s.screen.launcher().unwrap().pending,
+            "a project closed on purpose must not come back without Retry"
+        );
+        crate::chat::connection::retry_connection(&mut s, &mut Tx::default());
         assert!(s.screen.launcher().unwrap().pending);
 
         let folder_opened = async {

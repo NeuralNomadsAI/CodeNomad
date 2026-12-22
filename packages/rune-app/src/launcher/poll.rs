@@ -431,8 +431,12 @@ pub(super) fn apply_connected_with_meta(
                 .and_then(|l| l.project.as_ref())
                 .zip(live_ids.as_ref())
                 .is_some_and(|(project, live)| !live.contains(&project.id))
+            && let Some(agent) = s.agent.as_mut()
         {
-            super::reopen_missing(s);
+            // The server restarted or someone closed the project: only Retry opens it again.
+            agent.mark_scope_missing();
+            s.phase = Phase::Failed;
+            s.show_chat();
             return;
         }
         if has_project && let Some(id) = selected {
