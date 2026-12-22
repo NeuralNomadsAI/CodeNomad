@@ -119,7 +119,7 @@ Compare the ID in `GET /workspaces/{id}/instance/api/session/{sessionID}`
 with the IDs in the next successful `GET /api/workspaces`.
 
 1. **Which Retry?** [`workspace-retry`](../packages/rune-app/src/shell/mod.rs)
-   retries [window persistence](../packages/rune-app/src/workspace/persistence/tests.rs)
+   retries [window persistence](../packages/rune-app/src/workspace/persistence/snapshot.rs)
    and [re-enables saved-server restoration](../packages/rune-app/src/workspace/state/lifecycle.rs).
    Once the window is ready, `resume` can reactivate an unopened or
    background-only tab. That can create a workspace as described above.
@@ -137,18 +137,21 @@ with the IDs in the next successful `GET /api/workspaces`.
    client. For a surviving workspace, [session selection](../packages/rune-app/src/launcher/sessions/select.rs)
    passes the active project to [the session read](../crates/codenomad-client/src/catalog/binding.rs).
    In the [reauthentication test](../packages/rune-app/src/launcher/tests/reauth.rs),
-   `proj-1` survives. The active conversation waits for a pending prompt's
-   rejection and restores `unsent prompt` before reconnecting.
+   `Reply::Connected` still lists `proj-1`. The active conversation waits
+   for a pending prompt's rejection and restores `unsent prompt` before rebinding.
 3. **Did the old workspace survive?** In the [inventory test](../crates/codenomad-client/src/catalog_tests/workspace_lifecycle.rs),
    `401` leaves the answer unknown, as does a [redirect](../crates/codenomad-client/src/catalog_tests/regressions.rs).
    A valid list with only `another` at the same path confirms `old` is gone.
-   If the next session read still targets `old`, check where the running
-   platform can enter `WorkspaceMissing` in the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
-   or the launcher. Trace the [window poll](../packages/rune-app/src/main.rs)
-   through [workspace replacement](../packages/rune-app/src/launcher/reopen.rs).
-   In the [browser restart test](RUNE_WEB.md#the-server-restarts-while-session-search-is-open),
-   `WorkspaceMissing` leads to a fresh ID for the same conversation while
-   the other opening survives.
+   - **Desktop:** when reconnection proceeds directly to `choose_destination`,
+     the active project still supplies `old`. A generic `404` makes that
+     session read fail. A failed rebind returns to `Failed`, leaving Retry
+     available. The [selection test](../packages/rune-app/src/launcher/tests/selection_and_ui.rs)
+     injects a read error and checks that the draft survives the next retry.
+   - **Browser:** only WebAssembly uses the [window poll](../packages/rune-app/src/main.rs)
+     to [replace the workspace automatically](../packages/rune-app/src/launcher/reopen.rs)
+     on `WorkspaceMissing`. In the [browser restart test](RUNE_WEB.md#the-server-restarts-while-session-search-is-open),
+     the same conversation gets a fresh workspace ID. A separate opening
+     created after the restart remains intact.
 4. **What changed on reopen?** [`open_path`](../packages/rune-app/src/launcher/projects.rs)
    requests a new workspace, lists its sessions and returns `Restored::Empty`.
    Selecting a conversation is a separate step. The [server](../packages/server-rs/src/workspaces.rs)
