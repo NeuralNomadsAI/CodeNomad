@@ -140,7 +140,8 @@ export async function closeIdlePass(
     }
     // An interruption retires pending creation evidence. Only a goal
     // already owned at settlement can still be released on retry.
-    const snapshot = pause && goalSnapshot(cur, pause.goal, ts, pause.interrupted ? "cleanup" : undefined)
+    const snapshot = pause && !beforeArming(cur, pause.goal)
+      ? goalSnapshot(cur, pause.goal, ts, pause.interrupted ? "cleanup" : undefined) : undefined
     const observed = snapshot?.creation ? { ...snapshot, creation: { ...snapshot.creation, release: true } } : snapshot
     return {
       ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
@@ -208,7 +209,7 @@ export async function settleIdlePassLocked(
   let idle = observation?.confirmedIdleAt === undefined || observation.confirmedIdleAt > startedAt
   let outcome = observation?.outcome
   let pendingBusy: number | undefined
-  const restarted = goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON && !inheritedPause(mission, goal)
+  const restarted = goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON && !beforeArming(mission, goal)
   if (observation?.confirmedIdleAt === undefined && !restarted) {
     const activity = await ctx.native.idleActivity(mission.id, mission.sessionID, goal, observation?.current)
     if (!activity) return undefined
@@ -221,10 +222,11 @@ export async function settleIdlePassLocked(
     goal = activity.goal
     if (activity.idleAt !== undefined) outcome = activity.outcome
     const notified = activity.notified || !!observation?.idle
+    const foreignRestart = goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON && !inheritedPause(mission, goal)
     // Failed executions skip experimental.idle. Their paused goal can
     // arrive before the terminal event and its session timestamps.
     if (activity.busy && (notified || goal?.status === "paused")) pendingBusy = activity.busyAt
-    idle = !activity.busy && (activity.idleAt === undefined ? notified : activity.idleAt > startedAt)
+    idle = !activity.busy && (activity.idleAt === undefined ? (notified || foreignRestart) : activity.idleAt > startedAt)
   }
   // session.get may deliver the only idle hook. Keep the goal identity for
   // its replay until the observation is still current after that native read.

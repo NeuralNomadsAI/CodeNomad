@@ -65,32 +65,36 @@ pub(crate) fn is_push_path(path: &str) -> bool {
 
 /// Apply no-store even to refused Telegram bridge requests with encoded segments or a `;` suffix.
 pub(crate) fn is_telegram_path(path: &str) -> bool {
-    let path = path.split_once(';').map_or(path, |(head, _)| head);
-    let Some(rest) = path.strip_prefix('/') else {
-        return false;
-    };
-    let mut parts = rest.split('/');
-    let (Some(api), Some(telegram)) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    let matches =
-        |part: &str, name: &str| percent_encoding::percent_decode_str(part).decode_utf8().is_ok_and(|s| s == name);
-    matches(api, "api") && matches(telegram, "telegram")
+    is_api_segment_path(path, "telegram")
+}
+
+/// Apply no-store even to refused Discord bridge requests with encoded segments or a `;` suffix.
+pub(crate) fn is_discord_path(path: &str) -> bool {
+    is_api_segment_path(path, "discord")
 }
 
 /// Apply no-store even to refused Slack bridge requests with encoded segments or a `;` suffix.
 pub(crate) fn is_slack_path(path: &str) -> bool {
+    is_api_segment_path(path, "slack")
+}
+
+/// Apply no-store to every host-only messaging bridge administration path.
+pub(crate) fn is_bridge_path(path: &str) -> bool {
+    is_telegram_path(path) || is_discord_path(path) || is_slack_path(path)
+}
+
+fn is_api_segment_path(path: &str, segment: &str) -> bool {
     let path = path.split_once(';').map_or(path, |(head, _)| head);
     let Some(rest) = path.strip_prefix('/') else {
         return false;
     };
     let mut parts = rest.split('/');
-    let (Some(api), Some(slack)) = (parts.next(), parts.next()) else {
+    let (Some(api), Some(target)) = (parts.next(), parts.next()) else {
         return false;
     };
     let matches =
         |part: &str, name: &str| percent_encoding::percent_decode_str(part).decode_utf8().is_ok_and(|s| s == name);
-    matches(api, "api") && matches(slack, "slack")
+    matches(api, "api") && matches(target, segment)
 }
 
 pub(crate) fn valid_push_route_token(token: &str) -> bool {

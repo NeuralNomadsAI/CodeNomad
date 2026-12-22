@@ -715,7 +715,7 @@ export class MissionRuntimeV3 {
       })
       for (const descendant of waiting) this.wake.recheckBranch(descendant)
       const started = await this.native.syncAutomations(doc, liveRules)
-      const armed = await this.native.armGoal(started)
+      const armed = await this.native.armGoal(started, undefined, undefined, true)
       if (armed.armed && armed.mission.status === "running") this.armedInThisProcess.add(started.id)
       if (ownsParentPublication(started, armed.mission)) await this.syncParentNode(armed.mission, ts)
       this.emit(armed.mission)

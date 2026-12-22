@@ -70,6 +70,7 @@ pub enum WorkspaceEvent {
         thread_id: String,
     },
     TelegramStatusUpdated,
+    DiscordStatusUpdated,
     SlackStatusUpdated,
     PanelScriptsChanged,
     DeviceRequestsChanged,

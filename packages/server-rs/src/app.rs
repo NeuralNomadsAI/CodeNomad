@@ -79,6 +79,7 @@ pub struct App {
     pub direct: crate::direct::DirectState,
     pub push: crate::push::PushState,
     pub telegram: crate::telegram::TelegramState,
+    pub discord: crate::discord::DiscordState,
     pub slack: crate::slack::SlackState,
 }
 
@@ -215,6 +216,7 @@ impl App {
         let direct = crate::direct::DirectState::new(&data);
         let push = crate::push::PushState::new(&data);
         let telegram = crate::telegram::TelegramState::new(&data);
+        let discord = crate::discord::DiscordState::new(&data);
         let slack = crate::slack::SlackState::new(&data);
         let events = Arc::new(events::Hub::default());
         let integration_catalog = crate::plugin_controls::catalog::CatalogSource::new(
@@ -250,6 +252,7 @@ impl App {
             direct,
             push,
             telegram,
+            discord,
             slack,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),

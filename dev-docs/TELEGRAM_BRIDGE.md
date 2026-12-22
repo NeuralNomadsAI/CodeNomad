@@ -17,13 +17,38 @@ The native Telegram bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads b
   - `DELETE /api/telegram/config`: wipes the stored token, disables the bridge, revokes all active Telegram chat principals, and clears pairings and bindings.
   - `POST /api/telegram/pairing` / `DELETE /api/telegram/pairing`: creates (returns the plaintext `CN-XXXXX-XXXXX` code once; stores only its SHA-256 hash, 10-minute TTL, and 10-attempt budget) or cancels the one-time pairing challenge.
   - `DELETE /api/telegram/chats/{chatId}`: unpairs a chat, revokes its `Principal` immediately, and clears its thread bindings and lookup rings.
-  - `PUT /api/telegram/bindings/{threadId}` / `DELETE /api/telegram/bindings/{threadId}`: binds or unbinds an existing Direct thread to a paired `(chatId, optional messageThreadId)` topic. Passing `createTopic: true` (mutually exclusive with `messageThreadId`) on a paired private chat enables Telegram Bot API 10.5 private-chat topics once via `setMySettings(has_topics_enabled=true, has_topic_sidebar=true)`, creates a named topic via `createForumTopic` (defaulting to the thread's label/title), and stores its `messageThreadId` and `topicName` (`https://t.me/<bot_username>/<message_thread_id>`) while preserving existing pairings and root-chat bindings.
-  - `POST /api/telegram/test`: sends a short synthetic connectivity ping to a bound thread's exact `(chatId, messageThreadId)` (never falling back to root) or to a paired/default chat when `threadId` is omitted.
+  - `PUT /api/telegram/bindings/{threadId}` / `DELETE /api/telegram/bindings/{threadId}`: bind or unbind a Direct thread. For a paired `chatId`, omit `messageThreadId` and `createTopic` for the root. Choose either `messageThreadId` for an existing topic or `createTopic: true` to [create and bind a topic](#did-the-topic-bind-to-the-intended-thread).
+  - `POST /api/telegram/test`: send a connectivity message to the explicit binding for `threadId`. Omitting `threadId` tests the selected or default paired chat at its root.
 - Cross-bridge isolation (`packages/server-rs/src/direct/bridge_common.rs`): human replies originating from any external bridge (`telegram:`, `discord:`, `slack:`) are never mirrored out to another external bridge. Inbound Telegram explicit replies (`reply_to_message`) require matching `(chat_id, message_thread_id, telegram_message_id)` so cross-topic replies fail closed without leaking prompts across threads.
 - `crates/codenomad-client/src/telegram.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
 - State mutations emit a minimal `telegram.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::TelegramStatusUpdated` and `PreferencesWatch::take_telegram_status_updated` to refresh the host UI live.
 - **Settings → Remote Access → Telegram** opens automatically on the local host when configured or enabled. The [card](../packages/rune-app/src/settings/remote/telegram/view.rs) stays hidden on paired remote clients and when status returns `404` or `403`. The [save handler](../packages/rune-app/src/settings/remote/telegram/sync.rs) clears the token field after a successful token update. The [form test](../packages/rune-app/src/settings/remote/tests/telegram.rs) checks the submitted value and the empty field after confirmation.
-- The host can enable mirroring, choose a default chat and issue or cancel a pairing code. Removing the bot or unpairing a chat requires confirmation. The [chat list](../packages/rune-app/src/settings/remote/telegram/chats_view.rs) shows the binding count. Use the binding routes above to assign a thread to a specific topic.
+- The host can issue or cancel a pairing code ([chats_view.rs](../packages/rune-app/src/settings/remote/telegram/chats_view.rs)), link Direct threads to dedicated private Telegram topics and send test messages ([threads_view.rs](../packages/rune-app/src/settings/remote/telegram/threads_view.rs)), and manage optional controls (enable/pause, auto-mirror, default chat, paired chats, replace token, remove bot) inside **Advanced**. Removing the bot or unpairing a chat requires confirmation.
+
+## Did the topic bind to the intended thread?
+
+In the [simulated Bot API tests](../packages/server-rs/src/telegram/topics_tests.rs),
+one private chat hosts a root conversation and two named topics. Check three
+results separately:
+
+1. **Telegram created the topic.** The [route](../packages/server-rs/src/telegram/routes.rs)
+   captures the configuration epoch before contacting Telegram. If private
+   topics are disabled, it enables topics and the sidebar via `setMySettings`.
+   `createForumTopic` uses the requested name, falling back to the Direct
+   label, title or `CodeNomad`. A successful call supplies the topic ID.
+2. **CodeNomad saved the destination.** Check `GET /api/telegram/status`
+   for the Direct `threadId` and its exact `(chatId, messageThreadId)`.
+   [Saving the binding](../packages/server-rs/src/telegram/store/mirror.rs)
+   requires the same configuration epoch and a still-paired chat. In the
+   stale-epoch test, removing the bot invalidates both the topic setting
+   update and the binding. If the response was lost, check status and the
+   remote topic before retrying creation: a second call can create another topic.
+   With a known topic ID, the private link is `https://t.me/<bot_username>/<message_thread_id>`.
+3. **Telegram accepted the test message.** With the bridge enabled,
+   pass `threadId` to the test route and compare the returned chat and topic
+   IDs with the binding. If [target lookup](../packages/server-rs/src/telegram/store/mod.rs)
+   fails, the route returns 404 for an unbound thread and 400 for a conflicting `chatId`.
+   For the return path, check [how replies select a thread](#why-did-the-bot-ask-for-a-direct-reply).
 
 ## The bot stopped receiving messages
 
@@ -97,15 +122,37 @@ these two updates:
 2. The user redeems the new code. The next status contains the paired chat
    and no active challenge. The card offers to unpair that chat.
 
-Two other tests in the same file explain what a refresh can change:
+## Native Settings UI (`Settings -> Remote Access -> Telegram`)
 
-- **Close during a save.** Toggle automatic mirroring, close Settings
-  while the PUT is pending, then reopen. [`close`](../packages/rune-app/src/settings/remote/telegram.rs)
-  retains the pending write receiver. The card waits for it to settle
-  before requesting fresh status.
-- **Pairing request returns 502.** The automatic status read succeeds
-  and the action error remains visible. An explicit refresh clears that
-  error and requests status again.
+The host-only disclosure renders a compact status badge (`Ready`, `Error`, `Paused`, `Connecting`, or `Connected`) even while collapsed so broken or paused bridges remain visible. Inside the disclosure, setup follows three steps:
+
+1. **Bot**: Unconfigured hosts show **Open BotFather** (`https://t.me/BotFather`) and the masked **Bot token** form directly, with terse BotFather instructions behind the `i` button.
+2. **Pair**: Generates a one-time pairing code with a scannable QR code, **Open in Telegram** (`https://t.me/<bot_username>?start=<CODE>`), **Copy link**, and **Copy command** (`/pair <CODE>`).
+3. **Linked Direct threads**: Choose an unbound thread and select **Link thread**. Private chats default to **Create dedicated Telegram topic**. Bound rows offer **Send test** and **Unlink**, plus **Open topic** for a private topic with a valid bot username.
+
+Optional controls (**Enable Telegram bridge**, **Auto-mirror new Direct threads**, **Default chat**, paired chat management, **Replace token**, and **Remove bot**) live inside the collapsed **Advanced** disclosure.
+
+### Which chat receives a linked thread?
+
+Compare two cases in the [Settings fixtures](../packages/rune-app/src/settings/remote/tests/telegram.rs).
+When `GET /api/direct/threads` fails, `GET /api/telegram/status` can still
+supply existing bindings. The test button for `dth_bound_1` remains available.
+Once the list loads, `dth_dup_a` and `dth_dup_b` share the title `Shared Title`.
+The [picker](../packages/rune-app/src/settings/remote/telegram/threads_view.rs)
+appends the ID to duplicate names. **Link thread** sends the selected ID in
+the binding URL. On refresh, [selection](../packages/rune-app/src/settings/remote/telegram/sync.rs)
+stays with that ID while it remains listed and unbound, otherwise it moves
+to the first available thread.
+
+| Action | How the destination is chosen |
+|---|---|
+| **Link thread** | Use the default chat if still paired, otherwise the first paired chat. In the private-topic fixture, the PUT for `dth_orion_1` carries `chatId: 99001` and `createTopic: true`. |
+| **Send test** on a bound row | The POST supplies `threadId`. The [server resolves the binding](#did-the-topic-bind-to-the-intended-thread), which in this fixture points to chat `99001`, topic `101`. |
+| **Send test** for automatic mirroring | With no bindings, automatic mirroring enabled and a default chat set, this action targets the default chat root. |
+
+After **Unlink**, the thread becomes eligible for selection again. A missing
+picker can mean every listed thread already has a binding. Check the thread
+list and the paired chats before creating another pairing code.
 
 ## Why did the bot ask for a direct reply?
 
@@ -133,7 +180,7 @@ prompt POST. Only the earlier message to B reached OpenCode.
 
 ## Bidirectional mirroring and fail-closed routing
 
-- **Outbound (Direct -> Telegram)**: `direct::routes` notifies `app.telegram.notify_direct_message` non-blockingly on newly published agent messages and delivered non-Telegram human replies. `telegram/worker.rs` mirrors sequentially to the thread's explicit binding (or `defaultChatId` when `autoMirrorNewThreads` is enabled), suppresses echo and cross-bridge fan-out for external bridge `deviceId` prefixes (`telegram:`, `discord:`, `slack:` via `direct::bridge_common::is_external_bridge_device`), truncates plain text cleanly to 4000 UTF-16 code units, and attaches inline keyboard buttons (`c:<random_token>`, <= 64 bytes) for `question` / `decision` choices.
+- **Outbound (Direct -> Telegram)**: [Direct routes](../packages/server-rs/src/direct/routes.rs) notify Telegram asynchronously for new agent publications and delivered human replies originating outside the external bridges. Both the route for human replies and the [worker](../packages/server-rs/src/telegram/worker.rs) check the [external device prefixes](../packages/server-rs/src/direct/bridge_common.rs) to prevent echoes and forwarding between messengers. The worker mirrors sequentially to the explicit binding or, with `autoMirrorNewThreads` enabled, the default paired chat. It truncates plain text to 4000 UTF-16 code units and adds inline buttons (`c:<random_token>`, <= 64 bytes) for `question` / `decision` choices.
 - **Inbound (Telegram -> Direct -> OpenCode)**:
   - Inline choice taps (`callback_query`) verify the chat binding of the callback token and submit through `direct::submit_user_reply` with deterministic `clientMessageId = tg_choice_<token>`, preserving `inReplyTo`, `choiceId`, and `sourceRef`. Replayed taps deduplicate cleanly; once delivered, the inline keyboard is cleared.
   - Swipe-replies (`reply_to_message`) resolve the mirrored Telegram message to its canonical Direct `threadId` (and agent `inReplyTo` + `sourceRef`) with deterministic `clientMessageId = tg_msg_<chatId>_<messageId>`.

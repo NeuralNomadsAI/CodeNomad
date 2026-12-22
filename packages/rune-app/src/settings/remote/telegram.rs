@@ -1,13 +1,18 @@
 //! State model for the host-only native Telegram bridge card inside Settings -> Remote Access.
 mod chats_view;
 mod sync;
+mod threads_view;
 mod view;
 
 use super::{Preferences, Remote, pairing_view};
 use crate::backend::Backend;
 use codenomad_client::{
     Receiver, Sender,
-    telegram::{self, PairingChallenge, TelegramStatus, UpdateConfigRequest},
+    direct::DirectThreadSummary,
+    telegram::{
+        self, PairingChallenge, SetBindingRequest, TelegramStatus, TestMessageRequest,
+        TestMessageResponse, UpdateConfigRequest,
+    },
 };
 use rune::TextEdit;
 
@@ -21,15 +26,26 @@ pub(super) enum Action {
     CreatePairing,
     CancelPairing,
     UnpairChat(i64),
+    SetBinding {
+        thread_id: String,
+        request: SetBindingRequest,
+    },
+    RemoveBinding(String),
+    SendTest(TestMessageRequest),
 }
 
 pub(super) enum Reply {
-    Status(Result<TelegramStatus, telegram::Error>),
+    Status(
+        Result<TelegramStatus, telegram::Error>,
+        Option<Vec<DirectThreadSummary>>,
+    ),
     Updated(Result<TelegramStatus, telegram::Error>, bool),
     Deleted(Result<(), telegram::Error>),
     Paired(Result<PairingChallenge, telegram::Error>),
     PairingCancelled(Result<(), telegram::Error>),
     Unpaired(Result<TelegramStatus, telegram::Error>),
+    BindingUpdated(Result<TelegramStatus, telegram::Error>),
+    TestSent(Result<TestMessageResponse, telegram::Error>, Option<String>),
     Stale,
 }
 
@@ -39,7 +55,43 @@ pub(super) enum Confirm {
     UnpairChat(i64),
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TestedDestination {
+    pub bot_id: Option<i64>,
+    pub thread_id: Option<String>,
+    pub chat_id: i64,
+    pub message_thread_id: Option<i64>,
+}
+
+impl TestedDestination {
+    pub(super) fn matches_binding(
+        &self,
+        binding: &codenomad_client::telegram::ThreadBinding,
+    ) -> bool {
+        self.thread_id.as_deref() == Some(binding.thread_id.as_str())
+            && self.chat_id == binding.chat_id
+            && self.message_thread_id == binding.message_thread_id
+    }
+
+    pub(super) fn matches_default_chat(&self, status: &TelegramStatus) -> bool {
+        self.thread_id.is_none()
+            && self.message_thread_id.is_none()
+            && status.bindings.is_empty()
+            && status.auto_mirror_new_threads
+            && status.default_chat_id == Some(self.chat_id)
+    }
+
+    pub(super) fn matches_status(&self, status: &TelegramStatus) -> bool {
+        status.configured
+            && status.enabled
+            && self.bot_id == status.bot_id
+            && match &self.thread_id {
+                Some(_) => status.bindings.iter().any(|b| self.matches_binding(b)),
+                None => self.matches_default_chat(status),
+            }
+    }
+}
+
 pub(super) struct TelegramBridge {
     owner: Option<String>,
     owner_server: Option<String>,
@@ -47,6 +99,7 @@ pub(super) struct TelegramBridge {
     owner_stream_drop_epoch: Option<u64>,
     owner_auth_gen: u64,
     status: Option<TelegramStatus>,
+    direct_threads: Vec<DirectThreadSummary>,
     status_verified: bool,
     hidden_unavailable: bool,
     needs_read: bool,
@@ -59,14 +112,99 @@ pub(super) struct TelegramBridge {
     error: Option<&'static str>,
     read_error: Option<&'static str>,
     disclosure_override: Option<bool>,
+    advanced_open: bool,
     info_open: bool,
     token_form_open: bool,
     token: TextEdit,
     token_error: Option<&'static str>,
     default_chat_open: bool,
+    thread_picker_open: bool,
+    selected_thread_id: Option<String>,
+    create_topic: bool,
+    test_sent_for: Option<TestedDestination>,
     pairing_code: Option<(String, u64)>,
     copy: pairing_view::Copy,
     confirm: Option<Confirm>,
+}
+
+impl Default for TelegramBridge {
+    fn default() -> Self {
+        Self {
+            owner: None,
+            owner_server: None,
+            owner_drop_gen: None,
+            owner_stream_drop_epoch: None,
+            owner_auth_gen: 0,
+            status: None,
+            direct_threads: Vec::new(),
+            status_verified: false,
+            hidden_unavailable: false,
+            needs_read: false,
+            pending_refresh: false,
+            read_flight: None,
+            write_flight: None,
+            detached_writes: Vec::new(),
+            #[cfg(mobile)]
+            unconfirmed: false,
+            error: None,
+            read_error: None,
+            disclosure_override: None,
+            advanced_open: false,
+            info_open: false,
+            token_form_open: false,
+            token: TextEdit::default(),
+            token_error: None,
+            default_chat_open: false,
+            thread_picker_open: false,
+            selected_thread_id: None,
+            create_topic: true,
+            test_sent_for: None,
+            pairing_code: None,
+            copy: pairing_view::Copy::default(),
+            confirm: None,
+        }
+    }
+}
+
+pub(super) fn valid_bot_username(username: &str) -> bool {
+    (3..=64).contains(&username.len())
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+pub(super) fn is_bridge_ready(status: &TelegramStatus) -> bool {
+    status.configured
+        && status.enabled
+        && status.running
+        && status.last_error.is_none()
+        && !status.paired_chats.is_empty()
+        && (!status.bindings.is_empty()
+            || (status.auto_mirror_new_threads && status.default_chat_id.is_some()))
+}
+
+pub(super) fn bridge_state(status: &TelegramStatus) -> (&'static str, &'static str, bool) {
+    if !status.configured {
+        (
+            "stopped",
+            "remoteControl.telegram.state.notConfigured",
+            false,
+        )
+    } else if !status.enabled {
+        ("stopped", "remoteControl.telegram.state.paused", true)
+    } else if status.last_error.is_some() {
+        ("error", "remoteControl.telegram.state.error", true)
+    } else if is_bridge_ready(status) {
+        ("connected", "remoteControl.telegram.state.ready", false)
+    } else if status.running {
+        ("connected", "remoteControl.telegram.state.connected", false)
+    } else {
+        (
+            "connecting",
+            "remoteControl.telegram.state.connecting",
+            false,
+        )
+    }
 }
 
 impl TelegramBridge {
@@ -150,6 +288,7 @@ impl TelegramBridge {
         self.hidden_unavailable = false;
         self.needs_read = true;
         self.default_chat_open = false;
+        self.thread_picker_open = false;
         self.confirm = None;
     }
 
@@ -162,7 +301,17 @@ impl TelegramBridge {
     }
 
     pub(super) fn dismiss_picker(&mut self) -> bool {
-        std::mem::take(&mut self.default_chat_open)
+        std::mem::take(&mut self.default_chat_open) | std::mem::take(&mut self.thread_picker_open)
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_sent_target(&self) -> Option<Option<&str>> {
+        self.test_sent_for.as_ref().map(|t| t.thread_id.as_deref())
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_sent_destination(&self) -> Option<&TestedDestination> {
+        self.test_sent_for.as_ref()
     }
 
     #[cfg(test)]

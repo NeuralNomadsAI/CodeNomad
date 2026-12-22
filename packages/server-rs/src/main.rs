@@ -10,6 +10,7 @@ mod bundled_plugins;
 mod config;
 mod diagnostics;
 mod direct;
+mod discord;
 mod events;
 mod extensions;
 mod files;
@@ -285,6 +286,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let plugins = bundled_plugins::lifecycle::start(&state, plugins_stop.clone())?;
     let previews = tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
     let telegram = tokio::spawn(telegram::run(state.clone(), shutdown.clone()));
+    let discord = tokio::spawn(discord::run(state.clone(), shutdown.clone()));
     let slack = tokio::spawn(slack::run(state.clone(), shutdown.clone()));
     let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
@@ -314,6 +316,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let local = routes
         .merge(auth::local_routes())
         .merge(telegram::routes())
+        .merge(discord::routes())
         .merge(slack::routes())
         .merge(sidecars::proxy::routes(ui.clone()))
         .fallback({
@@ -378,7 +381,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and
     // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).
-    let (remote, remote_control_ok, bridge_ok, previews_ok, telegram_ok, slack_ok) = tokio::join!(
+    let (remote, remote_control_ok, bridge_ok, previews_ok, telegram_ok, discord_ok, slack_ok) = tokio::join!(
         async {
             match remote {
                 Some(task) => task.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())),
@@ -394,6 +397,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         },
         async { matches!(previews.await, Ok(true)) },
         async { matches!(telegram.await, Ok(true)) },
+        async { matches!(discord.await, Ok(true)) },
         async { matches!(slack.await, Ok(true)) }
     );
     // Drain local, remote, and automation bridge HTTP listeners before tearing down plugin leases
@@ -457,6 +461,9 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         if !telegram_ok {
             return Err("Telegram bridge worker did not stop cleanly".into());
         }
+        if !discord_ok {
+            return Err("Discord bridge worker did not stop cleanly".into());
+        }
         if !slack_ok {
             return Err("Slack bridge worker did not stop cleanly".into());
         }
@@ -469,5 +476,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         && plugins_ok
         && previews_ok
         && telegram_ok
+        && discord_ok
         && slack_ok)
 }
