@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [features]
+# Android ships an example target, so development dependencies must keep fixture scenes opt-in.
+a11y-test-support = []
 test-support = []
 
 [[example]]
