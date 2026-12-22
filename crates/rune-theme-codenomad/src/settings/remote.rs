@@ -319,7 +319,7 @@ pub fn remote_device_card(
                 .color(t.color("text-muted"))
                 .role(if detail_status { "status" } else { "text" })
                 .wrap()
-                .literal_direction(),
+                .content_direction(),
         );
     let body = if super::stacked_controls() {
         col()
