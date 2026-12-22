@@ -12,7 +12,7 @@ use rune_theme_codenomad::layout;
 pub(crate) const VIRTUAL_DIGITIZER: &str = r"\??\VIRTUAL_DIGITIZER";
 
 pub(crate) fn is_hardware_touch(product: &str) -> bool {
-    product != VIRTUAL_DIGITIZER
+    !product.eq_ignore_ascii_case(VIRTUAL_DIGITIZER)
 }
 
 /// Whether Rune's startup touch posture can be trusted. `touch_products` lists the product
@@ -43,6 +43,15 @@ pub(crate) fn pointer_or_touch(event: &WindowEvent) -> bool {
 /// is routed.
 pub(crate) fn window_event(event: &WindowEvent) {
     if pointer_or_touch(event) {
+        layout::trust_startup_touch_posture();
+    }
+}
+
+/// Hands the coarse-touch mode back to Rune on touch input in a secondary window. Pointer input
+/// there does not count: the policy is one flag for the UI thread while Rune keeps its primary
+/// pointer per window, and the main window may still hold Rune's construction-time touch mode.
+pub(crate) fn secondary_window_event(event: &WindowEvent) {
+    if matches!(event, WindowEvent::Touch { .. }) {
         layout::trust_startup_touch_posture();
     }
 }
@@ -193,6 +202,7 @@ mod tests {
     #[test]
     fn only_the_injection_digitizer_is_not_hardware_touch() {
         assert!(!is_hardware_touch(r"\??\VIRTUAL_DIGITIZER"));
+        assert!(!is_hardware_touch(r"\??\virtual_digitizer"));
         assert!(is_hardware_touch("HID-compliant touch screen"));
         assert!(is_hardware_touch(""));
     }
@@ -210,6 +220,17 @@ mod tests {
         assert!(pointer_or_touch(&WindowEvent::PointerEntered {
             mods: Mods::default()
         }));
+        // The style policy lets the app name only reviewed Rune input types, and `PointerButton`
+        // is not among them; its derived default is `Primary`.
+        assert!(pointer_or_touch(&WindowEvent::PointerButton {
+            button: Default::default(),
+            pressed: true,
+            position: None,
+            mods: Mods::default(),
+        }));
+        assert!(pointer_or_touch(&WindowEvent::DoubleTapGesture {
+            mods: Mods::default()
+        }));
         assert!(pointer_or_touch(&touch()));
         assert!(!pointer_or_touch(&WindowEvent::PointerLeft {
             mods: Mods::default()
@@ -222,6 +243,9 @@ mod tests {
             width: 1000,
             height: 1600
         }));
+        assert!(!pointer_or_touch(&WindowEvent::Ime(rune::Ime::Commit(
+            "a".into()
+        ))));
     }
 
     #[test]
@@ -238,6 +262,29 @@ mod tests {
         assert!(
             layout::resolve_touch_controls(true),
             "touch hands the mode back to Rune"
+        );
+    }
+
+    #[test]
+    fn touch_input_in_a_secondary_window_hands_the_mode_back_but_pointer_input_does_not() {
+        let _trusted = TrustedOnDrop;
+        layout::distrust_startup_touch_posture();
+        secondary_window_event(&WindowEvent::PointerMoved {
+            x: 1.0,
+            y: 1.0,
+            physical_x: 1.0,
+            physical_y: 1.0,
+            mods: Mods::default(),
+        });
+        secondary_window_event(&WindowEvent::Focused(true));
+        assert!(
+            !layout::resolve_touch_controls(true),
+            "the main window keeps desktop layout until its own first pointer input"
+        );
+        secondary_window_event(&touch());
+        assert!(
+            layout::resolve_touch_controls(true),
+            "touch anywhere hands the mode back to Rune"
         );
     }
 }

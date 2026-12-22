@@ -377,6 +377,7 @@ pub fn preferences_window<S: 'static>(
     let spec = spec
         .titlebar(rune_theme_codenomad::settings::caption::spec())
         .on_window_event(|_, event, tx| {
+            crate::platform::touch_posture::secondary_window_event(event);
             let Some((key, repeat)) = keyboard::dead_key_event(event) else {
                 return false;
             };
