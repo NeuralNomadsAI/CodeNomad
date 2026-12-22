@@ -209,7 +209,7 @@ generation matches. For the current watch, trace the **whole read** from
 
 | What the client received | What to expect |
 |---|---|
-| Page one lists `ses_head`; `after=cur_tail` returns 503, then `ses_tail`. | The [workspace fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs) reads the head once and the tail twice. Both stay Working. The completed read clears `ses_stale`. |
+| Page one lists `ses_head`; `after=cur_tail` returns 503, then `ses_tail`. | The [workspace fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs) reads the head once and the tail twice. Both show Working. The completed read clears `ses_stale`. |
 | A page reports `incomplete: true`, then a clean last page arrives. | The [client](../crates/codenomad-client/src/catalog/active.rs) keeps the IDs and remembers `had_unresolved`. A missing `paginated: true` or an empty cursor string also leaves [only the listed IDs confirmed](../crates/codenomad-client/src/catalog_tests/session_pages_and_active.rs). |
 | An intermediate result exceeds the workspace's tracking limit; the final page is empty. | [`merge_active_continuation`](../packages/rune-app/src/workspace/state/idle_markers/poll/active.rs) carries the gap across calls. In the [overflow case](../packages/rune-app/src/workspace/state/idle_markers/tests/edge_cases.rs), `ses_omitted_live` stays Working and another read is due. |
 

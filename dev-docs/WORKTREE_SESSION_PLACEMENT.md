@@ -125,8 +125,8 @@ Each [active request](../packages/server-rs/src/opencode_proxy/active_sessions.r
 reads native activity again and sorts the IDs. The server binds `nextCursor`
 to the [workspace, last checked ID and placement revision](../packages/server-rs/src/app.rs).
 `after` resumes beyond that ID. A change at or before it can leave an
-active conversation behind the cursor. In the [move fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_fences.rs),
-`ses_00_inbound` moves in between pages. The next response includes
+active conversation behind the cursor. The [move fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_fences.rs)
+reports a move for `ses_00_inbound` between pages. The next response includes
 `ses_03_tail` **and** `incomplete: true`. Follow the
 [Working marker](SESSION_RECOVERY.md#the-last-activity-page-is-empty-but-working-remains)
 through the next read.
