@@ -207,6 +207,7 @@ function fixturePlacement(body,project){
 export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,browseFolder=mobilePreferences,typedFolder=false,markerFilters=false,keyboardActions=false,subsessions=false,allowOwned,smoke=false,historySearch=false}){
   const workspaces=new Set(),claims=new Map(),owners=new Map()
   const androidSend=smoke&&mobilePreferences&&typeof androidPrompt==='string'&&menuPrompt===undefined
+  const mobilePushStatus=smoke&&mobilePreferences&&androidPrompt===undefined&&menuPrompt===undefined&&!subsessions&&!missions
   const allowedSessions=new Set(['ses_existing','ses_another','ses_linked','ses_linked_next',...(subsessions?['ses_child','ses_linked_child','ses_child_live']:[])])
   const historyKeys=new Set(project?[project]:[])
   if(project&&(!smoke||mobilePreferences||historySearch))historyKeys.add(path.join(path.dirname(project),'linked'))
@@ -260,6 +261,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if(requested.origin!==origin)return false
       if(protectedRoute&&(!allowApi||!(await req.allHeaders()).cookie))return false
       if(smoke&&mobilePreferences&&req.method()==='DELETE'&&req.postDataBuffer()!==null)return false
+      if(requested.pathname==='/api/push/status'&&(req.postDataBuffer?.()!=null||requested.href.includes('?')))return false
       let body;try{body=req.postDataJSON()}catch{}
        return this.allows(req.method(),requested.pathname,body,{forbidRelease,query:requested.searchParams})
     },
@@ -272,6 +274,7 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         return !!mobileTabs(body,project)
       if(method==='GET'&&p==='/api/panel-scripts')return query.size===0
       if(mobilePreferences&&method==='GET'&&p==='/api/memory/settings')return true
+      if(mobilePushStatus&&method==='GET'&&p==='/api/push/status')return query.size===0&&body==null
       if((browseFolder||typedFolder)&&project&&method==='GET'&&p==='/api/filesystem'){
         const target=query.get('path')
         return query.get('includeFiles')===''&&query.size===(target===null?1:2)&&
