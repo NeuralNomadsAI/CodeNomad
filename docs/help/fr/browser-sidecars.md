@@ -12,7 +12,7 @@ Les service workers restent désactivés dans les aperçus distants.
 
 Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l’ouvre dans le navigateur système, où l’adresse désigne votre appareil. Pour l’afficher sur le serveur du projet, choisissez **Ouvrir l'aperçu web** et saisissez-y l’URL.
 
-Enregistrez votre travail sur la page, y compris les formulaires non envoyés, avant de fermer l’aperçu ou de choisir **L’ouvrir ici** sur un autre serveur. Ces deux actions ferment la page en cours.
+Enregistrez vos saisies, y compris les formulaires non envoyés, avant de fermer l’aperçu. **L’ouvrir ici** ferme aussi la page en cours si l’aperçu est flottant ou si l’onglet de destination utilise un autre serveur.
 
 Sur ordinateur, choisissez **Fenêtre flottante** dans la barre d’outils de l’aperçu pour détacher l’aperçu de la session dans une fenêtre flottante tout en gardant le chat visible dans la fenêtre principale. Choisissez **Rattacher à la conversation** ou le bouton d’aperçu dans l’en-tête de la conversation pour le rattacher ; fermer la fenêtre flottante ferme l’aperçu. Les agents peuvent utiliser l’aperçu même si la fenêtre flottante est réduite. **Mode commentaire** et le sélecteur **Taille du viewport** restent disponibles lorsque l’aperçu est rattaché. Le détachement et le rattachement conservent la page en cours, les formulaires non envoyés, les fichiers sélectionnés et l’onglet de l’agent.
 
@@ -20,7 +20,7 @@ Si la restauration au démarrage est activée, sélectionner un onglet dont l’
 
 L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter ferme la page. Les saisies non enregistrées sont perdues. Gardez les adresses internes privées.
 
-À la réouverture, l’aperçu retrouve l’adresse et l’historique enregistrés pour cette session sur ce serveur. Si une adresse enregistrée n’est associée à aucun serveur, saisissez-la à nouveau sur le serveur voulu.
+Fermer l’aperçu conserve l’adresse et l’historique de cette session sur ce serveur. Fermer l’onglet pendant que l’aperçu est ouvert les efface, sauf si un autre onglet a aussi sélectionné cet aperçu. Si une adresse enregistrée n’est associée à aucun serveur, saisissez-la à nouveau sur le serveur voulu.
 
 **Ouvrir l'aperçu web** reste visible dans une conversation active. L’accès aux aperçus distants dépend de la politique de l’hôte.
 

@@ -320,7 +320,9 @@ restarting A on another port, A can still go Back to `/a`.
 ### The page returns now but opens elsewhere after restart
 
 Close and reopen the preview in one tab, then restart the app. The first
-reopen can use the [in-memory history](../packages/rune-app/src/preview/history.rs).
+reopen can use the [session entry](../packages/rune-app/src/preview/session.rs).
+Closing the owning tab instead [evicts that entry](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
+unless another tab still has the preview selected.
 For the second, compare the history revision with `saved_preview_history`
 and `attempted_preview_history` in the
 [window writer](../packages/rune-app/src/workspace/persistence/preview_history.rs).

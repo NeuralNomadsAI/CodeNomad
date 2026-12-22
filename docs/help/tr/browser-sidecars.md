@@ -12,7 +12,7 @@ Uzak önizlemelerde service worker devre dışıdır.
 
 Konuşmadaki bir `localhost` veya `127.0.0.1` bağlantısına tıklamak, bağlantıyı sistem tarayıcısında açar; orada adres kendi cihazınızı gösterir. Proje sunucusunda önizlemek için **Web önizlemesini aç** seçeneğini kullanın ve URL’yi oraya girin.
 
-Önizlemeyi kapatmadan veya başka bir sunucuda **Burada aç** seçeneğini kullanmadan önce gönderilmemiş form girdileri dahil sayfadaki çalışmanızı kaydedin. Her iki işlem de açık sayfayı kapatır.
+Önizlemeyi kapatmadan önce gönderilmemiş form girdileri dahil sayfadaki çalışmanızı kaydedin. Önizleme yüzen bir penceredeyse veya hedef sekme başka bir sunucu kullanıyorsa **Burada aç** seçeneği de açık sayfayı kapatır.
 
 Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini kayan bir pencereye ayırmak için önizleme araç çubuğunda **Kayan pencere** düğmesini seçin. Yeniden yerleştirmek için **Konuşmaya yerleştir** düğmesini veya konuşma üstbilgisindeki önizleme düğmesini seçin; kayan pencereyi kapatmak önizlemeyi de kapatır. Ajanlar, kayan pencere simge durumuna küçültülse bile önizlemeyi kullanabilir. **Yorum modu** ve **Viewport boyutu** seçicisi önizleme yerleştirilmiş durumdayken kullanılabilir. Önizlemeyi ayırıp yeniden sabitlediğinizde sayfa çalışmaya devam eder. Gönderilmemiş form verileri, seçilen dosyalar ve aracının tarayıcı sekmesi korunur.
 
@@ -20,7 +20,7 @@ Başlangıçta geri yükleme açıksa önizlemesi açık olan bir sekmeyi seçti
 
 Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapattığınızda, sunucu bağlantısını kestiğinizde ya da uygulamadan çıktığınızda sayfa kapanır ve kaydedilmemiş çalışmalar kaybolur. Dahili yükleme adreslerini gizli tutun.
 
-Önizlemeyi yeniden açtığınızda o sunucudaki oturum için kaydedilen adres ve geçmiş geri yüklenir. Kayıtlı adres bir sunucuyla ilişkilendirilmemişse adresi istediğiniz sunucuda yeniden girin.
+Önizlemeyi kapattığınızda o sunucudaki oturumun adresi ve geçmişi korunur. Önizleme açıkken sekmeyi kapatırsanız aynı önizleme başka bir sekmede de seçili olmadığı sürece ikisi de silinir. Kayıtlı adres bir sunucuyla ilişkilendirilmemişse adresi istediğiniz sunucuda yeniden girin.
 
 Etkin bir konuşmada **Web önizlemesini aç** görünür kalır. Uzak önizleme erişimi ana makinenin ilkesine bağlıdır.
 

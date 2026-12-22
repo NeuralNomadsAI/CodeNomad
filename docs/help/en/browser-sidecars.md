@@ -12,7 +12,7 @@ Service workers stay disabled in remote previews.
 
 Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in your system browser, where the address refers to your device. To preview it on the project’s server, choose **Open web preview** and enter the URL there.
 
-Save any in-page work, including unsent form entries, before closing the preview or choosing **Open here** on a different server. Both actions end the live page.
+Save unsent form entries and other page work before closing the preview. **Open here** also closes the live page if the preview is floating or the destination uses another server.
 
 On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Dock in conversation** or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agents can use the preview even when its floating window is minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked. Detaching and docking keep the page running, including unsent form entries, selected files and the agent’s browser tab.
 
@@ -20,7 +20,7 @@ With startup restoration enabled, activating a tab that had a preview open can r
 
 Remote project previews use the project’s server and show the application URL. Closing the preview or its tab, disconnecting the server, or quitting ends the live page. Unsaved page work is lost. Keep internal loading addresses private.
 
-Reopening a preview restores the saved address and history for that session on that server. If a saved address has no server identity, enter it again on the intended server.
+**Close preview** keeps the address and history for that session on that server. Closing the tab while its preview is open discards them unless another tab also has that preview selected. If a saved address has no server identity, enter it again on the intended server.
 
 **Open web preview** stays visible for an active conversation. Remote preview access depends on the host’s policy.
 

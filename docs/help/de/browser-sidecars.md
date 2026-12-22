@@ -12,7 +12,7 @@ Service Worker bleiben in entfernten Vorschauen deaktiviert.
 
 Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn im Systembrowser. Dort verweist die Adresse auf Ihr Gerät. Für eine Vorschau auf dem Projektserver wählen Sie **Web-Vorschau öffnen** und geben die URL dort ein.
 
-Speichern Sie Ihre Arbeit einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen oder auf einem anderen Server **Hier öffnen** wählen. Beides beendet die laufende Seite.
+Speichern Sie Ihre Arbeit einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen. Auch **Hier öffnen** beendet die laufende Seite, wenn die Vorschau in einem schwebenden Fenster läuft oder der Ziel-Tab einen anderen Server verwendet.
 
 Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie **In Unterhaltung andocken** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Agenten können die Vorschau auch bei minimiertem Fenster verwenden. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar. Beim Abdocken und Andocken bleiben die Seite, ungesendete Formulareingaben, ausgewählte Dateien und der Browser-Tab des Agenten erhalten.
 
@@ -20,7 +20,7 @@ Ist die Wiederherstellung beim Start aktiviert, kann ein Tab mit zuvor geöffnet
 
 Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Wenn Sie die Vorschau oder den Tab schließen, die Verbindung trennen oder die App beenden, gehen ungespeicherte Eingaben auf der Seite verloren. Halten Sie interne Ladeadressen privat.
 
-Beim erneuten Öffnen lädt die Vorschau die für diese Sitzung auf diesem Server gespeicherte Adresse und den Verlauf. Ist einer gespeicherten Adresse kein Server zugeordnet, geben Sie sie auf dem gewünschten Server erneut ein.
+Beim Schließen der Vorschau bleiben Adresse und Verlauf für diese Sitzung auf diesem Server erhalten. Schließen Sie den Tab bei geöffneter Vorschau, werden beide gelöscht, sofern die Vorschau nicht auch in einem anderen Tab ausgewählt ist. Ist einer gespeicherten Adresse kein Server zugeordnet, geben Sie sie auf dem gewünschten Server erneut ein.
 
 **Web-Vorschau öffnen** bleibt bei einer aktiven Unterhaltung sichtbar. Der Zugriff auf entfernte Vorschauen richtet sich nach der Richtlinie des Hosts.
 

@@ -12,7 +12,7 @@ Los service workers permanecen desactivados en las vistas previas remotas.
 
 Al pulsar un enlace `localhost` o `127.0.0.1` en una conversación, se abre en el navegador del sistema, donde la dirección apunta a tu dispositivo. Para previsualizarlo en el servidor del proyecto, elige **Abrir vista previa web** e introduce allí la URL.
 
-Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa o elegir **Abrir aquí** en otro servidor. Ambas acciones cierran la página activa.
+Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa. **Abrir aquí** también cierra la página activa si la vista previa es flotante o la pestaña de destino usa otro servidor.
 
 En escritorio, elige **Ventana flotante** en la barra de herramientas de la vista previa para separar la vista previa de la sesión en una ventana flotante mientras el chat permanece visible en la ventana principal. Elige **Acoplar en la conversación** o el botón de vista previa de la cabecera de la conversación para acoplarla de nuevo; cerrar la ventana flotante cierra la vista previa. Los agentes pueden usar la vista previa aunque la ventana flotante esté minimizada. **Modo de comentarios** y el selector **Tamaño del viewport** siguen disponibles cuando la vista previa está acoplada. Al separar y volver a acoplar la vista, se conservan la página, los datos de formularios sin enviar, los archivos seleccionados y la pestaña del agente.
 
@@ -20,7 +20,7 @@ Si activas la restauración al iniciar, al seleccionar una pestaña que tenía l
 
 Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Al cerrar la vista previa o su pestaña, desconectar el servidor o salir, se cierra la página y se pierden los cambios sin guardar. Mantén privadas las direcciones internas.
 
-Al volver a abrir la vista previa, se recuperan la dirección y el historial guardados para esa sesión en ese servidor. Si una dirección guardada no tiene un servidor asociado, vuelve a introducirla en el servidor que quieras usar.
+Cerrar la vista previa conserva la dirección y el historial de esa sesión en ese servidor. Cerrar la pestaña con la vista previa abierta los borra, salvo que otra pestaña también tenga seleccionada esa vista previa. Si una dirección guardada no tiene un servidor asociado, vuelve a introducirla en el servidor que quieras usar.
 
 **Abrir vista previa web** sigue visible en una conversación activa. El acceso a las vistas previas remotas depende de la política del host.
 
