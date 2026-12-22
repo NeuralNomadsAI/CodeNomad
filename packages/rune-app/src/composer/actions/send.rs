@@ -399,7 +399,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             s.composer.draft_was_empty.set(true);
             recall::restore(s);
             s.composer.picker.reset();
-            focus_conversation_after_send(s, tx);
+            show_conversation_after_send(s, tx);
             renew_editor(s, tx);
             crate::composer::capture_workspace(s);
             s.composer.send_error = false;
@@ -458,7 +458,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 .retain(|part| !matches!(part, Attachment::Pasted { .. }));
             recall::restore(s);
             s.composer.picker.reset();
-            focus_conversation_after_send(s, tx);
+            show_conversation_after_send(s, tx);
             renew_editor(s, tx);
             crate::composer::capture_workspace(s);
             s.composer.send_error = false;
@@ -503,8 +503,6 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     s.draft.clear();
     recall::restore(s);
     s.composer.picker.reset();
-    focus_conversation_after_send(s, tx);
-    renew_editor(s, tx);
     if !queued {
         s.composer.record_optimistic(id.clone());
         if let Some(reader) = &mut s.reader {
@@ -524,6 +522,9 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         s.revision += 1;
         s.phase = optimistic_phase(&s.phase, true);
     }
+    // After the new row, so the return to the end includes it.
+    show_conversation_after_send(s, tx);
+    renew_editor(s, tx);
     crate::composer::capture_workspace(s);
 }
 
@@ -549,7 +550,8 @@ pub(super) fn optimistic_phase(phase: &Phase, running: bool) -> Phase {
     }
 }
 
-fn focus_conversation_after_send(s: &mut State, tx: &mut Tx) {
+fn show_conversation_after_send(s: &mut State, tx: &mut Tx) {
+    crate::chat::reader::follow_sent(s, tx);
     if !s.shell.touch() {
         s.draft.focused = false;
         tx.focus("history", false);

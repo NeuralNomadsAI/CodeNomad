@@ -27,10 +27,10 @@ use crate::{
 
 #[cfg(test)]
 pub(crate) fn last_reply_tool_for_test(s: &mut State) -> String {
-    execute_tool(s, LiveVoiceTool::GetLastReply).0
+    execute_tool(s, LiveVoiceTool::GetLastReply, &mut Tx::default()).0
 }
 
-fn execute_tool(s: &mut State, tool: LiveVoiceTool) -> (String, Option<String>) {
+fn execute_tool(s: &mut State, tool: LiveVoiceTool, tx: &mut Tx) -> (String, Option<String>) {
     match tool {
         LiveVoiceTool::GetSessionStatus => (
             json!({
@@ -91,7 +91,10 @@ fn execute_tool(s: &mut State, tool: LiveVoiceTool) -> (String, Option<String>) 
         }
         LiveVoiceTool::SendToAgent { text } => {
             match super::super::actions::send_voice_prompt(s, &text) {
-                Ok(delivery) => (json!({ "delivery": delivery }).to_string(), Some(text)),
+                Ok(delivery) => {
+                    crate::chat::reader::follow_sent(s, tx);
+                    (json!({ "delivery": delivery }).to_string(), Some(text))
+                }
                 Err(msg) => (json!({ "error": msg }).to_string(), None),
             }
         }
@@ -299,17 +302,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     calls.push(msg);
                 }
             }
-            LiveVoiceEvent::Message(msg) => handle_server_message(s, msg),
+            LiveVoiceEvent::Message(msg) => handle_server_message(s, msg, tx),
         }
     }
     for call in calls {
-        handle_server_message(s, call);
+        handle_server_message(s, call, tx);
     }
 
     changed
 }
 
-fn handle_server_message(s: &mut State, msg: LiveVoiceServerMessage) {
+fn handle_server_message(s: &mut State, msg: LiveVoiceServerMessage, tx: &mut Tx) {
     match msg {
         LiveVoiceServerMessage::Ready { .. } => {
             if let Some(rt) = s.composer.live_voice.runtime.as_mut() {
@@ -438,7 +441,7 @@ fn handle_server_message(s: &mut State, msg: LiveVoiceServerMessage) {
             {
                 return;
             }
-            let (output, sent_text) = execute_tool(s, tool);
+            let (output, sent_text) = execute_tool(s, tool, tx);
             if let Some(text) = sent_text {
                 s.composer
                     .live_voice
