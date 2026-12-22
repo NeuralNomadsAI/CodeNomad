@@ -68,6 +68,10 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
       if(await left.getAttribute('aria-expanded')!=='true')await press(left)
       await press(history(page))
       await history(page,true).waitFor()
+      await page.waitForFunction(()=>{
+        const text=document.querySelector('[data-rune-a11y]')?.textContent??''
+        return text.includes('Existing project history')&&text.includes('Existing answer')
+      })
     }
     const open=async page=>{
       const right=button(page,m['window.menu.rightPanel'])
