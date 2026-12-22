@@ -80,6 +80,18 @@ pub fn remote_status_card_with_key(
         "error" => DotTone::Danger,
         _ => DotTone::Stopped,
     };
+    let mut subtitle_el = text(subtitle)
+        .text_role(if subtitle_mono {
+            TextRole::Mono
+        } else {
+            TextRole::Small
+        })
+        .color(t.color("text-muted"))
+        .selectable(subtitle_mono)
+        .wrap();
+    if subtitle_mono {
+        subtitle_el = subtitle_el.literal_direction();
+    }
     let status_body = row()
         .grow(1.0)
         .shrink()
@@ -108,18 +120,7 @@ pub fn remote_status_card_with_key(
                         )
                         .children(info),
                 )
-                .child(
-                    text(subtitle)
-                        .text_role(if subtitle_mono {
-                            TextRole::Mono
-                        } else {
-                            TextRole::Small
-                        })
-                        .color(t.color("text-muted"))
-                        .selectable(subtitle_mono)
-                        .wrap()
-                        .literal_direction(),
-                ),
+                .child(subtitle_el),
         );
     let stacked = super::stacked_controls() && trailing.is_some();
     let content = if stacked {
@@ -232,6 +233,7 @@ pub fn remote_card_header(icon_key: &str, title: &str, trailing: Option<El>) -> 
         "network" => &icons::NETWORK,
         "monitor-up" => &icons::MONITOR_UP,
         "server" => &icons::SERVER,
+        "message-square" => &crate::shell::icons::CONVERSATION,
         _ => &icons::INFO,
     };
     SectionHeader::new(title)
@@ -277,7 +279,8 @@ pub fn remote_direct_pairing_row(title: &str, picker: El, action: El) -> El {
         )
 }
 
-/// Paired device card: device metadata stack on the left, revoke action vertically centered on the right.
+/// Paired device card: metadata stack with trailing actions on wide layouts,
+/// stacked compactly when `stacked_controls()` is active.
 pub fn remote_device_card(
     name: &str,
     origin: &str,
@@ -288,7 +291,6 @@ pub fn remote_device_card(
 ) -> El {
     let t = tokens(layout::dark());
     let copy = col()
-        .grow(1.0)
         .shrink()
         .min_w(0.0)
         .separate(Space::Xxs)
@@ -296,7 +298,8 @@ pub fn remote_device_card(
             text(name)
                 .font(setting_label_style())
                 .color(t.color("text-primary"))
-                .wrap(),
+                .wrap()
+                .content_direction(),
         )
         .child(
             text(origin)
@@ -315,28 +318,39 @@ pub fn remote_device_card(
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
                 .role(if detail_status { "status" } else { "text" })
-                .wrap(),
+                .wrap()
+                .literal_direction(),
         );
+    let body = if super::stacked_controls() {
+        col()
+            .full_width()
+            .min_w(0.0)
+            .separate(Space::Xs)
+            .child(copy.full_width())
+            .child(layout::action_row().min_w(0.0).child(action))
+    } else {
+        row()
+            .full_width()
+            .min_w(0.0)
+            .center_y()
+            .justify_between()
+            .flex_wrap()
+            .separate(Space::Md)
+            .child(copy.grow(1.0))
+            .child(action)
+    };
     Card::inset()
         .pad_style(CardPadding::Compact)
         .no_gap()
-        .child(
-            row()
-                .full_width()
-                .min_w(0.0)
-                .center_y()
-                .justify_between()
-                .flex_wrap()
-                .separate(Space::Md)
-                .child(copy)
-                .child(action),
-        )
+        .child(body)
         .build()
 }
 
 /// Intrinsic-width row of actions aligned to the right of a paired device card.
 pub fn remote_device_actions(actions: impl IntoIterator<Item = El>) -> El {
     row()
+        .shrink()
+        .min_w(0.0)
         .center_y()
         .flex_wrap()
         .separate(Space::Xs)

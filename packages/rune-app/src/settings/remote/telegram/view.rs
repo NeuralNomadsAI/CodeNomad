@@ -9,6 +9,7 @@ use rune::{El, col};
 use rune_theme_codenomad::{
     Space, feedback, form_controls, info_trigger,
     layout::{self, Layout},
+    select::SelectOption,
     selection_controls::Switch,
     settings as chrome,
     window_frame::{InlineConfirm, InlineConfirmHeading},
@@ -121,6 +122,7 @@ impl TelegramBridge {
                         let next_open = !currently_open;
                         state.telegram.disclosure_override = Some(next_open);
                         if !next_open {
+                            state.telegram.info_open = false;
                             state.telegram.token_form_open = false;
                             state.telegram.wipe_token_field();
                             state.telegram.confirm = None;
@@ -387,13 +389,14 @@ impl TelegramBridge {
         let submit_shared = shared.clone();
         let save_shared = shared.clone();
         let token_input = form_controls::build_text_input(
-            layout::hinted_field(
+            layout::hinted_literal_field(
                 &self.token,
                 t("remoteControl.telegram.bot.tokenPlaceholder"),
             )
             .label(label)
             .secure()
             .autofill(rune::Autofill::NewPassword)
+            .invalid(self.token_error.is_some())
             .disabled(saving)
             .on_edit(move |s: &mut S| &mut edit(s).telegram.token)
             .on_submit(move |s: &mut S, _| {
@@ -409,7 +412,6 @@ impl TelegramBridge {
                 }
             }),
         )
-        .literal_direction()
         .key("remote-telegram-token-input");
 
         col()
@@ -516,27 +518,29 @@ impl TelegramBridge {
             ));
 
         if !status.paired_chats.is_empty() {
-            let none_label = t("remoteControl.telegram.defaultChat.none").to_owned();
-            let mut option_entries: Vec<(String, Option<i64>)> =
-                Vec::with_capacity(status.paired_chats.len() + 1);
-            option_entries.push((none_label, None));
-            for chat in &status.paired_chats {
-                option_entries.push((chat_picker_label(chat), Some(chat.chat_id)));
+            let mut select_options = Vec::with_capacity(status.paired_chats.len() + 1);
+            select_options.push(SelectOption::new(
+                "",
+                t("remoteControl.telegram.defaultChat.none"),
+            ));
+            let mut current_idx = 0;
+            for (idx, chat) in status.paired_chats.iter().enumerate() {
+                if current_idx == 0 && status.default_chat_id == Some(chat.chat_id) {
+                    current_idx = idx + 1;
+                }
+                select_options.push(SelectOption::new(
+                    chat.chat_id.to_string(),
+                    chat_picker_label(chat),
+                ));
             }
-            let current_idx = option_entries
-                .iter()
-                .position(|(_, id)| *id == status.default_chat_id)
-                .unwrap_or(0);
-            let current_label = option_entries[current_idx].0.as_str();
-            let option_refs: Vec<&str> = option_entries.iter().map(|(l, _)| l.as_str()).collect();
             let pick_shared = shared.clone();
-            let choices = option_entries.clone();
-            let picker = chrome::wide_stepping_picker(
+            let picker = chrome::wide_options_picker(
                 "remote-telegram-default-chat",
                 t("remoteControl.telegram.defaultChat.label"),
-                &option_refs,
+                select_options,
             )
-            .current(Some(current_label))
+            .step_closed(true)
+            .selected_index(Some(current_idx))
             .disabled(!ready)
             .open(self.default_chat_open && ready)
             .on_toggle(move |s: &mut S| {
@@ -549,11 +553,14 @@ impl TelegramBridge {
                     state.telegram.default_chat_open = false;
                 }
             })
-            .on_choose(move |s: &mut S, chosen, _| {
+            .on_choose(move |s: &mut S, chosen_id, _| {
                 let Some(state) = access(s) else { return };
                 state.telegram.default_chat_open = false;
-                let Some((_, target_chat)) = choices.iter().find(|(label, _)| label == chosen)
-                else {
+                let target_chat = if chosen_id.is_empty() {
+                    None
+                } else if let Ok(id) = chosen_id.parse::<i64>() {
+                    Some(id)
+                } else {
                     return;
                 };
                 let prefs = pick_shared.borrow();
@@ -565,7 +572,7 @@ impl TelegramBridge {
                         &backend,
                         wake,
                         Action::UpdateConfig(UpdateConfigRequest {
-                            default_chat_id: Some(*target_chat),
+                            default_chat_id: Some(target_chat),
                             ..UpdateConfigRequest::default()
                         }),
                     );

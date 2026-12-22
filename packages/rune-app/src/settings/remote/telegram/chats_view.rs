@@ -129,15 +129,15 @@ impl TelegramBridge {
                 .map(|user| format!("https://t.me/{user}?start={code}"));
 
             if let Some(link) = &deep_link {
-                if let Some(matrix) = super::super::qr::encode(link) {
-                    block = block.child(
-                        chrome::qr::code(
-                            matrix.side,
-                            &matrix.modules,
-                            t("remoteControl.telegram.pairing.qrAlt"),
-                        )
-                        .key("remote-telegram-pairing-qr"),
-                    );
+                if let Some(qr) = self.cached_pairing_qr(link, |matrix| {
+                    chrome::qr::code(
+                        matrix.side,
+                        &matrix.modules,
+                        t("remoteControl.telegram.pairing.qrAlt"),
+                    )
+                    .key("remote-telegram-pairing-qr")
+                }) {
+                    block = block.child(qr);
                 }
                 let open_url = link.clone();
                 let copy_link = link.clone();
@@ -200,6 +200,7 @@ impl TelegramBridge {
                     ))
                     .child(link_actions);
             } else {
+                self.clear_pairing_qr();
                 let copy_cmd = command.clone();
                 let copy_label = t(if self.copy.copied(&command) {
                     "remoteControl.pairing.copied"
@@ -230,19 +231,22 @@ impl TelegramBridge {
                     copy_err,
                 ));
             }
-        } else if let Some(active) = &status.active_pairing {
-            let detail = t("remoteControl.telegram.pairing.attemptsRemaining")
-                .replace("{count}", &active.remaining_attempts.to_string());
-            block = block.child(chrome::remote_status_card_with_key(
-                "remote-telegram-pairing-preview",
-                "connecting",
-                t("remoteControl.telegram.pairing.active"),
-                None,
-                &detail,
-                false,
-                None,
-                None,
-            ));
+        } else {
+            self.clear_pairing_qr();
+            if let Some(active) = &status.active_pairing {
+                let detail = t("remoteControl.telegram.pairing.attemptsRemaining")
+                    .replace("{count}", &active.remaining_attempts.to_string());
+                block = block.child(chrome::remote_status_card_with_key(
+                    "remote-telegram-pairing-preview",
+                    "connecting",
+                    t("remoteControl.telegram.pairing.active"),
+                    None,
+                    &detail,
+                    false,
+                    None,
+                    None,
+                ));
+            }
         }
 
         block

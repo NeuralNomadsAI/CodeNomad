@@ -4,7 +4,7 @@ mod sync;
 mod threads_view;
 mod view;
 
-use super::{Preferences, Remote, pairing_view};
+use super::{Preferences, Remote, pairing_view, qr};
 use crate::backend::Backend;
 use codenomad_client::{
     Receiver, Sender,
@@ -15,6 +15,7 @@ use codenomad_client::{
     },
 };
 use rune::TextEdit;
+use std::cell::RefCell;
 
 pub(super) type FlightStamp = (String, Option<String>, u64, u64, u64);
 
@@ -123,6 +124,7 @@ pub(super) struct TelegramBridge {
     create_topic: bool,
     test_sent_for: Option<TestedDestination>,
     pairing_code: Option<(String, u64)>,
+    pairing_qr: RefCell<Option<(String, Option<qr::QrMatrix>)>>,
     copy: pairing_view::Copy,
     confirm: Option<Confirm>,
 }
@@ -160,6 +162,7 @@ impl Default for TelegramBridge {
             create_topic: true,
             test_sent_for: None,
             pairing_code: None,
+            pairing_qr: RefCell::new(None),
             copy: pairing_view::Copy::default(),
             confirm: None,
         }
@@ -290,6 +293,29 @@ impl TelegramBridge {
         self.default_chat_open = false;
         self.thread_picker_open = false;
         self.confirm = None;
+        self.pairing_qr.get_mut().take();
+    }
+
+    pub(super) fn cached_pairing_qr<R>(
+        &self,
+        link: &str,
+        render: impl FnOnce(&qr::QrMatrix) -> R,
+    ) -> Option<R> {
+        let mut cache = self.pairing_qr.borrow_mut();
+        let hit = cache
+            .as_ref()
+            .is_some_and(|(cached_link, _)| cached_link == link);
+        if !hit {
+            *cache = Some((link.to_owned(), qr::encode(link)));
+        }
+        cache
+            .as_ref()
+            .and_then(|(_, matrix)| matrix.as_ref())
+            .map(render)
+    }
+
+    pub(super) fn clear_pairing_qr(&self) {
+        self.pairing_qr.borrow_mut().take();
     }
 
     pub(super) fn busy(&self) -> bool {
