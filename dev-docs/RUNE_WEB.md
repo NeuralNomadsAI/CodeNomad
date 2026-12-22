@@ -82,6 +82,30 @@ On touch layouts, fixed project-bar controls use 44 × 44 CSS px targets (`crate
 
 `bun packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for mobile tab-bar controls, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
 
+### A tap on Latest misses after scrolling to the first message
+
+Follow `ses_existing` in the [mobile Web scenario](../scripts/rune/web-live.mjs)
+with `--web-mobile`. Watch `target.kind` in each [history request](../crates/codenomad-client/src/backend/window.rs)
+to `POST /api/workspaces/{id}/session-history/window` for that session.
+
+1. **During reconnection**, tapping **Scroll to first message** produces
+   neither `oldest` nor `before`. The [reader test](../packages/rune-app/src/chat/reader/reconnect_tests.rs)
+   shows why: the connection can be ready while the history refresh is
+   pending. If the first message is already loaded, the reader can still
+   [scroll locally](../packages/rune-app/src/chat/reader/pages.rs).
+2. **After recovery**, tap the enabled button. For `oldest`, expect HTTP
+   `200`, `status: "window"` and `message-00000` first. `Mobile history row 0`
+   can appear while the transcript is still moving.
+3. **Before tapping Latest**, wait for the first button to disappear.
+   [`scroll_button_visibility`](../packages/rune-app/src/timeline/view.rs)
+   removes it at the top. The [floating row](../crates/rune-theme-codenomad/src/transcript/messages.rs)
+   centers the remaining button, so measure its bounds again. Expect
+   HTTP `200` for `latest` and `Mobile recovered history` on screen.
+
+This sequence exercises the floating buttons. The [timeline corner](../crates/rune-theme-codenomad/src/primitives.rs)
+keeps both buttons mounted. A [reader already at the live end](../packages/rune-app/src/chat/reader/lifecycle.rs)
+can also return to the bottom without a network read.
+
 ### Why does a panel test request the GitHub repository?
 
 [`Launcher::new`](../packages/rune-app/src/launcher/mod.rs) starts the

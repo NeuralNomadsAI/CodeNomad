@@ -121,6 +121,7 @@ Paging or jumping into older history preserves the composer's selected model
 and agent (`packages/rune-app/src/chat/reader/pages.rs`).
 First/latest and edge paging use bounded reads; a local endpoint uses the
 current window when it already contains that endpoint.
+For a missed tap after reconnection, check [when the floating Latest button moves](RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message).
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
