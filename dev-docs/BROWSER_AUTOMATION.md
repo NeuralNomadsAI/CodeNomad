@@ -257,6 +257,22 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 - Native WebViews read Comment mode selections with a fixed main-frame program in an isolated world (`packages/rune-app/src/preview/comment.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). For WebAssembly previews the proxy injects the comment handler into the guest page (`packages/server-rs/src/previews/rewrite.rs`, `packages/server-rs/src/previews/runtime.html`); Rune checks the active guest's window, expected origin, issued proxy base and current document ID before accepting its messages (`packages/rune-app/src/preview/web/bridge.rs`). Confirmed comments enter the current conversation's draft.
 - `packages/rune-app/src/preview/owners.rs` coordinates ownership across tabs within each desktop window, allowing at most one primary native preview per session in that window (plus its direct floating child windows). Closing the owning tab or window releases the preview and its child windows.
 
+### The preview owner during blank-session cleanup
+
+Two servers can each list a conversation with the same ID. After
+[cleanup succeeds](SESSION_RECOVERY.md#blank-session-cleanup), compare
+the [owner's tab key](../packages/rune-app/src/preview/owners.rs) with
+the tabs on the server that confirmed deletion.
+
+In the [Scrub Sessions fixture](../packages/rune-app/src/shell/blank_cleanup/tests/confirm_and_sweep.rs),
+both rows disappear. The preview for `ses_blank_2` closes with its session;
+the other tab keeps the preview for `ses_blank_1`. The
+[catalogue handler](../packages/rune-app/src/preview/session.rs) releases
+the [native hold](../packages/rune-app/src/preview/native_browser_hold.rs)
+by connection and closes a live page only for its owning tab. The
+[parked preview fixture](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
+delivers the same deletion first to another tab, then to the owner.
+
 ### Forward after reopening a native session preview
 
 Visit A, B and C, go Back to B, then close and reopen the preview.
