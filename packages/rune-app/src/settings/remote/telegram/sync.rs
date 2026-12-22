@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{backend::Backend, platform, settings::Preferences};
 use codenomad_client::{
-    bounded,
+    bounded, direct,
     telegram::{self, TelegramStatus, UpdateConfigRequest},
 };
 use rune::Waker;
@@ -78,6 +78,7 @@ fn is_uncertain_write_reply(reply: &Reply) -> bool {
             | Reply::Paired(Err(telegram::Error::Unavailable))
             | Reply::PairingCancelled(Err(telegram::Error::Unavailable))
             | Reply::Unpaired(Err(telegram::Error::Unavailable))
+            | Reply::BindingUpdated(Err(telegram::Error::Unavailable))
     )
 }
 
@@ -94,6 +95,7 @@ impl TelegramBridge {
     pub fn explicit_refresh(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
         self.error = None;
         self.read_error = None;
+        self.test_sent_for = None;
         self.refresh(prefs, backend, wake);
     }
 
@@ -147,6 +149,8 @@ impl TelegramBridge {
             }
             self.confirm = None;
             self.default_chat_open = false;
+            self.thread_picker_open = false;
+            self.test_sent_for = None;
             self.error = None;
         }
         let stamp = Self::current_stamp(prefs, backend);
@@ -180,7 +184,17 @@ impl TelegramBridge {
                     return Reply::Stale;
                 }
                 let raw = match action {
-                    Action::Refresh => Reply::Status(telegram::status(&guard.backend).await),
+                    Action::Refresh => match telegram::status(&guard.backend).await {
+                        Ok(status) => {
+                            let threads = if status.configured {
+                                direct::list_threads(&guard.backend).await.ok()
+                            } else {
+                                Some(Vec::new())
+                            };
+                            Reply::Status(Ok(status), threads)
+                        }
+                        Err(err) => Reply::Status(Err(err), None),
+                    },
                     Action::UpdateConfig(req) => {
                         let had_token = req.bot_token.is_some();
                         Reply::Updated(
@@ -199,6 +213,16 @@ impl TelegramBridge {
                     }
                     Action::UnpairChat(id) => {
                         Reply::Unpaired(telegram::unpair_chat(&guard.backend, id).await)
+                    }
+                    Action::SetBinding { thread_id, request } => Reply::BindingUpdated(
+                        telegram::set_binding(&guard.backend, &thread_id, &request).await,
+                    ),
+                    Action::RemoveBinding(thread_id) => Reply::BindingUpdated(
+                        telegram::remove_binding(&guard.backend, &thread_id).await,
+                    ),
+                    Action::SendTest(request) => {
+                        let tid = request.thread_id.clone();
+                        Reply::TestSent(telegram::send_test(&guard.backend, &request).await, tid)
                     }
                 };
                 if !guard.attest().await {
@@ -384,17 +408,26 @@ impl TelegramBridge {
         wake: &Waker,
     ) {
         match reply {
-            Reply::Status(Ok(status)) => self.apply_status(status, false),
-            Reply::Status(Err(telegram::Error::Forbidden | telegram::Error::NotFound)) => {
+            Reply::Status(Ok(status), threads) => {
+                if let Some(threads) = threads {
+                    self.direct_threads = threads;
+                }
+                self.reconcile_selected_thread(&status);
+                self.apply_status(status, false);
+            }
+            Reply::Status(Err(telegram::Error::Forbidden | telegram::Error::NotFound), _) => {
                 self.hidden_unavailable = true;
                 self.status = None;
+                self.direct_threads.clear();
+                self.selected_thread_id = None;
                 self.status_verified = false;
                 self.pairing_code = None;
+                self.test_sent_for = None;
                 self.error = None;
                 self.read_error = None;
                 self.wipe_token_field();
             }
-            Reply::Status(Err(err)) => {
+            Reply::Status(Err(err), _) => {
                 self.status_verified = false;
                 self.read_error = Some(error_key_for_action(err));
             }
@@ -403,7 +436,9 @@ impl TelegramBridge {
                     self.wipe_token_field();
                     self.token_form_open = false;
                     self.disclosure_override = Some(true);
+                    self.pending_refresh = true;
                 }
+                self.reconcile_selected_thread(&status);
                 self.apply_status(status, true);
             }
             Reply::Updated(Err(err), had_token) => {
@@ -418,7 +453,11 @@ impl TelegramBridge {
             Reply::Deleted(Ok(())) => {
                 self.wipe_token_field();
                 self.token_form_open = false;
+                self.advanced_open = false;
                 self.pairing_code = None;
+                self.direct_threads.clear();
+                self.selected_thread_id = None;
+                self.test_sent_for = None;
                 self.confirm = None;
                 self.error = None;
                 self.read_error = None;
@@ -435,6 +474,7 @@ impl TelegramBridge {
             Reply::Paired(Ok(challenge)) => {
                 self.pairing_code = Some((challenge.code, challenge.expires_at));
                 self.disclosure_override = Some(true);
+                self.reconcile_selected_thread(&challenge.status);
                 self.apply_status(challenge.status, true);
             }
             Reply::Paired(Err(err)) => {
@@ -458,9 +498,27 @@ impl TelegramBridge {
             }
             Reply::Unpaired(Ok(status)) => {
                 self.confirm = None;
+                self.reconcile_selected_thread(&status);
                 self.apply_status(status, true);
             }
             Reply::Unpaired(Err(err)) => {
+                self.error = Some(error_key_for_action(err));
+                self.pending_refresh = true;
+            }
+            Reply::BindingUpdated(Ok(status)) => {
+                self.reconcile_selected_thread(&status);
+                self.apply_status(status, true);
+            }
+            Reply::BindingUpdated(Err(err)) => {
+                self.error = Some(error_key_for_action(err));
+                self.pending_refresh = true;
+            }
+            Reply::TestSent(Ok(_), thread_id) => {
+                self.error = None;
+                self.test_sent_for = Some(thread_id);
+            }
+            Reply::TestSent(Err(err), _) => {
+                self.test_sent_for = None;
                 self.error = Some(error_key_for_action(err));
                 self.pending_refresh = true;
             }
@@ -468,6 +526,21 @@ impl TelegramBridge {
                 self.on_unverified();
                 self.pending_refresh = true;
             }
+        }
+    }
+
+    fn reconcile_selected_thread(&mut self, status: &TelegramStatus) {
+        let is_unbound = |id: &str| !status.bindings.iter().any(|b| b.thread_id == id);
+        let keep = self
+            .selected_thread_id
+            .as_deref()
+            .is_some_and(|sel| self.direct_threads.iter().any(|t| t.id == sel) && is_unbound(sel));
+        if !keep {
+            self.selected_thread_id = self
+                .direct_threads
+                .iter()
+                .find(|t| is_unbound(&t.id))
+                .map(|t| t.id.clone());
         }
     }
 }

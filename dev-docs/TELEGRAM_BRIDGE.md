@@ -97,15 +97,17 @@ these two updates:
 2. The user redeems the new code. The next status contains the paired chat
    and no active challenge. The card offers to unpair that chat.
 
-Two other tests in the same file explain what a refresh can change:
+## Native Settings UI (`Settings -> Remote Access -> Telegram`)
 
-- **Close during a save.** Toggle automatic mirroring, close Settings
-  while the PUT is pending, then reopen. [`close`](../packages/rune-app/src/settings/remote/telegram.rs)
-  retains the pending write receiver. The card waits for it to settle
-  before requesting fresh status.
-- **Pairing request returns 502.** The automatic status read succeeds
-  and the action error remains visible. An explicit refresh clears that
-  error and requests status again.
+The host-only disclosure renders a compact status badge (`Ready`, `Error`, `Paused`, `Connecting`, or `Connected`) even while collapsed so broken or paused bridges remain visible. Inside the disclosure, setup follows three steps:
+
+1. **Bot**: Unconfigured hosts show **Open BotFather** (`https://t.me/BotFather`) and the masked **Bot token** form directly, with terse BotFather instructions behind the `i` button.
+2. **Pair**: Generates a one-time pairing code with a scannable QR code, **Open in Telegram** (`https://t.me/<bot_username>?start=<CODE>`), **Copy link**, and **Copy command** (`/pair <CODE>`).
+3. **Linked Direct threads**: Lists local Direct threads (`GET /api/direct/threads`), defaults **Create dedicated Telegram topic** on for private chats (`PUT /api/telegram/bindings/{threadId}` with `createTopic: true`), and exposes **Open topic** (`https://t.me/<bot_username>/<message_thread_id>`), **Send test** (`POST /api/telegram/test`), and **Unlink** per bound thread.
+
+Optional controls (**Enable Telegram bridge**, **Auto-mirror new Direct threads**, **Default chat**, paired chat management, **Replace token**, and **Remove bot**) live inside the collapsed **Advanced** disclosure.
+
+The UI is covered by `packages/rune-app/src/settings/remote/tests/telegram.rs`, verifying host-only visibility (`403`/`404` hides the disclosure), token masking and immediate field wipe, QR/link pairing, thread binding with private topics, test delivery, SSE invalidation, and detached-write handling across Settings close/reopen.
 
 ## Why did the bot ask for a direct reply?
 

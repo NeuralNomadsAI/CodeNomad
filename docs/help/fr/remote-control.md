@@ -120,16 +120,16 @@ Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, p
 
 ## Pont Telegram {#telegram-bridge}
 
-Le pont Telegram natif reflète de façon bidirectionnelle les fils directs entre CodeNomad et vos chats Telegram appairés.
+Le pont Telegram natif relie les fils du Fil direct dans les deux sens entre CodeNomad et vos conversations Telegram jumelées.
 
-Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre bot ou relais Telegram : Telegram n’autorise qu’un seul lecteur `getUpdates` actif par jeton de bot, et séparer le bot du Fil direct évite tout conflit de routage.
+Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre bot ou relais Telegram : Telegram n’autorise qu’un seul consommateur `getUpdates` actif par jeton de bot, et garder ce bot séparé évite tout conflit de routage.
 
 1. Sur l’hôte local, ouvrez **Paramètres → Accès distant → Telegram**.
-2. Choisissez **Configurer le bot**, collez le jeton fourni par BotFather dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Telegram avant de l’enregistrer de manière protégée (Windows DPAPI sous Windows, trousseau de session sous macOS ou permissions `0600` réservées au propriétaire sous Linux), puis vide immédiatement le champ.
-3. Activez **Activer le pont Telegram** et choisissez **Créer un code d’appairage**.
-4. Envoyez la commande `/pair <CODE>` générée à votre bot depuis un compte Telegram personnel (chat privé ou sujet de forum). Chaque code expire après **dix minutes**, autorise **dix essais** et ne fonctionne qu’**une seule fois**.
-5. En option : choisissez un **Chat par défaut** et activez **Refléter automatiquement les nouveaux fils directs** pour miroiter automatiquement les nouveaux fils directs vers ce chat.
+2. Choisissez **Ouvrir BotFather** pour créer un bot dédié avec `/newbot` (ou réutilisez un bot dédié existant), collez le jeton dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Telegram avant de l’enregistrer (protégé par Windows DPAPI sous Windows, par le Trousseau de session sous macOS ou par des permissions fichier `0600` réservées au propriétaire sous Linux) et efface immédiatement le champ.
+3. Choisissez **Créer un code de jumelage**, puis scannez le code QR, choisissez **Ouvrir dans Telegram**, ou envoyez la commande `/pair <CODE>` générée à votre bot depuis un compte Telegram personnel. Chaque code expire après **dix minutes**, autorise **dix tentatives** et ne réussit qu’**une seule fois**.
+4. Dans **Fils directs reliés**, choisissez un **Fil direct**, laissez **Créer un sujet Telegram dédié** activé pour isoler chaque agent dans son propre sujet privé nommé, puis choisissez **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la réception et **Ouvrir le sujet** pour ouvrir directement ce sujet dans Telegram ; le pont affiche **Prêt** une fois relié et actif.
+5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Miroir automatique des nouveaux fils directs**, choisir une **Conversation par défaut**, gérer les conversations jumelées, remplacer le jeton ou supprimer le bot.
 
-L’administration du pont Telegram est **réservée à l’hôte local** (`/api/telegram/*` est bloqué sur les clients distants appairés). Chaque chat appairé n’accepte les réponses que de l’utilisateur Telegram ayant validé son code d’appairage. Les réponses par citation et les boutons de choix sont routés vers la session propriétaire ; les messages libres ambigus échouent de manière sûre tant que vous ne répondez pas à un message précis.
+L’administration du pont Telegram est **réservée à l’hôte local** (`/api/telegram/*` est bloqué pour les clients distants jumelés). Chaque conversation jumelée n’accepte de réponses que de l’utilisateur Telegram ayant validé son code de jumelage. Les réponses dans un sujet dédié, les réponses directes (swipe) et les boutons de choix reviennent vers la session propriétaire ; les réponses croisées entre sujets et les messages simples ambigus échouent en sécurité tant que vous ne répondez pas à un message précis.
 
-Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Choisissez **Désappairer** sur un chat ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Ouvrez **Avancé** puis choisissez **Dissocier** sur une conversation ou **Supprimer le bot** pour révoquer l’accès immédiatement.

@@ -1,5 +1,8 @@
 //! View builder for the host-only native Telegram bridge disclosure inside Settings -> Remote Access.
-use super::{Action, Confirm, Preferences, Remote, TelegramBridge, chats_view::chat_picker_label};
+use super::{
+    Action, Confirm, Preferences, Remote, TelegramBridge, chats_view::chat_picker_label,
+    is_bridge_ready,
+};
 use crate::strings::t;
 use codenomad_client::telegram::{TelegramStatus, UpdateConfigRequest};
 use rune::{El, col};
@@ -11,6 +14,8 @@ use rune_theme_codenomad::{
     window_frame::{InlineConfirm, InlineConfirmHeading},
 };
 use std::{cell::RefCell, rc::Rc};
+
+const BOTFATHER_URL: &str = "https://t.me/BotFather";
 
 fn status_presentation(status: &TelegramStatus) -> (&'static str, &'static str, String, bool) {
     let subtitle = if status.configured {
@@ -32,12 +37,38 @@ fn status_presentation(status: &TelegramStatus) -> (&'static str, &'static str, 
         ("stopped", "remoteControl.telegram.state.paused")
     } else if status.last_error.is_some() {
         ("error", "remoteControl.telegram.state.error")
+    } else if is_bridge_ready(status) {
+        ("connected", "remoteControl.telegram.state.ready")
     } else if status.running {
         ("connected", "remoteControl.telegram.state.connected")
     } else {
         ("connecting", "remoteControl.telegram.state.connecting")
     };
     (tone, key, subtitle, status.configured)
+}
+
+fn collapsed_badge(
+    status: Option<&TelegramStatus>,
+    read_error: Option<&'static str>,
+) -> Option<(&'static str, bool)> {
+    if read_error.is_some() {
+        return Some((t("remoteControl.telegram.state.error"), true));
+    }
+    let status = status?;
+    if !status.configured {
+        return None;
+    }
+    if status.last_error.is_some() {
+        Some((t("remoteControl.telegram.state.error"), true))
+    } else if !status.enabled {
+        Some((t("remoteControl.telegram.state.paused"), true))
+    } else if is_bridge_ready(status) {
+        Some((t("remoteControl.telegram.state.ready"), false))
+    } else if status.running {
+        Some((t("remoteControl.telegram.state.connected"), false))
+    } else {
+        Some((t("remoteControl.telegram.state.connecting"), false))
+    }
 }
 
 impl TelegramBridge {
@@ -55,19 +86,46 @@ impl TelegramBridge {
         let open = self
             .disclosure_override
             .unwrap_or_else(|| self.is_configured_or_enabled());
-        let body = col()
+        let configured = self.status.as_ref().is_some_and(|s| s.configured);
+        let show_pairing = self.status.as_ref().is_some_and(|s| {
+            s.configured
+                && (s.paired_chats.is_empty()
+                    || self.pairing_code.is_some()
+                    || s.active_pairing.is_some())
+        });
+        let show_threads = self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.configured && !s.paired_chats.is_empty());
+
+        let mut body = col()
             .full_width()
             .separate(Space::Md)
-            .child(self.bot_card(shared, available, layers, access, edit))
-            .children(
-                self.status
-                    .as_ref()
-                    .filter(|s| s.configured)
-                    .map(|status| self.pairing_and_chats_card(status, shared, available, access)),
-            );
+            .child(self.bot_card(shared, available, access, edit));
+        if let Some(status) = &self.status {
+            if show_pairing {
+                body = body.child(self.pairing_card(status, shared, available, access));
+            }
+            if show_threads {
+                body = body.child(self.threads_card(status, shared, available, layers, access));
+            }
+            if configured {
+                body = body.child(
+                    self.advanced_disclosure(status, shared, available, layers, access, edit),
+                );
+            }
+        }
+
+        let badge = collapsed_badge(self.status.as_ref(), self.read_error);
+        let badges: &[(&str, bool)] = match &badge {
+            Some(b) => std::slice::from_ref(b),
+            None => &[],
+        };
         Some(
-            chrome::disclosure(
+            chrome::disclosure_with_badges(
                 t("remoteControl.telegram.title"),
+                t("remoteControl.telegram.title"),
+                badges,
                 open,
                 body,
                 move |s: &mut S| {
@@ -83,6 +141,8 @@ impl TelegramBridge {
                             state.telegram.wipe_token_field();
                             state.telegram.confirm = None;
                             state.telegram.default_chat_open = false;
+                            state.telegram.thread_picker_open = false;
+                            state.telegram.advanced_open = false;
                         }
                     }
                 },
@@ -95,7 +155,6 @@ impl TelegramBridge {
         &self,
         shared: &Rc<RefCell<Preferences>>,
         available: bool,
-        layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Remote>,
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
@@ -151,14 +210,84 @@ impl TelegramBridge {
                 status.last_error.as_deref().map(feedback::inline_error),
             ));
 
-            let mut actions = layout::action_row().child(
+            if !status.configured {
+                card = card
+                    .child(
+                        layout::action_row().child(
+                            chrome::secondary_action_tx(
+                                t("remoteControl.telegram.bot.openBotFather"),
+                                false,
+                                move |_: &mut S, tx| {
+                                    crate::links::open_external(BOTFATHER_URL, tx);
+                                },
+                            )
+                            .key("remote-telegram-botfather"),
+                        ),
+                    )
+                    .child(self.token_form(shared, ready, access, edit));
+            } else if status.last_error.is_some() && !self.advanced_open {
+                card = card.child(
+                    layout::action_row().child(
+                        chrome::secondary_action(
+                            t(if self.token_form_open {
+                                "remoteAccess.password.actions.cancel"
+                            } else {
+                                "remoteControl.telegram.bot.replaceToken"
+                            }),
+                            !ready,
+                            move |s: &mut S| {
+                                if let Some(state) = access(s) {
+                                    state.telegram.token_form_open =
+                                        !state.telegram.token_form_open;
+                                    state.telegram.confirm = None;
+                                    if !state.telegram.token_form_open {
+                                        state.telegram.wipe_token_field();
+                                    }
+                                }
+                            },
+                        )
+                        .key("remote-telegram-token-toggle"),
+                    ),
+                );
+                if self.token_form_open {
+                    card = card.child(self.token_form(shared, ready, access, edit));
+                }
+            }
+        } else if self.read_flight.is_some() {
+            card = card.child(rune_theme_codenomad::loading::status(t("rune.loading")));
+        }
+
+        if let Some(err) = self.error.or(self.read_error) {
+            card = card.child(feedback::inline_error(t(err)));
+        }
+
+        chrome::card(card)
+    }
+
+    fn advanced_disclosure<S: 'static>(
+        &self,
+        status: &TelegramStatus,
+        shared: &Rc<RefCell<Preferences>>,
+        available: bool,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Remote>,
+        edit: fn(&mut S) -> &mut Remote,
+    ) -> El {
+        let busy = self.busy();
+        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let mut inner = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(self.toggles_block(status, shared, ready, layers, access))
+            .child(self.paired_chats_block(status, shared, ready, access));
+
+        let mut bot_actions = layout::action_row()
+            .child(
                 chrome::secondary_action(
                     t(if self.token_form_open {
                         "remoteAccess.password.actions.cancel"
-                    } else if status.configured {
-                        "remoteControl.telegram.bot.replaceToken"
                     } else {
-                        "remoteControl.telegram.bot.configure"
+                        "remoteControl.telegram.bot.replaceToken"
                     }),
                     !ready,
                     move |s: &mut S| {
@@ -172,80 +301,94 @@ impl TelegramBridge {
                     },
                 )
                 .key("remote-telegram-token-toggle"),
-            );
-            if status.configured {
-                actions = actions.child(
-                    chrome::secondary_action(
-                        t("remoteControl.telegram.bot.remove"),
-                        !ready,
-                        move |s: &mut S| {
-                            if let Some(state) = access(s) {
-                                state.telegram.token_form_open = false;
-                                state.telegram.wipe_token_field();
-                                state.telegram.confirm = Some(Confirm::DeleteConfig);
-                            }
-                        },
-                    )
-                    .key("remote-telegram-delete-open"),
-                );
-            }
-            card = card.child(actions);
-
-            if self.token_form_open {
-                card = card.child(self.token_form(shared, ready, access, edit));
-            }
-
-            if self.confirm == Some(Confirm::DeleteConfig) {
-                let delete_shared = shared.clone();
-                card = card.child(
-                    InlineConfirm::new(
-                        "remote-telegram-delete-confirm",
-                        t("remoteControl.telegram.bot.removeConfirmTitle"),
-                    )
-                    .heading(InlineConfirmHeading::Title)
-                    .message(t("remoteControl.telegram.bot.removeConfirmBody"))
-                    .busy(busy)
-                    .click_outside(false)
-                    .focus_return("remote-telegram-delete-open")
-                    .cancel(
-                        t("remoteAccess.password.actions.cancel"),
-                        move |s: &mut S| {
-                            if let Some(state) = access(s) {
-                                state.telegram.confirm = None;
-                            }
-                        },
-                    )
-                    .cancel_key("remote-telegram-delete-cancel")
-                    .confirm_danger(t("remoteControl.telegram.bot.remove"), move |s: &mut S| {
-                        let Some(state) = access(s) else { return };
-                        let prefs = delete_shared.borrow();
-                        if let Some(backend) = state.local_backend(&prefs).cloned()
-                            && let Some(wake) =
-                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                        {
-                            state
-                                .telegram
-                                .start(&prefs, &backend, wake, Action::DeleteConfig);
+            )
+            .child(
+                chrome::secondary_action(
+                    t("remoteControl.telegram.bot.remove"),
+                    !ready,
+                    move |s: &mut S| {
+                        if let Some(state) = access(s) {
+                            state.telegram.token_form_open = false;
+                            state.telegram.wipe_token_field();
+                            state.telegram.confirm = Some(Confirm::DeleteConfig);
                         }
-                    })
-                    .confirm_key("remote-telegram-delete-apply")
-                    .confirm_disabled(!ready)
-                    .build(),
-                );
-            }
+                    },
+                )
+                .key("remote-telegram-delete-open"),
+            );
+        if self.token_form_open {
+            bot_actions = bot_actions.child(
+                chrome::secondary_action_tx(
+                    t("remoteControl.telegram.bot.openBotFather"),
+                    false,
+                    move |_: &mut S, tx| {
+                        crate::links::open_external(BOTFATHER_URL, tx);
+                    },
+                )
+                .key("remote-telegram-botfather"),
+            );
+        }
+        inner = inner.child(bot_actions);
 
-            if status.configured {
-                card = card.child(self.toggles_block(status, shared, ready, layers, access));
-            }
-        } else if self.read_flight.is_some() {
-            card = card.child(rune_theme_codenomad::loading::status(t("rune.loading")));
+        if self.token_form_open {
+            inner = inner.child(self.token_form(shared, ready, access, edit));
         }
 
-        if let Some(err) = self.error.or(self.read_error) {
-            card = card.child(feedback::inline_error(t(err)));
+        if self.confirm == Some(Confirm::DeleteConfig) {
+            let delete_shared = shared.clone();
+            inner = inner.child(
+                InlineConfirm::new(
+                    "remote-telegram-delete-confirm",
+                    t("remoteControl.telegram.bot.removeConfirmTitle"),
+                )
+                .heading(InlineConfirmHeading::Title)
+                .message(t("remoteControl.telegram.bot.removeConfirmBody"))
+                .busy(busy)
+                .click_outside(false)
+                .focus_return("remote-telegram-delete-open")
+                .cancel(
+                    t("remoteAccess.password.actions.cancel"),
+                    move |s: &mut S| {
+                        if let Some(state) = access(s) {
+                            state.telegram.confirm = None;
+                        }
+                    },
+                )
+                .cancel_key("remote-telegram-delete-cancel")
+                .confirm_danger(t("remoteControl.telegram.bot.remove"), move |s: &mut S| {
+                    let Some(state) = access(s) else { return };
+                    let prefs = delete_shared.borrow();
+                    if let Some(backend) = state.local_backend(&prefs).cloned()
+                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                    {
+                        state
+                            .telegram
+                            .start(&prefs, &backend, wake, Action::DeleteConfig);
+                    }
+                })
+                .confirm_key("remote-telegram-delete-apply")
+                .confirm_disabled(!ready)
+                .build(),
+            );
         }
 
-        chrome::card(card)
+        chrome::disclosure(
+            t("remoteControl.telegram.advanced.title"),
+            self.advanced_open,
+            chrome::card(inner),
+            move |s: &mut S| {
+                if let Some(state) = access(s) {
+                    state.telegram.advanced_open = !state.telegram.advanced_open;
+                    if !state.telegram.advanced_open {
+                        state.telegram.default_chat_open = false;
+                        state.telegram.token_form_open = false;
+                        state.telegram.wipe_token_field();
+                        state.telegram.confirm = None;
+                    }
+                }
+            },
+        )
+        .key("remote-telegram-advanced")
     }
 
     fn token_form<S: 'static>(
