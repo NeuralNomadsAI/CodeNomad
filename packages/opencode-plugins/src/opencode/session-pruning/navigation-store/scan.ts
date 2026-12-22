@@ -89,21 +89,29 @@ export async function selectWindowRows(input: {
       let lastRow: NavigationRow | undefined
       let firstBatch = true
       let scanned = 0
+      const dir = ascending ? "ASC" : "DESC"
+      const nextOp = ascending ? ">" : "<"
+      const prepareBatch = (clause: string) => db.prepare(
+        `SELECT id,type,seq,${scanBytesExpr} AS bytes,${keepSql} AS keep FROM ${scanTable} WHERE ${where} ${clause} ORDER BY seq ${dir} LIMIT ?`,
+      )
+      let nextStmt: ReturnType<DatabaseSync["prepare"]> | undefined
       while (scanned < FILTER_MAX_SCAN) {
         signal.throwIfAborted()
-        let clause = ""
+        let stmt: ReturnType<DatabaseSync["prepare"]>
         const args: SQLInputValue[] = []
-        if (cursor !== undefined) {
-          const op = ascending ? (firstBatch && inclusive ? ">=" : ">") : (firstBatch && inclusive ? "<=" : "<")
-          clause = `AND seq ${op} ?`
+        if (cursor === undefined) {
+          stmt = prepareBatch("")
+        } else if (firstBatch && inclusive) {
+          stmt = prepareBatch(`AND seq ${ascending ? ">=" : "<="} ?`)
+          args.push(cursor)
+        } else {
+          stmt = (nextStmt ??= prepareBatch(`AND seq ${nextOp} ?`))
           args.push(cursor)
         }
         firstBatch = false
-        const batch = db.prepare(
-          `SELECT id,type,seq,${scanBytesExpr} AS bytes,${keepSql} AS keep FROM ${scanTable} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
-        ).all(...params, ...args, FILTER_SCAN_BATCH)
-        if (batch.length === 0) return { rows: kept, hasMore: false, lastRow }
-        for (const row of batch) {
+        let batchCount = 0
+        for (const row of stmt.iterate(...params, ...args, FILTER_SCAN_BATCH)) {
+          batchCount++
           scanned++
           const rowSeq = Number(row.seq)
           cursor = rowSeq
@@ -115,11 +123,11 @@ export async function selectWindowRows(input: {
             kept.push(row)
           }
         }
-        if (batch.length < FILTER_SCAN_BATCH) return { rows: kept, hasMore: false, lastRow }
+        if (batchCount < FILTER_SCAN_BATCH) return { rows: kept, hasMore: false, lastRow }
         await yieldTurn(undefined, { signal })
       }
       const extra = cursor !== undefined && db.prepare(
-        `SELECT 1 FROM session_message WHERE ${where} AND seq ${ascending ? ">" : "<"} ? LIMIT 1`,
+        `SELECT 1 FROM session_message WHERE ${where} AND seq ${nextOp} ? LIMIT 1`,
       ).get(...params, cursor)
       return { rows: kept, hasMore: Boolean(extra), lastRow }
     }
