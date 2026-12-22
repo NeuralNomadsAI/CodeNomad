@@ -214,7 +214,6 @@ pub(crate) fn relative_worktree_path(root: &str, target: &str) -> String {
 pub(crate) fn session_worktree(
     s: &State,
     bar: &rune_theme_codenomad::composer::WorktreeBarContext,
-    overlays: &mut Vec<El>,
 ) -> Option<El> {
     let ui = s.git.owner.as_ref().filter(|ui| {
         ui.repository() == git::Repository::Git
@@ -223,7 +222,7 @@ pub(crate) fn session_worktree(
     })?;
     let enabled = git::can_open_worktree_menu(s);
     let can_place = git::can_place(s);
-    let open = enabled && ui.placement_picker.is_some();
+    let open = git::placement_picker_open(s);
     let toggle_scope = s.input_scope.clone();
     let close_scope = toggle_scope.clone();
     let choose_scope = toggle_scope.clone();
@@ -393,15 +392,16 @@ pub(crate) fn session_worktree(
             disabled: !enabled,
         },
         move |s: &mut State| {
-            if s.current_scope(&toggle_scope)
-                && git::can_open_worktree_menu(s)
-                && let Some(ui) = &mut s.git.owner
-            {
-                if ui.placement_picker.take().is_none() {
-                    ui.placement_picker = Some(choices(ui));
-                    ui.dirty(&[git::Lane::Worktrees]);
-                    ui.demand();
-                }
+            if !s.current_scope(&toggle_scope) || !git::can_open_worktree_menu(s) {
+                return;
+            }
+            if git::dismiss_placement_picker(s) || git::worktree_menu_blocked(s) {
+                return;
+            }
+            if let Some(ui) = &mut s.git.owner {
+                ui.placement_picker = Some(choices(ui));
+                ui.dirty(&[git::Lane::Worktrees]);
+                ui.demand();
             }
         },
         move |s: &mut State| {
@@ -471,6 +471,5 @@ pub(crate) fn session_worktree(
                 tx,
             );
         },
-        overlays,
     ))
 }

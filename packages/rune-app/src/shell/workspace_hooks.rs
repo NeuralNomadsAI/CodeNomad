@@ -123,12 +123,17 @@ pub(crate) fn settings_hooks() -> &'static crate::settings::Hooks {
     &SETTINGS_HOOKS
 }
 
+fn worktree_menu_blocked(s: &State) -> bool {
+    s.shell.has_floating() || super::shortcut_blocked_for_menu(s)
+}
+
 static GIT_HOOKS: crate::git::ShellHooks = crate::git::ShellHooks {
     observe_git_inventory: super::worktree_dialogs::observe_git_inventory,
     restore_reading_position: super::restore_reading_position,
     open_worktree_create: super::worktree_dialogs::open_create,
     open_worktree_folder: super::workspace_open::open_worktree_folder,
     open_worktree_delete: super::worktree_dialogs::open_delete,
+    worktree_menu_blocked,
 };
 
 pub(crate) fn git_hooks() -> &'static crate::git::ShellHooks {

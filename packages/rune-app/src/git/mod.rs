@@ -24,11 +24,12 @@ pub(crate) use binding::poll_notices;
 pub(crate) use binding::{
     Binding, PlacementHold, SessionCheckout, SessionDirectory, can_open_worktree_menu, can_place,
     close_preview, connected, connected_placed, conversation_checkout, defer_panel_reads,
-    detach_session_owner, diff_preferences, dismiss_panel_overlays, event, file_link_scope,
-    files_checkout, has_preview, is_composing, mode, observe_file_write, online, overlay_open,
-    panel_overlay_open, placeable, placement, placement_hold, placement_unconfirmed, poll,
-    release_placement, restore_reading_if_closed, session_checkout, session_directory,
-    set_diff_preferences, set_mode, show, worktrees_inventory,
+    detach_session_owner, diff_preferences, dismiss_panel_overlays, dismiss_placement_picker,
+    event, file_link_scope, files_checkout, has_preview, is_composing, mode, observe_file_write,
+    online, overlay_open, panel_overlay_open, placeable, placement, placement_hold,
+    placement_picker_open, placement_unconfirmed, poll, release_placement,
+    restore_reading_if_closed, session_checkout, session_directory, set_diff_preferences, set_mode,
+    show, worktree_menu_blocked, worktrees_inventory,
 };
 pub(crate) use diff::DiffPreferences;
 pub(crate) use placement::{PlacementServer, can_reconcile_placement, placement_server};
@@ -49,6 +50,7 @@ pub(crate) struct ShellHooks {
     pub(crate) open_worktree_folder: fn(&mut crate::State, String, String) -> bool,
     pub(crate) open_worktree_delete:
         fn(&mut crate::State, String, Option<String>, &mut rune::Tx) -> bool,
+    pub(crate) worktree_menu_blocked: fn(&crate::State) -> bool,
 }
 
 pub(super) fn observe_git_inventory(s: &mut crate::State, tx: &mut rune::Tx) {

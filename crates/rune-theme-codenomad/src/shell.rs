@@ -428,6 +428,14 @@ pub fn cover(element: El) -> El {
     element.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
+pub(crate) const COMPOSER_OVERLAY_TARGET: rune::OverlayTarget =
+    rune::OverlayTarget::new("composer-overlays");
+
+/// Full-window overlay host for anchored composer menus portaled from the conversation column.
+pub fn composer_overlay_host() -> El {
+    cover(el().key("composer-overlay-host")).overlay_target(COMPOSER_OVERLAY_TARGET)
+}
+
 pub fn viewport_probe<S: 'static>(
     touch: bool,
     on_layout: impl Fn(&mut S, [f32; 4], &mut Tx) + 'static,

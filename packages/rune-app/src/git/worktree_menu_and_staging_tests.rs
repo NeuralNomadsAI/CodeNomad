@@ -155,6 +155,11 @@ fn worktree_menu_sorts_root_first_formats_relative_paths_and_exposes_actions() {
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     settle(&mut rt);
+    assert!(
+        rt.portal_warnings().is_empty(),
+        "worktree menu portal must resolve without warnings: {:?}",
+        rt.portal_warnings()
+    );
 
     let elements = rt.elements();
     let row_order: Vec<&str> = elements
@@ -603,15 +608,16 @@ fn press_key(rt: &mut Runtime<State>, key: rune::Key) {
     settle(rt);
 }
 
-fn render_with_overlays(
-    s: &State,
-    cx: &mut Cx<State>,
-    build: impl FnOnce(&State, &mut Vec<El>) -> El,
-) -> El {
+fn render_files_browse(s: &State, cx: &mut Cx<State>) -> El {
     use rune_theme_codenomad::layout::Layout;
     crate::settings::render(s, cx, |_| {
         let mut overlays = Vec::new();
-        let trigger = build(s, &mut overlays);
+        let trigger = s
+            .git
+            .owner
+            .as_ref()
+            .map(|ui| super::view::browse(ui, 320.0, &mut overlays))
+            .unwrap_or_else(rune::el);
         let mut root = rune::col().full_width().full_height().child(trigger);
         for layer in overlays {
             root = root.child(layer);
@@ -620,24 +626,25 @@ fn render_with_overlays(
     })
 }
 
-fn render_files_browse(s: &State, cx: &mut Cx<State>) -> El {
-    render_with_overlays(s, cx, |s, overlays| {
-        s.git
-            .owner
-            .as_ref()
-            .map(|ui| super::view::browse(ui, 320.0, overlays))
-            .unwrap_or_else(rune::el)
-    })
-}
-
 fn render_worktree_menu(s: &State, cx: &mut Cx<State>) -> El {
-    render_with_overlays(s, cx, |s, overlays| {
+    use rune_theme_codenomad::layout::Layout;
+    crate::settings::render(s, cx, |_| {
         let bar = rune_theme_codenomad::composer::WorktreeBarContext {
             prefix: "Worktree".into(),
             show_prefix: true,
             compact_icon_only: false,
         };
-        super::session_worktree(s, &bar, overlays).unwrap_or_else(rune::el)
+        let host = super::placement_picker_open(s)
+            .then(rune_theme_codenomad::shell::composer_overlay_host)
+            .into_iter()
+            .collect();
+        rune_theme_codenomad::layout::with_overlays(
+            rune::col()
+                .full_width()
+                .full_height()
+                .child(super::session_worktree(s, &bar).unwrap_or_else(rune::el)),
+            host,
+        )
     })
 }
 

@@ -820,3 +820,66 @@ fn vanished_delete_target_preserves_error_card_for_reading_and_copying() {
     assert!(dialog.error.is_some());
     assert!(dialog.target_gone);
 }
+
+#[test]
+fn composer_worktree_menu_portals_once_restores_focus_and_yields_to_higher_surfaces() {
+    use rune_theme_codenomad::composer::{WORKTREE_MENU, WORKTREE_TRIGGER};
+
+    let mut s = ready_state_with_server("http://127.0.0.1:9/", sample_trees());
+    workspace::set_right_panel_tab(&mut s, workspace::RightPanelTab::Files);
+    let mut rt = Runtime::new(s, english, (1000.0, 520.0), Env::new(true, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    settle(&mut rt);
+
+    click(&mut rt, WORKTREE_TRIGGER);
+    assert!(rt.portal_warnings().is_empty());
+    let menu_nodes = rt
+        .accessibility_tree()
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.author_id() == Some(WORKTREE_MENU))
+        .count();
+    assert_eq!(menu_nodes, 1);
+
+    let esc = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    };
+    rt.key(esc.clone());
+    rt.key_up(esc);
+    settle(&mut rt);
+    assert!(rt.find(WORKTREE_MENU).is_none());
+    assert_eq!(rt.presented_focus_key(), Some(WORKTREE_TRIGGER));
+
+    // Higher modal yields menu on render, keeps can_place, and clears state on poll without stealing focus.
+    click(&mut rt, WORKTREE_TRIGGER);
+    rt.update(|s, _| {
+        let scope = s.input_scope.clone();
+        s.transcript_display
+            .messages
+            .fixture_turn_confirmation(&scope);
+    });
+    settle(&mut rt);
+    assert!(rt.find(WORKTREE_MENU).is_none() && crate::git::can_place(&rt.state));
+    rt.update(|s, tx| {
+        crate::git::poll(s, 0.0, tx);
+    });
+    settle(&mut rt);
+    assert!(!crate::git::overlay_open(&rt.state));
+    assert_eq!(rt.presented_focus_key(), Some("file-decision-cancel"));
+    click(&mut rt, "file-decision-cancel");
+    assert!(rt.find(WORKTREE_MENU).is_none());
+
+    // Floating drawer takes priority, keeps focus on its toggle, and does not resurrect the menu.
+    rt.set_viewport((520.0, 520.0), 1.0);
+    settle(&mut rt);
+    click(&mut rt, WORKTREE_TRIGGER);
+    rt.update(|s, tx| crate::shell::toggle_panel(s, 1, tx));
+    settle(&mut rt);
+    assert!(rt.state.shell.has_floating() && rt.find(WORKTREE_MENU).is_none());
+    assert_eq!(rt.presented_focus_key(), Some("right-panel-toggle"));
+    rt.update(|s, tx| crate::shell::toggle_panel(s, 1, tx));
+    settle(&mut rt);
+    assert!(rt.find(WORKTREE_MENU).is_none() && rt.portal_warnings().is_empty());
+}
