@@ -74,6 +74,7 @@ start at the last result you can confirm.
 - [Files panel](FILES_PANEL.md): workspace editing, Git changes/history and preview lifecycle. Follow a save through the [editor check](FILES_PANEL.md#saving-a-source-file), [server write](architecture.md#conditional-file-write-path) and [draft recovery](RUNE.md#settling-a-file-save-after-put).
 - Git commits: follow [bulk staging](CACHE_REFRESH_CONVENTIONS.md#a-bulk-git-action-spans-several-requests), [the commit controls](RUNE.md#staging-and-replacing-a-commit-in-changes), [subfolder checks](FILES_PANEL.md#committing-from-a-root-or-subfolder) and [branch replacement](architecture.md#git-commit-replacement-path).
 - [Questions and permissions](NATIVE_INTERRUPTION_UX.md): [reply to a Form](NATIVE_INTERRUPTION_UX.md#replying-to-a-native-form), [review a patch](RUNE.md#reviewing-a-permission-patch) and [recover pending requests](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect).
+- [An empty request dock still blocks tab closure](NATIVE_INTERRUPTION_UX.md#the-dock-is-empty-but-the-active-tab-still-cannot-close): trace an unfinished answer or denial reason after signing in again.
 - [Keyboard shortcuts](HOTKEYS.md): the shortcut catalog, recording and dispatch.
 - [Provider accounts](PROVIDER_ACCOUNTS.md): native account selection, usage credentials and bounded quota/rotation policy.
 - [Plugin controls](PLUGIN_CONTROLS.md): adding and removing plugin sources, explicit Global/Project activation, versions and native package check/update.
