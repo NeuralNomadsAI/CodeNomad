@@ -6,6 +6,14 @@ Before adding a new qualification driver, browser probe or standalone test harne
 
 Document new drivers, probes and standalone test harnesses in those method documents in the same change so contributors and agents can discover and reuse them.
 
+For tests that deliberately fail a subprocess, keep its diagnostic available
+to the assertion. The [Android packaging test](../scripts/rune/bundle-android.test.mjs)
+captures the rejected icon error on `stderr`. The
+[native runner test](../scripts/native-fixture-diagnostics.test.mjs)
+checks the exception in the [child receipt](NATIVE_FIXTURES.md#when-a-fixture-child-exits-zero-with-malformed-jsonl)
+and omits `GITHUB_ACTIONS` for that child so Bun leaves workflow annotations
+to the parent test.
+
 ## A native job stops during restoration
 
 Check the [headless job](../.github/workflows/rune-native.yml) annotation
