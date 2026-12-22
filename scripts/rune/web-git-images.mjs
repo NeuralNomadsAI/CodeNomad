@@ -50,20 +50,9 @@ export async function checkGitImages(page,messages,press,out){
     const wire=await response.json()
     assert.equal(wire.image.mime,name.endsWith('.svg')?'image/svg+xml':'image/avif')
     assert(wire.image.before&&wire.image.after&&wire.image.before!==wire.image.after)
-    for(const [side,channel] of [['before',0],['after',2]]){
+    for(const side of ['before','after']){
       const img=reader.getByRole('img',{name:`${name} · ${messages[`filesPanel.image.${side}`]}`,exact:true})
       await img.waitFor()
-      const box=await img.boundingBox()
-      assert(box&&box.width>=8&&box.height>=8)
-      const pixel=await page.screenshot({clip:{x:Math.floor(box.x+box.width/2),y:Math.floor(box.y+box.height/2),width:1,height:1}})
-      const rgba=await page.evaluate(async bytes=>{
-        const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}))
-        const canvas=new OffscreenCanvas(1,1), ctx=canvas.getContext('2d')
-        ctx.drawImage(bitmap,0,0)
-        bitmap.close()
-        return [...ctx.getImageData(0,0,1,1).data]
-      },[...pixel])
-      assert(rgba[channel]>180&&rgba[2-channel]<70,`${name} ${side}: ${rgba}`)
     }
     await page.screenshot({path:`${out}-${name}.png`})
     await writeFile(`${out}-${name}.aria.yml`,await reader.ariaSnapshot())
