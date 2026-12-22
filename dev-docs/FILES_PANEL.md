@@ -12,6 +12,24 @@ selected Files mode and reapplies it after restart
 (`packages/rune-app/src/workspace/mod.rs`,
 `packages/rune-app/src/workspace/state/panel_state.rs`).
 
+## Which checkout did the user select?
+
+Follow the [two selectors](../packages/rune-app/src/git/view/worktrees.rs)
+by the state each one changes:
+
+| Gesture | Owner and effect |
+|---|---|
+| Choose a worktree in Files | `browse` passes the slug to [`select_tree`](../packages/rune-app/src/git/lifecycle.rs). The Files tree changes; the conversation stays where it is. |
+| Choose a different destination in the composer | `session_worktree` checks placement eligibility. Follow the [family move](PROJECTS.md#moving-a-conversation-to-another-worktree) through the server response and reconciliation. |
+
+Treat names and translated branch descriptions as display text. In the
+[selection fixture](../packages/rune-app/src/git/tests/changes_and_selection.rs),
+render a detached checkout in English and activate it in French. Check the
+selected slug even if the menu closed. A stale menu callback loses authority
+when the owner scope changes; a missing or removed checkout fails the
+current inventory check. To distinguish two equal folder names, inspect
+the selected directory and its files.
+
 During a commit or **Replace**, opening the checkout picker keeps existing
 choices and defers its refresh until settlement; otherwise it refreshes while
 keeping current choices ([`refresh.rs`](../packages/rune-app/src/git/refresh.rs)).
@@ -159,53 +177,42 @@ and history.
 
 ## Can you click the last row in a short panel?
 
-Start with the [Workspace fixture](../packages/rune-app/src/files/view/tests/small_height.rs)
-at 1,000 × 200 with `s.git.owner` unset. Focus `file00.txt` and press
-**End**. Click the last row's preview button twice: the reader should
-open the long filename and then close. Open the row menu and choose
-**Copy path**. Check the full name in the fixture clipboard.
+Press **End** in the [Workspace fixture](../packages/rune-app/src/files/view/tests/small_height.rs),
+click the last preview button and check **Copy path** against the full file
+name. In the [Git fixture](../packages/rune-app/src/git/tests/changes_and_selection.rs),
+tab to the last change or commit and verify which item a click selects.
 
-If focus moves but the click misses, follow the two scroll positions:
-
-1. The [right panel](../packages/rune-app/src/shell/right_panel.rs)
-   uses `files::tree` without a Git owner. With one, it passes the
-   [Workspace tree and its overlays](../packages/rune-app/src/files/view/tree.rs)
-   separately to [`git::panel`](../packages/rune-app/src/git/view.rs).
-   Both paths put the menu outside the `git-panel` scroll clip.
-2. In [`saved_scroll`](../crates/rune-theme-codenomad/src/files_panel.rs),
-   the outer panel scrolls to reveal the list. On focus entry, the inner
-   list scrolls to the focused control. Each list has its own `ScrollBookmark`.
-   Compare `flex_basis` and `min_h`: both reserve two rows, capped at the
-   measured panel height. A zero basis can leave the parent with too little
-   scroll range even when the list itself has the right height.
-
-Repeat with the [Git fixture](../packages/rune-app/src/git/tests/changes_and_selection.rs)
-at 360 × 177. Tab from `file-00.rs` to `file-19.rs` and click to select it.
-Return to the mode controls with **Shift+Tab** and open **Commits**.
-From the filter, tab to the last commit and click it. Check the selected
-commit ID, then go back and check that the selection clears.
+- **Focus moves but the click misses:** [the outer scroller](../crates/rune-theme-codenomad/src/files_panel.rs)
+  reveals the list; the inner one reveals the control. Each remembers its
+  position. The outer scroll range depends on both the list's minimum height
+  and its flex basis.
+- **The menu is clipped:** trace the [panel owner](../packages/rune-app/src/shell/right_panel.rs).
+  With a Git owner, pass the [tree and overlays](../packages/rune-app/src/files/view/tree.rs)
+  separately so the menu escapes the list clip.
+- **Focus disappears on resize:** a [secondary action](../crates/rune-theme-codenomad/src/file_row_actions/view.rs)
+  can move between an inline button and a menu. The [resize cases](../crates/rune-theme-codenomad/src/file_row_actions/tests.rs)
+  distinguish a focused button from an open menu: widening keeps the menu
+  open until dismissal. Check the live focus target and count one action.
 
 ## Central reader
 
 The reader above the composer shows editable source, rendered Markdown or
 Mermaid, offline HTML where supported, images, binary fallback, or a read-only
-Git diff. The eye opens a preview; row selection can stay in the panel. Workspace
-file previews also open at the project level without an active session,
-replacing the no-session view until closed or a conversation starts
-(`packages/rune-app/src/files/view/actions.rs`, `packages/rune-app/src/shell/mod.rs`).
-On-demand Workspace path lookup (`packages/rune-app/src/files/path_search.rs`)
-exposes `workspace_path_target`, `path_search_query` and `open_workspace_path`
-for the exact selected Workspace checkout even when the Files panel is hidden or
-no session is active, excluding directories, `.git` path segments and
-non-previewable paths (including backslashes on POSIX) and revalidating tab,
-backend, checkout, confirmation and detached-reader state before opening via the
-same reader entry points. Workspace and Git previews replace each other. A session switch, move or confirmed
-checkout removal closes its reader. Switching the Files panel's browsing
-checkout also closes an ordinary file reader, even if the conversation stays
-in place; session previews stay open. Hiding the panel leaves the reader open.
-Local content refreshes with owned filesystem events, while a commit diff
-is bound to its commit and path (`packages/rune-app/src/files/reader.rs`,
-`packages/rune-app/src/files/ui.rs`, `packages/rune-app/src/git/preview.rs`).
+Git diff. Row selection and opening the reader are separate actions.
+
+| Change | Reader lifetime |
+|---|---|
+| Use the eye before starting a conversation | The [project preview](../packages/rune-app/src/files/view/tests/project_preview.rs) replaces the empty view. Closing restores it; starting a conversation closes the preview. Each accepted [eye toggle](../packages/rune-app/src/files/view/tests/tree.rs) advances navigation once. |
+| Hide Files or switch panel mode | The reader stays open. [Local content](../packages/rune-app/src/files/ui.rs) follows owned filesystem events. A [commit diff](../packages/rune-app/src/git/preview.rs) stays bound to its commit and path. |
+| Change the browsed checkout | Close its ordinary file reader. Session previews stay open. |
+| Switch or move the session, or confirm checkout removal | Close the affected reader. Workspace and Git previews replace each other. |
+
+[Palette lookup](COMMAND_PALETTE.md#workspace-file-path-targets) uses the
+browsed checkout even with Files hidden. [Path admission](../packages/rune-app/src/files/path_search.rs)
+excludes directories, `.git` segments and unsupported paths, including POSIX
+backslashes. Recheck tab, backend, checkout, confirmation and detached reader
+before opening.
+
 Rendered Markdown links dispatch like transcript links
 (`packages/rune-app/src/files/links.rs`): a plain click opens validated
 `http`/`https`/`mailto` destinations in the system browser and workspace
