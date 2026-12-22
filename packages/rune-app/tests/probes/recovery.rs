@@ -319,6 +319,32 @@ fn live_window_installed(s: &State) -> bool {
             .is_some_and(|reader| !reader.is_resuming() && !reader.provisional())
 }
 
+fn scroll_to_top(rt: &mut Runtime<State>) {
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_to_instant("history", 0.0, 0.0);
+    });
+    rt.frame(0.0);
+}
+
+pub(super) fn send_and_scroll_back(rt: &mut Runtime<State>, prompt: &str) -> (String, f32) {
+    scroll_to_top(rt);
+    assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+    let first = rt.state.messages[0].id.clone();
+    rt.update(|s, tx| {
+        s.draft = rune::TextEdit::new(prompt);
+        send(s, tx, false);
+    });
+    rt.frame(0.0);
+    assert_eq!(rt.scroll_at_bottom("history"), Some(true), "follow Send");
+
+    // Measure recovery from the passage chosen after Send returns to the end.
+    scroll_to_top(rt);
+    let reading = anchor(rt);
+    assert_eq!(reading.0, first);
+    reading
+}
+
 pub fn run() {
     let mut rt = Runtime::new(init(), view, (960.0, 760.0), Env::new(true, 1.0));
     rt.poll = Some(poll);
@@ -326,11 +352,7 @@ pub fn run() {
     wait(&mut rt, "initial window", |s| {
         s.messages.len() == 200 && live_window_installed(s)
     });
-    rt.update(|_, tx| {
-        tx.instant();
-        tx.scroll_to_instant("history", 0.0, 0.0);
-    });
-    rt.frame(0.0);
+    scroll_to_top(&mut rt);
     for _ in 0..12 {
         rt.frame(1.0 / 60.0);
     }
@@ -409,27 +431,19 @@ pub fn run() {
     });
     canonical(&rt, 400, 200);
     let latest_reads = control("stats")["latestReads"].as_u64().unwrap();
-    rt.update(|_, tx| {
-        tx.instant();
-        tx.scroll_to_instant("history", 0.0, 0.0);
-    });
-    rt.frame(0.0);
-    let reading = anchor(&rt);
-    rt.update(|s, tx| {
-        s.draft = rune::TextEdit::new("Recovery synthetic prompt");
-        send(s, tx, false);
-    });
+    let reading = send_and_scroll_back(&mut rt, "Recovery synthetic prompt");
     wait(&mut rt, "initial live delta", |s| {
         s.messages
             .iter()
             .any(|r| r.id == "message-00601" && r.body.contains("début"))
     });
+    let mut max_jump = check_anchor(&rt, &reading);
     control("transport-cut");
     wait(&mut rt, "transport recovery", |s| {
         s.phase == Phase::Ready && s.messages.len() == 204
     });
     canonical(&rt, 400, 204);
-    let mut max_jump = check_anchor(&rt, &reading);
+    max_jump = max_jump.max(check_anchor(&rt, &reading));
     let pages = control("stats")["pages"].as_u64().unwrap();
     control("replay");
     wait(&mut rt, "post-reconnect authoritative read", |s| {
@@ -438,6 +452,7 @@ pub fn run() {
             && control("stats")["pages"].as_u64().unwrap() > pages
     });
     canonical(&rt, 400, 204);
+    max_jump = max_jump.max(check_anchor(&rt, &reading));
     control("upstream-cut");
     wait(&mut rt, "Rust upstream generation recovery", |s| {
         s.phase == Phase::Ready
@@ -477,6 +492,6 @@ pub fn run() {
     println!(
         "{}",
         json!({"result":"recovery-probe-ok","canonicalRows":206,"maxAnchorJumpPoints":max_jump,
-        "checks":["window-replacement","page-error-retention","stale-page-fence","transport-resume","seeded-delta-replay","upstream-generation","missing-anchor"],"stats":stats})
+        "checks":["window-replacement","page-error-retention","stale-page-fence","send-to-end","post-send-anchor","transport-resume","seeded-delta-replay","upstream-generation","missing-anchor"],"stats":stats})
     );
 }
