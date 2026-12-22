@@ -75,18 +75,6 @@ impl OwnerLease {
         self.owner() == Some(self.pid)
     }
 
-    pub(super) fn pid(&self) -> u32 {
-        self.pid
-    }
-
-    pub(super) fn pid_alive(&self, pid: u32) -> bool {
-        pid > 0 && (self.is_alive)(pid)
-    }
-
-    pub(super) fn live_owner(&self) -> Option<u32> {
-        self.owner().filter(|&owner| owner == self.pid || self.pid_alive(owner))
-    }
-
     /// Non-blocking async wrapper around `try_acquire` that keeps `guard` held inside the
     /// blocking task until the OS lock acquisition completes.
     pub async fn try_acquire_guarded(

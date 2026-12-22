@@ -115,26 +115,26 @@ impl Manager {
     pub fn enable_cli_pairing(&self, app: &Shared) {
         let mut state = self.state.lock().unwrap();
         state.cli_pairing_enabled = true;
-        state.cli_pairing_direct =
-            app.devices.as_ref().is_some_and(|devices| !devices.lock().unwrap().direct_origins().is_empty());
-        self.sync_cli_pairing(app, &mut state);
+        if app.devices.as_ref().is_some_and(|devices| !devices.lock().unwrap().direct_origins().is_empty()) {
+            match cli_pair::DirectRegistration::publish(&app.data, app.port) {
+                Ok(registration) => state.cli_direct = registration,
+                Err(err) => eprintln!("Local pair command unavailable: {err}"),
+            }
+        }
     }
 
-    pub(super) fn sync_cli_pairing(&self, app: &Shared, state: &mut ManagerState) {
-        if !state.cli_pairing_enabled || state.shutting_down {
-            state.cli_pairing = None;
-            return;
-        }
-        let lease = self.lease.read().unwrap().clone();
-        let want_tunnel = state.enabled && state.tunnel.is_some() && lease.is_owner();
-        if !want_tunnel && !state.cli_pairing_direct {
-            state.cli_pairing = None;
-            return;
-        }
-        // The state lock keeps publication ordered with Stop, shutdown and lease release.
-        if let Err(err) = cli_pair::Registration::sync(&mut state.cli_pairing, &app.data, app.port, &lease, want_tunnel)
+    fn register_cli_pairing(&self, app: &Shared, state: &mut ManagerState) {
+        if state.cli_pairing_enabled
+            && state.enabled
+            && state.tunnel.is_some()
+            && state.cli_pairing.is_none()
+            && self.lease.read().unwrap().is_owner()
         {
-            eprintln!("Local pair command unavailable: {err}");
+            // The state lock keeps publication ordered with Stop and lease release.
+            match cli_pair::Registration::publish(&app.data, app.port) {
+                Ok(registration) => state.cli_pairing = Some(registration),
+                Err(err) => eprintln!("Local pair command unavailable: {err}"),
+            }
         }
     }
 
@@ -181,29 +181,29 @@ impl Manager {
             .ok_or("Remote Control is not connected")
     }
 
-    fn issue_cli_pairing(app: &Shared, state: &ManagerState, address: Option<&str>) -> Result<Value, String> {
-        let devices = app.devices.as_ref().ok_or_else(|| "Remote Control registry unavailable".to_owned())?;
+    fn issue_cli_pairing(app: &Shared, state: &ManagerState) -> Result<Value, &'static str> {
+        let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
         let mut devices = devices.lock().unwrap();
         if devices.disabled_by_admin {
-            return Err(REMOTE_CONTROL_DISABLED.to_owned());
+            return Err(REMOTE_CONTROL_DISABLED);
         }
-        if let Some(requested) = address {
-            let origins = devices.direct_origins();
-            let origin = cli_pair::select_direct_origin(&origins, requested)?;
-            let mut pairing = devices.issue_direct(&origin).map_err(|_| "Pairing unavailable".to_owned())?;
-            pairing["channel"] = json!("direct");
-            return Ok(pairing);
-        }
-        if let Ok(url) = Self::cli_tunnel_url(state) {
-            return devices.issue_tunnel(url).map_err(|_| "Pairing unavailable".to_owned());
+        devices.issue_tunnel(Self::cli_tunnel_url(state)?).map_err(|_| "Pairing unavailable")
+    }
+
+    fn issue_cli_direct(app: &Shared, address: Option<&str>) -> Result<Value, String> {
+        let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
+        let mut devices = devices.lock().unwrap();
+        if devices.disabled_by_admin {
+            return Err(REMOTE_CONTROL_DISABLED.into());
         }
         let origins = devices.direct_origins();
-        let Some(primary) = origins.first() else {
-            return Err(cli_pair::NO_PAIR_SERVER.to_owned());
+        let origin = match address {
+            Some(address) => cli_pair::select_direct_origin(&origins, address)?,
+            None => origins.first().cloned().ok_or(cli_pair::NO_PAIR_SERVER)?,
         };
-        let mut pairing = devices.issue_direct(primary).map_err(|_| "Pairing unavailable".to_owned())?;
+        let mut pairing = devices.issue_direct(&origin).map_err(|_| "Pairing unavailable")?;
         pairing["channel"] = json!("direct");
-        if origins.len() > 1 {
+        if address.is_none() {
             pairing["otherOrigins"] = json!(&origins[1..]);
         }
         Ok(pairing)
@@ -242,6 +242,7 @@ impl Manager {
             Some(devices) => {
                 let d = devices.lock().unwrap();
                 let origins = d.direct_origins();
+
                 (
                     d.disabled_by_admin,
                     d.starts_on_launch(),

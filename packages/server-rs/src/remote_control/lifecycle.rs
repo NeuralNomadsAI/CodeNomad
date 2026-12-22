@@ -109,7 +109,7 @@ impl Manager {
                             }
                             state.error = None;
                             if acquired {
-                                app_task.remote_control.sync_cli_pairing(&app_task, &mut state);
+                                app_task.remote_control.register_cli_pairing(&app_task, &mut state);
                             }
                             Ok(state.generation)
                         }
@@ -299,9 +299,7 @@ impl Manager {
                     s.cleanup.clone()
                 });
                 let (close_id, prev_closing) = state.register_closing(close_rx_for_task);
-                let tunnel = state.take_tunnel();
-                app_task.remote_control.sync_cli_pairing(&app_task, &mut state);
-                (state.generation, close_id, tunnel, prev_cleanup, prev_closing)
+                (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing)
             };
             app_task.remote_control.spawn_release(
                 &app_task,
@@ -346,6 +344,7 @@ impl Manager {
         let (stop_gen, close_id, tunnel, prev_cleanup, prev_closing, rollback) = {
             let mut state = self.state.lock().unwrap();
             state.shutting_down = true;
+            state.cli_direct = None;
             state.enabled = false;
             state.generation = state.generation.wrapping_add(1);
             let prev_cleanup = state.starting.as_ref().map(|s| {
@@ -355,9 +354,7 @@ impl Manager {
             // Stop can still arrive while this start is waiting for the lease.
             let rollback = state.pending_start_request.as_ref().map(|(_, receipt)| receipt.clone());
             let (close_id, prev_closing) = state.register_closing(close_rx.clone());
-            let tunnel = state.take_tunnel();
-            self.sync_cli_pairing(app, &mut state);
-            (state.generation, close_id, tunnel, prev_cleanup, prev_closing, rollback)
+            (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing, rollback)
         };
         app.previews.revoke_devices();
         if let Some(devices) = &app.devices {

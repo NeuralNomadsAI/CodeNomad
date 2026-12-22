@@ -22,17 +22,8 @@ fn backend(dir: &PathBuf, port: u16) -> Shared {
     app
 }
 
-fn direct_backend(
-    dir: &PathBuf,
-    port: u16,
-    origins: Vec<String>,
-    disabled_by_admin: bool,
-    lease: Option<OwnerLease>,
-) -> Shared {
+fn direct_backend(dir: &PathBuf, port: u16, origins: Vec<String>, disabled_by_admin: bool) -> Shared {
     let app = build_test_app_with_port(dir, port, origins, disabled_by_admin);
-    if let Some(lease) = lease {
-        app.remote_control.set_lease(lease);
-    }
     app.remote_control.enable_cli_pairing(&app);
     app.remote_control.set_opener(Arc::new(|req| {
         Box::pin(async move {
@@ -47,8 +38,7 @@ fn direct_backend(
 #[tokio::test]
 async fn invitation_writes_without_an_authenticated_reply_report_unknown_outcome() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let record =
-        Record { port: listener.local_addr().unwrap().port(), secret: random().unwrap(), pid: 0, tunnel: false };
+    let record = Record { port: listener.local_addr().unwrap().port(), secret: random().unwrap() };
     let (observed, mut requests) = tokio::sync::mpsc::channel(3);
     let routes = Router::new().route(
         PATH,
@@ -82,7 +72,7 @@ async fn local_pair_requires_the_private_channel_and_current_secret() {
 
     assert!(!dir.join(RECORD).exists());
     app.remote_control.start_at_launch(&app).await.unwrap();
-    let record = &read_record(&dir).unwrap();
+    let record = &read_record(&dir, RECORD).unwrap();
     assert!(app.devices.as_ref().unwrap().lock().unwrap().starts_on_launch());
     show_startup_pairing(&app, false).unwrap();
     assert!(app.devices.as_ref().unwrap().lock().unwrap().tunnel_pairing_id().is_none());
@@ -168,7 +158,7 @@ async fn invitations_survive_lease_handoff_and_redeem_once_through_tunnel() {
     };
     let (app, stop, server) = listen(1).await;
     app.remote_control.start_at_launch(&app).await.unwrap();
-    let record = read_record(&dir).unwrap();
+    let record = read_record(&dir, RECORD).unwrap();
     // The successor opens the profile before the owner persists the invitation.
     let successor = listen(2).await;
     let invite = Operation::Invite { name: "Ada".into(), days: 7 };
@@ -199,7 +189,7 @@ async fn invitations_survive_lease_handoff_and_redeem_once_through_tunnel() {
     drop(app);
     let (app, stop, server) = successor;
     app.remote_control.resume(&app).await;
-    let record = read_record(&dir).unwrap();
+    let record = read_record(&dir, RECORD).unwrap();
     assert_eq!(record.port, app.port);
     assert_eq!(request(&record, &Operation::Invites).await.unwrap(), listed);
 
@@ -306,21 +296,21 @@ async fn local_pair_registration_follows_the_tunnel_lease() {
     plain.remote_control.resume(&plain).await;
     assert!(!dir.join(RECORD).exists());
     owner.remote_control.start_at_launch(&owner).await.unwrap();
-    assert_eq!(read_record(&dir).unwrap().port, owner.port);
+    assert_eq!(read_record(&dir, RECORD).unwrap().port, owner.port);
 
     assert!(plain.remote_control.start_at_launch(&plain).await.is_err());
     // An explicit Start is still allowed to run without the launch lease.
     plain.remote_control.start(&plain, None).await.unwrap();
     assert!(plain.remote_control.state.lock().unwrap().cli_pairing.is_none());
-    assert_eq!(read_record(&dir).unwrap().port, owner.port);
+    assert_eq!(read_record(&dir, RECORD).unwrap().port, owner.port);
     plain.remote_control.shutdown(&plain).await;
-    assert_eq!(read_record(&dir).unwrap().port, owner.port);
+    assert_eq!(read_record(&dir, RECORD).unwrap().port, owner.port);
 
     owner.remote_control.stop(&owner).await.unwrap();
     assert!(!dir.join(RECORD).exists());
     let successor = backend(&dir, 10003);
     successor.remote_control.start_at_launch(&successor).await.unwrap();
-    assert_eq!(read_record(&dir).unwrap().port, successor.port);
+    assert_eq!(read_record(&dir, RECORD).unwrap().port, successor.port);
     successor.remote_control.shutdown(&successor).await;
     assert!(!dir.join(RECORD).exists());
 
@@ -389,14 +379,13 @@ async fn direct_https_pairing_without_tunnel_selects_addresses_and_keeps_tunnel_
         "https://code.example.test:8443".to_owned(),
         "https://[fd00::1]:9898".to_owned(),
     ];
-    let app = direct_backend(&dir, listener.local_addr().unwrap().port(), origins, false, None);
+    let app = direct_backend(&dir, listener.local_addr().unwrap().port(), origins, false);
     let stop = CancellationToken::new();
     let server =
         tokio::spawn(crate::shared::serve_local(listener, routes().with_state(app.clone()), stop.clone(), || {}));
 
-    let record = read_record(&dir).unwrap();
+    let record = read_record(&dir, DIRECT_RECORD).unwrap();
     assert_eq!(record.port, app.port);
-    assert!(!record.tunnel);
 
     let default_direct = request(&record, &Operation::Pair { address: None }).await.unwrap();
     assert!(default_direct["url"].as_str().unwrap().starts_with("https://192.0.2.10:9898/remote-pair#"));
@@ -457,21 +446,24 @@ async fn direct_https_pairing_without_tunnel_selects_addresses_and_keeps_tunnel_
 
     // Starting a tunnel keeps the tunnel as the default while --address still forces direct HTTPS.
     app.remote_control.start_at_launch(&app).await.unwrap();
-    let tunnel_record = read_record(&dir).unwrap();
-    assert!(tunnel_record.tunnel);
+    let tunnel_record = read_record(&dir, RECORD).unwrap();
     let tunnel_pair = request(&tunnel_record, &Operation::Pair { address: None }).await.unwrap();
     assert!(tunnel_pair["url"].as_str().unwrap().contains(".tunnel.example/remote-pair#"));
     assert!(tunnel_pair.get("channel").is_none());
     let (rendered_tunnel, _) = format_pairing(&tunnel_pair, &Location::resolve("")).unwrap();
     assert!(rendered_tunnel.starts_with("Remote Control pairing link (expires "));
 
+    // The direct registration never hands out a tunnel link, even while the tunnel runs.
+    let direct_pair = request(&record, &Operation::Pair { address: None }).await.unwrap();
+    assert_eq!(direct_pair["channel"], "direct");
+
     let forced_direct = request(&tunnel_record, &Operation::Pair { address: Some("10.0.0.5".into()) }).await.unwrap();
     assert!(forced_direct["url"].as_str().unwrap().starts_with("https://10.0.0.5:9898/remote-pair#"));
 
-    // Stopping the tunnel preserves direct HTTPS registration and downgrades it to non-tunnel.
+    // Stopping the tunnel leaves direct pairing untouched.
     app.remote_control.stop(&app).await.unwrap();
-    let after_stop = read_record(&dir).unwrap();
-    assert!(!after_stop.tunnel);
+    let after_stop = read_record(&dir, DIRECT_RECORD).unwrap();
+    assert!(!dir.join(RECORD).exists());
     let direct_again = request(&after_stop, &Operation::Pair { address: None }).await.unwrap();
     assert!(direct_again["url"].as_str().unwrap().starts_with("https://192.0.2.10:9898/remote-pair#"));
     assert_eq!(request(&after_stop, &Operation::Invites).await.unwrap_err(), NO_TUNNEL);
@@ -479,7 +471,7 @@ async fn direct_https_pairing_without_tunnel_selects_addresses_and_keeps_tunnel_
     stop.cancel();
     server.await.unwrap().unwrap();
     app.remote_control.shutdown(&app).await;
-    assert!(!dir.join(RECORD).exists());
+    assert!(!dir.join(DIRECT_RECORD).exists());
     app.remote_control.attach_router(Router::new());
     drop(app);
     fs::remove_dir_all(dir).unwrap();
@@ -489,13 +481,12 @@ async fn direct_https_pairing_without_tunnel_selects_addresses_and_keeps_tunnel_
 async fn direct_https_cli_pair_refuses_when_disabled_by_administrator() {
     let dir = crate::shared::test_dir("rc-cli-direct-disabled");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let app =
-        direct_backend(&dir, listener.local_addr().unwrap().port(), vec!["https://192.0.2.10:9898".into()], true, None);
+    let app = direct_backend(&dir, listener.local_addr().unwrap().port(), vec!["https://192.0.2.10:9898".into()], true);
     let stop = CancellationToken::new();
     let server =
         tokio::spawn(crate::shared::serve_local(listener, routes().with_state(app.clone()), stop.clone(), || {}));
 
-    let record = read_record(&dir).unwrap();
+    let record = read_record(&dir, DIRECT_RECORD).unwrap();
     for op in
         [Operation::Pair { address: None }, Operation::Pair { address: Some("192.0.2.10".into()) }, Operation::Invites]
     {
@@ -505,65 +496,51 @@ async fn direct_https_cli_pair_refuses_when_disabled_by_administrator() {
     stop.cancel();
     server.await.unwrap().unwrap();
     app.remote_control.shutdown(&app).await;
-    assert!(!dir.join(RECORD).exists());
+    assert!(!dir.join(DIRECT_RECORD).exists());
     app.remote_control.attach_router(Router::new());
     drop(app);
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
-async fn shared_directory_registration_ownership_across_direct_tunnel_and_crash() {
-    use std::{collections::HashSet, sync::Mutex};
-
+async fn direct_pairing_has_one_live_owner_and_survives_a_crash_or_another_tunnel() {
     let dir = crate::shared::test_dir("rc-cli-shared-ownership");
-    let alive = Arc::new(Mutex::new(HashSet::from([10u32, 20, 30, 40, 50, 60])));
-    let lease_for = |pid: u32| {
-        let alive = alive.clone();
-        OwnerLease::with_hooks(
-            dir.join("remote-control.owner"),
-            pid,
-            Arc::new(move |p| alive.lock().unwrap().contains(&p)),
-        )
-    };
-    let direct_origins = || vec!["https://192.0.2.10:9898".to_owned()];
+    let origins = || vec!["https://192.0.2.10:9898".to_owned()];
+    let port = |file| read_record(&dir, file).unwrap().port;
 
-    // First direct backend publishes; a second live direct backend does not steal or delete it.
-    let direct_a = direct_backend(&dir, 11001, direct_origins(), false, Some(lease_for(10)));
-    assert_eq!((read_record(&dir).unwrap().port, read_record(&dir).unwrap().tunnel), (11001, false));
-    let direct_b = direct_backend(&dir, 11002, direct_origins(), false, Some(lease_for(20)));
-    assert!(direct_b.remote_control.state.lock().unwrap().cli_pairing.is_none());
-    assert_eq!(read_record(&dir).unwrap().port, 11001);
-    direct_b.remote_control.shutdown(&direct_b).await;
-    assert_eq!(read_record(&dir).unwrap().port, 11001);
+    // The first backend owns direct pairing; a second one neither takes nor deletes it.
+    let first = direct_backend(&dir, 11001, origins(), false);
+    assert!(direct_hint(&first, true).unwrap().contains("codenomad-rs pair"));
+    assert!(direct_hint(&first, false).is_none());
+    let second = direct_backend(&dir, 11002, origins(), false);
+    assert!(direct_hint(&second, true).is_none());
+    second.remote_control.shutdown(&second).await;
+    assert_eq!(port(DIRECT_RECORD), 11001);
 
-    // A tunnel owner takes over from a direct-only backend; the direct backend's shutdown leaves it intact.
-    let tunnel_owner = direct_backend(&dir, 11003, vec![], false, Some(lease_for(30)));
-    tunnel_owner.remote_control.start_at_launch(&tunnel_owner).await.unwrap();
-    assert_eq!((read_record(&dir).unwrap().port, read_record(&dir).unwrap().tunnel), (11003, true));
-    direct_a.remote_control.shutdown(&direct_a).await;
-    assert_eq!((read_record(&dir).unwrap().port, read_record(&dir).unwrap().tunnel), (11003, true));
-
-    // A new direct-only backend never steals the tunnel owner's registration.
-    let direct_c = direct_backend(&dir, 11004, direct_origins(), false, Some(lease_for(40)));
-    assert!(direct_c.remote_control.state.lock().unwrap().cli_pairing.is_none());
-    assert_eq!(read_record(&dir).unwrap().port, 11003);
-    direct_c.remote_control.shutdown(&direct_c).await;
-    assert_eq!(read_record(&dir).unwrap().port, 11003);
-
-    tunnel_owner.remote_control.stop(&tunnel_owner).await.unwrap();
+    // Another backend's tunnel and direct pairing never touch each other's registration.
+    let tunnel = direct_backend(&dir, 11003, vec![], false);
+    tunnel.remote_control.start_at_launch(&tunnel).await.unwrap();
+    assert_eq!((port(RECORD), port(DIRECT_RECORD)), (11003, 11001));
+    first.remote_control.shutdown(&first).await;
+    assert!(!dir.join(DIRECT_RECORD).exists());
+    let third = direct_backend(&dir, 11004, origins(), true);
+    assert!(direct_hint(&third, true).is_none());
+    tunnel.remote_control.stop(&tunnel).await.unwrap();
     assert!(!dir.join(RECORD).exists());
+    assert_eq!(port(DIRECT_RECORD), 11004);
 
-    // After a crash leaves a stale file behind, a replacement backend replaces it cleanly.
-    let crashed = direct_backend(&dir, 11005, direct_origins(), false, Some(lease_for(50)));
-    assert_eq!(read_record(&dir).unwrap().port, 11005);
-    crashed.remote_control.state.lock().unwrap().cli_pairing.as_mut().unwrap().armed = false;
-    alive.lock().unwrap().remove(&50);
-    let replacement = direct_backend(&dir, 11006, direct_origins(), false, Some(lease_for(60)));
-    assert_eq!((read_record(&dir).unwrap().port, read_record(&dir).unwrap().pid), (11006, 60));
+    // A crash leaves the file behind but releases the lock.
+    let DirectRegistration { registration, _lock } =
+        third.remote_control.state.lock().unwrap().cli_direct.take().unwrap();
+    std::mem::forget(registration);
+    drop(_lock);
+    assert_eq!(port(DIRECT_RECORD), 11004);
+    let replacement = direct_backend(&dir, 11005, origins(), false);
+    assert_eq!(port(DIRECT_RECORD), 11005);
     replacement.remote_control.shutdown(&replacement).await;
-    assert!(!dir.join(RECORD).exists());
+    assert!(!dir.join(DIRECT_RECORD).exists());
 
-    for app in [direct_a, direct_b, tunnel_owner, direct_c, crashed, replacement] {
+    for app in [first, second, tunnel, third, replacement] {
         app.remote_control.attach_router(Router::new());
     }
     let _ = fs::remove_dir_all(dir);

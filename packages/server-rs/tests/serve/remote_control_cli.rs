@@ -432,8 +432,6 @@ async fn proxy_connection(remote: &str, profile: &Path) -> hyper::client::conn::
 struct CliPairRecord {
     port: u16,
     secret: [u8; 32],
-    pid: u32,
-    tunnel: bool,
 }
 
 async fn local_pair_request(record: &CliPairRecord, body: &[u8]) -> Result<Value, String> {
@@ -478,10 +476,8 @@ async fn direct_https_serve_publishes_cli_pair_registration_and_enforces_policy(
     let remote = server.line().await.strip_prefix("Remote Connection URL : ").unwrap().to_owned();
     assert!(local.starts_with("http://127.0.0.1:"));
 
-    let registration_path = server.config.join("remote-control-cli.json");
+    let registration_path = server.config.join("remote-control-direct.json");
     let record: CliPairRecord = serde_json::from_slice(&fs::read(&registration_path).unwrap()).unwrap();
-    assert!(!record.tunnel);
-    assert!(record.pid > 0);
 
     // Non-terminal stdout refuses before requesting a link; invitations remain tunnel-only.
     let config_file = server.config.join("config.yaml");
@@ -532,7 +528,7 @@ async fn direct_https_serve_publishes_cli_pair_registration_and_enforces_policy(
     });
     assert!(disabled.line().await.starts_with("Local Connection URL : "));
     assert!(disabled.line().await.starts_with("Remote Connection URL : "));
-    let disabled_reg = disabled.config.join("remote-control-cli.json");
+    let disabled_reg = disabled.config.join("remote-control-direct.json");
     let disabled_record: CliPairRecord = serde_json::from_slice(&fs::read(&disabled_reg).unwrap()).unwrap();
     assert_eq!(
         local_pair_request(&disabled_record, b"").await.unwrap_err(),
@@ -549,7 +545,7 @@ async fn direct_https_serve_publishes_cli_pair_registration_and_enforces_policy(
             .env("CLI_CONFIG", root.join("other"))
             .args(["pair", "--invites", "--config"])
             .arg(disabled.config.join("config.yaml")),
-        "Remote Control is disabled by the administrator",
+        "No running Remote Control tunnel for this configuration",
     )
     .await;
     disabled.stop_without_cleanup(b"").await;

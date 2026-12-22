@@ -28,12 +28,13 @@ use crate::{
     settings::document::Location,
 };
 
-use super::{Manager, lease::OwnerLease, tunnel::START_TIMEOUT};
+use super::{Manager, tunnel::START_TIMEOUT};
 
 const PATH: &str = "/api/remote-control/local-pair";
 const PROOF: &str = "x-codenomad-local-pair";
 const RECORD: &str = "remote-control-cli.json";
-const RECORD_LOCK: &str = "remote-control-cli.lock";
+const DIRECT_RECORD: &str = "remote-control-direct.json";
+const DIRECT_LOCK: &str = "remote-control-direct.lock";
 const MAX_REPLY: usize = 32 * 1024;
 const MAX_REQUEST: usize = 1024;
 const NO_TUNNEL: &str = "No running Remote Control tunnel for this configuration";
@@ -76,10 +77,6 @@ impl Operation {
 struct Record {
     port: u16,
     secret: [u8; 32],
-    #[serde(default)]
-    pid: u32,
-    #[serde(default)]
-    tunnel: bool,
 }
 
 impl Record {
@@ -99,113 +96,56 @@ impl Record {
     }
 }
 
-fn lock_record(path: &Path) -> io::Result<File> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut options = fs::OpenOptions::new();
-    options.create(true).read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
-    file.lock()?;
-    Ok(file)
-}
-
-fn read_existing_record(path: &Path) -> Option<Record> {
-    serde_json::from_reader(File::open(path).ok()?.take(1024)).ok()
-}
-
 pub(super) struct Registration {
     path: PathBuf,
-    lock_path: PathBuf,
     record: Record,
-    armed: bool,
 }
 
 impl Registration {
-    pub(super) fn sync(
-        slot: &mut Option<Self>,
-        data: &Path,
-        port: u16,
-        lease: &OwnerLease,
-        want_tunnel: bool,
-    ) -> io::Result<()> {
-        let path = data.join(RECORD);
-        let lock_path = data.join(RECORD_LOCK);
-        let _guard = lock_record(&lock_path)?;
-        let pid = lease.pid();
-        let existing = read_existing_record(&path);
-        if let Some(mut active) = slot.take() {
-            let owns_disk = existing.as_ref().is_some_and(|disk| bool::from(disk.secret.ct_eq(&active.record.secret)));
-            if owns_disk {
-                if want_tunnel && !lease.is_owner() {
-                    *slot = Some(active);
-                    return Ok(());
-                }
-                if !want_tunnel && lease.live_owner().is_some_and(|owner| owner != pid) {
-                    let _ = fs::remove_file(&path);
-                    active.armed = false;
-                    return Ok(());
-                }
-                if active.record.tunnel == want_tunnel && active.record.port == port && active.record.pid == pid {
-                    *slot = Some(active);
-                    return Ok(());
-                }
-                let mut updated = active.record.clone();
-                updated.port = port;
-                updated.pid = pid;
-                updated.tunnel = want_tunnel;
-                let write_res = serde_json::to_vec(&updated)
-                    .map_err(io::Error::from)
-                    .and_then(|bytes| auth::tls::write_private(&path, &bytes));
-                match write_res {
-                    Ok(()) => {
-                        active.record = updated;
-                        *slot = Some(active);
-                        return Ok(());
-                    }
-                    Err(err) => {
-                        *slot = Some(active);
-                        return Err(err);
-                    }
-                }
-            }
-            active.armed = false;
-        }
-        if want_tunnel {
-            if !lease.is_owner() {
-                return Ok(());
-            }
-        } else {
-            if lease.live_owner().is_some_and(|owner| owner != pid) {
-                return Ok(());
-            }
-            if existing.as_ref().is_some_and(|prev| prev.pid != pid && lease.pid_alive(prev.pid)) {
-                return Ok(());
-            }
-        }
-        let record = Record { port, secret: random()?, pid, tunnel: want_tunnel };
+    pub(super) fn publish(data: &Path, port: u16) -> io::Result<Self> {
+        Self::write(data.join(RECORD), port)
+    }
+
+    fn write(path: PathBuf, port: u16) -> io::Result<Self> {
+        let record = Record { port, secret: random()? };
         auth::tls::write_private(&path, &serde_json::to_vec(&record)?)?;
-        *slot = Some(Self { path, lock_path, record, armed: true });
-        Ok(())
+        Ok(Self { path, record })
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        if !self.armed {
-            return;
+        // The tunnel's launch lease or the direct lock is still held while its registration is removed.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Direct HTTPS pairing, kept apart from the tunnel's registration. The first backend sharing a
+/// configuration holds the lock for its whole life; the system releases it even after a crash.
+pub(super) struct DirectRegistration {
+    registration: Registration,
+    // Declared last: released once the registration is removed.
+    _lock: File,
+}
+
+impl DirectRegistration {
+    /// `None` while another backend holds this configuration's direct pairing.
+    pub(super) fn publish(data: &Path, port: u16) -> io::Result<Option<Self>> {
+        let mut options = fs::OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        let Ok(_guard) = lock_record(&self.lock_path) else {
-            return;
-        };
-        if read_existing_record(&self.path).is_some_and(|disk| bool::from(disk.secret.ct_eq(&self.record.secret))) {
-            let _ = fs::remove_file(&self.path);
+        let lock = options.open(data.join(DIRECT_LOCK))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(err)) => return Err(err),
         }
+        let registration = Registration::write(data.join(DIRECT_RECORD), port)?;
+        Ok(Some(Self { registration, _lock: lock }))
     }
 }
 
@@ -237,6 +177,7 @@ pub(super) fn select_direct_origin(origins: &[String], raw: &str) -> Result<Stri
         _ => Err(format!("Ambiguous direct HTTPS address '{raw}'. Specify one of: {}", origins.join(", "))),
     }
 }
+
 fn random() -> io::Result<[u8; 32]> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|_| io::Error::other("Secure random source unavailable"))?;
@@ -279,10 +220,16 @@ async fn handle(State(app): State<Shared>, req: Request) -> Response {
     };
     let (record, nonce, operation) = {
         let state = app.remote_control.state.lock().unwrap();
-        let Some(record) = state.cli_pairing.as_ref().map(|registration| &registration.record) else {
+        if state.cli_pairing.is_none() && state.cli_direct.is_none() {
             return (StatusCode::NOT_FOUND, private).into_response();
-        };
-        let Some(nonce) = authorized(record, &parts, &body) else {
+        }
+        // The registration the CLI used decides between a tunnel link and a direct one.
+        let tunnel = state.cli_pairing.iter().map(|registration| (&registration.record, false));
+        let direct = state.cli_direct.iter().map(|direct| (&direct.registration.record, true));
+        let Some((record, direct, nonce)) = tunnel
+            .chain(direct)
+            .find_map(|(record, direct)| authorized(record, &parts, &body).map(|nonce| (record, direct, nonce)))
+        else {
             return (StatusCode::FORBIDDEN, private).into_response();
         };
         let operation =
@@ -290,8 +237,13 @@ async fn handle(State(app): State<Shared>, req: Request) -> Response {
         let Ok(operation) = operation else {
             return signed_reply(record, &nonce, Err("Invalid local pair request".into()));
         };
-        if let Operation::Pair { address } = operation {
-            return signed_reply(record, &nonce, Manager::issue_cli_pairing(&app, &state, address.as_deref()));
+        if let Operation::Pair { address } = &operation {
+            let pairing = if direct || address.is_some() {
+                Manager::issue_cli_direct(&app, address.as_deref())
+            } else {
+                Manager::issue_cli_pairing(&app, &state).map_err(str::to_owned)
+            };
+            return signed_reply(record, &nonce, pairing);
         }
         (record.clone(), nonce, operation)
     };
@@ -347,19 +299,7 @@ async fn manage_invites(app: Shared, operation: Operation, record: Record) -> Re
 }
 
 pub async fn command(location: &Location, operation: Operation) -> Result<(), String> {
-    let record = read_record(&location.base).map_err(|err| match err.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::InvalidData => operation.no_server_error().to_owned(),
-        _ => format!("Could not read the local pair registration: {err}"),
-    })?;
-    let prints_link = matches!(operation, Operation::Pair { .. } | Operation::Invite { .. });
-    if prints_link && !io::stdout().is_terminal() {
-        return Err(if matches!(operation, Operation::Pair { .. }) {
-            terminal_hint(location)
-        } else {
-            "Run pair --invite in a terminal to see the invitation link.".into()
-        });
-    }
-    let result = request(&record, &operation).await?;
+    let result = reach(location, &operation).await?;
     match operation {
         Operation::Pair { .. } | Operation::Invite { .. } => print_pairing(&result, location),
         Operation::Invites => {
@@ -374,8 +314,39 @@ pub async fn command(location: &Location, operation: Operation) -> Result<(), St
     }
 }
 
-fn read_record(data: &Path) -> io::Result<Record> {
-    let path = data.join(RECORD);
+/// Asks the first backend that answers with a valid proof: the tunnel's by default, the direct one
+/// when an address is chosen. A registration left by a crash is skipped.
+async fn reach(location: &Location, operation: &Operation) -> Result<Value, String> {
+    let files: &[&str] = match operation {
+        Operation::Pair { address: None } => &[RECORD, DIRECT_RECORD],
+        Operation::Pair { address: Some(_) } => &[DIRECT_RECORD, RECORD],
+        _ => &[RECORD],
+    };
+    let no_server = operation.no_server_error();
+    for file in files {
+        let record = match read_record(&location.base, file) {
+            Ok(record) => record,
+            Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => continue,
+            Err(err) => return Err(format!("Could not read the local pair registration: {err}")),
+        };
+        let prints_link = matches!(operation, Operation::Pair { .. } | Operation::Invite { .. });
+        if prints_link && !io::stdout().is_terminal() {
+            return Err(if matches!(operation, Operation::Pair { .. }) {
+                terminal_hint(location)
+            } else {
+                "Run pair --invite in a terminal to see the invitation link.".into()
+            });
+        }
+        match request(&record, operation).await {
+            Err(err) if err == no_server => continue,
+            result => return result,
+        }
+    }
+    Err(no_server.to_owned())
+}
+
+fn read_record(data: &Path, file: &str) -> io::Result<Record> {
+    let path = data.join(file);
     let metadata = fs::symlink_metadata(&path)?;
     let owner = crate::shared::data_owner::owned_by_current_user;
     if !metadata.is_file() || !owner(data)? || !owner(&path)? {
@@ -450,7 +421,7 @@ pub async fn start(app: Shared, shutdown: CancellationToken) {
 
 fn show_startup_pairing(app: &Shared, terminal: bool) -> Result<(), String> {
     if terminal {
-        let pairing = Manager::issue_cli_pairing(app, &app.remote_control.state.lock().unwrap(), None)?;
+        let pairing = Manager::issue_cli_pairing(app, &app.remote_control.state.lock().unwrap())?;
         print_pairing(&pairing, &app.settings.location)
     } else {
         crate::shared::stdout_line(&terminal_hint(&app.settings.location));
@@ -459,17 +430,15 @@ fn show_startup_pairing(app: &Shared, terminal: bool) -> Result<(), String> {
 }
 
 pub fn announce_direct_hint(app: &Shared) {
-    if !io::stdout().is_terminal() {
-        return;
+    if let Some(hint) = direct_hint(app, io::stdout().is_terminal()) {
+        crate::shared::stdout_line(&hint);
     }
-    // Another backend may own the shared registration: `pair` would then reach that one.
-    let state = app.remote_control.state.lock().unwrap();
-    let registered = state.cli_pairing.is_some();
+}
+
+fn direct_hint(app: &Shared, terminal: bool) -> Option<String> {
+    let registered = app.remote_control.state.lock().unwrap().cli_direct.is_some();
     let allowed = app.devices.as_ref().is_some_and(|devices| !devices.lock().unwrap().disabled_by_admin);
-    drop(state);
-    if registered && allowed {
-        crate::shared::stdout_line(&terminal_hint(&app.settings.location));
-    }
+    (terminal && registered && allowed).then(|| terminal_hint(&app.settings.location))
 }
 
 fn pair_command(location: &Location) -> String {
