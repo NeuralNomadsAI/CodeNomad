@@ -106,8 +106,32 @@ session outside the owned project after the environment PUT stops that POST.
 ## Rune shell UI
 
 - `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
-- The desktop floating panel is draggable by its header and horizontally resizable from its left and right edges (`FloatingWindow`, clamped inside the viewport with double-click width reset, positioned on the trigger edge in LTR and RTL; bottom sheet on mobile viewports `<= 720 px`) and integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry (scoped to matching text, `inReplyTo`, and `sourceRef`, and reconciled when a refreshed thread already shows the persisted reply), and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
+- The desktop floating panel is draggable by its header and horizontally resizable from its left and right edges (`FloatingWindow`, clamped inside the viewport with double-click width reset, positioned on the trigger edge in LTR and RTL; bottom sheet on mobile viewports `<= 720 px`). From a thread, Back or `Escape` returns to the inbox. `Escape` there closes the panel and restores focus to the active trigger. Each thread keeps its draft across view switches and panel closes. See [reply identity](#is-the-second-ok-a-retry) and [read receipts](#a-new-message-arrives-before-the-read-receipt).
 - Each message card displays an explicit author header (user vs agent icon + localized `"You"` or thread label/title/agent fallback) with theme-adapted fill and logical start accent border (`message-user-bg`/`message-user-border` vs `message-assistant-bg`/`message-assistant-border`) plus non-color inline-start indentation on user messages so authorship stays clear in both LTR and RTL and without color.
+
+### Is the second OK a retry?
+
+In the [reply fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
+send `OK` to Q1 and lose the HTTP response. While that attempt is unresolved,
+[`submit_draft_reply`](../packages/rune-app/src/shell/direct.rs) reuses its
+`clientMessageId` only for the same thread, trimmed text, `inReplyTo` and
+`sourceRef`. If Q2 arrives, sending `OK` to Q2 gets a fresh ID. A quick
+choice tracks retries by thread, question and choice ID.
+
+After a transport error, find the user message with the attempted ID in the
+refreshed thread. Once the local send finishes, `reconcile_pending_with_cached_thread`
+uses the recorded delivery status:
+
+| Status | Draft and retry behavior |
+|---|---|
+| `pending` | Keep the draft, error and retry IDs. |
+| `failed` | Retire the draft retry ID and clear matching text. The [message's Retry button](../packages/rune-app/src/shell/direct/view.rs) reuses its saved payload and ID. Keep the error and the choice retry ID. |
+| `delivered` | Retire the matching retry ID. For a draft reply, clear matching text and the thread's send error. A later identical free-form message gets a fresh ID. |
+
+Preserve edits whose trimmed text differs from the submitted text. On
+`409 Conflict`, [send handling](../packages/rune-app/src/shell/direct/sync.rs)
+retires the conflicting ID and requests a refresh on the active backend.
+For the check before another native prompt, follow [server delivery](#did-the-reply-reach-the-session).
 
 ### Switching threads during a read
 
