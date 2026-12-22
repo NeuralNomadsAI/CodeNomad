@@ -367,7 +367,7 @@ If the viewport fills slowly, compare `total_builds` across layout passes
 with `painted_builds` (nonempty builds) and `mounted` (rows in the final tree).
 The fixture bounds all three and [checks coverage](../packages/rune-app/src/chat/transcript/first_frame_tests.rs)
 at both edges and between rows. Its detached case targets `filtered-00100`
-among 150 hidden rows. Neighbouring messages must fill the viewport there;
+among 150 hidden rows. Neighboring messages must fill the viewport there;
 the bottom check belongs to live follow.
 
 #### A queued prompt disappears during a scroll
