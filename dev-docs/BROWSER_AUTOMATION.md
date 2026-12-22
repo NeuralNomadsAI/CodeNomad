@@ -319,13 +319,16 @@ restarting A on another port, A can still go Back to `/a`.
 
 ### The page returns now but opens elsewhere after restart
 
-Close and reopen the preview in one tab, then restart the app. The first
-reopen can use the [session entry](../packages/rune-app/src/preview/session.rs).
+Close and reopen the preview in one tab. This can use the
+[session entry](../packages/rune-app/src/preview/session.rs).
 Closing the owning tab instead [evicts that entry](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
 unless [another tab still has the preview selected](../packages/rune-app/src/preview/tests/lifecycle.rs).
-After restart, compare the history revision with `saved_preview_history`
+Before restarting, compare the history revision with `saved_preview_history`
 and `attempted_preview_history` in the
 [window writer](../packages/rune-app/src/workspace/persistence/preview_history.rs).
+These counters start at zero in a new window. After restart, check the
+[decoded history](../packages/rune-app/src/preview/persistence.rs) and
+[which server key the tab requests](#a-closed-preview-reopens-at-an-unexpected-address).
 
 In `failed_preview_history_write_suppresses_retry_until_new_revision_or_explicit_retry`,
 a disk error leaves revision 1 attempted and revision 0 saved. Further
