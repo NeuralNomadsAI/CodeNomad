@@ -163,7 +163,8 @@ end triggers two decisions for active tools after the last user message:
   to the tool start if the timestamp is missing or earlier. After merging
   live content, `apply_frozen_tool_end_times` fills a missing `ended`
   on a `streaming` or `running` tool if the timestamp falls at or after
-  any known start. Here it writes 42 and leaves the status alone.
+  any known start. Here it writes 42 and leaves the status alone. The
+  32 ms interval is below the one-second threshold for a duration label.
 
 **`completed` or `error` with missing output.** A [terminal tool event](../crates/codenomad-client/src/content/tool_live/apply.rs)
 can set both status and end time while the full output still needs a read.
@@ -174,23 +175,28 @@ the reader to fetch the result.
 
 Compare the incoming HTTP row **before** the
 [merge](../crates/codenomad-client/src/content/tool_live/merge.rs) with the
-row sent to the view. In the [reverse order test](../crates/codenomad-client/src/content/tool_live/tests.rs),
+row sent to the view. In the [live tool tests](../crates/codenomad-client/src/content/tool_live/tests.rs),
+follow `tool_success_and_failed_settle_immediately_with_end_timestamp`:
 `row` / `a` succeeds at 5000. A stale `running` page merges to `completed`
 with `ended = 5000` and output `hi`.
 
 For a pending read, `tool_settled` checks the **incoming** call for a
 status outside `pending`, `streaming` and `running`. Check the
 [decoded output](../crates/codenomad-client/src/content/decode.rs) separately.
-The [retry limit](../crates/codenomad-client/src/recovery/reader/reconcile.rs)
-can also remove a pending entry. In the [backoff test](../crates/codenomad-client/src/recovery/tail_catchup_tests.rs),
-the first four reads return `running` for `a1` / `call_1` and the fifth returns
-`completed`.
+In the [backoff test](../crates/codenomad-client/src/recovery/tail_catchup_tests.rs),
+the first four reads return `running` for `a1` / `call_1` and the fifth
+returns `completed`. If the [retries run out](../crates/codenomad-client/src/recovery/reader/reconcile.rs)
+first, the entry leaves `owed_tools` but can remain in `frozen_tools`.
+The card can still show `running` with a fixed duration.
 
 **`running` without an end time.** If `started` is present, check
 [whether the clock is paused](../packages/rune-app/src/chat/actions/polling.rs)
 and whether the header is visible inside the transcript and any nested pane.
 The shared clock schedules ticks only while a live timer is visible.
+
 For a background task, follow [the child's latest report](RUNE.md#matching-a-report-to-a-subagent-launch).
+For a tool inside its steps, inspect the [child snapshot](../packages/rune-app/src/chat/tools/children/snapshot.rs)
+and the [child watcher](../packages/rune-app/src/chat/tools/children/watcher/reconcile.rs).
 
 ## Reconstruct the overlap
 
