@@ -142,6 +142,8 @@ export async function runDesktopTimeline({
 }) {
   const {present, waitStableBox, press, reading} = controls
   const mirror = page.locator('[data-rune-a11y]')
+  const regionName = messages['settings.voice.conversation.title']
+  const viewport = mirror.getByRole('region', {name: regionName, exact: true})
   const rail = mirror.getByRole('navigation', {name: messages['messageTimeline.ariaLabel']})
   const box = await rail.boundingBox()
   assert(box, 'The conversation must mount the timeline')
@@ -299,16 +301,37 @@ export async function runDesktopTimeline({
   const answer = await mirror.getByRole('paragraph').filter({hasText: 'Existing answer'}).boundingBox()
   assert(answer && answer.y >= box.y && answer.y + answer.height <= box.y + box.height, 'One Latest click must show the final answer')
   assert.equal(pages(), beforeLatest + 1, 'Latest must make exactly one window request')
-  const older = async () => {
+  const older = async edge => {
+    let requested = false
     const started = page.waitForRequest(
       req => req.url().endsWith('/session-history/window') && req.postDataJSON()?.target?.kind === 'before',
     )
+    started.then(
+      () => {
+        requested = true
+      },
+      () => {},
+    )
     await page.mouse.move(box.x - 130, box.y + 55)
     await page.mouse.wheel(0, -100000)
-    // Measuring previously unmounted rows can move the edge again.
-    for (let i = 0; i < 8; i++) {
-      if (await Promise.race([started, present().then(() => false)])) break
-      await page.mouse.wheel(0, -150)
+    if (edge) {
+      const settled = waitStableBox(edge.locator, edge.label, {
+        bounds: edge.bounds,
+        settleMs: SCROLL_DEFER_SETTLE_MS,
+        tolerance: 0,
+      })
+      void settled.catch(() => {})
+      const winner = await Promise.race([
+        started.then(() => 'started'),
+        settled.then(() => 'edge'),
+      ])
+      if (winner === 'edge' && !requested) await page.mouse.wheel(0, -150)
+    } else {
+      // Measuring previously unmounted rows can move the edge again.
+      for (let i = 0; i < 8; i++) {
+        if (await Promise.race([started, present().then(() => false)])) break
+        await page.mouse.wheel(0, -150)
+      }
     }
     return (await started).postDataJSON().target
   }
@@ -350,6 +373,8 @@ export async function runDesktopTimeline({
     held.release.resolve()
     gates.setHoldAnchor(undefined)
   }
+  await waitOrderedPassages(page, regionName, 'Fixture passage 21', 'Fixture passage 22')
+  await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
   await press(messages['rune.latest'])
   await reading()
   const oldestRead = readEdge('oldest')
@@ -368,14 +393,24 @@ export async function runDesktopTimeline({
   const forwardResponse = await forward
   assert.deepEqual(forwardResponse.request().postDataJSON().target, firstWindow.newer)
   const forwardWindow = await forwardResponse.json()
-  await mirror.getByRole('paragraph').filter({hasText: 'Fixture passage 196'}).waitFor()
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const {bounds} = await waitOrderedPassages(page, regionName, 'Fixture passage 196', 'Fixture passage 197')
+  await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
   const beforeReturn = pages()
   const backward = readEdge('before')
-  await Promise.all([backward, older()])
+  void backward.catch(() => {})
+  const [backwardResponse, requestedTarget] = await Promise.all([
+    backward,
+    older({
+      locator: viewport.getByRole('paragraph').and(viewport.getByText('Fixture passage 181', {exact: true})),
+      label: 'Fixture passage 181',
+      bounds,
+    }),
+  ])
   assert.equal(pages(), beforeReturn + 1, 'Returning to the previous page must make exactly one window request')
-  assert.deepEqual((await backward).request().postDataJSON().target, forwardWindow.older)
-  await mirror.getByRole('paragraph').filter({hasText: 'Fixture passage 181'}).waitFor()
+  assert.deepEqual(requestedTarget, forwardWindow.older)
+  assert.deepEqual(backwardResponse.request().postDataJSON().target, forwardWindow.older)
+  await waitOrderedPassages(page, regionName, 'Fixture passage 180', 'Fixture passage 181')
+  await waitStableBox(latest, messages['rune.latest'], {settleMs: SCROLL_DEFER_SETTLE_MS})
   await press(messages['rune.latest'])
   await reading()
   await markerFilters(page, messages, url, values.project, {
