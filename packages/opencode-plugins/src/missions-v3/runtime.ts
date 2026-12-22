@@ -605,7 +605,7 @@ export class MissionRuntimeV3 {
         if (decision.driver === "goal") {
           const live = updated.sessionID ? await this.native.readGoal(updated.sessionID) : "unavailable"
           const armed = await this.native.armGoal(updated, live)
-          if (!armed.armed && !armed.observedGoalID) {
+          if (!armed.armed && (live === "unavailable" || live?.status !== "active")) {
             throw new MissionStoreError("conflict", `Mission ${updated.id} could not resume`)
           }
           this.armedInThisProcess.add(updated.id)
@@ -715,7 +715,7 @@ export class MissionRuntimeV3 {
       })
       for (const descendant of waiting) this.wake.recheckBranch(descendant)
       const started = await this.native.syncAutomations(doc, liveRules)
-      const armed = await this.native.armGoal(started)
+      const armed = await this.native.armGoal(started, undefined, undefined, true)
       if (armed.armed && armed.mission.status === "running") this.armedInThisProcess.add(started.id)
       if (ownsParentPublication(started, armed.mission)) await this.syncParentNode(armed.mission, ts)
       this.emit(armed.mission)
