@@ -391,7 +391,7 @@ pub async fn admit_local(State(app): State<Shared>, req: Request, next: Next) ->
         if crate::auth_types::is_integrations_path(request_path)
             || crate::auth_types::is_direct_path(request_path)
             || crate::auth_types::is_push_path(request_path)
-            || crate::auth_types::is_telegram_path(request_path)
+            || crate::auth_types::is_bridge_path(request_path)
         {
             let mut resp = not_found();
             resp.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));

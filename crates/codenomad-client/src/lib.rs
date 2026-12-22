@@ -18,6 +18,7 @@ pub mod content;
 pub mod context_usage;
 pub mod device_approval;
 pub mod direct;
+pub mod discord;
 pub mod files;
 pub mod folders;
 pub mod git;
