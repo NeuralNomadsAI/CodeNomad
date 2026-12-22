@@ -55,6 +55,14 @@ pub(crate) fn retry_connection(s: &mut State, tx: &mut Tx) {
         }
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if s.agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::is_scope_missing)
+    {
+        launcher::reopen_missing(s);
+        return;
+    }
     if s.incoming.as_ref().is_none_or(Receiver::is_closed)
         || s.commands.as_ref().is_none_or(Sender::is_closed)
     {

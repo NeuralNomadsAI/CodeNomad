@@ -138,6 +138,70 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn reconnecting_to_a_restarted_server_reopens_the_folder_instead_of_the_old_workspace() {
+    crate::platform::block_on(async {
+        use tokio::io::AsyncReadExt;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let address = format!("http://{}/", server.local_addr().unwrap());
+        let backend = Backend::unauthenticated(&address).unwrap();
+        let project = Project {
+            id: "before-restart".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend.clone());
+        l.project = Some(project.clone());
+        crate::workspace::opened(&mut s, &project);
+        let bound = Backend {
+            workspace: project.id.clone(),
+            session: "ses-1".into(),
+            ..backend.clone()
+        };
+        crate::workspace::bound(&mut s, &bound);
+        s.draft = TextEdit::new("unsent prompt");
+        s.phase = Phase::Failed;
+        let (out, input) = bounded(1);
+        let l = s.screen.launcher_mut().unwrap();
+        l.authentication_required = true;
+        l.result = Some(input);
+        l.pending = true;
+        let reply = Reply::Connected(backend, Vec::new(), "srv-1".into(), None);
+        assert!(out.try_send(Ok(reply)).is_ok());
+
+        assert!(poll(&mut s, &mut Tx::default()));
+        assert!(s.screen.launcher().unwrap().pending);
+
+        let folder_opened = async {
+            loop {
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut request = vec![0; 4096];
+                let read = socket.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                assert!(!request.contains("before-restart"), "{request}");
+                if request.starts_with("POST /api/workspaces ") {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), folder_opened)
+            .await
+            .expect("the saved folder must be opened again");
+        let (_, saved) = crate::workspace::active_workspace(&s).unwrap();
+        assert_eq!(
+            saved.drafts.get("ses-1").map(String::as_str),
+            Some("unsent prompt")
+        );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn deferred_rebind_does_not_drain_fast_failure_in_same_poll_tick() {
     crate::platform::block_on(async {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
