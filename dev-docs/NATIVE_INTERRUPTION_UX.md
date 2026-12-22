@@ -119,7 +119,7 @@ holds focus. Compare these stops:
    there. Each leaves the permission undecided.
 3. Fail the read and activate **Retry** with **Enter**. The header now
    has visible keyboard focus and retains it when the code arrives.
-   In this fixture, **Tab** reaches `permission-review-copy`.
+   With just the `read` tool, **Tab** reaches **Copy code**.
 
 Collapse and reopen the dock. Start another read, click the denial reason
 field and type `x` before the response arrives. After `apply_permission_detail`,
@@ -150,12 +150,28 @@ In `both_1`, advance the command to `CMD_END`. The diff still shows
 separate `PagedText` values for the automation and **Requested diff**,
 using `Arc<str>` and pages of up to 10,000 UTF-16 units. NUL disables
 copy. `PagedIdentity` includes the target session so reusing a request
-ID in another session invalidates the old page and copy controls. Paged
-diff, command, and code panes plus overflowing tool lists use the shared
-focusable `tool_card::readable_tool_pane` (`role="region"` with a
-localized label) bounded by `interruption::panel`
-so keyboard `Tab`, `PageUp`/`PageDown`, `Home`/`End`, and arrows read
-the full text inside the dock without skipping clipped lines.
+ID in another session invalidates the old page and copy controls.
+
+### Why does Tab reach Tools before Copy code?
+
+Compare `per_code` with `per_keys` in the
+[keyboard fixture](../packages/rune-app/src/agent/permission_diff/tests.rs).
+The [review view](../packages/rune-app/src/agent/permission_diff/permission_review.rs)
+lists up to eight tools inline. With 24 tools, `per_keys` gets a separate
+**Tools** region. Like the diff, code and command panes, it uses
+[`readable_tool_pane`](../crates/rune-theme-codenomad/src/tool_card.rs)
+with a localized name and a height limit from `interruption::panel`.
+
+1. Press **Tab** from the header. In **Tools**, **PageDown** advances
+   the list, **End** reaches its last entry and **Home** returns to the top.
+2. Tab through **Copy code** and **Next page** to **Code**. **PageDown**
+   scrolls within the current page. **Down** advances further. Compare
+   the offset and maximum in `a11y_scroll` after **End**, **PageUp** and
+   **Home**. To change pages, activate **Next page**.
+3. In `diff_keys`, tab from `permission-diff-next` to the region named
+   **Requested diff · main.rs** for `src/main.rs`. **End** and **Home**
+   move within the diff. From either source region, **Tab** reaches the
+   denial reason. The fixture checks that scrolling sends no decision.
 
 ## Did a permission reply reach the server?
 
