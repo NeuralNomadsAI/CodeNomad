@@ -3,6 +3,7 @@ import { setImmediate as yieldTurn } from "node:timers/promises"
 import type { NavigationTarget, WindowFilter } from "../navigation-contract"
 import { USER_WINDOW_INPUT } from "../user-files"
 import {
+  batchIdWhere,
   FILTER_MAX_SCAN,
   FILTER_SCAN_BATCH,
   MESSAGE_BYTES,
@@ -187,9 +188,8 @@ export async function selectWindowRows(input: {
       filteredHasNewer = next.hasMore
     }
     if (storage.split && rows.length > 0) {
-      const placeholders = rows.map(() => "?").join(",")
       const byteRows = db.prepare(
-        `SELECT id,${storage.bytes()} AS bytes FROM ${storage.table} WHERE session_id=? AND id IN (${placeholders})`,
+        `SELECT id,${storage.bytes()} AS bytes FROM ${storage.table} WHERE ${batchIdWhere(rows.length)}`,
       ).all(sessionID, ...rows.map(row => String(row.id))) as Array<{ id?: unknown; bytes?: unknown }>
       const byId = new Map(byteRows.map(item => [String(item.id), item.bytes]))
       rows = rows.map(row => ({ ...row, bytes: byId.get(String(row.id)) ?? row.bytes }))
