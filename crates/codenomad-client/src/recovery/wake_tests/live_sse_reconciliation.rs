@@ -123,6 +123,9 @@ fn latest_resumes_live_updates_while_the_reply_keeps_streaming() {
                 })).await;
                 tokio::time::sleep(Duration::from_millis(75)).await;
                 write_json(&mut window, latest).await;
+                let (mut native, route, _) = accept_window(&listener).await;
+                assert!(route.contains("/api/session/session/message?"), "got {route}");
+                write_json(&mut native, r#"{"data":[{"id":"tail","type":"assistant","content":[{"type":"text","text":"AB"}]}]}"#).await;
                 let (seen_generation, event) = loop {
                     let (generation, _, event) = snapshots.recv().await.unwrap();
                     if !matches!(event, Event::Inbox { .. }) {
@@ -503,6 +506,9 @@ fn hot_streaming_session_installs_window_without_abort_livelock_and_reconciles_o
             );
             write_json(&mut status_sock, r#"{"id":"session","time":{"busy":10}}"#).await;
 
+            let (mut native, route, _) = accept_window(&listener).await;
+            assert!(route.contains("/api/session/session/message?"), "got {route}");
+            write_json(&mut native, r#"{"data":[{"id":"msg_live","type":"assistant","content":[{"type":"text","text":"ABCDE"}]}]}"#).await;
             // Reader must immediately install the full window via ReaderSync without looping.
             let sync_page = loop {
                 let (seen_gen, _, ev) = snapshots.recv().await.unwrap();
@@ -731,6 +737,9 @@ fn streaming_sync_with_empty_assistant_snapshot_preserves_overlap_deltas() {
             );
             write_json(&mut status_sock, r#"{"id":"session","time":{"busy":10}}"#).await;
 
+            let (mut native, route, _) = accept_window(&listener).await;
+            assert!(route.contains("/api/session/session/message?"), "got {route}");
+            write_json(&mut native, r#"{"data":[]}"#).await;
             let sync_page = loop {
                 let (seen_gen, _, ev) = snapshots.recv().await.unwrap();
                 if matches!(ev, Event::Inbox { .. }) {
