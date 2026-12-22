@@ -54,31 +54,20 @@ Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `s
 
 ## Keeping keyboard focus when Memory appears
 
-The [desktop](../packages/rune-app/src/settings/view/tests/mobile_responsive.rs)
-and [inline](../packages/rune-app/src/settings/web_tests/navigation_and_drafts.rs)
-fixtures request **Servers** with Preferences closed. **General** opens
-with Memory hidden while [the host check](../packages/rune-app/src/settings/host_support.rs)
-is pending.
+Preserve the identity of the containing card as well as the focused control.
+In both [desktop](../packages/rune-app/src/settings/view/general.rs) and
+[inline](../packages/rune-app/src/settings/web/sections.rs) General,
+[Memory](AGENT_MEMORY.md#when-does-general-read-the-memory-setting) can
+appear above the [startup card](../packages/rune-app/src/settings/startup_state.rs).
+Its insertion changes the card's position while `general-startup-state`
+and `startup-restore-switch` stay stable.
 
-To check keyboard focus, repeat that opening in a workspace that owns
-startup persistence. Use a verified local host with `multiBackend` enabled
-and delay `GET /api/meta`. Tab to **Restore previous state** without
-toggling it. Compare two responses on separate cold opens:
-
-- `serversUsable: true` opens **Servers**, as in the fixtures. The General
-  controls leave the view.
-- With `serversUsable: false`, **General** stays open. Once the deferred
-  request clears, [Memory appears](AGENT_MEMORY.md#when-does-general-read-the-memory-setting)
-  above the switch. Keyboard focus should stay on `startup-restore-switch`.
-
-If focus moves, compare the [desktop](../packages/rune-app/src/settings/view/general.rs)
-and [inline](../packages/rune-app/src/settings/web/sections.rs) card order.
-The [Memory card](../packages/rune-app/src/settings/memory.rs) has its own
-`general-memory` key. The [startup card](../packages/rune-app/src/settings/startup_state.rs)
-keeps `general-startup-state` as its sibling position changes. Check both
-the card key and the switch key. If the switch is disabled, inspect
-`StartupState::poll_main` for primary ownership and `busy()` for a pending
-or in-flight startup command.
+During a [cold Servers opening](COMMAND_PALETTE.md#why-did-preferences-open-on-general-instead-of-servers),
+delay `GET /api/meta` and tab to **Restore previous state**. A supported
+destination replaces General. If support is withdrawn on a verified local
+host, General stays open and the switch should keep focus as Memory appears.
+For a disabled switch, check primary workspace ownership and pending startup
+commands before investigating focus.
 
 ## Why did a file draft return after clearing startup state?
 
