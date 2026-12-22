@@ -292,6 +292,35 @@ server. Check [browser holds](../packages/rune-app/src/preview/native_browser_ho
 separately: two connections can share a URL before their identities are
 known. Only the originating connection loses its hold.
 
+### A floating preview is missing after restart
+
+With startup restoration enabled, open a page in conversation A and choose
+**Floating window**. Leave it open and quit the desktop app. Compare the
+[saved tab](../packages/rune-app/src/workspace/snapshot_encode.rs) in two cases:
+
+| Before quitting | `activeSessionId` and `viewState.previewOpen` | On return to that tab |
+|---|---|---|
+| Keep A selected, or switch to another project tab. | A, `true` | Once A reconnects, its preview opens docked. |
+| Select B in the same tab and leave B in chat. | B, `previewOpen` omitted | B opens in chat. Select A and open its preview to recover its saved address. |
+
+[Switching tabs](../packages/rune-app/src/workspace/state/tabs/activation.rs)
+captures the outgoing tab. [Quitting](../packages/rune-app/src/preview/session.rs)
+captures the active tab before releasing the pages. Each
+[capture](../packages/rune-app/src/workspace/state/panel_state.rs) asks whether
+the tab [owns an open preview](../packages/rune-app/src/preview/mod.rs) for
+its selected conversation. A can [stay live while B is selected](../packages/rune-app/src/preview/detached/authority.rs).
+The [address and history](#a-closed-preview-reopens-at-an-unexpected-address)
+are saved separately.
+
+If the flag is present, trace `restore_preview` from
+[`hydrate`](../packages/rune-app/src/workspace/state/persistence_state.rs)
+to the [active tab's poll](../packages/rune-app/src/workspace/state/polling.rs).
+The poll waits for chat and a matching session binding. In the
+[restore tests](../packages/rune-app/src/workspace/state/surface_restore_tests.rs),
+`ses_restore` reopens at `/two` with Back and Forward available.
+[Binding another conversation](../packages/rune-app/src/workspace/state/drafts/delivery.rs)
+before restoration cancels the pending open.
+
 ### A closed preview reopens at an unexpected address
 
 Start with the [two-server fixture](../packages/rune-app/src/preview/tests/server_history.rs).

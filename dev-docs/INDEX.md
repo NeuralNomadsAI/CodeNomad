@@ -96,7 +96,7 @@ start at the last result you can confirm.
 
 ## Desktop automation and validation
 
-- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [an unexpected address on reopen](BROWSER_AUTOMATION.md#a-closed-preview-reopens-at-an-unexpected-address), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
+- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [a missing floating preview after restart](BROWSER_AUTOMATION.md#a-floating-preview-is-missing-after-restart), [an unexpected address on reopen](BROWSER_AUTOMATION.md#a-closed-preview-reopens-at-an-unexpected-address), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
 - [Native fixtures](NATIVE_FIXTURES.md): isolated OpenCode daemons, the fake npm registry and the fake integration for `scripts/test-*-native.mjs`.
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.
