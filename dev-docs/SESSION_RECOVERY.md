@@ -549,6 +549,8 @@ If the active session belongs to a deleted subtree, the
 [parent deletion fixture](../packages/rune-app/src/shell/session_actions/tests/deletion.rs)
 shows why the client skips `ses_deleting` and selects `ses_survivor`.
 The fallback uses the displayed order captured before removing favorites.
+Each member of the subtree retains the deletion's server when the client
+checks [which preview to close](BROWSER_AUTOMATION.md#a-deletion-arrives-after-switching-servers).
 The same file checks that a confirmed deletion can
 [recover an unsent draft](#transfer-after-session-deletion) without waiting
 for a deletion event.
@@ -693,6 +695,9 @@ to see which draft appears first and where to find the other.
    if the slot is available across tabs.
 
 An active editor can defer transfer until leaving the conversation.
+The [window queue](../packages/rune-app/src/workspace/state/drafts/deletion.rs)
+keeps the originating project for draft recovery and the stream's server
+for [preview ownership](BROWSER_AUTOMATION.md#a-deletion-arrives-after-switching-servers).
 When unselecting or switching conversations, or closing a tab and keeping
 its drafts, Rune drains queued confirmations and captures the draft state
 before processing deletion recovery. This keeps a confirmed prompt from

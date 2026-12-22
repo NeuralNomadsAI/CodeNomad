@@ -89,7 +89,9 @@ Deleting a parent session also deletes its descendant subsessions and their hist
 1. Prefer a specific row's **Delete session** when you know exactly which conversation should go.
 2. For broader maintenance, run **Scrub Sessions** and read the **Deep Clean Sessions** confirmation.
 
-Automatic cleanup and **Scrub Sessions** remove only verified empty, inactive sessions without children. Favorites and their ancestors are kept across folders. Cleanup leaves web previews on other servers open.
+Automatic cleanup and **Scrub Sessions** remove only verified empty, inactive sessions without children. Favorites and their ancestors are kept across folders.
+
+Deleting a session closes its web preview. Previews on other servers stay open, even when two sessions share an ID.
 
 If a conversation disappears during cleanup, look for its unsent text and attachments in the project’s new-conversation composer. Use **Switch draft** to open a saved draft without replacing the current one. This also works when you reopen the project.
 

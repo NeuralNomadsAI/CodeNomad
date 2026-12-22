@@ -491,7 +491,11 @@ fn restored_draft_probe_fencing_batching_and_reauth_resume() {
         });
         ui.ready = true;
         ui.entries[0].closing_deferred = true;
-        let _ = ui.deleted_sessions.0.try_send((scope, "ses_bg_del".into()));
+        let _ = ui.deleted_sessions.0.try_send((
+            scope,
+            "ses_bg_del".into(),
+            (&backend("ses_bg_del")).into(),
+        ));
         s.workspace = Some(ui);
         assert!(
             !crate::workspace::state::drafts::drain_window_deleted_sessions(&mut s),

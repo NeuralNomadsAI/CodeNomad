@@ -12,8 +12,9 @@ impl crate::workspace::state::Ui {
     pub(crate) fn session_deleted_hook(
         &self,
         wake: &std::sync::Arc<dyn Fn() + Send + Sync>,
-        session_id: &str,
+        backend: &crate::backend::Backend,
     ) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
+        let session_id = &backend.session;
         if session_id.is_empty() || is_local_draft_id(session_id) {
             return None;
         }
@@ -23,9 +24,9 @@ impl crate::workspace::state::Ui {
         let scope = crate::workspace::state::ProjectScope::from_workspace(saved);
         let tx = self.deleted_sessions.0.clone();
         let wake = wake.clone();
-        let id = session_id.to_owned();
+        let deletion = (scope, session_id.to_owned(), backend.into());
         Some(std::sync::Arc::new(move || {
-            let _ = tx.try_send((scope.clone(), id.clone()));
+            let _ = tx.try_send(deletion.clone());
             wake();
         }))
     }
@@ -36,9 +37,10 @@ pub fn session_deleted_hook(
     s: &State,
     session_id: &str,
 ) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
-    s.workspace
-        .as_ref()?
-        .session_deleted_hook(&s.wake, session_id)
+    let ui = s.workspace.as_ref()?;
+    let mut backend = ui.active_binding()?.clone();
+    backend.session = session_id.to_owned();
+    ui.session_deleted_hook(&s.wake, &backend)
 }
 
 pub(in crate::workspace::state) fn drain_window_deleted_sessions(s: &mut State) -> bool {
@@ -53,7 +55,7 @@ pub(in crate::workspace::state) fn drain_window_deleted_sessions_closing_with_uu
     closing_tab: Option<usize>,
     mut next_uuid: impl FnMut() -> Option<String>,
 ) -> RecoveryOutcome {
-    let incoming: Vec<(crate::workspace::state::ProjectScope, String)> = {
+    let incoming = {
         let Some(ui) = &s.workspace else {
             return RecoveryOutcome {
                 recovered: false,
@@ -68,8 +70,8 @@ pub(in crate::workspace::state) fn drain_window_deleted_sessions_closing_with_uu
     };
     let mut recovered = false;
     let mut deferred = false;
-    for (scope, id) in incoming {
-        crate::preview::on_session_deleted(s, &id);
+    for (scope, id, source) in incoming {
+        crate::preview::on_session_deleted(s, &id, &source);
         let event_closing_tab = closing_tab.filter(|&idx| {
             s.workspace
                 .as_ref()

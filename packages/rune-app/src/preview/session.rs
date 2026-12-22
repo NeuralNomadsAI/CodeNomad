@@ -369,11 +369,24 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
     sync(s);
 }
 
-pub(crate) fn on_session_deleted(s: &mut State, session_id: &str) {
+pub(crate) fn on_session_deleted(
+    s: &mut State,
+    session_id: &str,
+    source: &codenomad_client::http::ServerSource,
+) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     s.preview
         .native_browser_hold
-        .forget_session(session_id, None);
+        .forget_session(session_id, |held| source.matches(held));
+    if let Some(owner) = s.preview.owners.get(session_id)
+        && (owner.window != MAIN_WINDOW_ID
+            || !s.workspace.as_ref().map_or_else(
+                || owner.instance_id == "direct",
+                |ui| ui.tab_uses_server(&owner.instance_id, source),
+            ))
+    {
+        return;
+    }
     remove_session_preview(s, session_id);
     sync(s);
 }
@@ -387,7 +400,9 @@ pub(crate) fn on_catalogue_session_deleted(
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     s.preview
         .native_browser_hold
-        .forget_session(session_id, Some(backend));
+        .forget_session(session_id, |held| {
+            held.base == backend.base && held.client.same_connection(&backend.client)
+        });
     let _ = backend;
     if owns_session_preview(s, session_id, tab) {
         remove_session_preview(s, session_id);
