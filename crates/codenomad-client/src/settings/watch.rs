@@ -123,13 +123,13 @@ impl PreferencesWatch {
                                         opened = true;
                                         connected_state.store(true, SeqCst);
                                         if e > 1 {
-                                            11 | 16 | 32 | 128 | 256 | 512 | 1024 | 2048
+                                            11 | 16 | 32 | 128 | 256 | 512 | 1024 | 2048 | 4096
                                         } else {
-                                            11 | 32 | 256 | 512 | 1024 | 2048
+                                            11 | 32 | 256 | 512 | 1024 | 2048 | 4096
                                         }
                                     }
                                     Input::Hint(_, _, _) => {
-                                        11 | 16 | 32 | 128 | 256 | 512 | 1024 | 2048
+                                        11 | 16 | 32 | 128 | 256 | 512 | 1024 | 2048 | 4096
                                     }
                                     Input::Preferences(Owner::Config) => 1,
                                     Input::Preferences(Owner::State) => 2,
@@ -187,6 +187,10 @@ impl PreferencesWatch {
                                         _,
                                         crate::transport::WorkspaceEvent::DiscordStatusUpdated,
                                     ) => 2048,
+                                    Input::Workspace(
+                                        _,
+                                        crate::transport::WorkspaceEvent::SlackStatusUpdated,
+                                    ) => 4096,
                                     Input::Workspace(
                                         _,
                                         event @ (crate::transport::WorkspaceEvent::SidecarUpdated(_)
@@ -331,6 +335,10 @@ impl PreferencesWatch {
         self.dirty.fetch_and(!2048, SeqCst) & 2048 != 0
     }
 
+    pub fn take_slack_status_updated(&self) -> bool {
+        self.dirty.fetch_and(!4096, SeqCst) & 4096 != 0
+    }
+
     pub fn take_direct_updates(&self) -> (bool, Vec<String>) {
         let mut batch = self.direct_threads.lock().unwrap();
         let threads = std::mem::take(&mut *batch);
@@ -473,6 +481,7 @@ fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
                             "data: {\"type\":\"direct.threadUpdated\",\"threadId\":\"dth_c\"}\n\n",
                             "data: {\"type\":\"telegram.statusUpdated\",\"configured\":true,\"enabled\":true,\"running\":true,\"pairedCount\":1}\n\n",
                             "data: {\"type\":\"discord.statusUpdated\",\"configured\":true,\"enabled\":true,\"running\":true,\"pairedCount\":1}\n\n",
+                            "data: {\"type\":\"slack.statusUpdated\",\"configured\":true,\"enabled\":true,\"running\":true,\"pairedCount\":1}\n\n",
                         );
                         let _ = sock.write_all(events.as_bytes()).await;
                         let _ = sock.flush().await;
@@ -515,15 +524,20 @@ fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
                 watch.take_discord_status_updated(),
                 "initial SSE connect must signal discord refresh"
             );
+            assert!(
+                watch.take_slack_status_updated(),
+                "initial SSE connect must signal slack refresh"
+            );
 
-            // 2. Emit targeted direct.thread.updated, telegram.statusUpdated and discord.statusUpdated events.
+            // 2. Emit targeted direct.thread.updated and bridge statusUpdated events.
             let _ = send_events_tx.try_send(());
             let mut seen_threads = Vec::new();
             let mut seen_telegram = false;
             let mut seen_discord = false;
+            let mut seen_slack = false;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
             while tokio::time::Instant::now() < deadline
-                && (seen_threads.len() < 2 || !seen_telegram || !seen_discord)
+                && (seen_threads.len() < 2 || !seen_telegram || !seen_discord || !seen_slack)
             {
                 let (full, threads) = watch.take_direct_updates();
                 assert!(
@@ -541,7 +555,10 @@ fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
                 if watch.take_discord_status_updated() {
                     seen_discord = true;
                 }
-                if seen_threads.len() >= 2 && seen_telegram && seen_discord {
+                if watch.take_slack_status_updated() {
+                    seen_slack = true;
+                }
+                if seen_threads.len() >= 2 && seen_telegram && seen_discord && seen_slack {
                     break;
                 }
                 let _ = tokio::time::timeout(Duration::from_millis(100), woke_rx.recv()).await;
@@ -549,6 +566,7 @@ fn preferences_watch_preserves_direct_thread_ids_and_signals_full_on_connect() {
             assert_eq!(seen_threads, vec!["dth_b".to_string(), "dth_c".to_string()]);
             assert!(seen_telegram, "telegram.statusUpdated SSE event must mark watch dirty");
             assert!(seen_discord, "discord.statusUpdated SSE event must mark watch dirty");
+            assert!(seen_slack, "slack.statusUpdated SSE event must mark watch dirty");
 
             let _ = release_tx.try_send(());
             let closed = watch.stop();

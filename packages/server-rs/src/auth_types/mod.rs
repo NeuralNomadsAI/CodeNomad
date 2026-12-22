@@ -73,9 +73,14 @@ pub(crate) fn is_discord_path(path: &str) -> bool {
     is_api_segment_path(path, "discord")
 }
 
+/// Apply no-store even to refused Slack bridge requests with encoded segments or a `;` suffix.
+pub(crate) fn is_slack_path(path: &str) -> bool {
+    is_api_segment_path(path, "slack")
+}
+
 /// Apply no-store to every host-only messaging bridge administration path.
 pub(crate) fn is_bridge_path(path: &str) -> bool {
-    is_telegram_path(path) || is_discord_path(path)
+    is_telegram_path(path) || is_discord_path(path) || is_slack_path(path)
 }
 
 fn is_api_segment_path(path: &str, segment: &str) -> bool {

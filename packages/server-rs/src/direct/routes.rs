@@ -158,6 +158,7 @@ pub async fn submit_user_reply(
             {
                 task_app.telegram.notify_direct_message(thread.id.clone(), message.id.clone());
                 task_app.discord.notify_direct_message(thread.id.clone(), message.id.clone());
+                task_app.slack.notify_direct_message(thread.id.clone(), message.id.clone());
             }
         }
         (finished, reconciled)
@@ -418,6 +419,7 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                 );
                 app.telegram.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
                 app.discord.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
+                app.slack.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
             }
             Ok(Json(json!({
                 "result": {
