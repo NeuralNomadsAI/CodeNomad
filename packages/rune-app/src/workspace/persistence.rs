@@ -45,6 +45,15 @@ type Loaded = (
     DecodedPreviewHistory,
 );
 
+/// Kept until the policy is applied. Retry starts from the same baseline, so edits made
+/// after a failed attempt still count as newer than the clear.
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+struct UnappliedPolicy {
+    policy: RestorePolicy,
+    baseline: Option<(u64, u64, u64)>,
+    preview_history_base: u64,
+}
+
 pub(super) struct Persistence {
     pub loading: bool,
     pub restore_enabled: bool,
@@ -61,6 +70,10 @@ pub(super) struct Persistence {
     pub(super) profile_policy: Option<RestorePolicy>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     resetting_profile: Option<Receiver<Result<ProfileUpdate>>>,
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    unapplied_policy: Option<UnappliedPolicy>,
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    reactivated: bool,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     cleared_transcripts: Option<bool>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -118,6 +131,10 @@ impl Persistence {
             profile_policy: None,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]
             resetting_profile: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            unapplied_policy: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            reactivated: false,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]
             cleared_transcripts: None,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]

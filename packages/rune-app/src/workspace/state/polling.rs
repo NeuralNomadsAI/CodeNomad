@@ -52,9 +52,8 @@ impl super::Ui {
         s: &mut State,
         exit_wait: Option<std::time::Duration>,
     ) -> (bool, Option<bool>) {
-        let changed = self.persistence.poll_profile_policy(
+        let mut changed = self.persistence.poll_profile_policy(
             self.revision,
-            s.preview.history_revision(),
             &s.documents,
             &mut s.saved_outlines,
             s.wake.clone(),
@@ -67,6 +66,20 @@ impl super::Ui {
         if self.persistence.take_cleared_preview_history() {
             s.preview.discard_saved_histories();
             self.mark_preview_history_cleared();
+        }
+        if self.persistence.take_reactivated() {
+            s.preview.mark_history_dirty_if_nonempty();
+            self.changed();
+        }
+        // On exit, only a reset already started by this window has a baseline for its edits.
+        if exit_wait.is_none() {
+            changed |= self.persistence.start_profile_policy(
+                self.revision,
+                s.preview.history_revision(),
+                &s.documents,
+                &mut s.saved_outlines,
+                s.wake.clone(),
+            );
         }
         (changed, cleared)
     }

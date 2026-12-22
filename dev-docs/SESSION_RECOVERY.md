@@ -648,7 +648,7 @@ started in A before that clear fails in the sibling test. A must
 and retire the old startup files before publishing fresh state. The
 [workspace mutation handler](../packages/rune-app/src/workspace/persistence/mutations.rs)
 reloads preserved state after a repair, keeping writers idle until loading finishes.
-Compare [turning restoration back on in one of two windows](SETTINGS.md#only-one-draft-returns-after-turning-restoration-back-on).
+Compare [turning restoration back on in one of two windows](SETTINGS.md#which-drafts-return-after-turning-restoration-back-on).
 
 **If the text returns without a file**, inspect the
 [attachment store](../packages/rune-app/src/platform/storage/native/draft_blobs.rs).

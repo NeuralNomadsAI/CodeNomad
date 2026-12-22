@@ -41,7 +41,6 @@ impl Persistence {
     pub(in super::super) fn poll_profile_policy(
         &mut self,
         revision: u64,
-        preview_revision: u64,
         documents: &Documents,
         outlines: &mut super::super::outlines::Cache,
         wake: rune::Waker,
@@ -49,76 +48,108 @@ impl Persistence {
     ) -> bool {
         use super::ProfileUpdate;
 
-        let mut changed = false;
-        if let Some(reset) = &self.resetting_profile {
-            let result = if let Some(timeout) = exit_wait {
-                let Ok(result) = crate::platform::block_on(async {
-                    tokio::time::timeout(timeout, reset.recv()).await
-                }) else {
-                    // A second close callback must leave the unconfirmed reset frozen.
-                    self.resetting_profile = None;
-                    return false;
-                };
-                result.ok()
-            } else {
-                match reset.try_recv() {
-                    Ok(result) => Some(result),
-                    Err(TryRecvError::Closed) => None,
-                    Err(TryRecvError::Empty) => return false,
-                }
+        let Some(reset) = &self.resetting_profile else {
+            return false;
+        };
+        let result = if let Some(timeout) = exit_wait {
+            let Ok(result) = crate::platform::block_on(async {
+                tokio::time::timeout(timeout, reset.recv()).await
+            }) else {
+                // A second close callback must leave the unconfirmed reset frozen.
+                self.resetting_profile = None;
+                return false;
             };
-            self.resetting_profile = None;
-            match result {
-                Some(Ok(ProfileUpdate::Superseded)) => self.cancel_startup_mutation(outlines),
-                Some(Ok(ProfileUpdate::Cleared { policy, outcome })) => {
-                    self.restore_enabled = policy.enabled && outcome.all_ok();
-                    self.restore_read_error = !outcome.all_ok();
-                    self.cleared_transcripts = Some(outcome.transcripts_ok);
-                    self.cleared_preview_history = outcome.preview_history_ok;
-                    self.apply_cleared(outcome, revision, documents, outlines);
+            result.ok()
+        } else {
+            match reset.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Closed) => None,
+                Err(TryRecvError::Empty) => return false,
+            }
+        };
+        self.resetting_profile = None;
+        match result {
+            Some(Ok(ProfileUpdate::Superseded)) => {
+                self.unapplied_policy = None;
+                self.cancel_startup_mutation(outlines);
+            }
+            Some(Ok(ProfileUpdate::Cleared { policy, outcome })) => {
+                let applied = outcome.all_ok();
+                self.restore_enabled = policy.enabled && applied;
+                self.restore_read_error = !applied;
+                self.cleared_transcripts = Some(outcome.transcripts_ok);
+                self.cleared_preview_history = outcome.preview_history_ok;
+                self.apply_cleared(outcome, revision, documents, outlines);
+                if applied {
+                    self.unapplied_policy = None;
                 }
-                Some(Ok(ProfileUpdate::Reload)) => {
-                    // Keep all writers idle until poll_load delivers the saved data.
-                    self.mutating = false;
-                    self.mutation_baseline = None;
-                    self.restore_enabled = false;
-                    outlines.restore_after_failed_mutation();
-                    if let Some(store) = self.store.clone() {
-                        self.reload_from_store(store, wake.clone());
-                    }
-                }
-                Some(Err(_)) | None => {
-                    self.cancel_startup_mutation(outlines);
-                    self.restore_enabled = false;
-                    self.restore_read_error = true;
-                    self.read_error = true;
-                    self.file_draft_read_error = true;
-                    documents.block_file_draft_updates(true);
+                if applied && policy.reactivated {
+                    self.rearm_live_state(documents, outlines);
+                    self.reactivated = true;
                 }
             }
-            changed = true;
+            Some(Ok(ProfileUpdate::Reload)) => {
+                self.unapplied_policy = None;
+                // Keep all writers idle until poll_load delivers the saved data.
+                self.mutating = false;
+                self.mutation_baseline = None;
+                self.restore_enabled = false;
+                outlines.restore_after_failed_mutation();
+                if let Some(store) = self.store.clone() {
+                    self.reload_from_store(store, wake);
+                }
+            }
+            Some(Err(_)) | None => {
+                self.cancel_startup_mutation(outlines);
+                self.restore_enabled = false;
+                self.restore_read_error = true;
+                self.read_error = true;
+                self.file_draft_read_error = true;
+                documents.block_file_draft_updates(true);
+            }
         }
-        // Only a reset already started by this window has a baseline for its edits.
-        if exit_wait.is_some() {
-            return changed;
-        }
+        true
+    }
+
+    /// Starts the latest policy once the previous result has reached the whole window:
+    /// a later clear must take its baseline after the live state is marked for saving.
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    pub(in super::super) fn start_profile_policy(
+        &mut self,
+        revision: u64,
+        preview_revision: u64,
+        documents: &Documents,
+        outlines: &mut super::super::outlines::Cache,
+        wake: rune::Waker,
+    ) -> bool {
         let Some(store) = self
             .store
             .clone()
             .filter(|_| !self.mutating && !self.loading)
         else {
-            return changed;
+            return false;
         };
-        let Some(policy) = self
-            .profile_policy
-            .take()
-            .filter(|policy| store.needs_profile_policy(policy))
-        else {
-            return changed;
+        let Some(policy) = self.profile_policy.take() else {
+            return false;
         };
+        let unapplied = self.unapplied_policy.take();
+        if !store.needs_profile_policy(&policy) {
+            return false;
+        }
         self.begin_startup_mutation(revision, preview_revision, documents, outlines);
+        if let Some(failed) = unapplied
+            && failed.policy.generation == policy.generation
+        {
+            self.mutation_baseline = failed.baseline;
+            self.preview_history_base = failed.preview_history_base;
+        }
         let (out, input) = bounded(1);
         self.resetting_profile = Some(input);
+        self.unapplied_policy = Some(super::UnappliedPolicy {
+            policy: policy.clone(),
+            baseline: self.mutation_baseline,
+            preview_history_base: self.preview_history_base,
+        });
         crate::platform::spawn(async move {
             let _ = out.send(store.apply_profile_policy(policy).await).await;
             wake();
@@ -134,6 +165,11 @@ impl Persistence {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(in super::super) fn take_cleared_preview_history(&mut self) -> bool {
         std::mem::take(&mut self.cleared_preview_history)
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    pub(in super::super) fn take_reactivated(&mut self) -> bool {
+        std::mem::take(&mut self.reactivated)
     }
 
     pub fn cancel_startup_mutation(&mut self, outlines: &mut super::super::outlines::Cache) {
@@ -199,24 +235,7 @@ impl Persistence {
         self.file_draft_read_error = false;
         documents.block_file_draft_updates(false);
         if enabled {
-            self.cleared_revision = None;
-            self.cleared_file_drafts_revision = None;
-            documents.mark_file_drafts_dirty_if_nonempty();
-            outlines.mark_dirty_if_nonempty();
-            self.saved = 0;
-            self.saved_preview_history = 0;
-            self.attempted_preview_history = 0;
-            self.preview_history_dirty_revision = 0;
-            self.preview_history_due = 0.0;
-            self.saved_file_drafts = 0;
-            self.attempted_file_drafts = 0;
-            self.due = 0.0;
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.file_drafts_dirty_revision = documents.file_draft_revision();
-                self.file_drafts_due = 0.0;
-                self.file_draft_retry_requested = true;
-            }
+            self.rearm_live_state(documents, outlines);
             true
         } else {
             documents.discard_unopened_saved_drafts();
@@ -233,6 +252,32 @@ impl Persistence {
                 self.file_draft_retry_requested = false;
             }
             false
+        }
+    }
+
+    /// Marks everything still open in this window for saving after its files were removed.
+    fn rearm_live_state(
+        &mut self,
+        documents: &Documents,
+        outlines: &mut super::super::outlines::Cache,
+    ) {
+        self.cleared_revision = None;
+        self.cleared_file_drafts_revision = None;
+        documents.mark_file_drafts_dirty_if_nonempty();
+        outlines.mark_dirty_if_nonempty();
+        self.saved = 0;
+        self.saved_preview_history = 0;
+        self.attempted_preview_history = 0;
+        self.preview_history_dirty_revision = 0;
+        self.preview_history_due = 0.0;
+        self.saved_file_drafts = 0;
+        self.attempted_file_drafts = 0;
+        self.due = 0.0;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.file_drafts_dirty_revision = documents.file_draft_revision();
+            self.file_drafts_due = 0.0;
+            self.file_draft_retry_requested = true;
         }
     }
 
