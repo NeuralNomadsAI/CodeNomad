@@ -21,6 +21,7 @@ impl TelegramState {
         thread_id: String,
         chat_id: i64,
         message_thread_id: Option<i64>,
+        topic_name: Option<String>,
         now_ms: u64,
     ) -> Result<TelegramStatus, StoreError> {
         let mut slot = self.store.lock().unwrap();
@@ -34,7 +35,7 @@ impl TelegramState {
         if existing.is_none() && next.bindings.len() >= MAX_BINDINGS {
             next.bindings.remove(0);
         }
-        let binding = ThreadBinding { thread_id, chat_id, message_thread_id, created_at: now_ms };
+        let binding = ThreadBinding { thread_id, chat_id, message_thread_id, topic_name, created_at: now_ms };
         if let Some(idx) = existing {
             next.bindings[idx] = binding;
         } else {

@@ -45,6 +45,14 @@ pub struct BotUser {
     pub id: i64,
     #[serde(default)]
     pub username: Option<String>,
+    #[serde(default)]
+    pub has_topics_enabled: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct TgForumTopic {
+    pub message_thread_id: i64,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -240,6 +248,57 @@ pub async fn get_me(token: &str, test_base: Option<&str>) -> Result<BotUser, Api
     let url = method_url(&resolve_base(test_base), token, "getMe");
     let response =
         client.get(url).timeout(SHORT_REQUEST_TIMEOUT).send().await.map_err(|e| sanitize_transport_err(&e))?;
+    read_envelope(response, token).await
+}
+
+/// Calls Telegram Bot API 10.5 `setMySettings` to enable private-chat topic mode and/or sidebar.
+/// Unspecified settings remain unchanged on Telegram.
+pub async fn set_my_settings(
+    token: &str,
+    has_topics_enabled: Option<bool>,
+    has_topic_sidebar: Option<bool>,
+    test_base: Option<&str>,
+) -> Result<(), ApiError> {
+    let client = shared_client()?;
+    let url = method_url(&resolve_base(test_base), token, "setMySettings");
+    let mut body = serde_json::Map::new();
+    if let Some(enabled) = has_topics_enabled {
+        body.insert("has_topics_enabled".to_owned(), json!(enabled));
+    }
+    if let Some(sidebar) = has_topic_sidebar {
+        body.insert("has_topic_sidebar".to_owned(), json!(sidebar));
+    }
+    let response = client
+        .post(url)
+        .timeout(SHORT_REQUEST_TIMEOUT)
+        .json(&Value::Object(body))
+        .send()
+        .await
+        .map_err(|e| sanitize_transport_err(&e))?;
+    let _: Value = read_envelope(response, token).await?;
+    Ok(())
+}
+
+/// Creates a named forum/private topic (`1..=128` chars) via Telegram `createForumTopic`.
+pub async fn create_forum_topic(
+    token: &str,
+    chat_id: i64,
+    name: &str,
+    test_base: Option<&str>,
+) -> Result<TgForumTopic, ApiError> {
+    let client = shared_client()?;
+    let url = method_url(&resolve_base(test_base), token, "createForumTopic");
+    let body = json!({
+        "chat_id": chat_id,
+        "name": name,
+    });
+    let response = client
+        .post(url)
+        .timeout(SHORT_REQUEST_TIMEOUT)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| sanitize_transport_err(&e))?;
     read_envelope(response, token).await
 }
 

@@ -11,8 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -30,10 +28,16 @@ use super::{
     },
     secret::{ProtectedToken, SecretBackend, SystemSecretBackend},
 };
-use crate::{auth::Principal, fs_util::private_io, shared::panic_guard::Lock};
+use crate::{
+    auth::Principal,
+    direct::bridge_common::{generate_pairing_code, hash_pairing_code},
+    fs_util::private_io,
+    shared::panic_guard::Lock,
+};
+
+pub(super) use crate::direct::bridge_common::random_callback_token;
 
 const STORE_FILENAME: &str = "telegram-bridge.json";
-const PAIRING_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /// Lock order: always acquire `store` before `runtime` whenever both are needed.
 pub struct TelegramState {
@@ -288,6 +292,7 @@ impl TelegramState {
             running: rt.running && !doc.is_locked(),
             bot_id: doc.bot_id,
             bot_username: doc.bot_username.clone(),
+            bot_topics_enabled: doc.bot_topics_enabled,
             masked_token: doc.masked_token(),
             auto_mirror_new_threads: doc.auto_mirror_new_threads,
             default_chat_id: doc.default_chat_id,
@@ -353,7 +358,11 @@ impl TelegramState {
                 next.paired_chats.clear();
                 next.bindings.clear();
                 next.default_chat_id = None;
+                next.bot_topics_enabled = false;
             }
+        }
+        if let Some(topics_enabled) = update.bot_topics_enabled {
+            next.bot_topics_enabled = topics_enabled;
         }
         if let Some(enabled) = update.enabled {
             if enabled && !next.is_configured() {
@@ -455,7 +464,7 @@ impl TelegramState {
 
         let mut next = doc.clone();
         next.active_pairing = Some(StoredPairing {
-            code_hash: sha256_hex(&normalized),
+            code_hash: hash_pairing_code(&normalized),
             expires_at,
             remaining_attempts: PAIRING_MAX_ATTEMPTS,
         });
@@ -509,7 +518,7 @@ impl TelegramState {
             *doc = next;
             return Ok(PairingOutcome::InvalidOrExpired);
         }
-        let candidate_hash = sha256_hex(normalized_code);
+        let candidate_hash = hash_pairing_code(normalized_code);
         let matched = bool::from(candidate_hash.as_bytes().ct_eq(challenge.code_hash.as_bytes()));
         if !matched {
             let remaining = challenge.remaining_attempts.saturating_sub(1);
@@ -569,31 +578,81 @@ impl TelegramState {
         }
         Ok(self.status_from(doc, &rt, now_ms))
     }
-}
 
-pub(super) fn random_callback_token() -> Result<String, &'static str> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| "Secure random source unavailable")?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
-fn generate_pairing_code() -> Result<String, &'static str> {
-    let mut entropy = [0u8; 10];
-    getrandom::fill(&mut entropy).map_err(|_| "Secure random source unavailable")?;
-    let chars: Vec<char> = entropy.iter().map(|b| PAIRING_ALPHABET[(*b as usize) & 31] as char).collect();
-    let left: String = chars[..5].iter().collect();
-    let right: String = chars[5..].iter().collect();
-    Ok(format!("CN-{left}-{right}"))
-}
-
-fn sha256_hex(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{b:02x}");
+    pub fn topic_creation_context(&self, chat_id: i64) -> Result<(String, bool, bool), StoreError> {
+        let mut slot = self.store.lock().unwrap();
+        let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
+        let token = doc
+            .plaintext_token()
+            .ok_or(StoreError::Invalid("Configure a Telegram bot token before creating a topic"))?
+            .to_owned();
+        let chat = doc
+            .paired_chats
+            .iter()
+            .find(|c| c.chat_id == chat_id)
+            .ok_or(StoreError::Invalid("chatId must reference a paired Telegram chat"))?;
+        Ok((token, chat.chat_type == "private", doc.bot_topics_enabled))
     }
-    out
+
+    pub fn mark_bot_topics_enabled(&self, enabled: bool) -> Result<(), StoreError> {
+        let mut slot = self.store.lock().unwrap();
+        let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
+        if doc.bot_topics_enabled == enabled {
+            return Ok(());
+        }
+        let mut next = doc.clone();
+        next.bot_topics_enabled = enabled;
+        self.persist(&mut next)?;
+        *doc = next;
+        Ok(())
+    }
+
+    /// Resolves the exact `(chat_id, message_thread_id)` for `POST /api/telegram/test`.
+    /// When `thread_id` is supplied, requires an explicit binding for that thread to a paired chat
+    /// and never falls back to the root chat so test messages cannot leak outside a chosen topic.
+    pub fn resolve_test_target(
+        &self,
+        thread_id: Option<&str>,
+        chat_id: Option<i64>,
+    ) -> Result<OutboundTarget, StoreError> {
+        let mut slot = self.store.lock().unwrap();
+        let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
+        let token = doc
+            .plaintext_token()
+            .ok_or(StoreError::Invalid("Configure a Telegram bot token before testing"))?
+            .to_owned();
+        if !doc.enabled {
+            return Err(StoreError::Invalid("Enable the Telegram bridge before sending a test message"));
+        }
+        let (target_chat, target_topic) = if let Some(tid) = thread_id {
+            let binding = doc
+                .bindings
+                .iter()
+                .find(|b| b.thread_id == tid)
+                .ok_or(StoreError::NotFound("Direct thread is not bound to Telegram"))?;
+            if let Some(cid) = chat_id
+                && cid != binding.chat_id
+            {
+                return Err(StoreError::Invalid("chatId does not match the bound Telegram chat for this thread"));
+            }
+            if !doc.paired_chats.iter().any(|c| c.chat_id == binding.chat_id) {
+                return Err(StoreError::Invalid("Bound Telegram chat is no longer paired"));
+            }
+            (binding.chat_id, binding.message_thread_id)
+        } else {
+            let cid =
+                chat_id.or(doc.default_chat_id).ok_or(StoreError::Invalid("Pair a Telegram chat before testing"))?;
+            if !doc.paired_chats.iter().any(|c| c.chat_id == cid) {
+                return Err(StoreError::Invalid("chatId must reference a paired Telegram chat"));
+            }
+            (cid, None)
+        };
+        let epoch = self.runtime.lock().unwrap().config_epoch;
+        Ok(OutboundTarget { epoch, bot_token: token, chat_id: target_chat, message_thread_id: target_topic })
+    }
 }
 
 fn cancel_all_principals(rt: &mut RuntimeState) {

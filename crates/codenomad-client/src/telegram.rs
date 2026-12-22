@@ -37,6 +37,8 @@ pub struct ThreadBinding {
     pub chat_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_thread_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_name: Option<String>,
     pub created_at: u64,
 }
 
@@ -57,6 +59,8 @@ pub struct TelegramStatus {
     pub bot_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_username: Option<String>,
+    #[serde(default)]
+    pub bot_topics_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub masked_token: Option<String>,
     pub auto_mirror_new_threads: bool,
@@ -101,6 +105,29 @@ pub struct SetBindingRequest {
     pub chat_id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_thread_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create_topic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestMessageRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestMessageResponse {
+    pub ok: bool,
+    pub chat_id: i64,
+    #[serde(default)]
+    pub message_thread_id: Option<i64>,
+    pub message_id: i64,
 }
 
 fn map_status(status: StatusCode) -> Result<(), Error> {
@@ -222,6 +249,7 @@ pub async fn set_binding(
     if !valid_thread_id(thread_id)
         || request.chat_id == 0
         || request.message_thread_id.is_some_and(|id| id <= 0)
+        || (request.create_topic == Some(true) && request.message_thread_id.is_some())
     {
         return Err(Error::Invalid);
     }
@@ -250,6 +278,29 @@ pub async fn remove_binding(backend: &Backend, thread_id: &str) -> Result<Telegr
     let resp = backend
         .client
         .delete(url)
+        .send()
+        .await
+        .map_err(|_| Error::Unavailable)?;
+    decode_json(resp).await
+}
+
+pub async fn send_test(
+    backend: &Backend,
+    request: &TestMessageRequest,
+) -> Result<TestMessageResponse, Error> {
+    if request
+        .thread_id
+        .as_deref()
+        .is_some_and(|tid| !valid_thread_id(tid))
+        || request.chat_id == Some(0)
+    {
+        return Err(Error::Invalid);
+    }
+    let url = format!("{}{ROOT}/test", backend.base.trim_end_matches('/'));
+    let resp = backend
+        .client
+        .post(url)
+        .json(request)
         .send()
         .await
         .map_err(|_| Error::Unavailable)?;

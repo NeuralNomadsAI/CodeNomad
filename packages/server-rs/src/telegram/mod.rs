@@ -15,6 +15,8 @@ mod bridge_tests;
 mod secret_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod topics_tests;
 
 pub use routes::routes;
 pub use store::TelegramState;

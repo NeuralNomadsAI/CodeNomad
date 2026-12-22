@@ -75,6 +75,8 @@ pub(super) struct PersistedStore {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) bot_username: Option<String>,
     #[serde(default)]
+    pub(super) bot_topics_enabled: bool,
+    #[serde(default)]
     pub(super) enabled: bool,
     #[serde(default = "default_true")]
     pub(super) auto_mirror_new_threads: bool,
@@ -132,6 +134,7 @@ pub(super) struct LoadedStore {
     pub(super) token: TokenState,
     pub(super) bot_id: Option<i64>,
     pub(super) bot_username: Option<String>,
+    pub(super) bot_topics_enabled: bool,
     pub(super) enabled: bool,
     pub(super) auto_mirror_new_threads: bool,
     pub(super) default_chat_id: Option<i64>,
@@ -151,8 +154,9 @@ impl Default for LoadedStore {
             token: TokenState::None,
             bot_id: None,
             bot_username: None,
+            bot_topics_enabled: false,
             enabled: false,
-            auto_mirror_new_threads: true,
+            auto_mirror_new_threads: false,
             default_chat_id: None,
             active_pairing: None,
             paired_chats: Vec::new(),
@@ -172,6 +176,7 @@ impl LoadedStore {
             token,
             bot_id: parsed.bot_id,
             bot_username: parsed.bot_username,
+            bot_topics_enabled: parsed.bot_topics_enabled,
             enabled: parsed.enabled,
             auto_mirror_new_threads: parsed.auto_mirror_new_threads,
             default_chat_id: parsed.default_chat_id,
@@ -208,6 +213,7 @@ impl LoadedStore {
             bot_token_protected,
             bot_id: self.bot_id,
             bot_username: self.bot_username.clone(),
+            bot_topics_enabled: self.bot_topics_enabled,
             enabled: self.enabled,
             auto_mirror_new_threads: self.auto_mirror_new_threads,
             default_chat_id: self.default_chat_id,
@@ -343,8 +349,10 @@ pub struct OutboundTarget {
     pub message_thread_id: Option<i64>,
 }
 
+#[derive(Default)]
 pub struct ConfigUpdate {
     pub bot_token: Option<(String, i64, Option<String>)>,
+    pub bot_topics_enabled: Option<bool>,
     pub enabled: Option<bool>,
     pub auto_mirror_new_threads: Option<bool>,
     pub default_chat_id: Option<Option<i64>>,

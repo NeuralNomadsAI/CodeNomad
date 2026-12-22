@@ -45,6 +45,7 @@ pub(super) struct CallbackAnswer {
 
 pub(super) struct FakeTelegramState {
     next_msg_id: AtomicI64,
+    next_topic_id: AtomicI64,
     updates: Mutex<VecDeque<Value>>,
     updates_notify: Notify,
     sent: Mutex<Vec<SentTgMessage>>,
@@ -53,6 +54,8 @@ pub(super) struct FakeTelegramState {
     callback_notify: Notify,
     cleared_markups: Mutex<Vec<(i64, i64)>>,
     clear_notify: Notify,
+    pub(super) settings_calls: Mutex<Vec<Value>>,
+    pub(super) created_topics: Mutex<Vec<(i64, String, i64)>>,
     pub(super) poll_count: AtomicI64,
     pub(super) last_observed_offset: AtomicI64,
     pub(super) fail_updates_unauthorized: AtomicBool,
@@ -63,6 +66,7 @@ impl Default for FakeTelegramState {
     fn default() -> Self {
         Self {
             next_msg_id: AtomicI64::new(100),
+            next_topic_id: AtomicI64::new(500),
             updates: Mutex::new(VecDeque::new()),
             updates_notify: Notify::new(),
             sent: Mutex::new(Vec::new()),
@@ -71,6 +75,8 @@ impl Default for FakeTelegramState {
             callback_notify: Notify::new(),
             cleared_markups: Mutex::new(Vec::new()),
             clear_notify: Notify::new(),
+            settings_calls: Mutex::new(Vec::new()),
+            created_topics: Mutex::new(Vec::new()),
             poll_count: AtomicI64::new(0),
             last_observed_offset: AtomicI64::new(0),
             fail_updates_unauthorized: AtomicBool::new(false),
@@ -283,7 +289,56 @@ pub(super) async fn setup(name: &str) -> TestHarness {
     let tg_send = tg.clone();
     let tg_cb = tg.clone();
     let tg_edit = tg.clone();
+    let tg_settings = tg.clone();
+    let tg_topic = tg.clone();
     let tg_router = Router::new()
+        .route(
+            "/{bot_segment}/setMySettings",
+            post(move |Path(seg): Path<String>, Json(body): Json<Value>| {
+                let tg = tg_settings.clone();
+                async move {
+                    let token = seg.strip_prefix("bot").unwrap_or("");
+                    if token != VALID_TOKEN && token != VALID_TOKEN_BOT2 {
+                        return (
+                            Status::UNAUTHORIZED,
+                            Json(json!({ "ok": false, "error_code": 401, "description": "Unauthorized" })),
+                        );
+                    }
+                    tg.settings_calls.lock().unwrap().push(body);
+                    (Status::OK, Json(json!({ "ok": true, "result": true })))
+                }
+            }),
+        )
+        .route(
+            "/{bot_segment}/createForumTopic",
+            post(move |Path(seg): Path<String>, Json(body): Json<Value>| {
+                let tg = tg_topic.clone();
+                async move {
+                    let token = seg.strip_prefix("bot").unwrap_or("");
+                    if token != VALID_TOKEN && token != VALID_TOKEN_BOT2 {
+                        return (
+                            Status::UNAUTHORIZED,
+                            Json(json!({ "ok": false, "error_code": 401, "description": "Unauthorized" })),
+                        );
+                    }
+                    let chat_id = body["chat_id"].as_i64().unwrap_or(0);
+                    let name = body["name"].as_str().unwrap_or("").to_owned();
+                    let mtid = tg.next_topic_id.fetch_add(1, Ordering::SeqCst);
+                    tg.created_topics.lock().unwrap().push((chat_id, name.clone(), mtid));
+                    (
+                        Status::OK,
+                        Json(json!({
+                            "ok": true,
+                            "result": {
+                                "message_thread_id": mtid,
+                                "name": name,
+                                "icon_color": 7322096
+                            }
+                        })),
+                    )
+                }
+            }),
+        )
         .route(
             "/{bot_segment}/getMe",
             get(move |Path(seg): Path<String>| {
