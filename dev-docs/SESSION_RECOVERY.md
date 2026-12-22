@@ -200,15 +200,32 @@ shows how `invalidate_all` produces this signal. The
 [workspace](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)
 requests fresh activity after an overflow, a new watch ID or a new generation.
 
-If a read arrived but the badge stayed, check two things:
+### The last activity page is empty but Working remains
 
-- [Which observer started it?](../packages/rune-app/src/workspace/state/idle_markers/poll/active.rs)
-  A result from the previous watch loses authority even if the generation matches.
-- [Was the snapshot complete?](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs)
-  A partial list containing only `ses_compact` keeps `ses_worker` marked
-  Working. A complete list with the same IDs clears it, provided
-  [newer activity](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
-  has not arrived since the read started.
+Check the [watch ID and generation](../packages/rune-app/src/workspace/state/idle_markers/poll/active.rs)
+first. A result from the previous watch loses authority even if the
+generation matches. For the current watch, trace the **whole read** from
+`/api/session/active?paginated=1` through each `after` request.
+
+| What the client received | What to expect |
+|---|---|
+| Page one lists `ses_head`; `after=cur_tail` returns 503, then `ses_tail`. | The [workspace fixture](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs) reads the head once and the tail twice. Both show Working. The completed read clears `ses_stale`. |
+| A page reports `incomplete: true`, then a clean last page arrives. | The [client](../crates/codenomad-client/src/catalog/active.rs) keeps the IDs and remembers `had_unresolved`. A missing `paginated: true` or an empty cursor string also leaves [only the listed IDs confirmed](../crates/codenomad-client/src/catalog_tests/session_pages_and_active.rs). |
+| An intermediate result exceeds the workspace's tracking limit; the final page is empty. | [`merge_active_continuation`](../packages/rune-app/src/workspace/state/idle_markers/poll/active.rs) carries the gap across calls. In the [overflow case](../packages/rune-app/src/workspace/state/idle_markers/tests/edge_cases.rs), `ses_omitted_live` stays Working and another read is due. |
+
+If a resumed call fails on its first page, a transient error keeps the
+cursor for bounded retries. [HTTP 400 with `after`](../crates/codenomad-client/src/catalog_tests/regressions.rs)
+discards it and the workspace restarts from the beginning after backoff.
+Check the [server's placement checks](WORKTREE_SESSION_PLACEMENT.md#what-does-an-activity-cursor-cover)
+when the cursor succeeds but the result stays incomplete.
+
+Continuations retain the first observation time. In the
+[marker test](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs),
+a partial list containing only `ses_compact` keeps `ses_worker` marked
+Working. The same list marked complete clears that flag if
+[`apply_active_snapshot`](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+finds no newer activity for `ses_worker`. Pending questions and permissions
+have their [own coverage rules](#pending-request-recovery-after-reconnect).
 
 ## Pending-request recovery after reconnect
 
