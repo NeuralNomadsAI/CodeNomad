@@ -1,0 +1,262 @@
+//! Candidate database path resolution (mirroring `database-path.ts`), local regular-file
+//! validation, file identity checks, and per-generation binding/candidate cache.
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
+
+const MAX_CACHED_BINDINGS: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct EndpointKey {
+    pub(super) url: String,
+    pub(super) pid: u64,
+    pub(super) version: String,
+    pub(super) generation: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum FileIdentity {
+    #[cfg(unix)]
+    Unix(u64, u64),
+    #[cfg(not(unix))]
+    Handle(std::sync::Arc<same_file::Handle>),
+}
+
+impl FileIdentity {
+    pub(super) fn read(path: &Path) -> std::io::Result<Self> {
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let ino = meta.ino();
+            if ino == 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "zero inode"));
+            }
+            Ok(Self::Unix(meta.dev(), ino))
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Self::Handle(std::sync::Arc::new(same_file::Handle::from_path(path)?)))
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CachedBinding {
+    endpoint: EndpointKey,
+    path: PathBuf,
+    file_id: FileIdentity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CachedCandidate {
+    Path(PathBuf),
+    LastingFallback(&'static str),
+}
+
+#[derive(Default)]
+pub(super) struct BindingCache {
+    entries: VecDeque<CachedBinding>,
+    endpoint_state: Option<(EndpointKey, CachedCandidate)>,
+}
+
+impl BindingCache {
+    pub(super) fn candidate(&self, endpoint: &EndpointKey) -> Option<CachedCandidate> {
+        self.endpoint_state.as_ref().filter(|(k, _)| k == endpoint).map(|(_, v)| v.clone())
+    }
+
+    pub(super) fn set_candidate(&mut self, endpoint: EndpointKey, state: CachedCandidate) {
+        self.endpoint_state = Some((endpoint, state));
+    }
+
+    pub(super) fn contains(&mut self, endpoint: &EndpointKey, path: &Path, file_id: &FileIdentity) -> bool {
+        if let Some(pos) =
+            self.entries.iter().position(|e| &e.endpoint == endpoint && e.path == path && &e.file_id == file_id)
+        {
+            if let Some(item) = self.entries.remove(pos) {
+                self.entries.push_back(item);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn insert(&mut self, endpoint: EndpointKey, path: PathBuf, file_id: FileIdentity) {
+        self.entries.retain(|e| !(&e.endpoint == &endpoint && e.path == path));
+        while self.entries.len() >= MAX_CACHED_BINDINGS {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(CachedBinding { endpoint, path, file_id });
+    }
+
+    pub(super) fn invalidate(&mut self, endpoint: &EndpointKey, path: &Path) {
+        self.entries.retain(|e| !(&e.endpoint == endpoint && e.path == path));
+    }
+}
+
+/// Persistent fallback causes cached for the current daemon generation (avoiding repeated config
+/// reads and HTTP probes). Transient causes (busy, session changed, file replaced) stay uncached.
+pub(super) fn is_lasting_fallback(cause: &'static str) -> bool {
+    matches!(
+        cause,
+        "non_local_or_unattested_endpoint"
+            | "no_local_daemon_lifecycle"
+            | "wsl_daemon"
+            | "unknown_channel"
+            | "daemon_env_unavailable"
+            | "candidate_path_unavailable"
+            | "candidate_not_local_regular_file"
+            | "unknown_session_schema"
+            | "unknown_message_schema"
+            | "unexpected_base_schema"
+    )
+}
+
+/// Derives OpenCode's database channel label from `endpoint.version`.
+/// Only a strictly numeric `major.minor.patch` base can yield `"latest"` (or a prerelease channel).
+pub(super) fn channel_from_version(version: &str) -> Option<String> {
+    let trimmed = version.trim();
+    let trimmed = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let (base, pre) = match without_build.split_once('-') {
+        Some((b, p)) => (b, Some(p)),
+        None => (without_build, None),
+    };
+    let mut parts = base.split('.');
+    let valid_base = parts.next().is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_none();
+    if !valid_base {
+        return None;
+    }
+    let Some(pre) = pre else {
+        return Some("latest".into());
+    };
+    let label = pre.split(['.', '-']).next().unwrap_or("");
+    if label.is_empty() || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    Some(label.to_owned())
+}
+
+fn env_lookup<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    env.iter()
+        .rev()
+        .find(|(k, _)| if cfg!(windows) { k.eq_ignore_ascii_case(name) } else { k == name })
+        .map(|(_, v)| v.as_str())
+        .filter(|v| !v.is_empty())
+}
+
+fn home_from_env(env: &[(String, String)]) -> Option<PathBuf> {
+    let raw = if cfg!(windows) {
+        if let Some(profile) = env_lookup(env, "USERPROFILE") {
+            profile.to_owned()
+        } else if let (Some(drive), Some(path)) = (env_lookup(env, "HOMEDRIVE"), env_lookup(env, "HOMEPATH")) {
+            format!("{drive}{path}")
+        } else {
+            env_lookup(env, "HOME")?.to_owned()
+        }
+    } else {
+        env_lookup(env, "HOME")?.to_owned()
+    };
+    is_local_absolute_str(&raw).then(|| PathBuf::from(raw))
+}
+
+fn is_rooted_or_drive_prefixed(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    raw.starts_with('/') || raw.starts_with('\\') || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+}
+
+fn opencode_data_dir(env: &[(String, String)]) -> Option<PathBuf> {
+    if let Some(xdg) = env_lookup(env, "XDG_DATA_HOME") {
+        if !is_local_absolute_str(xdg) {
+            return None;
+        }
+        return Some(PathBuf::from(xdg).join("opencode"));
+    }
+    Some(home_from_env(env)?.join(".local").join("share").join("opencode"))
+}
+
+/// Mirrors `pruningDatabasePath` in `packages/opencode-plugins/.../database-path.ts` using the
+/// daemon's frozen environment and channel. A set non-local `XDG_DATA_HOME` or a rooted,
+/// UNC, WSL or drive-relative `OPENCODE_DB` is refused outright rather than falling back.
+pub(super) fn database_path_from_env(env: &[(String, String)], channel: &str) -> Option<PathBuf> {
+    if let Some(explicit) = env_lookup(env, "OPENCODE_DB") {
+        if explicit == ":memory:" || explicit.chars().any(char::is_control) {
+            return None;
+        }
+        if is_local_absolute_str(explicit) {
+            return Some(PathBuf::from(explicit));
+        }
+        if is_rooted_or_drive_prefixed(explicit) {
+            return None;
+        }
+        return Some(opencode_data_dir(env)?.join(explicit));
+    }
+    let data = opencode_data_dir(env)?;
+    let disable_channel = matches!(env_lookup(env, "OPENCODE_DISABLE_CHANNEL_DB"), Some("1" | "true"));
+    let shared = matches!(channel, "latest" | "beta" | "prod") || disable_channel;
+    let file = if shared {
+        "opencode.db".to_owned()
+    } else {
+        let sanitized: String = channel
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
+            .collect();
+        format!("opencode-{sanitized}.db")
+    };
+    Some(data.join(file))
+}
+
+/// Rejects relative, UNC, WSL, Windows device, `:memory:` and control-character paths.
+pub(super) fn is_local_absolute_str(raw: &str) -> bool {
+    if raw.is_empty() || raw == ":memory:" || raw.chars().any(char::is_control) {
+        return false;
+    }
+    let normalized = raw.replace('/', "\\");
+    let lower = normalized.to_ascii_lowercase();
+    if lower.starts_with("\\\\wsl$\\") || lower.starts_with("\\\\wsl.localhost\\") {
+        return false;
+    }
+    if cfg!(windows) {
+        if normalized.starts_with("\\\\") {
+            return false;
+        }
+        let b = normalized.as_bytes();
+        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+    } else {
+        raw.starts_with('/') && !raw.starts_with("//")
+    }
+}
+
+/// Resolves symlinks (`dunce::canonicalize`), re-checks local-only rules on the target, and
+/// returns `(canonical_path, FileIdentity)` only for an existing regular file.
+pub(super) fn validate_local_regular_file(candidate: &Path) -> Option<(PathBuf, FileIdentity)> {
+    let raw = candidate.to_str()?;
+    if !is_local_absolute_str(raw) {
+        return None;
+    }
+    let canonical = dunce::canonicalize(candidate).ok()?;
+    let canon_str = canonical.to_str()?;
+    if !is_local_absolute_str(canon_str) {
+        return None;
+    }
+    let file_id = FileIdentity::read(&canonical).ok()?;
+    Some((canonical, file_id))
+}
+
+pub(super) fn is_loopback_url(url: &url::Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    host == "localhost"
+        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.octets()[0] == 127)
+        || host.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| ip.is_loopback())
+}

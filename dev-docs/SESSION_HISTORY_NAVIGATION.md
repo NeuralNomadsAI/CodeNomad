@@ -6,11 +6,76 @@ The authenticated Rust broker exposes three fixed read-only operations under
 staged revert after native I/O (`packages/server-rs/src/sessions/history/`).
 Never expose generic RPC or SQL.
 
-Window, outline, outline preview and session attachment reads reuse a
-verified database binding only for the same `ctx.storage` object, resolved
-path, device and nonzero inode. Otherwise the plugin issues a fresh
+Window, plugin-fallback outline, outline preview and session attachment reads
+reuse a verified database binding only for the same `ctx.storage` object,
+resolved path, device and nonzero inode. Otherwise the plugin issues a fresh
 `ctx.storage` challenge and checks its nonce through the read-only SQLite
 connection (`packages/opencode-plugins/src/opencode/session-pruning/history-database.ts`).
+
+## Native outline read
+
+`POST /api/workspaces/:id/session-history/outline` reads directly from the
+local daemon's SQLite database through `packages/server-rs/src/sessions/history/native/`
+(bundled `rusqlite`, single read-only transaction, streaming `serde_json`
+projection) and falls back silently to the bundled plugin on any binding doubt,
+unknown schema, busy/I/O error or unexpected row shape (logging one bounded
+cause line per daemon generation to `history.native` without file paths or
+conversation content). `outlinePreview`, `window`, search, images and pruning
+run on the plugin.
+
+- **Candidate path**: mirrored from `database-path.ts` using the daemon's
+  frozen environment (`daemon_environment_from_config`, `XDG_DATA_HOME`,
+  `OPENCODE_DB`, `OPENCODE_DISABLE_CHANNEL_DB`) and the channel derived from
+  a numeric `major.minor.patch` `endpoint.version`. A set non-local
+  `XDG_DATA_HOME` or a rooted, UNC, WSL, drive-relative or `:memory:`
+  `OPENCODE_DB` is refused outright. Only loopback daemons with an attested
+  PID, a non-WSL local binary, and a canonicalized local regular file are
+  eligible. Resolved candidate paths and lasting negative causes (refused path,
+  unknown schema) are cached per daemon generation; transient errors stay
+  uncached.
+- **Database binding proof**: verified from the daemon's public HTTP API,
+  split across two layers:
+  1. On every read (zero extra HTTP calls), inside the same SQLite `BEGIN`
+     transaction as the outline scan, `session_v2` must match the pre-read
+     `GET /api/session/{id}` placement snapshot on `id`, `project_id`,
+     `directory`, `workspace_id`, `time_created`, `revert.messageID`,
+     and lower bound `db.time_updated >= before.time.updated`. After the scan,
+     the existing `placement.latest()` call enforces upper bound
+     `db.time_updated <= after.time.updated`, rejecting stale copies and
+     restored backups while allowing live message appends during the read.
+  2. On first bind per `(endpoint url, pid, version, generation, canonical path,
+     file identity)` (cached in an 8-entry LRU), a bounded 64 KiB streaming
+     read of `GET /api/session/{id}/message?limit=1&order=desc` witnesses the
+     newest message's `(id, type)` (or empty session, respecting any staged
+     revert boundary) inside the same SQLite transaction, tolerating newer
+     messages appended after the HTTP probe.
+  - **Limits**: if an externally launched daemon uses a custom `OPENCODE_DB`
+    unknown to the broker while the default candidate path holds an exact
+    frozen copy whose `session_v2` metadata and newest `(id, type)` match,
+    this read-only HTTP proof accepts that copy (residual exposure is an
+    in-place edit or prune of an older message that left `session_v2.time_updated`
+    unchanged). Custom-channel builds whose version omits a numeric
+    `major.minor.patch` base or external daemons with non-default `OPENCODE_DB`
+    fall back to the plugin.
+- **Read-only WAL behavior**: connections open with `SQLITE_OPEN_READ_ONLY |
+  SQLITE_OPEN_NO_MUTEX`, `busy_timeout = 1000 ms`, and `PRAGMA query_only = ON`,
+  so the broker never creates, writes or checkpoints the main database file.
+  Immediately before calling `sqlite3_open_v2`, the worker verifies that the
+  daemon endpoint is current and its attested PID is alive, avoiding opens on a
+  stopped database. While the daemon stays open, its read-write connection owns
+  `-wal` and `-shm` and removes them on clean close after readers finish. If
+  the daemon exits in the race window between the liveness check and open,
+  SQLite in a writable directory creates a 0-byte `-wal` and a `-shm` file and
+  leaves both on disk after the read-only connection closes (a read-only handle
+  cannot unlink WAL sidecars until the next read-write close); in a read-only
+  directory open fails with `SQLITE_READONLY` and falls back to the plugin.
+- **Schema and cancellation**: base-schema inspection and session/head witness
+  checks run before split-storage inspection so an unrecognized database falls
+  back rather than returning `blocked: unsupported_storage`. Blocking work runs
+  on `spawn_blocking` under `OUTLINE_SLOTS` and `ResponsePool::HistoryOutline`,
+  calling `rusqlite::InterruptHandle::interrupt()` when the request is dropped
+  or times out. Checkpoint digests and JSON payloads match the plugin across
+  `outline`, `outlineLayout` and `outlineLayoutToolsV1`.
 
 ## Read contract
 
