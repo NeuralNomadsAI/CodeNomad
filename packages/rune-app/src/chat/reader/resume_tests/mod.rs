@@ -14,4 +14,5 @@ mod replay_pointer_and_axis;
 mod replay_resize;
 mod replay_streaming;
 mod rotation_and_resize;
+mod send_offline;
 mod sync_undo_lifecycle;

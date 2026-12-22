@@ -484,10 +484,19 @@ pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
 }
 
 /// Returns to the end after a local send. Sending needs the live end in memory, so this never
-/// reloads history: a reload could drop the message that was just added.
+/// reloads history: a reload could drop the message that was just added. An offline send can
+/// find a resume already waiting for the connection; that one is pointed at the end instead.
 pub(crate) fn follow_sent(s: &mut State, tx: &mut Tx) {
+    if s.transcript_display.timeline.page_retry.is_some() {
+        s.history_error = false;
+    }
     release_position(s);
     settle_at_tail(s, tx);
+    if let Some(reader) = &mut s.reader
+        && reader.resume_pending
+    {
+        reader.resume_watching(Bookmark::Latest, s.transcript_display.reading());
+    }
 }
 
 fn release_position(s: &mut State) {
@@ -500,7 +509,8 @@ fn release_position(s: &mut State) {
 }
 
 fn settle_at_tail(s: &mut State, tx: &mut Tx) {
-    let covered = crate::files::has_preview(s)
+    let covered = crate::preview::has_active_preview(s)
+        || crate::files::has_preview(s)
         || crate::git::has_preview(s)
         || crate::chat::mission_has_reader(s);
     if covered && let Some(reader) = &mut s.reader {
