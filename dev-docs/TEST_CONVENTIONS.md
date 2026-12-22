@@ -6,6 +6,21 @@ Before adding a new qualification driver, browser probe or standalone test harne
 
 Document new drivers, probes and standalone test harnesses in those method documents in the same change so contributors and agents can discover and reuse them.
 
+## Diagnosing a slow cold session switch
+
+The [native workflow](../.github/workflows/rune-native.yml) runs the timed
+[cold switch case](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs)
+alone on each desktop platform. The clock starts before selecting `ses-b`
+and stops when the accessibility tree contains its first transcript.
+The 400 ms limit includes scheduling, local HTTP and frame construction.
+
+Compare the elapsed time with the [request trace](../packages/rune-app/src/launcher/cold_switch_tests.rs).
+The history window must start before placement finishes. The active reader
+must reuse that window, with zero repeat workspace catalog reads. A slow
+sample and a duplicate read need separate investigations. For the case
+where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is_still_opening`
+in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
+
 ## Checking the synthetic OpenCode request log
 
 The [Android server fixture test](../packages/rune-app/fixtures/android-native-serve.test.mjs)
