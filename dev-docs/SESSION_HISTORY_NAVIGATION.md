@@ -143,6 +143,32 @@ to `m4`. The next read can continue from there.
    first available neighbor in that direction cannot fit with the anchor,
    the read returns `blocked: unsupported_storage`.
 
+### A filtered window takes longer than the full-history replay
+
+Start with the call to [`readNavigationWindow`](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts).
+The [replay server](../packages/rune-app/tests/fixtures/full-history-replay.ts)
+passes `true` for file references and omits the filter. Its
+[25,600-message fixture](../packages/rune-app/tests/fixtures/full-history-replay.sql)
+stores the content inline. The [checkpoint counts](#a-restored-timeline-scans-every-message-again)
+measure outline reuse.
+
+For the same target, compare these window reads:
+
+| File references | Active filter | Where to look |
+|---|---|---|
+| Off | No | The initial selection reads the bodies in one pass. |
+| On | No | The [projector](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts) fetches eligible non-user bodies together. User files have a separate projection. |
+| Either | Yes | The [filtered assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts) requests bodies in traversal order within the [batch and page limits](#a-filtered-page-ends-after-two-messages). |
+
+Use the [five-direction test](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts)
+to capture the statements and bound IDs. On a synthetic database, compare
+`EXPLAIN QUERY PLAN` for the actual batch sizes. A search on `session_id`
+alone can visit every row of the session for each batch; a search on `id`
+can seek the requested messages directly. Record the SQLite version,
+planner statistics and [storage layout](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
+Compare message order, content and both cursors under identical options
+before comparing timings.
+
 ## UI navigation
 
 Rune's `packages/rune-app/src/timeline/navigation.rs` resolves a resident
