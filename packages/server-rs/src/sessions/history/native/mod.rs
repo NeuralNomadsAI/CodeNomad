@@ -103,24 +103,24 @@ fn parse_outline_request(input: &Value, mode: LayoutMode) -> Option<OutlineReque
         None | Some(Value::Null) => None,
         Some(o) => Some(Cursor { after: json_i64(o.get("after")?)?, through: json_i64(o.get("through")?)? }),
     };
-    let start_after = input.get("after").filter(|v| !v.is_null()).map(json_i64).transpose()?.unwrap_or(-1);
-    let known = input
-        .get("known")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .map(|i| {
-                    Some(KnownCheckpoint {
-                        after: json_i64(i.get("after")?)?,
-                        through: json_i64(i.get("through")?)?,
-                        digest: i.get("digest")?.as_str()?.to_owned(),
-                    })
+    let start_after = match input.get("after") {
+        None | Some(Value::Null) => -1,
+        Some(v) => json_i64(v)?,
+    };
+    let known = match input.get("known") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|i| {
+                Some(KnownCheckpoint {
+                    after: json_i64(i.get("after")?)?,
+                    through: json_i64(i.get("through")?)?,
+                    digest: i.get("digest")?.as_str()?.to_owned(),
                 })
-                .collect::<Option<Vec<_>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
+            })
+            .collect::<Option<Vec<_>>>()?,
+        Some(_) => return None,
+    };
     Some(OutlineRequest { session_id, cursor, start_after, known, mode })
 }
 

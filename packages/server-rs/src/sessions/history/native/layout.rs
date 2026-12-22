@@ -8,7 +8,7 @@ const MESSAGE_DISPLAY_HEAD: usize = 500;
 const MESSAGE_DISPLAY_TAIL: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LayoutMode {
+pub(crate) enum LayoutMode {
     /// `outline` (`layouts = false`)
     #[cfg_attr(not(test), allow(dead_code))]
     Basic,
