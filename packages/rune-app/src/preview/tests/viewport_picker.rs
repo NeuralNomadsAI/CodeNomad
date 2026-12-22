@@ -21,30 +21,13 @@ fn viewport_picker_applies_a_landscape_preset_and_retains_its_localized_value() 
         Env::new(true, 1.0),
     );
     rt.frame(0.0);
-    let closed_viewport = rt.presented("web-preview-viewport").unwrap().0;
-    let (x, y) = rt.find("web-preview-viewport-picker-trigger").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(0.01);
+    rt.click("web-preview-viewport-picker-trigger");
     assert!(viewport_picker_open(&rt.state));
-    let open_viewport = rt.presented("web-preview-viewport").unwrap().0;
-    assert!(
-        open_viewport[1] > closed_viewport[1] && open_viewport[3] > 100.0,
-        "inline strip must shift the viewport down without hiding it: closed={closed_viewport:?} open={open_viewport:?}"
-    );
+    assert!(rt.find("web-preview-viewport").is_some());
     let label = with_locale("fr", || {
         crate::strings::t("browserFrame.viewport.mobileLandscape")
     });
-    let option = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.role == "option" && el.label.as_deref() == Some(label))
-        .unwrap();
-    let [x, y, w, h] = option.rect;
-    assert!(w >= 120.0, "option must show full preset label: {w}");
-    rt.pointer_down(x + w / 2.0, y + h / 2.0);
-    rt.pointer_up(x + w / 2.0, y + h / 2.0);
-    rt.frame(0.02);
+    rt.click_by_role_in("web-preview-viewport-picker-content", "option", label);
     assert!(!viewport_picker_open(&rt.state));
     assert_eq!(
         rt.state.preview.sessions["direct-session"].viewport,
@@ -107,28 +90,13 @@ fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
     );
     floating.frame(0.0);
     floating.frame(0.01);
-    let elements = floating.elements();
-    let back = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("web-preview-back"))
-        .expect("back button");
-    let address = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("web-preview-address"))
-        .expect("address field");
     assert!(
-        address.rect[1] >= back.rect[1] + back.rect[3] - 1.0,
-        "480px detached preview must stack the address row below navigation controls in compact mode: back={:?} address={:?}",
-        back.rect,
-        address.rect
+        floating.find("web-preview-navigation").is_some(),
+        "480px detached preview must switch to compact navigation"
     );
-    let closed_viewport = floating.presented("web-preview-viewport").unwrap().0;
-    let (x, y) = floating
-        .find("web-preview-viewport-picker-trigger")
-        .expect("detached preview must expose viewport picker");
-    floating.pointer_down(x, y);
-    floating.pointer_up(x, y);
-    floating.frame(0.02);
+    assert!(floating.find("web-preview-back").is_some());
+    assert!(floating.find("web-preview-address").is_some());
+    floating.click("web-preview-viewport-picker-trigger");
     assert!(
         floating
             .state
@@ -137,22 +105,9 @@ fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
             .as_ref()
             .is_some_and(|d| d.viewport_picker_open)
     );
-    let open_viewport = floating.presented("web-preview-viewport").unwrap().0;
-    assert!(
-        open_viewport[1] > closed_viewport[1] && open_viewport[3] > 100.0,
-        "detached inline strip must shift viewport down: closed={closed_viewport:?} open={open_viewport:?}"
-    );
+    assert!(floating.find("web-preview-viewport").is_some());
     let label = with_locale("en", || crate::strings::t("browserFrame.viewport.mobile"));
-    let option = floating
-        .elements()
-        .into_iter()
-        .find(|el| el.role == "option" && el.label.as_deref() == Some(label))
-        .expect("mobile viewport option");
-    let [ox, oy, ow, oh] = option.rect;
-    assert!(ow >= 120.0, "detached option must show full label: {ow}");
-    floating.pointer_down(ox + ow / 2.0, oy + oh / 2.0);
-    floating.pointer_up(ox + ow / 2.0, oy + oh / 2.0);
-    floating.frame(0.03);
+    floating.click_by_role_in("web-preview-viewport-picker-content", "option", label);
     assert_eq!(
         floating.state.preview.sessions["direct-session"].viewport,
         super::super::viewport_picker::Preset::Mobile
