@@ -127,6 +127,43 @@ The prefix lock is acquired by exclusive creation. A competing installer receive
 
 `install/plan.rs` verifies launcher identity before treating an existing command as managed. For a foreign command that runs, the fallback comparison recognizes exact numeric releases and numbered `0.0.0-beta-*` builds below the minimum. The numeric release check excludes build metadata (`packages/server-rs/src/opencode/install/package.rs`), so a foreign `2.4.1+build` on PATH keeps precedence over the managed fallback even though daemon admission rejects that version. An occupied command name or unwritable user prefix blocks installation. Probe results follow file identity; a timeout remains unknown for 60 seconds and an explicit Check bypasses the cache. `install/mod.rs` confines probes to an owned process group.
 
+#### The OpenCode update button appeared but the version stayed the same
+
+Follow `/api/opencode/update` on the **server selected in OpenCode settings**.
+Check `currentVersion` for the installed executable and `daemonVersion` for
+the [running service](#shared-service-actions). The [button](../packages/rune-app/src/settings/opencode/view.rs)
+requires a usable offer: check `canUpgrade`, the binary path and any
+[status error](../crates/codenomad-client/src/settings/opencode_status.rs).
+Count update requests on that connection, starting with the status read
+that supplied the offer:
+
+1. **Only the initial GET.** After a click, [`opencode_offer`](../crates/codenomad-client/src/settings/opencode_actions.rs)
+   checks the target before reading status again. A paired browser with
+   `localRequest: false` needs a live server identity matching
+   [`/api/meta`](../crates/codenomad-client/src/settings/info.rs), API contract
+   1 and `opencode-admin`. A saved-server relay uses
+   [server attestation](../crates/codenomad-client/src/catalog/meta.rs).
+   [Switching away and back](../packages/rune-app/src/settings/opencode/remote_recovery_tests/host_support_and_switching.rs)
+   during the metadata read cancels the pending local check.
+2. **Two GETs, zero POSTs.** Compare the [offer](../packages/rune-app/src/settings/opencode/install.rs)
+   at the click with the second response: binary path, installed and offered
+   versions, shared or foreign installation and any legacy replacement.
+   In the [preference tests](../packages/rune-app/src/settings/preferences/tests/opencode.rs),
+   a different offered version updates the diagnostic and stops the write.
+   Losing the connection after a matching response also cancels admission.
+3. **One POST, then `GET /api/opencode/update?recheck=1`.** The same tests drop the POST reply.
+   The action reports failure, yet the fresh read finds the installed version.
+   Check that read before another attempt. For a [502 from a saved server](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_relay.rs),
+   `upgrade_failed` keeps the server selected and permits the reread.
+   A relay classified as unreachable needs a fresh connection proof first.
+
+The [browser fixture](../packages/rune-app/fixtures/providers-web-fixture.mjs)
+takes the Web bundle path and `--remote-opencode` or `--local-opencode`.
+Both [cases](../packages/rune-app/fixtures/providers-web/checks-runtime-sections.mjs)
+close Settings while the [simulated install](../packages/rune-app/fixtures/providers-web/server.mjs)
+is pending. The recheck runs while Settings is closed. Reopening the section
+adds one GET and shows the installed version. Only the local case reads logs.
+
 ### Older OpenCode installations
 
 `install/legacy.rs` identifies an `opencode-ai` npm launcher by package and command identity. Replacement requires explicit confirmation of the displayed path and version, checked again under the prefix lock. On Windows the installer checks package images for use before removal. Partial removal or failure to install after removal has its own diagnostic. Shared OpenCode data stays in OpenCode's storage.
@@ -166,11 +203,8 @@ admits the update, service and login-start routes.
    the selected connection before [sending `{"reload": true}`](../packages/rune-app/src/settings/opencode/service.rs).
    For a 502, follow [service discovery](#two-reloads-and-a-restart).
 
-Run the [browser fixture](../packages/rune-app/fixtures/providers-web-fixture.mjs)
-with the Web bundle path and `--remote-opencode`, then `--local-opencode`.
-Both [cases](../packages/rune-app/fixtures/providers-web/checks-runtime-sections.mjs)
-read status on opening OpenCode and exercise its controls; only the local one
-reads the logs. In the
+Use the [browser fixture](#the-opencode-update-button-appeared-but-the-version-stayed-the-same)
+to compare section access and log visibility. In the
 [native inline test](../packages/rune-app/src/settings/web_tests/remote_and_sidecars.rs),
 `localRequest: false` still permits the status read while the log viewer
 stays hidden. The [dispatch test](../packages/rune-app/src/settings/opencode/tests.rs)
