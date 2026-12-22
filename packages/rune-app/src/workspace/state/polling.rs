@@ -45,6 +45,44 @@ pub(in crate::workspace) fn settle_prompt_receipts_for_finish(s: &mut State) {
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+impl super::Ui {
+    fn update_profile_policy(
+        &mut self,
+        s: &mut State,
+        exit_wait: Option<std::time::Duration>,
+    ) -> (bool, Option<bool>) {
+        let changed = self.persistence.poll_profile_policy(
+            self.revision,
+            s.preview.history_revision(),
+            &s.documents,
+            &mut s.saved_outlines,
+            s.wake.clone(),
+            exit_wait,
+        );
+        let cleared = self.persistence.take_cleared_transcripts();
+        if cleared.is_some() {
+            self.forget_transcript_cache();
+        }
+        if self.persistence.take_cleared_preview_history() {
+            s.preview.discard_saved_histories();
+            self.mark_preview_history_cleared();
+        }
+        (changed, cleared)
+    }
+
+    pub(crate) fn wait_for_profile_reset(s: &mut State, timeout: std::time::Duration) {
+        let Some(mut ui) = s.workspace.take() else {
+            return;
+        };
+        let (_, cleared) = ui.update_profile_policy(s, Some(timeout));
+        s.workspace = Some(ui);
+        if let Some(erased) = cleared {
+            crate::chat::session_cache::forget_saved(s, erased);
+        }
+    }
+}
+
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let Some(mut ui) = s.workspace.take() else {
         return false;
@@ -92,21 +130,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let cleared_transcripts = {
-        changed |= ui.persistence.poll_profile_policy(
-            ui.revision,
-            s.preview.history_revision(),
-            &s.documents,
-            &mut s.saved_outlines,
-            s.wake.clone(),
-        );
-        let cleared = ui.persistence.take_cleared_transcripts();
-        if cleared.is_some() {
-            ui.forget_transcript_cache();
-        }
-        if ui.persistence.take_cleared_preview_history() {
-            s.preview.discard_saved_histories();
-            ui.mark_preview_history_cleared();
-        }
+        let (updated, cleared) = ui.update_profile_policy(s, None);
+        changed |= updated;
         cleared
     };
     ui.persistence.poll_panel_widths(s.wake.clone());

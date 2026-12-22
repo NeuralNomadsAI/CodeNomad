@@ -45,6 +45,7 @@ impl Persistence {
         documents: &Documents,
         outlines: &mut super::super::outlines::Cache,
         wake: rune::Waker,
+        exit_wait: Option<std::time::Duration>,
     ) -> bool {
         let failed = ClearOutcome {
             state_ok: false,
@@ -55,11 +56,23 @@ impl Persistence {
         };
         let mut changed = false;
         if let Some(reset) = &self.resetting_profile {
-            let (enabled, outcome) = match reset.try_recv() {
-                Ok(result) => result,
-                Err(TryRecvError::Empty) => return false,
-                Err(TryRecvError::Closed) => (false, Some(failed)),
+            let result = if let Some(timeout) = exit_wait {
+                let Ok(result) = crate::platform::block_on(async {
+                    tokio::time::timeout(timeout, reset.recv()).await
+                }) else {
+                    // A second close callback must leave the unconfirmed reset frozen.
+                    self.resetting_profile = None;
+                    return false;
+                };
+                result.ok()
+            } else {
+                match reset.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(TryRecvError::Closed) => None,
+                    Err(TryRecvError::Empty) => return false,
+                }
             };
+            let (enabled, outcome) = result.unwrap_or((false, Some(failed)));
             self.resetting_profile = None;
             if let Some(outcome) = outcome {
                 self.restore_enabled = enabled && outcome.all_ok();
@@ -78,6 +91,10 @@ impl Persistence {
                 }
             }
             changed = true;
+        }
+        // Only a reset already started by this window has a baseline for its edits.
+        if exit_wait.is_some() {
+            return changed;
         }
         let Some(store) = self.store.clone().filter(|_| !self.mutating) else {
             return changed;

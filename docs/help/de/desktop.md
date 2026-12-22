@@ -44,9 +44,9 @@ Desktop-Profil und Konfiguration wählen Sie vor dem Start mit `CODENOMAD_PROFIL
 
 1. Öffnen Sie **Einstellungen** aus dem Desktop-Fenster, das Sie konfigurieren möchten. Das native Fenster verwendet den Standort des aktiven Projekts, auch bei einem gespeicherten entfernten Projekt.
 2. Schalten Sie unter **Allgemein** die Option **Vorherigen Zustand wiederherstellen** ein oder aus.
-3. Verwenden Sie **Gespeicherten Startzustand löschen**, um die Wiederherstellungsdaten dieses Fensters zu löschen, die gespeicherte Fensterliste des Profils zurückzusetzen und die gespeicherten Positionen seiner anderen Fenster zu löschen. Die Aktion wirkt sofort und ohne Bestätigung.
+3. Bevor Sie **Gespeicherten Startzustand löschen** wählen, sichern Sie wichtige ungesendete Entwürfe aus allen offenen Fenstern dieses Profils an anderer Stelle. Die Aktion setzt die gespeicherte Fensterliste zurück und löscht die gespeicherten Startdaten und Fensterpositionen ohne Rückfrage.
 
-Die Wiederherstellung kann Arbeitsbereichs- und SideCar-Tabs, aktive Sitzungen, ungesendeten Text, Scrollpositionen, Panels, Fensterposition und Zoom wiederherstellen. Tabs, Entwürfe und Layout werden pro Fenster gespeichert. Das Löschen des Startzustands entfernt diese gespeicherten Elemente für dieses Fenster und erhält die CodeNomad-Konfiguration und OpenCode-Unterhaltungen. Sichern Sie wichtige ungesendete Entwürfe zuerst an anderer Stelle.
+Die Wiederherstellung kann Arbeitsbereichs- und SideCar-Tabs, aktive Sitzungen, ungesendeten Text, Scrollpositionen, Panels, Fensterposition und Zoom wiederherstellen. Tabs, Entwürfe und Layout werden pro Fenster gespeichert. Jedes offene Fenster führt den Löschvorgang separat aus. Die CodeNomad-Konfiguration und die OpenCode-Unterhaltungen bleiben erhalten.
 
 Jeder Projekt-Tab stellt seine eigene Auswahl im rechten Panel, seinen Dateien-Modus und seine Missionsleseansicht und -auswahl wieder her, auch bei mehreren Tabs derselben Unterhaltung.
 

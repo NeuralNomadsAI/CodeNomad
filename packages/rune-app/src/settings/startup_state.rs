@@ -288,6 +288,11 @@ impl StartupState {
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) fn wait_for_flight(s: &mut crate::State, timeout: std::time::Duration) {
+    // A sibling applies the profile change through its workspace, outside Preferences.
+    if !s.settings.shared.borrow().startup.busy() {
+        crate::workspace::Ui::wait_for_profile_reset(s, timeout);
+        return;
+    }
     // Promote any already-accepted pending command into flight before bounded shutdown wait.
     StartupState::poll_main(s);
     let flight = s.settings.shared.borrow_mut().startup.flight.take();

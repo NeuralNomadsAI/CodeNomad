@@ -141,6 +141,66 @@ fn second_window_clear_policy_forgets_sibling_transcript_cache_and_warm_preview(
 }
 
 #[test]
+fn quitting_during_a_sibling_clear_restores_only_a_newer_workspace_revision() {
+    for edit_during_clear in [false, true] {
+        let profile = TempProfile::new();
+        let main = profile.open_window(Start::Ordinary);
+        let other = profile.open_window(Start::New);
+        let owner = block_on(TempProfile::open_store(&main));
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        s.show_chat();
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        ui.fixture_store(block_on(TempProfile::open_store(&other)));
+        s.workspace = Some(ui);
+        let project = Project {
+            id: "proj-mw".into(),
+            path: "/repo-mw".into(),
+            temporary: false,
+        };
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = project.id.clone();
+        backend.session = "ses-mw".into();
+        crate::workspace::opened(&mut s, &project);
+        crate::workspace::bound(&mut s, &backend);
+        s.draft = TextEdit::new("before clear");
+        crate::workspace::capture(&mut s);
+
+        assert!(block_on(owner.clear_startup_state()).unwrap().all_ok());
+        crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+        let mut tx = Tx::default();
+        crate::workspace::poll(&mut s, 1.0, &mut tx);
+        assert!(!s.workspace.as_ref().unwrap().transcript_cache_readable());
+        if edit_during_clear {
+            s.draft = TextEdit::new("edited during clear");
+            crate::workspace::capture(&mut s);
+        }
+        // Quit before another UI poll can consume the result.
+        crate::preview::close_all(&mut s);
+        crate::workspace::finish(&mut s, &mut tx);
+        drop((s, owner, other, main));
+
+        let main = profile.open_window(Start::Ordinary);
+        if !edit_during_clear {
+            assert!(main.children.is_empty());
+            continue;
+        }
+        assert_eq!(main.children.len(), 1);
+        let args = [main.child_arg(&main.children[0])];
+        let other = profile.open_window(Start::from_args(&args).unwrap());
+        let store = block_on(TempProfile::open_store(&other));
+        let saved = block_on(store.load_draft_snapshot::<crate::workspace::Snapshot>())
+            .unwrap()
+            .unwrap();
+        let crate::workspace::Tab::Workspace(tab) = &saved.tabs[0] else {
+            panic!("expected restored workspace");
+        };
+        assert_eq!(tab.drafts[&backend.session], "edited during clear");
+    }
+}
+
+#[test]
 fn second_window_snapshot_and_draft_blobs_survive_stale_write_and_restore_on_restart() {
     let profile = TempProfile::new();
     let win = profile.open_window(Start::Ordinary);
