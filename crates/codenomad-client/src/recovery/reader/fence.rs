@@ -176,6 +176,8 @@ pub(super) struct SyncAdmissionInput {
     pub(super) wire_history_current: bool,
     pub(super) wire_valid_stamp: bool,
     pub(super) execution_revision_matches: bool,
+    /// No event received before the read was still waiting to be handled.
+    pub(super) queue_drained: bool,
     pub(super) rx_empty: bool,
     pub(super) window_fence_current: bool,
     pub(super) cold_boundary_current: bool,
@@ -195,6 +197,7 @@ pub(super) fn decide_sync_admission(input: SyncAdmissionInput) -> SyncAdmission 
         return SyncAdmission::Quiescent;
     }
     let streaming_admitted = !input.historical_target
+        && input.queue_drained
         && input.wire_history_current
         && input.cold_boundary_current
         && !input.page_has_newer;

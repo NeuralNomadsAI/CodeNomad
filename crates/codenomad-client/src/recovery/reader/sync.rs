@@ -39,6 +39,7 @@ impl Reader {
         {
             return Ok(Turn::Process);
         }
+        let queue_drained = rx.is_empty();
         let stamp = wire.version.load(SeqCst);
         let revision = wire.history_revision.load(SeqCst);
         let execution_revision = wire.execution_revision.load(SeqCst);
@@ -56,6 +57,7 @@ impl Reader {
             (self.initial && self.cold_start && cold).then(|| backend.history_fence());
         let initial_window = self.initial_window.take().filter(|_| cold);
         let mut reused = false;
+        let mut window_version = None;
         let mut cold_fence = None;
         let snapshot = async {
             if let Some(window) = &initial_window
@@ -74,6 +76,8 @@ impl Reader {
                 let (mut page, errors) = backend
                     .read_window(serde_json::json!({"kind":"latest"}))
                     .await?;
+                // Text arriving during the status read below is not in this window.
+                window_version = Some(wire.version.load(SeqCst));
                 if let Some(fence) = navigation_fence.as_ref()
                     && !page.rows.is_empty()
                     && wire.history_current(revision)
@@ -141,6 +145,7 @@ impl Reader {
                     wire_valid_stamp: wire.valid(stamp),
                     execution_revision_matches: wire.execution_revision.load(SeqCst)
                         == execution_revision,
+                    queue_drained,
                     rx_empty: rx.is_empty(),
                     window_fence_current,
                     cold_boundary_current: cold_boundary
@@ -156,6 +161,7 @@ impl Reader {
                             page,
                             errors,
                             stamp,
+                            window_version,
                             is_quiescent,
                             reused,
                             explicit_endpoint,
@@ -214,6 +220,7 @@ impl Reader {
         mut page: history::Page,
         errors: WindowMetadata,
         stamp: u64,
+        window_version: Option<u64>,
         is_quiescent: bool,
         reused: bool,
         explicit_endpoint: bool,
@@ -276,7 +283,7 @@ impl Reader {
             self.clear_overlap();
             self.streaming_reconcile = false;
         } else {
-            let live_version = wire.version.load(SeqCst);
+            let live_version = window_version.unwrap_or_else(|| wire.version.load(SeqCst));
             self.overlap_fence = (live_version > stamp).then_some(live_version);
             self.overlap_snapshot = raw_overlap
                 .filter(|_| self.overlap_fence.is_some())

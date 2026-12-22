@@ -136,8 +136,18 @@ fn latest_resumes_live_updates_while_the_reply_keeps_streaming() {
                 assert!(fence.is_current());
                 assert_eq!(page.rows[0].body, "AB");
             }
-            // The delta above arrived during the read; the window is admitted anyway.
-            let (mut status, _, _) = accept_window(&listener).await;
+            // "B" arrived during the window read, "C" arrives during the status read.
+            let (mut status, route, _) = accept_window(&listener).await;
+            assert!(route.starts_with("GET /workspaces/workspace/instance/api/session/session"), "got {route}");
+            let delta = |id: &str, text: &str| serde_json::json!({
+                "type":"instance.event","instanceId":"workspace","event":{
+                    "id":id,"type":"session.text.delta","data":{
+                        "sessionID":"session","assistantMessageID":"tail","delta":text
+                    }
+                }
+            });
+            send_frame(&mut sse, &delta("during-status", "C")).await;
+            tokio::time::sleep(Duration::from_millis(75)).await;
             write_json(&mut status, r#"{"id":"session","time":{"busy":4,"idle":2}}"#).await;
             let page = loop {
                 match snapshots.recv().await.unwrap().2 {
@@ -151,25 +161,21 @@ fn latest_resumes_live_updates_while_the_reply_keeps_streaming() {
             };
             assert_eq!(page.rows[0].body, "AB");
             assert!(page.running);
-            // Later text arrives live, once, without another window read.
-            send_frame(&mut sse, &serde_json::json!({
-                "type":"instance.event","instanceId":"workspace","event":{
-                    "id":"next","type":"session.text.delta","data":{
-                        "sessionID":"session","assistantMessageID":"tail","delta":"C"
+            // "B" is already in the window; "C" and later text arrive live, once, in order.
+            send_frame(&mut sse, &delta("next", "D")).await;
+            for expected in ["C", "D"] {
+                let event = loop {
+                    match snapshots.recv().await.unwrap().2 {
+                        Event::Inbox { .. } => {}
+                        event => break event,
                     }
-                }
-            })).await;
-            let event = loop {
-                match snapshots.recv().await.unwrap().2 {
-                    Event::Inbox { .. } => {}
-                    event => break event,
-                }
-            };
-            assert!(
-                matches!(&event, Event::Text(id, crate::content::TextEvent::Delta { text, .. })
-                    if id == "tail" && text == "C"),
-                "got {event:?}"
-            );
+                };
+                assert!(
+                    matches!(&event, Event::Text(id, crate::content::TextEvent::Delta { text, .. })
+                        if id == "tail" && text == expected),
+                    "expected {expected}, got {event:?}"
+                );
+            }
             drop(commands);
             task.abort();
         }).await.unwrap();
