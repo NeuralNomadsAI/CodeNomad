@@ -87,6 +87,58 @@ records `TextFit::Settlement` for this ordinal, follow
 [end-to-end timing](QUALITY.md#choose-a-measurement), record the actual
 arrival and presentation times of the same marker.
 
+## The tool card or command appears late
+
+Record the first appearance of the card, the command and the output
+separately. Match `data.assistantMessageID` and `data.id` (the call)
+within the same workspace and session. In the [client test](../crates/codenomad-client/src/content/tool_live/tests.rs)
+`input_appends_but_progress_replaces`, follow the `bash` tool with
+message ID `row` and call ID `call`:
+
+| Event | What to inspect in the [live tool](../crates/codenomad-client/src/content/tool_live/apply.rs) |
+|---|---|
+| `session.tool.input.started` | The tool starts in `streaming` with an empty input string. |
+| `session.tool.input.delta` | Two fragments form the string `{"command":"sample"}`. |
+| `session.tool.called` | `input` becomes the supplied object and the status changes to `running`. A late input delta is dropped. |
+| `session.tool.progress` | The second metadata snapshot replaces the first. Only `output: "second"` remains; the old title disappears. |
+
+**The first event is missing.** Check which [subscriber](../crates/codenomad-client/src/stream/hub/subscriber.rs)
+received it. In the [routing test](../crates/codenomad-client/src/stream/hub_tests/filtering.rs),
+`ses-a` receives input and progress for `ses-child` only while watching
+that child. After the watch is dropped, `session.tool.called` still
+reaches both conversation subscribers in `ws-a` and the catalogue.
+Trace the [reader](../crates/codenomad-client/src/recovery/transport/stream_events.rs)
+separately: a call on an open assistant row with no matching tool part
+requests repair.
+
+**The event arrived but the card looks unchanged.** [`handle_tool`](../packages/rune-app/src/chat/events/content.rs)
+installs an update to a matching part before returning `Step::Skip` for
+a hidden change. In the [hidden `read` test](../packages/rune-app/src/chat/document/local_images/tests/caching.rs),
+completion leaves the revision unchanged. The next image lookup after a
+separate revision change finds the picture.
+
+For an existing, visible call, [`tool_delta_visible`](../packages/rune-app/src/chat/tools.rs)
+checks status changes before comparing the [collapsed header](../packages/rune-app/src/chat/tools/render/mod.rs).
+A collapsed card can skip a redraw when its header, input availability
+and ability to copy output stay the same.
+In the [grouping test](../packages/rune-app/src/chat/document/streaming_perf_tests.rs),
+100 input updates for `call-write` reuse the same group projection.
+Switching to `running` rebuilds it.
+
+**The card is visible but the command is missing.** The [expanded `bash` card](../packages/rune-app/src/chat/tools/render/body.rs)
+shows **Waiting to run...** while the streaming input is empty. Check
+the [input disclosure](../packages/rune-app/src/chat/content_tests.rs)
+separately from the card. Once `session.tool.called` supplies the input
+object, the [Shell renderer](../packages/rune-app/src/chat/tools/shell.rs)
+reads `input.command` for the `$` line.
+
+**The command is visible.** Follow [live Shell output](TEXT_DISPLAY_BOUNDS.md#the-shell-card-shows-only-the-command)
+for a running command. For a missing final result, count history reads
+in the [SSE test](../crates/codenomad-client/src/streaming_perf_tests/sse_backfill.rs):
+ten complete inline results leave the count at one initial read.
+The 270 KiB result for `call_big` triggers one more read, which supplies
+the full text in `state.content`.
+
 ## Reconstruct the overlap
 
 The [live SSE fixture](../crates/codenomad-client/src/recovery/wake_tests/live_sse_reconciliation.rs)

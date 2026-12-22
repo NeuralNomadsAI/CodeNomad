@@ -93,7 +93,8 @@ decoder, including native AVIF still headers and Web AVIF sequence dimensions
 
 ## The Shell card shows only the command
 
-Start with an expanded `bash` or `shell` call in the main transcript.
+If the command itself is missing, [trace the input and call events](STREAMING.md#the-tool-card-or-command-appears-late).
+For missing output, start with an expanded `bash` or `shell` call in the main transcript.
 The [renderer](../packages/rune-app/src/chat/tools/render/body.rs) uses
 live text for the agent's top-level cards. Nested calls and
 [composer `!` commands](PROMPT_DELIVERY.md#did-the-shell-command-run)
@@ -113,10 +114,11 @@ is absent. The display keeps the text separately.
    request uses `14`. Both lines appear after `LIVE_STEP_TWO` arrives.
 2. **Check the handoff.** `session.tool.success` stops reads. In this
    test the final text is still pending, so both live lines remain.
-   When the completed message supplies `FINAL_DONE` along with those lines,
-   [`output_with_live`](../packages/rune-app/src/chat/tools/shell.rs)
-   prefers the native output. The count of `LIVE_STEP_ONE` stays unchanged
-   and `reconcile_authoritative` releases the live buffer.
+   Check the [history decoder](../crates/codenomad-client/src/content/decode.rs):
+   it joins text items in `state.content` into `Tool.output`. When that
+   field includes `FINAL_DONE` along with both lines, [`output_with_live`](../packages/rune-app/src/chat/tools/shell.rs)
+   prefers the native output. Expect the count of `LIVE_STEP_ONE` to stay
+   unchanged and `reconcile_authoritative` to release the live buffer.
 3. **If requests stop early**, compare `$ sleep 30`. Collapsing the card
    stops reads. Reopening it resumes at cursor `11`. A `404` then marks
    that entry unavailable. The command and retained `FIRST_LINE` remain
