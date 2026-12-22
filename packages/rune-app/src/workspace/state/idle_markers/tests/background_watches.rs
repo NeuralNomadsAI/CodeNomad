@@ -260,9 +260,11 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
             .active_hydration_needed,
         "the background watch must finish reading Server B's active sessions"
     );
-    assert_eq!(
-        workspace::tab_strip_projection(&rt.state).unwrap().tabs[1].status,
-        Some(TabStatus::Working),
+    assert!(
+        matches!(
+            workspace::tab_strip_projection(&rt.state).unwrap().tabs[1].status,
+            Some(TabStatus::Working)
+        ),
         "hidden Tab B must show Working while its child session runs"
     );
 
@@ -292,9 +294,11 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
             .is_working("ses_child"),
         "background CatalogueWatch must clear hidden Tab B's child Working marker without switching"
     );
-    assert_eq!(
-        workspace::tab_strip_projection(&rt.state).unwrap().tabs[1].status,
-        Some(TabStatus::Idle),
+    assert!(
+        matches!(
+            workspace::tab_strip_projection(&rt.state).unwrap().tabs[1].status,
+            Some(TabStatus::Idle)
+        ),
         "hidden Tab B's tab icon must transition from Working to Idle without switching tabs"
     );
 
