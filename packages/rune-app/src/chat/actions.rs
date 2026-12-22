@@ -13,7 +13,7 @@ mod tests;
 
 pub(super) use polling::message_header_focus_owner;
 
-const RENDER_INTERVAL: f64 = 0.2;
+const RENDER_INTERVAL: f64 = 0.1;
 
 struct TaskStepsState {
     visible: Vec<String>,

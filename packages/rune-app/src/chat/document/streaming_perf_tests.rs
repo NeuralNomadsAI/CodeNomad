@@ -85,7 +85,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
         Env::new(false, 1.0),
     );
 
-    // Arm 200ms throttle window at t = 1.0 (next due = 1.2), then render initial frame.
+    // Arm 100 ms throttle window at t = 1.0 (next due = 1.1), then render initial frame.
     rt.update(|s, tx| {
         assert!(Display::poll(s, true, 1.0, tx));
     });
@@ -147,7 +147,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
         1
     );
 
-    // 2. Rapid deltas inside [1.0, 1.2) are covered by active 200 ms throttle -> poll returns false
+    // 2. Rapid deltas inside [1.0, 1.1) are covered by active 100 ms throttle -> poll returns false
     //    (zero revision bumps / zero forced view rebuilds!).
     let rev_before_burst = rt.state.revision;
     let mut burst_changes = 0usize;
@@ -161,7 +161,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
                 },
             ))
             .unwrap();
-        let clock = 1.01 + (i as f64) * 0.005; // 1.01..1.155 < 1.2
+        let clock = 1.01 + (i as f64) * 0.003; // 1.01..1.097 < 1.1
         rt.update(|s, tx| {
             let chat = events::poll_chat_for_window(s, 64, false, clock).changed;
             let poll = Display::poll(s, chat, clock, tx);
@@ -172,11 +172,11 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
     }
     assert_eq!(
         burst_changes, 0,
-        "deltas within the active 200 ms throttle must not trigger view rebuilds"
+        "deltas within the active 100 ms throttle must not trigger view rebuilds"
     );
     assert_eq!(rt.state.revision, rev_before_burst);
 
-    // Once t >= 1.2, Display::poll fires one single 5 Hz tick.
+    // Once t >= 1.1, Display::poll fires one single 10 Hz tick.
     rt.update(|s, tx| {
         assert!(Display::poll(s, false, 1.21, tx));
     });
@@ -217,7 +217,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
         "truncated prose must display the hidden-characters reveal line: {tree_before}"
     );
 
-    // Advance 5 more 200 ms ticks while streaming another 50 KB past truncation:
+    // Advance 5 more 100 ms ticks while streaming another 50 KB past truncation:
     // markdown_builds, bare_paths scans, and full UTF-16 window scans must stay ZERO,
     // while the hidden-character counter still updates outside hold_frame!
     let mut now = 1.8;
@@ -241,7 +241,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
     assert_eq!(
         rt.state.transcript_display.markdown_builds.get(),
         builds_at_truncation,
-        "frozen truncated prose must perform zero Markdown rebuilds across 5 Hz ticks"
+        "frozen truncated prose must perform zero Markdown rebuilds across 10 Hz ticks"
     );
     assert_eq!(
         rt.state
@@ -250,7 +250,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
             .borrow()
             .candidates_scans(),
         bare_scans_at_truncation,
-        "frozen truncated prose must perform zero bare_paths scans across 5 Hz ticks"
+        "frozen truncated prose must perform zero bare_paths scans across 10 Hz ticks"
     );
     assert_eq!(
         rt.state
@@ -267,7 +267,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
         "hidden-character reveal counter must stay live outside hold_frame"
     );
 
-    // 4. Terminal TextEvent::End flushes immediately even inside a 200 ms window.
+    // 4. Terminal TextEvent::End flushes immediately even inside a 100 ms window.
     let final_text = match &rt.state.messages[0].parts[0] {
         Part::Text(t) => t.text.clone(),
         _ => unreachable!(),
@@ -283,7 +283,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
         .unwrap();
     rt.update(|s, _| {
         assert!(
-            events::poll_chat_for_window(s, 64, false, now - 0.15).changed,
+            events::poll_chat_for_window(s, 64, false, now - 0.2).changed,
             "TextEvent::End must bypass throttle and trigger immediate rebuild"
         );
     });
@@ -320,7 +320,7 @@ fn truncated_streaming_reasoning_stops_body_rebuilds_while_updating_hidden_count
         Env::new(false, 1.0),
     );
 
-    // Expand reasoning card and arm 200 ms throttle at t = 1.0.
+    // Expand reasoning card and arm 100 ms throttle at t = 1.0.
     Display::set_expanded(&mut rt.state, "reasoning-m-reason:0", true);
     Display::set_expanded(&mut rt.state, "card-reasoning-m-reason:0", true);
     rt.frame(0.016);
@@ -330,7 +330,7 @@ fn truncated_streaming_reasoning_stops_body_rebuilds_while_updating_hidden_count
     let builds_at_truncation = rt.state.transcript_display.reasoning_body_builds.get();
     assert_eq!(builds_at_truncation, 1);
 
-    // Deltas inside [1.0, 1.2) skip view rebuilds completely.
+    // Deltas inside [1.0, 1.1) skip view rebuilds completely.
     let mut burst_changes = 0usize;
     for i in 0..10 {
         tx_in
@@ -342,7 +342,7 @@ fn truncated_streaming_reasoning_stops_body_rebuilds_while_updating_hidden_count
                 },
             ))
             .unwrap();
-        let clock = 1.02 + (i as f64) * 0.01;
+        let clock = 1.02 + (i as f64) * 0.008;
         rt.update(|s, tx| {
             let chat = events::poll_chat_for_window(s, 64, false, clock).changed;
             let poll = Display::poll(s, chat, clock, tx);
@@ -353,7 +353,7 @@ fn truncated_streaming_reasoning_stops_body_rebuilds_while_updating_hidden_count
     }
     assert_eq!(
         burst_changes, 0,
-        "throttled reasoning deltas inside 200 ms window must skip view rebuilds"
+        "throttled reasoning deltas inside 100 ms window must skip view rebuilds"
     );
 
     // Across 5 ticks of stream_version while streaming 25 KB more truncated reasoning text:
@@ -380,7 +380,7 @@ fn truncated_streaming_reasoning_stops_body_rebuilds_while_updating_hidden_count
     assert_eq!(
         rt.state.transcript_display.reasoning_body_builds.get(),
         builds_at_truncation,
-        "truncated streaming reasoning must not rebuild its frozen body on 5 Hz ticks"
+        "truncated streaming reasoning must not rebuild its frozen body on 10 Hz ticks"
     );
     let tree_after = rt.accessibility_json().to_string();
     assert_ne!(
