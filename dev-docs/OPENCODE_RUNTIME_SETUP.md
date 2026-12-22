@@ -134,27 +134,31 @@ Check `currentVersion` for the installed executable and `daemonVersion` for
 the [running service](#shared-service-actions). The [button](../packages/rune-app/src/settings/opencode/view.rs)
 requires a usable offer: check `canUpgrade`, the binary path and any
 [status error](../crates/codenomad-client/src/settings/opencode_status.rs).
-Count update requests on that connection, starting with the status read
-that supplied the offer:
+Start a trace at the status read that supplied the offer. Keep each
+selection separate: [switching servers](../packages/rune-app/src/settings/opencode.rs)
+while the local metadata request is pending cancels the check.
+[Returning to the local target](../packages/rune-app/src/settings/opencode/remote_recovery_tests/host_support_and_switching.rs)
+starts a [new status read](../packages/rune-app/src/settings/opencode/poll.rs).
+The local trace can show two status GETs across those visits and zero POSTs.
 
-1. **Only the initial GET.** After a click, [`opencode_offer`](../crates/codenomad-client/src/settings/opencode_actions.rs)
+1. **The offer check stops at metadata.** After a click, [`opencode_offer`](../crates/codenomad-client/src/settings/opencode_actions.rs)
    checks the target before reading status again. A paired browser with
    `localRequest: false` needs a live server identity matching
    [`/api/meta`](../crates/codenomad-client/src/settings/info.rs), API contract
    1 and `opencode-admin`. A saved-server relay uses
    [server attestation](../crates/codenomad-client/src/catalog/meta.rs).
-   [Switching away and back](../packages/rune-app/src/settings/opencode/remote_recovery_tests/host_support_and_switching.rs)
-   during the metadata read cancels the pending local check.
-2. **Two GETs, zero POSTs.** Compare the [offer](../packages/rune-app/src/settings/opencode/install.rs)
+2. **A second status GET starts on the same visit, but no POST follows.**
+   Compare the [offer](../packages/rune-app/src/settings/opencode/install.rs)
    at the click with the second response: binary path, installed and offered
    versions, shared or foreign installation and any legacy replacement.
    In the [preference tests](../packages/rune-app/src/settings/preferences/tests/opencode.rs),
    a different offered version updates the diagnostic and stops the write.
-   Losing the connection after a matching response also cancels admission.
+   Closing Preferences during the check or losing the connection after a
+   matching response also prevents the POST.
 3. **One POST, then `GET /api/opencode/update?recheck=1`.** The same tests drop the POST reply.
    The action reports failure, yet the fresh read finds the installed version.
    Check that read before another attempt. For a [502 from a saved server](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_relay.rs),
-   `upgrade_failed` keeps the server selected and permits the reread.
+   `upgrade_failed` keeps the connection usable and permits the reread.
    A relay classified as unreachable needs a fresh connection proof first.
 
 The [browser fixture](../packages/rune-app/fixtures/providers-web-fixture.mjs)
