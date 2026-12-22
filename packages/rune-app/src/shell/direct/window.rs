@@ -73,6 +73,7 @@ pub(super) fn open_or_focus(s: &mut State, tx: &mut Tx) {
         .filter(|w| !w.is_closed())
         .cloned();
     if let Some(window) = existing {
+        window.set_failure(None);
         s.shell.direct.native.shown = true;
         window.open();
         window.focus();

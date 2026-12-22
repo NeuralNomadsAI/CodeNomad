@@ -100,6 +100,7 @@ pub struct PanelChrome<'a> {
     pub back_control: Option<El>,
     pub close_control: El,
     pub toolbar: Option<El>,
+    pub body_key: String,
     pub footer: Option<El>,
     pub stick_bottom: bool,
 }
@@ -446,7 +447,7 @@ pub fn panel<S: 'static>(
             .maybe_child(chrome.toolbar)
             .child(
                 col()
-                    .key("direct-panel-body")
+                    .key(chrome.body_key)
                     .full_width()
                     .max_h(list_max_h)
                     .scroll(ScrollSpec {

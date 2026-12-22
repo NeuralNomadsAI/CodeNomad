@@ -620,6 +620,27 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
     narrow.update(|s, tx| open_inbox(s, tx));
     assert!(is_open(&narrow.state));
     assert_eq!(narrow.state.shell.direct.native.mount, original_mount);
+    let mut retry_synced = true;
+    narrow.update(|s, tx| {
+        retry_synced = window::sync(s, tx);
+    });
+    assert!(
+        !retry_synced,
+        "stale failure must be cleared on retry before WakeEvent::Open runs"
+    );
+    assert!(is_open(&narrow.state));
+
+    // A fresh failure after retry is still caught by `window::sync`.
+    live_handle.set_failure(Some("second recreate failed".into()));
+    let mut second_synced = false;
+    narrow.update(|s, tx| {
+        second_synced = window::sync(s, tx);
+    });
+    assert!(second_synced);
+    assert!(!is_open(&narrow.state));
+    assert!(narrow.state.shell.direct.native.handle.is_some());
+    narrow.update(|s, tx| open_inbox(s, tx));
+    assert!(is_open(&narrow.state));
 
     // Permanently closed handle clears `native.handle` in `window::sync`.
     live_handle.mark_closed(None);

@@ -525,6 +525,7 @@ fn render_split_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar: None,
+            body_key: "direct-split-overlay-body".into(),
             footer: None,
             stick_bottom: false,
         },
@@ -557,6 +558,7 @@ fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar,
+            body_key: "direct-inbox-body".into(),
             footer: None,
             stick_bottom: false,
         },
@@ -595,6 +597,7 @@ fn render_thread_overlay(
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar: None,
+            body_key: format!("direct-thread-body-{thread_id}"),
             footer: Some(footer),
             stick_bottom: true,
         },
