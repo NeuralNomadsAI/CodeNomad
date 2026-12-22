@@ -120,16 +120,16 @@ Establece `CODENOMAD_REMOTE_CONTROL=disabled` en todo el equipo y reinicia CodeN
 
 ## Puente de Telegram {#telegram-bridge}
 
-El puente nativo de Telegram refleja de forma bidireccional los hilos directos entre CodeNomad y los chats de Telegram vinculados.
+El puente nativo de Telegram refleja hilos de Direct en ambos sentidos entre CodeNomad y los chats de Telegram vinculados.
 
-Usa **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier otro bot o relé de Telegram: Telegram solo permite un consumidor activo de `getUpdates` por token de bot y mantener separado el bot del canal directo evita conflictos de enrutamiento.
+Use **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier otro bot o retransmisor de Telegram: Telegram solo permite un consumidor `getUpdates` activo por token de bot y mantener este bot independiente evita conflictos de enrutamiento.
 
-1. En el host local, abre **Ajustes → Acceso remoto → Telegram**.
-2. Elige **Configurar bot**, pega el token de BotFather en **Token del bot** y elige **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo de forma protegida (Windows DPAPI en Windows, Llavero de inicio de sesión en macOS o permisos `0600` solo para el propietario en Linux) y limpia el campo de inmediato.
-3. Activa **Activar puente de Telegram** y elige **Crear código de vinculación**.
-4. Envía el comando `/pair <CODE>` generado a tu bot desde una cuenta personal de Telegram (chat privado o tema de foro). Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
-5. Opcional: selecciona un **Chat predeterminado** y activa **Reflejar automáticamente nuevos hilos directos** para reflejar nuevos hilos directos automáticamente en ese chat.
+1. En el host local, abra **Ajustes → Acceso remoto → Telegram**.
+2. Elija **Abrir BotFather** para crear un bot dedicado con `/newbot` (o reutilice un bot dedicado existente), pegue el token en **Token del bot** y elija **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo (protegido mediante Windows DPAPI en Windows, el Llavero de inicio de sesión en macOS o permisos `0600` solo para el propietario en Linux) y limpia el campo de inmediato.
+3. Elija **Crear código de vinculación** y luego escanee el código QR, elija **Abrir en Telegram** o envíe el comando `/pair <CODE>` generado a su bot desde una cuenta personal de Telegram. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
+4. En **Hilos Direct vinculados**, elija un **Hilo Direct**, mantenga activado **Crear tema dedicado de Telegram** para aislar cada agente en su propio tema privado con nombre y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la recepción y **Abrir tema** para abrir directamente ese tema en Telegram; el puente muestra **Listo** una vez vinculado y activo.
+5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **Chat predeterminado**, administrar chats vinculados, **Reemplazar token** o eliminar el bot.
 
-La administración del puente de Telegram es **solo local en el host** (`/api/telegram/*` está bloqueado en clientes remotos vinculados). Cada chat vinculado solo admite respuestas del usuario de Telegram que canjeó su código. Las respuestas citadas y los botones de opción se envían a la sesión propietaria; los mensajes ambiguos se rechazan de forma segura hasta que respondas a un mensaje concreto.
+La administración del puente de Telegram es **solo local en el host** (`/api/telegram/*` está bloqueado para clientes remotos vinculados). Cada chat vinculado solo acepta respuestas del usuario de Telegram que canjeó su código. Las respuestas dentro de un tema dedicado, las respuestas directas y los botones de opción regresan a la sesión propietaria; las respuestas cruzadas entre temas y los mensajes simples ambiguos fallan de forma segura hasta que responda a un mensaje concreto.
 
-Los permisos, formularios nativos e hitos de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Elige **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.
+Los permisos, formularios nativos y puertas humanas de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Abra **Avanzado** y elija **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.

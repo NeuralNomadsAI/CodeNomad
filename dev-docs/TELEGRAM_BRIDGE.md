@@ -23,7 +23,7 @@ The native Telegram bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads b
 - `crates/codenomad-client/src/telegram.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
 - State mutations emit a minimal `telegram.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::TelegramStatusUpdated` and `PreferencesWatch::take_telegram_status_updated` to refresh the host UI live.
 - **Settings → Remote Access → Telegram** opens automatically on the local host when configured or enabled. The [card](../packages/rune-app/src/settings/remote/telegram/view.rs) stays hidden on paired remote clients and when status returns `404` or `403`. The [save handler](../packages/rune-app/src/settings/remote/telegram/sync.rs) clears the token field after a successful token update. The [form test](../packages/rune-app/src/settings/remote/tests/telegram.rs) checks the submitted value and the empty field after confirmation.
-- The host can enable mirroring, choose a default chat and issue or cancel a pairing code. Removing the bot or unpairing a chat requires confirmation. The [chat list](../packages/rune-app/src/settings/remote/telegram/chats_view.rs) shows the binding count. Use the binding routes above to assign a thread to a specific topic.
+- The host can issue or cancel a pairing code ([chats_view.rs](../packages/rune-app/src/settings/remote/telegram/chats_view.rs)), link Direct threads to dedicated private Telegram topics and send test messages ([threads_view.rs](../packages/rune-app/src/settings/remote/telegram/threads_view.rs)), and manage optional controls (enable/pause, auto-mirror, default chat, paired chats, replace token, remove bot) inside **Advanced**. Removing the bot or unpairing a chat requires confirmation.
 
 ## Did the topic bind to the intended thread?
 
@@ -122,15 +122,17 @@ these two updates:
 2. The user redeems the new code. The next status contains the paired chat
    and no active challenge. The card offers to unpair that chat.
 
-Two other tests in the same file explain what a refresh can change:
+## Native Settings UI (`Settings -> Remote Access -> Telegram`)
 
-- **Close during a save.** Toggle automatic mirroring, close Settings
-  while the PUT is pending, then reopen. [`close`](../packages/rune-app/src/settings/remote/telegram.rs)
-  retains the pending write receiver. The card waits for it to settle
-  before requesting fresh status.
-- **Pairing request returns 502.** The automatic status read succeeds
-  and the action error remains visible. An explicit refresh clears that
-  error and requests status again.
+The host-only disclosure renders a compact status badge (`Ready`, `Error`, `Paused`, `Connecting`, or `Connected`) even while collapsed so broken or paused bridges remain visible. Inside the disclosure, setup follows three steps:
+
+1. **Bot**: Unconfigured hosts show **Open BotFather** (`https://t.me/BotFather`) and the masked **Bot token** form directly, with terse BotFather instructions behind the `i` button.
+2. **Pair**: Generates a one-time pairing code with a scannable QR code, **Open in Telegram** (`https://t.me/<bot_username>?start=<CODE>`), **Copy link**, and **Copy command** (`/pair <CODE>`).
+3. **Linked Direct threads**: Lists local Direct threads (`GET /api/direct/threads`), defaults **Create dedicated Telegram topic** on for private chats (`PUT /api/telegram/bindings/{threadId}` with `createTopic: true`), and exposes **Open topic** (`https://t.me/<bot_username>/<message_thread_id>`), **Send test** (`POST /api/telegram/test`), and **Unlink** per bound thread.
+
+Optional controls (**Enable Telegram bridge**, **Auto-mirror new Direct threads**, **Default chat**, paired chat management, **Replace token**, and **Remove bot**) live inside the collapsed **Advanced** disclosure.
+
+The UI is covered by `packages/rune-app/src/settings/remote/tests/telegram.rs`, verifying host-only visibility (`403`/`404` hides the disclosure), token masking and immediate field wipe, QR/link pairing, thread binding with private topics, test delivery, SSE invalidation, and detached-write handling across Settings close/reopen.
 
 ## Why did the bot ask for a direct reply?
 

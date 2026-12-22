@@ -48,7 +48,9 @@ fn telegram_configure_token_wipes_field_and_shows_masked_bot() {
                 ("PUT", "/api/telegram/config") => {
                     let req: Value = serde_json::from_str(body).unwrap();
                     assert_eq!(req["botToken"], "123456:SYNTHETIC_TEST_TOKEN");
-                    let next = configured_telegram_status(true, false, None, None, json!([]));
+                    assert_eq!(req["enabled"], true);
+                    let enabled = req["enabled"].as_bool().unwrap_or(false);
+                    let next = configured_telegram_status(enabled, false, None, None, json!([]));
                     *state_ref.lock().unwrap() = next.clone();
                     next
                 }
@@ -64,9 +66,9 @@ fn telegram_configure_token_wipes_field_and_shows_masked_bot() {
         })
         .await;
 
-        // Open collapsed Telegram disclosure and token form.
+        // Open collapsed Telegram disclosure; token form and Open BotFather are immediately ready.
         click(&mut rt, "remote-telegram-disclosure");
-        click(&mut rt, "remote-telegram-token-toggle");
+        assert!(rt.find("remote-telegram-botfather").is_some());
         rt.update(|s, _| {
             s.remote
                 .telegram
@@ -79,10 +81,13 @@ fn telegram_configure_token_wipes_field_and_shows_masked_bot() {
         })
         .await;
 
-        // Token input must be wiped immediately after save.
+        // Token input must be wiped immediately after save; Step 2 pairing is visible and Advanced is collapsed.
         assert_eq!(rt.state.remote.telegram.token_text(), "");
-        assert!(rt.find("remote-telegram-enabled-switch").is_some());
         assert!(rt.find("remote-telegram-pair-create").is_some());
+        assert!(rt.find("remote-telegram-advanced").is_some());
+        assert!(rt.find("remote-telegram-enabled-switch").is_none());
+        click(&mut rt, "remote-telegram-advanced");
+        assert!(rt.find("remote-telegram-enabled-switch").is_some());
     });
 }
 
@@ -142,6 +147,8 @@ fn telegram_pairing_code_create_cancel_and_sse_refresh() {
         })
         .await;
         assert!(rt.find("remote-telegram-pairing-code").is_some());
+        assert!(rt.find("remote-telegram-pairing-qr").is_some());
+        assert!(rt.find("remote-telegram-pair-open").is_some());
 
         // A newer pairing challenge issued elsewhere supersedes the local plaintext code.
         *tg_state.lock().unwrap() = configured_telegram_status(
@@ -193,6 +200,8 @@ fn telegram_pairing_code_create_cancel_and_sse_refresh() {
             },
         )
         .await;
+        // Once paired, paired chats and additional pairing live inside Advanced.
+        click(&mut rt, "remote-telegram-advanced");
         assert!(rt.find("remote-telegram-unpair-99001").is_some());
 
         // Creating a second code then cancelling clears it cleanly.
@@ -265,7 +274,8 @@ fn telegram_toggles_unpair_and_remove_config() {
         })
         .await;
 
-        // Toggle auto-mirror on.
+        // Open Advanced to toggle auto-mirror on, unpair chat, and remove bot config.
+        click(&mut rt, "remote-telegram-advanced");
         click(&mut rt, "remote-telegram-automirror-switch");
         pump(&mut rt, "auto mirror toggled", |s| {
             s.remote.telegram.status_loaded()
@@ -461,6 +471,7 @@ fn telegram_non_token_bad_request_reports_invalid_request_not_token() {
         })
         .await;
 
+        click(&mut rt, "remote-telegram-advanced");
         click(&mut rt, "remote-telegram-automirror-switch");
         pump(&mut rt, "non-token 400 error", |s| {
             s.remote.telegram.status_loaded() && s.remote.telegram.visible_error().is_some()
@@ -545,6 +556,7 @@ fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
         .await;
 
         // Start a slow write, then close and reopen Settings before it returns.
+        click(&mut rt, "remote-telegram-advanced");
         click(&mut rt, "remote-telegram-automirror-switch");
         assert!(rt.state.remote.telegram.has_write_in_flight());
         rt.update(|s, _| s.remote.close());
@@ -564,5 +576,261 @@ fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
         })
         .await;
         assert!(!rt.state.remote.telegram.has_write_in_flight());
+    });
+}
+
+#[test]
+fn telegram_links_single_direct_thread_with_private_topic_tests_and_unlinks() {
+    platform::block_on(async {
+        let tg_state = Arc::new(Mutex::new(configured_telegram_status(
+            true,
+            false,
+            Some(99001),
+            None,
+            json!([{
+                "chatId": 99001,
+                "chatType": "private",
+                "title": "Synthetic User",
+                "username": "synth_user",
+                "pairedByUserId": 99001,
+                "pairedAt": 1700000000000u64
+            }]),
+        )));
+        let state_ref = tg_state.clone();
+        let bind_requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let bind_ref = bind_requests.clone();
+        let test_requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let test_ref = test_requests.clone();
+
+        let server = MockServer::start(move |method, path, body| {
+            let value = match (method, path) {
+                ("GET", "/api/meta") => json!({"listeningMode":"local","localRequest":true}),
+                ("GET", "/api/remote-control/status") => json!({"manageable":true}),
+                ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+                ("GET", "/api/telegram/status") => state_ref.lock().unwrap().clone(),
+                ("GET", "/api/direct/threads") => json!({
+                    "threads": [{
+                        "id": "dth_orion_1",
+                        "target": { "sessionId": "ses_1", "directory": "/tmp/ws" },
+                        "title": "Orion session",
+                        "label": "Orion",
+                        "unreadCount": 0,
+                        "needsReply": false,
+                        "createdAt": 1700000000000u64,
+                        "updatedAt": 1700000000000u64,
+                        "messageCount": 1
+                    }]
+                }),
+                ("PUT", "/api/telegram/bindings/dth_orion_1") => {
+                    let req: Value = serde_json::from_str(body).unwrap();
+                    bind_ref.lock().unwrap().push(req);
+                    let mut st = state_ref.lock().unwrap();
+                    st["botTopicsEnabled"] = json!(true);
+                    st["bindings"] = json!([{
+                        "threadId": "dth_orion_1",
+                        "chatId": 99001,
+                        "messageThreadId": 101,
+                        "topicName": "Orion",
+                        "createdAt": 1700000001000u64
+                    }]);
+                    st.clone()
+                }
+                ("POST", "/api/telegram/test") => {
+                    let req: Value = serde_json::from_str(body).unwrap();
+                    test_ref.lock().unwrap().push(req);
+                    json!({
+                        "ok": true,
+                        "chatId": 99001,
+                        "messageThreadId": 101,
+                        "messageId": 55
+                    })
+                }
+                ("DELETE", "/api/telegram/bindings/dth_orion_1") => {
+                    let mut st = state_ref.lock().unwrap();
+                    st["bindings"] = json!([]);
+                    st.clone()
+                }
+                _ => return (404, "application/json", "{}".into()),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "telegram paired with threads", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        // Step 3 shows the thread picker, dedicated topic switch (on by default), and Link button.
+        assert!(rt.find("remote-telegram-thread-picker").is_some());
+        assert!(rt.find("remote-telegram-create-topic-switch").is_some());
+        click(&mut rt, "remote-telegram-thread-link");
+        pump(&mut rt, "thread bound to private topic", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+
+        let binds = bind_requests.lock().unwrap().clone();
+        assert_eq!(binds.len(), 1);
+        assert_eq!(binds[0]["chatId"], 99001);
+        assert_eq!(binds[0]["createTopic"], true);
+
+        // Bound thread offers Open topic, Send test, and Unlink.
+        assert!(rt.find("remote-telegram-open-topic-dth_orion_1").is_some());
+        click(&mut rt, "remote-telegram-test-dth_orion_1");
+        pump(&mut rt, "test message sent", |s| {
+            s.remote.telegram.status_loaded()
+                && s.remote.telegram.test_sent_target() == Some(Some("dth_orion_1"))
+        })
+        .await;
+        let tests = test_requests.lock().unwrap().clone();
+        assert_eq!(tests.len(), 1);
+        assert_eq!(tests[0]["threadId"], "dth_orion_1");
+
+        // Unlink clears the binding and restores the thread picker.
+        click(&mut rt, "remote-telegram-unlink-dth_orion_1");
+        pump(&mut rt, "thread unlinked", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-open-topic-dth_orion_1").is_none());
+        assert!(rt.find("remote-telegram-thread-picker").is_some());
+    });
+}
+
+#[test]
+fn telegram_threads_failure_test_error_and_duplicate_labels_remain_resilient() {
+    platform::block_on(async {
+        let tg_state = Arc::new(Mutex::new(json!({
+            "configured": true,
+            "enabled": true,
+            "running": true,
+            "botId": 123456,
+            "botUsername": "synthetic_direct_bot",
+            "maskedToken": "123456:***",
+            "autoMirrorNewThreads": true,
+            "defaultChatId": null,
+            "activePairing": null,
+            "pairedChats": [{
+                "chatId": 99001,
+                "chatType": "private",
+                "title": "Synthetic User",
+                "pairedByUserId": 99001,
+                "pairedAt": 1700000000000u64
+            }],
+            "bindings": [{
+                "threadId": "dth_bound_1",
+                "chatId": 99001,
+                "messageThreadId": 101,
+                "topicName": "Bound",
+                "createdAt": 1700000001000u64
+            }]
+        })));
+        let state_ref = tg_state.clone();
+        let fail_threads = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let fail_threads_ref = fail_threads.clone();
+
+        let server = MockServer::start(move |method, path, _body| match (method, path) {
+            ("GET", "/api/meta") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"local","localRequest":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/status") => (
+                200,
+                "application/json",
+                json!({"manageable":true}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => {
+                (200, "application/json", json!({"devices":[]}).to_string())
+            }
+            ("GET", "/api/telegram/status") => (
+                200,
+                "application/json",
+                state_ref.lock().unwrap().clone().to_string(),
+            ),
+            ("GET", "/api/direct/threads") => {
+                if fail_threads_ref.load(std::sync::atomic::Ordering::SeqCst) {
+                    (500, "application/json", json!({"error":"boom"}).to_string())
+                } else {
+                    (
+                        200,
+                        "application/json",
+                        json!({
+                            "threads": [
+                                {
+                                    "id": "dth_dup_a",
+                                    "target": { "sessionId": "ses_a", "directory": "/tmp/a" },
+                                    "title": "Shared Title",
+                                    "unreadCount": 0,
+                                    "needsReply": false,
+                                    "createdAt": 1700000000000u64,
+                                    "updatedAt": 1700000000000u64,
+                                    "messageCount": 1
+                                },
+                                {
+                                    "id": "dth_dup_b",
+                                    "target": { "sessionId": "ses_b", "directory": "/tmp/b" },
+                                    "title": "Shared Title",
+                                    "unreadCount": 0,
+                                    "needsReply": false,
+                                    "createdAt": 1700000000000u64,
+                                    "updatedAt": 1700000000000u64,
+                                    "messageCount": 1
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    )
+                }
+            }
+            ("POST", "/api/telegram/test") => (
+                502,
+                "application/json",
+                json!({"error":"telegram unavailable"}).to_string(),
+            ),
+            _ => (404, "application/json", "{}".into()),
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(
+            &mut rt,
+            "status loads even when direct threads fails",
+            |s| s.remote.telegram.status_loaded(),
+        )
+        .await;
+        assert!(rt.find("remote-telegram-test-dth_bound_1").is_some());
+        assert!(rt.find("remote-telegram-auto-mirror-ready").is_none());
+
+        // Test send failure clears test_sent_for and surfaces an inline error.
+        click(&mut rt, "remote-telegram-test-dth_bound_1");
+        pump(&mut rt, "test failure surfaced", |s| {
+            s.remote.telegram.status_loaded() && s.remote.telegram.visible_error().is_some()
+        })
+        .await;
+        assert_eq!(rt.state.remote.telegram.test_sent_target(), None);
+
+        // Once Direct threads load with duplicate display names, the picker renders cleanly.
+        fail_threads.store(false, std::sync::atomic::Ordering::SeqCst);
+        click(&mut rt, "remote-telegram-refresh");
+        pump(&mut rt, "duplicate threads loaded", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-thread-picker").is_some());
+
+        // Auto-mirror without default_chat_id must not render Ready or Send test.
+        {
+            let mut st = tg_state.lock().unwrap();
+            st["bindings"] = json!([]);
+        }
+        click(&mut rt, "remote-telegram-refresh");
+        pump(&mut rt, "unbound auto-mirror without default chat", |s| {
+            s.remote.telegram.status_loaded()
+        })
+        .await;
+        assert!(rt.find("remote-telegram-auto-mirror-ready").is_none());
     });
 }

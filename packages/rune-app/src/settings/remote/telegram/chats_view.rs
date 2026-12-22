@@ -1,10 +1,11 @@
-//! Pairing challenge and paired Telegram chats card inside Settings -> Remote Access -> Telegram.
-use super::{Action, Confirm, Preferences, Remote, TelegramBridge};
+//! Pairing challenge (QR + Telegram deep link + `/pair` fallback) and paired Telegram chats
+//! management inside Settings -> Remote Access -> Telegram.
+use super::{Action, Confirm, Preferences, Remote, TelegramBridge, valid_bot_username};
 use crate::strings::t;
 use codenomad_client::telegram::{PairedChat, TelegramStatus};
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, TextRole, feedback,
+    Space, feedback,
     layout::{self, Layout},
     settings as chrome,
     window_frame::{InlineConfirm, InlineConfirmHeading},
@@ -44,7 +45,8 @@ fn chat_meta(chat: &PairedChat, is_default: bool) -> String {
 }
 
 impl TelegramBridge {
-    pub(super) fn pairing_and_chats_card<S: 'static>(
+    /// Step 2 onboarding card: generate one-time pairing code with QR + `https://t.me/<bot>?start=<CODE>`.
+    pub(super) fn pairing_card<S: 'static>(
         &self,
         status: &TelegramStatus,
         shared: &Rc<RefCell<Preferences>>,
@@ -53,17 +55,27 @@ impl TelegramBridge {
     ) -> El {
         let busy = self.busy();
         let ready = available && !busy && self.status_verified && !self.needs_read;
-        let pair_shared = shared.clone();
-        let cancel_shared = shared.clone();
-
-        let mut card = col()
+        let card = col()
             .full_width()
             .separate(Space::Sm)
             .child(chrome::remote_card_header(
                 "shield-check",
-                t("remoteControl.telegram.chats.title"),
+                t("remoteControl.telegram.pairing.stepTitle"),
                 None,
-            ));
+            ))
+            .child(self.pairing_controls(status, shared, ready, access));
+        chrome::card(card)
+    }
+
+    pub(super) fn pairing_controls<S: 'static>(
+        &self,
+        status: &TelegramStatus,
+        shared: &Rc<RefCell<Preferences>>,
+        ready: bool,
+        access: fn(&mut S) -> Option<&mut Remote>,
+    ) -> El {
+        let pair_shared = shared.clone();
+        let cancel_shared = shared.clone();
 
         let mut pair_actions = layout::action_row().child(
             chrome::primary_action(
@@ -105,42 +117,123 @@ impl TelegramBridge {
                 .key("remote-telegram-pair-cancel"),
             );
         }
-        card = card.child(pair_actions);
+
+        let mut block = col().full_width().separate(Space::Sm).child(pair_actions);
 
         if let Some((code, _)) = &self.pairing_code {
             let command = format!("/pair {code}");
-            let copy_cmd = command.clone();
-            let copy_label = t(if self.copy.copied(&command) {
-                "remoteControl.pairing.copied"
+            let deep_link = status
+                .bot_username
+                .as_deref()
+                .filter(|u| valid_bot_username(u))
+                .map(|user| format!("https://t.me/{user}?start={code}"));
+
+            if let Some(link) = &deep_link {
+                if let Some(matrix) = super::super::qr::encode(link) {
+                    block = block.child(
+                        chrome::qr::code(
+                            matrix.side,
+                            &matrix.modules,
+                            t("remoteControl.telegram.pairing.qrAlt"),
+                        )
+                        .key("remote-telegram-pairing-qr"),
+                    );
+                }
+                let open_url = link.clone();
+                let copy_link = link.clone();
+                let copy_cmd = command.clone();
+                let copy_link_label = t(if self.copy.copied(&copy_link) {
+                    "remoteControl.pairing.copied"
+                } else {
+                    "remoteControl.telegram.pairing.copyLink"
+                });
+                let copy_cmd_label = t(if self.copy.copied(&copy_cmd) {
+                    "remoteControl.pairing.copied"
+                } else {
+                    "remoteControl.telegram.pairing.copyCommand"
+                });
+                let copy_link_shared = shared.clone();
+                let copy_cmd_shared = shared.clone();
+                let link_actions = layout::action_row()
+                    .child(
+                        chrome::primary_action_tx(
+                            t("remoteControl.telegram.pairing.openTelegram"),
+                            false,
+                            move |_: &mut S, tx| {
+                                crate::links::open_external(&open_url, tx);
+                            },
+                        )
+                        .key("remote-telegram-pair-open"),
+                    )
+                    .child(
+                        chrome::secondary_action_tx(
+                            copy_link_label,
+                            false,
+                            move |s: &mut S, tx| {
+                                let Some(state) = access(s) else { return };
+                                let prefs = copy_link_shared.borrow();
+                                state.telegram.copy.write(&copy_link, &prefs, tx);
+                            },
+                        )
+                        .key("remote-telegram-pair-copy"),
+                    )
+                    .child(
+                        chrome::secondary_action_tx(copy_cmd_label, false, move |s: &mut S, tx| {
+                            let Some(state) = access(s) else { return };
+                            let prefs = copy_cmd_shared.borrow();
+                            state.telegram.copy.write(&copy_cmd, &prefs, tx);
+                        })
+                        .key("remote-telegram-pair-copy-cmd"),
+                    );
+                let copy_err = (self.copy.failed(link) || self.copy.failed(&command))
+                    .then(|| feedback::inline_error(t("messageSection.quote.copyFailed")));
+                block = block
+                    .child(chrome::remote_status_card_with_key(
+                        "remote-telegram-pairing-code",
+                        "connecting",
+                        t("remoteControl.telegram.pairing.active"),
+                        None,
+                        &command,
+                        true,
+                        None,
+                        copy_err,
+                    ))
+                    .child(link_actions);
             } else {
-                "remoteControl.pairing.copy"
-            });
-            let copy_shared = shared.clone();
-            let copy_btn = chrome::secondary_action_tx(copy_label, false, move |s: &mut S, tx| {
-                let Some(state) = access(s) else { return };
-                let prefs = copy_shared.borrow();
-                state.telegram.copy.write(&copy_cmd, &prefs, tx);
-            })
-            .label(&format!("{copy_label} · {command}"))
-            .key("remote-telegram-pair-copy");
-            let copy_err = self
-                .copy
-                .failed(&command)
-                .then(|| feedback::inline_error(t("messageSection.quote.copyFailed")));
-            card = card.child(chrome::remote_status_card_with_key(
-                "remote-telegram-pairing-code",
-                "connecting",
-                t("remoteControl.telegram.pairing.active"),
-                None,
-                &command,
-                true,
-                Some(copy_btn),
-                copy_err,
-            ));
+                let copy_cmd = command.clone();
+                let copy_label = t(if self.copy.copied(&command) {
+                    "remoteControl.pairing.copied"
+                } else {
+                    "remoteControl.pairing.copy"
+                });
+                let copy_shared = shared.clone();
+                let copy_btn =
+                    chrome::secondary_action_tx(copy_label, false, move |s: &mut S, tx| {
+                        let Some(state) = access(s) else { return };
+                        let prefs = copy_shared.borrow();
+                        state.telegram.copy.write(&copy_cmd, &prefs, tx);
+                    })
+                    .label(&format!("{copy_label} · {command}"))
+                    .key("remote-telegram-pair-copy");
+                let copy_err = self
+                    .copy
+                    .failed(&command)
+                    .then(|| feedback::inline_error(t("messageSection.quote.copyFailed")));
+                block = block.child(chrome::remote_status_card_with_key(
+                    "remote-telegram-pairing-code",
+                    "connecting",
+                    t("remoteControl.telegram.pairing.active"),
+                    None,
+                    &command,
+                    true,
+                    Some(copy_btn),
+                    copy_err,
+                ));
+            }
         } else if let Some(active) = &status.active_pairing {
             let detail = t("remoteControl.telegram.pairing.attemptsRemaining")
                 .replace("{count}", &active.remaining_attempts.to_string());
-            card = card.child(chrome::remote_status_card_with_key(
+            block = block.child(chrome::remote_status_card_with_key(
                 "remote-telegram-pairing-preview",
                 "connecting",
                 t("remoteControl.telegram.pairing.active"),
@@ -152,8 +245,36 @@ impl TelegramBridge {
             ));
         }
 
+        block
+    }
+
+    /// Paired chats list and unpair confirmations, rendered inside the Advanced disclosure.
+    pub(super) fn paired_chats_block<S: 'static>(
+        &self,
+        status: &TelegramStatus,
+        shared: &Rc<RefCell<Preferences>>,
+        ready: bool,
+        access: fn(&mut S) -> Option<&mut Remote>,
+    ) -> El {
+        let busy = self.busy();
+        let mut block = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(chrome::remote_card_header(
+                "shield-check",
+                t("remoteControl.telegram.chats.title"),
+                None,
+            ));
+
+        if !status.paired_chats.is_empty()
+            && self.pairing_code.is_none()
+            && status.active_pairing.is_none()
+        {
+            block = block.child(self.pairing_controls(status, shared, ready, access));
+        }
+
         if status.paired_chats.is_empty() {
-            card = card.child(feedback::empty_box(t("remoteControl.telegram.chats.empty")));
+            block = block.child(feedback::empty_box(t("remoteControl.telegram.chats.empty")));
         } else {
             for chat in &status.paired_chats {
                 let chat_id = chat.chat_id;
@@ -164,6 +285,8 @@ impl TelegramBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
+                            state.telegram.token_form_open = false;
+                            state.telegram.wipe_token_field();
                             state.telegram.confirm = Some(Confirm::UnpairChat(chat_id));
                         }
                     },
@@ -175,7 +298,7 @@ impl TelegramBridge {
                 .key(format!("remote-telegram-unpair-{chat_id}"));
                 let user_detail = t("remoteControl.telegram.chats.pairedBy")
                     .replace("{userId}", &chat.paired_by_user_id.to_string());
-                card = card.child(chrome::remote_device_card(
+                block = block.child(chrome::remote_device_card(
                     &name,
                     &meta,
                     None,
@@ -185,7 +308,7 @@ impl TelegramBridge {
                 ));
                 if self.confirm == Some(Confirm::UnpairChat(chat_id)) {
                     let unpair_shared = shared.clone();
-                    card = card.child(
+                    block = block.child(
                         InlineConfirm::new(
                             format!("remote-telegram-unpair-confirm-{chat_id}"),
                             t("remoteControl.telegram.chats.unpairConfirmTitle")
@@ -231,12 +354,6 @@ impl TelegramBridge {
             }
         }
 
-        if !status.bindings.is_empty() {
-            let line = t("remoteControl.telegram.bindings.count")
-                .replace("{count}", &status.bindings.len().to_string());
-            card = card.child(text(line).text_role(TextRole::Small).wrap());
-        }
-
-        chrome::card(card)
+        block
     }
 }
