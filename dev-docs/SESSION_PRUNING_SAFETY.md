@@ -129,6 +129,30 @@ protects the write if another turn starts after confirmation.
 Compare the [pruning tests](../packages/rune-app/src/chat/message_actions/tests/pruning.rs)
 with the [dialog tests](../packages/rune-app/src/chat/message_actions/tests/dialogs_and_speech.rs).
 
+## Why is a media file still on disk after cleanup?
+
+Start with the message's [result and receipt](#identity-transaction-and-replay).
+In the [batch fixture](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.test.ts),
+two messages release private media in one transaction. The database accepts
+the receipt for `m_ok` and ignores the insert for `m_fail`. Only `m_ok`
+commits its edit. The second message keeps its media row, reference and file.
+
+Distinguish three cases before interpreting the file:
+
+- **The slice ended early.** The [service](../packages/opencode-plugins/src/opencode/session-pruning/service.ts)
+  advances by the number of returned entries and rechecks authorization
+  for the next slice. Look for the message there.
+- **The write rolled back.** A [savepoint](../packages/opencode-plugins/src/opencode/session-pruning/transaction.ts)
+  isolates a rejected message. If the outer transaction aborts, even earlier
+  edits in that slice roll back. Compare [both outcomes](../packages/opencode-plugins/src/opencode/session-pruning/history.test.ts).
+- **The edit committed.** [Disk cleanup](../packages/opencode-plugins/src/opencode/session-pruning/media-blob.ts)
+  runs after commit. Under a new write lock it checks for any `blob_v2` row
+  with the same hash. A [second session or standalone row](../packages/opencode-plugins/src/opencode/session-pruning/media-blob.test.ts)
+  can keep the file. A busy database or failed unlink can also leave it in place.
+
+For a lost response, follow [batch recovery](SESSION_HISTORY_QUERIES.md#cleanup-semantics).
+Never delete a file manually based on one message's receipt.
+
 ## Meaning of deletion
 
 - **UI**: A prune event invalidates the affected display and clears the

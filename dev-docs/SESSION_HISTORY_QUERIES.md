@@ -407,9 +407,8 @@ transaction.
 
 Technical pruning retains text and message/session metadata. A changed message is refused
 rather than silently expanding what the user confirmed. Pre-compaction messages
-are included; active/incomplete content is skipped. Each candidate is isolated
-inside the batch transaction: a conflict rolls back only that message while
-earlier and later valid messages commit.
+are included; active/incomplete content is skipped. For a partial result,
+[distinguish a slice boundary, rollback and post-commit media cleanup](SESSION_PRUNING_SAFETY.md#why-is-a-media-file-still-on-disk-after-cleanup).
 Rune confirms the plan before sending it and keeps the confirmation busy
 during submission. Any successful item triggers a history refresh in the
 current view. The scan reports skipped messages across both categories once,
