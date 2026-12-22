@@ -27,7 +27,7 @@ start at the last result you can confirm.
 ## Runtime and ownership
 
 - [OpenCode compatibility](OPENCODE_COMPATIBILITY.md): qualification policy, consumed contracts and integration limits.
-- [Runtime setup and recovery](OPENCODE_RUNTIME_SETUP.md): admission, installation/upgrade and service maintenance.
+- [Runtime setup and recovery](OPENCODE_RUNTIME_SETUP.md): admission, installation, upgrades and [Reload OpenCode configuration missing over HTTPS](OPENCODE_RUNTIME_SETUP.md#reload-opencode-configuration-is-missing).
 - [Worktree/session placement](WORKTREE_SESSION_PLACEMENT.md): follow the [composer selection](PROJECTS.md#moving-a-conversation-to-another-worktree), [family move and rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees) and [rebinding in another window](SESSION_RECOVERY.md#rebinding-after-a-worktree-move).
 - What changes on the next send? Follow [client instructions](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch), [an environment override in two sessions](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change) and [a memory saved in another conversation](AGENT_MEMORY.md#two-conversations-after-a-save).
 - [Session environment](SESSION_ENVIRONMENT.md): server-only execution-host snapshots, fresh profile reads at admission and fail-closed per-send synchronization.
