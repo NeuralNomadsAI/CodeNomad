@@ -232,7 +232,10 @@ impl TelegramBridge {
             let tid = binding.thread_id.clone();
             let title = binding_title(binding, &self.direct_threads);
             let meta = binding_meta(binding, &status.paired_chats);
-            let test_ok = self.test_sent_for.as_ref() == Some(&Some(tid.clone()));
+            let test_ok = self
+                .test_sent_for
+                .as_ref()
+                .is_some_and(|dest| dest.bot_id == status.bot_id && dest.matches_binding(binding));
             let status_tag = if test_ok {
                 Some(t("remoteControl.telegram.test.sent"))
             } else if is_bridge_ready(status) {
@@ -344,8 +347,13 @@ impl TelegramBridge {
         {
             let test_shared = shared.clone();
             let (tone, state_key, _) = bridge_state(status);
-            let sent_tag =
-                (self.test_sent_for == Some(None)).then(|| t("remoteControl.telegram.test.sent"));
+            let sent_tag = self
+                .test_sent_for
+                .as_ref()
+                .is_some_and(|dest| {
+                    dest.bot_id == status.bot_id && dest.matches_default_chat(status)
+                })
+                .then(|| t("remoteControl.telegram.test.sent"));
             let test_btn = chrome::secondary_action(
                 t("remoteControl.telegram.test.send"),
                 !ready || !status.enabled,

@@ -16,6 +16,7 @@ mod direct_access;
 mod pairing;
 mod reopen_and_recovery;
 mod telegram;
+mod telegram_threads;
 mod tunnel_lifecycle;
 
 struct Harness {
