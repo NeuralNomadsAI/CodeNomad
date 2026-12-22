@@ -47,13 +47,8 @@ impl Persistence {
         wake: rune::Waker,
         exit_wait: Option<std::time::Duration>,
     ) -> bool {
-        let failed = ClearOutcome {
-            state_ok: false,
-            outlines_ok: false,
-            transcripts_ok: false,
-            drafts_ok: false,
-            preview_history_ok: false,
-        };
+        use super::ProfileUpdate;
+
         let mut changed = false;
         if let Some(reset) = &self.resetting_profile {
             let result = if let Some(timeout) = exit_wait {
@@ -72,22 +67,33 @@ impl Persistence {
                     Err(TryRecvError::Empty) => return false,
                 }
             };
-            let (enabled, outcome) = result.unwrap_or((false, Some(failed)));
             self.resetting_profile = None;
-            if let Some(outcome) = outcome {
-                self.restore_enabled = enabled && outcome.all_ok();
-                self.restore_read_error = !outcome.all_ok();
-                self.cleared_transcripts = Some(outcome.transcripts_ok);
-                self.cleared_preview_history = outcome.preview_history_ok;
-                self.apply_cleared(outcome, revision, documents, outlines);
-            } else {
-                // Keep all writers, including caches, idle until poll_load delivers the saved data.
-                self.mutating = false;
-                self.mutation_baseline = None;
-                self.restore_enabled = false;
-                outlines.restore_after_failed_mutation();
-                if let Some(store) = self.store.clone() {
-                    self.reload_from_store(store, wake.clone());
+            match result {
+                Some(Ok(ProfileUpdate::Superseded)) => self.cancel_startup_mutation(outlines),
+                Some(Ok(ProfileUpdate::Cleared { policy, outcome })) => {
+                    self.restore_enabled = policy.enabled && outcome.all_ok();
+                    self.restore_read_error = !outcome.all_ok();
+                    self.cleared_transcripts = Some(outcome.transcripts_ok);
+                    self.cleared_preview_history = outcome.preview_history_ok;
+                    self.apply_cleared(outcome, revision, documents, outlines);
+                }
+                Some(Ok(ProfileUpdate::Reload)) => {
+                    // Keep all writers idle until poll_load delivers the saved data.
+                    self.mutating = false;
+                    self.mutation_baseline = None;
+                    self.restore_enabled = false;
+                    outlines.restore_after_failed_mutation();
+                    if let Some(store) = self.store.clone() {
+                        self.reload_from_store(store, wake.clone());
+                    }
+                }
+                Some(Err(_)) | None => {
+                    self.cancel_startup_mutation(outlines);
+                    self.restore_enabled = false;
+                    self.restore_read_error = true;
+                    self.read_error = true;
+                    self.file_draft_read_error = true;
+                    documents.block_file_draft_updates(true);
                 }
             }
             changed = true;
@@ -96,7 +102,11 @@ impl Persistence {
         if exit_wait.is_some() {
             return changed;
         }
-        let Some(store) = self.store.clone().filter(|_| !self.mutating) else {
+        let Some(store) = self
+            .store
+            .clone()
+            .filter(|_| !self.mutating && !self.loading)
+        else {
             return changed;
         };
         let Some(policy) = self
@@ -110,12 +120,7 @@ impl Persistence {
         let (out, input) = bounded(1);
         self.resetting_profile = Some(input);
         crate::platform::spawn(async move {
-            let enabled = policy.enabled;
-            let outcome = store
-                .apply_profile_policy(policy)
-                .await
-                .unwrap_or(Some(failed));
-            let _ = out.send((enabled, outcome)).await;
+            let _ = out.send(store.apply_profile_policy(policy).await).await;
             wake();
         });
         true

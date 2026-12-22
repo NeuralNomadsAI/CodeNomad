@@ -20,6 +20,15 @@ pub(crate) struct RestorePolicy {
     pub(crate) enabled: bool,
 }
 
+pub(crate) enum ProfileUpdate {
+    Superseded,
+    Reload,
+    Cleared {
+        policy: RestorePolicy,
+        outcome: super::ClearOutcome,
+    },
+}
+
 pub(crate) enum Start<'a> {
     Ordinary,
     New,

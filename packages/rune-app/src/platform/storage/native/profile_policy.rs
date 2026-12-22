@@ -1,57 +1,76 @@
-use super::{ClearOutcome, RestoreMode, Result, Store, windows::RestorePolicy};
+use super::{
+    RestoreMode, Result, Store,
+    windows::{self, ProfileUpdate, RestorePolicy},
+};
 
 impl Store {
     pub(crate) fn needs_profile_policy(&self, policy: &RestorePolicy) -> bool {
         self.files.restore_profile.is_some()
             && (!self.files.accepts_policy(policy)
-                || self
-                    .gate
-                    .lock()
-                    .is_ok_and(|gate| (gate.restore == RestoreMode::Enabled) != policy.enabled))
+                || self.gate.lock().is_ok_and(|gate| {
+                    gate.restore == RestoreMode::Unknown
+                        || (gate.restore == RestoreMode::Enabled) != policy.enabled
+                }))
     }
 
-    // None means the unreadable preference recovered: reload this generation in place.
     pub(crate) async fn apply_profile_policy(
         &self,
         policy: RestorePolicy,
-    ) -> Result<Option<ClearOutcome>> {
-        if policy.enabled && self.files.accepts_policy(&policy) {
-            let mut gate = self.gate.lock().map_err(|_| "state store unavailable")?;
-            if gate.restore != RestoreMode::Disabled {
-                gate.restore = RestoreMode::Enabled;
-                gate.frozen = false;
-                return Ok(None);
-            }
-        }
+    ) -> Result<ProfileUpdate> {
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
-            let outcome = Self::remove_startup_files(
-                &store.files,
-                None,
-                &store.state_lock,
-                &store.file_drafts_lock,
-                &store.staged,
-                &store.file_drafts_queue,
-                false,
-            );
-            let accepted = if outcome.all_ok() {
-                store.files.accept_generation(policy.generation)
-            } else {
-                Ok(())
-            };
-            let enabled = outcome.all_ok() && accepted.is_ok() && policy.enabled;
+            let result = store.reconcile_policy(policy);
             let mut gate = store.gate.lock().map_err(|_| "state store unavailable")?;
-            gate.restore = if accepted.is_err() {
-                RestoreMode::Unknown
-            } else if enabled {
-                RestoreMode::Enabled
-            } else {
-                RestoreMode::Disabled
+            gate.restore = match &result {
+                Ok(ProfileUpdate::Superseded) => gate.restore,
+                Ok(ProfileUpdate::Reload) => RestoreMode::Enabled,
+                Ok(ProfileUpdate::Cleared { policy, outcome })
+                    if policy.enabled && outcome.all_ok() =>
+                {
+                    RestoreMode::Enabled
+                }
+                Ok(ProfileUpdate::Cleared { .. }) => RestoreMode::Disabled,
+                Err(_) => RestoreMode::Unknown,
             };
             gate.frozen = false;
-            accepted?;
-            Ok(Some(outcome))
+            result
         })
         .await?
+    }
+
+    fn reconcile_policy(&self, policy: RestorePolicy) -> Result<ProfileUpdate> {
+        // The watcher can see a new generation before a local command enables its marker.
+        let profile = self
+            .files
+            .restore_profile
+            .as_deref()
+            .ok_or("missing window profile")?;
+        if windows::policy(profile)? != policy || !self.needs_profile_policy(&policy) {
+            return Ok(ProfileUpdate::Superseded);
+        }
+        if policy.enabled
+            && self.files.accepts_policy(&policy)
+            && self
+                .gate
+                .lock()
+                .map_err(|_| "state store unavailable")?
+                .restore
+                == RestoreMode::Unknown
+        {
+            return Ok(ProfileUpdate::Reload);
+        }
+        let outcome = Self::remove_startup_files(
+            &self.files,
+            None,
+            &self.state_lock,
+            &self.file_drafts_lock,
+            &self.staged,
+            &self.file_drafts_queue,
+            false,
+        );
+        if outcome.all_ok() {
+            self.files.accept_generation(policy.generation.clone())?;
+        }
+        Ok(ProfileUpdate::Cleared { policy, outcome })
     }
 }

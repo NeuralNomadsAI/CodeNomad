@@ -2,9 +2,7 @@ use super::Snapshot;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use super::{decode, panel_layout};
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
-use crate::platform::storage::ClearOutcome;
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
-use crate::platform::storage::windows::RestorePolicy;
+use crate::platform::storage::windows::{ProfileUpdate, RestorePolicy};
 use crate::{history::Result, platform::storage::Store};
 use codenomad_client::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
@@ -62,7 +60,7 @@ pub(super) struct Persistence {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) profile_policy: Option<RestorePolicy>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    resetting_profile: Option<Receiver<(bool, Option<ClearOutcome>)>>,
+    resetting_profile: Option<Receiver<Result<ProfileUpdate>>>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     cleared_transcripts: Option<bool>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]

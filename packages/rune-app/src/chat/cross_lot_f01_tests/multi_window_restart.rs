@@ -140,6 +140,88 @@ fn second_window_clear_policy_forgets_sibling_transcript_cache_and_warm_preview(
     assert!(crate::preview::persistence::snapshot_entries(&sibling.preview).is_empty());
 }
 
+fn chat_window(window: &Window) -> crate::State {
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    s.show_chat();
+    let mut ui = crate::workspace::Ui::new();
+    ui.fixture_ready();
+    ui.fixture_store(block_on(TempProfile::open_store(window)));
+    s.workspace = Some(ui);
+    let project = Project {
+        id: "proj-mw".into(),
+        path: "/repo-mw".into(),
+        temporary: false,
+    };
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = project.id.clone();
+    backend.session = "ses-mw".into();
+    crate::workspace::opened(&mut s, &project);
+    crate::workspace::bound(&mut s, &backend);
+    s
+}
+
+fn assert_reopened_draft(window: &Window, text: &str) {
+    let store = block_on(TempProfile::open_store(window));
+    let saved = block_on(store.load_draft_snapshot::<crate::workspace::Snapshot>())
+        .unwrap()
+        .unwrap();
+    let crate::workspace::Tab::Workspace(tab) = &saved.tabs[0] else {
+        panic!("expected restored workspace");
+    };
+    assert_eq!(tab.drafts["ses-mw"], text);
+}
+
+#[test]
+fn a_delayed_disabled_notification_cannot_erase_the_reenabled_windows_draft() {
+    let profile = TempProfile::new();
+    let main = profile.open_window(Start::Ordinary);
+    let mut s = chat_window(&main);
+    let mut tx = Tx::default();
+    let (wake, done) = completion_signal();
+    s.wake = wake;
+    for enabled in [false, true] {
+        let ui = s.workspace.as_mut().unwrap();
+        let store = ui.persistence_store().unwrap();
+        ui.begin_startup_mutation(0, &s.documents, &mut s.saved_outlines, None);
+        assert!(block_on(store.set_restore_enabled(enabled)).unwrap());
+        if enabled {
+            // The watcher sampled the new generation before the marker was enabled.
+            let mut intermediate = policy(&profile.0).unwrap();
+            intermediate.enabled = false;
+            ui.profile_policy_changed(intermediate);
+        }
+        ui.apply_restore_enabled(
+            enabled,
+            &s.documents,
+            &mut s.saved_outlines,
+            s.wake.clone(),
+            None,
+        );
+        if !enabled {
+            s.draft = TextEdit::new("while disabled");
+            crate::workspace::capture(&mut s);
+        }
+    }
+    crate::workspace::poll(&mut s, 1.0, &mut tx);
+    crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+    while !s.workspace.as_ref().unwrap().transcript_cache_readable() {
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        crate::workspace::poll(&mut s, 1.0, &mut tx);
+    }
+    let store = s.workspace.as_ref().unwrap().persistence_store().unwrap();
+    crate::lifecycle::close_previews(&mut s);
+    crate::workspace::finish(&mut s, &mut tx);
+    drop(s);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while store.files_refcount() > 1 {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop((store, main));
+    assert_reopened_draft(&profile.open_window(Start::Ordinary), "while disabled");
+}
+
 #[test]
 fn quitting_during_a_sibling_clear_restores_only_a_newer_workspace_revision() {
     for edit_during_clear in [false, true] {
@@ -147,23 +229,7 @@ fn quitting_during_a_sibling_clear_restores_only_a_newer_workspace_revision() {
         let main = profile.open_window(Start::Ordinary);
         let other = profile.open_window(Start::New);
         let owner = block_on(TempProfile::open_store(&main));
-        let mut s = crate::init();
-        crate::gallery::shell::fixture(&mut s);
-        s.show_chat();
-        let mut ui = crate::workspace::Ui::new();
-        ui.fixture_ready();
-        ui.fixture_store(block_on(TempProfile::open_store(&other)));
-        s.workspace = Some(ui);
-        let project = Project {
-            id: "proj-mw".into(),
-            path: "/repo-mw".into(),
-            temporary: false,
-        };
-        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        backend.workspace = project.id.clone();
-        backend.session = "ses-mw".into();
-        crate::workspace::opened(&mut s, &project);
-        crate::workspace::bound(&mut s, &backend);
+        let mut s = chat_window(&other);
         s.draft = TextEdit::new("before clear");
         crate::workspace::capture(&mut s);
 
@@ -189,14 +255,7 @@ fn quitting_during_a_sibling_clear_restores_only_a_newer_workspace_revision() {
         assert_eq!(main.children.len(), 1);
         let args = [main.child_arg(&main.children[0])];
         let other = profile.open_window(Start::from_args(&args).unwrap());
-        let store = block_on(TempProfile::open_store(&other));
-        let saved = block_on(store.load_draft_snapshot::<crate::workspace::Snapshot>())
-            .unwrap()
-            .unwrap();
-        let crate::workspace::Tab::Workspace(tab) = &saved.tabs[0] else {
-            panic!("expected restored workspace");
-        };
-        assert_eq!(tab.drafts[&backend.session], "edited during clear");
+        assert_reopened_draft(&other, "edited during clear");
     }
 }
 

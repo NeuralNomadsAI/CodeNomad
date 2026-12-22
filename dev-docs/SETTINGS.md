@@ -66,8 +66,8 @@ During a [cold Servers opening](COMMAND_PALETTE.md#why-did-preferences-open-on-g
 delay `GET /api/meta` and tab to **Restore previous state**. A supported
 destination replaces General. If support is withdrawn on a verified local
 host, General stays open and the switch should keep focus as Memory appears.
-For a disabled switch, check primary workspace ownership and pending startup
-commands before investigating focus.
+For a disabled switch, check [profile ownership](../packages/rune-app/src/workspace/state/persistence_state.rs),
+pending startup commands and any profile change or reload in progress.
 
 ## Only one draft returns after turning restoration back on
 
@@ -91,9 +91,19 @@ without changing either workspace. Compare the two `state.json` files:
   the newer revision lets B save the message and
   [rejoin the restart list](SESSION_RECOVERY.md#another-window-starts-the-clear).
 
-If the preference was unreadable, check the generation first. With the
-same generation, [repair](../packages/rune-app/src/platform/storage/native/profile_policy.rs)
-reloads the existing data. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)
+### A notification arrives during a local change
+
+If A also loses its draft, trace the [watcher](../packages/rune-app/src/platform/window_restore.rs).
+It can read the new generation while `restore-enabled.json` still says
+`false`. The [restart test](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
+queues that observation, confirms the local command, then delivers the final
+policy. Check the message after reopening A without another edit.
+
+Before removing files, the [store](../packages/rune-app/src/platform/storage/native/profile_policy.rs)
+rereads both values. A stale notification leaves the live draft eligible
+for saving. If the read fails, [writes stay blocked](../packages/rune-app/src/platform/storage/native/windows/tests.rs).
+Repairing an unreadable preference within the same generation reloads the
+existing files. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)
 blocks a blank revision 8 from overwriting revision 7 during that read.
 
 ## Why did a file draft return after clearing startup state?
