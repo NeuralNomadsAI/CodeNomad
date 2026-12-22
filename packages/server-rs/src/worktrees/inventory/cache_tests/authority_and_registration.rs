@@ -61,7 +61,7 @@ async fn discovery_revokes_issued_authority_when_checkout_is_still_on_disk() {
 }
 
 #[tokio::test]
-async fn git_changes_follow_the_latest_checkout_list_once_per_workspace() {
+async fn git_changes_follow_checkout_registration_and_removal_across_inventory_reads() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("git-change-projection").await;
     http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
