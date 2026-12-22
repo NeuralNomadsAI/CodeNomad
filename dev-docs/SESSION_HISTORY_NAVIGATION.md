@@ -331,9 +331,9 @@ preserve the reading passage during paging, rail reflow and streaming.
 Passage restoration uses the top row from the current scroll generation.
 During reflow, either the scroll viewport or the drawn bounds can report
 the new size before layout commits. A temporary bottom clamp during this
-interval keeps the reading anchor. Live
-follow can hold at the start of a long reply; Latest and an accepted local
-send return to following ([`follow_sent`](../packages/rune-app/src/chat/reader/lifecycle.rs)).
+interval keeps the reading anchor. Live follow can hold at the start of a
+long reply. Latest and an [accepted local send](#where-does-the-reader-land-after-send)
+resume following.
 [Window admission](../packages/rune-app/src/timeline/navigation.rs)
 (`input_precedes_admission`) and [automatic rail reveals](../packages/rune-app/src/timeline/navigation/poll.rs)
 (`poll_reveal`) yield to queued Rune UI input.
@@ -345,6 +345,37 @@ A tap between markers stops the rail in place. The next check lets it
 resume toward the active marker. The fixture uses a local notification
 and disables the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
 to keep network timing out of the measurement.
+
+#### Where does the reader land after Send?
+
+In the [composer test](../packages/rune-app/src/composer/aside_and_focus_tests/focus_and_typing.rs),
+press Page Up. An empty draft sends nothing and keeps the reader above
+the bottom. Sending `New question` returns to the end. Press Page Up
+again: appending `reply` leaves the reader above the bottom.
+
+For a typed prompt, [`enqueue_input`](../packages/rune-app/src/composer/actions/send.rs)
+can accept the command even while it [waits for channel capacity](PROMPT_DELIVERY.md#two-places-a-prompt-can-wait).
+The composer calls [`follow_sent`](../packages/rune-app/src/chat/reader/lifecycle.rs)
+after inserting the optimistic row for `Steer`. A queued follow-up also
+targets the end before its row arrives. If a preview covers the transcript,
+check the saved `Latest` bookmark. Verify [delivery by message ID](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt)
+separately.
+
+If reconnection takes the reader back to an old message, compare two tests:
+
+1. **Pending destination.** The [offline send test](../packages/rune-app/src/chat/reader/resume_tests/send_offline.rs)
+   installs a window with the live end and sets `offline_send`. Calling
+   `follow_sent` changes the pending request from `Around("old")` to
+   `Latest` and records the manual scroll sequence. In this state,
+   [`blocks_send_while(true)`](../packages/rune-app/src/chat/reader/mod.rs)
+   returns false. The [composer](../packages/rune-app/src/composer/actions/send.rs)
+   still checks for a pending or unconfirmed send.
+2. **Visible passage.** In the [reconnect test](../packages/rune-app/src/chat/reader/resume_tests/manual_scroll_resume.rs),
+   scroll away from `cached-20` during a pending resume. Reconnect before
+   `ReaderSync` arrives. The top row after sync must match the one reached
+   by scrolling. [`reconcile_bookmark_for_sync`](../packages/rune-app/src/chat/reader/reconcile.rs)
+   checks for a newer gesture and keeps the measured passage when the
+   returned page contains it.
 
 #### The last 60 messages are hidden
 

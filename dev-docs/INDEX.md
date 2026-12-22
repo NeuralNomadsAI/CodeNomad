@@ -46,6 +46,7 @@ start at the last result you can confirm.
 ## History and pruning
 
 - Switching conversations: trace [the sidebar click](UI_SHELL.md#selecting-a-session-from-the-sidebar), then compare [a cached return](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation) with [a cold load](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail).
+- After Send: [the conversation jumps back to an old message on reconnect](SESSION_HISTORY_NAVIGATION.md#where-does-the-reader-land-after-send).
 - [Message actions](RUNE.md#choosing-a-message-action): follow a fork, undo, redo or removal of technical parts from a transcript row.
 - [Streaming text](STREAMING.md): follow an assistant fragment from the event relay to the transcript when live updates overlap a history read.
 - Subagent results: trace [a live report into history](STREAMING.md#a-subagent-report-arrives-before-history) and [match it to a launch](RUNE.md#matching-a-report-to-a-subagent-launch) when the same child runs twice.
