@@ -195,6 +195,24 @@ impl Native {
         self.inner.lifecycle.read().unwrap().as_ref().map(|lifecycle| lifecycle.binary.clone())
     }
 
+    pub(crate) fn config_path(&self) -> Option<PathBuf> {
+        self.inner
+            .lifecycle
+            .read()
+            .unwrap()
+            .as_ref()
+            .and_then(|lifecycle| lifecycle.config_path.clone())
+            .or_else(|| self.inner.config_path.read().unwrap().clone())
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn client_for(&self, endpoint: &Endpoint) -> &Client {
+        self.inner.client_for(endpoint)
+    }
+
     pub fn can_restart(&self) -> bool {
         self.inner.lifecycle.read().unwrap().is_some()
     }

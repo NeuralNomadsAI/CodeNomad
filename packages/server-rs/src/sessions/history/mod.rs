@@ -1,5 +1,7 @@
 //! `POST /api/workspaces/:id/session-history/:action`: history navigation through the
-//! session-pruning plugin, schema-checked both ways.
+//! native read-only SQLite outline reader (`outline`) with plugin fallback, and through the
+//! session-pruning plugin for `outlinePreview` and `window`, schema-checked both ways.
+mod native;
 mod payload;
 mod placement;
 #[cfg(test)]
@@ -360,6 +362,90 @@ pub async fn handle(
                     }
                 }
             };
+            let finish_response = |payload: Bytes, mem: Option<tokio::sync::OwnedSemaphorePermit>| -> Response {
+                if principal.live().is_err() {
+                    return crate::auth::unauthorized().into_response();
+                }
+                const HISTORY_STREAM_MAX: Duration = Duration::from_secs(120);
+                let length = axum::http::HeaderValue::from(payload.len());
+                let abort = crate::shared::materialized_stream_abort(principal.0.clone(), HISTORY_STREAM_MAX);
+                let response_body = crate::shared::permit_body(payload, mem, abort);
+                let mut response = (
+                    [
+                        (header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json")),
+                        (header::CONTENT_LENGTH, length),
+                    ],
+                    response_body,
+                )
+                    .into_response();
+                if parts.headers.contains_key("x-codenomad-history-placement")
+                    && let Ok(stamp) = axum::http::HeaderValue::from_str(&placement.history_stamp())
+                {
+                    response.headers_mut().insert("x-codenomad-history-placement", stamp);
+                }
+                let write_abort = crate::shared::materialized_stream_abort(principal.0.clone(), HISTORY_STREAM_MAX);
+                response.extensions_mut().insert(crate::shared::CancelWrite::new(write_abort));
+                response
+            };
+            let trim_mem = |mut mem: Option<tokio::sync::OwnedSemaphorePermit>, payload_len: usize| {
+                let keep_bytes = payload_len.saturating_add(4096);
+                let keep_units =
+                    if keep_bytes == 0 { 0 } else { crate::shared::response_memory_units(pool, keep_bytes) as usize };
+                if keep_units == 0 {
+                    None
+                } else {
+                    if let Some(permit) = &mut mem {
+                        let excess = permit.num_permits().saturating_sub(keep_units);
+                        if excess > 0 {
+                            let _ = permit.split(excess);
+                        }
+                    }
+                    mem
+                }
+            };
+            let rpc_limit = 24 * 1024 * 1024 + 64 * 1024;
+            // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
+            let reserve_bytes =
+                if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
+            if action == "outline" && native::is_eligible(&app, &placement) {
+                let mode = if wants_outline_tools(&parts.headers) {
+                    native::LayoutMode::Tools
+                } else {
+                    native::LayoutMode::Layout
+                };
+                let native_mem = match reserve_mem(reserve_bytes).await {
+                    Some(permit) => Some(permit),
+                    None => return blocked("unavailable"),
+                };
+                match native::try_outline(&app, session, &placement, &input, mode, deadline, native_mem).await {
+                    native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {
+                        let mem = if payload.len() > 32 * 1024 { trim_mem(mem, payload.len()) } else { None };
+                        match placement.latest(&app, &id, session).await {
+                            Ok(newest) if newest.get("revert") != placement.source().get("revert") => {
+                                return blocked("conflict");
+                            }
+                            Ok(newest) => {
+                                if native::confirm_after_read(
+                                    app.native.generation(),
+                                    &ticket,
+                                    db_time_updated,
+                                    &newest,
+                                ) {
+                                    drop(capture_slot);
+                                    return finish_response(payload, mem);
+                                }
+                                // Post-read timestamp bracket failed (e.g. daemon on restored backup):
+                                // drop native result and fall back cleanly to the plugin.
+                                drop(mem);
+                            }
+                            Err((Status::CONFLICT, _)) => return blocked("conflict"),
+                            Err(_) => return blocked("unavailable"),
+                        }
+                    }
+                    native::NativeOutcome::Cancelled { .. } => return blocked("unavailable"),
+                    native::NativeOutcome::Fallback { mem } => drop(mem),
+                }
+            }
             let (directory, mut used_cached_readiness, mut slot) =
                 if let Some(directory) = placement.check_cached_readiness(&app, &id).await {
                     (directory, true, Some(capture_slot))
@@ -384,10 +470,6 @@ pub async fn handle(
                     }
                     (directory, false, Some(slot))
                 };
-            let rpc_limit = 24 * 1024 * 1024 + 64 * 1024;
-            // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
-            let reserve_bytes =
-                if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
             let mut mem = match reserve_mem(reserve_bytes).await {
                 Some(permit) => Some(permit),
                 None => return blocked("unavailable"),
@@ -471,7 +553,7 @@ pub async fn handle(
             let body_len = body.len();
             // Disconnect drops the navigation slot with this request. A running projection
             // retains its memory reservation until it drops its buffers.
-            let (projected, mut mem) = if body_len > 32 * 1024 {
+            let (projected, mem) = if body_len > 32 * 1024 {
                 let (id_owned, session_owned) = (id.clone(), session.to_owned());
                 match project(move |cancel| {
                     let result = process_history_payload(
@@ -494,21 +576,11 @@ pub async fn handle(
             } else {
                 (process_history_payload(status, body, method, &id, session, reference, defer, || true), mem)
             };
-            if defer || body_len > 32 * 1024 {
-                let keep_bytes = projected.as_ref().map_or(0, |(p, _)| p.len().saturating_add(4096));
-                let keep_units =
-                    if keep_bytes == 0 { 0 } else { crate::shared::response_memory_units(pool, keep_bytes) as usize };
-                if keep_units == 0 {
-                    mem = None;
-                } else if let Some(permit) = &mut mem {
-                    let excess = permit.num_permits().saturating_sub(keep_units);
-                    if excess > 0 {
-                        let _ = permit.split(excess);
-                    }
-                }
+            let mem = if defer || body_len > 32 * 1024 {
+                projected.as_ref().ok().and_then(|(p, _)| trim_mem(mem, p.len()))
             } else {
-                mem = None;
-            }
+                None
+            };
             // Match TS `session-navigation.ts:86-91` exact error priority:
             // 1) RPC schema parse failure -> `blocked/unavailable`
             // 2) Final session/revert revalidation -> `blocked/conflict`
@@ -526,29 +598,7 @@ pub async fn handle(
                 return blocked("unavailable");
             }
             drop(slot);
-            if principal.live().is_err() {
-                return crate::auth::unauthorized().into_response();
-            }
-            const HISTORY_STREAM_MAX: Duration = Duration::from_secs(120);
-            let length = axum::http::HeaderValue::from(payload.len());
-            let abort = crate::shared::materialized_stream_abort(principal.0.clone(), HISTORY_STREAM_MAX);
-            let response_body = crate::shared::permit_body(payload, mem, abort);
-            let mut response = (
-                [
-                    (header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json")),
-                    (header::CONTENT_LENGTH, length),
-                ],
-                response_body,
-            )
-                .into_response();
-            if parts.headers.contains_key("x-codenomad-history-placement")
-                && let Ok(stamp) = axum::http::HeaderValue::from_str(&placement.history_stamp())
-            {
-                response.headers_mut().insert("x-codenomad-history-placement", stamp);
-            }
-            let write_abort = crate::shared::materialized_stream_abort(principal.0.clone(), HISTORY_STREAM_MAX);
-            response.extensions_mut().insert(crate::shared::CancelWrite::new(write_abort));
-            response
+            finish_response(payload, mem)
         };
         tokio::select! {
             biased;
