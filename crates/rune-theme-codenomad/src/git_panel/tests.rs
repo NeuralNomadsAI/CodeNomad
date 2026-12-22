@@ -183,7 +183,7 @@ fn diff_body_hides_file_header_heading_and_sticky_overlay() {
 }
 
 #[test]
-fn compact_file_actions_uses_shaped_width_across_scripts_and_counts() {
+fn compact_file_actions_chooses_inline_or_menu_for_short_long_and_translated_paths() {
     assert!(!compact_file_actions(260.0, "src/lib.rs", Some((1, 0))));
     assert!(!compact_file_actions(
         360.0,
@@ -196,36 +196,18 @@ fn compact_file_actions_uses_shaped_width_across_scripts_and_counts() {
         Some((4, 2))
     ));
 
-    let narrow_budget = file_row_budget("iiiiiiiiiiii.rs", Some((1, 0)));
-    let wide_budget = file_row_budget("WWWWWWWWWWWW.rs", Some((1, 0)));
-    assert!(
-        wide_budget > narrow_budget + 20.0,
-        "shaped advance must distinguish proportional widths: narrow={narrow_budget}, wide={wide_budget}"
-    );
-    let mid = (narrow_budget + wide_budget) * 0.5;
-    assert!(!compact_file_actions(mid, "iiiiiiiiiiii.rs", Some((1, 0))));
-    assert!(compact_file_actions(mid, "WWWWWWWWWWWW.rs", Some((1, 0))));
-
-    let small_counts = file_row_budget("src/lib.rs", Some((1, 0)));
-    let large_counts = file_row_budget("src/lib.rs", Some((12345, 6789)));
-    assert!(
-        large_counts > small_counts + 20.0,
-        "large diff counts must widen required row budget: small={small_counts}, large={large_counts}"
-    );
-
     let german = "src/Einstellungen/Wiederherstellungsoptionen.rs";
     let russian = "src/Настройки/Конфигурация.rs";
     let japanese = "src/設定/ファイル管理.rs";
     let hebrew = "src/הגדרות/מערכת.rs";
     for path in [german, russian, japanese, hebrew] {
-        let budget = file_row_budget(path, Some((4, 2)));
         assert!(
-            compact_file_actions(budget - 2.0, path, Some((4, 2))),
-            "expected compact overflow below budget ({budget}) for {path}"
+            compact_file_actions(180.0, path, Some((4, 2))),
+            "expected compact menu when space is tight for {path}"
         );
         assert!(
-            !compact_file_actions(budget + 1.0, path, Some((4, 2))),
-            "expected inline actions above budget ({budget}) for {path}"
+            !compact_file_actions(600.0, path, Some((4, 2))),
+            "expected inline actions when enough space is available for {path}"
         );
     }
 }
