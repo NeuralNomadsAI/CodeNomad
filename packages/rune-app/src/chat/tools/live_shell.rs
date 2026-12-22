@@ -14,7 +14,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, Sender, TryRecvError,
-    background_shells::{ShellOutput, ShellOutputError, append_shell_output},
+    background_shells::{ShellOutput, ShellOutputError, append_shell_output, tail_shell_output},
     bounded,
     history::valid_id,
 };
@@ -184,6 +184,22 @@ impl LiveShells {
             .iter()
             .find(|e| e.key == key && !e.output.is_empty())
             .map(|e| e.output.as_str())
+    }
+
+    /// The newest live text that fits the card's display `limit` with its command. The card shows
+    /// the start of a longer text, which would hide everything that arrives after it.
+    pub(super) fn tail(&self, key: &str, tool: &Tool, limit: usize) -> Option<&str> {
+        let command = shell::output(tool)
+            .iter()
+            .flat_map(|part| part.encode_utf16())
+            .count();
+        let text = self.text(key)?;
+        // A byte count never understates UTF-16 units; 2 leaves room for the separating newline.
+        let tail = tail_shell_output(text, limit.saturating_sub(command + 2));
+        Some(match tail.split_once('\n') {
+            Some((_, lines)) if tail.len() < text.len() && !lines.trim().is_empty() => lines,
+            _ => tail,
+        })
     }
 
     pub(in crate::chat) fn card_version(&self, key: &str) -> Option<u64> {

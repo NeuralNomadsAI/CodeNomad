@@ -86,7 +86,8 @@ previews admit up to 5 MiB, 8,192 pixels per side and
 decoder, including native AVIF still headers and Web AVIF sequence dimensions
 (`crates/codenomad-client/src/files/images/admission.rs`). Live output buffers
 for expanded root running shell/bash cards retain up to 256 KiB from the tail
-per card across at most 8 cards, trimming on UTF-8 and ANSI escape boundaries
+per card across at most 8 cards, trimming on UTF-8 and ANSI escape boundaries. While
+the command runs, the card shows the newest part that fits the tool limit
 (`crates/codenomad-client/src/background_shells.rs`,
 `packages/rune-app/src/chat/tools/live_shell.rs`).
 

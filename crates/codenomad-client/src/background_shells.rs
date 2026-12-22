@@ -83,18 +83,28 @@ pub fn append_shell_output(current: &str, chunk: &str, max_bytes: usize) -> (Str
     let mut combined = String::with_capacity(current.len().saturating_add(chunk.len()));
     combined.push_str(current);
     combined.push_str(chunk);
-    if combined.len() <= max_bytes {
+    let kept = tail_shell_output(&combined, max_bytes).len();
+    if kept == combined.len() {
         return (combined, false);
     }
+    (combined.split_off(combined.len() - kept), true)
+}
+
+/// The end of shell output that fits `max_bytes`, without splitting UTF-8 codepoints or ANSI
+/// escape sequences.
+pub fn tail_shell_output(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
     if max_bytes == 0 {
-        return (String::new(), true);
+        return "";
     }
 
-    let mut start = combined.len() - max_bytes;
-    while start < combined.len() && !combined.is_char_boundary(start) {
+    let mut start = text.len() - max_bytes;
+    while start < text.len() && !text.is_char_boundary(start) {
         start += 1;
     }
-    let bytes = combined.as_bytes();
+    let bytes = text.as_bytes();
     if start + 1 < bytes.len() && bytes[start] == 0x1b && bytes[start + 1] == b'\\' {
         start += 2;
     } else if start > 0 && start < bytes.len() && bytes[start] == b'\\' && bytes[start - 1] == 0x1b
@@ -149,10 +159,10 @@ pub fn append_shell_output(current: &str, chunk: &str, max_bytes: usize) -> (Str
             }
         }
     }
-    while start < combined.len() && !combined.is_char_boundary(start) {
+    while start < text.len() && !text.is_char_boundary(start) {
         start += 1;
     }
-    (combined[start..].to_owned(), true)
+    &text[start..]
 }
 
 #[derive(Clone, Debug, PartialEq)]
