@@ -6,7 +6,7 @@ import { Session } from "@opencode/schema/session"
 import { DateTime, Effect } from "effect"
 import { canArmMissionGoal, hasSettledWork } from "./delivery-decision"
 import {
-  beforeArming, confirmsCreation, currentDispatch, goalReadback, inheritedPause, lostRestartResume, matchesArming, matchesDispatch,
+  beforeArming, confirmsCreation, currentDispatch, goalReadback, lostRestartResume, matchesArming, matchesDispatch,
   MISSION_GOAL_RESTART_REASON, observedPass, observedPassID, pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
 } from "./goal-observation"
 import { buildGoalObjective, MISSION_MAX_RESTART_RESUMES } from "./runtime-format"
@@ -114,6 +114,14 @@ export function goalSnapshot(mission: MissionDocV3, goal: Goal.State | null, upd
   }
 }
 
+function foreignActiveGoal(mission: MissionDocV3, live: Goal.State, adoptActive = false) {
+  const saved = mission.goal
+  if (saved?.goalID) return saved.goalID !== live.id
+  if (saved?.armingAt !== undefined) return !matchesArming(live, saved)
+  if (saved?.armingPreviousID === live.id) return true
+  return !adoptActive && beforeArming(mission, live)
+}
+
 export class MissionGoalBridge {
   private readonly goalRpc: ReturnType<typeof createGoalRpc>
 
@@ -142,8 +150,8 @@ export class MissionGoalBridge {
     )
   }
 
-  async observeActivation(mission: MissionDocV3, live: Goal.State): Promise<ArmGoalResult> {
-    if (mission.autonomy) return { mission, armed: false, changed: false }
+  async observeActivation(mission: MissionDocV3, live: Goal.State, adoptActive = false): Promise<ArmGoalResult> {
+    if (mission.autonomy || foreignActiveGoal(mission, live, adoptActive)) return { mission, armed: false, changed: false }
     // updatedAt advances with each round. Restrict the ID now but apply
     // the command window only when the actual activation event arrives.
     const saved = mission.goal
@@ -193,6 +201,7 @@ export class MissionGoalBridge {
     mission: MissionDocV3,
     prefetchedLive?: Goal.State | null | "unavailable",
     recovery?: { boot?: string },
+    adoptActive = false,
   ): Promise<ArmGoalResult> {
     if (this.signal?.aborted || !canArmMissionGoal(mission)) return { mission, armed: false, changed: false }
     const sessionID = mission.sessionID!
@@ -202,8 +211,13 @@ export class MissionGoalBridge {
         live = await this.readGoal(sessionID)
       }
       if (live === "unavailable" || this.signal?.aborted) return { mission, armed: false, changed: false }
-      if (live?.status === "active") return { ...await this.observeActivation(mission, live), observedGoalID: live.id }
-      if (inheritedPause(mission, live)) return { mission, armed: false, changed: false }
+      if (live?.status === "active") {
+        if (foreignActiveGoal(mission, live, adoptActive)) return { mission, armed: false, changed: false }
+        return { ...await this.observeActivation(mission, live, adoptActive), observedGoalID: live.id }
+      }
+      if (live?.status === "paused" && !(!recovery && mission.goal?.goalID === live.id) && beforeArming(mission, live)) {
+        return { mission, armed: false, changed: false }
+      }
       return this.dispatchGoal(mission, sessionID, live, recovery)
     })
     return settled ? { ...result, mission: settled } : result
@@ -348,9 +362,13 @@ export class MissionGoalBridge {
   ) {
     const { action } = control
     if (!mission.sessionID || live === undefined) return mission.goal
-    // Pausing the Mission must not bind a Goal excluded at admission.
-    if (action === "pause" && mission.goal?.armingAt === undefined && live?.status !== "active"
-      && beforeArming(mission, live)) return mission.goal
+    // Pausing or stopping must not control or bind an excluded or unrelated Goal.
+    const shell = Boolean(activeRun(mission)?.shell)
+    const noCoordinatorPass = mission.status === "idle" || mission.status === "draft" || hasSettledWork(mission)
+    if (action === "pause" && (noCoordinatorPass || (live?.status === "active"
+      ? foreignActiveGoal(mission, live)
+      : !(mission.goal?.goalID && live?.id === mission.goal.goalID) && beforeArming(mission, live)))) return mission.goal
+    if (action === "stop" && live && !this.canClear(mission, live) && (shell || beforeArming(mission, live))) return mission.goal
     const settled = (goal: Goal.State | null) => !goal || goal.status === "complete"
       || (action === "pause" ? goal.status === "paused" : goal.id !== live?.id || !this.canClear(mission, goal))
     if (settled(live)) return goalSnapshot(mission, live, this.now(), action === "stop" ? "cleanup" : undefined)
@@ -362,7 +380,7 @@ export class MissionGoalBridge {
     if (observed === "unavailable" || !settled(observed)) {
       throw new MissionStoreError("conflict", `Mission ${mission.id} could not ${action}`)
     }
-    const snapshot = goalSnapshot(mission, action === "stop" && observed?.id !== live?.id ? null : observed, this.now())
+    const snapshot = goalSnapshot(mission, observed?.id !== live?.id ? null : observed, this.now())
     // Preflight may be the first sighting of the active queued opening.
     if (action === "pause" && live && observed?.id === live.id && !snapshot.issued && openingBinding(mission, live)) {
       return { ...snapshot, openingOnly: true }
@@ -453,7 +471,11 @@ export class MissionGoalBridge {
       // Retire the retry without replacing the command proof with a passive
       // observation. A delayed activation may still identify the reported pass.
       const unbound = "armingAt" in pending && !cur.goal?.armingID && unconfirmedDispatch(cur)
-      return { ...cur, pendingGoalClear: undefined, goal: unbound ? cur.goal : goalSnapshot(cur, observed, this.now()) }
+      const foreign = observed && (beforeArming(cur, observed) || ("goalID" in pending && observed.id !== pending.goalID))
+      return {
+        ...cur, pendingGoalClear: undefined,
+        goal: unbound ? cur.goal : goalSnapshot(cur, foreign ? null : observed, this.now()),
+      }
     }, "retry")
   }
 }

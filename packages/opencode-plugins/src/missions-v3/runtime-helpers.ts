@@ -145,8 +145,9 @@ export class MissionNativeBridge {
     mission: MissionDocV3,
     prefetchedLive?: Goal.State | null | "unavailable",
     recovery?: { boot?: string },
+    adoptActive = false,
   ): Promise<ArmGoalResult> {
-    return this.goalBridge.armGoal(mission, prefetchedLive, recovery)
+    return this.goalBridge.armGoal(mission, prefetchedLive, recovery, adoptActive)
   }
 
   readControlGoal(mission: MissionDocV3) {
