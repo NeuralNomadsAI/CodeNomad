@@ -76,8 +76,8 @@ test('mobile Preferences admits only the private read of memory settings',async(
   assert(!await smoke.request(req(origin,'private=fixture','GET','entries')))
   assert(!await workspacePolicy({origin,project}).request(req(origin,'private=fixture')))
 })
-test('mobile Preferences smoke admits only queryless bodyless GET /api/push/status',async()=>{
-  const p=workspacePolicy({origin,project,smoke:true,mobilePreferences:true})
+test('mobile Preferences smoke admits only queryless bodyless GET /api/push/status with explicit pushStatus opt-in',async()=>{
+  const p=workspacePolicy({origin,project,smoke:true,mobilePreferences:true,pushStatus:true})
   const req=({base=origin,cookie='private=fixture',method='GET',route='/api/push/status',raw=null,json=null}={})=>({
     url:()=>`${base}${route}`,method:()=>method,allHeaders:async()=>({cookie}),
     postDataBuffer:()=>raw,postDataJSON:()=>json,
@@ -98,10 +98,10 @@ test('mobile Preferences smoke admits only queryless bodyless GET /api/push/stat
     assert(!await p.request(req({raw,json:null})))
   assert(!p.allows('GET','/api/push/status',{}))
   assert(!p.allows('GET','/api/push/status',null,{query:new URLSearchParams('a=1')}))
-  for(const options of [{},{smoke:true},{mobilePreferences:true},{mobilePreferences:true,subsessions:true},
+  for(const options of [{},{smoke:true},{mobilePreferences:true},{smoke:true,mobilePreferences:true},
+    {smoke:true,mobilePreferences:true,pushStatus:false},{mobilePreferences:true,subsessions:true},
     {smoke:true,mobilePreferences:true,androidPrompt:'private Android fixture text'},
-    {smoke:true,mobilePreferences:true,menuPrompt:'fixture prompt'},
-    {smoke:true,mobilePreferences:true,missions:true}])
+    {smoke:true,mobilePreferences:true,menuPrompt:'fixture prompt'}])
     assert(!await workspacePolicy({origin,project,...options}).request(req()),JSON.stringify(options))
 })
 test('mobile launcher folder browse admits only bounded GET /api/filesystem reads',async()=>{
