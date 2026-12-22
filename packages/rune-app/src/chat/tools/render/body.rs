@@ -2,7 +2,7 @@ use super::super::format::{header_parts, input_json, output, path, split_tool_ti
 use super::super::{
     Tool, apply_patch, children,
     clipboard::{Section, copy},
-    diagnostics, duration, execute, question, search, string, task, todo,
+    diagnostics, duration, execute, question, search, shell, string, task, todo,
 };
 use super::chrome::{self, HeaderSpec, push_section, render_error};
 use super::output_section::{self, OutputContext};
@@ -124,7 +124,24 @@ pub(super) fn render_body(
     };
     let mut parts = [""; 4];
     let pending = matches!(tool.status.as_str(), "pending" | "streaming");
-    let lang = output(tool, &mut parts);
+    // Root session cards only: child-session cards can run in another directory, and
+    // composer `!` shells are unchanged.
+    let root_agent_shell = !nested && !user_shell && shell::matches(tool);
+    let live_shell_text = (root_agent_shell && !pending)
+        .then(|| {
+            s.transcript_display.live_shells.tail(
+                key,
+                tool,
+                document::search_limit_for(s, key, query),
+            )
+        })
+        .flatten();
+    let lang = if root_agent_shell {
+        parts = shell::output_with_live(tool, live_shell_text);
+        "bash"
+    } else {
+        output(tool, &mut parts)
+    };
     if is_task {
         parts[0] = task::output(tool, task_delivery.as_ref().and_then(|d| d.report));
     } else if tool.name == "skill" && tool.status != "completed" {

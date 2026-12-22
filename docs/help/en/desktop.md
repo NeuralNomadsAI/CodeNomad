@@ -48,7 +48,9 @@ For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG`
 
 Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. Tabs, drafts and layout are saved per window. Clearing startup state removes those saved items from this window and preserves CodeNomad configuration and OpenCode conversations. Save any important unsent draft elsewhere first.
 
-Each project tab restores its own right-panel selection, Files mode and Mission reader/selection, including duplicate tabs for the same conversation. For saved pages, see [Browser previews and SideCars](browser-sidecars.md#session-browser).
+Each project tab restores its own right-panel selection, Files mode and Mission reader/selection, including duplicate tabs for the same conversation.
+
+Clearing startup state or turning off restoration removes the history of closed [web previews](browser-sidecars.md#session-browser) across the profile’s open windows. Previews still open keep their pages and navigation history.
 
 Startup controls in **Settings** use the window that opened it, or the most recently used window if the opener is closed or unknown. The controls show the current window's values before applying edits. To configure a specific window or project's Location, open **Settings** from it. When **Settings** reopens at launch, project controls reconnect after the project opens. For an ambiguous folder open in several tabs, reopen **Settings** from the intended tab.
 

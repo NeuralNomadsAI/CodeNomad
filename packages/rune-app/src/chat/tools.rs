@@ -19,6 +19,7 @@ mod edit;
 mod execute;
 mod execute_output;
 mod format;
+pub(in crate::chat) mod live_shell;
 mod question;
 mod read;
 mod render;

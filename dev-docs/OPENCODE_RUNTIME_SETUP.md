@@ -127,6 +127,59 @@ The prefix lock is acquired by exclusive creation. A competing installer receive
 
 `install/plan.rs` verifies launcher identity before treating an existing command as managed. For a foreign command that runs, the fallback comparison recognizes exact numeric releases and numbered `0.0.0-beta-*` builds below the minimum. The numeric release check excludes build metadata (`packages/server-rs/src/opencode/install/package.rs`), so a foreign `2.4.1+build` on PATH keeps precedence over the managed fallback even though daemon admission rejects that version. An occupied command name or unwritable user prefix blocks installation. Probe results follow file identity; a timeout remains unknown for 60 seconds and an explicit Check bypasses the cache. `install/mod.rs` confines probes to an owned process group.
 
+#### The OpenCode update button appeared but the version stayed the same
+
+Follow `/api/opencode/update` on the **server selected in OpenCode settings**.
+For a saved server the host sees `/api/backends/{id}/api/opencode/update`.
+Check `currentVersion` for the installed executable and `daemonVersion` for
+the [running service](#shared-service-actions). The [button](../packages/rune-app/src/settings/opencode/view.rs)
+requires a usable offer: check `canUpgrade`, the binary path and any
+[status error](../crates/codenomad-client/src/settings/opencode_status.rs).
+Trace the click by **who issued each GET**. Two ordinary status reads and
+zero POSTs can occur even when the offer check stopped at `/api/meta`:
+
+- The first GET supplied the button. On a failed check,
+  [`Install::record`](../packages/rune-app/src/settings/opencode/install.rs)
+  saves a diagnostic even when it has no status. When the open section
+  consumes it, [`Status::read`](../packages/rune-app/src/settings/opencode/poll.rs)
+  requests [display status](../packages/rune-app/src/settings/opencode/service.rs)
+  again. This GET and the offer check's [status GET](../crates/codenomad-client/src/settings/opencode_status.rs)
+  use the same URL without `recheck=1`.
+- [Switching servers](../packages/rune-app/src/settings/opencode.rs) during
+  the local metadata request cancels the check. [Returning to the local target](../packages/rune-app/src/settings/opencode/remote_recovery_tests/host_support_and_switching.rs)
+  starts a new status read for that visit.
+
+1. **The offer check stops at metadata.** After a click, [`opencode_offer`](../crates/codenomad-client/src/settings/opencode_actions.rs)
+   checks the target before reading status again. A paired browser with
+   `localRequest: false` needs a live server identity matching
+   [`/api/meta`](../crates/codenomad-client/src/settings/info.rs), API contract
+   1 and `opencode-admin`. A saved-server relay uses
+   [server attestation](../crates/codenomad-client/src/catalog/meta.rs).
+2. **Metadata passed but the write stopped.** Follow the status GET inside
+   `opencode_offer`. Check that it succeeded and still offers an upgrade.
+   Compare the [offer](../packages/rune-app/src/settings/opencode/install.rs)
+   at the click with that response: binary path, installed and offered
+   versions, shared or foreign installation and any legacy replacement.
+   In the [preference tests](../packages/rune-app/src/settings/preferences/tests/opencode.rs),
+   a different offered version updates the diagnostic and stops the write.
+   With the section open, the display refresh can then be the third GET.
+   Closing Preferences during the check or losing the connection after a
+   matching response also prevents the POST.
+3. **One POST, then `GET /api/opencode/update?recheck=1`.** The same tests drop the POST reply.
+   The action reports failure, yet the fresh read finds the installed version.
+   Check that read before another attempt. If the section stays open, it
+   can follow the recheck with another ordinary display GET.
+   For a [502 from a saved server](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_relay.rs),
+   `upgrade_failed` keeps the connection usable and permits the reread.
+   A relay classified as unreachable needs a fresh connection proof first.
+
+The [browser fixture](../packages/rune-app/fixtures/providers-web-fixture.mjs)
+takes the Web bundle path and `--remote-opencode` or `--local-opencode`.
+Both [cases](../packages/rune-app/fixtures/providers-web/checks-runtime-sections.mjs)
+close Settings while the [simulated install](../packages/rune-app/fixtures/providers-web/server.mjs)
+is pending. The recheck runs while Settings is closed. Reopening the section
+adds one GET and shows the installed version. Only the local case reads logs.
+
 ### Older OpenCode installations
 
 `install/legacy.rs` identifies an `opencode-ai` npm launcher by package and command identity. Replacement requires explicit confirmation of the displayed path and version, checked again under the prefix lock. On Windows the installer checks package images for use before removal. Partial removal or failure to install after removal has its own diagnostic. Shared OpenCode data stays in OpenCode's storage.
@@ -142,6 +195,36 @@ Troubleshooting's **Restart OpenCode service** runs immediately on click and can
 Reload is a separate, capability-checked native `POST /api/location/reload`. It rebuilds loaded Locations, cancels pending Forms and permissions, closes interactive PTY terminals and preserves session history. In OpenCode 2.4.5, background Shell commands owned by the persistent process daemon survive reload. Reload tears down Location-owned commands, including fallback spawns when that daemon is unavailable ([OpenCode `shell.ts` teardown](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L692-L721) and [spawn paths](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L947-L961)). Never use reload as an automatic watcher fallback or restart as part of a status check.
 
 The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A selected WSL executable can be launched at login by the separate [Windows login-start adapter](#start-opencode-at-login).
+
+#### Reload OpenCode configuration is missing
+
+Start with the command's location. [Config Files → **Reload**](../packages/rune-app/src/settings/config_files/view.rs)
+rereads one file and [asks before replacing a draft](../packages/rune-app/src/settings/config_files/tests.rs).
+The shared service action lives under **OpenCode → Troubleshooting**.
+
+The section opens on local HTTP, direct HTTPS and the tunnel. On the two HTTPS
+channels `GET /api/meta` reports `localRequest: false`, which hides only the
+host's log viewer; the [remote catalog](../packages/server-rs/src/auth/remote/tests.rs)
+admits the update, service and login-start routes.
+
+1. **The button is missing.** Check the selected
+   server's `GET /api/opencode/update`. The [view](../packages/rune-app/src/settings/opencode/view.rs)
+   offers **Reload OpenCode configuration** only with `canReload: true`.
+   [Status discovery](../packages/server-rs/src/opencode/update.rs) requires
+   both a [host lifecycle](../packages/server-rs/src/opencode/connection.rs)
+   and reload support on the running daemon.
+2. **The button is disabled.** Check for a failed status read, an offline
+   target or a pending check, install or service action.
+   [Dispatch](../packages/rune-app/src/settings/opencode/poll.rs) rechecks
+   the selected connection before [sending `{"reload": true}`](../packages/rune-app/src/settings/opencode/service.rs).
+   For a 502, follow [service discovery](#two-reloads-and-a-restart).
+
+Use the [browser fixture](#the-opencode-update-button-appeared-but-the-version-stayed-the-same)
+to compare section access and log visibility. In the
+[native inline test](../packages/rune-app/src/settings/web_tests/remote_and_sidecars.rs),
+`localRequest: false` still permits the status read while the log viewer
+stays hidden. The [dispatch test](../packages/rune-app/src/settings/opencode/tests.rs)
+exercises the button against a simulated service.
 
 #### Two reloads and a restart
 

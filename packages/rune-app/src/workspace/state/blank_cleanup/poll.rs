@@ -1,5 +1,5 @@
 use super::super::super::hooks;
-use super::super::{State, Tx, Ui};
+use super::super::{State, Tx, Ui, cleanup};
 use super::{InFlight, Step, Sweep, locally_protected};
 use crate::{
     backend::Backend,
@@ -37,30 +37,6 @@ fn sweep_current(ui: &Ui, index: usize, s: &State, sweep: &Sweep) -> bool {
     l.connection
         .as_ref()
         .is_some_and(|conn| conn.client.same_connection(&sweep.backend.client))
-}
-
-fn remove_deleted_session(ui: &mut Ui, _owner_index: usize, s: &mut State, session_id: &str) {
-    for (index, entry) in ui.entries.iter_mut().enumerate() {
-        entry.idle_markers.remove(session_id);
-        if index == ui.active {
-            if let Some(l) = s.screen.launcher_mut() {
-                let before = l.sessions.len() + l.linked.rows.len();
-                l.sessions.retain(|row| row.id != session_id);
-                l.linked.rows.retain(|row| row.id != session_id);
-                l.listed_sessions.remove(session_id);
-                l.search_results.forget_session(session_id);
-                l.visits.forget(&[session_id.to_owned()]);
-                if l.sessions.len() + l.linked.rows.len() != before {
-                    l.bump_sessions_revision();
-                }
-            }
-        } else {
-            entry.sessions.retain(|row| row.id != session_id);
-            entry.linked.rows.retain(|row| row.id != session_id);
-            entry.listed_sessions.remove(session_id);
-            entry.visits.forget(&[session_id.to_owned()]);
-        }
-    }
 }
 
 fn spawn_step(
@@ -112,7 +88,7 @@ fn spawn_step(
 pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx) -> bool {
     let mut changed = false;
     let mut toasts: Vec<(Backend, usize)> = Vec::new();
-    let mut removed: Vec<(usize, String)> = Vec::new();
+    let mut removed = Vec::new();
     let mut unauthorized: Vec<Backend> = Vec::new();
 
     for index in 0..ui.entries.len() {
@@ -172,7 +148,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx
                     }
                     Step::Dispatch => {
                         sweep.deleted_count += 1;
-                        removed.push((index, in_flight.session_id));
+                        removed.push((sweep.backend.clone(), in_flight.session_id));
                         changed = true;
                     }
                 },
@@ -215,8 +191,8 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx
         }
     }
 
-    for (index, session_id) in removed {
-        remove_deleted_session(ui, index, s, &session_id);
+    for (source, session_id) in removed {
+        cleanup::remove_cleaned_session_in(s, Some(ui), &source, &session_id);
     }
     for (backend, count) in toasts {
         let key = if count == 1 {

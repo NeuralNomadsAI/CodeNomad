@@ -66,6 +66,7 @@ impl Display {
             .saturating_add(self.children.retained_bytes())
             .saturating_add(self.task_deliveries.borrow().retained_bytes())
             .saturating_add(live_ansi)
+            .saturating_add(self.live_shells.retained_bytes())
             .saturating_add(self.active.task_anchors_bytes())
             .saturating_add(self.saved_sessions_bytes())
             .saturating_add(self.timeline.evictable_outline_bytes(active_outline_ptr))
@@ -87,6 +88,7 @@ impl Display {
             .saturating_add(self.children.retained_bytes())
             .saturating_add(self.task_deliveries.borrow().retained_bytes())
             .saturating_add(live_ansi)
+            .saturating_add(self.live_shells.retained_bytes())
             .saturating_add(self.active.retained_bytes())
             .saturating_add(self.saved_sessions_bytes())
             .saturating_add(self.timeline.outline_retained_bytes(seen_outlines))
@@ -131,6 +133,7 @@ impl Display {
         self.diffs = Default::default();
         self.stream = StreamRender::default();
         self.live_ansi.get_mut().clear();
+        self.live_shells.clear();
         self.children.clear();
         self.task_deliveries.get_mut().clear();
         self.tool_clock.reset();
@@ -165,6 +168,7 @@ impl Display {
         self.children.clear();
         self.pictures.clear();
         self.tool_clock.reset();
+        self.live_shells.clear();
     }
 
     #[cfg(test)]
@@ -200,6 +204,7 @@ impl Display {
         self.search_highlight = None;
         self.stream = StreamRender::default();
         self.live_ansi.get_mut().clear();
+        self.live_shells.clear();
         self.children.clear();
         self.task_deliveries.get_mut().clear();
         self.tool_clock.reset();
@@ -243,6 +248,7 @@ impl Display {
             }
             self.stream = StreamRender::default();
             self.live_ansi.get_mut().clear();
+            self.live_shells.clear();
             self.children.clear();
             self.task_deliveries.get_mut().clear();
             self.tool_clock.reset();

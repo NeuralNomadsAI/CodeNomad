@@ -512,6 +512,7 @@ fn collect_deleted_subtree_with_captured(
 
 pub(super) fn apply_deleted_session(
     s: &mut State,
+    backend: &crate::backend::Backend,
     session_id: &str,
     return_focus: Option<String>,
     tx: &mut Tx,
@@ -523,8 +524,9 @@ pub(super) fn apply_deleted_session(
         .unwrap_or_default();
     let deleted_ids = collect_deleted_subtree_with_captured(s, session_id, captured);
     let deleted_set: HashSet<&str> = deleted_ids.iter().map(String::as_str).collect();
+    let source = backend.into();
     for id in &deleted_ids {
-        crate::preview::on_session_deleted(s, id);
+        crate::preview::on_session_deleted(s, id, &source);
     }
     let active_id = workspace::active_session(s).map(str::to_owned);
     let active = active_id

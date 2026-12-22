@@ -1,5 +1,6 @@
-use super::{State, Tab, Ui};
-use crate::Phase;
+use super::{State, Tab, Ui, strip};
+use crate::{Phase, backend::Backend, preview};
+use codenomad_client::http::ServerSource;
 
 /// Shared local protection check across workspace tabs and closed tabs used by both
 /// manual and automatic blank-session cleanup sweeps.
@@ -118,53 +119,78 @@ pub(crate) fn session_cleanup_protected(s: &State, project_id: &str, session_id:
     session_protected_in_workspace(s, ui, session_id)
 }
 
-/// Removes a confirmed-deleted blank session from local session lists and visit history
-/// for every tab bound to `project_id`.
-pub(crate) fn remove_cleaned_session(s: &mut State, project_id: &str, session_id: &str) -> bool {
-    let mut removed = false;
-    let active_matches = s
-        .screen
-        .launcher()
-        .and_then(|l| l.project.as_ref())
-        .is_some_and(|p| p.id == project_id);
-    if active_matches && let Some(l) = s.screen.launcher_mut() {
-        let before_catalogue = l.sessions.len() + l.linked.rows.len();
-        let before = before_catalogue + l.search_results.rows.len();
+impl Ui {
+    pub(crate) fn tab_uses_server(&self, key: &str, source: &ServerSource) -> bool {
+        self.entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .and_then(|entry| entry.binding.as_ref())
+            .is_some_and(|binding| source.matches(binding))
+    }
+}
+
+pub(crate) fn remove_cleaned_session(s: &mut State, source: &Backend, session_id: &str) {
+    let mut ui = s.workspace.take();
+    remove_cleaned_session_in(s, ui.as_mut(), source, session_id);
+    s.workspace = ui;
+}
+
+/// Both sweeps verify the launcher connection before accepting the delete receipt.
+pub(super) fn remove_cleaned_session_in(
+    s: &mut State,
+    ui: Option<&mut Ui>,
+    source: &Backend,
+    session_id: &str,
+) {
+    if source.client.server_identity_mismatch()
+        || !s
+            .screen
+            .launcher()
+            .and_then(|l| l.connection.as_ref())
+            .is_some_and(|current| {
+                current.base == source.base && current.client.same_connection(&source.client)
+            })
+    {
+        return;
+    }
+    let server = ServerSource::from(source);
+    if let Some(ui) = ui {
+        for (index, entry) in ui.entries.iter_mut().enumerate() {
+            let matches = match &entry.binding {
+                Some(target) => server.matches(target),
+                None => strip::matches_launcher_host(entry, s),
+            };
+            if !matches {
+                continue;
+            }
+            preview::on_catalogue_session_deleted(
+                s,
+                session_id,
+                &entry.key,
+                entry.binding.as_ref().unwrap_or(source),
+            );
+            entry.idle_markers.remove(session_id);
+            if index != ui.active {
+                entry.sessions.retain(|row| row.id != session_id);
+                entry.linked.rows.retain(|row| row.id != session_id);
+                entry.listed_sessions.remove(session_id);
+                entry.visits.forget(&[session_id.to_owned()]);
+            }
+        }
+    } else {
+        preview::on_session_deleted(s, session_id, &server);
+    }
+    if let Some(l) = s.screen.launcher_mut() {
+        let before = l.sessions.len() + l.linked.rows.len();
         l.sessions.retain(|row| row.id != session_id);
         l.linked.rows.retain(|row| row.id != session_id);
         l.listed_sessions.remove(session_id);
         l.search_results.forget_session(session_id);
         l.visits.forget(&[session_id.to_owned()]);
-        if l.sessions.len() + l.linked.rows.len() != before_catalogue {
+        if l.sessions.len() + l.linked.rows.len() != before {
             l.bump_sessions_revision();
         }
-        if l.sessions.len() + l.linked.rows.len() + l.search_results.rows.len() != before {
-            removed = true;
-        }
     }
-    if let Some(ui) = &mut s.workspace {
-        let active = ui.active;
-        for (index, entry) in ui.entries.iter_mut().enumerate() {
-            if index == active {
-                if active_matches {
-                    entry.idle_markers.remove(session_id);
-                }
-                continue;
-            }
-            if entry.project.as_ref().is_some_and(|p| p.id == project_id) {
-                entry.idle_markers.remove(session_id);
-                let before = entry.sessions.len() + entry.linked.rows.len();
-                entry.sessions.retain(|row| row.id != session_id);
-                entry.linked.rows.retain(|row| row.id != session_id);
-                entry.listed_sessions.remove(session_id);
-                entry.visits.forget(&[session_id.to_owned()]);
-                if entry.sessions.len() + entry.linked.rows.len() != before {
-                    removed = true;
-                }
-            }
-        }
-    }
-    removed
 }
 
 fn entry_protects_session(ui: &super::Ui, entry: &super::Entry, session_id: &str) -> bool {

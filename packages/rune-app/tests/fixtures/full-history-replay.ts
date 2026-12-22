@@ -83,12 +83,16 @@ createServer(async (req, res) => {
     const signal = AbortSignal.timeout(90_000)
     const start = performance.now()
     try {
+      const layout = req.headers["x-codenomad-outline-tools"] === "1" ? "tools" : true
       const result = url.pathname.endsWith("/outline")
-        ? await readSessionOutline(source, session.scope, body.cursor, signal, -1, body.known, true)
+        ? await readSessionOutline(source, session.scope, body.cursor, signal, -1, body.known, layout)
         : await readNavigationWindow(source, session.scope, body.target, signal, true)
       const value = result.status === "window" ? { ...result, messages: result.messages.map(scrub) } : result
-      const kind = body.target?.kind ?? (body.known?.length ? "cached outline" : "cold outline")
-      console.log(`${kind}: ${result.status}, ${Math.round(performance.now() - start)} ms`)
+      const kind = body.target?.kind ?? (body.known?.length ? "with checkpoints" : "cold")
+      const counts = result.status === "outline"
+        ? `, ${result.checkpoints.filter(c => !c.changed).length} unchanged ranges, ${result.entries.length} entries`
+        : ""
+      console.log(`${kind}: ${result.status}${counts}, ${Math.round(performance.now() - start)} ms`)
       return reply(res, value, req.headers["x-codenomad-history-placement"] ? session.stamp : undefined)
     } finally { source.close() }
   } catch (error) {

@@ -7,6 +7,7 @@ mod sync_tests;
 #[cfg(test)]
 mod tests;
 mod view;
+mod window;
 #[cfg(test)]
 mod window_tests;
 
@@ -32,6 +33,7 @@ use sync::{
     summary_from_thread,
 };
 pub(crate) use view::{direct_entry, entry, layers, open_inbox};
+pub(crate) use window::shutdown;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum View {
@@ -81,6 +83,8 @@ pub(crate) struct Host {
     pub(super) filter: theme::Filter,
     pub(super) viewport: (f32, f32),
     pub(super) floating: FloatingWindow,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    native: window::NativeWindow,
     pub(super) bound: Option<Backend>,
     pub(super) generation: u64,
     pub(super) threads: Vec<DirectThreadSummary>,
@@ -123,6 +127,8 @@ impl Default for Host {
             filter: theme::Filter::All,
             viewport: (0.0, 0.0),
             floating: FloatingWindow::default(),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            native: window::NativeWindow::default(),
             bound: None,
             generation: 0,
             threads: Vec::new(),
@@ -160,8 +166,12 @@ pub(crate) fn is_open(s: &State) -> bool {
     s.shell.direct.opened
 }
 
+pub(crate) fn blocks_shell_shortcuts(s: &State) -> bool {
+    s.shell.direct.opened && !window::is_hosting(s)
+}
+
 pub(crate) fn is_composing(s: &State) -> bool {
-    s.shell.direct.opened
+    blocks_shell_shortcuts(s)
         && matches!(s.shell.direct.view, View::Thread(_))
         && s.shell
             .direct
@@ -418,11 +428,14 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
             if active_backend(s).is_some() {
                 s.shell.direct.list_dirty = true;
             }
+            window::open_or_focus(s, tx);
             if let Some(tid) = target.thread_id {
-                open_thread(s, tid, tx);
+                open_thread_with_focus(s, tid, !window::is_hosting(s), tx);
             } else {
                 s.shell.direct.view = View::Inbox;
-                tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
+                if !window::is_hosting(s) {
+                    tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
+                }
                 tx.instant();
             }
         }
@@ -432,9 +445,11 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
                 if active_backend(s).is_some() {
                     s.shell.direct.list_dirty = true;
                 }
-                open_thread(s, tid, tx);
+                window::open_or_focus(s, tx);
+                open_thread_with_focus(s, tid, !window::is_hosting(s), tx);
             } else {
                 s.shell.direct.opened = false;
+                window::hide(s);
                 crate::shell::notifications::open_history(s, tx);
             }
         }
@@ -442,6 +457,10 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
 }
 
 pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {
+    open_thread_with_focus(s, thread_id, true, tx);
+}
+
+fn open_thread_with_focus(s: &mut State, thread_id: String, focus_back: bool, tx: &mut Tx) {
     if s.shell
         .direct
         .thread_in_flight
@@ -459,7 +478,9 @@ pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {
     if active_backend(s).is_some() {
         s.shell.direct.thread_dirty = Some(thread_id);
     }
-    tx.focus_when_shown(theme::BACK_KEY, tx.focus_visible());
+    if focus_back && !view::is_split_active(s) {
+        tx.focus_when_shown(theme::BACK_KEY, tx.focus_visible());
+    }
     tx.instant();
 }
 
@@ -475,7 +496,7 @@ pub(super) fn back_to_inbox(s: &mut State, tx: &mut Tx) {
     s.shell.direct.read_wake_sent.borrow_mut().take();
     if let Some(id) = prev {
         tx.focus_when_shown(format!("direct-thread-row-{id}"), tx.focus_visible());
-    } else {
+    } else if !window::is_hosting(s) {
         tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
     }
     tx.instant();

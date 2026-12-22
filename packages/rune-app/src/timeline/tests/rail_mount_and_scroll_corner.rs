@@ -500,3 +500,84 @@ fn rail_reaches_bottom_beside_composer_and_hosts_scroll_corner() {
         "scroll corner bottom must align with composer footer bottom: corner={corner_r:?}, footer={footer_r:?}"
     );
 }
+
+#[test]
+fn outline_scan_waits_for_installed_window_while_keeping_cached_outline_visible() {
+    let (base, server) = spawn_outline_server("ses-defer", "hist-1");
+    let backend = backend_for(&base, "ses-defer");
+    let mut s = crate::init();
+    s.messages = vec![user("row-0")];
+    let (reader, _lane) = crate::chat::reader::Reader::open();
+    s.reader = Some(reader);
+    let cached = Arc::new(Outline {
+        entries: vec![
+            serde_json::from_value(json!({
+                "id": "cached-0",
+                "seq": 1,
+                "type": "user",
+                "tools": 0,
+                "reasoning": 0,
+                "text": 1
+            }))
+            .unwrap(),
+            serde_json::from_value(json!({
+                "id": "row-0",
+                "seq": 2,
+                "type": "user",
+                "tools": 0,
+                "reasoning": 0,
+                "text": 1
+            }))
+            .unwrap(),
+        ],
+        total: 2,
+        cacheable: true,
+        saved: None,
+    });
+    let t = owner(&mut s);
+    t.width = 900.0;
+    t.online = true;
+    t.refresh = true;
+    t.backend = Some(backend);
+    t.outline = Some(cached);
+    t.index_changed = true;
+
+    let mut rt = Runtime::new(s, view, (1280.0, 720.0), Env::new(false, 1.0));
+    rt.update(|s, tx| {
+        poll(s, tx);
+        assert!(
+            owner(s).markers.iter().any(|m| m.message == "cached-0"),
+            "cached outline must remain visible while the authoritative window loads"
+        );
+        assert!(
+            owner(s).scan.is_none() && owner(s).refresh,
+            "outline network scan must defer until the reader installs its authoritative window"
+        );
+        s.reader.as_mut().unwrap().install(false);
+        s.phase = crate::Phase::Ready;
+        poll(s, tx);
+        assert!(
+            owner(s).scan.is_some(),
+            "outline scan must start immediately once the authoritative window is installed"
+        );
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !owner(&mut rt.state)
+        .markers
+        .iter()
+        .any(|m| m.message == "hist-1")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "deferred outline scan did not complete after window installation"
+        );
+        rt.update(|s, tx| {
+            poll(s, tx);
+        });
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    server
+        .join()
+        .expect("mock outline server must finish cleanly");
+}

@@ -24,9 +24,8 @@ use crate::{
 };
 pub use opencode_actions::{
     BinaryValidation, InstallError, LoginStartError, LoginStartState, OpenCodeLogs,
-    install_opencode, install_opencode_checked, local_opencode_offer, opencode_local,
-    opencode_login_start, opencode_logs, opencode_offer, set_opencode_login_start,
-    validate_opencode_binary,
+    install_opencode, install_opencode_checked, opencode_login_start, opencode_logs,
+    opencode_offer, set_opencode_login_start, validate_opencode_binary,
 };
 pub use opencode_status::{
     LegacyReplacement, OpenCodeStatus, opencode_status, parse_legacy_replacement,

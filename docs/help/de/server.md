@@ -8,14 +8,14 @@ Browser- und Mobilzugriff verlagern die Ausführung nicht vom Host.
 
 1. Entpacken Sie das vollständige Serverarchiv oder [bauen Sie den Server aus dem Quellcode](support.md#build-from-source) und legen Sie `public/` (WebAssembly-Oberfläche) und `plugins/` (mitgelieferte OpenCode-Plug-ins) neben `codenomad-rs` ab. Zum Ausführen von `codenomad-rs` ist auf dem Host keine Node.js-Laufzeit erforderlich.
 2. Stellen Sie Git im **PATH des Backend-Prozesses** bereit. Git allein in WSL genügt für ein Windows-Backend nicht.
-3. Installieren oder wählen Sie OpenCode: **2.4.2** ist das erforderliche Minimum (**2.6.6** empfohlen). Siehe [OpenCode-Einrichtung](opencode.md).
+3. Installieren oder wählen Sie OpenCode: **2.4.2** ist das erforderliche Minimum (**2.6.7** empfohlen). Siehe [OpenCode-Einrichtung](opencode.md).
 4. Wählen Sie den Startordner des Servers oder übergeben Sie `--workspace-root` ausdrücklich.
 
 Ohne Git bleiben Unterhaltungen nur im ausdrücklich geöffneten physischen Ordner verfügbar; Git- und Worktree-Vorgänge schlagen fehl. Installieren Sie Git und starten Sie das Backend nach einer PATH-Änderung neu. Das Arbeitsbereichs-Stammverzeichnis begrenzt Öffnen/Durchsuchen, nicht Agentenausführung: siehe [Sicherheit](security.md).
 
 ## Ausführen oder installieren {#run}
 
-Wie Sie einen Headless-Server mit gekoppelten Geräten betreiben, erfahren Sie unter [Fernsteuerung](remote-control.md#headless-server).
+Wie Sie einen Headless-Server mit gekoppelten Geräten betreiben, erfahren Sie unter [Fernsteuerung](remote-control.md#headless-server) oder [Headless-Server im lokalen Netzwerk](remote-access.md#headless-local-network).
 
 Starten Sie die entpackte Programmdatei aus Ihrem Arbeitsbereichsverzeichnis über ihren vollständigen Pfad mit einem einmaligen lokalen Ersteinrichtungstoken. Ersetzen Sie den Beispielpfad unten; verwenden Sie in Windows PowerShell `& "C:\path\to\codenomad-rs.exe"`:
 
@@ -72,8 +72,8 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; Zeichen außer Buchstaben, Ziffern, `_` und `-` werden `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; einmaliges lokales Ersteinrichtungstoken mit 60 Sekunden Gültigkeit ausgeben. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; startet die Fernsteuerung ohne Passwort. Gibt einen einmalig nutzbaren Kopplungslink und einen QR-Code aus, wenn die Standardausgabe mit einem Terminal verbunden ist. |
-| `pair [--config <path>]` | `CLI_CONFIG` | Gibt einen neuen Kopplungslink für die Fernsteuerung und einen QR-Code aus. Führen Sie den Befehl im Terminal auf dem Host des laufenden Servers unter demselben Benutzerkonto und mit derselben Konfiguration wie `serve` aus. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Gibt einen einmal nutzbaren Einladungslink und einen QR-Code im Terminal aus. Standard: 7 Tage, zulässig: 1–30. |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | Gibt einen neuen einmaligen Kopplungslink und einen QR-Code im Terminal auf dem Host des laufenden Servers unter demselben Benutzerkonto aus. Nutzt standardmäßig den laufenden Fernsteuerungs-Tunnel oder ohne Tunnel die empfohlene direkte HTTPS-Adresse; `--address` wählt eine direkte HTTPS-Adresse und erzwingt auch bei laufendem Tunnel die direkte Kopplung. Verwenden Sie dieselbe Konfiguration wie bei `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Gibt einen einmal nutzbaren Tunnel-Einladungslink und einen QR-Code im Terminal aus. Standard: 7 Tage, zulässig: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | Listet Namen, Erstellungs- und Ablaufdaten, Nutzungsstatus und letzte Nutzung der Einladungen auf. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Widerruft eine Einladung. Mit `--with-devices` wird auch der Zugriff des damit gekoppelten Geräts widerrufen. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; umgeht die Passwortauthentifizierung nur bei Loopback-HTTP. Direktes HTTPS und OpenTunnel erfordern weiterhin ein gekoppeltes Gerät. Siehe [Sicherheit](security.md). |

@@ -1,0 +1,427 @@
+//! Direct channel cards, thread rows, filter bar, reply composer, and empty/status states.
+use super::{BADGE_HEIGHT, REPLY_INPUT_KEY, REPLY_SEND_KEY};
+use crate::{
+    Length, Space, TextRole,
+    button::{Button, ButtonSurface},
+    chip::{Chip, ChipTone},
+    icon_button::{IconButton, IconButtonProfile},
+    layout::{self, Layout},
+    shell::icons as shell_icons,
+    timeline::icons as timeline_icons,
+    tokens,
+};
+use rune::{El, TextStyle, Tx, col, icon, row, text};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    NeedsReply,
+}
+
+impl Filter {
+    pub const ALL: [Self; 2] = [Self::All, Self::NeedsReply];
+
+    pub const fn key_suffix(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::NeedsReply => "needs-reply",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryTone {
+    Failed,
+}
+
+pub fn filter_bar<S: 'static>(
+    group_label: &str,
+    active: Filter,
+    labels: [(Filter, &str); 2],
+    select: impl Fn(&mut S, Filter, &mut Tx) + Clone + 'static,
+) -> El {
+    crate::segmented::filter_bar(
+        "direct-filter-bar",
+        "direct-filter-",
+        group_label,
+        active,
+        labels,
+        Filter::key_suffix,
+        false,
+        select,
+    )
+}
+
+pub struct ThreadRow<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub label: Option<&'a str>,
+    pub title_is_agent: bool,
+    pub active: bool,
+    pub preview: &'a str,
+    pub time: &'a str,
+    pub unread_count: u32,
+    pub needs_reply: bool,
+    pub needs_reply_label: &'a str,
+    pub unread_aria: Option<String>,
+}
+
+pub fn thread_row<S: 'static>(
+    item: ThreadRow<'_>,
+    on_open: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let xxs = t.space(Space::Xxs).px();
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let md = t.space(Space::Md).px();
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+
+    let title_color = if item.title_is_agent {
+        t.color("message-assistant-border")
+    } else {
+        t.color("text-primary")
+    };
+    let mut top = row().full_width().center_y().gap(xs).min_w(0.0);
+    top = top.child(
+        text(item.title)
+            .font(t.with_weight(t.text(TextRole::Body), "font-weight-medium"))
+            .color(title_color)
+            .truncate()
+            .grow(1.0)
+            .min_w(0.0),
+    );
+    if let Some(lbl) = item.label {
+        top = top.child(
+            text(lbl)
+                .font(t.with_weight(t.text_tight(TextRole::Small), "font-weight-semibold"))
+                .color(t.color("message-assistant-border"))
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        );
+    }
+    if item.needs_reply {
+        top = top.child(
+            Chip::new(item.needs_reply_label)
+                .tone(ChipTone::AccentSolid)
+                .padding(xs, 0.0)
+                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .build()
+                .h(BADGE_HEIGHT)
+                .justify_center(),
+        );
+    }
+    if item.unread_count > 0 {
+        let count_text = if item.unread_count > 9 {
+            "9+".into()
+        } else {
+            item.unread_count.to_string()
+        };
+        let mut badge = Chip::new(count_text)
+            .tone(ChipTone::AccentSoft)
+            .padding(xs, 0.0)
+            .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0));
+        if let Some(aria) = item.unread_aria {
+            badge = badge.a11y_label(aria).hide_inner_text();
+        }
+        top = top.child(
+            badge
+                .build()
+                .min_w(BADGE_HEIGHT)
+                .h(BADGE_HEIGHT)
+                .justify_center(),
+        );
+    }
+
+    let bottom = row()
+        .full_width()
+        .center_y()
+        .gap(sm)
+        .min_w(0.0)
+        .child(
+            text(item.preview)
+                .font(t.text_tight(TextRole::Small))
+                .color(t.color("text-secondary"))
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            text(item.time)
+                .font(t.text_tight(TextRole::Small))
+                .color(t.color("text-muted")),
+        );
+
+    let bg = if item.active {
+        t.color("session-active-bg")
+    } else {
+        t.color("surface-canvas")
+    };
+    let open_act = Rc::new(on_open);
+    let open_press = open_act.clone();
+    col()
+        .key(format!("direct-thread-row-{}", item.id))
+        .full_width()
+        .px(md)
+        .py(sm)
+        .gap(xxs)
+        .fill(bg)
+        .hover(if item.active {
+            bg
+        } else {
+            t.color("surface-interactive-hover")
+        })
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+        .role("button")
+        .checked(item.active)
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true)
+        // Named from its content: a label would hide the badges, preview and time.
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| open_press(s, tx))
+        .on_key(crate::primitives::enter_or_space_action(open_act))
+        .child(top)
+        .child(bottom)
+}
+
+pub struct ChoiceAction<S> {
+    pub id: String,
+    pub label: String,
+    pub disabled: bool,
+    pub invoke: Box<dyn Fn(&mut S, &mut Tx)>,
+}
+
+pub struct MessageCard<'a, S> {
+    pub id: &'a str,
+    pub from_user: bool,
+    pub author: &'a str,
+    pub kind_badge: Option<&'a str>,
+    pub source_badge: Option<String>,
+    pub body: &'a str,
+    pub time: &'a str,
+    pub delivery: Option<(DeliveryTone, &'a str)>,
+    pub retry_label: Option<&'a str>,
+    pub retry_disabled: bool,
+    pub on_retry: Option<Box<dyn Fn(&mut S, &mut Tx)>>,
+    pub choices: Vec<ChoiceAction<S>>,
+}
+
+pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
+    let t = tokens(layout::dark());
+    let xxs = t.space(Space::Xxs).px();
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let md = t.space(Space::Md).px();
+    let (glyph, bg, accent) = if card.from_user {
+        (
+            &timeline_icons::USER,
+            crate::palettes::mix_oklab_color(
+                t.color("message-user-bg"),
+                0.5,
+                t.color("surface-canvas"),
+            ),
+            t.color("message-user-border"),
+        )
+    } else {
+        (
+            &timeline_icons::BOT,
+            t.color("surface-canvas"),
+            t.color("message-assistant-border"),
+        )
+    };
+    let author_icon = icon(glyph, t.length(Length::Icon).px())
+        .key(format!("direct-msg-author-{}", card.id))
+        .color(accent)
+        .role("img")
+        .label(card.author);
+
+    let mut meta = row()
+        .full_width()
+        .center_y()
+        .gap(xs)
+        .wrap()
+        .child(author_icon);
+    if let Some(kind) = card.kind_badge {
+        meta = meta.child(
+            Chip::new(kind)
+                .tone(ChipTone::AccentSoft)
+                .padding(xs, 0.0)
+                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .build()
+                .h(BADGE_HEIGHT)
+                .justify_center(),
+        );
+    }
+    if let Some(src) = card.source_badge {
+        meta = meta.child(
+            Chip::new(src)
+                .tone(ChipTone::Neutral)
+                .padding(xs, 0.0)
+                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .build()
+                .h(BADGE_HEIGHT)
+                .justify_center(),
+        );
+    }
+    if let Some((tone, label)) = card.delivery {
+        let chip_tone = match tone {
+            DeliveryTone::Failed => ChipTone::Danger,
+        };
+        meta = meta.child(
+            Chip::new(label)
+                .key(format!("direct-delivery-{}", card.id))
+                .tone(chip_tone)
+                .padding(xs, 0.0)
+                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .build()
+                .h(BADGE_HEIGHT)
+                .justify_center(),
+        );
+    }
+    meta = meta.child(
+        text(card.time)
+            .font(t.text_tight(TextRole::Small))
+            .color(t.color("text-muted")),
+    );
+
+    let mut inner = col()
+        .key(format!("direct-msg-{}", card.id))
+        .full_width()
+        .px(md)
+        .py(sm)
+        .gap(xs)
+        .fill(bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .child(meta)
+        .child(
+            text(card.body)
+                .font(t.text(TextRole::Body))
+                .color(t.color("text-primary"))
+                .wrap_anywhere(),
+        );
+
+    if !card.choices.is_empty() {
+        let mut choices_row = row().full_width().gap(xs).wrap().pt(xxs);
+        for choice in card.choices {
+            let key = format!("direct-choice-{}-{}", card.id, choice.id);
+            let invoke = choice.invoke;
+            let btn = Button::secondary(&choice.label)
+                .key(key)
+                .control_size(rune_kit::ControlSize::Small)
+                .surface(ButtonSurface::Outline)
+                .disabled(choice.disabled)
+                .on_press_tx(move |s: &mut S, tx| invoke(s, tx))
+                .build();
+            choices_row = choices_row.child(btn);
+        }
+        inner = inner.child(choices_row);
+    }
+
+    if let (Some(label), Some(on_retry)) = (card.retry_label, card.on_retry) {
+        let retry_btn = Button::secondary(label)
+            .key(format!("direct-retry-{}", card.id))
+            .control_size(rune_kit::ControlSize::Small)
+            .surface(ButtonSurface::Outline)
+            .disabled(card.retry_disabled)
+            .on_press_tx(move |s: &mut S, tx| on_retry(s, tx))
+            .build();
+        inner = inner.child(row().pt(xxs).child(retry_btn));
+    }
+
+    inner
+}
+
+pub fn reply_footer<S: 'static>(
+    input: rune_kit::TextInput,
+    send_label: &str,
+    send_disabled: bool,
+    error: Option<&str>,
+    on_send: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark_mode = layout::dark();
+    let touch = layout::touch_controls();
+    let t = tokens(dark_mode);
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let md = t.space(Space::Md).px();
+
+    let send_btn = IconButton::action(&shell_icons::FORWARD, send_label)
+        .profile(IconButtonProfile::Compact)
+        .key(REPLY_SEND_KEY)
+        .help(send_label)
+        .mirror_in_rtl(true)
+        .disabled(send_disabled)
+        .activate_on_space(true)
+        .on_press_tx(on_send)
+        .build();
+
+    let mut input = input.width(None).trailing(send_btn);
+    if touch {
+        input = input
+            .large()
+            .height(t.length(Length::TouchTarget).px() + 2.0);
+    }
+    let field = input
+        .build(&crate::field_kit(dark_mode))
+        .key(REPLY_INPUT_KEY)
+        .min_w(0.0);
+
+    let mut box_el = col()
+        .key("direct-reply-footer")
+        .full_width()
+        .px(md)
+        .py(sm)
+        .gap(xs)
+        .fill(t.color("surface-chrome"))
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-divider"));
+
+    if let Some(err) = error {
+        box_el = box_el.child(
+            text(err)
+                .key("direct-reply-error")
+                .font(t.text_tight(TextRole::Small))
+                .color(t.color("status-error"))
+                .wrap_anywhere(),
+        );
+    }
+    box_el.child(field)
+}
+
+pub fn status_state<S: 'static>(
+    key: &str,
+    message: &str,
+    retry: Option<(&str, Box<dyn Fn(&mut S, &mut Tx)>)>,
+) -> El {
+    let t = tokens(layout::dark());
+    let sm = t.space(Space::Sm).px();
+    let lg = t.space(Space::Lg).px();
+
+    let mut container = col()
+        .key(key)
+        .full_width()
+        .px(lg)
+        .py(lg)
+        .gap(sm)
+        .center()
+        .child(
+            text(message)
+                .font(t.text(TextRole::Body))
+                .color(t.color("text-muted"))
+                .wrap_anywhere(),
+        );
+    if let Some((label, invoke)) = retry {
+        container = container.child(
+            Button::secondary(label)
+                .key("direct-reload-retry")
+                .control_size(rune_kit::ControlSize::Small)
+                .surface(ButtonSurface::Outline)
+                .on_press_tx(move |s: &mut S, tx| invoke(s, tx))
+                .build(),
+        );
+    }
+    container
+}

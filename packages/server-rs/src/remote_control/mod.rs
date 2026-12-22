@@ -112,8 +112,15 @@ impl Manager {
         self.ingress.attach_router(router);
     }
 
-    pub fn enable_cli_pairing(&self) {
-        self.state.lock().unwrap().cli_pairing_enabled = true;
+    pub fn enable_cli_pairing(&self, app: &Shared) {
+        let mut state = self.state.lock().unwrap();
+        state.cli_pairing_enabled = true;
+        if app.devices.as_ref().is_some_and(|devices| !devices.lock().unwrap().direct_origins().is_empty()) {
+            match cli_pair::DirectRegistration::publish(&app.data, app.port) {
+                Ok(registration) => state.cli_direct = registration,
+                Err(err) => eprintln!("Local pair command unavailable: {err}"),
+            }
+        }
     }
 
     fn register_cli_pairing(&self, app: &Shared, state: &mut ManagerState) {
@@ -183,6 +190,25 @@ impl Manager {
         devices.issue_tunnel(Self::cli_tunnel_url(state)?).map_err(|_| "Pairing unavailable")
     }
 
+    fn issue_cli_direct(app: &Shared, address: Option<&str>) -> Result<Value, String> {
+        let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
+        let mut devices = devices.lock().unwrap();
+        if devices.disabled_by_admin {
+            return Err(REMOTE_CONTROL_DISABLED.into());
+        }
+        let origins = devices.direct_origins();
+        let origin = match address {
+            Some(address) => cli_pair::select_direct_origin(&origins, address)?,
+            None => origins.first().cloned().ok_or(cli_pair::NO_PAIR_SERVER)?,
+        };
+        let mut pairing = devices.issue_direct(&origin).map_err(|_| "Pairing unavailable")?;
+        pairing["channel"] = json!("direct");
+        if address.is_none() {
+            pairing["otherOrigins"] = json!(&origins[1..]);
+        }
+        Ok(pairing)
+    }
+
     pub fn tunnel_hostname(&self) -> Option<String> {
         let state = self.state.lock().unwrap();
         (state.enabled).then(|| state.tunnel.as_ref().map(|t| t.hostname.clone())).flatten()
@@ -215,11 +241,8 @@ impl Manager {
         {
             Some(devices) => {
                 let d = devices.lock().unwrap();
-                let origins: Vec<String> = if d.ingress {
-                    Vec::new()
-                } else {
-                    d.origins.iter().filter(|o| direct_origin(o)).cloned().collect()
-                };
+                let origins = d.direct_origins();
+
                 (
                     d.disabled_by_admin,
                     d.starts_on_launch(),

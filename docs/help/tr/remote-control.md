@@ -12,6 +12,8 @@ codenomad-rs serve --remote-control
 
 Standart çıktı terminalse açılışta tek kullanımlık eşleştirme bağlantısı ve QR kodu gösterilir. Değilse sunucu terminalde çalıştırılacak komutu gösterir. Her cihaz için ana makinenin terminalinde sunucu kullanıcısı olarak `codenomad-rs pair` çalıştırın. `serve` ile aynı yapılandırmayı, varsa `--config <path>` veya `CLI_CONFIG` dahil kullanın.
 
+Tünel olmadan yerel ağda başsız sunucu için bkz. [Yerel ağda başsız sunucu](remote-access.md#headless-local-network). Tünel çalışırken `pair` varsayılan olarak tüneli kullanır; `pair --address <address>` ise doğrudan HTTPS bağlantısı oluşturur. Davetler (`--invite`, `--invites`, `--revoke-invite`) çalışan bir tünel gerektirir.
+
 Adlandırılmış bir davet oluşturmak için terminalde `./codenomad-rs pair --invite --name Ada` komutunu çalıştırın.
 
 ### Birini davet edin {#invite-someone}
@@ -49,6 +51,8 @@ Aynı tarayıcı profilinde birden fazla eşleştirmeyi korumak için farklı an
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
 2. **Doğrudan HTTPS eşleştirme** altında, adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
 3. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
+
+Başsız bir sunucuda bunun yerine ana makinenin terminalinde `codenomad-rs pair` (veya `codenomad-rs pair --address <address>`) çalıştırabilirsiniz; bkz. [Yerel ağda başsız sunucu](remote-access.md#headless-local-network).
 
 Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmayan bağlantının yerini alır; tekrarlanan yanlış kodlar sınırlandırılır.
 
@@ -98,7 +102,7 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Parolayla giriş, parola değişiklikleri, yerel belirteçle ilk kurulum | Yalnızca ana bilgisayarın geri döngü bağlantısı üzerinden. Cihazlar eşleştirme ile kimlik doğrular. |
 | Uzaktan Kontrol durumu | Eşleştirilmiş cihazlar kendi tünellerinin veya doğrudan HTTPS adreslerinin durumunu, cihaz listesini ve bekleyen erişim isteklerini görebilir. Uzaktan Kontrolü başlatmak veya durdurmak, eşleştirme bağlantısı oluşturmak ve cihaz erişimini iptal etmek için ana bilgisayara erişim gerekir. |
 | Kayıtlı sunucular ve arka uç aktarımı | Özellik ve ana bilgisayarın yetenekleri izin verdiğinde eşleştirilmiş istemciler ana bilgisayarda kayıtlı sunucuları kullanabilir ve yönetebilir. [Kayıtlı sunuculara](remote-access.md#saved-servers) bakın. |
-| Eşleştirilmiş sunucu yönetimi | CodeNomad Desktop’ta **Ayarlar → Bilgi**, **Ayarlar → OpenCode**, **Ayarlar → Uzak Erişim** veya **Ayarlar → Yapılandırma Dosyaları** bölümünden eşleştirilmiş bir sunucu seçerek OpenCode günlüklerini inceleyebilir, eşleştirilmiş cihazları yönetebilir (tüneli durdurmadan eşleştirme bağlantıları, yeniden adlandırma, iptal etme ve önizlemeler), OpenCode yapılandırma dosyalarını düzenleyebilir veya bağımsız bir sunucuda **Sunucuyu güncelle** ve **Sunucuyu yeniden başlat** işlemlerini çalıştırabilirsiniz. Eşleştirilmiş tarayıcılar bu kontrollerden engellenmeye devam eder. |
+| Eşleştirilmiş sunucu yönetimi | CodeNomad Desktop’ta **Ayarlar → Bilgi**, **Ayarlar → OpenCode**, **Ayarlar → Uzak Erişim** veya **Ayarlar → Yapılandırma Dosyaları** bölümünden eşleştirilmiş bir sunucu seçerek OpenCode günlüklerini inceleyebilir, eşleştirilmiş cihazları yönetebilir (tüneli durdurmadan eşleştirme bağlantıları, yeniden adlandırma, iptal etme ve önizlemeler), OpenCode yapılandırma dosyalarını düzenleyebilir veya bağımsız bir sunucuda **Sunucuyu güncelle** ve **Sunucuyu yeniden başlat** işlemlerini çalıştırabilirsiniz. Eşleştirilmiş bir tarayıcı, kendi sunucusu için **Ayarlar → OpenCode** bölümünü günlükler olmadan açabilir; diğer kontroller engellenmeye devam eder. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
 | SideCar sayfaları ve WebSocket bağlantıları (`/sidecars/`) | Tünel her ikisini de engeller. Ana makinede **Ayarlar → SideCars** bölümündeki [**SideCars'ı HTTPS üzerinden aç**](browser-sidecars.md#register-sidecar) açılırsa, doğrudan HTTPS ile eşleştirilmiş tarayıcı ikisini de kullanabilir. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |

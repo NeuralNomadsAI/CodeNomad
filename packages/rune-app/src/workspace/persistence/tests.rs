@@ -324,10 +324,10 @@ fn audit_host_final_policy_repair_reloads_before_blank_window_can_flush() {
     let mut outlines = Default::default();
     fs::write(marker, br#"{"restoreEnabled":true}"#).unwrap();
     state.profile_policy = Some(windows::policy(&profile).unwrap());
-    assert!(state.poll_profile_policy(8, &documents, &mut outlines, wake.clone()));
+    assert!(state.poll_profile_policy(8, 0, &documents, &mut outlines, wake.clone()));
     if state.mutating {
         done.recv_timeout(Duration::from_secs(3)).unwrap();
-        state.poll_profile_policy(8, &documents, &mut outlines, wake);
+        state.poll_profile_policy(8, 0, &documents, &mut outlines, wake);
     }
     assert!(!state.flush(&blank));
     assert!(documents.file_draft_updates_blocked());

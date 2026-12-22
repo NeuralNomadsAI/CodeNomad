@@ -49,7 +49,7 @@ export function createFixtureServer(ctx) {
     try {
       if (p === '/api/meta') {
         const meta = {apiContract:1,serverId,
-          capabilities:['integrations','settings-atomic-patches','device-tabs',...(ctx.configFiles?['config-files']:[]),...(ctx.stats?['service-usage']:[])],localRequest:ctx.local,
+          capabilities:['integrations','settings-atomic-patches','device-tabs',...(ctx.opencodeMode?['opencode-admin']:[]),...(ctx.configFiles?['config-files']:[]),...(ctx.stats?['service-usage']:[])],localRequest:ctx.local,
           ...(ctx.websearchKey && {serversUsable:true,secretEntryAllowed:ctx.secretEntryAllowed})}
         if (!ctx.about) return json(meta)
         ctx.infoReads++
@@ -89,7 +89,6 @@ export function createFixtureServer(ctx) {
           assert.equal(req.method,'GET')
           return json({state:'ready',serviceState:'ready',currentVersion:'2.3.2',daemonVersion:'2.3.1'})
         }
-        assert(ctx.local,'The remote pane must not try to read or mutate OpenCode')
         if (req.method === 'POST') {
           assert.deepEqual(await readJson(req),{})
           await ctx.installReady
@@ -101,7 +100,6 @@ export function createFixtureServer(ctx) {
           latestVersion:'2.3.2',updateAvailable:!ctx.installed,canUpgrade:!ctx.installed,installationSource:'managed',binaryPath:'/fixture/opencode'})
       }
       if (p === '/api/opencode/login-start') {
-        assert(ctx.local,'The remote pane must not read or mutate login-start')
         if (req.method === 'POST') {
           const change = await readJson(req)
           ctx.loginStartWrites.push(change)
@@ -115,7 +113,6 @@ export function createFixtureServer(ctx) {
         return json({path:'/fixture/opencode.log',text:'fixture opencode log line\n',truncated:false})
       }
       if (p === '/api/storage/binaries/validate') {
-        assert(ctx.local,'The remote pane must not validate OpenCode binaries')
         return json({valid:true,version:'2.3.2'})
       }
       if (p === '/api/auth/status') return json({authenticated:true})
@@ -270,7 +267,6 @@ export function createFixtureServer(ctx) {
           }
           return json({updateFeed:ctx.updateFeed})
         }
-        assert(ctx.local,'Only the local OpenCode pane reads server configuration')
         if (req.method === 'PATCH') {
           const change = await readJson(req)
           assert.deepEqual(change,{logLevel:'WARN'})

@@ -8,14 +8,14 @@
 
 1. サーバーの完全なアーカイブを展開するか、[ソースからビルド](support.md#build-from-source)して `public/`（WebAssembly UI）と `plugins/`（同梱の OpenCode プラグイン）を `codenomad-rs` と同じディレクトリに置きます。`codenomad-rs` の実行に、ホスト上の Node.js ランタイムは不要です。
 2. **バックエンドプロセスの PATH** に Git を配置します。WSL 内だけの Git では Windows バックエンドの要件を満たしません。
-3. OpenCode をインストールまたは選択します。必須の最低バージョンは **2.4.2** です（**2.6.6** 推奨）。[OpenCode のセットアップ](opencode.md)を参照してください。
+3. OpenCode をインストールまたは選択します。必須の最低バージョンは **2.4.2** です（**2.6.7** 推奨）。[OpenCode のセットアップ](opencode.md)を参照してください。
 4. サーバーを起動するフォルダーを選ぶか、`--workspace-root` を明示します。
 
 Git がない場合、会話は明示的に開いた物理フォルダー内だけで利用でき、Git とワークツリー操作は失敗します。Git をインストールし、PATH 変更後にバックエンドを再起動してください。ワークスペースルートは開く／参照する範囲の制限であり、エージェント実行の制限ではありません。[セキュリティ](security.md)を参照してください。
 
 ## 実行・インストール {#run}
 
-ヘッドレスサーバーをペアリング済み端末で利用するには、[リモートコントロール](remote-control.md#headless-server)を参照してください。
+ヘッドレスサーバーをペアリング済み端末で利用するには、[リモートコントロール](remote-control.md#headless-server)または[ローカルネットワーク上のヘッドレスサーバー](remote-access.md#headless-local-network)を参照してください。
 
 ワークスペースのディレクトリから、展開した実行ファイルをフルパスで指定し、使い捨てのローカル初期設定トークンを使って起動します。下のパスは実際のパスに置き換えてください。Windows PowerShell では `& "C:\path\to\codenomad-rs.exe"` を使います。
 
@@ -72,8 +72,8 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`。英数字、`_`、`-` 以外の文字は `_` に置換。 |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`。使い捨てで 60 秒有効のローカル初期設定トークンを表示。 |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`。パスワードなしでリモートコントロールを開始。標準出力がターミナルに接続されている場合は、使い捨てのペアリングリンクと QR コードを表示。 |
-| `pair [--config <path>]` | `CLI_CONFIG` | リモートコントロールの新しいペアリングリンクと QR コードを表示。サーバーが稼働しているホストのターミナルで、`serve` と同じユーザーおよび設定で実行してください。 |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 使い切りの招待リンクと QR コードをターミナルに表示します。既定は 7 日、指定範囲は 1〜30 日です。 |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | サーバーが稼働しているホストの端末でサーバーユーザーとして実行し、新しい 1 回限りのペアリングリンクと QR コードを表示します。既定では稼働中のリモートコントロールのトンネルを使い、トンネルがなければ推奨の直接 HTTPS アドレスを使います。`--address` で直接 HTTPS アドレスを指定でき、トンネル稼働中でも直接リンクを発行します。`serve` と同じ設定を使用してください。 |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 使い切りのトンネル招待リンクと QR コードをターミナルに表示します。既定は 7 日、指定範囲は 1〜30 日です。 |
 | `pair --invites` | `CLI_CONFIG` | 招待名、作成日時、有効期限、使用状況、最終使用日時を一覧表示します。 |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 招待を取り消します。`--with-devices` を付けると、その招待でペアリングした端末のアクセスも取り消します。 |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。ループバック HTTP のパスワード認証のみ省略します。直接 HTTPS と OpenTunnel では引き続きペアリング済みの端末が必要です。[セキュリティ](security.md)を参照してください。 |

@@ -12,6 +12,8 @@ Usa `codenomad-rs` como en el ejemplo si está en el `PATH`. Si extrajiste el ar
 
 Al arrancar con la salida estándar en un terminal, se muestran un enlace de emparejamiento de un solo uso y un código QR. En otro caso, el servidor muestra el comando que debes ejecutar en un terminal. Para cada dispositivo, ejecuta `codenomad-rs pair` en un terminal del host, con el usuario del servidor. Usa la configuración de `serve`, incluidos `--config <path>` o `CLI_CONFIG` si se usan.
 
+Para un servidor sin pantalla en una red local sin túnel, consulta [Servidor sin pantalla en una red local](remote-access.md#headless-local-network). Mientras haya un túnel activo, `pair` usa el túnel por defecto y `pair --address <address>` emite un enlace HTTPS directo. Las invitaciones (`--invite`, `--invites`, `--revoke-invite`) requieren un túnel activo.
+
 Ejecuta `./codenomad-rs pair --invite --name Ada` en una terminal para crear una invitación con nombre.
 
 ### Invitar a alguien {#invite-someone}
@@ -49,6 +51,8 @@ Para mantener varios emparejamientos en el mismo perfil del navegador, usa nombr
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
 2. En **Emparejamiento HTTPS directo**, selecciona la dirección en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
 3. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace en el dispositivo previsto.
+
+En un servidor sin pantalla, ejecuta en su lugar `codenomad-rs pair` (o `codenomad-rs pair --address <address>`) en una terminal del anfitrión; consulta [Servidor sin pantalla en una red local](remote-access.md#headless-local-network).
 
 El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan.
 
@@ -98,7 +102,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Inicio de sesión con contraseña, cambios de contraseña, inicialización local por token | Solo en el bucle local del anfitrión. Los dispositivos se autentican mediante emparejamiento. |
 | Estado de Control remoto | Los dispositivos emparejados pueden consultar el estado, la lista de dispositivos y las solicitudes de acceso pendientes de su túnel o dirección HTTPS directa. Iniciar o detener el Control remoto, crear enlaces de emparejamiento y revocar dispositivos requiere acceso al anfitrión. |
 | Servidores guardados y relé del backend | Los clientes emparejados pueden usar y gestionar los servidores guardados en el anfitrión si la función y las capacidades del anfitrión lo permiten. Consulta [servidores guardados](remote-access.md#saved-servers). |
-| Administración de servidores emparejados | Desde CodeNomad Desktop, selecciona un servidor emparejado en **Configuración → Info**, **Configuración → OpenCode**, **Configuración → Acceso remoto** o **Configuración → Archivos de configuración** para consultar los registros de OpenCode, gestionar dispositivos emparejados (enlaces de emparejamiento, renombrar, revocar y vistas previas, sin detener el túnel), editar los archivos de configuración de OpenCode o ejecutar **Actualizar servidor** y **Reiniciar servidor** en un servidor independiente. Los navegadores emparejados siguen bloqueados en estos controles. |
+| Administración de servidores emparejados | Desde CodeNomad Desktop, selecciona un servidor emparejado en **Configuración → Info**, **Configuración → OpenCode**, **Configuración → Acceso remoto** o **Configuración → Archivos de configuración** para consultar los registros de OpenCode, gestionar dispositivos emparejados (enlaces de emparejamiento, renombrar, revocar y vistas previas, sin detener el túnel), editar los archivos de configuración de OpenCode o ejecutar **Actualizar servidor** y **Reiniciar servidor** en un servidor independiente. Un navegador emparejado puede abrir **Configuración → OpenCode** para su propio servidor, sin los registros; los demás controles siguen bloqueados. |
 | Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
 | Páginas de SideCar y WebSockets (`/sidecars/`) | El túnel bloquea ambos. Un navegador emparejado por HTTPS directo puede usarlos si el host activa [**Abrir SideCars por HTTPS**](browser-sidecars.md#register-sidecar) en **Configuración → SideCars**. |
 | Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |

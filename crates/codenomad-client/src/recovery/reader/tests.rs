@@ -2,7 +2,7 @@
 use super::{
     Reader,
     dedup::{
-        OverlapSnapshot, Seen, apply_frozen_tool_end_times, can_restart,
+        OverlapKind, OverlapSnapshot, Seen, apply_frozen_tool_end_times, can_restart,
         collect_unsettled_turn_tools, drain_resident_inbox_overlaps, evicted_live_prefix,
         reconcile_owed_synthetics, retain_unclosed_owed_text, same_synthetic_report, tool_settled,
     },
@@ -105,8 +105,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
     let base = SyncAdmissionInput {
         reused_or_cold_fence: false,
         historical_target: false,
-        preview_tail: false,
-        status_cancelled: false,
         page_has_newer: false,
         wire_history_current: true,
         wire_valid_stamp: true,
@@ -133,16 +131,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
             ..base
         }),
         SyncAdmission::Streaming
-    );
-
-    // Preview tail with cancelled status read must defer instead of admitting as streaming.
-    assert_eq!(
-        decide_sync_admission(SyncAdmissionInput {
-            preview_tail: true,
-            status_cancelled: true,
-            ..base
-        }),
-        SyncAdmission::Defer
     );
 
     // Cold/reused window requires matching execution revision and current window fence for quiescence.
@@ -476,7 +464,7 @@ fn stream_close_aborts_in_flight_page_with_stream_closed_failure() {
             None,
             0,
             &wire,
-            Fence::Live(0),
+            Fence::History(0),
             std::future::pending(),
         ));
         assert!(futures_lite::future::poll_once(&mut fut).await.is_none());
@@ -502,7 +490,7 @@ fn stream_close_aborts_in_flight_page_with_stream_closed_failure() {
             None,
             0,
             &closing_wire,
-            Fence::Live(0),
+            Fence::History(0),
             std::future::poll_fn(move |_| {
                 close_on_poll.close_stream();
                 std::task::Poll::Ready(Err("transient read failure".into()))
@@ -536,28 +524,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             wire
         };
 
-        // 1. Fence::Live cancels immediately when wire.bump_version() fires.
-        let wire = active_wire();
-        let mut live_fut = std::pin::pin!(read_page(
-            &backend,
-            None,
-            0,
-            &wire,
-            Fence::Live(0),
-            std::future::pending(),
-        ));
-        assert!(
-            futures_lite::future::poll_once(&mut live_fut)
-                .await
-                .is_none()
-        );
-        wire.bump_version();
-        assert!(matches!(
-            futures_lite::future::poll_once(&mut live_fut).await,
-            Some(None)
-        ));
-
-        // 2. Fence::History ignores version bumps and cancels immediately on history revision.
+        // 1. Fence::History ignores version bumps and cancels immediately on history revision.
         let wire = active_wire();
         let mut hist_fut = std::pin::pin!(read_page(
             &backend,
@@ -584,7 +551,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             Some(None)
         ));
 
-        // 3. Fence::Navigation cancels immediately on interruption revision bump.
+        // 2. Fence::Navigation cancels immediately on interruption revision bump.
         let wire = active_wire();
         let mut nav_fut = std::pin::pin!(read_page(
             &backend,
@@ -605,7 +572,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             Some(None)
         ));
 
-        // 4. Fence::Cold cancels immediately when HistoryFence's hub location changes.
+        // 3. Fence::Cold cancels immediately when HistoryFence's hub location changes.
         let wire = active_wire();
         let boundary = backend.history_fence();
         let mut cold_fut = std::pin::pin!(read_page(
@@ -633,7 +600,7 @@ fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
             Some(None)
         ));
 
-        // 5. Fence::Cold cancels immediately when WindowFence::invalidate() revokes boundary.
+        // 4. Fence::Cold cancels immediately when WindowFence::invalidate() revokes boundary.
         let wire = active_wire();
         let boundary = backend.history_fence();
         let window_fence = boundary.prefetched_window_fence();
@@ -933,24 +900,52 @@ fn overlap_snapshot_only_tracks_non_empty_incomplete_assistant_parts() {
             ]}),
         ),
     ];
-    let mut snapshot = OverlapSnapshot::from_rows(&rows);
-    assert!(!snapshot.has_text("user_1"));
-    assert!(!snapshot.has_text("empty_parts"));
-    assert!(!snapshot.contains_text("empty_parts", 0));
-    assert!(!snapshot.contains_reasoning("empty_parts", 0));
-    assert!(!snapshot.has_text("empty_text"));
-    assert!(!snapshot.contains_text("empty_text", 0));
-    assert!(!snapshot.contains_reasoning("empty_text", 0));
-    assert!(!snapshot.has_text("reasoning_only"));
-    assert!(!snapshot.contains_text("reasoning_only", 0));
-    assert!(snapshot.contains_reasoning("reasoning_only", 0));
-    assert!(snapshot.has_text("multi_text"));
-    assert!(snapshot.contains_text("multi_text", 0));
-    assert!(!snapshot.contains_text("multi_text", 1));
-    assert!(!snapshot.has_text("completed_row"));
-    assert!(!snapshot.contains_text("completed_row", 0));
-    assert!(!snapshot.contains_reasoning("completed_row", 0));
-    snapshot.clear();
-    assert!(!snapshot.has_text("multi_text"));
-    assert!(!snapshot.contains_reasoning("reasoning_only", 0));
+    let mut snapshot = OverlapSnapshot::default().renewed(&rows, &[]);
+    let mut unseen =
+        |id: &str, kind, ordinal, delta: &str| snapshot.unseen(id, kind, ordinal, delta);
+    for id in ["user_1", "empty_parts", "empty_text", "completed_row"] {
+        assert_eq!(unseen(id, OverlapKind::Text, 0, "x"), None);
+        assert_eq!(unseen(id, OverlapKind::Reasoning, 0, "x"), None);
+    }
+    assert_eq!(unseen("reasoning_only", OverlapKind::Text, 0, "x"), None);
+    assert_eq!(
+        unseen("reasoning_only", OverlapKind::Reasoning, 0, "x").as_deref(),
+        Some("x")
+    );
+    assert_eq!(unseen("multi_text", OverlapKind::Text, 1, "x"), None);
+    assert_eq!(
+        unseen("multi_text", OverlapKind::Text, 0, "x").as_deref(),
+        Some("x")
+    );
+    assert!(
+        OverlapSnapshot::default()
+            .renewed(&rows, &rows)
+            .unseen("multi_text", OverlapKind::Text, 0, "x")
+            .is_none(),
+        "text already followed live needs no comparison"
+    );
+}
+
+#[test]
+fn deltas_already_in_a_snapshot_are_dropped_and_none_is_lost() {
+    let rows = vec![decode_row(
+        json!({"id":"open","type":"assistant","content":[
+            {"type":"text","text":"the cat saw é"}
+        ]}),
+    )];
+    let admit = |deltas: &[&str]| {
+        let mut snapshot = OverlapSnapshot::default().renewed(&rows, &[]);
+        deltas
+            .iter()
+            .map(|delta| {
+                snapshot
+                    .unseen("open", OverlapKind::Text, 0, delta)
+                    .unwrap_or_else(|| (*delta).to_owned())
+            })
+            .collect::<String>()
+    };
+    assert_eq!(admit(&["saw ", "é", " the", " dog"]), " the dog");
+    assert_eq!(admit(&["saw é and", " ran"]), " and ran");
+    // New text that also occurs earlier waits for the next words instead of vanishing.
+    assert_eq!(admit(&["the", " dog"]), "the dog");
 }

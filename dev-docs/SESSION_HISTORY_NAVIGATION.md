@@ -63,8 +63,16 @@ The bundled plugin implements these operations in
   visible. A target absent from the undo-visible sequence returns
   `anchor_missing`. The content-filter pass preserves an explicitly requested
   anchor row even when it would normally be filtered out.
-  Exceeding the 16 MiB per-message or 24 MiB per-window output bound returns
-  `blocked: unsupported_storage`.
+  [Window admission](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts)
+  checks stored size before projection. Any selected ordinary row over
+  16 MiB blocks the page, even an outer row whose hidden output would
+  shrink. Boundary rows and user messages read by reference take separate
+  paths. On an unfiltered read, more than 24 MiB of ordinary rows in
+  storage also blocks the page before projection. The projected limits
+  are 16 MiB per message and 24 MiB per window.
+  A [filtered page can end early](#a-filtered-page-ends-after-two-messages)
+  to fit the window. An oversized projected message or a required set of
+  rows that cannot fit returns `blocked: unsupported_storage`.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
   SHA-256 references. A projected window includes `userFiles: "reference-v1"`,
   which the client checks when decoding (`crates/codenomad-client/src/history.rs`).
@@ -93,7 +101,10 @@ The bundled plugin implements these operations in
   The whole header value is limited to 256 bytes and admits no whitespace.
   An invalid value selects the unfiltered window. The filtered RPC scans
   batches of 256, up to 16,384 rows per scan, preserving anchors, errors and
-  active tools.
+  active tools. The [row filter](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filter.ts)
+  keeps `idle` rows with an error. An `idle` marker without an error normally
+  drops out unless the [scan](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts)
+  needs it as an anchor or window boundary.
   For completed assistant messages, it strips hidden reasoning and hidden
   inactive tool parts before projecting stored media.
   Kept parts after the first omission carry `partIndex` and, where applicable,
@@ -103,8 +114,66 @@ The bundled plugin implements these operations in
   original array positions. Deferred tool-media references
   use `partIndex` when present and the array position otherwise
   (`packages/server-rs/src/sessions/media_stream/scan.rs`). Skipped technical
-  steps supply `priorTurnUsage`. The broker falls back to `windowUserFilesV1`
+  steps can supply `priorTurnUsage`. The broker falls back to `windowUserFilesV1`
   or `window` on a declared missing method.
+
+### A filtered page ends after two messages
+
+Compare the rows examined, the bodies fetched and the messages returned.
+In the [filtered window tests](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts),
+`latest` starts with five 9 MiB answers. The plugin fetches `m5`, `m4`
+and `m3`, returns `m4`, `m5` in that order and sets `older.messageID`
+to `m4`. The next read can continue from there.
+
+1. [Selection](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts)
+   scans in batches of 256 for rows that pass the filter. With 16,400
+   hidden rows at the end, the [pagination test](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.test.ts)
+   hits the scan limit first. It receives one unpainted `idle` row and
+   an older cursor. Check that the cursor advances and the boundary ID
+   survives each hop across the 32,900 hidden rows between visible answers.
+2. [Body reads](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts)
+   group up to 32 eligible IDs in traversal order. The smaller of 8 MiB
+   and the remaining window budget limits **additional** rows in a batch.
+   The first eligible row can exceed that target: 12 MiB of hidden tool
+   output shrinks enough to fit beside a 13 MiB visible answer.
+3. [Assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts)
+   reserves room for the response and cursors, counts projected bytes and
+   can trim an outer row after attaching usage. On `before` or `after`,
+   check the anchor and progress in the requested direction. If even the
+   first available neighbor in that direction cannot fit with the anchor,
+   the read returns `blocked: unsupported_storage`.
+
+### A filtered window takes longer than the full-history replay
+
+Start with the call to [`readNavigationWindow`](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts).
+The [replay server](../packages/rune-app/tests/fixtures/full-history-replay.ts)
+passes `true` for file references and omits the filter. Its
+[25,600-message fixture](../packages/rune-app/tests/fixtures/full-history-replay.sql)
+stores the content inline. The [checkpoint counts](#a-restored-timeline-scans-every-message-again)
+measure outline reuse.
+
+For the same target, compare these window reads:
+
+| File references | Active filter | Where to look |
+|---|---|---|
+| Off | No | The initial selection reads the bodies in one pass. |
+| On | No | The [projector](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts) fetches eligible non-user bodies together. User files have a separate projection. |
+| Either | Yes | [Selection](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts) evaluates the filter on stored messages, up to 16,384 rows per scan; `around`, `before` and `after` scan each side. The [assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts) then requests bodies in traversal order within the [batch and page limits](#a-filtered-page-ends-after-two-messages) and can scan the skipped rows again for [usage](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/usage.ts). |
+
+Use the [five-direction test](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts),
+which stores tools in `session_part`, to capture the statements. Its
+`executions` list holds the bound IDs of `all` and `get` calls, including
+body batches. Filter selection, usage and single-pass reads use `iterate`:
+take their SQL from `prepared`. A long run of hidden messages can spend
+its time in those scans with few bodies to fetch.
+
+On a synthetic database, compare `EXPLAIN QUERY PLAN` for each statement
+and the actual batch sizes. For a body batch, a search on `session_id`
+alone can visit every row of the session for each batch; a search on `id`
+can seek the requested messages directly. Record the SQLite version,
+planner statistics and [storage layout](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
+Compare message order, content and both cursors under identical options
+before comparing timings.
 
 ## UI navigation
 
@@ -119,8 +188,9 @@ anchor path and centers its selected match.
 Historical windows keep their reading anchor while live work continues.
 Paging or jumping into older history preserves the composer's selected model
 and agent (`packages/rune-app/src/chat/reader/pages.rs`).
-First/latest and edge paging use bounded reads; a local endpoint uses the
-current window when it already contains that endpoint.
+First/Latest and [edge paging](#earlier-messages-are-missing-at-the-top) use
+bounded reads. A jump can stay local when the current window contains the endpoint.
+For a missed tap after reconnection, check [when the floating Latest button moves](RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message).
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
@@ -201,7 +271,8 @@ For an already open conversation, distinguish two [reader actions](../packages/r
 - When **Latest** needs a fresh read, `jump_latest` targets `JumpLatest`
   and records the scroll sequence. That path can show a
   [temporary latest page](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs)
-  through `preview_latest`.
+  through `preview_latest`. Follow [the window and the next live fragment](STREAMING.md#returning-to-latest-during-a-reply)
+  to check when the reader accepts the page.
 
 ### Busy-session revert recovery
 
@@ -253,17 +324,14 @@ triggers `DELETE .../session/copy`. Successful cleanup returns the error
 
 ### Restoration of structural indexes
 
-`packages/rune-app/src/workspace/outlines.rs` retains completed, display-only
-indexes with independently compressed and checked saved records
-(`crates/codenomad-client/src/timeline/saved.rs`). The reader checks the
-restored server, project, session, placement and undo identity before
-seeding, then revalidates checkpoints. An index with a multi-tool step
-missing `toolNames` requires a fresh scan without saved checkpoints.
+[Workspace storage](../packages/rune-app/src/workspace/outlines.rs) retains
+completed, display-only indexes. The [client](../crates/codenomad-client/src/timeline/saved.rs)
+compresses and checks each saved record independently.
 Saving and restoring admit up to 16
 indexes and 200,000 total entries, with a 16 MiB retained-index budget and
 encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
-live scan, which waits for the first drawn conversation and uses its own
-request lane. An outline that exceeds the cache limits can still be scanned
+[live scan](#markers-appear-before-the-outline-request) on its own request
+lane. An outline that exceeds the cache limits can still be scanned
 within the active index budget. Rune drops an uncacheable index when leaving
 the view (`crates/codenomad-client/src/timeline/mod.rs`,
 `packages/rune-app/src/timeline/mod.rs`). Hiding cancels in-flight scans;
@@ -276,6 +344,48 @@ later save. If clearing fails, the resumed load honors invalidations from
 before and during the freeze
 (`packages/rune-app/src/workspace/persistence.rs`,
 `packages/rune-app/src/workspace/outlines.rs`).
+
+#### Markers appear before the outline request
+
+In the [timeline test](../packages/rune-app/src/timeline/tests/rail_mount_and_scroll_corner.rs),
+`cached-0` is already visible while `refresh` is set and `scan` is empty.
+The [poll](../packages/rune-app/src/timeline/poll.rs) can still project
+resident rows and an in-memory outline while it waits to start a new scan.
+
+Check [rail visibility and selection suspension](../packages/rune-app/src/timeline/lifecycle.rs)
+and [first draw](../packages/rune-app/src/shell/mod.rs) first. For an
+online rail with a pending refresh, `awaiting_initial_window` also waits
+for the [reader](../packages/rune-app/src/chat/reader/mod.rs) to install
+its window. A visible parked reader eligible for Retry releases that wait.
+In the test, [`install(false)`](../packages/rune-app/src/chat/reader/lifecycle.rs)
+lets the next poll start the scan. Look for `hist-1` when it finishes.
+If the project has no in-memory outline and the scan allows reuse,
+[`prepare_seed`](../packages/rune-app/src/workspace/outlines.rs) can also
+wait for the saved indexes to load. In the [store-loading test](../packages/rune-app/src/timeline/tests/rail_mount_and_scroll_corner.rs)
+`first_outline_scan_waits_for_the_store_but_resident_markers_do_not`,
+`row-0` appears while the store is loading. An empty store lets the live scan proceed.
+
+#### A restored timeline scans every message again
+
+Follow [`read_outline_cached`](../crates/codenomad-client/src/timeline/mod.rs)
+from the saved markers to the first `outline` request. In the
+[sparse range test](../crates/codenomad-client/src/timeline/tests.rs), the
+saved markers show `old` and `gone`. Revalidation keeps `old` and replaces
+`gone` with `new`.
+
+| Observation | What to check |
+|---|---|
+| `show_saved` receives `None` for a supplied index. | Compare the server, project, root, session, directory and undo boundary. Changing just the undo boundary rejects the saved view. |
+| The markers appear, then the first request omits `known`. | Check [`has_complete_metadata`](../crates/codenomad-client/src/timeline/saved.rs). One step with two tools and only `toolName` forces a full scan. In the [plugin test](../packages/opencode-plugins/src/opencode/session-pruning/outline-tools.test.ts), `read` followed by `edit` or `grep` gives the same `XX` layout. Only `toolNames` distinguishes the second tool. |
+| The request includes `known`. | Count `changed: false` ranges in the response. `Scan::accept_with` copies those entries from the saved index. A change of [projection](#read-contract) changes the digests. The plugin also rebuilds the live tail on every scan. |
+
+In the [full replay](../packages/rune-app/src/timeline/tests/full_history.rs),
+`restored timeline seed` times the display callback. Run the
+[synthetic case](../scripts/rune/QUALIFICATION.md) and check the
+[loopback server](../packages/rune-app/tests/fixtures/full-history-replay.ts)
+for `with checkpoints`, unchanged ranges and returned entries on **each**
+page. With 513 unchanged rows in the plugin test, the second named scan
+returns only sequence 512. The first 512 rows come from the saved range.
 
 ### Markers and the active marker
 
@@ -330,8 +440,9 @@ preserve the reading passage during paging, rail reflow and streaming.
 Passage restoration uses the top row from the current scroll generation.
 During reflow, either the scroll viewport or the drawn bounds can report
 the new size before layout commits. A temporary bottom clamp during this
-interval keeps the reading anchor. Live
-follow can hold at the start of a long reply; Latest returns to following.
+interval keeps the reading anchor. Live follow can hold at the start of a
+long reply. Latest and an [accepted local send](#where-does-the-reader-land-after-send)
+resume following.
 [Window admission](../packages/rune-app/src/timeline/navigation.rs)
 (`input_precedes_admission`) and [automatic rail reveals](../packages/rune-app/src/timeline/navigation/poll.rs)
 (`poll_reveal`) yield to queued Rune UI input.
@@ -343,6 +454,113 @@ A tap between markers stops the rail in place. The next check lets it
 resume toward the active marker. The fixture uses a local notification
 and disables the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
 to keep network timing out of the measurement.
+
+#### Earlier messages are missing at the top
+
+Check `history_error` first. It suspends automatic paging. Once online,
+use [**Retry** in the composer](../packages/rune-app/src/composer/view.rs).
+For a failed page, [`older`](../packages/rune-app/src/chat/reader/pages.rs)
+uses `page_retry` before defaulting to `Before`. In the [disconnect test](../packages/rune-app/src/chat/reader/tests/pagination_and_search_sync.rs),
+`After` and `Oldest` keep their direction whichever arrives first:
+`PageFailed` or the disconnect. A visible parked reader takes precedence
+and uses [its own retry](../packages/rune-app/src/chat/reader/lifecycle.rs).
+
+**Did the gesture request a page?** Compare the [two edge handlers](../packages/rune-app/src/timeline/view.rs)
+at offset zero:
+
+| Gesture | Where to look |
+|---|---|
+| Scroll up from inside the page. | `observe_history_scroll` sees the offset decrease. The theme's [`user_scrolled`](../crates/rune-theme-codenomad/src/timeline/mod.rs) counts direct input even on an instant frame. At the measured top (offset ≤ 0.5), the observer records `Before` for the [next call to `poll_edge`](../packages/rune-app/src/main.rs). |
+| [Turn the wheel up at the top](../packages/rune-app/tests/probes/native_store.rs). | `observe_history_wheel` checks the existing position and wheel direction. A mostly vertical wheel event can request `Before` immediately if the [viewport](../packages/rune-app/src/chat/reading/viewport.rs) passes it through and momentum is off. The offset can stay at zero. |
+
+In the [wheel tests](../packages/rune-app/src/timeline/tests/edge_wheel_burst.rs),
+each burst produces one `Command::Page`: `Before` at the top or `After`
+at the bottom of detached history. Programmatic positioning, coasting
+to the top and elastic return produce none. In the [touch tests](../packages/rune-app/src/timeline/tests/anchors_and_paging.rs),
+releasing the finger keeps the pending read. Dragging back cancels it
+even while the offset is still negative.
+
+**Where did the request stop?**
+
+1. [UI](../packages/rune-app/src/chat/reader/pages.rs): `request_page`
+   stops at `paging`, `stream_offline` or an active **Latest** preview.
+   With a reader, check for `Ready` or `Streaming`. `Before` requires
+   `can_older` and stops at `reconnect_sync_pending()`. `After` needs a
+   reader on detached history. A full command channel can leave `paging`
+   true while the send waits for space.
+2. [Client](../crates/codenomad-client/src/recovery/reader/pages.rs):
+   check the cursor, open and active reader and upstream connection.
+   Compare the two tests with `dirty` set. `dirty_live_window` rejects
+   `Before` but allows `Oldest`. In `older_messages_load_while_a_reply_is_being_written`,
+   `streaming_reconcile` permits `Before` and the page contains `old`, `live`.
+   A historical window also permits a neighbor read during a pending
+   refresh. A neighbor must advance its cursor.
+   For two nonempty windows, the [overlap check](../crates/codenomad-client/src/history/join.rs)
+   looks for the resident first row on `Before` or last row on `After`.
+3. [Installation](../packages/rune-app/src/chat/events/dispatch.rs):
+   `PageOffered` still needs an open ticket and [current history revision](../crates/codenomad-client/src/timeline/jump.rs).
+   `PageFailed` on the current ticket records the retry direction.
+   An earlier [reader sync](../packages/rune-app/src/chat/events/sync.rs)
+   keeps the pending request in place.
+
+**Did the page change but the view stay put?** Compare the installed
+message IDs with the [rows that pass the filter](../packages/rune-app/src/chat/transcript.rs).
+For `Before`, `install_page` anchors the first visible message shared
+with the new page. Check [its position after each read](#where-does-the-reader-land-after-send).
+
+#### Where does the reader land after Send?
+
+In the [composer test](../packages/rune-app/src/composer/aside_and_focus_tests/focus_and_typing.rs),
+press Page Up. An empty draft sends nothing and keeps the reader above
+the bottom. Sending `New question` returns to the end. Press Page Up
+again: appending `reply` leaves the reader above the bottom.
+
+For a typed prompt, [`enqueue_input`](../packages/rune-app/src/composer/actions/send.rs)
+can accept the command even while it [waits for channel capacity](PROMPT_DELIVERY.md#two-places-a-prompt-can-wait).
+The composer calls [`follow_sent`](../packages/rune-app/src/chat/reader/lifecycle.rs)
+after inserting the optimistic row for `Steer`. A queued follow-up also
+targets the end before its row arrives. If a preview covers the transcript,
+check the saved `Latest` bookmark. Verify [delivery by message ID](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt)
+separately.
+
+If reconnection takes the reader back to an old message, compare two tests:
+
+1. **Pending destination.** The [offline send test](../packages/rune-app/src/chat/reader/resume_tests/send_offline.rs)
+   installs a window with the live end and sets `offline_send`. Calling
+   `follow_sent` changes the pending request from `Around("old")` to
+   `Latest` and records the manual scroll sequence. In this state,
+   [`blocks_send_while(true)`](../packages/rune-app/src/chat/reader/mod.rs)
+   returns false. The [composer](../packages/rune-app/src/composer/actions/send.rs)
+   still checks for a pending or unconfirmed send.
+2. **Visible passage.** In the [reconnect test](../packages/rune-app/src/chat/reader/resume_tests/manual_scroll_resume.rs),
+   scroll away from `cached-20` during a pending resume. Reconnect before
+   `ReaderSync` arrives. The top row after sync must match the one reached
+   by scrolling. [`reconcile_bookmark_for_sync`](../packages/rune-app/src/chat/reader/reconcile.rs)
+   checks for a newer gesture and keeps the measured passage when the
+   returned page contains it.
+
+Before sending, the [private OpenCode probe](../packages/rune-app/tests/probes/real_history.rs)
+waits for the reader to install the live window. A preview can already
+contain all 200 rows. Before each older page, [`wheel_older`](../packages/rune-app/tests/probes/native_store.rs)
+positions the view at the top, then turns the wheel up and checks `paging`.
+Check that the overlapping row stays in place and that the pages start
+at indices 216, 32 and 0 in the stored history. Wait for the live window
+again after **Latest**.
+
+Both this probe and the [recovery probe](../packages/rune-app/tests/probes/recovery.rs)
+start above the bottom, verify that Send reaches the end, then scroll back
+to the first loaded row. Measure drift from **that** position.
+With the [synthetic fixture](../packages/rune-app/fixtures/recovery-fixture.mjs),
+the probe checks `message-00400` after the first delta, transport recovery,
+replay and upstream reconnection. Each offset must stay within half a point.
+Removing that row triggers one fresh `latest` read. Count one prompt across
+the whole run. The private OpenCode probe checks each sampled frame.
+
+The [private fixture](../packages/rune-app/fixtures/real-history-fixture.mjs)
+also checks the exported turn: one user message, one assistant reply and
+a successful `idle` marker. The export has 603 rows in total. From index
+400, expect 203 stored rows and 202 in the filtered window. Compare every
+retained ID and text in order.
 
 #### The last 60 messages are hidden
 

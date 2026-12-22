@@ -66,6 +66,8 @@ const gitPanel=process.argv.includes('--git-panel'),gitOutput=gitPanel?process.e
 const placeWorktree=process.argv.includes('--place-worktree'),moves=[]
 const placementAmbiguous=process.argv.includes('--placement-ambiguity')
 const placementBusy=process.argv.includes('--placement-busy')
+const placement=placeWorktree?{mode:placementAmbiguous?'ambiguous':placementBusy?'busy':'normal',moves}:undefined
+let placementProof
 let activePlacementChecks=0,inFlightPlacements=0
 let failedPlacementActivity=false
 assert(!placeWorktree||gitPanel,'Placement uses the isolated Git panel fixture')
@@ -198,6 +200,7 @@ function clientOutput(chunk) {
       removeReview.catch(error=>{console.error(error);client.kill()});continue
     }
     if(gitPanel&&ack.type==='files-reader-closed'){allowReviewRemoval();continue}
+    if(placement&&ack.type==='worktree-placement-proof'){placementProof=ack;continue}
     if(filesState&&ack.type==='files-state-stage'){filesChain=filesChain.then(()=>filesStage(ack));filesChain.catch(error=>{console.error(error);client.kill()});continue}
     if(filesState&&ack.type==='files-state-proof'){filesProof=ack;continue}
     if(restoreState&&ack.type==='window-restore-stage'){restoreStages.push(ack);continue}
@@ -618,7 +621,7 @@ try{
       }
     }})
     const args=gitPanel?'--probe-git-panel':filesState?'--probe-files-state':workspaceClaims?'--probe-workspace-claims':controls?'--probe-controls':'--probe-launcher'
-    client=spawnFixtureChild(clientBinary,[args],{cwd:profile,windowsHide:true,stdio:[filesState||gitPanel?'pipe':'ignore','pipe','pipe'],env:{...clientEnv,RUNE_BACKEND:`${clientRelay.origin}/`,RUNE_PASSWORD:RELAY_PLACEHOLDER_PASSWORD,RUNE_TEST_FOLDER:project,RUNE_LOCALE:'fr',...(filesState||gitPanel?{RUNE_STATE_DIR:path.join(profile,'rune-state'),RUNE_TEST_DOCUMENT_STATE:documentState?'1':'0'}:{}),...(uncertain?{RUNE_TEST_CREATE_UNCERTAIN:'1'}:{}),...(withTools?{RUNE_TEST_TOOLS:'1'}:{}),...(placeWorktree?{RUNE_TEST_PLACE_WORKTREE:placementAmbiguous?'ambiguous':placementBusy?'busy':'1'}:{})}})
+    client=spawnFixtureChild(clientBinary,[args],{cwd:profile,windowsHide:true,stdio:[filesState||gitPanel?'pipe':'ignore','pipe','pipe'],env:{...clientEnv,RUNE_BACKEND:`${clientRelay.origin}/`,RUNE_PASSWORD:RELAY_PLACEHOLDER_PASSWORD,RUNE_TEST_FOLDER:project,RUNE_LOCALE:'fr',...(filesState||gitPanel?{RUNE_STATE_DIR:path.join(profile,'rune-state'),RUNE_TEST_DOCUMENT_STATE:documentState?'1':'0'}:{}),...(uncertain?{RUNE_TEST_CREATE_UNCERTAIN:'1'}:{}),...(withTools?{RUNE_TEST_TOOLS:'1'}:{}),...(placement?{RUNE_TEST_PLACE_WORKTREE:placement.mode}:{})}})
     const clientClosed=new Promise(resolve=>client.once('exit',resolve))
     clientRelay.allowClientPid(fixtureChildPid(client),clientClosed)
     client.stdout.on('data',clientOutput);client.stderr.on('data',d=>{clientLog=(clientLog+d).slice(-262144);process.stderr.write(d)})
@@ -629,7 +632,8 @@ try{
     const budget=webAndroid?Number(process.env.RUNE_ANDROID_CLIENT_BUDGET_MS??300000):webMobile?480000:web||filesState||gitPanel?300000:120000
     assert(Number.isInteger(budget)&&budget>0&&budget<=maxBudget,'Invalid client deadline')
     const timer=setTimeout(()=>{expired=true;client.kill()},budget)
-    try{result=await new Promise((resolve,reject)=>{client.on('exit',resolve);client.on('error',reject)})}finally{clearTimeout(timer)}
+    // Native probes can write their final proof just before exit. Drain both pipes first.
+    try{result=await new Promise((resolve,reject)=>{client.once(web?'exit':'close',resolve);client.once('error',reject)})}finally{clearTimeout(timer)}
     assert(!expired,`Client probe exceeded ${budget}ms; last Files stage: ${filesStages.at(-1)?.stage??'none'}`)
   }
   assert.equal(result,0,webState.diagnostic||undefined);if(web){assert.equal(stats.created,0);assert.equal(stats.prompts,webMoreActions||webAndroid&&!probeGpu&&!sampleScroll?1:0);if(!webRestore&&!probeGpu)assert(stats.lists>=(webAndroid||mobileSessionSearch||historyReturnOnly||webMoreActions?1:webTouchHistory||webSubsessions?4:webMissions||webGitImages?2:webMobile?6:12))}else if(workspaceClaims||pendingOpen||filesState||gitPanel){assert.equal(stats.created,0);assert.equal(stats.prompts,0)}else if(controls){control.done()}else{assert.equal(stats.created,restoreState?2:1);assert.equal(stats.prompts,2)}
@@ -647,11 +651,13 @@ try{
     if(placeWorktree){
       assert(!requests.some(route=>route.endsWith('/prompt')), 'No native prompt request during placement qualification')
       assert.deepEqual(moves,placementAmbiguous?['ses_existing','ses_existing']:['ses_existing'])
+      assert.equal(activePlacementChecks>0,placementBusy,'Busy scenario must report an active child during placement')
       assert.equal(failedPlacementActivity,placementAmbiguous)
       assert.equal(records.get('ses_another').location.directory,project)
       assert.equal(records.get('ses_other_child').location.directory,project)
       assert.equal(records.get('ses_child').location.directory,placementAmbiguous?project:review)
-      assert(clientLog.includes(`{"type":"worktree-placement-proof","draftRetained":true,"unconfirmed":${placementAmbiguous}}`))
+      assert.deepEqual(placementProof,{type:'worktree-placement-proof',draftRetained:true,unconfirmed:placementAmbiguous})
+      placement.client=placementProof
     }
   }
   if(filesState){
@@ -669,8 +675,7 @@ try{
   }
   if(!web&&!controls&&!workspaceClaims&&!pendingOpen&&!filesState&&!gitPanel)assert.deepEqual(visibleProof.map(p=>p.turn),[1,2],'Both distinct assistant turns must be visible before their endings')
   if(restoreState){assert.deepEqual(restoreStages.map(s=>s.stage),['prepare','resume','verify']);assert.deepEqual(restorePrompts.map(p=>p.sessionID),['ses_created_2','ses_created_1']);for(const id of ['ses_created_1','ses_created_2']){const rows=stores.get(id).rows;assert.deepEqual(rows.map(r=>r.type),['user','assistant']);assert(rows[1].time.completed)}}
-  console.log(JSON.stringify({fixture:'launcher',uncertain,withTools,workspaceClaims,restoreState,webRestore,filesState,documentState,...stats,profile}))
-}catch(error){result=1;console.error(JSON.stringify({profile,stats}));throw error}finally{
+}catch(error){result=1;console.error(JSON.stringify({profile,stats,placement}));throw error}finally{
   control?.close()
   for(const gate of gates.values())gate.reject()
   client??=webState.client
@@ -686,12 +691,17 @@ try{
   await http?.dispose()
   await stopServer()
   for(const stream of streams)stream.destroy();upstream.closeAllConnections();upstream.close()
-  await writeFile(path.join(profile,'proof.json'),JSON.stringify({result:androidCleanup?.length?1:result,stats,visibleProof,restoreStages,restorePrompts,filesStages,filesProof,requests,static:webState.staticProof,profile,project,forbidden,androidCleanup,expired,clientExitSignal:client?.signalCode,serverExitCode:server?.exitCode,serverExitSignal:server?.signalCode},null,2));await writeFile(path.join(profile,'rust.log'),log)
-  if(!web)await writeFile(path.join(profile,'client.log'),clientLog)
-  if(web)await writeFile(path.join(profile,'browser-run.log'),webState.diagnostic)
-  if(result===0){
-    if(webState.deviceLease)assert.deepEqual(androidCleanup,[],'Android fixture cleanup must complete')
-    assert.equal(server.exitCode,0,'Owned server must exit cleanly')
+  try{
+    if(result===0){
+      if(webState.deviceLease||androidCleanup)assert.deepEqual(androidCleanup,[],'Android fixture cleanup must complete')
+      assert.equal(server.exitCode,0,'Owned server must exit cleanly')
+    }
+  }catch(error){result=1;throw error}finally{
+    await writeFile(path.join(profile,'proof.json'),JSON.stringify({result,stats,placement,visibleProof,restoreStages,restorePrompts,filesStages,filesProof,requests,static:webState.staticProof,profile,project,forbidden,androidCleanup,expired,clientExitSignal:client?.signalCode,serverExitCode:server?.exitCode,serverExitSignal:server?.signalCode},null,2))
+    await writeFile(path.join(profile,'rust.log'),log)
+    if(!web)await writeFile(path.join(profile,'client.log'),clientLog)
+    if(web)await writeFile(path.join(profile,'browser-run.log'),webState.diagnostic)
   }
 }
+console.log(JSON.stringify({fixture:'launcher',uncertain,withTools,workspaceClaims,restoreState,webRestore,filesState,documentState,placement,...stats,profile}))
 process.exitCode=result??1

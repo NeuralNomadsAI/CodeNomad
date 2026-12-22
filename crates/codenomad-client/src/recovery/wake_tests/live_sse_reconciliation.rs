@@ -71,7 +71,7 @@ async fn accept_window(
 }
 
 #[test]
-fn latest_publishes_a_display_snapshot_while_live_sse_prevents_authoritative_sync() {
+fn latest_resumes_live_updates_while_the_reply_keeps_streaming() {
     async fn send_frame(stream: &mut BufReader<tokio::net::TcpStream>, frame: &serde_json::Value) {
         stream
             .get_mut()
@@ -123,6 +123,9 @@ fn latest_publishes_a_display_snapshot_while_live_sse_prevents_authoritative_syn
                 })).await;
                 tokio::time::sleep(Duration::from_millis(75)).await;
                 write_json(&mut window, latest).await;
+                let (mut native, route, _) = accept_window(&listener).await;
+                assert!(route.contains("/api/session/session/message?"), "got {route}");
+                write_json(&mut native, r#"{"data":[{"id":"tail","type":"assistant","content":[{"type":"text","text":"AB"}]}]}"#).await;
                 let (seen_generation, event) = loop {
                     let (generation, _, event) = snapshots.recv().await.unwrap();
                     if !matches!(event, Event::Inbox { .. }) {
@@ -136,22 +139,46 @@ fn latest_publishes_a_display_snapshot_while_live_sse_prevents_authoritative_syn
                 assert!(fence.is_current());
                 assert_eq!(page.rows[0].body, "AB");
             }
-            // The same demand reconciles once a window can be confirmed without intervening SSE.
-            let (mut window, _, _) = accept_window(&listener).await;
-            write_json(&mut window, r#"{"status":"window","latest":true,"messages":[{"id":"tail","type":"assistant","time":{"completed":3},"content":[{"type":"text","text":"ABC"}]}]}"#).await;
-            let (mut status, _, _) = accept_window(&listener).await;
-            write_json(&mut status, r#"{"id":"session","time":{"busy":2,"idle":4}}"#).await;
+            // "B" arrived during the window read, "C" arrives during the status read.
+            let (mut status, route, _) = accept_window(&listener).await;
+            assert!(route.starts_with("GET /workspaces/workspace/instance/api/session/session"), "got {route}");
+            let delta = |id: &str, text: &str| serde_json::json!({
+                "type":"instance.event","instanceId":"workspace","event":{
+                    "id":id,"type":"session.text.delta","data":{
+                        "sessionID":"session","assistantMessageID":"tail","delta":text
+                    }
+                }
+            });
+            send_frame(&mut sse, &delta("during-status", "C")).await;
+            tokio::time::sleep(Duration::from_millis(75)).await;
+            write_json(&mut status, r#"{"id":"session","time":{"busy":4,"idle":2}}"#).await;
             let page = loop {
                 match snapshots.recv().await.unwrap().2 {
-                    Event::Inbox { .. } | Event::ReaderNavigation { preview: true, .. } => {}
+                    Event::Inbox { .. } => {}
                     Event::ReaderNavigation { page, fence, preview: false, .. } => {
                         assert!(fence.is_current());
                         break page;
                     }
-                    other => panic!("retry should trigger direct reconciliation: {other:?}"),
+                    other => panic!("expected the live tail to be admitted, got {other:?}"),
                 }
             };
-            assert_eq!(page.rows[0].body, "ABC");
+            assert_eq!(page.rows[0].body, "AB");
+            assert!(page.running);
+            // "B" is already in the window; "C" and later text arrive live, once, in order.
+            send_frame(&mut sse, &delta("next", "D")).await;
+            for expected in ["C", "D"] {
+                let event = loop {
+                    match snapshots.recv().await.unwrap().2 {
+                        Event::Inbox { .. } => {}
+                        event => break event,
+                    }
+                };
+                assert!(
+                    matches!(&event, Event::Text(id, crate::content::TextEvent::Delta { text, .. })
+                        if id == "tail" && text == expected),
+                    "expected {expected}, got {event:?}"
+                );
+            }
             drop(commands);
             task.abort();
         }).await.unwrap();
@@ -433,7 +460,7 @@ fn hot_streaming_session_installs_window_without_abort_livelock_and_reconciles_o
             while !matches!(events.recv().await.unwrap(), Event::AgentHint(true)) {}
 
             // Switch to a hot session (Target::Latest) while deltas arrive every 20 ms during a
-            // 100 ms window read — previously Fence::Live aborted this request repeatedly (499).
+            // 100 ms window read.
             let generation = demand_tx.publish(Some(demand::Target::Latest));
             let window_requests = Arc::new(AtomicUsize::new(0));
             let (mut window_sock, route, body) = accept_window(&listener).await;
@@ -479,6 +506,9 @@ fn hot_streaming_session_installs_window_without_abort_livelock_and_reconciles_o
             );
             write_json(&mut status_sock, r#"{"id":"session","time":{"busy":10}}"#).await;
 
+            let (mut native, route, _) = accept_window(&listener).await;
+            assert!(route.contains("/api/session/session/message?"), "got {route}");
+            write_json(&mut native, r#"{"data":[{"id":"msg_live","type":"assistant","content":[{"type":"text","text":"ABCDE"}]}]}"#).await;
             // Reader must immediately install the full window via ReaderSync without looping.
             let sync_page = loop {
                 let (seen_gen, _, ev) = snapshots.recv().await.unwrap();
@@ -707,6 +737,9 @@ fn streaming_sync_with_empty_assistant_snapshot_preserves_overlap_deltas() {
             );
             write_json(&mut status_sock, r#"{"id":"session","time":{"busy":10}}"#).await;
 
+            let (mut native, route, _) = accept_window(&listener).await;
+            assert!(route.contains("/api/session/session/message?"), "got {route}");
+            write_json(&mut native, r#"{"data":[]}"#).await;
             let sync_page = loop {
                 let (seen_gen, _, ev) = snapshots.recv().await.unwrap();
                 if matches!(ev, Event::Inbox { .. }) {

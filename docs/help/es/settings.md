@@ -123,7 +123,7 @@ Los archivos de configuración requieren una conexión a un servicio OpenCode en
 
 | Opción | Efecto y precaución |
 | --- | --- |
-| Limpieza automática de sesiones en blanco | Limpia sesiones vacías al crear otras nuevas; déjala desactivada si quieres conservarlas. |
+| Limpieza automática de sesiones en blanco | Al crear una sesión se limpian las sesiones vacías del proyecto actual. Las pestañas de otros servidores conservan su historial de navegación. Deja esta opción desactivada para conservar las sesiones vacías. |
 | Conservar marcadores de inactividad de subagentes | Conserva los marcadores de inactividad no vistos hasta que se visualizan en lugar de ocultarlos tras cinco segundos. |
 | Enfocar la ventana existente en el segundo inicio | Solo escritorio nativo; cambia el comportamiento de la ventana en el segundo inicio, no la creación de pestañas. |
 | Saldo de créditos del proveedor | Muestra saldos complementarios en Uso; no compra créditos ni cambia de cuenta. |

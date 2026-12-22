@@ -73,7 +73,14 @@ pub fn note_session_deleted(s: &mut State) {
     let Some(id) = crate::workspace::state::active_session(s).map(str::to_owned) else {
         return;
     };
-    crate::preview::on_session_deleted(s, &id);
+    if let Some(source) = s
+        .workspace
+        .as_ref()
+        .and_then(Ui::active_binding)
+        .map(Into::into)
+    {
+        crate::preview::on_session_deleted(s, &id, &source);
+    }
     if s.screen.is_launcher() {
         recover_missing_session_draft(s, &id);
         return;

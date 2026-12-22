@@ -86,7 +86,7 @@ Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görün
 
 Yanında gösterilen dalın commit'ini düzenlemek için **Değiştir**'i seçin. **Değiştir** Git commit kancalarını çalıştırmaz ve HEAD bir dala bağlı değilse kullanılamaz. HEAD değişirse CodeNomad çalışma ağacını yeniler ve commit mesajı taslağını saklar. Yeniden **Değiştir**'i seçmeden önce güncellenen hedefi inceleyin.
 
-Açık klasörün dışında stage edilmiş değişiklikler varsa **Commit** reddedilir. Değişiklikleri incelemek ve commit etmek için çalışma ağacının kökünü açın.
+Bir çalışma ağacının kökünde ve alt klasörlerinde açılan sekmeler aynı Git indeksini paylaşır. Açık klasörün dışında stage edilmiş değişiklikler varsa **Commit** reddedilir. Değişiklikleri incelemek ve commit etmek için çalışma ağacının kökünü açın.
 
 Daraltılmış bölüm başlıkları sürükle-bırak hedefi olmaya devam eder. Bölümleri daraltmak veya mod değiştirmek durumlarını ve commit mesajı taslağını korur. Uzun bir bölüm ilk 200 dosyasını gösterir, ardından sonrakileri yerinde açmak için **200 tane daha göster** ile birlikte **480 dosya gösterilmiyor** gibi bir satır gelir; bölüm sayıları tam toplamları göstermeye devam eder ve geçerli, önizlenen ve seçili dosyalar görünür kalır. Shift ile tıklanarak seçilen aralıklar yalnızca gösterilen satırları kapsar; böylece toplu bir eylem göremediğiniz bir dosyayı asla içermez. Stage/unstage göz atılan çalışma ağacının indeksini değiştirir; commit yalnızca stage edilmiş içeriği kaydeder. Unstage, çalışma ağacındaki düzenlemeyi geri almaz.
 

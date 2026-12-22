@@ -12,6 +12,8 @@ Verwenden Sie `codenomad-rs` wie im Beispiel, wenn es im `PATH` liegt. Wenn Sie 
 
 Beim Start erscheinen einmaliger Kopplungslink und QR-Code, wenn die Standardausgabe ein Terminal ist. Sonst zeigt der Server den im Terminal auszuführenden Befehl. Führen Sie für jedes Gerät auf dem Host im Terminal als Serverbenutzer `codenomad-rs pair` aus. Verwenden Sie dieselbe Konfiguration wie bei `serve`, einschließlich `--config <path>` oder `CLI_CONFIG`, falls gesetzt.
 
+Für einen Headless-Server im lokalen Netzwerk ohne Tunnel siehe [Headless-Server im lokalen Netzwerk](remote-access.md#headless-local-network). Bei laufendem Tunnel nutzt `pair` standardmäßig den Tunnel, während `pair --address <address>` einen direkten HTTPS-Link ausgibt. Einladungen (`--invite`, `--invites`, `--revoke-invite`) erfordern einen laufenden Tunnel.
+
 Führen Sie `./codenomad-rs pair --invite --name Ada` in einem Terminal aus, um eine benannte Einladung zu erstellen.
 
 ### Jemanden einladen {#invite-someone}
@@ -49,6 +51,8 @@ Verwenden Sie unterschiedliche Hostnamen, um mehrere Kopplungen im selben Browse
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
 2. Wählen Sie unter **Direkte HTTPS-Kopplung** die Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
 3. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Link auf dem vorgesehenen Gerät.
+
+Auf einem Headless-Server führen Sie stattdessen `codenomad-rs pair` (oder `codenomad-rs pair --address <address>`) im Terminal auf dem Host aus; siehe [Headless-Server im lokalen Netzwerk](remote-access.md#headless-local-network).
 
 Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt.
 
@@ -98,7 +102,7 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Passwortanmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nur über Loopback auf dem Host. Andere Geräte werden gekoppelt. |
 | Fernsteuerungsstatus | Gekoppelte Geräte können den Status, die Geräteliste und offene Zugriffsanfragen für ihren Tunnel oder ihre direkte HTTPS-Adresse einsehen. Das Starten und Stoppen, Erstellen von Kopplungslinks und Widerrufen von Geräten erfordert Hostzugriff. |
 | Gespeicherte Server und Backend-Relay | Gekoppelte Clients können die auf dem Host gespeicherten Server nutzen und verwalten, wenn die Funktion und der Host dies erlauben. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
-| Verwaltung gekoppelter Server | Wähle in CodeNomad Desktop unter **Einstellungen → Info**, **Einstellungen → OpenCode**, **Einstellungen → Remote-Zugriff** oder **Einstellungen → Konfigurationsdateien** einen gekoppelten Server aus, um OpenCode-Protokolle einzusehen, gekoppelte Geräte zu verwalten (Kopplungslinks, Umbenennen, Widerrufen und Vorschauen, ohne den Tunnel zu stoppen), OpenCode-Konfigurationsdateien zu bearbeiten oder **Server aktualisieren** und **Server neu starten** auf einem eigenständigen Server auszuführen. Gekoppelte Browser bleiben von diesen Steuerungen ausgeschlossen. |
+| Verwaltung gekoppelter Server | Wähle in CodeNomad Desktop unter **Einstellungen → Info**, **Einstellungen → OpenCode**, **Einstellungen → Remote-Zugriff** oder **Einstellungen → Konfigurationsdateien** einen gekoppelten Server aus, um OpenCode-Protokolle einzusehen, gekoppelte Geräte zu verwalten (Kopplungslinks, Umbenennen, Widerrufen und Vorschauen, ohne den Tunnel zu stoppen), OpenCode-Konfigurationsdateien zu bearbeiten oder **Server aktualisieren** und **Server neu starten** auf einem eigenständigen Server auszuführen. Ein gekoppelter Browser kann **Einstellungen → OpenCode** für seinen eigenen Server öffnen, ohne die Protokolle; die übrigen Steuerungen bleiben gesperrt. |
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
 | SideCar-Seiten und WebSockets (`/sidecars/`) | Der Tunnel blockiert beides. Ein über direktes HTTPS gekoppelter Browser kann beides nutzen, wenn auf dem Host [**SideCars über HTTPS öffnen**](browser-sidecars.md#register-sidecar) unter **Einstellungen → SideCars** aktiviert ist. |
 | SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |

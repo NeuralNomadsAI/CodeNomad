@@ -43,6 +43,7 @@ pub(super) struct ManagerState {
     pub(super) tunnel: Option<Arc<ActiveTunnel>>,
     pub(super) cli_pairing_enabled: bool,
     pub(super) cli_pairing: Option<cli_pair::Registration>,
+    pub(super) cli_direct: Option<cli_pair::DirectRegistration>,
     pub(super) starting: Option<InFlightStart>,
     pub(super) start_request: Option<Uuid>,
     pub(super) pending_start_request: Option<(Uuid, Arc<OnceLock<String>>)>,

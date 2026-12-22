@@ -27,7 +27,7 @@ start at the last result you can confirm.
 ## Runtime and ownership
 
 - [OpenCode compatibility](OPENCODE_COMPATIBILITY.md): qualification policy, consumed contracts and integration limits.
-- [Runtime setup and recovery](OPENCODE_RUNTIME_SETUP.md): admission, installation/upgrade and service maintenance.
+- [Runtime setup and recovery](OPENCODE_RUNTIME_SETUP.md): admission, installation, [an update that appears to have failed](OPENCODE_RUNTIME_SETUP.md#the-opencode-update-button-appeared-but-the-version-stayed-the-same) and [Reload OpenCode configuration missing over HTTPS](OPENCODE_RUNTIME_SETUP.md#reload-opencode-configuration-is-missing).
 - [Worktree/session placement](WORKTREE_SESSION_PLACEMENT.md): follow the [composer selection](PROJECTS.md#moving-a-conversation-to-another-worktree), [family move and rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees) and [rebinding in another window](SESSION_RECOVERY.md#rebinding-after-a-worktree-move).
 - What changes on the next send? Follow [client instructions](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch), [an environment override in two sessions](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change) and [a memory saved in another conversation](AGENT_MEMORY.md#two-conversations-after-a-save).
 - [Session environment](SESSION_ENVIRONMENT.md): server-only execution-host snapshots, fresh profile reads at admission and fail-closed per-send synchronization.
@@ -46,12 +46,15 @@ start at the last result you can confirm.
 ## History and pruning
 
 - Switching conversations: trace [the sidebar click](UI_SHELL.md#selecting-a-session-from-the-sidebar), then compare [a cached return](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation) with [a cold load](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail).
+- After Send: [the conversation jumps back to an old message on reconnect](SESSION_HISTORY_NAVIGATION.md#where-does-the-reader-land-after-send).
 - [Message actions](RUNE.md#choosing-a-message-action): follow a fork, undo, redo or removal of technical parts from a transcript row.
-- [Streaming text](STREAMING.md): follow an assistant fragment from the event relay to the transcript when live updates overlap a history read.
+- Streaming text: [first words disappear or repeat](STREAMING.md#reconstruct-the-overlap), or [a long reply appears in bursts](STREAMING.md#a-long-reply-appears-in-bursts).
 - Subagent results: trace [a live report into history](STREAMING.md#a-subagent-report-arrives-before-history) and [match it to a launch](RUNE.md#matching-a-report-to-a-subagent-launch) when the same child runs twice.
 - [History queries](SESSION_HISTORY_QUERIES.md): bounded search, counts and cleanup queries.
-- [History navigation](SESSION_HISTORY_NAVIGATION.md): structural indexes and anchor windows.
+- [History navigation](SESSION_HISTORY_NAVIGATION.md): anchor windows and [a restored timeline that scans every message again](SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again).
+- Scrolling: [earlier messages are missing at the top](SESSION_HISTORY_NAVIGATION.md#earlier-messages-are-missing-at-the-top) or [live text stalls after Latest](STREAMING.md#returning-to-latest-during-a-reply).
 - [Text display bounds](TEXT_DISPLAY_BOUNDS.md): rendering windows for long text and tool output.
+- Tool cards: [late card or command](STREAMING.md#the-tool-card-or-command-appears-late), [missing Shell output](TEXT_DISPLAY_BOUNDS.md#the-shell-card-shows-only-the-command) or [a timer that stops before the result arrives](STREAMING.md#the-tool-timer-stops-before-the-result-arrives). For a [command sent from the composer](PROMPT_DELIVERY.md#did-the-shell-command-run), trace the attempt ID.
 - [Pruning RPC](SESSION_PRUNING_RPC.md): narrow native integration and packaging.
 - [Pruning safety](SESSION_PRUNING_SAFETY.md): transactional authorization, identity and replay contracts.
 
@@ -64,11 +67,13 @@ start at the last result you can confirm.
 - [Command Palette](COMMAND_PALETTE.md): Settings navigation targets, bounded ranked search, effective shortcuts and explicit activation.
 - Session sidebar: [why an archived parent stays visible](UI_SHELL.md#why-an-archived-parent-stays-visible) and [how older sessions load](CACHE_REFRESH_CONVENTIONS.md#loading-older-sidebar-sessions).
 - Activity badges: [mark a session tree as read](UI_SHELL.md#marking-a-session-tree-as-read) and [check why a badge returned](SESSION_RECOVERY.md#display-acknowledgement).
-- Notifications: [verify a question or completion](architecture.md#checking-a-question-or-completion-before-notifying), [check delivery settings](SETTINGS.md#when-a-notification-waits-for-settings) and [follow a click back to the conversation](architecture.md#following-a-notification-back-to-its-conversation).
+- Hidden tabs: [a tab on another server stays busy or misses a completion alert](SESSION_RECOVERY.md#which-server-can-update-a-hidden-tab).
+- Notifications: [verify a question or completion](architecture.md#checking-a-question-or-completion-before-notifying), [check delivery settings](SETTINGS.md#when-a-notification-waits-for-settings), [trace one alert across tabs and windows](SETTINGS.md#why-do-two-tabs-produce-one-system-notification) and [follow a click back to the conversation](architecture.md#following-a-notification-back-to-its-conversation).
 - Background Shells: [which processes belong to the workspace](OPENCODE_COMPATIBILITY.md#background-shell-inventory) and [how to follow output and stop a process](UI_SHELL.md#following-a-background-shell).
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - Config Files: [locate the daemon's directory](OPENCODE_RUNTIME_SETUP.md#finding-the-config-files-directory), [check which file Save targets](architecture.md#saving-an-opencode-configuration-file) and [trace a draft that becomes dirty on reconnect](SETTINGS.md#recovering-a-config-files-draft).
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
+- A saved server restarted: [Retry fails but reopening the folder works](PROJECTS.md#retry-fails-but-reopening-the-folder-works).
 - Closing a temporary project: follow [Keep or Discard](PROJECTS.md#temporary-projects), [which deletions succeeded](architecture.md#discarding-a-temporary-project) and [what happens to the draft](SESSION_RECOVERY.md#when-a-temporary-project-closes).
 - [Public user help](USER_HELP.md): multilingual static site, stable anchors, local search, app entry points and Pages validation.
 - [Files panel](FILES_PANEL.md): workspace editing, Git changes/history and preview lifecycle. Follow a save through the [editor check](FILES_PANEL.md#saving-a-source-file), [server write](architecture.md#conditional-file-write-path) and [draft recovery](RUNE.md#settling-a-file-save-after-put).
@@ -91,7 +96,7 @@ start at the last result you can confirm.
 
 ## Desktop automation and validation
 
-- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
+- [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): trace [a live form across windows](BROWSER_AUTOMATION.md#preserving-a-live-form-across-windows), [an unexpected address on reopen](BROWSER_AUTOMATION.md#a-closed-preview-reopens-at-an-unexpected-address), [Web preview navigation after Back](RUNE_WEB.md#web-preview-iframe-navigation-after-back) and [Chromium fixture failures](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
 - [Native fixtures](NATIVE_FIXTURES.md): isolated OpenCode daemons, the fake npm registry and the fake integration for `scripts/test-*-native.mjs`.
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.
@@ -99,7 +104,7 @@ start at the last result you can confirm.
 - [Desktop updates](TAURI_UPDATER.md#rune): signed updates (`latest-rune.json` / minisign Ed25519), the update feed and Linux AppImage distribution.
 - [Remote Control](REMOTE_CONTROL.md): OpenTunnel transport, pairing and device admission.
 - [Rust backend user-service installation](../packages/server-rs/install/README.md): signed `codenomad-rs` releases, key rotation and unattended Linux/Windows services.
-- [Test conventions](TEST_CONVENTIONS.md): reuse recorded test methods, justify new tooling and document drivers and probes where the project records them.
+- [Test conventions](TEST_CONVENTIONS.md): reuse recorded methods and document new probes. Diagnose [an iOS run ending before simulator tests](TEST_CONVENTIONS.md#an-ios-run-ends-before-the-simulator-tests) or [a native job stopping during restoration](TEST_CONVENTIONS.md#a-native-job-stops-during-restoration).
 - [Rune qualification commands](../scripts/rune/QUALIFICATION.md): headless native checks and latency benchmarks.
 - [Rune web shell packaging](../scripts/rune/web-README.md): WebAssembly bundling, Brotli serving and browser/Android test harnesses.
 - [Vendored crates](../vendor/README.md): vendored crate provenance, local patches, re-qualification, validation commands and override removal criteria.

@@ -147,7 +147,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     );
     rt2.update(|s, tx| {
         fixture_favorites(s, &["first"]);
-        apply_deleted_session(s, "first", None, tx);
+        apply_deleted_session(s, &backend2, "first", None, tx);
     });
     let bind_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < bind_deadline {
@@ -207,7 +207,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     );
     // Simulate an already in-flight DELETE completing while streaming: must detach and move to "second".
     rt3.update(|s, tx| {
-        apply_deleted_session(s, "first", None, tx);
+        apply_deleted_session(s, &backend3, "first", None, tx);
     });
     let stream_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < stream_deadline {
@@ -352,6 +352,11 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         s.screen.show_chat();
         s.phase = crate::Phase::Ready;
         fixture_favorites(s, &["ses_child", "ses_survivor"]);
+        let owner = s.workspace.as_ref().unwrap().active_key();
+        s.preview.owners.request("ses_child", "main", owner, None);
+        s.preview
+            .owners
+            .request("ses_parent", "main", "other-server", None);
         s.session_actions.expanded.insert("ses_parent".into());
         s.session_actions.expanded.insert("ses_survivor".into());
         // Mark `ses_deleting` as still in-flight in a bulk delete batch so fallback skips it.
@@ -374,6 +379,8 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
     stop.store(true, Ordering::Relaxed);
     worker.join().unwrap();
 
+    assert!(rt.state.preview.owners.get("ses_parent").is_some());
+    assert!(rt.state.preview.owners.get("ses_child").is_none());
     assert_eq!(
         workspace::active_session(&rt.state),
         Some("ses_survivor"),
@@ -434,7 +441,7 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         s.screen.show_chat();
         s.phase = crate::Phase::Ready;
         s.session_actions.deleting.clear();
-        super::super::actions::apply_deleted_session(s, "ses_lone_parent", None, tx);
+        super::super::actions::apply_deleted_session(s, &backend, "ses_lone_parent", None, tx);
     });
     assert_eq!(
         workspace::active_session(&rt.state),

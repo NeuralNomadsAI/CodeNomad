@@ -8,14 +8,14 @@ L’accès par navigateur ou mobile ne déplace pas l’exécution hors de l’h
 
 1. Extrayez l’archive complète du serveur ou [compilez-le depuis les sources](support.md#build-from-source) et placez les dossiers `public/` (interface WebAssembly) et `plugins/` (extensions OpenCode fournies) à côté de `codenomad-rs`. Aucun environnement Node.js n’est requis sur l’hôte pour exécuter `codenomad-rs`.
 2. Placez Git dans le **PATH du processus backend**. Git dans WSL seul ne suffit pas pour un backend Windows.
-3. Installez ou sélectionnez OpenCode : **2.4.2** est le minimum requis (**2.6.6** recommandée). Consultez la [configuration d’OpenCode](opencode.md).
+3. Installez ou sélectionnez OpenCode : **2.4.2** est le minimum requis (**2.6.7** recommandée). Consultez la [configuration d’OpenCode](opencode.md).
 4. Choisissez le dossier depuis lequel démarrer le serveur, ou passez explicitement `--workspace-root`.
 
 Sans Git, les conversations restent disponibles uniquement dans le dossier physique explicitement ouvert ; les opérations Git et worktree échouent. Installez Git et redémarrez le backend après une modification de PATH. Une racine d’espace de travail limite l’ouverture/la navigation, pas l’exécution de l’agent : voir [Sécurité](security.md).
 
 ## Exécuter ou installer {#run}
 
-Pour utiliser un serveur sans écran avec des appareils appairés, consultez [Contrôle à distance](remote-control.md#headless-server).
+Pour utiliser un serveur sans écran avec des appareils appairés, consultez [Contrôle à distance](remote-control.md#headless-server) ou [Serveur sans écran sur un réseau local](remote-access.md#headless-local-network).
 
 Depuis votre répertoire de travail, lancez le binaire extrait par son chemin complet, avec un jeton d’initialisation locale à usage unique. Remplacez le chemin d’exemple ci-dessous ; dans Windows PowerShell, utilisez `& "C:\path\to\codenomad-rs.exe"` :
 
@@ -72,8 +72,8 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session` ; les caractères autres que lettres, chiffres, `_` et `-` deviennent `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false` ; affiche un jeton d’initialisation locale à usage unique valable 60 secondes. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false` ; démarre le Contrôle à distance sans mot de passe. Affiche un lien d’appairage à usage unique et un QR code lorsque la sortie standard est reliée à un terminal. |
-| `pair [--config <path>]` | `CLI_CONFIG` | Affiche un nouveau lien d’appairage du Contrôle à distance et un QR code. Exécutez la commande dans un terminal sur la machine qui héberge le serveur en cours d’exécution, avec le même compte utilisateur et la même configuration que `serve`. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Affiche dans un terminal un lien d’invitation à usage unique et un QR code. Par défaut : 7 jours ; de 1 à 30. |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | Affiche dans un terminal un nouveau lien d’appairage à usage unique et un QR code sur la machine qui héberge le serveur, sous le compte du serveur. Utilise le tunnel de Contrôle à distance actif par défaut, ou l’adresse HTTPS directe recommandée lorsqu’aucun tunnel n’est actif ; `--address` choisit une adresse HTTPS directe et force un lien direct même quand un tunnel fonctionne. Utilisez la même configuration que `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Affiche dans un terminal un lien d’invitation de tunnel à usage unique et un QR code. Par défaut : 7 jours ; de 1 à 30. |
 | `pair --invites` | `CLI_CONFIG` | Liste les noms, les dates de création et d’expiration, l’état et la dernière utilisation des invitations. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Révoque une invitation. Ajoutez `--with-devices` pour révoquer aussi l’accès de l’appareil qu’elle a appairé. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false` ; contourne l’authentification par mot de passe uniquement en HTTP sur la boucle locale. L’accès HTTPS direct et OpenTunnel exigent toujours un appareil appairé. Voir [Sécurité](security.md). |

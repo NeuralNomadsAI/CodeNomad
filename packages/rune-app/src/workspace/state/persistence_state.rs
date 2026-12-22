@@ -276,14 +276,19 @@ impl Ui {
 
     pub(crate) fn begin_startup_mutation(
         &mut self,
+        preview_revision: u64,
         documents: &crate::files::document::store::Store,
         outlines: &mut super::super::outlines::Cache,
         stashed: Option<&StashedTemporary>,
     ) {
         #[cfg(not(any(target_arch = "wasm32", mobile)))]
         platform::window_placement::begin_startup_mutation();
-        self.persistence
-            .begin_startup_mutation(self.revision, documents, outlines);
+        self.persistence.begin_startup_mutation(
+            self.revision,
+            preview_revision,
+            documents,
+            outlines,
+        );
         self.staged_revision = None;
         self.stage_with_stashed(stashed);
     }
@@ -320,9 +325,8 @@ impl Ui {
         self.stage_with_stashed(stashed);
     }
 
-    pub(crate) fn mark_preview_history_cleared(&mut self, current_revision: u64) {
-        self.persistence
-            .mark_preview_history_cleared(current_revision);
+    pub(crate) fn mark_preview_history_cleared(&mut self) {
+        self.persistence.mark_preview_history_cleared();
     }
 
     pub(crate) fn apply_startup_cleared(

@@ -288,6 +288,8 @@ impl ProjectScope {
     }
 }
 
+type SessionDeletion = (ProjectScope, String, codenomad_client::http::ServerSource);
+
 pub struct Ui {
     pub(super) openings: super::opening::Openings,
     mission_lifecycle: Box<crate::missions::Lifecycle>,
@@ -318,8 +320,8 @@ pub struct Ui {
     closed_pending_deleted: Vec<(ProjectScope, String)>,
     outgoing_prompts: Vec<drafts::OutgoingPrompt>,
     deleted_sessions: (
-        codenomad_client::Sender<(ProjectScope, String)>,
-        codenomad_client::Receiver<(ProjectScope, String)>,
+        codenomad_client::Sender<SessionDeletion>,
+        codenomad_client::Receiver<SessionDeletion>,
     ),
     restored_draft_presence_epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
     restored_draft_seen_present: Vec<(ProjectScope, String, u64)>,

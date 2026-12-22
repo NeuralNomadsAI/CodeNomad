@@ -6,6 +6,50 @@ Before adding a new qualification driver, browser probe or standalone test harne
 
 Document new drivers, probes and standalone test harnesses in those method documents in the same change so contributors and agents can discover and reuse them.
 
+For tests that deliberately fail a subprocess, keep its diagnostic available
+to the assertion. The [Android packaging test](../scripts/rune/bundle-android.test.mjs)
+captures the rejected icon error on `stderr`. The
+[native runner test](../scripts/native-fixture-diagnostics.test.mjs)
+checks the exception in the [child receipt](NATIVE_FIXTURES.md#when-a-fixture-child-exits-zero-with-malformed-jsonl)
+and omits `GITHUB_ACTIONS` for that child so Bun leaves workflow annotations
+to the parent test.
+
+## An iOS run ends before the simulator tests
+
+Check the job annotation and the last completed step in the
+[iOS workflow](../.github/workflows/rune-ios.yml). A job without a runner
+has an empty step list. A successful **Bundle** still leaves simulator
+startup, unit tests and the connected journey to verify.
+
+On `dev`, [iOS](../.github/workflows/rune-ios.yml),
+[Android](../.github/workflows/rune-android.yml) and
+[native checks](../.github/workflows/rune-native.yml) each keep their active
+run. Within each [concurrency group](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency),
+the next queued run replaces the pending one. Check the commit of the run
+that reached the simulator. On `rune/ios-**`, a new run on the same branch
+can also cancel the active one.
+
+## A native job stops during restoration
+
+Check the [headless job](../.github/workflows/rune-native.yml) annotation
+and step times. Its two-hour limit covers setup, native and WebAssembly
+builds, tests and restoration together. If the job reaches that limit,
+compare the time left when restoration started with a completed run on
+the same OS. Use the last fixture result to identify the first unchecked
+case. With an empty step list, check whether GitHub assigned a runner.
+
+On Windows the [launcher](../packages/rune-app/fixtures/launcher-fixture.mjs)
+runs three family moves. Find the profile's `proof.json` in the native
+artifact. Read `result` first, then `placement.mode`, `placement.moves`
+and `placement.client`. Both `normal` and `busy` issue one native move.
+In `busy`, the [client](../packages/rune-app/tests/probes/git_panel.rs)
+must see a refusal, keep the original checkout available and choose the
+destination again. In `ambiguous`, the second move attempts a
+[rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees).
+`unconfirmed: true` describes the hold the probe exercised. It verifies
+that a fresh check lifts the hold before printing the proof. All three
+cases require the draft to survive and zero prompts.
+
 ## Diagnosing a slow cold session switch
 
 The [native workflow](../.github/workflows/rune-native.yml) runs the timed
@@ -20,6 +64,14 @@ must reuse that window, with zero repeat workspace catalog reads. A slow
 sample and a duplicate read need separate investigations. For the case
 where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is_still_opening`
 in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
+
+`window-response` marks the start of the reply. A switch can cancel a
+window, outline or [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+read while the [fixture writes the body](../packages/rune-app/src/files/test_http.rs).
+In the timed case, `ses-b` must show `First cold transcript`
+and its reader must leave the provisional state. For the deliberately held
+reads, compare `cancelled-window` and `cancelled-outline` with the end of
+the next placement check. Each socket must close first.
 
 ## Checking the synthetic OpenCode request log
 

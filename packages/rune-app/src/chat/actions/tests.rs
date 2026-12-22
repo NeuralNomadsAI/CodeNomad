@@ -50,7 +50,7 @@ fn stream_clock_ticks_when_trailing_row_follows_streaming_reply() {
     });
     assert!(
         rt.state.transcript_display.stream_version() > before,
-        "200ms stream clock must tick when a trailing steer/report row follows a >10k streaming reply"
+        "the stream clock must tick when a trailing steer/report row follows a >10k streaming reply"
     );
 }
 

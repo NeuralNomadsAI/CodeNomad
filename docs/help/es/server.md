@@ -8,14 +8,14 @@ El acceso desde navegador y móvil no traslada la ejecución fuera del anfitrió
 
 1. Extrae el archivo completo del servidor o [compílalo desde el código fuente](support.md#build-from-source) y coloca `public/` (interfaz WebAssembly) y `plugins/` (complementos incluidos de OpenCode) junto a `codenomad-rs`. No se requiere ningún entorno Node.js en el anfitrión para ejecutar `codenomad-rs`.
 2. Pon Git en el **PATH del proceso del backend**. Git solo dentro de WSL no satisface a un backend Windows.
-3. Instala o selecciona OpenCode: **2.4.2** es el mínimo requerido (**2.6.6** recomendada). Consulta [configuración de OpenCode](opencode.md).
+3. Instala o selecciona OpenCode: **2.4.2** es el mínimo requerido (**2.6.7** recomendada). Consulta [configuración de OpenCode](opencode.md).
 4. Elige la carpeta desde la que iniciar el servidor o pasa `--workspace-root` explícitamente.
 
 Sin Git, las conversaciones siguen disponibles solo en la carpeta física abierta explícitamente; las operaciones Git y worktree fallan. Instala Git y reinicia el backend tras cambiar PATH. Una raíz de espacio de trabajo limita la apertura/exploración, no la ejecución del agente: consulta [Seguridad](security.md).
 
 ## Ejecutar o instalar {#run}
 
-Para usar un servidor sin pantalla con dispositivos emparejados, consulta [Control remoto](remote-control.md#headless-server).
+Para usar un servidor sin pantalla con dispositivos emparejados, consulta [Control remoto](remote-control.md#headless-server) o [Servidor sin pantalla en una red local](remote-access.md#headless-local-network).
 
 Desde tu directorio de trabajo, inicia el binario extraído mediante su ruta completa con un token local de inicialización de un solo uso. Sustituye la ruta de ejemplo; en Windows PowerShell, usa `& "C:\path\to\codenomad-rs.exe"`:
 
@@ -72,8 +72,8 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; los caracteres distintos de letras, dígitos, `_` y `-` se convierten en `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; muestra un token de inicialización local de un uso y 60 segundos. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; inicia Control remoto sin necesidad de contraseña. Muestra un enlace de emparejamiento de un solo uso y un código QR cuando la salida estándar está conectada a una terminal. |
-| `pair [--config <path>]` | `CLI_CONFIG` | Muestra un nuevo enlace de emparejamiento de Control remoto y un código QR. Ejecuta el comando en una terminal del equipo donde se ejecuta el servidor, con la misma cuenta de usuario y la misma configuración que `serve`. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Muestra un enlace de invitación de un solo uso y un código QR en una terminal. Por defecto: 7 días; intervalo: 1–30. |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | Muestra un nuevo enlace de emparejamiento de un solo uso y un código QR en una terminal del equipo donde se ejecuta el servidor, con el mismo usuario. Usa el túnel de Control remoto activo por defecto, o la dirección HTTPS directa recomendada si no hay túnel; `--address` elige una dirección HTTPS directa y fuerza el emparejamiento directo aunque haya un túnel activo. Usa la misma configuración que `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Muestra un enlace de invitación de túnel de un solo uso y un código QR en una terminal. Por defecto: 7 días; intervalo: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | Lista los nombres, las fechas de creación y caducidad, el estado y el último uso de las invitaciones. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Revoca una invitación. Añade `--with-devices` para revocar también el acceso del dispositivo que se emparejó con ella. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; omite la autenticación por contraseña solo en HTTP de bucle local. HTTPS directo y OpenTunnel siguen requiriendo un dispositivo emparejado. Consulta [Seguridad](security.md). |

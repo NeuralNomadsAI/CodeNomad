@@ -13,7 +13,7 @@ mod tests;
 
 pub(super) use polling::message_header_focus_owner;
 
-const RENDER_INTERVAL: f64 = 0.2;
+const RENDER_INTERVAL: f64 = 0.1;
 
 struct TaskStepsState {
     visible: Vec<String>,
@@ -60,6 +60,7 @@ pub struct Display {
     saved: HashMap<String, Box<SessionDisplay>>,
     stream: StreamRender,
     live_ansi: RefCell<VecDeque<(String, rune_theme_codenomad::ansi::Stream)>>,
+    pub(super) live_shells: super::tools::live_shell::LiveShells,
     pub(super) diffs: super::tool_diff::Cache,
     pub(crate) timeline: crate::timeline::Timeline,
     pub(crate) timeline_hooks: TimelineHooks,

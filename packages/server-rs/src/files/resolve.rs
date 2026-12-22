@@ -83,6 +83,19 @@ pub struct Input {
     pub(super) worktree: Option<String>,
 }
 
+fn pick_tree<'a>(
+    cat: &'a crate::worktrees::linked::Catalogue,
+    slug: Option<&str>,
+    dir: Option<&str>,
+) -> Option<&'a crate::worktrees::linked::Tree> {
+    match (slug, dir) {
+        (Some(s), Some(p)) => cat.get(s).ok().filter(|t| cat.by_directory(p) == Some(*t)),
+        (Some(s), None) => cat.get(s).ok(),
+        (None, Some(p)) => cat.by_directory(p),
+        _ => None,
+    }
+}
+
 pub(super) async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Workspace, Error> {
     let w = app.workspace(id)?;
     if q.directory.as_deref().is_some_and(|d| !paths::admits_scoped_for(&app.scope, &w.path, d)) {
@@ -90,11 +103,48 @@ pub(super) async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Work
     }
     let slug = q.worktree.as_deref().filter(|s| !s.is_empty());
     if slug.is_some_and(|s| s != "root") || directory(&w, q.directory.as_deref()).is_err() {
-        let hit = crate::diagnostics::suppress(crate::worktrees::linked::http_read(
+        if !crate::worktrees::linked::is_http_inventory_warm(app, w.id)
+            && let Ok(hit) = Box::pin(crate::diagnostics::suppress(crate::worktrees::linked::http_read(
+                app,
+                &w,
+                crate::worktrees::linked::ReadMode::Registered,
+            )))
+            .await
+        {
+            match hit.snapshot {
+                crate::worktrees::linked::HttpSnapshot::Git(cat) => {
+                    let opened = w.path.clone();
+                    let slug_owned = slug.map(str::to_owned);
+                    let dir_owned = q.directory.clone();
+                    let (found, matched) = tokio::task::spawn_blocking(move || {
+                        if !cat.root_live_for(&opened) {
+                            return (None, false);
+                        }
+                        let chosen = pick_tree(&cat, slug_owned.as_deref(), dir_owned.as_deref());
+                        let matched = chosen.is_some();
+                        (chosen.filter(|t| t.contains_live(&t.path)).cloned(), matched)
+                    })
+                    .await
+                    .unwrap_or((None, false));
+                    if let Some(tree) = found {
+                        return Ok(crate::worktrees::linked::scope(w, &tree));
+                    }
+                    if !matched && !hit.registered_only && !hit.from_cache {
+                        return Err(not_owned());
+                    }
+                }
+                crate::worktrees::linked::HttpSnapshot::NonGit | crate::worktrees::linked::HttpSnapshot::MissingGit => {
+                    if !hit.from_cache {
+                        return Err(not_owned());
+                    }
+                }
+            }
+        }
+        let hit = Box::pin(crate::diagnostics::suppress(crate::worktrees::linked::http_read(
             app,
             &w,
             crate::worktrees::linked::ReadMode::Validated,
-        ))
+        )))
         .await
         .map_err(|_| not_owned())?;
         let cat = hit.snapshot.catalogue().ok_or_else(not_owned)?;
@@ -107,13 +157,9 @@ pub(super) async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Work
             tokio::task::spawn_blocking(move || {
                 let root_live = !check_live || cat_clone.root_live_for(&opened);
                 let tree = if root_live {
-                    let chosen = match (slug_owned.as_deref(), dir_owned.as_deref()) {
-                        (Some(s), Some(p)) => cat_clone.get(s).ok().filter(|t| cat_clone.by_directory(p) == Some(*t)),
-                        (Some(s), None) => cat_clone.get(s).ok(),
-                        (None, Some(p)) => cat_clone.by_directory(p),
-                        _ => None,
-                    };
-                    chosen.filter(|t| !check_live || t.contains_live(&t.path)).cloned()
+                    pick_tree(&cat_clone, slug_owned.as_deref(), dir_owned.as_deref())
+                        .filter(|t| !check_live || t.contains_live(&t.path))
+                        .cloned()
                 } else {
                     None
                 };
@@ -131,22 +177,17 @@ pub(super) async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Work
             } else {
                 crate::worktrees::linked::ReadMode::Fresh
             };
-            let fresh = crate::diagnostics::suppress(crate::worktrees::linked::http_read(app, &w, retry_mode))
-                .await
-                .map_err(|_| not_owned())?;
+            let fresh =
+                Box::pin(crate::diagnostics::suppress(crate::worktrees::linked::http_read(app, &w, retry_mode)))
+                    .await
+                    .map_err(|_| not_owned())?;
             let cat = fresh.snapshot.catalogue().ok_or_else(not_owned)?;
             let cat_clone = std::sync::Arc::clone(&cat);
             let slug_owned = slug.map(str::to_owned);
             let dir_owned = q.directory.clone();
             let check_live = fresh.from_cache;
             let resolved = tokio::task::spawn_blocking(move || {
-                let chosen = match (slug_owned.as_deref(), dir_owned.as_deref()) {
-                    (Some(s), Some(p)) => cat_clone.get(s).ok().filter(|t| cat_clone.by_directory(p) == Some(*t)),
-                    (Some(s), None) => cat_clone.get(s).ok(),
-                    (None, Some(p)) => cat_clone.by_directory(p),
-                    _ => None,
-                };
-                match chosen {
+                match pick_tree(&cat_clone, slug_owned.as_deref(), dir_owned.as_deref()) {
                     Some(t) if !check_live || t.contains_live(&t.path) => Some(Ok(t.clone())),
                     Some(_) => Some(Err(())),
                     None => None,
@@ -157,21 +198,15 @@ pub(super) async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Work
             match resolved {
                 Some(Ok(tree)) => return Ok(crate::worktrees::linked::scope(w, &tree)),
                 Some(Err(())) => {
-                    let forced = crate::diagnostics::suppress(crate::worktrees::linked::http_read(
+                    let forced = Box::pin(crate::diagnostics::suppress(crate::worktrees::linked::http_read(
                         app,
                         &w,
                         crate::worktrees::linked::ReadMode::Fresh,
-                    ))
+                    )))
                     .await
                     .map_err(|_| not_owned())?;
                     let cat = forced.snapshot.catalogue().ok_or_else(not_owned)?;
-                    let tree = match (slug, q.directory.as_deref()) {
-                        (Some(s), Some(p)) => cat.get(s).ok().filter(|t| cat.by_directory(p) == Some(*t)),
-                        (Some(s), None) => cat.get(s).ok(),
-                        (None, Some(p)) => cat.by_directory(p),
-                        _ => None,
-                    }
-                    .ok_or_else(not_owned)?;
+                    let tree = pick_tree(&cat, slug, q.directory.as_deref()).ok_or_else(not_owned)?;
                     return Ok(crate::worktrees::linked::scope(w, tree));
                 }
                 None => return Err(not_owned()),

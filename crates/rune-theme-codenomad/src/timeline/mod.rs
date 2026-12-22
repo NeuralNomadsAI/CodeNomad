@@ -116,11 +116,12 @@ pub fn navigation_status(label: &'static str) -> El {
 
 pub fn user_scrolled(at: ScrollPosition) -> bool {
     let (hand, instant, _) = rune::scroll_watch_state();
-    hand && !instant
-        && !matches!(
-            at.source,
-            rune::ScrollSource::EdgeReturn | rune::ScrollSource::Programmatic
-        )
+    hand && match at.source {
+        // A wheel notch can reach the edge on the frame that updates the scroll buttons.
+        ScrollSource::Direct => true,
+        ScrollSource::EdgeReturn | ScrollSource::Programmatic => false,
+        _ => !instant,
+    }
 }
 
 pub fn rail_scrolled(at: ScrollPosition) -> bool {

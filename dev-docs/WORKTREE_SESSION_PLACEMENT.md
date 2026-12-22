@@ -84,9 +84,11 @@ directory; dangling symlinks and indeterminate filesystem errors fail
 the proof (`packages/server-rs/src/worktrees/inventory/tree.rs`,
 `packages/server-rs/src/worktrees/ownership/media_path.rs`).
 
-One NUL-delimited Git worktree listing supplies the branch and HEAD
-annotations; intersect it with native registrations and physical Git
-identity. Normal linked checkout validation checks Git administrative files.
+The [inventory scan](../packages/server-rs/src/worktrees/inventory/discovery.rs)
+intersects native registrations with `git worktree list --porcelain -z`
+and physical Git identity. If a candidate from the native list is missing
+from the concurrent Git listing, the server repeats the Git listing once.
+Normal linked checkout validation checks Git administrative files.
 Effective root overrides, unresolved or topology-affecting conditional includes
 and applicable `config.worktree` files require Git verification. Checkout
 validation can omit a vanished Git layout; a changed layout that still exists
@@ -117,21 +119,41 @@ The shared inventory allows three restarts of an invalidated authoritative
 read. Exhausting that budget returns an upstream error
 (`packages/server-rs/src/worktrees/inventory/cache/http.rs`).
 
-Paginated active-session reads use one native activity response plus a bounded
-scoped session catalogue pass (at most two pages) with request-local
-deduplicated checkout proofs, and fall back to per-ID lookups
-(`GET /api/session/{id}` + `owns_proof`) within the same deadline and cursor
-flow for any active session not placed by the catalogue (including mid-scan
-updates, `"global"` project sessions, older history beyond the page cap, and
-`MissingGit` workspaces). The per-page budget arms only once Discovery worktree
-inventory is warm and the first active session ID (`ids[0]`) is resolved. Before
-selecting HTTP 200, surviving rows go through
-placement recheck, live watcher and physical checkout proof verification, and
-forward plus reverse placement confirmation covering every surviving target
-(batching only IDs placed by the first catalogue pass within the same page cap
-and using per-ID lookups for the rest), and `CancelWrite` continues checking
-live proofs and placements while a write stalls; strict unpaginated cleanup
-requires complete verification.
+#### What does an activity cursor cover?
+
+Each [active request](../packages/server-rs/src/opencode_proxy/active_sessions.rs)
+reads native activity again and sorts the IDs. The server binds `nextCursor`
+to the [workspace, last checked ID and placement revision](../packages/server-rs/src/app.rs).
+`after` resumes beyond that ID. A change at or before it can leave an
+active conversation behind the cursor. The [move fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_fences.rs)
+reports a move for `ses_00_inbound` between pages. The next response includes
+`ses_03_tail` **and** `incomplete: true`. Follow the
+[Working marker](SESSION_RECOVERY.md#the-last-activity-page-is-empty-but-working-remains)
+through the next read.
+
+Keep the two page sizes separate. The [135-session fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_paged_bounds.rs)
+returns 128 active IDs, then seven. To place those IDs,
+[`batch_place`](../packages/server-rs/src/opencode_proxy/active_sessions/paged.rs)
+can read up to two scoped catalogue pages of 100 rows each and share
+checkout proofs by directory. [Individual lookups](../packages/server-rs/src/opencode_proxy/active_sessions/scan.rs)
+(`GET /api/session/{id}` and a directory proof) cover IDs outside that
+pass, including mid-scan updates, `"global"` sessions and `MissingGit`
+workspaces, within the same request deadline.
+
+Compare the [two timeout cases](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_paged.rs).
+The short [page budget](../packages/server-rs/src/opencode_proxy/active_sessions/budgets.rs)
+starts only with warm discovery inventory and a first classification.
+A slow catalogue continuation can leave `ses_first` and a cursor. Running
+out of time on the final physical proof returns HTTP 502.
+
+Before HTTP 200, the [publication check](../packages/server-rs/src/opencode_proxy/active_sessions/publish.rs)
+arms live watchers, verifies physical proofs and confirms the surviving
+placements. With multiple targets it checks them again in reverse order.
+The paginated path batches IDs covered by the initial catalogue pass and
+checks the others individually. A placement change can trigger a full
+recheck. [`CancelWrite`](../packages/server-rs/src/opencode_proxy/active_sessions/response.rs)
+keeps checking proofs and placements while a write stalls. Unpaginated
+cleanup requires complete verification.
 
 In the [concurrent response fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_perf.rs),
 16 responses share a watch on a linked checkout. Consuming 14 leaves two
@@ -142,6 +164,34 @@ reference. `PendingUnwatch` owns that release from the time it is queued.
 The [shutdown fixture](../packages/server-rs/src/opencode_proxy/active_sessions/watcher/tests.rs)
 drops the last lease after Tokio's blocking pool closes and checks that
 the registry has zero subscribers, pending releases and watched paths.
+
+#### An active session lookup failed
+
+In the [pre-init fixture](../packages/server-rs/src/opencode_proxy/regression_proxy.rs),
+`ses_pre_init` is running in a checkout but still belongs to the native
+project `"global"`. The Git project list is empty. Compare both requests
+from the main checkout and again from the linked checkout:
+
+| Evidence for `ses_pre_init` | Paginated activity | [Unpaginated activity for cleanup](SESSION_RECOVERY.md#cleanup-stops-before-the-first-post) |
+|---|---|---|
+| The individual session read returns its owned directory. | Running | Running |
+| The read fails with 500 and the directory list contains the session. | HTTP 200, `incomplete: true` | HTTP 502 |
+| The read still fails but all relevant lists finish without the session. | Complete empty map | Complete empty map |
+
+The [fallback](../packages/server-rs/src/opencode_proxy/active_sessions/catalogue.rs)
+answers whether the failed IDs can safely be omitted. When a project
+search leaves IDs unseen, it also searches the service directories of
+the validated checkouts. Look for `order=asc` at the start of each scope.
+The [eight-page budget](../packages/server-rs/src/opencode_proxy/active_sessions/budgets.rs)
+is shared across scopes and continuations. With eight or more checkouts,
+`pre_init_directories` stops before the directory queries because the
+project already used at least one page. Finding an owned match or
+running out of pages before the search finishes leaves the
+[scan](../packages/server-rs/src/opencode_proxy/active_sessions/scan.rs)
+unresolved. In the [stalled lookup case](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions.rs),
+the lists rule out `ses_foreign` and both requests retain `ses_linked`.
+
+#### Which checkout proofs authorize a request?
 
 Non-root strict media reads that reach inventory admission scan fresh
 against the captured native endpoint. The server checks that endpoint and
@@ -199,6 +249,45 @@ native workspace scope can trigger a resync for remembered recipients in
 place of move delivery. Moves and
 deletes retain per-session order; stream generation fences ownership checks
 (`packages/server-rs/src/events/bridge/delivery.rs`).
+
+### Why does a checkout lookup wait for discovery?
+
+Start with the target the server must prove. A picker can still show the
+last good list while the server checks a request.
+
+| Request | What to compare |
+|---|---|
+| [Session placement lookup](../packages/server-rs/src/worktrees/mod.rs) | `placement_verified` accepts the exact opened Location and canonical path directly. For a linked checkout, `lookup_owned_tree` looks up the physical directory. A [family move](#family-transactions) starts with a fresh inventory. |
+| [Git](../packages/server-rs/src/git/mod.rs) | `repo_target` resolves a slug, including `root`, to a direct folder. On a cached hit, check which identity the root proof already covers and which `target_tree_live` verifies separately. |
+| [Files](../packages/server-rs/src/files/resolve.rs) | `select` can use the opened folder directly. For a linked target, `pick_tree` requires the slug and directory to identify the same tree when both are supplied. |
+
+When these lookups need inventory, check
+[`is_http_inventory_warm`](../packages/server-rs/src/worktrees/inventory/cache.rs).
+A current, idle discovery entry under ten seconds old goes straight to
+`Validated`. Otherwise the lookup tries `Registered` first, even during
+discovery. A registered scan reads `GET /api/worktree` and checks the Git
+checkout. If the root is registered but the requested sibling is absent
+from that list, the lookup falls back to `Validated`, which can reuse a
+current discovery result. A missing **root registration** makes
+the [HTTP reader](../packages/server-rs/src/worktrees/inventory/cache/http.rs)
+request `Fresh` discovery itself.
+
+In the [cold lookup fixture](../packages/server-rs/src/worktrees/root_probe_tests/registered_fast_path.rs),
+keep the linked folder on disk and change only when OpenCode lists it.
+Count `POST /api/worktree/refresh` calls per lookup: zero when registered,
+one when hidden until refresh. Compare the
+[root and revocation cases](../packages/server-rs/src/worktrees/inventory/cache_tests/authority_and_registration.rs):
+discovery can revoke a proof while the folder is still live.
+
+For a slow request, match `workspace` and time in the
+[server log](../packages/server-rs/src/worktrees/inventory/timing.rs).
+Scans and waits log a warning at three seconds; use debug logging for
+shorter samples.
+`worktree wait kind=join` shares a scan; `wait_previous` waits for an
+invalidated scan to finish. On `worktree scan`, compare `source=http-registered`
+and `source=http-discovery`. Separate `native_refresh_ms` from time waiting
+to list (`list_lock_ms`), the list itself (`native_list_ms`) and Git
+(`git_worktree_list_ms`). Use `total_ms` for elapsed time: phases overlap.
 
 ### Family transactions
 

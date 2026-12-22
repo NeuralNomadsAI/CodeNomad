@@ -28,6 +28,20 @@ pub async fn wait<T>(task: impl std::future::Future<Output = T>) -> T {
         .expect("fixture deadline")
 }
 
+/// A superseded read can close the socket between the response headers and body.
+pub fn expect_reply_or_disconnect(result: std::io::Result<()>) {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected};
+    if let Err(error) = result {
+        assert!(
+            matches!(
+                error.kind(),
+                BrokenPipe | ConnectionReset | ConnectionAborted | NotConnected
+            ),
+            "unexpected fixture write error: {error}"
+        );
+    }
+}
+
 pub fn wake_signal() -> (rune::Waker, Arc<tokio::sync::Notify>) {
     let notify = Arc::new(tokio::sync::Notify::new());
     let signal = Arc::clone(&notify);
@@ -203,12 +217,19 @@ impl Request {
         self.send_open(header, body).await;
     }
 
-    pub async fn send_open(&mut self, header: &str, body: &[u8]) {
-        wait(self.socket.write_all(header.as_bytes()))
-            .await
-            .unwrap();
-        wait(self.socket.write_all(body)).await.unwrap();
+    pub async fn send_cancellable(mut self, header: &str, body: &[u8]) {
+        expect_reply_or_disconnect(self.try_send_open(header, body).await);
     }
+
+    pub async fn send_open(&mut self, header: &str, body: &[u8]) {
+        self.try_send_open(header, body).await.unwrap();
+    }
+
+    async fn try_send_open(&mut self, header: &str, body: &[u8]) -> std::io::Result<()> {
+        wait(self.socket.write_all(header.as_bytes())).await?;
+        wait(self.socket.write_all(body)).await
+    }
+
     pub async fn reply(self, status: u16, body: serde_json::Value) {
         self.try_reply(status, body).await.unwrap();
     }
@@ -222,8 +243,7 @@ impl Request {
             "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
-        wait(self.socket.write_all(header.as_bytes())).await?;
-        wait(self.socket.write_all(&body)).await
+        self.try_send_open(&header, &body).await
     }
     pub async fn preview(self, path: &str, base64: &str, version: Option<&str>) {
         let mut data = serde_json::json!({"workspaceId":"owned", "relativePath":path,

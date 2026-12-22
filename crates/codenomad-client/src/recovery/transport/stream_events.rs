@@ -1,5 +1,5 @@
 //! Resident-window streaming native event handlers (steps, text, reasoning, tools, shells, compaction).
-use super::super::reader::{can_restart, reader_event};
+use super::super::reader::{OverlapKind, can_restart, reader_event};
 use super::{Step, TransportLoop, wake::emit_reader_event};
 use crate::{
     backend::Backend,
@@ -23,14 +23,21 @@ impl TransportLoop<'_> {
         let in_overlap = match self.reader.overlap_fence {
             Some(cap) if v <= cap => true,
             Some(_) => {
-                self.reader.clear_overlap();
+                self.reader.overlap_fence = None;
                 false
             }
             None => false,
         };
-        if in_overlap && self.is_overlap_delta(kind, id, native) {
-            return Step::Continue;
+        let mut unseen = None;
+        if let Some(text) = self.unseen_delta(kind, id, native) {
+            if text.is_empty() {
+                return Step::Continue;
+            }
+            let mut rest = native.clone();
+            rest["data"]["delta"] = text.into();
+            unseen = Some(rest);
         }
+        let native = unseen.as_ref().unwrap_or(native);
         if self.reader.streaming_reconcile
             && self.reader.dirty
             && self.reader.owed_tools.is_empty()
@@ -457,37 +464,26 @@ impl TransportLoop<'_> {
         Step::Proceed
     }
 
-    fn is_overlap_delta(&self, kind: &str, id: &str, native: &serde_json::Value) -> bool {
-        match kind {
-            "session.text.delta" => {
-                if !self.reader.overlap_snapshot.has_text(id) {
-                    return false;
-                }
-                let ordinal = if native["data"]["ordinal"].is_null() {
-                    self.reader
-                        .resident
-                        .iter()
-                        .rposition(|row| row.id == id)
-                        .and_then(|idx| {
-                            self.reader.resident[idx]
-                                .parts
-                                .iter()
-                                .filter(|part| matches!(part, Part::Text(_)))
-                                .count()
-                                .checked_sub(1)
-                        })
-                } else {
-                    native["data"]["ordinal"]
-                        .as_u64()
-                        .and_then(|o| usize::try_from(o).ok())
-                };
-                ordinal.is_some_and(|o| self.reader.overlap_snapshot.contains_text(id, o))
+    /// What a live delta adds to the last snapshot, or `None` when it needs no comparison.
+    fn unseen_delta(&mut self, kind: &str, id: &str, native: &serde_json::Value) -> Option<String> {
+        let ordinal = native["data"]["ordinal"]
+            .as_u64()
+            .and_then(|o| usize::try_from(o).ok());
+        let (kind, ordinal) = match kind {
+            "session.text.delta" if native["data"]["ordinal"].is_null() => {
+                let row = self.reader.resident.iter().rfind(|row| row.id == id)?;
+                let texts = row
+                    .parts
+                    .iter()
+                    .filter(|part| matches!(part, Part::Text(_)));
+                (OverlapKind::Text, texts.count().checked_sub(1)?)
             }
-            "session.reasoning.delta" => native["data"]["ordinal"]
-                .as_u64()
-                .and_then(|o| usize::try_from(o).ok())
-                .is_some_and(|o| self.reader.overlap_snapshot.contains_reasoning(id, o)),
-            _ => false,
-        }
+            "session.text.delta" => (OverlapKind::Text, ordinal?),
+            "session.reasoning.delta" => (OverlapKind::Reasoning, ordinal?),
+            _ => return None,
+        };
+        self.reader
+            .overlap_snapshot
+            .unseen(id, kind, ordinal, native["data"]["delta"].as_str()?)
     }
 }

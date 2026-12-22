@@ -19,16 +19,9 @@ pub(super) fn opencode_view(
     s: &State,
     prefs: &Preferences,
     local: bool,
-    opencode_ready: bool,
     layers: &mut Vec<El>,
 ) -> El {
     let panel = &s.settings.web;
-    let transport_issue = prefs.transport_lost()
-        || !prefs.can_retry()
-        || prefs
-            .backend
-            .as_ref()
-            .is_some_and(|b| !ServerOwner::backend_verified(b));
     let wake = Some(s.wake.clone());
     let servers_support = panel.servers_support(prefs);
     let selector = opencode::server_selector_view(
@@ -39,27 +32,7 @@ pub(super) fn opencode_view(
         layers,
         |s: &mut State| &mut s.settings.web.opencode,
     );
-    let mut body = col()
-        .full_width()
-        .children(
-            (!opencode_ready && (transport_issue || panel.scope.local_failed(prefs))).then(|| {
-                layout::action_row()
-                    .key("opencode-connect-error")
-                    .child(rune_theme_codenomad::feedback::inline_error(t(
-                        "rune.connect_error",
-                    )))
-                    .child(layout::button(
-                        t("sessionList.loadError.retry"),
-                        !prefs.can_retry(),
-                        |s: &mut State| {
-                            s.settings.shared.borrow_mut().retry_general();
-                            s.settings.web.scope.retry();
-                            (s.wake)();
-                        },
-                    ))
-            }),
-        )
-        .children(selector);
+    let mut body = col().full_width().children(selector);
     if panel.opencode.is_local() || panel.opencode.remote_ready() {
         body = body.child(opencode::view(
             &panel.opencode,
@@ -67,16 +40,14 @@ pub(super) fn opencode_view(
             |s: &mut State| {
                 let panel = &mut s.settings.web;
                 let mut prefs = s.settings.shared.borrow_mut();
-                if panel.shown && panel.section == Section::OpenCode && panel.opencode_ready(&prefs)
-                {
+                if panel.shown && panel.section == Section::OpenCode {
                     panel.opencode.start(&mut prefs, Some(s.wake.clone()));
                 }
             },
             |s: &mut State| {
                 let panel = &mut s.settings.web;
                 let mut prefs = s.settings.shared.borrow_mut();
-                if panel.shown && panel.section == Section::OpenCode && panel.opencode_ready(&prefs)
-                {
+                if panel.shown && panel.section == Section::OpenCode {
                     panel.opencode.read(&mut prefs, Some(&s.wake), Some(true));
                 }
             },
@@ -89,7 +60,7 @@ pub(super) fn opencode_view(
             |s: &mut State| &mut s.settings.web.opencode,
         ));
     }
-    if opencode_ready && panel.opencode.is_local() {
+    if panel.opencode.is_local() {
         let logs_action = if local {
             opencode::logs_action_view(
                 &panel.opencode,
@@ -123,7 +94,7 @@ pub(super) fn opencode_view(
                 logs_action,
                 |s: &mut State| &mut s.settings.web.logging,
             ));
-    } else if opencode_ready && panel.opencode.remote_ready() {
+    } else if panel.opencode.remote_ready() {
         body = body.child(opencode::login_start_view(
             &panel.opencode,
             prefs,

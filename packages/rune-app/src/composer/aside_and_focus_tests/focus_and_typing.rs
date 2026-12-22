@@ -5,6 +5,62 @@ use rune::edit::TextEdit;
 use serde_json::json;
 
 #[test]
+fn sending_returns_a_scrolled_reader_to_the_end_once() {
+    let (mut rt, rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (1280.0, 800.0));
+    let row = |id: String, role: &str| Message {
+        completed: true,
+        id,
+        role: role.into(),
+        body: "A paragraph long enough to fill the conversation.\nSecond line.\nThird line.".into(),
+        usage: None,
+        parts: vec![],
+    };
+    let settle = |rt: &mut Runtime<State>| {
+        for _ in 0..16 {
+            rt.frame(0.02);
+        }
+    };
+    rt.update(|s, tx| {
+        for i in 0..40 {
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            s.messages.push(row(format!("m-{i}"), role).into());
+        }
+        tx.focus("history", false);
+    });
+    settle(&mut rt);
+    press_key(&mut rt, Key::PageUp, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+
+    // Nothing was sent: the reader keeps their place.
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("");
+        send(s, tx, false);
+    });
+    settle(&mut rt);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("New question");
+        send(s, tx, false);
+    });
+    settle(&mut rt);
+    assert!(rx.try_recv().is_ok());
+    assert_eq!(rt.scroll_at_bottom("history"), Some(true));
+
+    // Scrolling up again wins over whatever arrives next.
+    press_key(&mut rt, Key::PageUp, Mods::default());
+    settle(&mut rt);
+    rt.update(|s, _| {
+        s.messages.push(row("reply".into(), "assistant").into());
+        s.revision += 1;
+    });
+    settle(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+}
+
+#[test]
 fn desktop_send_focuses_conversation_stream_and_type_to_focus_resumes_composer() {
     let (mut rt, rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (1280.0, 800.0));
     rt.update(|s, _| {

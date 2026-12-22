@@ -8,14 +8,14 @@ Tarayıcı ve mobil erişimi, yürütmeyi ana bilgisayarın dışına taşımaz.
 
 1. Sunucu arşivinin tamamını çıkarın veya [sunucuyu kaynaktan derleyin](support.md#build-from-source) ve `public/` (WebAssembly arayüzü) ile `plugins/` (birlikte gelen OpenCode eklentileri) dizinlerini `codenomad-rs` dosyasının yanına koyun. `codenomad-rs` çalıştırmak için ana bilgisayarda Node.js çalışma zamanı gerekmez.
 2. Git'i **arka uç sürecinin PATH** değişkenine ekleyin. Yalnızca WSL içindeki Git, Windows arka ucu için yeterli değildir.
-3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum sürümdür (**2.6.6** önerilir). Bkz. [OpenCode kurulumu](opencode.md).
+3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum sürümdür (**2.6.7** önerilir). Bkz. [OpenCode kurulumu](opencode.md).
 4. Sunucunun başlatılacağı klasörü seçin veya `--workspace-root` bayrağını açıkça iletin.
 
 Git olmadan, konuşmalar yalnızca açıkça açılan fiziksel klasörde kullanılabilir durumda kalır; Git ve çalışma ağacı işlemleri başarısız olur. Git'i yükleyin ve PATH değişikliğinden sonra arka ucu yeniden başlatın. Çalışma alanı kökü, aracının yürütülmesini değil, açmayı/göz atmayı sınırlar: bkz. [Güvenlik](security.md).
 
 ## Çalıştırın veya kurun {#run}
 
-Başsız sunucuyu eşleştirilmiş cihazlarla kullanmak için [Uzaktan Kontrol](remote-control.md#headless-server) sayfasına bakın.
+Başsız sunucuyu eşleştirilmiş cihazlarla kullanmak için [Uzaktan Kontrol](remote-control.md#headless-server) veya [Yerel ağda başsız sunucu](remote-access.md#headless-local-network) sayfasına bakın.
 
 Çalışma alanı dizininizden, arşivden çıkardığınız yürütülebilir dosyayı tam yoluyla ve tek kullanımlık yerel önyükleme belirteciyle başlatın. Aşağıdaki örnek yolu değiştirin; Windows PowerShell’de `& "C:\path\to\codenomad-rs.exe"` kullanın:
 
@@ -72,8 +72,8 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; harfler, rakamlar, `_` ve `-` dışındaki karakterler `_` olur. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; tek kullanımlık, 60 saniyelik bir yerel önyükleme belirteci yazdırın. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; parola gerektirmeden Uzaktan Kontrolü başlatır. Standart çıkış bir terminale bağlıysa tek kullanımlık bir eşleştirme bağlantısı ve QR kodu yazdırır. |
-| `pair [--config <path>]` | `CLI_CONFIG` | Uzaktan Kontrol için yeni bir eşleştirme bağlantısı ve QR kodu yazdırır. Komutu sunucunun çalıştığı ana bilgisayarda, bir terminalde, `serve` ile aynı kullanıcı hesabıyla ve aynı yapılandırmayla çalıştırın. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Terminalde tek kullanımlık davet bağlantısı ve QR kodu yazdırır. Varsayılan: 7 gün; aralık: 1–30. |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | Sunucunun çalıştığı ana makinenin terminalinde, sunucu kullanıcısı olarak yeni bir tek kullanımlık eşleştirme bağlantısı ve QR kodu yazdırır. Varsayılan olarak çalışan Uzaktan Kontrol tünelini veya tünel yoksa önerilen doğrudan HTTPS adresini kullanır; `--address` bir doğrudan HTTPS adresi seçer ve tünel çalışırken bile doğrudan eşleştirme bağlantısı üretir. `serve` ile aynı yapılandırmayı kullanın. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Terminalde tek kullanımlık tünel davet bağlantısı ve QR kodu yazdırır. Varsayılan: 7 gün; aralık: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | Davetlerin adlarını, oluşturulma ve sona erme tarihlerini, kullanım durumunu ve son kullanım zamanını listeler. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Bir daveti iptal eder. Eşleştirilen cihazın erişimini de iptal etmek için `--with-devices` ekleyin. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; parola doğrulamasını yalnızca geri döngü HTTP bağlantılarında atlar. Doğrudan HTTPS ve OpenTunnel hâlâ eşleştirilmiş bir cihaz gerektirir. Bkz. [Güvenlik](security.md). |

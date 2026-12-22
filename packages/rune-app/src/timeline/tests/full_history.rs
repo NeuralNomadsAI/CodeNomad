@@ -216,6 +216,13 @@ fn full_history_replay() {
             outline
                 .entries
                 .iter()
+                .all(|e| e.tools <= 1 || e.tool_names.is_some()),
+            "missing toolNames would force a full scan after restoration"
+        );
+        assert!(
+            outline
+                .entries
+                .iter()
                 .filter(|e| e.kind == timeline::Kind::Compaction)
                 .count()
                 >= 10

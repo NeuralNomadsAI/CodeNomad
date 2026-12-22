@@ -35,7 +35,7 @@ impl Reader {
         if !(self
             .next_sync_at(opened, wire, reading)
             .is_some_and(|quiet| Instant::now() >= quiet)
-            && (rx.is_empty() || reading.is_some() && self.latest_snapshot_pending()))
+            && rx.is_empty())
         {
             return Ok(Turn::Process);
         }
@@ -47,9 +47,6 @@ impl Reader {
         let preview_tail = reading.is_some() && self.latest_snapshot_pending();
         let navigation_fence = (oldest || preview_tail).then(|| backend.history_fence());
         let interruption = wire.interruption_revision.load(SeqCst);
-        let mut shown_tail = false;
-        let mut auth_expired = false;
-        let mut status_cancelled = false;
         let historical_target = matches!(
             self.anchored,
             Some(demand::Target::Around(_) | demand::Target::Oldest)
@@ -77,11 +74,12 @@ impl Reader {
                 let (mut page, errors) = backend
                     .read_window(serde_json::json!({"kind":"latest"}))
                     .await?;
+                backend.complete_open_reply(&mut page).await;
                 if let Some(fence) = navigation_fence.as_ref()
                     && !page.rows.is_empty()
                     && wire.history_current(revision)
                 {
-                    shown_tail = reader_event(
+                    reader_event(
                         reading,
                         self.generation,
                         out,
@@ -95,33 +93,7 @@ impl Reader {
                     )
                     .await;
                 }
-                // The display can survive live deltas; the status read must yield to the
-                // reducer so permission and execution events are not held behind it.
-                let Some(status) = read_fenced(
-                    backend,
-                    reading,
-                    self.generation,
-                    wire,
-                    Fence::Live(stamp),
-                    backend.read_running(&mut page),
-                )
-                .await
-                else {
-                    status_cancelled = true;
-                    return Ok((page, errors));
-                };
-                match status {
-                    Ok(()) => {}
-                    Err(PageFailure::Read(error)) => return Err(error),
-                    Err(PageFailure::AuthenticationExpired) => {
-                        auth_expired = true;
-                        return Ok((page, errors));
-                    }
-                    Err(PageFailure::StreamClosed) => {
-                        status_cancelled = true;
-                        return Ok((page, errors));
-                    }
-                }
+                backend.read_running(&mut page).await?;
                 Ok((page, errors))
             } else if let Some(target) = &self.anchored {
                 backend.reading_window(target).await
@@ -133,6 +105,23 @@ impl Reader {
                     .await
                     .map(|page| (page, Default::default()))
             }
+        };
+        let resident = &self.resident;
+        let missed_events = *connection_lost;
+        let snapshot = async {
+            let (mut page, errors) = snapshot.await?;
+            // Rows followed without a gap keep their own text through the merge below.
+            if !preview_tail
+                && (missed_events
+                    || !page.rows.iter().any(|row| {
+                        row.role == "assistant"
+                            && !row.completed
+                            && resident.iter().any(|live| live.id == row.id)
+                    }))
+            {
+                backend.complete_open_reply(&mut page).await;
+            }
+            Ok((page, errors))
         };
         let Some(snapshot) = read_fenced(
             backend,
@@ -152,10 +141,6 @@ impl Reader {
         else {
             return Ok(Turn::Next);
         };
-        if auth_expired {
-            expire_reading(reading, wire, out).await;
-            return Ok(Turn::AuthenticationExpired);
-        }
         match snapshot {
             Ok((page, errors)) => {
                 let reused_or_cold_fence = reused || cold_fence.is_some();
@@ -169,8 +154,6 @@ impl Reader {
                 let admission = fence::decide_sync_admission(SyncAdmissionInput {
                     reused_or_cold_fence,
                     historical_target,
-                    preview_tail,
-                    status_cancelled,
                     page_has_newer: page.newer.is_some(),
                     wire_history_current: wire.history_current(revision),
                     wire_valid_stamp: wire.valid(stamp),
@@ -224,8 +207,7 @@ impl Reader {
                                 return Ok(Turn::Stop);
                             }
                         }
-                        self.quiet = Instant::now()
-                            + Duration::from_millis(if shown_tail { 500 } else { 200 });
+                        self.quiet = Instant::now() + Duration::from_millis(200);
                         Ok(Turn::Process)
                     }
                 }
@@ -290,7 +272,6 @@ impl Reader {
                 &mut self.frozen_tools,
             );
         }
-        let raw_overlap = (!is_quiescent).then(|| dedup::OverlapSnapshot::from_rows(&page.rows));
         content::merge_page_if_needed(&self.resident, &mut page.rows);
         dedup::reconcile_owed_synthetics(&self.resident, &mut page, &mut self.owed_synthetics);
         dedup::apply_frozen_tool_end_times(&mut page.rows, &self.frozen_tools);
@@ -306,17 +287,17 @@ impl Reader {
         self.older = page.older.clone();
         self.newer = page.newer.clone();
         self.known = page.rows.iter().map(|r| r.id.clone()).collect();
+        let overlap =
+            std::mem::take(&mut self.overlap_snapshot).renewed(&page.rows, &self.resident);
         self.replace_resident(page.rows.clone());
+        self.clear_overlap();
+        self.overlap_snapshot = overlap;
         if is_quiescent {
             self.dirty = false;
-            self.clear_overlap();
             self.streaming_reconcile = false;
         } else {
             let live_version = wire.version.load(SeqCst);
             self.overlap_fence = (live_version > stamp).then_some(live_version);
-            self.overlap_snapshot = raw_overlap
-                .filter(|_| self.overlap_fence.is_some())
-                .unwrap_or_default();
             self.streaming_reconcile = true;
             self.dirty = true;
             self.quiet = Instant::now() + Duration::from_millis(1500);
@@ -441,8 +422,7 @@ impl Reader {
         if error.is::<ColdPlacementChanged>() {
             return Err(error);
         }
-        if cfg!(target_arch = "wasm32")
-            && connection_lost
+        if connection_lost
             && matches!(
                 backend.workspace_missing(&backend.workspace).await,
                 Ok(true)

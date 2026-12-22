@@ -8,14 +8,14 @@
 
 1. 解压完整的服务器压缩包，或[从源码构建](support.md#build-from-source)，并将 `public/`（WebAssembly 界面）和 `plugins/`（随附的 OpenCode 插件）放在 `codenomad-rs` 文件旁。在主机上运行 `codenomad-rs` 无需 Node.js 运行时。
 2. 将 Git 加入**后端进程的 PATH**。仅 WSL 内的 Git 不满足 Windows 后端。
-3. 安装或选择 OpenCode：必需最低版本为 **2.4.2**（推荐 **2.6.6**）。参阅 [OpenCode 设置](opencode.md)。
+3. 安装或选择 OpenCode：必需最低版本为 **2.4.2**（推荐 **2.6.7**）。参阅 [OpenCode 设置](opencode.md)。
 4. 选择启动服务器的文件夹，或显式传入 `--workspace-root`。
 
 没有 Git 时，对话仅在显式打开的物理文件夹内可用；Git 和工作树操作会失败。安装 Git，更改 PATH 后重启后端。工作区根目录限制打开/浏览，而非智能体执行：参阅[安全](security.md)。
 
 ## 运行或安装 {#run}
 
-要在无头服务器上使用已配对的设备，请参阅[远程控制](remote-control.md#headless-server)。
+要在无头服务器上使用已配对的设备，请参阅[远程控制](remote-control.md#headless-server)或[局域网上的无头服务器](remote-access.md#headless-local-network)。
 
 在工作区目录中，用完整路径启动解压后的可执行文件，并使用一次性本地初始化令牌。请替换下方的示例路径；在 Windows PowerShell 中使用 `& "C:\path\to\codenomad-rs.exe"`：
 
@@ -72,8 +72,8 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`；字母、数字、`_` 和 `-` 之外的字符变为 `_`。 |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`；打印一次性、有效 60 秒的本地初始化令牌。 |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`；启动远程控制，无需密码。标准输出连接到终端时，会打印一次性配对链接和二维码。 |
-| `pair [--config <path>]` | `CLI_CONFIG` | 打印新的远程控制配对链接和二维码。请在运行服务器的主机终端中执行此命令，使用与 `serve` 相同的用户账户和配置。 |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 在终端打印一次性邀请链接和二维码。默认 7 天，可设为 1–30 天。 |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | 在运行服务器的主机终端中以服务器用户身份运行，打印新的一次性配对链接和二维码。默认使用运行中的远程控制隧道，无隧道时使用推荐的直接 HTTPS 地址；`--address` 指定直接 HTTPS 地址，即使隧道运行中也会签发直接链接。请使用与 `serve` 相同的配置。 |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 在终端打印一次性隧道邀请链接和二维码。默认 7 天，可设为 1–30 天。 |
 | `pair --invites` | `CLI_CONFIG` | 列出邀请名称、创建和到期日期、使用状态及最后使用时间。 |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 撤销邀请。添加 `--with-devices` 可同时撤销通过该邀请配对的设备的访问权限。 |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`；仅跳过回环 HTTP 的密码验证。直接 HTTPS 和 OpenTunnel 仍要求设备已配对。参阅[安全](security.md)。 |

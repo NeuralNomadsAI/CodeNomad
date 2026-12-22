@@ -28,7 +28,9 @@ render a detached checkout in English and activate it in French. Check the
 selected slug even if the menu closed. A stale menu callback loses authority
 when the owner scope changes; a missing or removed checkout fails the
 current inventory check. To distinguish two equal folder names, inspect
-the selected directory and its files.
+the selected directory and its files. If the picker opens quickly but
+listing files or reading Git status stalls, trace the
+[server's checkout lookup](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery).
 
 During a commit or **Replace**, opening the checkout picker keeps existing
 choices and defers its refresh until settlement; otherwise it refreshes while
@@ -451,12 +453,16 @@ error state; never fall back to a path search.
   and workspace/checkout removal retires its watches. `workspace.filesChanged`
   names the workspace and changed listing scope
   (`packages/server-rs/src/files/watch.rs`).
-- Git mutations capture the opened folder at admission and invalidate its
-  live occurrences even if the initiating tab closes during the write. They
-  also invalidate other occurrences with a cached projection of the same
-  checkout, using each occurrence's browsed directory
-  (`packages/server-rs/src/git/mod.rs`,
-  `packages/server-rs/src/worktrees/inventory/cache.rs`).
+- [Git mutations](../packages/server-rs/src/git/mod.rs) capture the opened
+  folder at admission. [Stage a file](../packages/server-rs/src/git/tests/status_and_staging.rs)
+  from the repository root and close that tab during the write. Other
+  openings of the same folder still receive `workspace.filesChanged`.
+  For a tab opened at `pkg`, [`emit_git_changed`](../packages/server-rs/src/worktrees/inventory/cache.rs)
+  looks up the checkout in the latest cached [registration or discovery
+  result](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery).
+  It sends the tab's own directory once. The [Git panel](../packages/rune-app/src/git/refresh.rs)
+  matches both workspace and directory. A [newer list](../packages/server-rs/src/worktrees/inventory/cache_tests/authority_and_registration.rs)
+  that omits a linked checkout ends notifications for that projection.
 - `/api/workspaces/:id/files/preview` works in the exact opened folder without
   Git or a worktree inventory. It reads up to 5 MiB as base64 and returns
   the quoted SHA-256 version as `version` and `ETag`. `PUT

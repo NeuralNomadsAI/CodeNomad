@@ -50,6 +50,7 @@ fn navigate_remote(floating: bool, url: &str) -> (Runtime<State>, TcpListener) {
     let mut s = test_state();
     crate::settings::connected(&mut s, &backend);
     let mut entry = SessionPreview::new(START.into(), true);
+    entry.source = Some((&backend).into());
     entry.proxy_backend = Some(backend);
     entry.proxy_token = Some("tok".into());
     entry.proxy_capability = Some("cap".into());

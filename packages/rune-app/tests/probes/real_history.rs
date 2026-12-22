@@ -1,6 +1,6 @@
 //! Real OpenCode qualification, using Rune's CPU-only runtime and an owned fault proxy.
-use super::recovery::{anchor, check_anchor, control};
-use crate::{Phase, State, composer::send, init, latest, poll, request_older, setup, view};
+use super::recovery::{check_anchor, control, live_window_installed, send_and_scroll_back};
+use crate::{Phase, State, init, latest, poll, setup, view};
 use rune::{Env, Runtime};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -52,29 +52,31 @@ pub fn run() {
     let mut rt = Runtime::new(init(), view, (960.0, 760.0), Env::new(true, 1.0));
     rt.poll = Some(poll);
     setup(&mut rt.state, std::sync::Arc::new(|| {}));
-    wait(&mut rt, "latest native window", |s| {
-        s.messages.len() == 200 && s.phase == Phase::Ready
-    });
+    let at_latest = |s: &State| live_window_installed(s) && s.messages.len() == 200;
+    wait(&mut rt, "latest native window", at_latest);
     let expected = control("expected");
     let rows = expected["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 600);
     canonical(&rt, &rows[400..]);
     // The bounded windows overlap; together they must cover all 600 stored rows.
     for (first, end) in [(216, 416), (32, 232), (0, 48)] {
-        rt.update(request_older);
+        let anchor = super::native_store::wheel_older(&mut rt);
         wait(&mut rt, "older native page", |s| !s.paging);
+        assert!(rt.state.history_detached && !rt.state.history_error);
         canonical(&rt, &rows[first..end]);
+        check_anchor(&rt, &anchor);
     }
     assert!(!rt.state.can_older);
     rt.update(latest);
-    wait(&mut rt, "return to latest", |s| {
-        s.phase == Phase::Ready && !s.history_detached && s.messages.len() == 200
-    });
+    wait(&mut rt, "return to latest", at_latest);
     canonical(&rt, &rows[400..]);
-    rt.update(|_, tx| tx.scroll_to_instant("history", 0.0, 0.0));
-    rt.frame(0.0);
-    let reading = anchor(&rt);
-    rt.update(|s,tx|{s.draft=rune::TextEdit::new("Sans aucun outil ni fichier à créer, réponds uniquement par un bloc de code Rust. Dans main, écris soixante déclarations explicites et distinctes, de let value_01 = 1; à let value_60 = 60;, chacune sur sa ligne, puis println!(\"RUNE-REAL-REPRISE\");. Ne remplace pas les déclarations par une boucle.");send(s,tx,false);});
+    let reading = send_and_scroll_back(
+        &mut rt,
+        "Sans aucun outil ni fichier à créer, réponds uniquement par un bloc de code Rust. \
+         Dans main, écris soixante déclarations explicites et distinctes, de let value_01 = 1; \
+         à let value_60 = 60;, chacune sur sa ligne, puis println!(\"RUNE-REAL-REPRISE\");. \
+         Ne remplace pas les déclarations par une boucle.",
+    );
     let (mut max_jump, mut frames, mut reconnecting) = (0.0f32, 0, 0);
     let mut sample = |rt: &Runtime<State>| {
         frames += 1;

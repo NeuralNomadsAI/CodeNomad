@@ -264,6 +264,10 @@ impl Reader {
             || (self.resume_pending && (!self.installed || !(stream_offline && self.offline_send)))
     }
 
+    pub(crate) fn is_installed(&self) -> bool {
+        self.installed
+    }
+
     pub(crate) fn has_visible_window(&self) -> bool {
         self.installed && !self.hidden && !self.resume_pending
     }
@@ -308,8 +312,8 @@ mod reconcile;
 mod sync;
 
 pub(crate) use lifecycle::{
-    invalidate, latest, latest_local, reconnecting, refresh_for_filter_change, resume, retry,
-    suspend,
+    follow_sent, invalidate, latest, latest_local, reconnecting, refresh_for_filter_change, resume,
+    retry, suspend,
 };
 pub(super) use lifecycle::{refresh_after_message_action, refresh_window, suspend_unbound};
 pub(crate) use pages::install_page;

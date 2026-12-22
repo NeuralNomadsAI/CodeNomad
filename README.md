@@ -96,7 +96,7 @@ codenomad-rs serve --generate-token
 
 On the host, use the printed **Local Connection URL** and one-use `CODENOMAD_BOOTSTRAP_TOKEN` to open `<Local Connection URL>/auth/token#<token>`, then save a persistent password in **Settings → Remote Access**. Omit `--generate-token` on subsequent starts with that password, or supply `CODENOMAD_SERVER_PASSWORD` at startup.
 
-The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0` and pair using an advertised LAN IP and port; HTTP stays on loopback. Generate a one-time pairing link from **Settings → Remote Access** or `/api/remote-control/pairings` for direct HTTPS or OpenTunnel.
+The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0` and pair using an advertised LAN IP and port; HTTP stays on loopback. Generate a one-time pairing link from a terminal with `codenomad-rs pair` (pass `--address <address>` to choose an address), from **Settings → Remote Access**, or via `/api/remote-control/pairings` for direct HTTPS or OpenTunnel.
 
 > **TLS certificates:** With the generated certificate, include the advertised LAN IP in `--tlsSANs` and trust the [generated local CA](https://codenomad.neuralnomadsai.org/en/remote-access.html#generated-certificates) on the client. With `--tls-cert` and `--tls-key`, supply a trusted certificate covering that IP. Certificate SANs control TLS verification; the listener admits direct pairing origins from its advertised IP addresses. For loopback-only HTTP, pass `--https=false --http=true`.
 
@@ -106,7 +106,7 @@ See the [standalone server guide](docs/help/en/server.md) for CLI flags, environ
 
 ## OpenCode V2
 
-CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.6.6** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
+CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.6.7** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
 
 - **One shared OpenCode service** owns sessions and messages. Closing a CodeNomad tab, window, or backend leaves that service running. Desktop tabs, drafts, and layout are restored per window.
 - **OpenCode selection.** Automatic discovery normally picks the first `opencode2` or `opencode` on `PATH`, then checks compatibility. If an incompatible executable shadows a compatible one, select the compatible executable in **Settings → OpenCode**.
@@ -180,7 +180,7 @@ Add SideCar as:
 
 ## Requirements
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** minimum, **2.6.6** recommended. Install or select it through setup or provide a compatible CLI on the server host.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** minimum, **2.6.7** recommended. Install or select it through setup or provide a compatible CLI on the server host.
 - **[Git](https://git-scm.com/downloads)**: required in the CodeNomad backend's `PATH` for repository identity, Git operations, and worktrees. Git is not bundled with CodeNomad.
 - **Source build toolchain** *(source builds only)*: Rust `1.99.1`, Git, `nasm` on Windows x64 (for `codenomad-rs` / `aws-lc-sys`), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, plugin-build, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
 

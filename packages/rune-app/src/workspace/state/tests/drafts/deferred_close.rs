@@ -28,10 +28,11 @@ fn deferred_close_preserves_closed_drafts_on_uuid_failure_and_multi_tab_packing(
     ui.closed_restored = vec![Default::default()];
     ui.closed_derived_from = vec![Default::default()];
     let scope_r14 = crate::workspace::state::ProjectScope::from_workspace(&a14);
-    let _ = ui
-        .deleted_sessions
-        .0
-        .try_send((scope_r14, "ses_r14_q".into()));
+    let _ = ui.deleted_sessions.0.try_send((
+        scope_r14,
+        "ses_r14_q".into(),
+        (&backend("ses_r14_q")).into(),
+    ));
     r14_b.workspace = Some(ui);
     r14_b.show_launcher();
     close(&mut r14_b, "tab-0", &mut tx);
@@ -397,6 +398,7 @@ fn deferred_close_preserves_closed_drafts_on_uuid_failure_and_multi_tab_packing(
     let _ = ui.deleted_sessions.0.try_send((
         crate::workspace::state::ProjectScope::from_workspace(&p_other),
         "ses_other_proj".into(),
+        (&backend("ses_other_proj")).into(),
     ));
     r15_m3.workspace = Some(ui);
     r15_m3.show_launcher();

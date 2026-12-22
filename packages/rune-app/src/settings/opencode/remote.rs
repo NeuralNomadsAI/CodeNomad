@@ -164,29 +164,6 @@ impl State {
         true
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(super) fn cancel_in_flight(&mut self, transport_lost: bool) -> bool {
-        self.install.cancel_check();
-        if transport_lost
-            && !self.is_local()
-            && matches!(
-                self.admission,
-                Some(Admission::Compatible | Admission::Admitting)
-            )
-        {
-            self.clear_remote();
-            self.admission = Some(Admission::Unreachable);
-            return true;
-        }
-        if self.admit_flight.take().is_some() {
-            if self.admission == Some(Admission::Admitting) {
-                self.admitted_profile = None;
-            }
-            return true;
-        }
-        false
-    }
-
     pub(in crate::settings) fn select(&mut self, target: Target) -> bool {
         self.picker_open = false;
         if self.selected == target {

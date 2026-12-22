@@ -341,70 +341,106 @@ pub(super) fn drain_resident_inbox_overlaps(
     removed
 }
 
-#[derive(Default)]
-struct OverlapRow {
-    text_ordinals: Vec<usize>,
-    reasoning_ordinals: Vec<usize>,
+/// One open part as it was read, with the live text received for it since that read began.
+struct OverlapPart {
+    text: String,
+    seen: String,
 }
 
-/// Non-empty assistant text and reasoning ordinals present in an incomplete HTTP snapshot.
-/// Only deltas targeting these parts can duplicate bytes already captured in the snapshot.
+/// Non-empty text and reasoning of the unfinished assistant rows in an HTTP snapshot. The events
+/// for its last words can arrive after the read, so each live delta is matched against its end.
 #[derive(Default)]
 pub(in crate::recovery) struct OverlapSnapshot {
-    rows: HashMap<String, OverlapRow>,
+    parts: HashMap<(String, OverlapKind, usize), OverlapPart>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::recovery) enum OverlapKind {
+    Text,
+    Reasoning,
+}
+
+fn open_texts(row: &history::Row) -> impl Iterator<Item = ((OverlapKind, usize), &str)> {
+    let mut texts = 0usize;
+    row.parts.iter().filter_map(move |part| match part {
+        Part::Text(text) => {
+            texts += 1;
+            (!text.bounded).then_some(((OverlapKind::Text, texts - 1), text.text.as_str()))
+        }
+        Part::Reasoning(part) => {
+            (!part.bounded).then_some(((OverlapKind::Reasoning, part.ordinal), part.text.as_str()))
+        }
+        _ => None,
+    })
 }
 
 impl OverlapSnapshot {
-    pub(in crate::recovery) fn from_rows(rows: &[history::Row]) -> Self {
-        let mut snapshot = Self::default();
+    /// Tracks the open parts of `rows`, except those whose text `live` already holds: the events
+    /// still queued only extend them. Text held back for an unchanged part stays held.
+    pub(in crate::recovery) fn renewed(
+        mut self,
+        rows: &[history::Row],
+        live: &[history::Row],
+    ) -> Self {
+        let mut parts = HashMap::new();
         for row in rows {
             if row.role != "assistant" || row.completed {
                 continue;
             }
-            let mut entry = OverlapRow::default();
-            let mut text_ordinal = 0usize;
-            for part in &row.parts {
-                match part {
-                    Part::Text(text) => {
-                        if !text.text.is_empty() {
-                            entry.text_ordinals.push(text_ordinal);
-                        }
-                        text_ordinal += 1;
-                    }
-                    Part::Reasoning(reasoning) => {
-                        if !reasoning.text.is_empty() || reasoning.units > 0 {
-                            entry.reasoning_ordinals.push(reasoning.ordinal);
-                        }
-                    }
-                    _ => {}
+            let known: HashMap<_, _> = live
+                .iter()
+                .find(|live| live.id == row.id)
+                .map(|live| open_texts(live).collect())
+                .unwrap_or_default();
+            for (key, text) in open_texts(row) {
+                let key_here = (row.id.clone(), key.0, key.1);
+                let held = self
+                    .parts
+                    .remove(&key_here)
+                    .filter(|part| part.text == text);
+                if let Some(part) = held {
+                    parts.insert(key_here, part);
+                } else if !text.is_empty() && known.get(&key) != Some(&text) {
+                    let part = OverlapPart {
+                        text: text.to_owned(),
+                        seen: String::new(),
+                    };
+                    parts.insert(key_here, part);
                 }
             }
-            if !entry.text_ordinals.is_empty() || !entry.reasoning_ordinals.is_empty() {
-                snapshot.rows.insert(row.id.clone(), entry);
-            }
         }
-        snapshot
+        Self { parts }
     }
 
     pub(in crate::recovery) fn clear(&mut self) {
-        self.rows.clear();
+        *self = Self::default();
     }
 
-    pub(in crate::recovery) fn has_text(&self, id: &str) -> bool {
-        self.rows
-            .get(id)
-            .is_some_and(|row| !row.text_ordinals.is_empty())
-    }
-
-    pub(in crate::recovery) fn contains_text(&self, id: &str, ordinal: usize) -> bool {
-        self.rows
-            .get(id)
-            .is_some_and(|row| row.text_ordinals.contains(&ordinal))
-    }
-
-    pub(in crate::recovery) fn contains_reasoning(&self, id: &str, ordinal: usize) -> bool {
-        self.rows
-            .get(id)
-            .is_some_and(|row| row.reasoning_ordinals.contains(&ordinal))
+    /// The part of `delta` missing from the snapshot, or `None` for a part it does not track.
+    /// While everything received still occurs in the snapshot, the text is held back. Text that
+    /// repeats itself exactly at that point can be misjudged until the part's `ended` event, which
+    /// carries it whole.
+    pub(in crate::recovery) fn unseen(
+        &mut self,
+        id: &str,
+        kind: OverlapKind,
+        ordinal: usize,
+        delta: &str,
+    ) -> Option<String> {
+        let key = (id.to_owned(), kind, ordinal);
+        let part = self.parts.get_mut(&key)?;
+        part.seen.push_str(delta);
+        if part.text.contains(&part.seen) {
+            return Some(String::new());
+        }
+        let part = self.parts.remove(&key)?;
+        let known = part
+            .seen
+            .char_indices()
+            .map(|(at, _)| at)
+            .rev()
+            .find(|&at| part.text.ends_with(&part.seen[..at]))
+            .unwrap_or(0);
+        Some(part.seen[known..].to_owned())
     }
 }

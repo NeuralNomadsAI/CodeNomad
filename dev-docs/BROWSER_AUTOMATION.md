@@ -257,6 +257,86 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 - Native WebViews read Comment mode selections with a fixed main-frame program in an isolated world (`packages/rune-app/src/preview/comment.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). For WebAssembly previews the proxy injects the comment handler into the guest page (`packages/server-rs/src/previews/rewrite.rs`, `packages/server-rs/src/previews/runtime.html`); Rune checks the active guest's window, expected origin, issued proxy base and current document ID before accepting its messages (`packages/rune-app/src/preview/web/bridge.rs`). Confirmed comments enter the current conversation's draft.
 - `packages/rune-app/src/preview/owners.rs` coordinates ownership across tabs within each desktop window, allowing at most one primary native preview per session in that window (plus its direct floating child windows). Closing the owning tab or window releases the preview and its child windows.
 
+### The preview owner during blank-session cleanup
+
+Two servers can each list a conversation with the same ID. After
+[cleanup succeeds](SESSION_RECOVERY.md#blank-session-cleanup), compare
+the [owner's tab key](../packages/rune-app/src/preview/owners.rs) with
+the tabs on the server that confirmed deletion.
+
+In the [Scrub Sessions fixture](../packages/rune-app/src/shell/blank_cleanup/tests/confirm_and_sweep.rs),
+both rows disappear. The preview for `ses_blank_2` closes with its session;
+the other tab keeps the preview for `ses_blank_1`. The
+[catalogue handler](../packages/rune-app/src/preview/session.rs) releases
+the [native hold](../packages/rune-app/src/preview/native_browser_hold.rs)
+by connection and closes a live page only for its owning tab. The
+[parked preview fixture](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
+delivers the same deletion first to another tab, then to the owner.
+
+### A deletion arrives after switching servers
+
+If a page closes when another tab deletes a conversation, check which
+server sent the result. A [sidebar deletion](../packages/rune-app/src/shell/session_actions/poll.rs)
+keeps the backend that performed the write. If a project switch
+[drops its receiver](../packages/rune-app/src/shell/session_actions/mod.rs),
+look for the [catalogue event](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
+A [reader event](../packages/rune-app/src/chat/transport.rs)
+captures its [source](../crates/codenomad-client/src/http/mod.rs) when the
+stream starts. Both compare that source with the [owner's tab](../packages/rune-app/src/workspace/state/cleanup.rs)
+before closing an open preview.
+
+In the [late event fixture](../packages/rune-app/src/workspace/state/tests/drafts/recovery.rs),
+the second tab owns `ses_copy` when the first tab's deletion arrives.
+The page closes on the original connection and stays open on another
+server. Check [browser holds](../packages/rune-app/src/preview/native_browser_hold/tests.rs)
+separately: two connections can share a URL before their identities are
+known. Only the originating connection loses its hold.
+
+### A closed preview reopens at an unexpected address
+
+Start with the [two-server fixture](../packages/rune-app/src/preview/tests/server_history.rs).
+Visit `/a` and `/a/next` on A, close the preview, then open a session
+with the same ID on B. B starts at the default URL. After saving and
+restarting A on another port, A can still go Back to `/a`.
+
+- **In memory**, [opening the page](../packages/rune-app/src/preview/session.rs)
+  first resolves the owner. A change of server releases the old guest and
+  proxy, then [retains logical navigation](../packages/rune-app/src/preview/history.rs)
+  separately. The [transfer fixture](../packages/rune-app/src/preview/tests/server_history.rs)
+  keeps A's page until **Open here** supplies the owner's revision. A
+  deletion can remove A's saved list while B owns the page.
+- **At restart**, the [storage key](../packages/rune-app/src/preview/persistence.rs)
+  combines the server identity, saved-server route and session ID. The
+  [route](../crates/codenomad-client/src/http/mod.rs) excludes the host's
+  changing port. A connection awaiting identity keeps navigation in memory.
+  Entries keyed by session ID alone remain until eviction or a successful
+  clear. Opening a project requires a matching server key. The store keeps at most 64
+  histories within 256 KiB when [restoration is enabled](../packages/rune-app/src/workspace/persistence/preview_history.rs).
+- **At the relay**, inspect the `url` sent to `preview-capabilities`.
+  The fixture gives the host and `studio` the same server ID. The first
+  request through `api/backends/studio/` carries the default URL because
+  the host's saved address belongs to a different route.
+
+### The page returns now but opens elsewhere after restart
+
+Close and reopen the preview in one tab. This can use the
+[session entry](../packages/rune-app/src/preview/session.rs).
+Closing the owning tab instead [evicts that entry](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
+unless [another tab still has the preview selected](../packages/rune-app/src/preview/tests/lifecycle.rs).
+Before restarting, compare the history revision with `saved_preview_history`
+and `attempted_preview_history` in the
+[window writer](../packages/rune-app/src/workspace/persistence/preview_history.rs).
+These counters start at zero in a new window. After restart, check the
+[decoded history](../packages/rune-app/src/preview/persistence.rs) and
+[which server key the tab requests](#a-closed-preview-reopens-at-an-unexpected-address).
+
+In `failed_preview_history_write_suppresses_retry_until_new_revision_or_explicit_retry`,
+a disk error leaves revision 1 attempted and revision 0 saved. Further
+polls leave the writer idle. [`Persistence::retry`](../packages/rune-app/src/workspace/persistence/snapshot.rs)
+makes revision 1 eligible again. A new navigation also starts a new
+half-second delay. Check `flush_preview_history` separately on exit:
+it compares the current revision with the last successful save.
+
 ### Forward after reopening a native session preview
 
 Visit A, B and C, go Back to B, then close and reopen the preview.
@@ -319,8 +399,11 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
 [**Open here**](../packages/rune-app/src/preview/session.rs) transfers
 ownership to the requesting tab. If the preview was detached, the transfer
 closes the floating guest and its children and opens a docked preview.
-If it was already docked, the same live direct preview can be reused
-without navigating, preserving the form and its children.
+On the same server, an already docked direct preview can keep the live
+form and its children. A [proxy](../packages/rune-app/src/preview/state.rs)
+needs the same connection to reuse its content address.
+[Changing servers](#a-closed-preview-reopens-at-an-unexpected-address)
+closes that page and selects the destination server's history.
 
 **`tabID`, invalidation and isolation.**
 [`Tab::refresh`](../packages/server-rs/src/native_browser/tab.rs) mints `tab_<uuid>`

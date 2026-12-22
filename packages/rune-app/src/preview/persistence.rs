@@ -1,10 +1,10 @@
 //! Bounded JSON persistence for per-session web preview navigation history.
-use codenomad_client::previews::BrowserHistory;
+use codenomad_client::{http::ServerSource, previews::BrowserHistory};
 use serde_json::Value;
 use std::{cmp::Reverse, collections::HashSet};
 
 pub(crate) const MAX_BYTES: usize = crate::platform::storage::PREVIEW_HISTORY_BYTES;
-const MAX_SESSIONS: usize = 64;
+pub(super) const MAX_SESSIONS: usize = 64;
 const MAX_SESSION_ID_LEN: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,29 +19,44 @@ fn valid_session_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_SESSION_ID_LEN && !id.chars().any(char::is_control)
 }
 
+/// Scoped keys fit the v1 map and cannot collide with an OpenCode session ID.
+pub(crate) fn history_key(session: &str, source: Option<&ServerSource>) -> Option<String> {
+    if !codenomad_client::history::valid_id(session) {
+        return None;
+    }
+    let Some(source) = source else {
+        return Some(session.to_owned());
+    };
+    let (server, route) = source.storage_identity()?;
+    let id = serde_json::json!([server, route, session]).to_string();
+    Some(format!(
+        "server:{}",
+        codenomad_client::speech::sha256_bytes_hex(id.as_bytes())
+    ))
+}
+
 pub(crate) fn snapshot_entries(host: &super::Host) -> Vec<SavedSession> {
-    let mut candidates: Vec<(&str, u64, &BrowserHistory)> =
+    let mut candidates: Vec<(String, u64, &BrowserHistory)> =
         Vec::with_capacity(host.sessions.len() + host.saved_histories.len());
     for (session_id, preview) in &host.sessions {
-        if valid_session_id(session_id) && !preview.history.is_empty() {
-            let updated_at = host.history_touched.get(session_id).copied().unwrap_or(0);
-            candidates.push((session_id.as_str(), updated_at, &preview.history));
-        }
-    }
-    for (session_id, (history, updated_at)) in &host.saved_histories {
-        if !host.sessions.contains_key(session_id)
-            && valid_session_id(session_id)
-            && !history.is_empty()
+        if !preview.history.is_empty()
+            && let Some(key) = history_key(session_id, preview.source.as_ref())
         {
-            candidates.push((session_id.as_str(), *updated_at, history));
+            let updated_at = host.history_touched.get(session_id).copied().unwrap_or(0);
+            candidates.push((key, updated_at, &preview.history));
         }
     }
-    candidates.sort_by(|a, b| Reverse(a.1).cmp(&Reverse(b.1)).then_with(|| a.0.cmp(b.0)));
+    for (key, (history, updated_at)) in &host.saved_histories {
+        if valid_session_id(key) && !history.is_empty() {
+            candidates.push((key.clone(), *updated_at, history));
+        }
+    }
+    candidates.sort_by(|a, b| Reverse(a.1).cmp(&Reverse(b.1)).then_with(|| a.0.cmp(&b.0)));
     candidates.truncate(MAX_SESSIONS);
     candidates
         .into_iter()
         .map(|(session_id, updated_at, history)| SavedSession {
-            session_id: session_id.to_owned(),
+            session_id,
             entries: history.urls(),
             index: history.index(),
             updated_at,

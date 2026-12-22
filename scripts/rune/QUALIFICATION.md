@@ -23,6 +23,8 @@ Pour comparer les binaires de distribution Windows, construire la référence av
 
 La CI restaure les téléchargements Cargo vérifiés par l'action partagée, puis reconstruit ses artefacts. Elle compile aussi `packages/server-rs` et exerce `launcher-fixture.mjs --workspace-claims`, `launcher-fixture.mjs --restore-state`, `launcher-fixture.mjs --files-state` et `recovery-fixture.mjs` sur les trois systèmes. Ces essais relient le vrai client et le vrai serveur Rust à un OpenCode simulé isolé ; les preuves JSON des profils possédés sont jointes aux artefacts du job.
 
+Sous Windows, `bun packages/rune-app/fixtures/launcher-fixture.mjs --git-panel --place-worktree` exerce le déplacement d’une famille. Relancer avec `--placement-ambiguity`, puis avec `--placement-busy` seul en complément de la commande de base. Dans chaque `proof.json`, [comparer le scénario, les appels natifs et le résultat du client](../../dev-docs/TEST_CONVENTIONS.md#a-native-job-stops-during-restoration). Le lanceur publie le résumé après vérification de l’arrêt du serveur.
+
 Le mode `--files-state` ouvre un projet privé et sa session synthétique existante. Des ACK JSON synchronisent les créations, renommages et suppressions du runner avec les observations du contrôleur via les watches et le SSE réels. Repli, masquage et retour d'onglet vérifient la rétention de sélection et d'expansion ; le scénario exige zéro prompt, zéro session native créée et la libération des records. Il qualifie le modèle et ses hooks, avec un parcours d'ouverture réel ; la vue Files, les requêtes masquées et l'annulation de corps HTTP ont leurs essais séparés.
 
 La feature `test-support` active les scènes, la galerie et les sondes de qualification. Avant ces builds, `check-production.mjs` vérifie les artefacts par défaut : refus des arguments de qualification, absence de marqueurs de sondes dans les binaires natif et WASM, et fonctionnement de l'inspection Rune sur le lanceur du produit.
@@ -87,6 +89,26 @@ Le raccord conversation est couvert par `cargo test --locked -p codenomad-rune-a
 La recherche utilise le même banc Rust, via `node packages/rune-app/fixtures/launcher-fixture.mjs --web-history-search` avec les routes `query` et `ranked`. Le scénario vérifie le focus pendant le glissement, l'ordre de Maj+Tab, le seuil de requête, un résultat résident sans fenêtre et l'ouverture d'une autre session par une fenêtre `around` après lecture unitaire. Sur mobile en paysage, il réduit la hauteur et fait défiler le corps jusqu'à une continuation classée sans déplacer la barre. Les tests `codenomad-client search::tests` couvrent aussi le redémarrage classé.
 
 `node packages/rune-app/fixtures/launcher-fixture.mjs --web-outline-restore` vérifie en Chromium un rechargement réel avec le repère restauré avant la réponse du broker, la réutilisation de la plage inchangée et le retour à une lecture à froid quand le cache est corrompu. Les deux rechargements conservent le brouillon.
+
+Pour le [rejeu natif](../../packages/rune-app/src/timeline/tests/full_history.rs), lancer le serveur depuis la racine du dépôt avec les [25 600 messages synthétiques](../../packages/rune-app/tests/fixtures/full-history-replay.sql). La réponse 1001 contient deux outils.
+
+```sh
+export REPLAY_DB="$(mktemp)"
+bun -e 'new (require("node:sqlite").DatabaseSync)(process.env.REPLAY_DB).exec(require("node:fs").readFileSync("packages/rune-app/tests/fixtures/full-history-replay.sql", "utf8"))'
+bun packages/rune-app/tests/fixtures/full-history-replay.ts "$REPLAY_DB" ses_replay
+```
+
+Dans un autre terminal, coller l’URL locale affichée à l’invite de `read` :
+
+```sh
+read -r RUNE_HISTORY_REPLAY
+export RUNE_HISTORY_REPLAY RUNE_HISTORY_SESSIONS=ses_replay
+cargo test --locked -p codenomad-rune-app --bin codenomad-rune -- --ignored --exact timeline::tests::full_history::full_history_replay --nocapture
+```
+
+Après `restored timeline seed`, les deux réponses `with checkpoints` doivent totaliser [49 plages inchangées](../../dev-docs/SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again) et 512 entrées renvoyées. Arrêter le serveur puis supprimer le fichier temporaire avec `rm "$REPLAY_DB"` dans le premier terminal.
+
+Le rejeu lit les fenêtres avec les références de fichiers et sans filtre. Pour mesurer une [fenêtre filtrée](../../dev-docs/SESSION_HISTORY_NAVIGATION.md#a-filtered-window-takes-longer-than-the-full-history-replay), reprendre les cinq directions de lecture et les options du [test du plugin](../../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts). Relever séparément le nombre de requêtes et les index utilisés.
 
 `node packages/rune-app/fixtures/transcript-images-browser.mjs <bundle-test-support> <sortie>` vérifie les pièces jointes et l’agrandissement au clavier, une image d’outil AVIF animée, une référence authentifiée, et deux chargements externes avec et sans CORS. Le fichier `animated-32.avif.b64` contient deux images de `ffmpeg -f lavfi -i testsrc2=size=32x32:rate=2 -frames:v 2 -c:v libaom-av1 animated.avif`.
 

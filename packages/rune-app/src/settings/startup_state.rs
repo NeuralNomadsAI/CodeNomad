@@ -144,7 +144,7 @@ impl StartupState {
                 }
                 if let Some(ui) = s.workspace.as_mut() {
                     if outcome.preview_history_ok {
-                        ui.mark_preview_history_cleared(s.preview.history_revision());
+                        ui.mark_preview_history_cleared();
                     }
                     ui.apply_startup_cleared(
                         outcome,
@@ -233,6 +233,7 @@ impl StartupState {
             if let Some(store) = store.filter(|_| primary) {
                 if let Some(ui) = s.workspace.as_mut() {
                     ui.begin_startup_mutation(
+                        s.preview.history_revision(),
                         &s.documents,
                         &mut s.saved_outlines,
                         s.temporary.stashed_for_snapshot(),

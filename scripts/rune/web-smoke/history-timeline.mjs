@@ -200,7 +200,8 @@ export async function runDesktopTimeline({
   await page.mouse.move(box.x - 40, box.y + 25)
   const run = tool.locator('xpath=following-sibling::button[1]')
   // A scrolled-out marker can still have a visible box in the accessibility mirror.
-  const waitForRun = () => waitStableBox(run, 'Timeline text marker', {bounds: box})
+  const waitForRun = () =>
+    waitStableBox(run, 'Timeline text marker', {bounds: box, settleMs: SCROLL_DEFER_SETTLE_MS})
   await waitForRun()
   const before = history.filter(r => r.input.target.kind === 'around').length
   const result = page.waitForResponse(
@@ -336,16 +337,32 @@ export async function runDesktopTimeline({
     return (await started).postDataJSON().target
   }
   const resident = rail.getByRole('button', {name: 'Existing answer', exact: true})
+  const waitForResident = () =>
+    waitStableBox(resident, 'Existing answer', {bounds: box, settleMs: SCROLL_DEFER_SETTLE_MS})
   await page.mouse.move(box.x + 10, box.y + 10)
   await page.mouse.wheel(0, 100000)
-  await resident.waitFor()
+  await waitForResident()
+  const loading = mirror.getByText(messages['history.navigation.loading'], {exact: true}).first()
   const release = Promise.withResolvers()
   gates.setHoldOlder(release.promise)
   try {
     assert.deepEqual(await older(), (await tail.json()).older)
+    await loading.waitFor()
+    const {bounds: transcriptBounds} = await waitOrderedPassages(
+      page,
+      regionName,
+      'Fixture passage 22',
+      'Fixture passage 23',
+    )
+    await waitStableBox(viewport.getByText('Fixture passage 22', {exact: true}), 'Fixture passage 22', {
+      bounds: transcriptBounds,
+      settleMs: SCROLL_DEFER_SETTLE_MS,
+      tolerance: 0,
+    })
+    await resident.waitFor({state: 'detached'})
     await page.mouse.move(box.x + 10, box.y + 10)
     await page.mouse.wheel(0, 100000)
-    await resident.waitFor()
+    await waitForResident()
     await resident.click({force: true})
     await resident.and(rail.locator(`[aria-description^="${messages['messageTimeline.current']}"]`)).waitFor()
   } finally {
@@ -354,6 +371,7 @@ export async function runDesktopTimeline({
   await reading()
   const visible = history.findLast(r => r.input.target.kind === 'latest')
   assert(visible?.body?.older?.messageID, 'Latest window must expose an older cursor')
+  await page.mouse.move(box.x + 10, box.y + 10)
   await page.mouse.wheel(0, -100000)
   await waitForRun()
   const held = {release: Promise.withResolvers()}

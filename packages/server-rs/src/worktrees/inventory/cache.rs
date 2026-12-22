@@ -697,9 +697,13 @@ pub(crate) fn emit_git_changed(
         let target = if workspace.path == opened {
             Some(directory)
         } else {
-            cache
-                .http_entries
-                .get(&(workspace.id, HttpLane::Discovery))
+            // A cold Git read can populate only Registered. Choose the latest published
+            // inventory before looking up the checkout, since a newer list can remove it.
+            [HttpLane::Discovery, HttpLane::Registered]
+                .into_iter()
+                .filter_map(|lane| cache.http_entries.get(&(workspace.id, lane)))
+                .filter(|entry| entry.value.is_some())
+                .max_by_key(|entry| entry.generation)
                 .and_then(|entry| match entry.value.as_ref()? {
                     HttpSnapshot::Git(catalogue) => catalogue.registered_projection(registered),
                     _ => None,

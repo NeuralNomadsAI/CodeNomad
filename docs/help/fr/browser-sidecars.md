@@ -12,13 +12,15 @@ Les service workers restent désactivés dans les aperçus distants.
 
 Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l’ouvre dans le navigateur système, où l’adresse désigne votre appareil. Pour l’afficher sur le serveur du projet, choisissez **Ouvrir l'aperçu web** et saisissez-y l’URL.
 
-Enregistrez tout travail sur la page, y compris les saisies de formulaire non envoyées, avant de fermer l’aperçu. La fermeture met fin à la page en cours ; déplacer un aperçu ancré avec **L’ouvrir ici** la maintient ouverte.
+Enregistrez vos saisies, y compris les formulaires non envoyés, avant de fermer l’aperçu ou de choisir **L’ouvrir ici**. Le transfert d’un aperçu flottant, un changement de serveur ou la reconnexion d’un aperçu distant peuvent recharger la page.
 
 Sur ordinateur, choisissez **Fenêtre flottante** dans la barre d’outils de l’aperçu pour détacher l’aperçu de la session dans une fenêtre flottante tout en gardant le chat visible dans la fenêtre principale. Choisissez **Rattacher à la conversation** ou le bouton d’aperçu dans l’en-tête de la conversation pour le rattacher ; fermer la fenêtre flottante ferme l’aperçu. Les agents peuvent utiliser l’aperçu même si la fenêtre flottante est réduite. **Mode commentaire** et le sélecteur **Taille du viewport** restent disponibles lorsque l’aperçu est rattaché. Le détachement et le rattachement conservent la page en cours, les formulaires non envoyés, les fichiers sélectionnés et l’onglet de l’agent.
 
 Si la restauration au démarrage est activée, sélectionner un onglet dont l’aperçu était ouvert peut recharger la page dès que la conversation se reconnecte. CodeNomad conserve la position dans l’historique et jusqu’à 64 URL par session, dans la limite de l’espace partagé par la fenêtre. Enregistrez vos formulaires avant de fermer la page : elle sera rechargée à neuf.
 
-L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter termine la page active. À la réouverture, l’adresse et l’historique reviennent, sans le travail non enregistré. Gardez les adresses internes privées.
+L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter ferme la page. Les saisies non enregistrées sont perdues. Gardez les adresses internes privées.
+
+Fermer l’aperçu conserve l’adresse et l’historique de cette session sur ce serveur. Fermer l’onglet pendant que l’aperçu est ouvert les efface, sauf si un autre onglet a aussi sélectionné cet aperçu. Si une adresse enregistrée n’est associée à aucun serveur, saisissez-la à nouveau sur le serveur voulu.
 
 **Ouvrir l'aperçu web** reste visible dans une conversation active. L’accès aux aperçus distants dépend de la politique de l’hôte.
 
@@ -34,7 +36,7 @@ Si le redémarrage est annulé, listez les fenêtres ouvertes avec `codenomad.in
 
 Les aperçus natifs partagent cookies, connexions et stockage de site entre projets/sessions dans le même moteur de bureau et périmètre profil/configuration, séparément du moteur de rendu de confiance CodeNomad. Se déconnecter d’un site dans un aperçu affecte les autres qui utilisent ce stockage. Documents, formulaires, stockage de session, historiques de navigation et rattachements d’automatisation appartiennent à chaque session.
 
-Chaque fenêtre de bureau accepte au plus un aperçu natif par session. Si un onglet en double affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour retrouver l’aperçu ou **L’ouvrir ici** pour le déplacer vers cet onglet. Un aperçu ancré conserve la page en cours sans la recharger. Pour un aperçu flottant, l’ancienne vue se ferme et un nouvel aperçu ancré s’ouvre à l’adresse enregistrée. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire met fin à la page en cours et libère l’aperçu pour un autre onglet.
+Chaque fenêtre de bureau accepte au plus un aperçu natif par session. Si un onglet en double affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver ou **L’ouvrir ici** pour le déplacer vers cet onglet. Sur le même serveur, un aperçu direct ancré conserve la page en cours. Un aperçu flottant se rouvre ancré à l’adresse enregistrée. Fermer l’onglet propriétaire ferme la page et libère l’aperçu pour un autre onglet.
 
 Si plusieurs fenêtres ont un aperçu de la même session, l’automatisation privilégie d’abord une page disponible, puis un aperçu actif, puis la fenêtre qu’elle a utilisée en dernier.
 

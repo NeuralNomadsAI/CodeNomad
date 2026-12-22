@@ -44,6 +44,9 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
     });
     let live_tick = (tool.status == "running" && tool.started.is_some() && tool.ended.is_none())
         .then(|| (display.tool_clock.epoch(), display.tool_clock.generation()));
+    let live_shell = super::shell::matches(tool)
+        .then(|| display.live_shells.card_version(&key))
+        .flatten();
     let message_completed = s
         .messages
         .iter()
@@ -59,6 +62,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
         std::rc::Rc::as_ptr(&s.input_scope) as usize,
         locale(),
         live_tick,
+        live_shell,
         [
             message_completed,
             reveal_actions,

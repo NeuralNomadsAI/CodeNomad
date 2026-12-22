@@ -31,13 +31,21 @@ owns both the tool and RPC registrations.
 ## Stored-part coverage
 
 With `experimental.part_rows`, native assistant parts can reside in `session_part`
-beside an inline tail. CodeNomad's SQL history, search, outline/navigation, gallery
-and pruning readers use the shared
-`packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts` relation:
-ordinal split rows precede the inline tail, and all resulting part indexes use that
-combined order. Stored-byte bounds cover both forms before reconstruction. Existing
-split rows retain this read behavior after `part_rows` is disabled. Missions uses
-the same ordered-content SQL expression with its own read budgets and source fences.
+beside an inline tail. History, search, navigation windows, gallery and pruning
+use the [shared storage relation](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts).
+Split rows in ordinal order precede the inline tail. Stored-byte bounds cover
+both forms before reconstruction. Existing split rows retain this read behavior
+after `part_rows` is disabled.
+
+The [timeline index](../packages/opencode-plugins/src/opencode/session-pruning/outline-index.ts)
+uses the same schema check and projects markers directly. `headersSQL`
+and `readSessionOutline` combine the message and split-part sizes and update times for
+[checkpoint reuse](SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again).
+For changed ranges, `projectOutlineSQL` checks part ownership, ordinal,
+type and tool call ID. In the [mixed storage test](../packages/opencode-plugins/src/opencode/session-pruning/outline-tools.test.ts),
+the split `read` precedes the inline `edit` and `grep`. A [foreign part
+or mismatched call ID](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.test.ts)
+blocks the outline.
 
 ## Scope and resource limits
 

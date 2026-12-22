@@ -12,13 +12,15 @@ Uzak önizlemelerde service worker devre dışıdır.
 
 Konuşmadaki bir `localhost` veya `127.0.0.1` bağlantısına tıklamak, bağlantıyı sistem tarayıcısında açar; orada adres kendi cihazınızı gösterir. Proje sunucusunda önizlemek için **Web önizlemesini aç** seçeneğini kullanın ve URL’yi oraya girin.
 
-Önizlemeyi kapatmadan önce gönderilmemiş form girdileri dahil sayfadaki çalışmanızı kaydedin. Kapatmak canlı sayfayı sonlandırır; yerleşik önizlemeyi **Burada aç** ile taşımak sayfayı açık tutar.
+Önizlemeyi kapatmadan veya **Burada aç** seçeneğini kullanmadan önce gönderilmemiş form girdileri dahil sayfadaki çalışmanızı kaydedin. Yüzen önizlemeyi taşımak, sunucuyu değiştirmek veya uzak önizlemeye yeniden bağlanmak sayfayı yeniden yükleyebilir.
 
 Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini kayan bir pencereye ayırmak için önizleme araç çubuğunda **Kayan pencere** düğmesini seçin. Yeniden yerleştirmek için **Konuşmaya yerleştir** düğmesini veya konuşma üstbilgisindeki önizleme düğmesini seçin; kayan pencereyi kapatmak önizlemeyi de kapatır. Ajanlar, kayan pencere simge durumuna küçültülse bile önizlemeyi kullanabilir. **Yorum modu** ve **Viewport boyutu** seçicisi önizleme yerleştirilmiş durumdayken kullanılabilir. Önizlemeyi ayırıp yeniden sabitlediğinizde sayfa çalışmaya devam eder. Gönderilmemiş form verileri, seçilen dosyalar ve aracının tarayıcı sekmesi korunur.
 
 Başlangıçta geri yükleme açıksa önizlemesi açık olan bir sekmeyi seçtiğinizde konuşma yeniden bağlanınca sayfa tekrar yüklenebilir. CodeNomad, pencerenin ortak depolama sınırı içinde geçmişteki konumu ve oturum başına en fazla 64 URL’yi kaydeder. Sayfa yeniden yükleneceği için kapatmadan önce form verilerini kaydedin.
 
-Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapatmak, sunucu bağlantısını kesmek ya da uygulamadan çıkmak canlı sayfayı sonlandırır. Yeniden açtığınızda adres ve geçmiş yüklenir, kaydedilmemiş çalışmalar yüklenmez. Dahili yükleme adreslerini gizli tutun.
+Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapattığınızda, sunucu bağlantısını kestiğinizde ya da uygulamadan çıktığınızda sayfa kapanır ve kaydedilmemiş çalışmalar kaybolur. Dahili yükleme adreslerini gizli tutun.
+
+Önizlemeyi kapattığınızda o sunucudaki oturumun adresi ve geçmişi korunur. Önizleme açıkken sekmeyi kapatırsanız aynı önizleme başka bir sekmede de seçili olmadığı sürece ikisi de silinir. Kayıtlı adres bir sunucuyla ilişkilendirilmemişse adresi istediğiniz sunucuda yeniden girin.
 
 Etkin bir konuşmada **Web önizlemesini aç** görünür kalır. Uzak önizleme erişimi ana makinenin ilkesine bağlıdır.
 
@@ -34,7 +36,7 @@ Yeniden başlatma iptal edilirse `codenomad.inspect` ile `targets: true` kullana
 
 Yerel önizlemeler aynı masaüstü motoru ve profil/yapılandırma kapsamındaki projeler/oturumlar arasında çerezleri, oturum açma bilgilerini ve site depolamasını paylaşır; bunlar güvenilir CodeNomad arayüzünden ayrıdır. Önizlemede siteden çıkış yapmak aynı depoyu kullanan diğer önizlemeleri etkiler. Belgeler, formlar, oturum depolaması, gezinme geçmişi ve otomasyon bağlantıları her oturuma aittir.
 
-Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme olabilir. Yinelenen bir sekme **Önizleme başka bir sekmede açık** gösterirse, önizlemeyi bulmak için **Sekmeye git**, bu sekmeye taşımak için **Burada aç** seçeneğini kullanın. Yerleşik önizleme, açık sayfayı yeniden yüklemeden korur. Yüzen önizlemede eski görünüm kapanır ve kayıtlı adreste yeni bir yerleşik önizleme açılır. Önceki sekmede aynı ileti görünür. Önizlemenin bulunduğu sekmeyi kapatmak canlı sayfayı sonlandırır ve başka bir sekmenin önizlemeyi açmasına olanak verir.
+Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme olabilir. Yinelenen bir sekme **Önizleme başka bir sekmede açık** gösterirse, önizlemeyi bulmak için **Sekmeye git**, bu sekmeye taşımak için **Burada aç** seçeneğini kullanın. Aynı sunucuda doğrudan bağlanan yerleşik önizleme sayfayı açık tutar. Yüzen önizleme kayıtlı adreste yerleşik olarak yeniden açılır. Önizlemenin bulunduğu sekmeyi kapatmak canlı sayfayı sonlandırır ve başka bir sekmenin önizlemeyi açmasına olanak verir.
 
 Aynı oturumun önizlemesi birden çok pencerede açıksa otomasyon önce erişilebilir bir sayfayı, sonra etkin bir önizlemeyi, son olarak da en son kullandığı pencereyi tercih eder.
 

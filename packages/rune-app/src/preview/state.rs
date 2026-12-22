@@ -8,6 +8,7 @@ use rune::edit::TextEdit;
 
 #[derive(Clone)]
 pub(crate) struct SessionPreview {
+    pub(super) source: Option<codenomad_client::http::ServerSource>,
     pub(crate) target_url: String,
     pub(crate) resolved_url: String,
     pub(crate) proxy_token: Option<String>,
@@ -30,10 +31,30 @@ pub(crate) struct SessionPreview {
 }
 
 impl SessionPreview {
+    pub(super) fn matches_source(
+        &self,
+        source: Option<&codenomad_client::http::ServerSource>,
+    ) -> bool {
+        match (&self.source, source) {
+            (Some(current), Some(next)) => current.same_server(next),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     pub(crate) fn new(url: String, restricted: bool) -> Self {
+        Self::from_history(BrowserHistory::new(url), restricted)
+    }
+
+    pub(super) fn from_history(history: BrowserHistory, restricted: bool) -> Self {
+        let url = history
+            .current()
+            .unwrap_or(codenomad_client::previews::DEFAULT_PREVIEW_URL)
+            .to_owned();
         Self {
+            source: None,
             address: TextEdit::new(&url),
-            history: BrowserHistory::new(url.clone()),
+            history,
             resolved_url: if restricted {
                 String::new()
             } else {
@@ -53,33 +74,6 @@ impl SessionPreview {
             error: None,
             loading: false,
             restricted,
-            viewport: Default::default(),
-        }
-    }
-
-    pub(crate) fn from_history(history: BrowserHistory) -> Self {
-        let target_url = history
-            .current()
-            .unwrap_or(codenomad_client::previews::DEFAULT_PREVIEW_URL)
-            .to_owned();
-        Self {
-            address: TextEdit::new(&target_url),
-            resolved_url: target_url.clone(),
-            target_url,
-            history,
-            proxy_token: None,
-            proxy_capability: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            bridge: None,
-            proxy_backend: None,
-            proxy_request_id: 0,
-            native_can_back: false,
-            native_can_forward: false,
-            native_history_known: false,
-            native_restore: None,
-            error: None,
-            loading: false,
-            restricted: false,
             viewport: Default::default(),
         }
     }

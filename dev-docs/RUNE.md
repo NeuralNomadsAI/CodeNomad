@@ -270,7 +270,7 @@ the displayed target as well as the text in the editor.
 - `chat/reader/` admits bounded history, fences late completions and reconciles with the native stream. Cold prefetch requires an agreeing server, native session, project, directory and undo boundary. A gap or streaming activity leaves the placement-checked first window provisional. Live history governs mutations, prompt receipts and attachment admission. A parked tab retains its observer but releases reader state and resumes around the top reading anchor or tail. Start passive panel and outline reads after the foreground conversation draws its first window, empty state or error.
 - `chat/session_cache.rs` keeps up to 12 recent conversations. Its warm transcript cache retains up to 120 settled rows per session, including message parts, within a total budget of 24 MiB on native hosts or 8 MiB on WebAssembly. The separate prose-only startup snapshot retains up to 32 rows and 48 KiB per session; the native disk file is capped at 1 MiB (`chat/session_cache/disk.rs`).
 - `chat/reading/` and `timeline/` own bookmarks, directed edge paging and jump cancellation. **Hold long assistant replies** detaches following when the start of the active reply would scroll out and allows a return to the tail while it streams (`chat/reading/long_reply.rs`). The rail follows the first mounted message crossing the reading line. Outlines restore as bounded checked structure with per-open-session invalidation, and revalidate by checkpoint. Hover/keyboard previews use resident text or cancellable `outlinePreview` batches. The non-modal search separates literal and ranked broker reads, checks current filtering and placement on a jump, and can open the matching tool/reasoning content without changing saved filters.
-- `chat/transcript.rs` and `chat/tools/` display ordered native text, reasoning and tool snapshots. Live deltas retain native identity and phase; bounded authoritative history repairs missing transitions. Filters preserve the visible message-relative reading anchor and keep pending input tools reachable. Token lines group relevant assistant steps and format counts in the active locale. Tool source, ANSI output, JSON, diffs and Mermaid use bounded presentation and preserve copyable native content. Native inbox entries at the live tail reconcile independently of history and retain an edit/recovery slot when an in-flight cancellation meets a changed draft.
+- `chat/transcript.rs` and `chat/tools/` display ordered native text, reasoning and tool snapshots. Live deltas retain native identity and phase; bounded authoritative history repairs missing transitions. Filters preserve the visible message-relative reading anchor and keep pending input tools reachable. Token lines group relevant assistant steps and format counts in the active locale. Tool source, ANSI output, JSON, diffs and Mermaid use bounded presentation and preserve copyable native content. Expanded root running shell/bash cards with a valid `metadata.shellID` and empty `metadata.output` stream live output by cursor through `chat/tools/live_shell.rs` (256 KiB tail per card, up to 8 cards, visible read lane with transient backoff, silent stop on 404/405/501, and last live text preserved across pending backfill until authoritative final output arrives). Native inbox entries at the live tail reconcile independently of history and retain an edit/recovery slot when an in-flight cancellation meets a changed draft.
 - `chat/media.rs` and `chat/attachments.rs` keep image sources, filenames and owned download authority separate. `chat/document/local_images.rs` can match an exact normalized absolute path to a completed tool image in the owning conversation. A relative suffix must resolve uniquely and requires complete history: the root history must be attached with no older pages, and a child uses its own verified tool history with no older pages. Unmatched paths fall back to their labels. Public HTTP images load without credentials or a referrer, and Web requires CORS for bytes. Passive raster decoding enforces format, byte and dimension bounds. Owned images can use [deferred references](architecture.md#deferred-transcript-media). Attachment enlargement is keyboard-operable and restores focus on close.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
@@ -409,18 +409,22 @@ hides the synthetic rows that carry the reports.
 | 40 | `Second result` |
 
 For a completed `task` or `subagent` tool whose metadata still says `running`,
-the [card renderer](../packages/rune-app/src/chat/tools/render/body.rs) takes
-two values from [`resolve_delivery`](../packages/rune-app/src/chat/tools/task/delivery.rs):
+the [card renderer](../packages/rune-app/src/chat/tools/render/body.rs) uses
+[`resolve_delivery`](../packages/rune-app/src/chat/tools/task/delivery.rs) for two decisions:
 
 - **Body.** Starting at the tool's start time (or message creation time),
   find the first report for this child. The next launch strictly after that
   report ends the interval. Use the latest report inside it, breaking ties
   by row ID. Here the first card's interval ends at 30. Until a report is
   available, the output stays empty.
-- **Status.** Look for the latest report at or after the child's newest
+- **Status and end time.** Look for the latest report at or after the child's newest
   launch. Between 30 and 40, the first card can still show `First result`
   while the child is running. A `completed` report settles the status;
   `error` and `cancelled` both map to the error state.
+  Each timer measures from its own tool start to the terminal report's
+  creation time. In the [duration test](../packages/rune-app/src/chat/tools/render/tests/duration_clock.rs),
+  launches 15 seconds apart share an end time. The cards show `21s` and
+  `6s`. For other tools, check [the call's own timer](STREAMING.md#the-tool-timer-stops-before-the-result-arrives).
 
 If a result disappears after a refresh, follow
 [the live report into history](STREAMING.md#a-subagent-report-arrives-before-history).

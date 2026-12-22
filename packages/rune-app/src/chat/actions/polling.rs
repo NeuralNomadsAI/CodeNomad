@@ -119,6 +119,7 @@ impl Display {
         let timeline = crate::timeline::poll(s, tx)
             | crate::timeline::search::poll(s, now, tx)
             | super::super::tools::children::Children::poll_actions(s, tx)
+            | super::super::tools::live_shell::LiveShells::poll(s, now, tx)
             | super::super::links::bare_paths::poll(s, now, tx)
             | clock;
         let dirty = timeline | focus_changed | s.transcript_display.pictures.poll_zoom(now, tx);

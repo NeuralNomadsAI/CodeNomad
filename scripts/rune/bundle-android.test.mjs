@@ -92,6 +92,8 @@ const stagePackage = async iconBuffer => {
         RUNE_GRADLE: windows ? launcher : path.join(root, launcher),
         RUNE_TEST_NODE: process.execPath,
       },
+      // Keep expected packaging failures on error.stderr for the assertion.
+      stdio: 'pipe',
       encoding: 'utf8',
       windowsHide: true,
     })

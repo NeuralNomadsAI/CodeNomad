@@ -12,6 +12,8 @@ codenomad-rs serve --remote-control
 
 如果标准输出连接到终端，启动时会显示一次性配对链接和二维码；否则服务器会提示要在终端运行的命令。为每台设备生成新链接时，请以服务器用户身份在主机终端运行 `codenomad-rs pair`。使用与 `serve` 相同的配置，包括已设置的 `--config <path>` 或 `CLI_CONFIG`。
 
+对于局域网上不使用隧道的无头服务器，请参阅[局域网上的无头服务器](remote-access.md#headless-local-network)。隧道运行时，`pair` 默认使用隧道，`pair --address <address>` 则签发直接 HTTPS 链接。邀请（`--invite`、`--invites`、`--revoke-invite`）需要隧道处于运行状态。
+
 在终端运行 `./codenomad-rs pair --invite --name Ada` 来创建具名邀请。
 
 ### 邀请他人 {#invite-someone}
@@ -49,6 +51,8 @@ codenomad-rs serve --remote-control
 1. 在主机打开**设置 → 远程访问 → 远程控制**。
 2. 在 **HTTPS 直接配对** 下，从 **HTTPS 地址** 选择地址。如有推荐的网络地址，它会排在首位。选择 **创建 HTTPS 配对链接**。
 3. 在 **连接其他设备** 下扫描配对二维码，或在目标设备上打开链接。
+
+在无头服务器上，可改为主机终端中运行 `codenomad-rs pair`（或 `codenomad-rs pair --address <address>`）；请参阅[局域网上的无头服务器](remote-access.md#headless-local-network)。
 
 该链接遵循相同的五分钟、一次性规则，并替换任何未使用的链接；反复输入错误代码会被限流。
 
@@ -98,7 +102,7 @@ codenomad-rs serve --remote-control
 | 密码登录、密码更改、本地令牌初始化 | 仅限主机回环连接。设备通过配对进行身份验证。 |
 | 远程控制状态 | 已配对设备可以查看其隧道或直接 HTTPS 地址的状态、设备列表和待处理的访问请求。启动或停止远程控制、创建配对链接和撤销设备需要主机访问权限。 |
 | 已保存的服务器和后端中继 | 功能已启用且主机支持时，已配对客户端可以使用和管理主机保存的服务器。请参阅[已保存服务器](remote-access.md#saved-servers)。 |
-| 已配对服务器管理 | 在 CodeNomad Desktop 的**设置 → 信息**、**设置 → OpenCode**、**设置 → 远程访问**或**设置 → 配置文件**中选择已配对服务器，即可查看 OpenCode 日志、管理已配对设备（在不停止隧道的情况下创建配对链接、重命名、撤销和切换预览）、编辑 OpenCode 配置文件，或在独立服务器上执行**更新服务器**和**重启服务器**。已配对浏览器仍无法访问这些控制项。 |
+| 已配对服务器管理 | 在 CodeNomad Desktop 的**设置 → 信息**、**设置 → OpenCode**、**设置 → 远程访问**或**设置 → 配置文件**中选择已配对服务器，即可查看 OpenCode 日志、管理已配对设备（在不停止隧道的情况下创建配对链接、重命名、撤销和切换预览）、编辑 OpenCode 配置文件，或在独立服务器上执行**更新服务器**和**重启服务器**。已配对浏览器可以打开其所连服务器的**设置 → OpenCode**，但不含日志；其他控制项仍无法访问。 |
 | 桌面远程窗口及窗口代理 | 仅限主机（`/api/remote-proxy/`）。 |
 | SideCar 页面和 WebSocket（`/sidecars/`） | 隧道会阻止两者。如果主机在 **设置 → SideCars** 中开启[**通过 HTTPS 打开 SideCars**](browser-sidecars.md#register-sidecar)，通过直连 HTTPS 配对的浏览器即可使用两者。 |
 | SideCar 注册（`/api/sidecars`） | 已配对设备和本地客户端均可使用。 |

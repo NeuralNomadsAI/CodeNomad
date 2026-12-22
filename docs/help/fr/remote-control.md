@@ -12,6 +12,8 @@ Utilisez `codenomad-rs` comme dans l’exemple s’il figure dans le `PATH`. Si 
 
 Au démarrage, le lien d’appairage à usage unique et son code QR s’affichent lorsque la sortie standard est un terminal. Sinon, le serveur indique la commande à exécuter dans un terminal. Pour créer un nouveau lien par appareil, exécutez `codenomad-rs pair` dans un terminal sur l’hôte, sous le compte du serveur. Reprenez la configuration de `serve`, y compris `--config <path>` ou `CLI_CONFIG` s’ils sont utilisés.
 
+Pour un serveur sans écran sur un réseau local sans tunnel, voir [Serveur sans écran sur un réseau local](remote-access.md#headless-local-network). Tant qu’un tunnel est actif, `pair` utilise le tunnel par défaut et `pair --address <address>` crée un lien HTTPS direct. Les invitations (`--invite`, `--invites`, `--revoke-invite`) exigent un tunnel actif.
+
 Exécutez `./codenomad-rs pair --invite --name Ada` dans un terminal pour créer une invitation nommée.
 
 ### Inviter quelqu’un {#invite-someone}
@@ -49,6 +51,8 @@ Pour conserver plusieurs appairages dans un même profil de navigateur, utilisez
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
 2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
 3. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien sur l’appareil voulu.
+
+Sur un serveur sans écran, exécutez plutôt `codenomad-rs pair` (ou `codenomad-rs pair --address <address>`) dans un terminal sur l’hôte ; voir [Serveur sans écran sur un réseau local](remote-access.md#headless-local-network).
 
 Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités.
 
@@ -98,7 +102,7 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Connexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Uniquement via la boucle locale de l’hôte. Les appareils s’authentifient par appairage. |
 | État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
 | Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés sur l’hôte si la fonctionnalité et les capacités de l’hôte le permettent. Voir [serveurs enregistrés](remote-access.md#saved-servers). |
-| Administration d’un serveur appairé | Depuis CodeNomad Desktop, sélectionnez un serveur appairé dans **Paramètres → Info**, **Paramètres → OpenCode**, **Paramètres → Accès distant** ou **Paramètres → Fichiers de configuration** pour consulter les journaux OpenCode, gérer les appareils appairés (liens d’appairage, renommage, révocation et aperçus, sans arrêter le tunnel), modifier les fichiers de configuration OpenCode ou lancer **Mettre à jour le serveur** et **Redémarrer le serveur** sur un serveur autonome. Les navigateurs appairés restent bloqués sur ces contrôles. |
+| Administration d’un serveur appairé | Depuis CodeNomad Desktop, sélectionnez un serveur appairé dans **Paramètres → Info**, **Paramètres → OpenCode**, **Paramètres → Accès distant** ou **Paramètres → Fichiers de configuration** pour consulter les journaux OpenCode, gérer les appareils appairés (liens d’appairage, renommage, révocation et aperçus, sans arrêter le tunnel), modifier les fichiers de configuration OpenCode ou lancer **Mettre à jour le serveur** et **Redémarrer le serveur** sur un serveur autonome. Un navigateur appairé peut ouvrir **Paramètres → OpenCode** pour son propre serveur, sans les journaux ; les autres contrôles restent bloqués. |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
 | Pages SideCar et WebSockets (`/sidecars/`) | Le tunnel bloque les deux. Un navigateur appairé en HTTPS direct peut y accéder si l’hôte active [**Ouvrir les SideCars en HTTPS**](browser-sidecars.md#register-sidecar) dans **Paramètres → SideCars**. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |

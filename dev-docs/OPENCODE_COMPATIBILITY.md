@@ -2,7 +2,7 @@
 
 ## Qualification policy
 
-The minimum is **2.4.2** (`packages/server-rs/src/opencode/admission.rs`), with **2.6.6** recommended (`packages/server-rs/src/opencode/update.rs`). The bundled plugins pin OpenCode client/schema/plugin **2.6.6** and Effect **4.1.0** in `packages/opencode-plugins/package.json`. Admission checks authenticated runtime contracts independently of these pins. See [runtime setup](OPENCODE_RUNTIME_SETUP.md#admission).
+The minimum is **2.4.2** (`packages/server-rs/src/opencode/admission.rs`), with **2.6.7** recommended (`packages/server-rs/src/opencode/update.rs`). The bundled plugins pin OpenCode client/schema/plugin **2.6.7** and Effect **4.1.0** in `packages/opencode-plugins/package.json`. Admission checks authenticated runtime contracts independently of these pins. See [runtime setup](OPENCODE_RUNTIME_SETUP.md#admission).
 
 The minimum covers background subagent results, native image generation in Code Mode, replay, JavaScript job ordering, native Mission Automations, browser tool permission checks and native family-cascading `Session.move`. The placement broker uses that cascade for same-Location descendants (`packages/server-rs/src/worktrees/linked/placement.rs` and `packages/server-rs/src/worktrees/linked_move_tests.rs`). `packages/opencode-plugins/src/opencode/runtime-support.ts` records the upstream contract references and `runtime-version-fixture.ts` supplies test versions. Qualify changes against the minimum and `@opencode/cli@latest`. Compare exact published packages and an authenticated isolated `/openapi.json`; retain qualification results in the PR and CI. Optional capabilities use their consumed API shape, such as `POST /api/experimental/automation/{automationID}/run`.
 
@@ -84,7 +84,7 @@ Compare three views of a prompt automation:
 
 ### Replay contract
 
-The ordered-content SQL in `packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts` reads split `session_part` rows in ordinal order, then inline content, including mixed messages. History/search, navigation, gallery, pruning and Mission assistant projections share the storage contract. `planner.ts` in the same directory hashes the `SessionLegacy` projection and preserves surviving stored parts on write. See [stored-part coverage](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
+The ordered-content SQL in `packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts` reads split `session_part` rows in ordinal order, then inline content, including mixed messages. History, search, navigation windows, gallery and pruning share this storage contract. `planner.ts` in the same directory hashes the `SessionLegacy` projection and preserves surviving stored parts on write. See [stored-part coverage and timeline projection](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
 
 Schema admission (`packages/server-rs/src/opencode/admission.rs`) requires `native` on assistant text and `metadata` on completed compaction. It rejects `state` on assistant text and top-level `recent` on completed compaction, even when the required fields are present. Replay uses `metadata.keepID` and `metadata.recent` for kept content, and `native.messages` for provider compaction. The plugin reads stored data through `SessionLegacy`. Preserve original cursor bytes and directory-based placement checks at the server boundary.
 

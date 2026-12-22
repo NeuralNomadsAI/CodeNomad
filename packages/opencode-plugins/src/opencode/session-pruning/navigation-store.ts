@@ -59,7 +59,7 @@ export async function readNavigationWindow(
       return { status: "blocked", reason: "unsupported_storage" }
     }
     let messages: Array<Record<string, unknown>> = []
-    const projectRow = createRowProjector({
+    const projector = createRowProjector({
       db,
       sessionID: scope.sessionID!,
       storage,
@@ -75,7 +75,7 @@ export async function readNavigationWindow(
       for (let idx = 0; idx < rows.length; idx++) {
         const row = rows[idx]!
         signal.throwIfAborted()
-        const projected = projectRow(row)
+        const projected = projector.project(row)
         if (projected.status !== "ok") return projected
         if ((windowBytes += projected.bytes) > WINDOW_BYTES) return { status: "blocked", reason: "unsupported_storage" }
         messages.push(projected.message)
@@ -94,7 +94,7 @@ export async function readNavigationWindow(
         boundarySeqs,
         filteredHasOlder,
         filteredHasNewer,
-        projectRow,
+        projector,
         signal,
       })
       if (assembled.status !== "ok") return assembled

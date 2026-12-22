@@ -9,6 +9,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
+pub(super) use dedup::OverlapKind;
 use dedup::OverlapSnapshot;
 pub(crate) use dedup::Seen;
 pub(super) use dedup::{can_restart, same_synthetic_report};

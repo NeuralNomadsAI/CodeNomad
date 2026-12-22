@@ -89,7 +89,9 @@ Silme geri alınamaz. Sonraki bir grup başarısız olursa önceki silmeler geç
 1. Tam olarak hangi konuşmanın gitmesi gerektiğini bildiğinizde belirli bir satırın **Session'ı sil**'sini tercih edin.
 2. Daha kapsamlı bakım için **Session'ları Temizle** öğesini çalıştırın ve **Session'ları Derin Temizle** onayını okuyun.
 
-Her iki temizlik de yalnızca boş, etkin olmayan ve alt oturumu bulunmadığı doğrulanan oturumları siler. Favoriler ve üst oturumları başka bir klasörde işaretlenmiş olsa da korunur.
+Otomatik temizleme ve **Session'ları Temizle** komutu yalnızca boş, etkin olmayan ve alt oturumu bulunmadığı doğrulanan oturumları siler. Favoriler ve üst oturumları başka bir klasörde işaretlenmiş olsa da korunur.
+
+Bir oturum silindiğinde o oturumun web önizlemesi kapanır. İki oturumun kimliği aynı olsa bile diğer sunuculardaki önizlemeler açık kalır.
 
 Temizlik sırasında bir konuşma kaybolursa gönderilmemiş metni ve ekleri projenin yeni konuşma yazma alanında bulabilirsiniz. Geçerli taslağın üzerine yazmadan kayıtlı bir taslağı açmak için **Taslağı değiştir** seçeneğini kullanın. Projeyi yeniden açtığınızda da taslağı kurtarabilirsiniz.
 

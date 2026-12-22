@@ -19,7 +19,7 @@ On daemon connection in `serve` mode, [`bundled_plugins`](../packages/server-rs/
 
 ## Shared Service And Locations
 
-`packages/server-rs/src/opencode/{mod,daemon,launch,admission,update}.rs` uses the selected host CLI's `service status`, `service start` and `service get password` commands. It authenticates the loopback endpoint and qualifies its API before use. The minimum is 2.4.2 and the recommendation is 2.6.6; unfamiliar version labels receive an authenticated contract check. Acquisitions after the 30-second recheck interval rediscover the daemon. A failed discovery can retain a working connection; a different authenticated endpoint supersedes it, and relay or stream failures can retire it. Only an explicit service action stops or restarts the daemon. The installer in `opencode/install/` downloads and installs verified artifacts directly.
+`packages/server-rs/src/opencode/{mod,daemon,launch,admission,update}.rs` uses the selected host CLI's `service status`, `service start` and `service get password` commands. It authenticates the loopback endpoint and qualifies its API before use. The minimum is 2.4.2 and the recommendation is 2.6.7; unfamiliar version labels receive an authenticated contract check. Acquisitions after the 30-second recheck interval rediscover the daemon. A failed discovery can retain a working connection; a different authenticated endpoint supersedes it, and relay or stream failures can retire it. Only an explicit service action stops or restarts the daemon. The installer in `opencode/install/` downloads and installs verified artifacts directly.
 
 On Windows, `packages/server-rs/src/opencode/login_start_windows.rs` can register **Launch at startup** for a WSL executable by running `wsl.exe --distribution … --exec … serve --service` for the selected distribution. The daemon acquisition and service-action routes require a host executable.
 
@@ -276,7 +276,8 @@ across its reads. In the [timeout fixture](../crates/codenomad-client/src/agent_
 the session takes 500 ms and the form takes 700 ms. A 900 ms budget
 expires during the form read; 2,000 ms returns the title `Notify`.
 If verification succeeds but the alert is missing, check
-[notification routing](SETTINGS.md#when-a-notification-waits-for-settings).
+[notification routing](SETTINGS.md#when-a-notification-waits-for-settings)
+and [whether another tab already claimed the event](SETTINGS.md#why-do-two-tabs-produce-one-system-notification).
 
 ### Following a notification back to its conversation
 

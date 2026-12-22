@@ -138,6 +138,122 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace() {
+    retry_after_restart(false);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn retry_after_a_saved_server_restart_reopens_the_folder() {
+    retry_after_restart(true);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn retry_after_restart(saved_server: bool) {
+    crate::platform::block_on(async {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let address = format!("http://{}/", server.local_addr().unwrap());
+        let backend = Backend::unauthenticated(&address).unwrap();
+        let project = Project {
+            id: "before-restart".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend.clone());
+        l.server_id = Some("srv-1".into());
+        if saved_server {
+            let profile = serde_json::from_value(serde_json::json!({
+                "id": "studio", "name": "Studio", "baseUrl": "https://studio.invalid"
+            }))
+            .unwrap();
+            l.saved_server = Some(super::super::saved_server::Selection::fixture_connected(
+                profile,
+                backend.clone(),
+                "srv-1".into(),
+            ));
+        }
+        l.project = Some(project.clone());
+        crate::workspace::opened(&mut s, &project);
+        let bound = Backend {
+            workspace: project.id.clone(),
+            session: "ses-1".into(),
+            ..backend.clone()
+        };
+        crate::workspace::bound(&mut s, &bound);
+        let offline = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        s.agent = Some(crate::agent::Ui::new(crate::agent::start(
+            offline,
+            s.wake.clone(),
+        )));
+        s.draft = TextEdit::new("unsent prompt");
+        s.phase = Phase::Failed;
+        let (out, input) = bounded(1);
+        let l = s.screen.launcher_mut().unwrap();
+        l.authentication_required = true;
+        l.result = Some(input);
+        l.pending = true;
+        let reply = Reply::Connected(backend, Vec::new(), "srv-1".into(), None);
+        assert!(out.try_send(Ok(reply)).is_ok());
+
+        assert!(poll(&mut s, &mut Tx::default()));
+        assert!(
+            !s.screen.launcher().unwrap().pending,
+            "a project closed on purpose must not come back without Retry"
+        );
+        crate::chat::connection::retry_connection(&mut s, &mut Tx::default());
+        assert!(s.screen.launcher().unwrap().pending);
+
+        let folder_opened = async {
+            let mut identity_checked = false;
+            loop {
+                let (socket, _) = server.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                let mut request = String::new();
+                socket.read_line(&mut request).await.unwrap();
+                assert!(!request.contains("before-restart"), "{request}");
+                if request.starts_with("POST /api/workspaces ") {
+                    assert!(identity_checked);
+                    return;
+                }
+                if request.starts_with("GET /api/meta ") {
+                    identity_checked = true;
+                    let mut header = String::new();
+                    while socket.read_line(&mut header).await.unwrap() > 2 {
+                        header.clear();
+                    }
+                    let body = r#"{"apiContract":1,"serverId":"srv-1"}"#;
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    socket
+                        .get_mut()
+                        .write_all(response.as_bytes())
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), folder_opened)
+            .await
+            .expect("the saved folder must be opened again");
+        let (_, saved) = crate::workspace::active_workspace(&s).unwrap();
+        assert_eq!(
+            saved.drafts.get("ses-1").map(String::as_str),
+            Some("unsent prompt")
+        );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn deferred_rebind_does_not_drain_fast_failure_in_same_poll_tick() {
     crate::platform::block_on(async {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

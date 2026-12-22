@@ -70,19 +70,94 @@ pub async fn repo(app: &crate::App, id: &str, slug: &str) -> Result<Workspace, E
     Ok(repo_target(app, id, slug).await?.0)
 }
 
+async fn target_tree_live(cat: &std::sync::Arc<crate::worktrees::linked::Catalogue>, slug: &str) -> bool {
+    if slug == "root" {
+        match cat.get("root") {
+            Ok(t) if t.identity_verified_by_root_layout() => true,
+            Ok(t) if t.direct_folder() => {
+                let cat_clone = std::sync::Arc::clone(cat);
+                tokio::task::spawn_blocking(move || {
+                    cat_clone.get("root").ok().is_some_and(crate::worktrees::linked::Tree::path_identity_live)
+                })
+                .await
+                .unwrap_or(false)
+            }
+            _ => false,
+        }
+    } else if cat.get(slug).ok().is_some_and(crate::worktrees::linked::Tree::direct_folder) {
+        let cat_clone = std::sync::Arc::clone(cat);
+        let slug_owned = slug.to_owned();
+        tokio::task::spawn_blocking(move || {
+            cat_clone
+                .get(&slug_owned)
+                .ok()
+                .zip(cat_clone.get("root").ok())
+                .is_some_and(|(t, root)| t.contains_live_with_verified_root(root))
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        false
+    }
+}
+
 pub(super) async fn repo_target(
     app: &crate::App,
     id: &str,
     slug: &str,
 ) -> Result<(Workspace, crate::worktrees::linked::Tree, Workspace), Error> {
     let w = app.workspace(id)?;
-    let hit = crate::worktrees::linked::http_read(app, &w, crate::worktrees::linked::ReadMode::Validated).await?;
+    if !crate::worktrees::linked::is_http_inventory_warm(app, w.id)
+        && let Ok(hit) = Box::pin(crate::diagnostics::suppress(crate::worktrees::linked::http_read(
+            app,
+            &w,
+            crate::worktrees::linked::ReadMode::Registered,
+        )))
+        .await
+    {
+        match hit.snapshot {
+            crate::worktrees::linked::HttpSnapshot::MissingGit => return Err(missing_git()),
+            crate::worktrees::linked::HttpSnapshot::NonGit => {
+                let appeared = if hit.from_cache {
+                    let dot_git = w.path.join(".git");
+                    tokio::task::spawn_blocking(move || std::fs::symlink_metadata(&dot_git).is_ok())
+                        .await
+                        .unwrap_or(false)
+                } else {
+                    false
+                };
+                if !appeared {
+                    return Err(bad("Workspace is not a Git repository"));
+                }
+            }
+            crate::worktrees::linked::HttpSnapshot::Git(cat) => {
+                // `http_read(ReadMode::Registered)` already verified `cat.root_live_for(&opened)`
+                // on every cached `HttpSnapshot::Git` hit; only verify the target tree when the
+                // verified root layout does not already cover it.
+                let tree_ok = if hit.from_cache {
+                    target_tree_live(&cat, slug).await
+                } else {
+                    cat.get(slug).ok().is_some_and(crate::worktrees::linked::Tree::direct_folder)
+                };
+                if tree_ok && let Ok(tree) = cat.get(slug) {
+                    let origin = w.clone();
+                    return Ok((crate::worktrees::linked::scope(w, tree), tree.clone(), origin));
+                }
+                if !hit.registered_only && !hit.from_cache {
+                    cat.get(slug)?;
+                    return Err(error(Status::NOT_FOUND, "Worktree folder is missing"));
+                }
+            }
+        }
+    }
+    let hit =
+        Box::pin(crate::worktrees::linked::http_read(app, &w, crate::worktrees::linked::ReadMode::Validated)).await?;
     let hit = if hit.from_cache && matches!(hit.snapshot, crate::worktrees::linked::HttpSnapshot::NonGit) {
         let dot_git = w.path.join(".git");
         let appeared =
             tokio::task::spawn_blocking(move || std::fs::symlink_metadata(&dot_git).is_ok()).await.unwrap_or(false);
         if appeared {
-            crate::worktrees::linked::http_read(app, &w, crate::worktrees::linked::ReadMode::Fresh).await?
+            Box::pin(crate::worktrees::linked::http_read(app, &w, crate::worktrees::linked::ReadMode::Fresh)).await?
         } else {
             hit
         }
@@ -99,43 +174,14 @@ pub(super) async fn repo_target(
         // cached `HttpSnapshot::Git` hit; only verify the target tree when the verified root layout
         // does not already cover it (subfolder root or linked sibling).
         let missing_slug = cat.get(slug).is_err();
-        let tree_ok = if missing_slug {
-            false
-        } else if slug == "root" {
-            match cat.get("root") {
-                Ok(t) if t.identity_verified_by_root_layout() => true,
-                Ok(t) if t.direct_folder() => {
-                    let cat_clone = std::sync::Arc::clone(&cat);
-                    tokio::task::spawn_blocking(move || {
-                        cat_clone.get("root").ok().is_some_and(crate::worktrees::linked::Tree::path_identity_live)
-                    })
-                    .await
-                    .unwrap_or(false)
-                }
-                _ => false,
-            }
-        } else if cat.get(slug).ok().is_some_and(crate::worktrees::linked::Tree::direct_folder) {
-            let cat_clone = std::sync::Arc::clone(&cat);
-            let slug_owned = slug.to_owned();
-            tokio::task::spawn_blocking(move || {
-                cat_clone
-                    .get(&slug_owned)
-                    .ok()
-                    .zip(cat_clone.get("root").ok())
-                    .is_some_and(|(t, root)| t.contains_live_with_verified_root(root))
-            })
-            .await
-            .unwrap_or(false)
-        } else {
-            false
-        };
+        let tree_ok = !missing_slug && target_tree_live(&cat, slug).await;
         if !tree_ok && (!missing_slug || !hit.refreshed_on_miss) {
             let retry_mode = if missing_slug {
                 crate::worktrees::linked::ReadMode::RefreshOnMiss(hit.generation)
             } else {
                 crate::worktrees::linked::ReadMode::Fresh
             };
-            let fresh = crate::worktrees::linked::http_read(app, &w, retry_mode).await?;
+            let fresh = Box::pin(crate::worktrees::linked::http_read(app, &w, retry_mode)).await?;
             cat = match fresh.snapshot {
                 crate::worktrees::linked::HttpSnapshot::MissingGit => return Err(missing_git()),
                 crate::worktrees::linked::HttpSnapshot::NonGit => {
@@ -167,8 +213,12 @@ pub(super) async fn repo_target(
                     .unwrap_or(false)
                 };
                 if !still_live {
-                    let forced =
-                        crate::worktrees::linked::http_read(app, &w, crate::worktrees::linked::ReadMode::Fresh).await?;
+                    let forced = Box::pin(crate::worktrees::linked::http_read(
+                        app,
+                        &w,
+                        crate::worktrees::linked::ReadMode::Fresh,
+                    ))
+                    .await?;
                     cat = match forced.snapshot {
                         crate::worktrees::linked::HttpSnapshot::MissingGit => return Err(missing_git()),
                         crate::worktrees::linked::HttpSnapshot::NonGit => {

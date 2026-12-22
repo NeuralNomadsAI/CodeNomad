@@ -169,6 +169,18 @@ fn confirmed_cleanup_deletes_verified_blank_sessions_protects_work_and_emits_toa
     workspace::capture(&mut rt.state);
     let _ = workspace::bound(&mut rt.state, &active_backend);
 
+    let origin = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    for (id, tab) in [
+        ("ses_blank_1", "other-server"),
+        ("ses_blank_2", origin.as_str()),
+    ] {
+        rt.state.preview.owners.request(id, "main", tab, None);
+        rt.state.preview.sessions.insert(
+            id.into(),
+            crate::preview::SessionPreview::new("https://example.test/".into(), false),
+        );
+    }
+
     // Trigger via shortcut, Tab to Continue, press Enter.
     send_key(&mut rt, Key::Function(8), Mods::default());
     assert!(is_open(&rt.state));
@@ -182,6 +194,19 @@ fn confirmed_cleanup_deletes_verified_blank_sessions_protects_work_and_emits_toa
     assert!(!is_open(&rt.state));
 
     drive_cleanup(&mut rt);
+
+    assert_eq!(
+        rt.state
+            .preview
+            .owners
+            .get("ses_blank_1")
+            .unwrap()
+            .instance_id,
+        "other-server"
+    );
+    assert!(rt.state.preview.sessions.contains_key("ses_blank_1"));
+    assert!(rt.state.preview.owners.get("ses_blank_2").is_none());
+    assert!(!rt.state.preview.sessions.contains_key("ses_blank_2"));
 
     let remaining: Vec<_> = rt
         .state

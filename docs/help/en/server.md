@@ -8,14 +8,14 @@ Browser and mobile access do not move execution off the host.
 
 1. Extract the complete server archive, or [build from source](support.md#build-from-source) and place `public/` (WebAssembly UI) and `plugins/` (bundled OpenCode plugins) beside `codenomad-rs`. No Node.js runtime is required on the host to run `codenomad-rs`.
 2. Put Git on the **backend process's PATH**. Git inside WSL alone does not satisfy a Windows backend.
-3. Install or select OpenCode: **2.4.2** is the required minimum (**2.6.6** recommended). See [OpenCode setup](opencode.md).
+3. Install or select OpenCode: **2.4.2** is the required minimum (**2.6.7** recommended). See [OpenCode setup](opencode.md).
 4. Choose the folder from which to start the server, or pass `--workspace-root` explicitly.
 
 Without Git, conversations remain available only in the explicitly opened physical folder; Git and worktree operations fail. Install Git and restart the backend after a PATH change. A workspace root limits opening/browsing, not agent execution: see [Security](security.md).
 
 ## Run or install {#run}
 
-For a headless server with paired devices, see [Remote Control](remote-control.md#headless-server).
+For a headless server with paired devices, see [Remote Control](remote-control.md#headless-server) or [Headless server on a local network](remote-access.md#headless-local-network).
 
 From your workspace directory, start the extracted binary by its full path with a one-use local bootstrap token. Replace the example path below; in Windows PowerShell, use `& "C:\path\to\codenomad-rs.exe"`:
 
@@ -72,8 +72,8 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; characters outside letters, digits, `_` and `-` become `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; print a one-use, 60-second local bootstrap token. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; start Remote Control without requiring a password. Prints a one-use pairing link and QR code when stdout is a terminal. |
-| `pair [--config <path>]` | `CLI_CONFIG` | Print a fresh Remote Control pairing link and QR code in a terminal on the running server's host, as its user. Use the same configuration as `serve`. |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Print a one-use invitation link and QR code in a terminal. Default: 7 days; range: 1–30. |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | Print a fresh one-use pairing link and QR code in a terminal on the running server's host, as its user. Uses the running Remote Control tunnel by default, or the recommended direct HTTPS address when no tunnel is active; `--address` selects a direct HTTPS address and forces direct pairing even while a tunnel runs. Use the same configuration as `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Print a one-use tunnel invitation link and QR code in a terminal. Default: 7 days; range: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | List invitation names, creation and expiry dates, use status, and last use. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Revoke an invitation. Add `--with-devices` to also revoke the device it paired. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; bypasses password authentication on loopback HTTP only. Direct HTTPS and OpenTunnel still require a paired device. See [Security](security.md). |

@@ -131,6 +131,10 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     );
 
     // Disable restore via switch -> writes restore-enabled.json = false and suppresses future saves.
+    rt.state.preview.sessions.insert(
+        "ses_disabled".into(),
+        crate::preview::SessionPreview::new("https://example.test/disabled".into(), false),
+    );
     pref_rt.frame(0.02);
     click_key(&mut pref_rt, "startup-restore-switch");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -151,6 +155,7 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     }
     assert!(!rt.state.workspace.as_ref().unwrap().restore_enabled());
     assert!(!crate::platform::block_on(store.restore_enabled()).unwrap());
+    assert!(!rt.state.preview.sessions.contains_key("ses_disabled"));
 
     // Normal quit after Clear (even if Restore is re-enabled then cleared) never rewrites state.json.
     pref_rt.frame(0.02);
@@ -166,8 +171,37 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     // Insert a live file draft before Clear, clear, then exit without further edits:
     // state.json stays absent while the live unsaved file draft is flushed on exit instead of lost.
     rt.state.documents.insert_test_file_draft("a.rs", "draft");
+    for id in ["ses_closed", "ses_open"] {
+        rt.state.preview.sessions.insert(
+            id.into(),
+            crate::preview::SessionPreview::new(format!("https://example.test/{id}"), false),
+        );
+    }
+    rt.state
+        .preview
+        .owners
+        .request("ses_open", "main", "tab-0", None);
+    rt.state.preview.mark_history_dirty_if_nonempty();
+    let history_path = root.join("preview-history.json");
+    let entries = crate::preview::persistence::snapshot_entries(&rt.state.preview);
+    assert_eq!(entries.len(), 2);
+    store
+        .save_preview_history_exit(crate::preview::persistence::encode(&entries))
+        .unwrap();
+    assert!(history_path.exists());
     pref_rt.frame(0.02);
     click_key(&mut pref_rt, "startup-clear-button");
+    // The first frame starts Clear; its result waits for the next one.
+    rt.frame(0.02);
+    assert!(rt.state.settings.shared.borrow().startup.busy());
+    rt.state
+        .preview
+        .sessions
+        .get_mut("ses_open")
+        .unwrap()
+        .history
+        .visit("https://example.test/next");
+    rt.state.preview.mark_history_dirty_if_nonempty();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while rt.state.settings.shared.borrow().startup.busy() {
         rt.frame(0.02);
@@ -179,7 +213,16 @@ fn startup_state_card_renders_and_controls_native_persistence() {
         !root.join("workspace-file-drafts.json").exists(),
         "Clear must leave workspace-file-drafts.json absent while idle"
     );
+    assert!(!history_path.exists());
+    // Exit saves the navigation made during Clear without bringing back the closed page.
     rt.update(|s, tx| crate::workspace::finish(s, tx));
+    let histories = crate::preview::persistence::decode(&std::fs::read(&history_path).unwrap());
+    assert_eq!(histories.len(), 1);
+    assert_eq!(histories[0].0, "ses_open");
+    assert_eq!(
+        histories[0].1.urls(),
+        ["https://example.test/ses_open", "https://example.test/next"]
+    );
     assert!(
         !root.join("state.json").exists(),
         "normal quit after Clear must not rewrite cleared snapshot"
@@ -189,6 +232,30 @@ fn startup_state_card_renders_and_controls_native_persistence() {
     assert!(
         flushed_drafts.contains("a.rs") && flushed_drafts.contains("draft"),
         "expected flushed active draft in {flushed_drafts}"
+    );
+
+    // Closing the window while Clear is running also keeps the open page's navigation.
+    pref_rt.frame(0.02);
+    click_key(&mut pref_rt, "startup-clear-button");
+    rt.frame(0.02);
+    assert!(rt.state.settings.shared.borrow().startup.busy());
+    rt.state
+        .preview
+        .sessions
+        .get_mut("ses_open")
+        .unwrap()
+        .history
+        .visit("https://example.test/last");
+    rt.state.preview.mark_history_dirty_if_nonempty();
+    rt.update(|s, tx| {
+        crate::preview::close_all(s);
+        crate::workspace::finish(s, tx);
+    });
+    let histories = crate::preview::persistence::decode(&std::fs::read(&history_path).unwrap());
+    assert_eq!(histories.len(), 1);
+    assert_eq!(
+        histories[0].1.urls().last().map(String::as_str),
+        Some("https://example.test/last")
     );
 
     // Pre-Clear save future admitted BEFORE Clear and polled AFTER Clear cannot recreate files.

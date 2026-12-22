@@ -48,7 +48,9 @@ Masaüstü profilleri ve yapılandırması için başlatmadan önce `CODENOMAD_P
 
 Geri yükleme; çalışma alanı ve SideCar sekmelerini, etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere konumunu ve yakınlaştırmayı geri getirebilir. Sekmeler, taslaklar ve düzen pencere başına kaydedilir. Başlangıç durumunu temizlemek bu pencerenin kayıtlı öğelerini kaldırır; CodeNomad yapılandırması ve OpenCode konuşmaları korunur. Önemli gönderilmemiş taslakları önce başka bir yere kaydedin.
 
-Her proje sekmesi, aynı konuşma için açılan birden fazla sekme dahil, kendi sağ panel seçimini, Dosyalar modunu ve Görev okuyucusunu/seçimini geri yükler. Kayıtlı sayfalar için bkz. [Tarayıcı önizlemeleri ve SideCars](browser-sidecars.md#session-browser).
+Her proje sekmesi, aynı konuşma için açılan birden fazla sekme dahil, kendi sağ panel seçimini, Dosyalar modunu ve Görev okuyucusunu/seçimini geri yükler.
+
+Başlangıç durumunu temizlediğinizde veya geri yüklemeyi kapattığınızda profilin tüm açık pencerelerindeki kapalı [web önizlemelerinin](browser-sidecars.md#session-browser) geçmişi silinir. Açık önizlemeler sayfalarını ve gezinme geçmişlerini korur.
 
 **Ayarlar** bölümündeki başlangıç denetimleri, açıldıkları pencereyi; bu pencere kapalı veya belirsizse en son kullanılan pencereyi kullanır. Değişiklikten önce geçerli pencerenin değerleri gösterilir. Belirli bir pencereyi ya da proje konumunu ayarlamak için **Ayarlar** bölümünü oradan açın. **Ayarlar** başlangıçta yeniden açılırsa, proje denetimleri proje açıldıktan sonra bağlanır. Klasör birden fazla sekmede açıksa **Ayarlar** bölümünü istediğiniz sekmeden yeniden açın.
 

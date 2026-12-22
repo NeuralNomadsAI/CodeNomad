@@ -611,8 +611,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 Ok(true) => {
                     sweep.probed = true;
                     sweep.deleted_count += 1;
-                    crate::preview::on_session_deleted(s, &session_id);
-                    let _ = workspace::remove_cleaned_session(s, &sweep.project.id, &session_id);
+                    workspace::remove_cleaned_session(s, &sweep.backend, &session_id);
                 }
                 Ok(false) | Err(_) => {
                     sweep.probed = true;
