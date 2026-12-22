@@ -157,6 +157,18 @@ pub(super) fn copy(
                         {
                             tx.copy(source);
                             None
+                        } else if super::shell::matches(tool)
+                            && anc_refs.is_empty()
+                            && !message.starts_with("child:")
+                            && message != call
+                        {
+                            let card_key = super::tool_key(&message, &call);
+                            let parts = super::shell::output_with_live(
+                                tool,
+                                s.transcript_display.live_shells.text(&card_key),
+                            );
+                            tx.copy(parts.concat());
+                            None
                         } else {
                             let mut parts = [""; 4];
                             output(tool, &mut parts);

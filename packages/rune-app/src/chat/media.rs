@@ -167,6 +167,10 @@ impl Pictures {
         }
     }
 
+    pub(in crate::chat) fn backend(&self) -> Option<&Backend> {
+        self.backend.as_ref()
+    }
+
     pub(in crate::chat) fn bind_gen(&self) -> u64 {
         self.bind_gen
     }

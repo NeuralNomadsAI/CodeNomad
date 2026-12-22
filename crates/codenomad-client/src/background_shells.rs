@@ -55,6 +55,106 @@ impl ShellOutput {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellOutputError {
+    /// The shell is missing or the output route is unsupported (`404`, `405`, `501`).
+    Unavailable,
+    /// A transient network, timeout or server error.
+    Transient,
+}
+
+impl ShellOutputError {
+    pub fn from_error(error: &crate::history::Error) -> Self {
+        let unavailable = error
+            .downcast_ref::<reqwest::Error>()
+            .and_then(reqwest::Error::status)
+            .is_some_and(|status| matches!(status.as_u16(), 404 | 405 | 501));
+        if unavailable {
+            Self::Unavailable
+        } else {
+            Self::Transient
+        }
+    }
+}
+
+/// Appends incremental shell output while keeping at most `max_bytes` from the tail without
+/// splitting UTF-8 codepoints or ANSI escape sequences.
+pub fn append_shell_output(current: &str, chunk: &str, max_bytes: usize) -> (String, bool) {
+    let mut combined = String::with_capacity(current.len().saturating_add(chunk.len()));
+    combined.push_str(current);
+    combined.push_str(chunk);
+    if combined.len() <= max_bytes {
+        return (combined, false);
+    }
+    if max_bytes == 0 {
+        return (String::new(), true);
+    }
+
+    let mut start = combined.len() - max_bytes;
+    while start < combined.len() && !combined.is_char_boundary(start) {
+        start += 1;
+    }
+    let bytes = combined.as_bytes();
+    if start + 1 < bytes.len() && bytes[start] == 0x1b && bytes[start + 1] == b'\\' {
+        start += 2;
+    } else if start > 0 && start < bytes.len() && bytes[start] == b'\\' && bytes[start - 1] == 0x1b
+    {
+        start += 1;
+    }
+    if let Some(escape) = bytes[..start].iter().rposition(|&b| b == 0x1b) {
+        let next = bytes.get(escape + 1).copied();
+        let (control_seq, end) = match next {
+            Some(b'[') => {
+                let end = ((escape + 2)..bytes.len()).find_map(|idx| {
+                    let b = bytes[idx];
+                    (b == 0x18 || b == 0x1a || (0x40..=0x7e).contains(&b)).then_some(idx + 1)
+                });
+                (true, end)
+            }
+            Some(b']') => {
+                let end = ((escape + 2)..bytes.len()).find_map(|idx| {
+                    let b = bytes[idx];
+                    if b == 0x07 || b == 0x18 || b == 0x1a {
+                        Some(idx + 1)
+                    } else if b == 0x1b && bytes.get(idx + 1) == Some(&b'\\') {
+                        Some(idx + 2)
+                    } else {
+                        None
+                    }
+                });
+                (true, end)
+            }
+            Some(b'P' | b'X' | b'^' | b'_') => {
+                let end = ((escape + 2)..bytes.len()).find_map(|idx| {
+                    let b = bytes[idx];
+                    if b == 0x18 || b == 0x1a {
+                        Some(idx + 1)
+                    } else if b == 0x1b && bytes.get(idx + 1) == Some(&b'\\') {
+                        Some(idx + 2)
+                    } else {
+                        None
+                    }
+                });
+                (true, end)
+            }
+            _ => (false, None),
+        };
+        if control_seq {
+            if let Some(seq_end) = end {
+                if seq_end >= start {
+                    start = seq_end;
+                }
+            } else if escape < start {
+                start = bytes.len();
+            }
+        }
+    }
+    while start < combined.len() && !combined.is_char_boundary(start) {
+        start += 1;
+    }
+    (combined[start..].to_owned(), true)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum BackgroundShellsListOutcome {
     Ok {

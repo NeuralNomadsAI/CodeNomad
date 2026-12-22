@@ -161,6 +161,9 @@ pub(super) fn handle_sync(
         chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &page.rows);
     }
     s.messages = page.rows;
+    s.transcript_display
+        .live_shells
+        .reconcile_authoritative(&s.messages);
     s.transcript_display.messages.admit_window(&s.messages);
     s.transcript_display.note_session_candidates_changed();
     chat::queue::prune_committed(s);
