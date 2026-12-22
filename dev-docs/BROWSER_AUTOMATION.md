@@ -309,13 +309,33 @@ restarting A on another port, A can still go Back to `/a`.
   combines the server identity, saved-server route and session ID. The
   [route](../crates/codenomad-client/src/http/mod.rs) excludes the host's
   changing port. A connection awaiting identity keeps navigation in memory.
-  Entries keyed by session ID alone remain in the bounded store; opening a
-  project requires a matching server key. The store keeps at most 64
+  Entries keyed by session ID alone remain until eviction or a successful
+  clear. Opening a project requires a matching server key. The store keeps at most 64
   histories within 256 KiB when [restoration is enabled](../packages/rune-app/src/workspace/persistence/preview_history.rs).
 - **At the relay**, inspect the `url` sent to `preview-capabilities`.
   The fixture gives the host and `studio` the same server ID. The first
   request through `api/backends/studio/` carries the default URL because
   the host's saved address belongs to a different route.
+
+### The page returns now but opens elsewhere after restart
+
+Close and reopen the preview in one tab. This can use the
+[session entry](../packages/rune-app/src/preview/session.rs).
+Closing the owning tab instead [evicts that entry](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
+unless [another tab still has the preview selected](../packages/rune-app/src/preview/tests/lifecycle.rs).
+Before restarting, compare the history revision with `saved_preview_history`
+and `attempted_preview_history` in the
+[window writer](../packages/rune-app/src/workspace/persistence/preview_history.rs).
+These counters start at zero in a new window. After restart, check the
+[decoded history](../packages/rune-app/src/preview/persistence.rs) and
+[which server key the tab requests](#a-closed-preview-reopens-at-an-unexpected-address).
+
+In `failed_preview_history_write_suppresses_retry_until_new_revision_or_explicit_retry`,
+a disk error leaves revision 1 attempted and revision 0 saved. Further
+polls leave the writer idle. [`Persistence::retry`](../packages/rune-app/src/workspace/persistence/snapshot.rs)
+makes revision 1 eligible again. A new navigation also starts a new
+half-second delay. Check `flush_preview_history` separately on exit:
+it compares the current revision with the last successful save.
 
 ### Forward after reopening a native session preview
 
@@ -379,8 +399,11 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
 [**Open here**](../packages/rune-app/src/preview/session.rs) transfers
 ownership to the requesting tab. If the preview was detached, the transfer
 closes the floating guest and its children and opens a docked preview.
-If it was already docked, the same live direct preview can be reused
-without navigating, preserving the form and its children.
+On the same server, an already docked direct preview can keep the live
+form and its children. A [proxy](../packages/rune-app/src/preview/state.rs)
+needs the same connection to reuse its content address.
+[Changing servers](#a-closed-preview-reopens-at-an-unexpected-address)
+closes that page and selects the destination server's history.
 
 **`tabID`, invalidation and isolation.**
 [`Tab::refresh`](../packages/server-rs/src/native_browser/tab.rs) mints `tab_<uuid>`
