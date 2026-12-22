@@ -601,6 +601,27 @@ leaves the prose intact. For a valid marker repeated twice,
 attachment when only the first occurrence is deleted. Extending that
 selection into the second occurrence detaches it.
 
+### Which file dialog can release Send?
+
+Open **Attach files** on a native host. While the dialog is open,
+[`can_send`](../packages/rune-app/src/composer/actions/send.rs) sees the
+device as busy. The [picker tests](../packages/rune-app/src/composer/device_picker.rs)
+show why `finish_choose` checks two identities in order:
+
+1. **Dialog owner.** A second dialog can open in the same composer or a
+   replacement composer. A late cancellation from the first leaves the
+   second busy, even if the input scope stayed the same.
+2. **Input scope.** The current dialog clears `choosing` before checking
+   its captured scope. If a reconnect renewed the scope, the fixture can
+   send the original text again and `note.txt` stays out of the draft.
+
+If the dialog returned before the scope changed, follow the queued file
+into [`device::poll`](../packages/rune-app/src/composer/device.rs). It checks
+the document's scope before reading and again before attaching the bytes.
+The Web picker supplies its result through a
+[browser input](../packages/rune-app/src/platform/device_picker.rs);
+`poll` checks the saved scope before queuing those files.
+
 ### Pasting into a changing draft
 
 Start a paste with the caret after `hello`. Type `x`, delete it and start
