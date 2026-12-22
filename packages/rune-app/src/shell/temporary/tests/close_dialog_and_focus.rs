@@ -242,7 +242,9 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
         }
         tx.focus(format!("t-{base_key}"), true);
     });
-    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    wait_until(&mut rt, |s| {
+        !s.temporary.in_flight() && s.notifications.queued_messages().is_empty()
+    });
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
@@ -371,7 +373,9 @@ fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
             assert!(command_palette::is_open(s));
         });
     });
-    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    wait_until(&mut rt, |s| {
+        !s.temporary.in_flight() && s.notifications.queued_messages().is_empty()
+    });
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
