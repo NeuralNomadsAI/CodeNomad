@@ -1,6 +1,5 @@
 pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
     super::super::state::settle_prompt_receipts_for_finish(s);
-    super::super::capture_files_mode(s);
     super::super::capture(s);
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     crate::settings::startup_state::wait_for_flight(s, std::time::Duration::from_secs(5));

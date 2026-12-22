@@ -42,7 +42,14 @@ fn saved_tab(
 #[test]
 fn restoring_tab_reopens_markdown_scroll_and_web_preview_history() {
     let http = Http::attested("restore-server", &[]);
-    crate::platform::block_on(async {
+    let expected_file = SavedOpenFile {
+        directory: "/private".into(),
+        path: "guide.md".into(),
+        source: false,
+        session_preview: false,
+        scroll_y: 280,
+    };
+    let mut rt = crate::platform::block_on(async {
         let mut backend = http.backend.clone();
         backend.session = "ses_restore".into();
 
@@ -57,13 +64,6 @@ fn restoring_tab_reopens_markdown_scroll_and_web_preview_history() {
             updated_at: 100,
         }]);
 
-        let expected_file = SavedOpenFile {
-            directory: "/private".into(),
-            path: "guide.md".into(),
-            source: false,
-            session_preview: false,
-            scroll_y: 280,
-        };
         let mut s = crate::init();
         s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
         s.screen.launcher_mut().unwrap().connection = Some(backend.clone());
@@ -134,7 +134,26 @@ fn restoring_tab_reopens_markdown_scroll_and_web_preview_history() {
         };
         assert!(saved.view.preview_open);
         assert_eq!(saved.view.open_file.as_ref(), Some(&expected_file));
+        rt
     });
+
+    // Quitting closes the preview but leaves it recorded as open for the next launch.
+    rt.update(|s, tx| {
+        crate::preview::close_all(s);
+        crate::workspace::finish(s, tx);
+    });
+    let ui = rt.state.workspace.as_ref().unwrap();
+    let key = ui.active_key().to_owned();
+    let Tab::Workspace(saved) = ui.fixture_tab_saved(0).unwrap() else {
+        panic!("expected workspace tab");
+    };
+    assert!(saved.view.preview_open);
+    assert_eq!(saved.view.open_file.as_ref(), Some(&expected_file));
+    assert!(!crate::preview::is_open_for_session(
+        &rt.state,
+        "ses_restore",
+        &key
+    ));
 }
 
 #[test]
