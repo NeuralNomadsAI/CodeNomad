@@ -157,6 +157,34 @@ The [isolated Rust fixture](NATIVE_FIXTURES.md#rust-server-fixtures),
 initialization, session continuity and unborn-repository inventory, status
 and history.
 
+## Can you click the last row in a short panel?
+
+Start with the [Workspace fixture](../packages/rune-app/src/files/view/tests/small_height.rs)
+at 1,000 × 200 with `s.git.owner` unset. Focus `file00.txt` and press
+**End**. Click the last row's preview button twice: the reader should
+open the long filename and then close. Open the row menu and choose
+**Copy path**. Check the full name in the fixture clipboard.
+
+If focus moves but the click misses, follow the two scroll positions:
+
+1. The [right panel](../packages/rune-app/src/shell/right_panel.rs)
+   uses `files::tree` without a Git owner. With one, it passes the
+   [Workspace tree and its overlays](../packages/rune-app/src/files/view/tree.rs)
+   separately to [`git::panel`](../packages/rune-app/src/git/view.rs).
+   Both paths put the menu outside the `git-panel` scroll clip.
+2. In [`saved_scroll`](../crates/rune-theme-codenomad/src/files_panel.rs),
+   the outer panel scrolls to reveal the list. On focus entry, the inner
+   list scrolls to the focused control. Each list has its own `ScrollBookmark`.
+   Compare `flex_basis` and `min_h`: both reserve two rows, capped at the
+   measured panel height. A zero basis can leave the parent with too little
+   scroll range even when the list itself has the right height.
+
+Repeat with the [Git fixture](../packages/rune-app/src/git/tests/changes_and_selection.rs)
+at 360 × 177. Tab from `file-00.rs` to `file-19.rs` and click to select it.
+Return to the mode controls with **Shift+Tab** and open **Commits**.
+From the filter, tab to the last commit and click it. Check the selected
+commit ID, then go back and check that the selection clears.
+
 ## Central reader
 
 The reader above the composer shows editable source, rendered Markdown or
