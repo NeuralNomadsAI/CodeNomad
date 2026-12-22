@@ -190,18 +190,6 @@ impl Panel {
         }
     }
 
-    fn opencode_ready(&self, prefs: &Preferences) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.local(prefs)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = prefs;
-            true
-        }
-    }
-
     fn remote_ready(&self, prefs: &Preferences) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
@@ -231,12 +219,6 @@ impl Panel {
         match section {
             Section::Servers => prefs.multi_backend() && self.scope.servers_usable(prefs),
             Section::Stats => super::stats::supported(prefs),
-            Section::OpenCode => {
-                self.opencode_ready(prefs)
-                    || (self.section == section
-                        && prefs.backend.is_some()
-                        && !self.scope.local_unsupported(prefs))
-            }
             Section::Remote => {
                 self.remote_ready(prefs)
                     || prefs.backend.as_ref().is_some_and(|backend| {

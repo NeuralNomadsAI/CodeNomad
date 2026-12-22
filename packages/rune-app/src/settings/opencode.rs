@@ -220,25 +220,6 @@ impl Status {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(super) fn suspend_in_flight(&mut self, prefs: &mut Preferences) -> bool {
-        let mut changed = false;
-        prefs.opencode_install.cancel_check();
-        if self.flight.take().is_some() {
-            changed = true;
-        }
-        if self.login_start.cancel_read() {
-            changed = true;
-        }
-        if self.remote.cancel_in_flight(prefs.is_transport_lost()) {
-            if !self.is_local() && !self.remote.ready() {
-                self.reset_runtime(None);
-            }
-            changed = true;
-        }
-        changed
-    }
-
     fn retry_remote(&mut self) {
         if self.remote.retry() {
             self.reset_runtime(None);

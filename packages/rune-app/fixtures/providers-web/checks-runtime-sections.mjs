@@ -142,64 +142,53 @@ export async function checkOpenCode(page, ui, ctx) {
   ])
   const sections = controls.getByRole('combobox',{name:'Settings sections',exact:true})
   await sections.press('Enter')
-  const providers = controls.getByRole('option',{name:'Providers',exact:true})
-  await providers.waitFor({state:'attached',timeout:15000})
   const openCode = controls.getByRole('option',{name:'OpenCode',exact:true})
+  await openCode.waitFor({state:'attached',timeout:15000})
+  if (!ctx.local) assert.equal(await controls.getByRole('option',{name:'Remote Access',exact:true}).count(),0)
   const update = controls.getByRole('button',{name:'Update to OpenCode 2.3.2',exact:true})
-  if (ctx.local) await openCode.waitFor({state:'attached'})
   assert.deepEqual(ctx.opencodeRequests,[],'No diagnostic until OpenCode is opened')
+  const loginLoaded = page.waitForResponse(
+    response=>new URL(response.url()).pathname==='/api/opencode/login-start' && response.request().method()==='GET'
+  )
+  await openCode.press('Enter')
+  await Promise.all([update.waitFor({state:'attached'}), loginLoaded])
+  assert.deepEqual(ctx.opencodeRequests,['GET'])
+  const logging = controls.getByRole('combobox',{name:'OpenCode Log Level',exact:true})
+  await logging.and(page.locator('[aria-description="Debug"]')).waitFor({state:'attached'})
+  await logging.click({force:true})
+  await controls.getByRole('option',{name:'Warn',exact:true}).click({force:true})
+  await logging.and(page.locator('[aria-description="Warn"]')).waitFor({state:'attached'})
+  assert.deepEqual(ctx.logLevelWrites,[{logLevel:'WARN'}])
+  const loginSwitch = controls.getByRole('switch',{name:'Launch at startup',exact:true})
+  await loginSwitch.and(page.locator(':not([disabled], [aria-disabled="true"])')).waitFor({state:'attached'})
+  await loginSwitch.click({force:true})
+  await loginSwitch.and(page.locator('[aria-checked="true"]')).waitFor({state:'attached'})
+  assert.deepEqual(ctx.loginStartWrites,[{enabled:true}])
+  const openLogs = controls.getByRole('button',{name:'View OpenCode logs',exact:true})
   if (ctx.local) {
-    const loginLoaded = page.waitForResponse(
-      response=>new URL(response.url()).pathname==='/api/opencode/login-start' && response.request().method()==='GET'
-    )
-    await openCode.press('Enter')
-    await Promise.all([update.waitFor({state:'attached'}), loginLoaded])
-    assert.deepEqual(ctx.opencodeRequests,['GET'])
-    const logging = controls.getByRole('combobox',{name:'OpenCode Log Level',exact:true})
-    await logging.and(page.locator('[aria-description="Debug"]')).waitFor({state:'attached'})
-    await logging.click({force:true})
-    await controls.getByRole('option',{name:'Warn',exact:true}).click({force:true})
-    await logging.and(page.locator('[aria-description="Warn"]')).waitFor({state:'attached'})
-    assert.deepEqual(ctx.logLevelWrites,[{logLevel:'WARN'}])
-    const loginSwitch = controls.getByRole('switch',{name:'Launch at startup',exact:true})
-    await loginSwitch.and(page.locator(':not([disabled], [aria-disabled="true"])')).waitFor({state:'attached'})
-    await loginSwitch.click({force:true})
-    await loginSwitch.and(page.locator('[aria-checked="true"]')).waitFor({state:'attached'})
-    assert.deepEqual(ctx.loginStartWrites,[{enabled:true}])
-    const openLogs = controls.getByRole('button',{name:'View OpenCode logs',exact:true})
     await openLogs.click({force:true})
     await visible('fixture opencode log line')
     assert.equal(ctx.opencodeLogsReads,1)
     await controls.getByRole('dialog',{name:'OpenCode logs',exact:true}).getByRole('button',{name:'Close',exact:true}).click({force:true})
-    await Promise.all([
-      page.waitForRequest(request=>new URL(request.url()).pathname==='/api/opencode/update' && request.method()==='POST'),
-      update.click({force:true}),
-    ])
-    await click('Close settings')
-    await sections.waitFor({state:'detached'})
-    const reread = page.waitForResponse(response=>new URL(response.url()).searchParams.get('recheck')==='1')
-    ctx.releaseInstall()
-    await reread
-    assert.deepEqual(ctx.opencodeRequests,['GET','GET','POST','GET?recheck=1'])
-    await click('Settings')
-    await Promise.all([
-      page.waitForResponse(response=>new URL(response.url()).pathname==='/api/opencode/update'),
-      section('OpenCode'),
-    ])
-    await visible('2.3.2')
-    assert.equal(await update.count(),0)
-    assert.deepEqual(ctx.opencodeRequests,['GET','GET','POST','GET?recheck=1','GET'])
-  } else {
-    assert.equal(await openCode.count(),0)
-    assert.equal(await controls.getByRole('option',{name:'Remote Access',exact:true}).count(),0)
-    await providers.press('Enter')
-    await visible(ctx.account)
-    assert.deepEqual(ctx.remoteRequests,[])
-    assert.deepEqual(ctx.opencodeRequests,[])
-    assert.deepEqual(ctx.logLevelWrites,[])
-    assert.deepEqual(ctx.loginStartWrites,[])
-    assert.equal(ctx.opencodeLogsReads,0)
-    assert.deepEqual(ctx.unexpected,[])
-  }
+  } else assert.equal(await openLogs.count(),0,'OpenCode logs stay on the host')
+  await Promise.all([
+    page.waitForRequest(request=>new URL(request.url()).pathname==='/api/opencode/update' && request.method()==='POST'),
+    update.click({force:true}),
+  ])
+  await click('Close settings')
+  await sections.waitFor({state:'detached'})
+  const reread = page.waitForResponse(response=>new URL(response.url()).searchParams.get('recheck')==='1')
+  ctx.releaseInstall()
+  await reread
+  assert.deepEqual(ctx.opencodeRequests,['GET','GET','POST','GET?recheck=1'])
+  await click('Settings')
+  await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname==='/api/opencode/update'),
+    section('OpenCode'),
+  ])
+  await visible('2.3.2')
+  assert.equal(await update.count(),0)
+  assert.deepEqual(ctx.opencodeRequests,['GET','GET','POST','GET?recheck=1','GET'])
+  assert.deepEqual(ctx.unexpected,[])
   console.log(JSON.stringify({fixture:'opencode-web',channel:ctx.local?'local':'remote',opencodeRequests:ctx.opencodeRequests,logLevelWrites:ctx.logLevelWrites,loginStartWrites:ctx.loginStartWrites,opencodeLogsReads:ctx.opencodeLogsReads}))
 }
