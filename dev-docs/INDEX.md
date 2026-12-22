@@ -52,6 +52,7 @@ start at the last result you can confirm.
 - Subagent results: trace [a live report into history](STREAMING.md#a-subagent-report-arrives-before-history) and [match it to a launch](RUNE.md#matching-a-report-to-a-subagent-launch) when the same child runs twice.
 - [History queries](SESSION_HISTORY_QUERIES.md): bounded search, counts and cleanup queries.
 - [History navigation](SESSION_HISTORY_NAVIGATION.md): structural indexes and anchor windows.
+- Scrolling: [earlier messages are missing at the top](SESSION_HISTORY_NAVIGATION.md#earlier-messages-are-missing-at-the-top) or [live text stalls after Latest](STREAMING.md#returning-to-latest-during-a-reply).
 - [Text display bounds](TEXT_DISPLAY_BOUNDS.md): rendering windows for long text and tool output.
 - Tool cards: [late card or command](STREAMING.md#the-tool-card-or-command-appears-late), [missing Shell output](TEXT_DISPLAY_BOUNDS.md#the-shell-card-shows-only-the-command) or [a timer that stops before the result arrives](STREAMING.md#the-tool-timer-stops-before-the-result-arrives). For a [command sent from the composer](PROMPT_DELIVERY.md#did-the-shell-command-run), trace the attempt ID.
 - [Pruning RPC](SESSION_PRUNING_RPC.md): narrow native integration and packaging.
