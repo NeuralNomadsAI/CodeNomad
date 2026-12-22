@@ -1,5 +1,6 @@
 use super::{Launcher, Reply, Restored, State, TextEdit, Tx};
 use crate::catalog::{Project, SessionMissing};
+use codenomad_client::settings::servers::RemoteAdmissionError;
 
 impl Launcher {
     pub(crate) fn set_project(&mut self, project: Option<Project>) {
@@ -310,10 +311,18 @@ fn restore_on(s: &mut State, saved: crate::workspace::Workspace, server: Option<
         }
     };
     l.job("rune.restore_error", async move {
-        if let Some(server) = server
-            && backend.server_id().await? != server
-        {
-            return Err("server identity changed".into());
+        if let Some(server) = server {
+            match backend.server_id().await {
+                Ok(id) if id == server => {}
+                Ok(_) => return Err("server identity changed".into()),
+                // A saved server reports an expired sign-in through the relay's own error.
+                Err(err)
+                    if matches!(err.downcast_ref(), Some(RemoteAdmissionError::Unauthorized)) =>
+                {
+                    return Ok(Reply::AuthenticationExpired(backend));
+                }
+                Err(err) => return Err(err),
+            }
         }
         let opening = pending.create(&saved.folder).await?;
         let (rows, bound) = codenomad_client::runtime::zip(
@@ -337,7 +346,16 @@ pub(crate) fn reopen_missing(s: &mut State) {
     // Binding from the launcher rebuilds the panels that still hold the old ID.
     s.incoming = None;
     s.show_launcher();
-    let server = s.screen.launcher().and_then(|l| l.server_id.clone());
+    let server = s.screen.launcher().and_then(|l| {
+        let attested = || {
+            l.connection
+                .as_ref()?
+                .client
+                .server_identity()
+                .map(Into::into)
+        };
+        l.server_id.clone().or_else(attested)
+    });
     restore_on(s, saved, server);
 }
 
