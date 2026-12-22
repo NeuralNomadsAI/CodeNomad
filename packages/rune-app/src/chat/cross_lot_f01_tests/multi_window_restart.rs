@@ -90,6 +90,10 @@ fn second_window_clear_policy_forgets_sibling_transcript_cache_and_warm_preview(
     ui.fixture_ready();
     ui.fixture_store(sibling_store);
     sibling.workspace = Some(ui);
+    sibling.preview.sessions.insert(
+        "ses_closed".into(),
+        crate::preview::SessionPreview::new("https://example.test/closed".into(), false),
+    );
 
     let rows = sample_rows("cached", 4);
     sibling
@@ -133,6 +137,7 @@ fn second_window_clear_policy_forgets_sibling_transcript_cache_and_warm_preview(
     // Sibling window must have purged its in-memory transcript cache and any pending warm preview.
     assert_eq!(sibling.session_snapshots.retained_bytes(), 0);
     assert!(crate::launcher::pending_warm_preview(&sibling).is_none());
+    assert!(crate::preview::persistence::snapshot_entries(&sibling.preview).is_empty());
 }
 
 #[test]

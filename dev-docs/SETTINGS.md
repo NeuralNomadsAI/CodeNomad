@@ -99,6 +99,21 @@ That branch schedules a fresh save while the window is still open.
 For a message with an attachment, follow the
 [composer draft through restart](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
 
+### A closed web preview returns after clearing startup state
+
+Check `preview_history_ok` in the [startup command](../packages/rune-app/src/settings/startup_state.rs),
+then inspect the next `preview-history.json`. The [desktop fixture](../packages/rune-app/src/settings/view/tests/palettes_startup.rs)
+starts with two histories. Clear removes the file. After `ses_open`
+navigates and the window exits, the file contains only that page's two
+addresses.
+
+The [preview host](../packages/rune-app/src/preview/history.rs) keeps the
+history of each owned page, including hidden and floating previews.
+Closing a preview releases its owner, so a successful clear or disabling
+restoration with successful cleanup also drops its in-memory copy.
+For another window, trace the [profile policy](../packages/rune-app/src/workspace/state/polling.rs)
+through the [two-window fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs).
+
 ## Which model does Enter select after a star click?
 
 In the [keyboard fixture](../packages/rune-app/src/composer/chrome_tests/model_picker_and_thinking.rs),
