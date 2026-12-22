@@ -119,21 +119,41 @@ The shared inventory allows three restarts of an invalidated authoritative
 read. Exhausting that budget returns an upstream error
 (`packages/server-rs/src/worktrees/inventory/cache/http.rs`).
 
-Paginated active-session reads use one native activity response plus a bounded
-scoped session catalogue pass (at most two pages) with request-local
-deduplicated checkout proofs, and fall back to per-ID lookups
-(`GET /api/session/{id}` + `owns_proof`) within the same deadline and cursor
-flow for any active session not placed by the catalogue (including mid-scan
-updates, `"global"` project sessions, older history beyond the page cap, and
-`MissingGit` workspaces). The per-page budget arms only once Discovery worktree
-inventory is warm and the first active session ID (`ids[0]`) is resolved. Before
-selecting HTTP 200, surviving rows go through
-placement recheck, live watcher and physical checkout proof verification, and
-forward plus reverse placement confirmation covering every surviving target
-(batching only IDs placed by the first catalogue pass within the same page cap
-and using per-ID lookups for the rest), and `CancelWrite` continues checking
-live proofs and placements while a write stalls; strict unpaginated cleanup
-requires complete verification.
+#### What does an activity cursor cover?
+
+Each [active request](../packages/server-rs/src/opencode_proxy/active_sessions.rs)
+reads native activity again and sorts the IDs. The server binds `nextCursor`
+to the [workspace, last checked ID and placement revision](../packages/server-rs/src/app.rs).
+`after` resumes beyond that ID. A change at or before it can leave an
+active conversation behind the cursor. In the [move fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_fences.rs),
+`ses_00_inbound` moves in between pages. The next response includes
+`ses_03_tail` **and** `incomplete: true`. Follow the
+[Working marker](SESSION_RECOVERY.md#the-last-activity-page-is-empty-but-working-remains)
+through the next read.
+
+Keep the two page sizes separate. The [135-session fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_paged_bounds.rs)
+returns 128 active IDs, then seven. To place those IDs,
+[`batch_place`](../packages/server-rs/src/opencode_proxy/active_sessions/paged.rs)
+can read up to two scoped catalogue pages of 100 rows each and share
+checkout proofs by directory. [Individual lookups](../packages/server-rs/src/opencode_proxy/active_sessions/scan.rs)
+(`GET /api/session/{id}` and a directory proof) cover IDs outside that
+pass, including mid-scan updates, `"global"` sessions and `MissingGit`
+workspaces, within the same request deadline.
+
+Compare the [two timeout cases](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_paged.rs).
+The short [page budget](../packages/server-rs/src/opencode_proxy/active_sessions/budgets.rs)
+starts only with warm discovery inventory and a first classification.
+A slow catalogue continuation can leave `ses_first` and a cursor. Running
+out of time on the final physical proof returns HTTP 502.
+
+Before HTTP 200, the [publication check](../packages/server-rs/src/opencode_proxy/active_sessions/publish.rs)
+arms live watchers, verifies physical proofs and confirms the surviving
+placements. With multiple targets it checks them again in reverse order.
+The paginated path batches IDs covered by the initial catalogue pass and
+checks the others individually. A placement change can trigger a full
+recheck. [`CancelWrite`](../packages/server-rs/src/opencode_proxy/active_sessions/response.rs)
+keeps checking proofs and placements while a write stalls. Unpaginated
+cleanup requires complete verification.
 
 In the [concurrent response fixture](../packages/server-rs/src/worktrees/root_probe_tests/active_sessions_perf.rs),
 16 responses share a watch on a linked checkout. Consuming 14 leaves two
@@ -144,6 +164,8 @@ reference. `PendingUnwatch` owns that release from the time it is queued.
 The [shutdown fixture](../packages/server-rs/src/opencode_proxy/active_sessions/watcher/tests.rs)
 drops the last lease after Tokio's blocking pool closes and checks that
 the registry has zero subscribers, pending releases and watched paths.
+
+#### Which checkout proofs authorize a request?
 
 Non-root strict media reads that reach inventory admission scan fresh
 against the captured native endpoint. The server checks that endpoint and

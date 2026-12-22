@@ -45,6 +45,7 @@ the [display snapshot and the read that authorizes the action](CACHE_REFRESH_CON
 |---|---|
 | [Settings: confirm a SideCar deletion](SETTINGS.md#when-a-sidecar-disappears-after-delete) | Lose the receipt. The same tools can appear in [partial and complete lists](../packages/rune-app/src/settings/sidecars/tests/audit.rs). Only complete coverage confirms absence and permits [closing the tab](../packages/rune-app/src/workspace/state/tests/tabs/sidecar.rs). |
 | [Shared client: settle the transcript](STREAMING.md#execution-ended-but-the-last-message-is-incomplete) | End execution with text still pending or while the user is reading older history. Check [final text and tool state](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs) at the live end. |
+| [Sidebar: clear Working](SESSION_RECOVERY.md#the-last-activity-page-is-empty-but-working-remains) | Compare a successful retry of page two with a [move behind the cursor](WORKTREE_SESSION_PLACEMENT.md#what-does-an-activity-cursor-cover). Only the first traversal covers the omitted session. |
 | [Launcher: install an offered update](TAURI_UPDATER.md#a-desktop-update-is-visible-but-installation-is-unavailable) | Compare no selected backend with an [offline saved server](../packages/rune-app/src/launcher/desktop_updates/tests.rs). Both can display the offer. Only the former permits confirmation from that check. |
 
 Across a relay, compare the **same body with different coverage**.
