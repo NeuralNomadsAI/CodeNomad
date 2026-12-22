@@ -264,6 +264,10 @@ impl Reader {
             || (self.resume_pending && (!self.installed || !(stream_offline && self.offline_send)))
     }
 
+    pub(crate) fn is_installed(&self) -> bool {
+        self.installed
+    }
+
     pub(crate) fn has_visible_window(&self) -> bool {
         self.installed && !self.hidden && !self.resume_pending
     }

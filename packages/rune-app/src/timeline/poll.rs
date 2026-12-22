@@ -13,6 +13,12 @@ fn project_root(s: &State) -> Option<&str> {
     Some(s.screen.launcher()?.project.as_ref()?.path.as_str())
 }
 
+fn awaiting_initial_window(s: &State) -> bool {
+    s.reader
+        .as_ref()
+        .is_some_and(|reader| !reader.is_installed() && !reader.can_retry())
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let input_waiting = tx.input_waiting();
     owner(s).poll_input_waiting = input_waiting;
@@ -109,9 +115,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         crate::workspace::outlines::remember(s, index);
     }
     let first_frame_drawn = !(s.workspace_hooks.panel_reads_deferred)(s);
+    let awaiting_initial_window = awaiting_initial_window(s);
     let t = &s.transcript_display.timeline;
     if t.online
         && first_frame_drawn
+        && !awaiting_initial_window
         && !t.selection_suspended
         && t.refresh
         && t.scan.is_none()

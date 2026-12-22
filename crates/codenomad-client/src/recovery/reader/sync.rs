@@ -410,8 +410,7 @@ impl Reader {
         if error.is::<ColdPlacementChanged>() {
             return Err(error);
         }
-        if cfg!(target_arch = "wasm32")
-            && connection_lost
+        if connection_lost
             && matches!(
                 backend.workspace_missing(&backend.workspace).await,
                 Ok(true)

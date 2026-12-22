@@ -83,10 +83,7 @@ fn inline_panel_opens_switches_sections_and_dismisses_in_order_on_back_escape() 
     rt.update(|s, _| open_section(s, Section::OpenCode));
     rt.frame(0.02);
     assert!(rt.state.settings.web.shown());
-    #[cfg(not(target_arch = "wasm32"))]
     assert_eq!(rt.state.settings.web.section, Section::OpenCode);
-    #[cfg(target_arch = "wasm32")]
-    assert_eq!(rt.state.settings.web.section, Section::General);
 
     // Clicking the compact close button dismisses the inline panel.
     click_key(&mut rt, "settings-close");

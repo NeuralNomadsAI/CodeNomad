@@ -221,7 +221,7 @@ impl HostSupport {
     pub fn section_unsupported(&self, prefs: &Preferences, section: Section) -> bool {
         match section {
             #[cfg(any(target_arch = "wasm32", mobile, test))]
-            Section::Remote | Section::OpenCode => self.local_unsupported(prefs),
+            Section::Remote => self.local_unsupported(prefs),
             Section::Servers => !prefs.multi_backend() || self.servers_unsupported(prefs),
             Section::ConfigFiles => self.config_files_unsupported(prefs),
             _ => false,
@@ -232,7 +232,7 @@ impl HostSupport {
         let deferrable = match section {
             Section::Servers | Section::ConfigFiles => true,
             #[cfg(any(target_arch = "wasm32", mobile, test))]
-            Section::Remote | Section::OpenCode => true,
+            Section::Remote => true,
             _ => false,
         };
         deferrable

@@ -316,6 +316,20 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
     l.pending_restore_intent = Some(intent);
 }
 
+/// Opens the active tab's folder again when the server no longer lists its workspace: a restarted
+/// server gives each folder a new ID.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn reopen_missing(s: &mut State) {
+    crate::workspace::capture(s);
+    let Some(saved) = crate::workspace::active_workspace(s).map(|(_, saved)| saved.clone()) else {
+        return;
+    };
+    // Binding from the launcher rebuilds the panels that still hold the old ID.
+    s.incoming = None;
+    s.show_launcher();
+    restore(s, saved);
+}
+
 pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::workspace::Workspace) {
     let intent = s
         .workspace

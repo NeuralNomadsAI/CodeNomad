@@ -170,22 +170,11 @@ impl Panel {
             self.shown && paired && self.section == Section::Advanced,
         );
         let opencode = if self.shown && paired && self.section == Section::OpenCode {
-            if self.opencode_ready(prefs) {
-                let servers_support = self.servers_support(prefs);
-                prefs.show_opencode()
-                    | self
-                        .opencode
-                        .step_with_servers(prefs, servers_support, wake)
-            } else {
-                #[cfg(target_arch = "wasm32")]
-                {
-                    self.opencode.suspend_in_flight(prefs)
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    false
-                }
-            }
+            let servers_support = self.servers_support(prefs);
+            prefs.show_opencode()
+                | self
+                    .opencode
+                    .step_with_servers(prefs, servers_support, wake)
         } else {
             false
         };
@@ -330,10 +319,7 @@ impl Panel {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        if (self.section == Section::OpenCode
-            && (self.scope.local_unsupported(prefs) || prefs.backend.is_none()))
-            || (self.section == Section::Remote && !self.can_open_section(prefs, Section::Remote))
-        {
+        if self.section == Section::Remote && !self.can_open_section(prefs, Section::Remote) {
             prefs.hide_opencode();
             self.logging.close();
             self.remote.close();
