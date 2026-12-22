@@ -84,7 +84,7 @@ Compare three views of a prompt automation:
 
 ### Replay contract
 
-The ordered-content SQL in `packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts` reads split `session_part` rows in ordinal order, then inline content, including mixed messages. History/search, navigation, gallery, pruning and Mission assistant projections share the storage contract. `planner.ts` in the same directory hashes the `SessionLegacy` projection and preserves surviving stored parts on write. See [stored-part coverage](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
+The ordered-content SQL in `packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts` reads split `session_part` rows in ordinal order, then inline content, including mixed messages. History, search, navigation windows, gallery and pruning share this storage contract. `planner.ts` in the same directory hashes the `SessionLegacy` projection and preserves surviving stored parts on write. See [stored-part coverage and timeline projection](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
 
 Schema admission (`packages/server-rs/src/opencode/admission.rs`) requires `native` on assistant text and `metadata` on completed compaction. It rejects `state` on assistant text and top-level `recent` on completed compaction, even when the required fields are present. Replay uses `metadata.keepID` and `metadata.recent` for kept content, and `native.messages` for provider compaction. The plugin reads stored data through `SessionLegacy`. Preserve original cursor bytes and directory-based placement checks at the server boundary.
 

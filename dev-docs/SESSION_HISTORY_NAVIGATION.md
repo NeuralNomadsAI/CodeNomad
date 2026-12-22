@@ -63,8 +63,16 @@ The bundled plugin implements these operations in
   visible. A target absent from the undo-visible sequence returns
   `anchor_missing`. The content-filter pass preserves an explicitly requested
   anchor row even when it would normally be filtered out.
-  Exceeding the 16 MiB per-message or 24 MiB per-window output bound returns
-  `blocked: unsupported_storage`.
+  [Window admission](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts)
+  checks stored size before projection. Any selected ordinary row over
+  16 MiB blocks the page, even an outer row whose hidden output would
+  shrink. Boundary rows and user messages read by reference take separate
+  paths. On an unfiltered read, more than 24 MiB of ordinary rows in
+  storage also blocks the page before projection. The projected limits
+  are 16 MiB per message and 24 MiB per window.
+  A [filtered page can end early](#a-filtered-page-ends-after-two-messages)
+  to fit the window. An oversized projected message or a required set of
+  rows that cannot fit returns `blocked: unsupported_storage`.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
   SHA-256 references. A projected window includes `userFiles: "reference-v1"`,
   which the client checks when decoding (`crates/codenomad-client/src/history.rs`).
@@ -106,8 +114,34 @@ The bundled plugin implements these operations in
   original array positions. Deferred tool-media references
   use `partIndex` when present and the array position otherwise
   (`packages/server-rs/src/sessions/media_stream/scan.rs`). Skipped technical
-  steps supply `priorTurnUsage`. The broker falls back to `windowUserFilesV1`
+  steps can supply `priorTurnUsage`. The broker falls back to `windowUserFilesV1`
   or `window` on a declared missing method.
+
+### A filtered page ends after two messages
+
+Compare the rows examined, the bodies fetched and the messages returned.
+In the [filtered window tests](../packages/opencode-plugins/src/opencode/session-pruning/navigation-filtered-batch.test.ts),
+`latest` starts with five 9 MiB answers. The plugin fetches `m5`, `m4`
+and `m3`, returns `m4`, `m5` in that order and sets `older.messageID`
+to `m4`. The next read can continue from there.
+
+1. [Selection](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/scan.ts)
+   scans in batches of 256 for rows that pass the filter. With 16,400
+   hidden rows at the end, the [pagination test](../packages/opencode-plugins/src/opencode/session-pruning/message-storage.test.ts)
+   hits the scan limit first. It receives one unpainted `idle` row and
+   an older cursor. Check that the cursor advances and the boundary ID
+   survives each hop across the 32,900 hidden rows between visible answers.
+2. [Body reads](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/projection.ts)
+   group up to 32 eligible IDs in traversal order. The smaller of 8 MiB
+   and the remaining window budget limits **additional** rows in a batch.
+   The first eligible row can exceed that target: 12 MiB of hidden tool
+   output shrinks enough to fit beside a 13 MiB visible answer.
+3. [Assembly](../packages/opencode-plugins/src/opencode/session-pruning/navigation-store/filtered-window.ts)
+   reserves room for the response and cursors, counts projected bytes and
+   can trim an outer row after attaching usage. On `before` or `after`,
+   check the anchor and progress in the requested direction. If even the
+   first available neighbor in that direction cannot fit with the anchor,
+   the read returns `blocked: unsupported_storage`.
 
 ## UI navigation
 
@@ -264,8 +298,8 @@ compresses and checks each saved record independently.
 Saving and restoring admit up to 16
 indexes and 200,000 total entries, with a 16 MiB retained-index budget and
 encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
-live scan, which waits for the first drawn conversation and uses its own
-request lane. An outline that exceeds the cache limits can still be scanned
+[live scan](#markers-appear-before-the-outline-request) on its own request
+lane. An outline that exceeds the cache limits can still be scanned
 within the active index budget. Rune drops an uncacheable index when leaving
 the view (`crates/codenomad-client/src/timeline/mod.rs`,
 `packages/rune-app/src/timeline/mod.rs`). Hiding cancels in-flight scans;
@@ -278,6 +312,26 @@ later save. If clearing fails, the resumed load honors invalidations from
 before and during the freeze
 (`packages/rune-app/src/workspace/persistence.rs`,
 `packages/rune-app/src/workspace/outlines.rs`).
+
+#### Markers appear before the outline request
+
+In the [timeline test](../packages/rune-app/src/timeline/tests/rail_mount_and_scroll_corner.rs),
+`cached-0` is already visible while `refresh` is set and `scan` is empty.
+The [poll](../packages/rune-app/src/timeline/poll.rs) can still project
+resident rows and an in-memory outline while it waits to start a new scan.
+
+Check [rail visibility and selection suspension](../packages/rune-app/src/timeline/lifecycle.rs)
+and [first draw](../packages/rune-app/src/shell/mod.rs) first. For an
+online rail with a pending refresh, `awaiting_initial_window` also waits
+for the [reader](../packages/rune-app/src/chat/reader/mod.rs) to install
+its window. A visible parked reader eligible for Retry releases that wait.
+In the test, [`install(false)`](../packages/rune-app/src/chat/reader/lifecycle.rs)
+lets the next poll start the scan. Look for `hist-1` when it finishes.
+If the project has no in-memory outline and the scan allows reuse,
+[`prepare_seed`](../packages/rune-app/src/workspace/outlines.rs) can also
+wait for the saved indexes to load. In the same file's store-loading test,
+`row-0` appears while the store is loading. An empty store lets the live
+scan proceed.
 
 #### A restored timeline scans every message again
 
