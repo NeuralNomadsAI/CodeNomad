@@ -119,30 +119,39 @@ Compare the ID in `GET /workspaces/{id}/instance/api/session/{sessionID}`
 with the IDs in the next successful `GET /api/workspaces`.
 
 1. **Which Retry?** [`workspace-retry`](../packages/rune-app/src/shell/mod.rs)
-   retries [window persistence](../packages/rune-app/src/workspace/persistence/tests.rs).
+   retries [window persistence](../packages/rune-app/src/workspace/persistence/tests.rs)
+   and [re-enables saved-server restoration](../packages/rune-app/src/workspace/state/lifecycle.rs).
+   Once the window is ready, `resume` can reactivate an unopened or
+   background-only tab. That can create a workspace as described above.
    For an open conversation, follow [`connection-retry`](../packages/rune-app/src/shell/panels/header.rs)
    into [`retry_connection`](../packages/rune-app/src/chat/connection.rs).
    A permission mode write blocks this click. With a saved server selected
    and no send in flight, [reconnect](../packages/rune-app/src/launcher/saved_server/connect.rs)
    takes priority. A pending launcher job prevents a second request.
-2. **Did the server return?** Follow `SavedServerConnected` into
+2. **Did the same server return?** When an installation ID is expected,
+   `connect_with` checks it before publishing `SavedServerConnected`.
+   Follow that [reply](../packages/rune-app/src/launcher/reply.rs) into
    [`apply_connected_with_meta`](../packages/rune-app/src/launcher/poll.rs).
    [`renew_connection`](../packages/rune-app/src/workspace/state/lifecycle.rs)
    checks the base URL and installation identity before updating a tab's
-   client. Check the workspace ID separately:
-   [session selection](../packages/rune-app/src/launcher/sessions/select.rs)
+   client. For a surviving workspace, [session selection](../packages/rune-app/src/launcher/sessions/select.rs)
    passes the active project to [the session read](../crates/codenomad-client/src/catalog/binding.rs).
-   A request still using an absent ID can fail even after authentication succeeds.
    In the [reauthentication test](../packages/rune-app/src/launcher/tests/reauth.rs),
    `proj-1` survives. The active conversation waits for a pending prompt's
    rejection and restores `unsent prompt` before reconnecting.
 3. **Did the old workspace survive?** In the [inventory test](../crates/codenomad-client/src/catalog_tests/workspace_lifecycle.rs),
    `401` leaves the answer unknown, as does a [redirect](../crates/codenomad-client/src/catalog_tests/regressions.rs).
    A valid list with only `another` at the same path confirms `old` is gone.
-   Compare the [browser restart test](RUNE_WEB.md#the-server-restarts-while-session-search-is-open):
-   the replacement gets a fresh ID and the other opening survives.
+   If the next session read still targets `old`, check where the running
+   platform can enter `WorkspaceMissing` in the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
+   or the launcher. Trace the [window poll](../packages/rune-app/src/main.rs)
+   through [workspace replacement](../packages/rune-app/src/launcher/reopen.rs).
+   In the [browser restart test](RUNE_WEB.md#the-server-restarts-while-session-search-is-open),
+   `WorkspaceMissing` leads to a fresh ID for the same conversation while
+   the other opening survives.
 4. **What changed on reopen?** [`open_path`](../packages/rune-app/src/launcher/projects.rs)
-   creates a workspace before listing sessions. The [server](../packages/server-rs/src/workspaces.rs)
+   requests a new workspace, lists its sessions and returns `Restored::Empty`.
+   Selecting a conversation is a separate step. The [server](../packages/server-rs/src/workspaces.rs)
    assigns a new ID. In the [duplicate-tab test](../packages/rune-app/src/launcher/disconnected.rs),
    closing `ws-dup-b` leaves `ws-dup-a` active. Check [draft ownership](SESSION_RECOVERY.md#closing-and-reopening-a-project-tab)
    before using close and reopen as a recovery step.
