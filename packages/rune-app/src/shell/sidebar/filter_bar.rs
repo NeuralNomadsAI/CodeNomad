@@ -15,7 +15,7 @@ use rune_theme_codenomad::{
     select::SelectOption,
     shell::notices::sidebar::{self as theme, SelectAllState},
 };
-use std::{collections::HashSet, rc::Rc};
+use std::rc::Rc;
 
 const SORT_OPTIONS: [(SessionSort, &str); 3] = [
     (SessionSort::Activity, "sessionList.sort.activity"),
@@ -39,7 +39,7 @@ pub(super) fn filter_bar(
     scope: &Rc<()>,
     width: f32,
     render_locale: &'static str,
-    rows: &[VisibleRow],
+    rows: &Rc<Vec<VisibleRow>>,
     hidden_match_count: usize,
     active_sort: SessionSort,
     active_archive_filter: ArchiveFilter,
@@ -52,39 +52,30 @@ pub(super) fn filter_bar(
     filter_overlays: &mut Vec<El>,
 ) -> El {
     let name = t("sessionList.filter.ariaLabel");
-    let mut all_selectable_ids = Vec::new();
-    let mut seen_selectable = HashSet::new();
-    for entry in rows.iter() {
-        if seen_selectable.insert(entry.id.clone()) {
-            all_selectable_ids.push(entry.id.clone());
-        }
-        for (desc, _) in &entry.descendants {
-            if seen_selectable.insert(desc.clone()) {
-                all_selectable_ids.push(desc.clone());
-            }
-        }
-    }
-    let selected_visible_ids: Vec<String> = all_selectable_ids
+    let selected_count = rows
         .iter()
-        .filter(|id| session_actions::is_selected(s, id))
-        .cloned()
-        .collect();
-    let select_all_state = if selected_visible_ids.is_empty() {
+        .filter(|entry| session_actions::is_selected(s, &entry.id))
+        .count();
+    let select_all_state = if selected_count == 0 {
         SelectAllState::None
-    } else if selected_visible_ids.len() == all_selectable_ids.len() {
+    } else if selected_count == rows.len() {
         SelectAllState::All
     } else {
         SelectAllState::Partial
     };
-    let toggle_all_ids = all_selectable_ids.clone();
+    let select_all_rows = Rc::clone(rows);
     let select_all_btn = theme::select_all_button(
         "session-select-all",
         select_all_state,
-        all_selectable_ids.is_empty(),
+        rows.is_empty(),
         t("sessionList.selection.selectAllAriaLabel"),
         t("sessionList.selection.selectAllLabel"),
         screen::action_tx(scope, move |s, tx| {
-            session_actions::toggle_select_all(s, toggle_all_ids.clone(), tx)
+            let visible_ids = select_all_rows
+                .iter()
+                .map(|entry| entry.id.clone())
+                .collect();
+            session_actions::toggle_select_all(s, visible_ids, tx)
         }),
     );
     let search_row = SearchField::boxed(
@@ -245,8 +236,7 @@ pub(super) fn filter_bar(
             }),
         )
     });
-    let bulk_bar = (!selected_visible_ids.is_empty()).then(|| {
-        let selected_count = selected_visible_ids.len();
+    let bulk_bar = (selected_count > 0).then(|| {
         let count_text = selected_count.to_string();
         let delete_label = catalogue::format(
             render_locale,
@@ -263,10 +253,11 @@ pub(super) fn filter_bar(
             &[("count", &count_text)],
         );
         let delete_disabled = !Search::confirmed(s, l)
-            || selected_visible_ids
+            || rows
                 .iter()
-                .all(|id| session_actions::delete_disabled(s, id));
-        let bulk_ids = selected_visible_ids;
+                .filter(|entry| session_actions::is_selected(s, &entry.id))
+                .all(|entry| session_actions::delete_disabled(s, &entry.id));
+        let bulk_rows = Rc::clone(rows);
         theme::bulk_selection_bar(
             &delete_label,
             &delete_aria,
@@ -274,9 +265,14 @@ pub(super) fn filter_bar(
             t("sessionList.selection.clearAriaLabel"),
             delete_disabled,
             screen::action_tx(scope, move |s, tx| {
+                let bulk_ids = bulk_rows
+                    .iter()
+                    .filter(|entry| session_actions::is_selected(s, &entry.id))
+                    .map(|entry| entry.id.clone())
+                    .collect();
                 session_actions::request_bulk_delete(
                     s,
-                    bulk_ids.clone(),
+                    bulk_ids,
                     Some("session-select-all".into()),
                     tx,
                 )

@@ -258,7 +258,7 @@ pub(crate) struct Host {
     pub(in crate::shell) projection_cache:
         std::cell::RefCell<Option<crate::shell::sidebar::ProjectionCache>>,
     selected_sessions: HashSet<String>,
-    pub(super) selection_sweep: rune_theme_codenomad::toggle_sweep::Sweep<Vec<String>>,
+    pub(super) selection_sweep: rune_theme_codenomad::toggle_sweep::Sweep<String>,
     pub(super) badge_sweep: rune_theme_codenomad::toggle_sweep::Sweep<String>,
     active_path: Option<ActivePath>,
     last_expand_attempt: Option<ExpandAttemptKey>,

@@ -194,16 +194,7 @@ pub(crate) fn toggle_select_all(s: &mut State, visible_ids: Vec<String>, tx: &mu
     let all_selected = visible_ids
         .iter()
         .all(|id| s.session_actions.selected_sessions.contains(id));
-    if all_selected {
-        for id in visible_ids {
-            s.session_actions.selected_sessions.remove(&id);
-        }
-    } else {
-        for id in visible_ids {
-            s.session_actions.selected_sessions.insert(id);
-        }
-    }
-    tx.instant();
+    toggle_selected_many(s, visible_ids, !all_selected, tx);
 }
 
 pub(crate) fn clear_selection(s: &mut State, tx: &mut Tx) {
