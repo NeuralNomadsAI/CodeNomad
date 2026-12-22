@@ -226,12 +226,22 @@ export function inheritedPause(mission: MissionDocV3, goal: Goal.State | null) {
     && (!!mission.goal?.armingPreviousID || unarmedPass(mission))
 }
 
+/** True when an active Goal on the session does not belong to this pass. */
+export function foreignActiveGoal(mission: MissionDocV3, live: Goal.State, adoptActive = false) {
+  const saved = mission.goal
+  if (saved?.goalID) return saved.goalID !== live.id
+  if (saved?.armingAt !== undefined) return !matchesArming(live, saved)
+  if (saved?.armingPreviousID === live.id) return true
+  if (legacyRunningGoal(mission)) return false
+  return !adoptActive
+}
+
 export function beforeArming(mission: MissionDocV3, goal: Goal.State | null, purpose?: "settlement") {
   const saved = mission.goal
   // Idle after the opening can settle a pass even when the Goal command failed.
   if (purpose !== "settlement" && !saved?.goalID && saved?.armingAt === undefined) {
     if (saved?.armingPreviousID && (!goal || goal.id === saved.armingPreviousID || goal.status === "paused")) return true
-    if (!mission.autonomy && !legacyRunningGoal(mission)) return true
+    if (!mission.autonomy && !legacyRunningGoal(mission) && (!unarmedPass(mission) || !goal || goal.status !== "active")) return true
   }
   if (!goal) return false
   if (saved?.goalID && goal.id !== saved.goalID) {

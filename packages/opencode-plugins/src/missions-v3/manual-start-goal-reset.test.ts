@@ -480,43 +480,53 @@ for (const state of ["bound", "arming", "previous"] as const) {
       assert.equal(h.commands.slice(before).some(c => c.text === "pause"), false)
       assert.notEqual((await store.get(m.id))?.goal?.goalID, foreign.id)
 
-      await assert.rejects(h.callRpc("control", { missionID: m.id, action: "resume" }),
-        (error: any) => error?.data?.code === "conflict")
-      assert.equal((await store.get(m.id))?.status, "paused")
+      await h.callRpc("control", { missionID: m.id, action: "resume" })
+      assert.equal((await store.get(m.id))?.status, "running")
       assert.deepEqual(h.goals.get(sid), foreign)
       assert.notEqual((await store.get(m.id))?.goal?.goalID, foreign.id)
+      assert.equal(h.commands.slice(before).length, 0)
     } finally { await h.dispose() }
   })
 }
 
-it("unarmed paused Mission rejects Resume onto a foreign active Goal", async () => {
-  let clock = 1_760_000_000_000
-  const now = () => ++clock
-  let refuse = false
-  const h = await createMockPluginHarness({
-    autonomous: false, skipStartupReconcile: true, now,
-    failGoalCommand: () => refuse,
+for (const status of ["active", "paused"] as const) {
+  it(`unarmed paused Mission isolates a foreign ${status} Goal on Resume`, async () => {
+    let clock = 1_760_000_000_000
+    const now = () => ++clock
+    let refuse = false
+    const h = await createMockPluginHarness({
+      autonomous: false, skipStartupReconcile: true, now,
+      failGoalCommand: () => refuse,
+    })
+    try {
+      const m: MissionDocV3 = await h.callRpc("create", { title: "Work", objective: "Finish", start: false })
+      const store = harnessStore(h, m)
+      const sid = m.sessionID!
+      refuse = true
+      await h.callRpc("control", { missionID: m.id, action: "start" })
+      refuse = false
+      await h.callRpc("control", { missionID: m.id, action: "pause", graceful: true })
+      const before = h.commands.length
+      const foreign = {
+        id: `foreign_${status}`, objective: "Manual goal", status,
+        ...(status === "paused" ? { reason: "Paused by the user" } : {}),
+        rounds: 0, maxRounds: 20, boot: "boot_1", updatedAt: now(),
+      }
+      h.goals.set(sid, foreign)
+      if (status === "paused") {
+        await assert.rejects(h.callRpc("control", { missionID: m.id, action: "resume" }),
+          (error: any) => error?.data?.code === "conflict")
+        assert.equal((await store.get(m.id))?.status, "paused")
+      } else {
+        await h.callRpc("control", { missionID: m.id, action: "resume" })
+        assert.equal((await store.get(m.id))?.status, "running")
+      }
+      assert.equal((await store.get(m.id))?.goal, undefined)
+      assert.deepEqual(h.goals.get(sid), foreign)
+      assert.equal(h.commands.slice(before).length, 0)
+    } finally { await h.dispose() }
   })
-  try {
-    const m: MissionDocV3 = await h.callRpc("create", { title: "Work", objective: "Finish", start: false })
-    const store = harnessStore(h, m)
-    const sid = m.sessionID!
-    refuse = true
-    await h.callRpc("control", { missionID: m.id, action: "start" })
-    refuse = false
-    await h.callRpc("control", { missionID: m.id, action: "pause", graceful: true })
-    const foreign = {
-      id: "foreign_active", objective: "Manual active goal", status: "active" as const,
-      rounds: 0, maxRounds: 20, boot: "boot_1", updatedAt: now(),
-    }
-    h.goals.set(sid, foreign)
-    await assert.rejects(h.callRpc("control", { missionID: m.id, action: "resume" }),
-      (error: any) => error?.data?.code === "conflict")
-    assert.equal((await store.get(m.id))?.status, "paused")
-    assert.equal((await store.get(m.id))?.goal, undefined)
-    assert.deepEqual(h.goals.get(sid), foreign)
-  } finally { await h.dispose() }
-})
+}
 
 it("idle Mission does not pause or adopt a foreign Goal on events, pause, or stop", async () => {
   let clock = 1_760_000_000_000
@@ -584,11 +594,11 @@ it("unarmed running pass does not adopt or pause a foreign active Goal started a
     assert.deepEqual(h.goals.get(sid), userActive)
     assert.equal(h.commands.length, 0)
 
-    await assert.rejects(h.callRpc("control", { missionID: m.id, action: "resume" }),
-      (error: any) => error?.data?.code === "conflict")
-    assert.equal((await store.get(m.id))?.status, "paused")
+    await h.callRpc("control", { missionID: m.id, action: "resume" })
+    assert.equal((await store.get(m.id))?.status, "running")
     assert.equal((await store.get(m.id))?.goal, undefined)
     assert.deepEqual(h.goals.get(sid), userActive)
+    assert.equal(h.commands.length, 0)
   } finally { await h.dispose() }
 })
 
@@ -659,9 +669,10 @@ for (const variant of [
       const objective = h.commands[0]!.text
       const key = missionDocKey(store.projectToken, m.id)
       const stored = h.storageData.get(key) as Record<string, any>
+      const { armingID: _armingID, ...storedGoal } = stored.goal
       h.storageData.set(key, {
         ...stored,
-        goal: { ...stored.goal, observedID: "own_observed", armingID: undefined },
+        goal: { ...storedGoal, observedID: "own_observed" },
       })
       const foreign = {
         id: "foreign_same_text", objective, status: variant.status,
@@ -683,9 +694,15 @@ for (const variant of [
       assert.equal(h.commands.slice(before).some(c => c.text === "pause"), false)
       assert.equal((await store.get(m.id))?.goal?.goalID, undefined)
 
-      await assert.rejects(h.callRpc("control", { missionID: m.id, action: "resume" }),
-        (error: any) => error?.data?.code === "conflict")
-      assert.equal((await store.get(m.id))?.status, "paused")
+      if (variant.status === "paused") {
+        await assert.rejects(h.callRpc("control", { missionID: m.id, action: "resume" }),
+          (error: any) => error?.data?.code === "conflict")
+        assert.equal((await store.get(m.id))?.status, "paused")
+      } else {
+        await h.callRpc("control", { missionID: m.id, action: "resume" })
+        assert.equal((await store.get(m.id))?.status, "running")
+      }
+      assert.equal((await store.get(m.id))?.goal?.goalID, undefined)
       assert.deepEqual(h.goals.get(sid), foreign)
       assert.equal(h.commands.slice(before).some(c => c.text === "resume"), false)
     } finally { await h.dispose() }
