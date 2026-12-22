@@ -3,37 +3,22 @@ use std::time::Duration;
 
 const FAILED: &str = "settings.opencode.setup.actionFailed";
 
-pub async fn local_opencode_offer(
-    backend: &Backend,
-) -> crate::history::Result<super::OpenCodeStatus> {
-    if !opencode_local(backend).await? {
-        return Err("OpenCode maintenance requires the local host".into());
-    }
-    super::opencode_status(backend, false).await
-}
-
 pub async fn opencode_offer(backend: &Backend) -> crate::history::Result<super::OpenCodeStatus> {
     if backend.client.relayed() {
         backend.attest_server().await?;
-    } else if backend.client.is_paired_device() {
+    } else {
         let meta = super::info::metadata(backend).await?;
-        if backend.client.server_identity().is_none()
-            || backend.client.attestation_revoked()
-            || meta["apiContract"] != 1
-            || !meta["capabilities"]
+        let attested = backend.client.server_identity().is_some()
+            && !backend.client.attestation_revoked()
+            && meta["apiContract"] == 1
+            && meta["capabilities"]
                 .as_array()
-                .is_some_and(|caps| caps.iter().any(|cap| cap == "opencode-admin"))
-        {
+                .is_some_and(|caps| caps.iter().any(|cap| cap == "opencode-admin"));
+        if meta["localRequest"] != true && !attested {
             return Err("OpenCode maintenance unavailable on this server".into());
         }
-    } else {
-        return local_opencode_offer(backend).await;
     }
     super::opencode_status(backend, false).await
-}
-
-pub async fn opencode_local(backend: &Backend) -> crate::history::Result<bool> {
-    Ok(super::info::metadata(backend).await?["localRequest"] == true)
 }
 
 fn install_error_key(code: Option<&str>) -> &'static str {

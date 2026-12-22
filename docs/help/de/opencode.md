@@ -2,7 +2,7 @@
 
 ## CLI auswählen oder installieren {#select-cli}
 
-1. Verwenden Sie die Desktop-App oder öffnen Sie die ausgegebene **Local Connection URL** in einem Browser auf dem Server-Host. Öffnen Sie **Einstellungen → OpenCode** und wählen Sie **Dieser Computer**, falls die Serverauswahl angezeigt wird. Wählen Sie die Programmdatei auf der Karte **OpenCode-Binärdatei** unter **OpenCode-Version**.
+1. Verwenden Sie die Desktop-App oder öffnen Sie die ausgegebene **Local Connection URL** in einem Browser auf dem Server-Host. Ein [über HTTPS gekoppelter Browser](remote-control.md) funktioniert ebenfalls. Öffnen Sie **Einstellungen → OpenCode** und wählen Sie **Dieser Computer**, falls die Serverauswahl angezeigt wird. Wählen Sie die Programmdatei auf der Karte **OpenCode-Binärdatei** unter **OpenCode-Version**.
 2. Lassen Sie den automatischen Eintrag ausgewählt oder öffnen Sie **Andere Binärdatei wählen…**, geben Sie den Pfad zur Programmdatei ein und wählen Sie **Hinzufügen**.
 3. Verwenden Sie **Status und Updates prüfen**. Fehlt OpenCode, wählen Sie **OpenCode installieren und starten**; prüfen Sie vorher Host und Installationsumfang.
 4. Falls die Einrichtung **Verbinden und fortfahren** anbietet, verwenden Sie dies nach Behebung des gemeldeten Problems.
