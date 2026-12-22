@@ -47,13 +47,6 @@ fn click(rt: &mut Runtime<State>, key: &str) {
     settle(rt);
 }
 
-fn focused_key(rt: &Runtime<State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key)
-}
-
 fn focused_path_contains(rt: &Runtime<State>, fragment: &str) -> bool {
     rt.elements()
         .into_iter()
@@ -149,7 +142,7 @@ fn f2_on_focused_project_tab_commits_resets_and_propagates_to_sibling() {
     settle(&mut rt);
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(!is_open(&rt.state));
-    assert_eq!(focused_key(&rt).as_deref(), Some("t-tab-0"));
+    assert_eq!(rt.presented_focus_key(), Some("t-tab-0"));
 
     assert_eq!(
         workspace::active_project_title(&rt.state),
@@ -216,7 +209,7 @@ fn escape_cancel_close_and_outside_click_cancel_without_mutating() {
         workspace::active_project_title(&rt.state),
         Some(original.as_str())
     );
-    assert_eq!(focused_key(&rt).as_deref(), Some("t-tab-0"));
+    assert_eq!(rt.presented_focus_key(), Some("t-tab-0"));
 
     // Cancel button cancels without mutating.
     send_key(&mut rt, Key::Function(2), Mods::default());
@@ -293,7 +286,7 @@ fn shortcut_respects_overrides_disable_blank_tab_and_command_palette_entry() {
     assert!(rt.find("command-palette-item-rename-instance").is_none());
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!command_palette::is_open(&rt.state));
-    assert_eq!(focused_key(&rt).as_deref(), Some("command-palette-toggle"));
+    assert_eq!(rt.presented_focus_key(), Some("command-palette-toggle"));
 
     // On a blank tab, trigger is hidden and F2 does nothing.
     rt.update(|s, tx| workspace::new_tab(s, tx));

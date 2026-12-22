@@ -233,13 +233,6 @@ mod tests {
         rt.frame(0.02);
     }
 
-    fn focused(rt: &Runtime<State>) -> Option<String> {
-        rt.elements()
-            .into_iter()
-            .find(|element| element.focused)
-            .and_then(|element| element.key)
-    }
-
     #[test]
     fn keyboard_menu_queues_while_running_and_escape_dismisses() {
         let (commands, received) = codenomad_client::bounded(1);
@@ -258,7 +251,7 @@ mod tests {
 
         click(&mut rt, "composer-more:trigger");
         key(&mut rt, Key::Down);
-        assert_eq!(focused(&rt).as_deref(), Some("composer-more:item:queue"));
+        assert_eq!(rt.presented_focus_key(), Some("composer-more:item:queue"));
         key(&mut rt, Key::Enter);
         assert!(!rt.state.composer.menu.is_open(KEY));
         rt.frame(0.02);

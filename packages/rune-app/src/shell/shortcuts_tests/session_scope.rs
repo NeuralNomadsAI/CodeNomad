@@ -30,13 +30,6 @@ fn user_message(id: &str, body: &str) -> Arc<Message> {
     })
 }
 
-fn focused_key(rt: &rune::Runtime<crate::State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key)
-}
-
 fn jump_state() -> crate::State {
     let mut s = workspace_state(1);
     let backend = Backend {
@@ -76,7 +69,7 @@ fn user_message_jump_stays_with_the_focused_mobile_header_menu_trigger() {
     let trigger = crate::shell::HEADER_MENU_TRIGGER;
     rt.update(|_, tx| tx.focus(trigger, true));
     settle(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some(trigger));
+    assert_eq!(rt.presented_focus_key(), Some(trigger));
     // The jump would otherwise apply: the conversation is shown and has an earlier user message.
     assert!(crate::timeline::conversation_shown(&rt.state));
     assert!(crate::chat::reading::can_jump_user(&rt.state, true));
@@ -91,7 +84,7 @@ fn user_message_jump_stays_with_the_focused_mobile_header_menu_trigger() {
         before,
         "Alt+Up must not leak through the focused header More button"
     );
-    assert_eq!(focused_key(&rt).as_deref(), Some(trigger));
+    assert_eq!(rt.presented_focus_key(), Some(trigger));
 
     // The same chords jump once the transcript has focus, so the guard above is what blocked it.
     rt.update(|s, tx| {
@@ -99,7 +92,7 @@ fn user_message_jump_stays_with_the_focused_mobile_header_menu_trigger() {
         tx.focus("history", true);
     });
     settle(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some("history"));
+    assert_eq!(rt.presented_focus_key(), Some("history"));
     for _ in 0..3 {
         send_key(&mut rt, Key::Up, jump_mods());
     }
@@ -121,7 +114,7 @@ fn user_message_jump_and_clear_input_work_from_transcript_focus_and_respect_guar
     });
     settle(&mut rt);
     assert!(!rt.state.draft.focused);
-    assert_eq!(focused_key(&rt).as_deref(), Some("history"));
+    assert_eq!(rt.presented_focus_key(), Some("history"));
     assert!(crate::chat::reading::can_jump_user(&rt.state, true));
     assert!(!crate::chat::reading::can_jump_user(&rt.state, false));
 
@@ -165,7 +158,7 @@ fn user_message_jump_and_clear_input_work_from_transcript_focus_and_respect_guar
     for trigger in ["composer-agent-selector", "composer-more:trigger"] {
         rt.update(|_, tx| tx.focus(trigger, true));
         settle(&mut rt);
-        assert_eq!(focused_key(&rt).as_deref(), Some(trigger));
+        assert_eq!(rt.presented_focus_key(), Some(trigger));
         send_key(&mut rt, Key::Up, jump_mods());
         assert_eq!(
             rt.state.transcript_display.reading().scroll_snapshot().1,
@@ -188,7 +181,7 @@ fn user_message_jump_and_clear_input_work_from_transcript_focus_and_respect_guar
         tx.focus("history", true);
     });
     settle(&mut rt);
-    assert_eq!(focused_key(&rt).as_deref(), Some("history"));
+    assert_eq!(rt.presented_focus_key(), Some("history"));
     send_key(&mut rt, Key::Command('k'), primary_mods(false));
     assert!(rt.state.draft.text.is_empty());
 

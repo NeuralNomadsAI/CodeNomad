@@ -281,12 +281,6 @@ mod tests {
                 rt.frame(0.016);
             }
         }
-        fn focused_key(rt: &rune::Runtime<ScopeApp>) -> Option<String> {
-            rt.elements()
-                .into_iter()
-                .find(|el| el.focused)
-                .and_then(|el| el.key)
-        }
 
         let mut rt = rune::Runtime::new(
             ScopeApp::default(),
@@ -354,9 +348,9 @@ mod tests {
         click_key(&mut rt, "outside-btn");
         assert_eq!(rt.state.outside_clicks, 0);
         press_key(&mut rt, rune::Key::Tab);
-        assert_eq!(focused_key(&rt).as_deref(), Some("modal-b"));
+        assert_eq!(rt.presented_focus_key(), Some("modal-b"));
         press_key(&mut rt, rune::Key::Tab);
-        assert_eq!(focused_key(&rt).as_deref(), Some("modal-a"));
+        assert_eq!(rt.presented_focus_key(), Some("modal-a"));
 
         // Host-scoped modal (`El::modal_scope`): only "dialog-host" is inert; "outside-btn" stays live.
         rt.update(|s, _| s.scoped = true);
@@ -379,9 +373,9 @@ mod tests {
         click_key(&mut rt, "modal-a");
         assert_eq!(rt.state.modal_clicks, 1);
         press_key(&mut rt, rune::Key::Tab);
-        assert_eq!(focused_key(&rt).as_deref(), Some("modal-b"));
+        assert_eq!(rt.presented_focus_key(), Some("modal-b"));
         press_key(&mut rt, rune::Key::Tab);
-        assert_eq!(focused_key(&rt).as_deref(), Some("modal-a"));
+        assert_eq!(rt.presented_focus_key(), Some("modal-a"));
     }
 
     #[test]

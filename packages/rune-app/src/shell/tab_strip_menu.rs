@@ -241,13 +241,6 @@ mod tests {
         rt.key_up(event);
     }
 
-    fn focused_key(rt: &Runtime<State>) -> Option<String> {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.focused)
-            .and_then(|e| e.key)
-    }
-
     fn narrow_runtime(touch: bool, size: (f32, f32)) -> Runtime<State> {
         let mut state = crate::init();
         fixture(&mut state);
@@ -288,7 +281,7 @@ mod tests {
             click(&mut rt, "notification-history-close");
             assert!(!notifications::history_open(&rt.state));
             assert_eq!(
-                focused_key(&rt).as_deref(),
+                rt.presented_focus_key(),
                 Some(TRIGGER),
                 "closing notification history while collapsed must return focus to overflow trigger"
             );
@@ -321,20 +314,20 @@ mod tests {
 
         assert!(rt.find("notification-bell-badge").is_some());
         assert!(rt.a11y_json().contains("More actions · 1 unread"));
-        assert_eq!(focused_key(&rt).as_deref(), Some(TRIGGER));
+        assert_eq!(rt.presented_focus_key(), Some(TRIGGER));
 
         press_key(&mut rt, Key::Down);
         assert!(rt.state.shell.tab_strip_menu_open);
-        assert_eq!(focused_key(&rt).as_deref(), Some(ITEM_PREFERENCES));
+        assert_eq!(rt.presented_focus_key(), Some(ITEM_PREFERENCES));
         assert!(rt.a11y_json().contains("Notification History · 1 unread"));
 
         press_key(&mut rt, Key::Escape);
         assert!(!rt.state.shell.tab_strip_menu_open);
-        assert_eq!(focused_key(&rt).as_deref(), Some(TRIGGER));
+        assert_eq!(rt.presented_focus_key(), Some(TRIGGER));
 
         press_key(&mut rt, Key::Up);
         assert!(rt.state.shell.tab_strip_menu_open);
-        assert_eq!(focused_key(&rt).as_deref(), Some(ITEM_REMOTE));
+        assert_eq!(rt.presented_focus_key(), Some(ITEM_REMOTE));
     }
 
     #[test]

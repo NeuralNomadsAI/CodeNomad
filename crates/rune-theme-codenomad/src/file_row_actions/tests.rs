@@ -107,12 +107,6 @@ fn focus(rt: &mut Runtime<App>, key: &str) {
     rt.frame(0.0);
     deliver(rt)
 }
-fn focused(rt: &Runtime<App>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.focused)
-        .and_then(|e| e.key)
-}
 
 #[test]
 fn compact_file_overflow_opens_with_only_an_unavailable_action() {
@@ -138,7 +132,7 @@ fn compact_file_overflow_opens_with_only_an_unavailable_action() {
         rt.frame(0.0);
     }
     deliver(&mut rt);
-    assert_eq!(focused(&rt).as_deref(), Some("files:item:disabled"));
+    assert_eq!(rt.presented_focus_key(), Some("files:item:disabled"));
     assert!(rt.state.menus.is_open("files"));
     assert!(rt.state.events.is_empty());
 }
@@ -216,7 +210,7 @@ fn focused_secondary_moves_to_trigger_and_back_while_pin_stays() {
             .map(|e| e.rect)
             .collect::<Vec<_>>()
     );
-    assert_eq!(focused(&rt).as_deref(), Some("files:trigger"));
+    assert_eq!(rt.presented_focus_key(), Some("files:trigger"));
     rt.update(|s, tx| {
         s.width = 220.0;
         update(s, tx)
@@ -228,14 +222,14 @@ fn focused_secondary_moves_to_trigger_and_back_while_pin_stays() {
         rt.state.width,
         30.0 + natural_width(&rt.state.actions)
     );
-    assert_eq!(focused(&rt).as_deref(), Some("files:inline:open"));
+    assert_eq!(rt.presented_focus_key(), Some("files:inline:open"));
     focus(&mut rt, "files:pinned:pin");
     rt.update(|s, tx| {
         s.width = 80.0;
         update(s, tx)
     });
     rt.frame(0.0);
-    assert_eq!(focused(&rt).as_deref(), Some("files:pinned:pin"));
+    assert_eq!(rt.presented_focus_key(), Some("files:pinned:pin"));
 }
 #[test]
 fn compact_secondaries_are_unmounted_and_hidden_from_accessibility() {
@@ -271,13 +265,20 @@ fn compact_secondaries_are_unmounted_and_hidden_from_accessibility() {
                 .any(|(_, n)| n.author_id().is_some_and(inactive))
         );
         focus(&mut rt, absent);
-        assert_ne!(focused(&rt).as_deref(), Some(absent));
+        assert_ne!(
+            rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key)
+                .as_deref(),
+            Some(absent)
+        );
         focus(&mut rt, "files:pinned:pin");
         let tab = KeyEvent::from(Key::Tab);
         rt.key(tab.clone());
         rt.key_up(tab);
         rt.frame(0.0);
-        assert_eq!(focused(&rt).as_deref(), Some(expected));
+        assert_eq!(rt.presented_focus_key(), Some(expected));
         assert!(rt.state.events.is_empty());
     }
 }
@@ -309,7 +310,7 @@ fn menu_remains_open_on_resize_then_focus_returns_to_inline() {
         rt.state.width,
         30.0 + natural_width(&rt.state.actions)
     );
-    assert_eq!(focused(&rt).as_deref(), Some("files:inline:open"));
+    assert_eq!(rt.presented_focus_key(), Some("files:inline:open"));
 }
 #[test]
 fn disabled_action_is_not_focusable_or_invoked() {
