@@ -108,6 +108,8 @@ while Clear is running; after the window exits, the file contains only
 that page's two addresses. [Persistence](../packages/rune-app/src/workspace/persistence/preview_history.rs)
 compares the page's navigation with the revision recorded when Clear
 started, so a visit made before the result arrives is still saved.
+Closing the desktop window waits up to five seconds for that result before
+[releasing the pages](../packages/rune-app/src/preview/session.rs).
 
 The [preview host](../packages/rune-app/src/preview/history.rs) keeps the
 history of each owned page, including hidden and floating previews.
