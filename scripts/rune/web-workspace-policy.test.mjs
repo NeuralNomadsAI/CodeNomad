@@ -76,6 +76,34 @@ test('mobile Preferences admits only the private read of memory settings',async(
   assert(!await smoke.request(req(origin,'private=fixture','GET','entries')))
   assert(!await workspacePolicy({origin,project}).request(req(origin,'private=fixture')))
 })
+test('mobile Preferences smoke admits only queryless bodyless GET /api/push/status with explicit pushStatus opt-in',async()=>{
+  const p=workspacePolicy({origin,project,smoke:true,mobilePreferences:true,pushStatus:true})
+  const req=({base=origin,cookie='private=fixture',method='GET',route='/api/push/status',raw=null,json=null}={})=>({
+    url:()=>`${base}${route}`,method:()=>method,allHeaders:async()=>({cookie}),
+    postDataBuffer:()=>raw,postDataJSON:()=>json,
+  })
+  assert(await p.request(req()))
+  assert.equal(await p.synthetic(req()),undefined)
+  assert(!await p.request(req({cookie:''})))
+  assert(!await p.request(req(),{allowApi:false}))
+  assert(!await p.request(req({base:'http://localhost:12345'})))
+  assert(!await p.request(req({base:'https://fcm.googleapis.com'})))
+  for(const route of ['/api/push/status?','/api/push/status?a=1','/api/push/status/','/api/push/status/extra','/api/push','/api/push/subscription','/api/push/routes/0123456789abcdef','/api/push/register'])
+    assert(!await p.request(req({route})),route)
+  for(const method of ['HEAD','POST','PUT','PATCH','DELETE'])
+    assert(!await p.request(req({method})),method)
+  for(const method of ['PUT','DELETE'])
+    assert(!await p.request(req({method,route:'/api/push/subscription',raw:Buffer.from('{}'),json:{}})),`${method} subscription`)
+  for(const raw of [Buffer.from('null'),Buffer.from('raw'),Buffer.alloc(0)])
+    assert(!await p.request(req({raw,json:null})))
+  assert(!p.allows('GET','/api/push/status',{}))
+  assert(!p.allows('GET','/api/push/status',null,{query:new URLSearchParams('a=1')}))
+  for(const options of [{},{smoke:true},{mobilePreferences:true},{smoke:true,mobilePreferences:true},
+    {smoke:true,mobilePreferences:true,pushStatus:false},{mobilePreferences:true,subsessions:true},
+    {smoke:true,mobilePreferences:true,androidPrompt:'private Android fixture text'},
+    {smoke:true,mobilePreferences:true,menuPrompt:'fixture prompt'}])
+    assert(!await workspacePolicy({origin,project,...options}).request(req()),JSON.stringify(options))
+})
 test('mobile launcher folder browse admits only bounded GET /api/filesystem reads',async()=>{
   const smoke=workspacePolicy({origin,project,mobilePreferences:true})
   const req=(base,cookie,method='GET',search='?includeFiles=')=>({
