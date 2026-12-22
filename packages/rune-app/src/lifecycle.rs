@@ -26,6 +26,19 @@ pub(crate) fn on_fast_exit() {
     finish_desktop_exit();
 }
 
+pub(crate) fn close_previews(s: &mut crate::State) {
+    // Both Clear and the saved tab need to know which pages still have an owner.
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    {
+        let timeout = std::time::Duration::from_secs(5);
+        if !settings::startup_state::settle_local_change(s, timeout) {
+            workspace::Ui::wait_for_profile_reset(s, timeout);
+        }
+    }
+    workspace::capture_files_mode(s);
+    preview::close_all(s);
+}
+
 pub(crate) fn run_app() {
     platform::titlebar::run(
         AppSpec {
@@ -70,7 +83,7 @@ pub(crate) fn run_app() {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             files::detached::shutdown(s);
             shell::direct::shutdown(s);
-            preview::close_all(s);
+            close_previews(s);
             settings::close(s);
             workspace::finish(s, tx);
             #[cfg(not(target_arch = "wasm32"))]

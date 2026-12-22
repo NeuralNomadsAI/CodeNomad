@@ -304,7 +304,7 @@ With startup restoration enabled, open a page in conversation A and choose
 | Select B in the same tab and leave B in chat. | B, `previewOpen` omitted | B opens in chat. Select A and open its preview to recover its saved address. |
 
 [Switching tabs](../packages/rune-app/src/workspace/state/tabs/activation.rs)
-captures the outgoing tab. [Quitting](../packages/rune-app/src/preview/session.rs)
+captures the outgoing tab. [Quitting](../packages/rune-app/src/lifecycle.rs)
 captures the active tab before releasing the pages. Each
 [capture](../packages/rune-app/src/workspace/state/panel_state.rs) asks whether
 the tab [owns an open preview](../packages/rune-app/src/preview/mod.rs) for

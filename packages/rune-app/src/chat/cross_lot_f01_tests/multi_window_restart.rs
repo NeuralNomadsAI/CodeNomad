@@ -177,7 +177,7 @@ fn quitting_during_a_sibling_clear_restores_only_a_newer_workspace_revision() {
             crate::workspace::capture(&mut s);
         }
         // Quit before another UI poll can consume the result.
-        crate::preview::close_all(&mut s);
+        crate::lifecycle::close_previews(&mut s);
         crate::workspace::finish(&mut s, &mut tx);
         drop((s, owner, other, main));
 
