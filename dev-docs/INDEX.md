@@ -53,6 +53,7 @@ start at the last result you can confirm.
 - [History queries](SESSION_HISTORY_QUERIES.md): bounded search, counts and cleanup queries.
 - [History navigation](SESSION_HISTORY_NAVIGATION.md): structural indexes and anchor windows.
 - [Text display bounds](TEXT_DISPLAY_BOUNDS.md): rendering windows for long text and tool output.
+- Shell cards: [the agent's command appears before its output](TEXT_DISPLAY_BOUNDS.md#the-shell-card-shows-only-the-command). For a [command sent from the composer](PROMPT_DELIVERY.md#did-the-shell-command-run), trace the attempt ID.
 - [Pruning RPC](SESSION_PRUNING_RPC.md): narrow native integration and packaging.
 - [Pruning safety](SESSION_PRUNING_SAFETY.md): transactional authorization, identity and replay contracts.
 

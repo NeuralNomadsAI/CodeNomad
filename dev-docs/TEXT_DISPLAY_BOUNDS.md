@@ -84,17 +84,65 @@ Retained inline image sources share a 256 KiB encoded budget per message
 previews admit up to 5 MiB, 8,192 pixels per side and
 8 Mi pixels total. Admission checks dimensions before handing bytes to the
 decoder, including native AVIF still headers and Web AVIF sequence dimensions
-(`crates/codenomad-client/src/files/images/admission.rs`). Live output buffers
-for expanded root running shell/bash cards retain up to 256 KiB from the tail
-per card across at most 8 cards, trimming on UTF-8 and ANSI escape boundaries. While
-the command runs, the card shows the newest part that fits the tool limit
-(`crates/codenomad-client/src/background_shells.rs`,
-`packages/rune-app/src/chat/tools/live_shell.rs`).
+(`crates/codenomad-client/src/files/images/admission.rs`).
 
-Tool output scrolls inside its card above 15 lines (30 for file edits). Shell output
-shows up to 30 lines within 45% of the window height, never less than 15, and follows
-the newest line while the command runs (`shell_output_pane` in
-`crates/rune-theme-codenomad/src/tool_card.rs`).
+## The Shell card shows only the command
+
+Start with an expanded `bash` or `shell` call in the main transcript.
+The [renderer](../packages/rune-app/src/chat/tools/render/body.rs) uses
+live text for the agent's top-level cards. Nested calls and
+[composer `!` commands](PROMPT_DELIVERY.md#did-the-shell-command-run)
+use their own output.
+
+In the [live output tests](../packages/rune-app/src/chat/tools/live_shell/tests.rs),
+the `$ cargo test` card receives `metadata.shellID = sh_42`. Its first
+live line is visible while the tool's `output` is empty and `metadata.output`
+is absent. The display keeps the text separately.
+
+1. **Check the cursor.** [`LiveShells::poll`](../packages/rune-app/src/chat/tools/live_shell.rs)
+   reads `sh_42` in `/repo` from cursor `0`. If the first read is missing,
+   check `can_poll`: the [conversation must be shown](../packages/rune-app/src/timeline/lifecycle.rs),
+   with live history attached, the stream online and the phase Ready or
+   Streaming. Check the session directory and shell ID on the running call.
+   The first reply supplies `LIVE_STEP_ONE` and cursor `14`. The next
+   request uses `14`. Both lines appear after `LIVE_STEP_TWO` arrives.
+2. **Check the handoff.** `session.tool.success` stops reads. In this
+   test the final text is still pending, so both live lines remain.
+   When the completed message supplies `FINAL_DONE` along with those lines,
+   [`output_with_live`](../packages/rune-app/src/chat/tools/shell.rs)
+   prefers the native output. The count of `LIVE_STEP_ONE` stays unchanged
+   and `reconcile_authoritative` releases the live buffer.
+3. **If requests stop early**, compare `$ sleep 30`. Collapsing the card
+   stops reads. Reopening it resumes at cursor `11`. A `404` then marks
+   that entry unavailable. The command and retained `FIRST_LINE` remain
+   available to the renderer. Compare the
+   [retry policy](CACHE_REFRESH_CONVENTIONS.md#implementations-and-limits)
+   for transient failures.
+
+### Which part of a long command is visible?
+
+In `output_over_the_display_limit_keeps_the_newest_line_visible`, the
+[fixture](../packages/rune-app/src/chat/tools/live_shell/tests.rs) inserts
+460 lines followed by `LATE_MARK` into the live buffer. Check the
+accessibility tree for both `$ cargo test` and `LATE_MARK`.
+
+- **Retention.** The display keeps up to 256 KiB from the tail per card
+  across at most eight cards. The [client](../crates/codenomad-client/src/background_shells.rs)
+  trims on UTF-8 and ANSI escape boundaries. [Copy](../packages/rune-app/src/chat/tools/clipboard.rs)
+  uses the retained live text when native output is empty.
+- **Text.** [`LiveShells::tail`](../packages/rune-app/src/chat/tools/live_shell.rs)
+  reserves room for the command and separator in the [tool budget](#bounds).
+  It uses the remainder as a byte cap on the newest live text. After a
+  cut, it skips through the first newline if nonblank text follows.
+  [Search](../packages/rune-app/src/chat/document.rs) can raise the budget.
+  Final native output goes through the ordinary [text window](../packages/rune-app/src/chat/document/text_window.rs).
+- **Scrolling.** The [output section](../packages/rune-app/src/chat/tools/render/output_section.rs)
+  asks the pane to follow the bottom of the rendered text while the
+  command runs unless the card is the active search hit. Scrolling up lets
+  the reader stay put. [`shell_output_pane`](../crates/rune-theme-codenomad/src/tool_card.rs)
+  clamps 45% of the window height between the ordinary tool and file edit
+  limits (`tool_lines(15)` and `tool_lines(30)`). The number of visible
+  lines depends on the text style.
 
 ## Agent conventions
 
