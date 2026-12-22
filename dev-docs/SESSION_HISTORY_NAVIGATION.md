@@ -379,9 +379,10 @@ If reconnection takes the reader back to an old message, compare two tests:
 
 Before sending, the [private OpenCode probe](../packages/rune-app/tests/probes/real_history.rs)
 waits for the reader to install the live window. A preview can already
-contain all 200 rows. At the top of each page, the [wheel gesture](../packages/rune-app/tests/probes/native_store.rs)
-must start paging. Check the first row against the stored history at
-indices 216, 32 and 0, then wait for the live window again after **Latest**.
+contain all 200 rows. Before each older page, the [wheel gesture](../packages/rune-app/tests/probes/native_store.rs)
+at the top must start paging. Check that the overlapping row stays in
+place and that the pages start at indices 216, 32 and 0 in the stored
+history. Wait for the live window again after **Latest**.
 
 Both this probe and the [recovery probe](../packages/rune-app/tests/probes/recovery.rs)
 start above the bottom, verify that Send reaches the end, then scroll back
