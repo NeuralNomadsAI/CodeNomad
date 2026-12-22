@@ -174,7 +174,7 @@ fn running_shell_streams_live_output_from_shell_id_and_replaces_without_duplicat
                 "type":"assistant","id":"m1","time":{"completed":25},"content":[
                     {"type":"tool","id":"b1","name":"bash","time":{"ran":10,"completed":20},
                      "state":{"status":"completed","input":{"command":"cargo test"},
-                              "output":"LIVE_STEP_ONE\nLIVE_STEP_TWO\nFINAL_DONE\n"}}
+                              "content":[{"type":"text","text":"LIVE_STEP_ONE\nLIVE_STEP_TWO\nFINAL_DONE\n"}]}}
                 ]
             }))
             .unwrap()
