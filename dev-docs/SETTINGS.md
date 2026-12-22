@@ -114,7 +114,9 @@ rereads both values. A stale notification leaves the live draft eligible
 for saving. If the read fails, [writes stay blocked](../packages/rune-app/src/platform/storage/native/windows/tests.rs).
 **Retry** applies the same policy again, because the watcher reports each
 change once. It keeps the revisions of the first attempt, so text typed since
-the clear is saved.
+the clear is saved. If the window had already accepted that generation while
+restoration was off, its content is marked for saving once the preference is
+read again, through **Retry** or a repeated notification.
 
 Repairing an unreadable preference within the same generation reloads the
 existing files. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)

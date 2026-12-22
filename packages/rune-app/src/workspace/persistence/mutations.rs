@@ -89,7 +89,13 @@ impl Persistence {
                 }
             }
             Some(Ok(ProfileUpdate::Reload)) => {
-                self.unapplied_policy = None;
+                // Resume this policy after the load: it may still have open content to rearm.
+                if self.profile_policy.is_none() {
+                    self.profile_policy = self
+                        .unapplied_policy
+                        .as_ref()
+                        .map(|unapplied| unapplied.policy.clone());
+                }
                 // Keep all writers idle until poll_load delivers the saved data.
                 self.mutating = false;
                 self.mutation_baseline = None;
@@ -132,14 +138,23 @@ impl Persistence {
         let Some(policy) = self.profile_policy.take() else {
             return false;
         };
-        let unapplied = self.unapplied_policy.take();
+        let unapplied = self
+            .unapplied_policy
+            .take()
+            .filter(|failed| failed.policy.generation == policy.generation);
         if !store.needs_profile_policy(&policy) {
+            // A reload already turned restoration on, but this window still suppresses the
+            // content it kept open when it accepted the generation.
+            if unapplied.is_some() && policy.reactivated && self.cleared_revision.is_some() {
+                self.rearm_live_state(documents, outlines);
+                self.reactivated = true;
+                wake();
+                return true;
+            }
             return false;
         }
         self.begin_startup_mutation(revision, preview_revision, documents, outlines);
-        if let Some(failed) = unapplied
-            && failed.policy.generation == policy.generation
-        {
+        if let Some(failed) = unapplied {
             self.mutation_baseline = failed.baseline;
             self.preview_history_base = failed.preview_history_base;
         }
