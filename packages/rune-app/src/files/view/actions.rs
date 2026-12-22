@@ -163,12 +163,10 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                     .as_mut()
                     .filter(|ui| owns(ui, &directory, &path))
                     .and_then(|ui| ui.toggle_preview(&directory, &path));
-                if opened.is_some() {
-                    s.notifications.supersede_navigation();
-                }
                 match opened {
                     Some(true) => finish_open_preview(s, tx),
                     Some(false) => {
+                        s.notifications.supersede_navigation();
                         if was_detached {
                             #[cfg(any(
                                 target_os = "windows",
