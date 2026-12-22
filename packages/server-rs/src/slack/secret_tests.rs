@@ -226,6 +226,80 @@ fn foreign_or_corrupt_protected_records_fail_closed_without_overwriting_disk() {
     assert_eq!(fs::read(&file).unwrap(), foreign_json);
 }
 
+#[tokio::test]
+async fn put_config_rejects_partial_or_metadata_on_locked_store_and_recovers_on_full_replacement() {
+    use super::tests::{VALID_APP_TOKEN, VALID_BOT_TOKEN, call_slack_route, setup};
+    use crate::auth_types::Principal;
+    use axum::http::{Method, StatusCode as Status};
+    use tokio_util::sync::CancellationToken;
+
+    let h = setup("locked-recovery").await;
+    let keychain = Arc::new(SimulatedScopedKeychain::default());
+    let file = h.data_dir.join("slack-bridge.json");
+    let foreign_json = serde_json::to_vec(&json!({
+        "version": 1,
+        "botTokenProtected": { "scheme": "windows-dpapi", "ciphertext": "Zm9yZWlnbg==" },
+        "appTokenProtected": { "scheme": "macos-keychain", "service": MACOS_KEYCHAIN_SERVICE, "account": "app-token:missing" },
+        "teamId": "T01234567",
+        "botUserId": "U0BOT1234",
+        "enabled": true,
+        "autoMirrorNewThreads": false
+    }))
+    .unwrap();
+    fs::create_dir_all(&h.data_dir).unwrap();
+    fs::write(&file, &foreign_json).unwrap();
+    h.app.slack.set_test_secret_backend(keychain.clone());
+
+    // Metadata-only update fails closed with 503 before auth.test and keeps disk intact.
+    let (status, _, _) = call_slack_route(
+        &h.app,
+        Method::PUT,
+        "/api/slack/config",
+        Principal(CancellationToken::new()),
+        false,
+        Some(json!({ "autoMirrorNewThreads": true })),
+    )
+    .await;
+    assert_eq!(status, Status::SERVICE_UNAVAILABLE);
+    assert_eq!(h.sl.auth_test_count.load(Ordering::SeqCst), 0);
+    assert_eq!(fs::read(&file).unwrap(), foreign_json);
+
+    // Replacing only one locked credential still fails closed with 503 before auth.test.
+    let (status, _, _) = call_slack_route(
+        &h.app,
+        Method::PUT,
+        "/api/slack/config",
+        Principal(CancellationToken::new()),
+        false,
+        Some(json!({ "botToken": VALID_BOT_TOKEN })),
+    )
+    .await;
+    assert_eq!(status, Status::SERVICE_UNAVAILABLE);
+    assert_eq!(h.sl.auth_test_count.load(Ordering::SeqCst), 0);
+    assert_eq!(fs::read(&file).unwrap(), foreign_json);
+
+    // Supplying replacement credentials for both locked tokens succeeds and unlocks the store.
+    let (status, _, body) = call_slack_route(
+        &h.app,
+        Method::PUT,
+        "/api/slack/config",
+        Principal(CancellationToken::new()),
+        false,
+        Some(json!({
+            "botToken": VALID_BOT_TOKEN,
+            "appToken": VALID_APP_TOKEN,
+            "enabled": false
+        })),
+    )
+    .await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["configured"], true);
+    assert!(body["lastError"].is_null());
+    assert_eq!(h.sl.auth_test_count.load(Ordering::SeqCst), 1);
+    assert_eq!(h.sl.open_count.load(Ordering::SeqCst), 1);
+    assert_eq!(keychain.count(), 2);
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_dpapi_protects_both_slack_tokens_with_distinct_entropy() {

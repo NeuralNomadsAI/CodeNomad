@@ -515,7 +515,12 @@ impl SlackState {
     ) -> Result<(), StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
-        doc.ensure_unlocked()?;
+        if !has_bot && let Some(reason) = doc.bot_token.lock_error() {
+            return Err(StoreError::Secret(reason));
+        }
+        if !has_app && let Some(reason) = doc.app_token.lock_error() {
+            return Err(StoreError::Secret(reason));
+        }
         let will_have_bot = doc.bot_token.is_present() || has_bot;
         let will_have_app = doc.app_token.is_present() || has_app;
         if will_have_bot != will_have_app {

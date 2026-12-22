@@ -466,7 +466,9 @@ async fn socket_loop(
                                         app.slack.set_running(false);
                                         return;
                                     }
-                                    _ = &mut wake => {}
+                                    _ = &mut wake => {
+                                        rapid_disconnects = 0;
+                                    }
                                     _ = tokio::time::sleep(wait) => {}
                                 }
                             }
