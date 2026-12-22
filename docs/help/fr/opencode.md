@@ -44,7 +44,7 @@ La désactivation retire seulement cette tâche, ce LaunchAgent ou ce service ; 
 1. Dans **Paramètres → OpenCode**, choisissez **Serveur** lorsque des serveurs distants sont configurés (**Cet ordinateur** par défaut), puis choisissez **Vérifier l’état et les mises à jour**.
 2. Pour remplacer les fichiers CLI installés, choisissez **Mettre à jour vers OpenCode {version}** si proposé. Attendez la fin.
 3. Vérifiez l’état du service actif. Utilisez **Redémarrer le service partagé** seulement pour activer volontairement l’installation sélectionnée pour tous les clients connectés.
-4. Pour redémarrer le processus sans rien installer, développez **Dépannage** et choisissez **Redémarrer le service OpenCode**, puis confirmez.
+4. Pour redémarrer le processus sans rien installer, développez **Dépannage** et choisissez **Redémarrer le service OpenCode** pour redémarrer immédiatement.
 
 Sélectionnez un **Serveur** distant enregistré pour gérer son moteur OpenCode, ses mises à jour, son service partagé et **Lancer au démarrage**. Pour choisir l’exécutable, ouvrez CodeNomad sur cet hôte et utilisez sa carte **Binaire OpenCode**. Le niveau de journalisation et les journaux se gèrent également sur cet hôte.
 
@@ -56,7 +56,7 @@ CodeNomad transmet le niveau de journalisation enregistré en démarrant le serv
 | Redémarrer le service | Remplace le processus partagé et interrompt le travail actif de tous les clients OpenCode connectés ; l’historique reste. |
 | Recharger la configuration OpenCode | Conserve le processus. Annule les demandes d’autorisation et formulaires en attente, ferme les terminaux interactifs et peut interrompre le travail actif de tous les clients connectés. Les commandes Shell en arrière-plan continuent de s’exécuter. |
 
-Utilisez **Recharger la configuration OpenCode**, sous **Dépannage** lorsque le service actif le prend en charge, lorsqu’une configuration enregistrée ou un plugin installé reste indisponible. Lisez puis confirmez l’avertissement : le rechargement peut interrompre le travail actif de tous les clients connectés. CodeNomad n’utilisera pas une CLI sélectionnée plus ancienne pour rétrograder un démon actif plus récent.
+Utilisez **Recharger la configuration OpenCode**, sous **Dépannage** lorsque le service actif le prend en charge, lorsqu’une configuration enregistrée ou un plugin installé reste indisponible. L’action démarre immédiatement et peut interrompre le travail actif de tous les clients connectés. CodeNomad n’utilisera pas une CLI sélectionnée plus ancienne pour rétrograder un démon actif plus récent.
 
 ## Environnement de session {#session-environment}
 
