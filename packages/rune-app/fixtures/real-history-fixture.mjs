@@ -80,11 +80,26 @@ try{
         const action=target.pathname.slice('/__real__/'.length)
         let value=stats
         if(action==='expected'){
-          const transfer=(await native.read(`/api/experimental/session/${manifest.sessionID}/export`)).data
-          assert(transfer.messages.length<700,'owned test history bound')
-          value={rows:transfer.messages.map(row=>({id:row.id,body:row.type==='user'?row.text:(row.content??[]).filter(p=>p.type==='text').map(p=>p.text).join('\n')}))}
+          const {messages}=(await native.read(`/api/experimental/session/${manifest.sessionID}/export`)).data
+          assert(messages.length<700,'owned test history bound')
+          assert.deepEqual(messages.slice(0,manifest.seedCount).map(row=>row.id),manifest.seedIDs)
+          stats.storedRows=messages.length
+          let rows=messages
+          if(stats.prompts){
+            const turn=messages.slice(manifest.seedCount)
+            assert.deepEqual(turn.map(row=>row.type),['user','assistant','idle'])
+            const idle=turn[2]
+            assert.equal(idle.outcome,'succeeded')
+            assert(idle.error==null,'unexpected error on the idle marker')
+            // Filtered history omits the successful idle marker retained by export.
+            if(stats.filteredWindow)rows=messages.slice(0,-1)
+          }
+          value={rows:rows.map(row=>({id:row.id,body:row.type==='user'?row.text:(row.content??[]).filter(p=>p.type==='text').map(p=>p.text).join('\n')}))}
         }
         res.setHeader('content-type','application/json');res.end(JSON.stringify(value));return
+      }
+      if(req.method==='POST'&&target.pathname===`/api/workspaces/${workspace.id}/session-history/window`){
+        stats.filteredWindow=Boolean(req.headers['x-codenomad-window-filter'])
       }
       if(req.method==='POST'&&target.pathname===`/workspaces/${workspace.id}/instance/api/session/${manifest.sessionID}/prompt`)stats.prompts++
       if(req.method==='POST'&&target.pathname==='/api/auth/login'){
