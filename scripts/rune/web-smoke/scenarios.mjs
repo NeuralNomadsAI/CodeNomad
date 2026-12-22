@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {now, withBudget} from '../web-budget.mjs'
+import {activateControl} from '../web-chromium.mjs'
 import {writePrivateFile} from '../web-workspace-policy.mjs'
 import {mobileInteraction} from '../web-mobile.mjs'
 import {mobileLive, revokedLauncher} from '../web-live.mjs'
@@ -71,6 +72,26 @@ export async function runSyntheticScene({
       },
     }
   }
+  const mirror = page.locator('[data-rune-a11y]')
+  const conversation = mirror.getByRole('region', {
+    name: messages['settings.voice.conversation.title'],
+    exact: true,
+  })
+  const lastMessage = conversation.getByText('Synthetic message 9998')
+  await conversation.waitFor()
+  await lastMessage.waitFor()
+  const conversationBox = await conversation.boundingBox()
+  assert(
+    conversationBox && conversationBox.width > 0 && conversationBox.height > 0,
+    'Synthetic conversation region must expose drawn bounds',
+  )
+  await page.mouse.move(conversationBox.x + conversationBox.width / 2, conversationBox.y + conversationBox.height / 2)
+  await page.mouse.wheel(0, -1200)
+  const latest = mirror.getByRole('button', {name: messages['rune.latest'], exact: true})
+  await latest.waitFor()
+  await activateControl(page, latest, {touch})
+  await latest.waitFor({state: 'detached'})
+  await lastMessage.waitFor()
   return {earlyRecord: null}
 }
 
@@ -112,10 +133,7 @@ export async function verifyAndMeasureScene({
   assert(canvas.width <= width + 1 && canvas.height <= height + 1, 'Canvas must follow the supplied viewport')
   const snapshot = await page.locator('body').ariaSnapshot()
   if (values.connected) assert(snapshot.includes('Existing answer'), 'The mirror must include the last reply')
-  else {
-    assert(snapshot.includes(messages['rune.latest']), 'Latest control must appear in the real accessibility mirror')
-    assert(snapshot.includes('Synthetic message 9998'), 'Synthetic transcript content must appear in the real accessibility mirror')
-  }
+  else assert(snapshot.includes('Synthetic message 9998'), 'Synthetic transcript content must appear in the real accessibility mirror')
   await writePrivateFile(path.join(out, `${name}-${colorScheme}.aria.yml`), snapshot, outputRootReal)
   if (!values.connected) await page.waitForLoadState('networkidle', {timeout: 30_000})
   const png = await page.screenshot({scale: 'css'})
