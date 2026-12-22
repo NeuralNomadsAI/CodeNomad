@@ -88,29 +88,48 @@ impl Backend {
         if !fence.placement.is_current() {
             return None;
         }
+        let value = self.native_tail(FAST_TAIL_LIMIT).await.ok()?;
+        if !fence.placement.is_current() {
+            return None;
+        }
+        PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
+    }
+
+    async fn native_tail(&self, limit: usize) -> Result<Value> {
         let response = self
             .client
             .get(format!(
                 "{}workspaces/{}/instance/api/session/{}/message",
                 self.base, self.workspace, self.session
             ))
-            .query(&[
-                ("limit", FAST_TAIL_LIMIT.to_string()),
-                ("order", "desc".into()),
-            ])
+            .query(&[("limit", limit.to_string()), ("order", "desc".into())])
             .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
             .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?;
-        let value = read_json_limited(response, history::WINDOW_BYTES)
-            .await
-            .ok()?;
-        if !fence.placement.is_current() {
-            return None;
+            .await?
+            .error_for_status()?;
+        read_json_limited(response, history::WINDOW_BYTES).await
+    }
+
+    /// The history window omits what OpenCode is still writing. Take it from the native tail, or
+    /// leave the page as it is: the text comes back whole when the reply ends.
+    pub(crate) async fn complete_open_reply(&self, page: &mut Page) -> bool {
+        const LIMIT: usize = 4;
+        if page.newer.is_some()
+            || !page
+                .rows
+                .iter()
+                .rfind(|row| row.role == "assistant")
+                .is_some_and(|row| !row.completed)
+        {
+            return false;
         }
-        PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
+        if let Ok(value) = self.native_tail(LIMIT).await
+            && let Ok((native, _)) = history::decode_tail_messages(value, LIMIT)
+        {
+            crate::content::merge_page_if_needed(&native, &mut page.rows);
+            return true;
+        }
+        false
     }
 
     pub async fn page(&self, target: Value) -> Result<Page> {

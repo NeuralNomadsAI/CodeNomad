@@ -56,7 +56,7 @@ impl Reader {
             (self.initial && self.cold_start && cold).then(|| backend.history_fence());
         let initial_window = self.initial_window.take().filter(|_| cold);
         let mut reused = false;
-        let mut window_version = None;
+        let mut native_tail = false;
         let mut cold_fence = None;
         let snapshot = async {
             if let Some(window) = &initial_window
@@ -75,8 +75,7 @@ impl Reader {
                 let (mut page, errors) = backend
                     .read_window(serde_json::json!({"kind":"latest"}))
                     .await?;
-                // Text arriving during the status read below is not in this window.
-                window_version = Some(wire.version.load(SeqCst));
+                native_tail = backend.complete_open_reply(&mut page).await;
                 if let Some(fence) = navigation_fence.as_ref()
                     && !page.rows.is_empty()
                     && wire.history_current(revision)
@@ -107,6 +106,22 @@ impl Reader {
                     .await
                     .map(|page| (page, Default::default()))
             }
+        };
+        let resident = &self.resident;
+        let snapshot = async {
+            let (mut page, errors) = snapshot.await?;
+            // Rows already followed live keep their own text through the merge below.
+            if !historical_target
+                && !preview_tail
+                && !page.rows.iter().any(|row| {
+                    row.role == "assistant"
+                        && !row.completed
+                        && resident.iter().any(|live| live.id == row.id)
+                })
+            {
+                native_tail = backend.complete_open_reply(&mut page).await;
+            }
+            Ok((page, errors))
         };
         let Some(snapshot) = read_fenced(
             backend,
@@ -159,7 +174,7 @@ impl Reader {
                             page,
                             errors,
                             stamp,
-                            window_version,
+                            native_tail,
                             is_quiescent,
                             reused,
                             explicit_endpoint,
@@ -218,7 +233,7 @@ impl Reader {
         mut page: history::Page,
         errors: WindowMetadata,
         stamp: u64,
-        window_version: Option<u64>,
+        native_tail: bool,
         is_quiescent: bool,
         reused: bool,
         explicit_endpoint: bool,
@@ -259,7 +274,6 @@ impl Reader {
                 &mut self.frozen_tools,
             );
         }
-        let raw_overlap = (!is_quiescent).then(|| dedup::OverlapSnapshot::from_rows(&page.rows));
         content::merge_page_if_needed(&self.resident, &mut page.rows);
         dedup::reconcile_owed_synthetics(&self.resident, &mut page, &mut self.owed_synthetics);
         dedup::apply_frozen_tool_end_times(&mut page.rows, &self.frozen_tools);
@@ -275,17 +289,17 @@ impl Reader {
         self.older = page.older.clone();
         self.newer = page.newer.clone();
         self.known = page.rows.iter().map(|r| r.id.clone()).collect();
+        let overlap = (native_tail || !is_quiescent)
+            .then(|| dedup::OverlapSnapshot::from_rows(&page.rows, &self.resident));
         self.replace_resident(page.rows.clone());
+        self.clear_overlap();
+        self.overlap_snapshot = overlap.unwrap_or_default();
         if is_quiescent {
             self.dirty = false;
-            self.clear_overlap();
             self.streaming_reconcile = false;
         } else {
-            let live_version = window_version.unwrap_or_else(|| wire.version.load(SeqCst));
+            let live_version = wire.version.load(SeqCst);
             self.overlap_fence = (live_version > stamp).then_some(live_version);
-            self.overlap_snapshot = raw_overlap
-                .filter(|_| self.overlap_fence.is_some())
-                .unwrap_or_default();
             self.streaming_reconcile = true;
             self.dirty = true;
             self.quiet = Instant::now() + Duration::from_millis(1500);
