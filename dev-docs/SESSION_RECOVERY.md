@@ -666,6 +666,52 @@ removes one payload or makes it oversized. The text and the other attachment
 survive. `attachments_missing` blocks [ordinary Send](../packages/rune-app/src/composer/actions/send.rs)
 so the incomplete draft cannot go out silently.
 
+### What is saved when a desktop window closes during a clear?
+
+Choose **Clear saved startup state**, edit `a.rs`, type a message, open
+another page in the Web preview, then close the window before the result
+arrives. Follow the [shutdown callback](../packages/rune-app/src/lifecycle.rs)
+in order:
+
+1. [`preview::close_all`](../packages/rune-app/src/preview/session.rs) waits
+   up to five seconds for a change this window started, applies its
+   result, records which file and preview are open, then releases the pages.
+   A successful clear keeps the history of pages that still have an owner,
+   and the saved tab reopens its preview only if it was recorded as open.
+   Both steps therefore come before the release.
+2. [`workspace::finish`](../packages/rune-app/src/workspace/persistence/exit.rs)
+   captures the drafts, then writes panel widths, preview history, file
+   drafts and the workspace snapshot. The snapshot holds the unsent messages.
+3. When the snapshot and file drafts are saved or unchanged and no oversized draft
+   remains, the window releases its projects on the server. Otherwise the
+   projects stay registered.
+
+If the clear succeeds in time, the message, the edit and the visit all have
+newer revisions than the clear and are written. Compare the outcome when
+`Persistence::mutating` is still set:
+
+| Data | Result on exit |
+|---|---|
+| Panel widths | Written; this writer has no `mutating` check. |
+| Preview history | [`flush_preview_history`](../packages/rune-app/src/workspace/persistence/preview_history.rs) returns without writing. |
+| File edits | [`flush_file_drafts`](../packages/rune-app/src/workspace/persistence/file_drafts.rs) reports a failure. A [recovery window](../packages/rune-app/src/files/document/recovery.rs) lists each edited file with a **Copy** button for its unsaved text. With no edited file, it shows only the save error. |
+| Workspace and unsent messages | [`flush`](../packages/rune-app/src/workspace/persistence/snapshot.rs) refuses the snapshot. The unsent messages are missing from both the saved state and the recovery window. |
+
+Two paths reach that state. The five-second wait can expire. A change made
+in another window also arrives through
+[`poll_profile_policy`](../packages/rune-app/src/workspace/persistence/mutations.rs),
+whose result is held in `resetting_profile`; shutdown waits only for the
+[command in `startup.flight`](../packages/rune-app/src/settings/startup_state.rs).
+To tell them apart, check which of the two receivers was pending before the
+window closed.
+
+When adding a step to the callback, place it after the results it depends
+on and before the owners it reads are released. `workspace::finish` also
+waits for the command, so a test that calls it alone can pass while the
+pages still have their owners. Call `preview::close_all` before it, as in the [startup fixture](../packages/rune-app/src/settings/view/tests/palettes_startup.rs)
+while Clear is running and the [restore fixture](../packages/rune-app/src/workspace/state/surface_restore_tests.rs)
+for an open preview.
+
 ### Transfer after session deletion
 
 Two closed tabs hold independent drafts for `ses_fail_res`: `closed first`
