@@ -17,7 +17,7 @@ mod background_restore;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod background_restore_tests;
 mod background_watches;
-pub(crate) use background_watches::{backend_has_watch, take_background_attention};
+pub(crate) use background_watches::take_background_attention;
 mod blank_cleanup;
 mod cleanup;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -97,10 +97,12 @@ pub(crate) use lifecycle::{
 };
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
+#[cfg(test)]
+pub(crate) use notification::workspace_notification;
 pub(crate) use notification::{
     Activation, NotificationTarget, can_switch_for_notification, check_notification,
     notification_target, observes_notification, open_notification, owns_notification,
-    switch_tab_for_child, workspace_notification, workspace_notification_for,
+    switch_tab_for_child, workspace_notification_for,
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use observation::poll_cached_notifications;
@@ -331,7 +333,7 @@ pub struct Ui {
     // Bounded in-memory lock registry across tabs (kept out of Snapshot to preserve the v1 client-state-codec schema).
     closed_unconfirmed: Vec<ClosedUnconfirmed>,
     memory_budget: Box<super::memory_budget::Coordinator>,
-    pub(super) background_watches: background_watches::BackgroundWatches,
+    background_watches: background_watches::BackgroundWatches,
 }
 pub(super) const MAX_UNCONFIRMED_LOCKS: usize = super::MAX_DRAFTS;
 struct ClosedUnconfirmed {

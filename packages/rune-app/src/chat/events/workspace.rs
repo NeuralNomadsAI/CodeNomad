@@ -239,15 +239,10 @@ fn uses_workspace_attention(s: &State) -> bool {
     match active_binding {
         Some(binding) => match s.workspace.as_ref() {
             Some(ui) => ui.watches_backend(s, binding),
-            None => launcher.connection.as_ref().is_some_and(|conn| {
-                conn.base == binding.base
-                    && !conn.client.attestation_revoked()
-                    && !conn.client.server_identity_mismatch()
-                    && !binding.client.attestation_revoked()
-                    && !binding.client.server_identity_mismatch()
-                    && conn.client.server_identity() == binding.client.server_identity()
-                    && conn.client.same_connection(&binding.client)
-            }),
+            None => launcher
+                .connection
+                .as_ref()
+                .is_some_and(|conn| conn.same_authority(binding)),
         },
         None => true,
     }

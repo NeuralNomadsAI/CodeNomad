@@ -630,7 +630,7 @@ mod navigation {
         use std::net::{TcpListener, TcpStream};
         use std::sync::{
             Arc,
-            atomic::{AtomicBool, AtomicUsize, Ordering},
+            atomic::{AtomicBool, Ordering},
         };
         use std::time::{Duration, Instant};
 
@@ -638,11 +638,9 @@ mod navigation {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let stop = Arc::new(AtomicBool::new(false));
-            let remote_sse_open = Arc::new(AtomicUsize::new(0));
             let send_done = Arc::new(AtomicBool::new(false));
 
             let stop_srv = stop.clone();
-            let remote_sse_open_srv = remote_sse_open.clone();
             let send_done_srv = send_done.clone();
             let server = std::thread::spawn(move || {
                 for stream in listener.incoming().flatten() {
@@ -664,7 +662,6 @@ mod navigation {
                         .unwrap_or("")
                         .to_owned();
                     if path.starts_with("/api/backends/studio/api/events") {
-                        let open = remote_sse_open_srv.clone();
                         let send = send_done_srv.clone();
                         let stop_sse = stop_srv.clone();
                         std::thread::spawn(move || {
@@ -672,7 +669,6 @@ mod navigation {
                                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n",
                             );
                             let _ = stream.flush();
-                            open.fetch_add(1, Ordering::SeqCst);
                             let mut sent = false;
                             while !stop_sse.load(Ordering::SeqCst) {
                                 if !sent && send.load(Ordering::SeqCst) {
@@ -712,12 +708,7 @@ mod navigation {
                             r#"{"apiContract":1,"serverId":"home"}"#.to_owned(),
                         )
                     } else if path.contains("/instance/api/session/active") {
-                        (String::new(), r#"{"data":{}}"#.to_owned())
-                    } else if path.contains("/api/session/active") {
-                        (
-                            String::new(),
-                            r#"{"active":[],"incomplete":false}"#.to_owned(),
-                        )
+                        (String::new(), r#"{"data":{},"paginated":true}"#.to_owned())
                     } else if path.contains("/instance/api/session/session") {
                         (
                             String::new(),
@@ -770,19 +761,21 @@ mod navigation {
             let remote = bind_chat(&mut s, "remote-project");
             // Switch back to Tab 0 ("home") so the "Studio" remote tab is parked in background.
             workspace::select_index(&mut s, 0, &mut Tx::default());
-            let sse_before = remote_sse_open.load(Ordering::SeqCst);
             s.notifications.record();
             set_focus_for_test(&mut s, false);
 
             // Sync the background watch for "Studio" while Tab 0 ("home") stays active.
             workspace::poll(&mut s, 1.0, &mut Tx::default());
             let connect_deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < connect_deadline
-                && remote_sse_open.load(Ordering::SeqCst) == sse_before
-                && remote_sse_open.load(Ordering::SeqCst) == 0
-            {
+            let connected = |s: &State| {
+                s.workspace
+                    .as_ref()
+                    .is_some_and(workspace::Ui::background_watches_connected)
+            };
+            while Instant::now() < connect_deadline && !connected(&s) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
+            assert!(connected(&s), "background watch must connect to Studio");
             send_done.store(true, Ordering::SeqCst);
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut clock = 1.1;
@@ -828,9 +821,10 @@ mod navigation {
             l.connection = Some(backend_a.clone());
             l.catalogue_watch = Some(watch_a);
         }
-        assert!(workspace::backend_has_watch(&s, &backend_a));
+        let ui = workspace::Ui::new();
+        assert!(ui.watches_backend(&s, &backend_a));
         assert!(
-            !workspace::backend_has_watch(&s, &backend_b),
+            !ui.watches_backend(&s, &backend_b),
             "a watch on server A must not claim coverage for server B"
         );
 

@@ -28,7 +28,7 @@ fn other_same_backend_healthy_stream(
 
 fn entry_workspace_attention(s: &State, ui: &Ui, index: usize) -> bool {
     match ui.entries[index].binding.as_ref() {
-        Some(binding) => super::background_watches::backend_has_watch_in(s, Some(ui), binding),
+        Some(binding) => ui.watches_backend(s, binding),
         None => s
             .screen
             .launcher()

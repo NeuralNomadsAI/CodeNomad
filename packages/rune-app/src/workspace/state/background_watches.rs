@@ -25,10 +25,16 @@ impl BackgroundWatches {
             self.watches.clear();
             return;
         }
+        // Every relay goes through the local host, so only the host's own sign-in expiry stops
+        // the other servers' watches. An expired remote server leaves them running.
         let Some(launcher_conn) = s.screen.launcher().and_then(|l| {
-            (!l.authentication_required)
-                .then(|| l.catalogue_watch.as_ref().and(l.connection.as_ref()))
-                .flatten()
+            let conn = l.connection.as_ref()?;
+            let usable = if l.authentication_required {
+                conn.client.relayed()
+            } else {
+                l.catalogue_watch.is_some()
+            };
+            usable.then_some(conn)
         }) else {
             self.watches.clear();
             return;
@@ -133,29 +139,29 @@ impl BackgroundWatches {
     }
 }
 
-pub(in crate::workspace::state) fn backend_has_watch_in(
-    s: &State,
-    ui: Option<&Ui>,
-    backend: &Backend,
-) -> bool {
-    let launcher_watches = s.screen.launcher().is_some_and(|l| {
-        !l.authentication_required
-            && l.catalogue_watch.is_some()
-            && l.connection
-                .as_ref()
-                .is_some_and(|conn| same_backend_authority(conn, backend))
-    });
-    launcher_watches || ui.is_some_and(|ui| ui.background_watches.watches_backend(backend))
-}
-
 impl Ui {
+    /// Whether a live catalogue watch (launcher or background) covers `backend`.
     pub(crate) fn watches_backend(&self, s: &State, backend: &Backend) -> bool {
-        backend_has_watch_in(s, Some(self), backend)
+        let launcher_watches = s.screen.launcher().is_some_and(|l| {
+            !l.authentication_required
+                && l.catalogue_watch.is_some()
+                && l.connection
+                    .as_ref()
+                    .is_some_and(|conn| same_backend_authority(conn, backend))
+        });
+        launcher_watches || self.background_watches.watches_backend(backend)
     }
-}
 
-pub(crate) fn backend_has_watch(s: &State, backend: &Backend) -> bool {
-    backend_has_watch_in(s, s.workspace.as_ref(), backend)
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn background_watches_connected(&self) -> bool {
+        let watches = &self.background_watches.watches;
+        !watches.is_empty()
+            && watches.iter().all(|item| {
+                item.watch
+                    .as_ref()
+                    .is_some_and(|watch| watch.generation() % 2 == 1)
+            })
+    }
 }
 
 pub(crate) fn take_background_attention(

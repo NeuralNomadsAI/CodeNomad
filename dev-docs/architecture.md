@@ -244,7 +244,7 @@ A saved `ssh: { host }` uses `packages/server-rs/src/previews/ssh.rs` for an on-
 
 A question or completion arrives while another conversation is selected. Start with
 [`uses_workspace_attention`](../packages/rune-app/src/chat/events/workspace.rs)
-and [`backend_has_watch`](../packages/rune-app/src/workspace/state/background_watches.rs)
+and [`Ui::watches_backend`](../packages/rune-app/src/workspace/state/background_watches.rs)
 to check whether that tab's own backend has a live catalogue watch (either the
 launcher watch for the active server or a background server watch).
 

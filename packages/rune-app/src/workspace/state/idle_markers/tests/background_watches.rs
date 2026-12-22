@@ -63,7 +63,7 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
                 continue;
             }
             let body = if path.contains("/api/session/active") {
-                r#"{"active":[],"incomplete":false}"#
+                r#"{"data":{},"paginated":true}"#
             } else {
                 r#"{"data":[]}"#
             };
@@ -130,9 +130,9 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
             }
             let body = if path.contains("/api/session/active") {
                 if child_done_b.load(Ordering::SeqCst) {
-                    r#"{"active":[],"incomplete":false}"#
+                    r#"{"data":{},"paginated":true}"#
                 } else {
-                    r#"{"active":["ses_child"],"incomplete":false}"#
+                    r#"{"data":{"ses_child":{}},"paginated":true}"#
                 }
             } else if path.contains("/session/ses_child") {
                 r#"{"data":{"id":"ses_child","parentID":"ses_parent","title":"Explore","location":{"directory":"/repo-b"}}}"#
@@ -161,18 +161,38 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
 
     let mut ui = Ui::new();
     ui.fixture_hydrate(Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
         tabs: vec![
             Tab::Workspace(Workspace {
+                backend_id: None,
+                server_id: None,
                 folder: "/repo-a".into(),
+                project_name: None,
+                temporary: false,
+                occurrence: 0,
                 workspace_id: Some("ws_a".into()),
                 active_session_id: Some("ses_a".into()),
-                ..Workspace::default()
+                drafts: Default::default(),
+                attachment_drafts: Default::default(),
+                attachment_parts: Default::default(),
+                view: Default::default(),
             }),
             Tab::Workspace(Workspace {
+                backend_id: None,
+                server_id: None,
                 folder: "/repo-b".into(),
+                project_name: None,
+                temporary: false,
+                occurrence: 0,
                 workspace_id: Some("ws_b".into()),
                 active_session_id: Some("ses_parent".into()),
-                ..Workspace::default()
+                drafts: Default::default(),
+                attachment_drafts: Default::default(),
+                attachment_parts: Default::default(),
+                view: Default::default(),
             }),
         ],
         active: Some(0),
@@ -234,6 +254,12 @@ fn background_server_watch_clears_hidden_tab_child_status_without_switching() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(
+        !rt.state.workspace.as_ref().unwrap().entries[1]
+            .idle_markers
+            .active_hydration_needed,
+        "the background watch must finish reading Server B's active sessions"
+    );
     assert_eq!(
         workspace::tab_strip_projection(&rt.state).unwrap().tabs[1].status,
         Some(TabStatus::Working),

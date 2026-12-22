@@ -687,7 +687,14 @@ pub(super) fn apply_hints_for_source(
                     if is_launcher_source {
                         s.session_snapshots.remove_session(&ws_id, &hint.session);
                     }
-                    s.saved_form_drafts.remove_session(&ws_id, &hint.session);
+                    match entry.binding.as_ref().or(source.as_ref()) {
+                        Some(owner) => s.saved_form_drafts.remove_session_on(
+                            &owner.base,
+                            &ws_id,
+                            &hint.session,
+                        ),
+                        None => s.saved_form_drafts.remove_session(&ws_id, &hint.session),
+                    }
                     if let Some(conn) = source.as_ref() {
                         conn.client
                             .remove_session_archived_flag(&ws_id, &hint.session);

@@ -46,7 +46,7 @@ pub(in crate::workspace::state) fn same_host_binding(left: &Backend, right: &Bac
 /// Whether two bindings represent the exact same live connection on the same
 /// server authority.
 pub(in crate::workspace::state) fn same_backend_authority(left: &Backend, right: &Backend) -> bool {
-    same_host_binding(left, right) && left.client.same_connection(&right.client)
+    left.same_authority(right)
 }
 
 /// Whether `entry` may consume catalogue-watch activity hints and stream

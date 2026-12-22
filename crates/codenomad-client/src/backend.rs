@@ -71,6 +71,18 @@ impl Backend {
             .map_or(self.base.as_str(), |at| &self.base[..at])
     }
 
+    /// Whether both bindings are the same live connection to the same trusted server.
+    pub fn same_authority(&self, other: &Self) -> bool {
+        let trusted = |backend: &Self| {
+            !backend.client.attestation_revoked() && !backend.client.server_identity_mismatch()
+        };
+        self.base == other.base
+            && trusted(self)
+            && trusted(other)
+            && self.client.server_identity() == other.client.server_identity()
+            && self.client.same_connection(&other.client)
+    }
+
     pub fn same_session_scope(&self, other: &Self) -> bool {
         self.base == other.base
             && self.workspace == other.workspace
