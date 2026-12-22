@@ -1,5 +1,4 @@
 //! Shared draggable floating-window state and clamping over the application window.
-use crate::layout::Layout;
 use rune::{El, Phase, Tx};
 use std::{cell::Cell, rc::Rc};
 
@@ -46,6 +45,14 @@ pub struct FloatingWindow {
     last_pin: Rc<Cell<Option<LastPin>>>,
     drag: Option<([f32; 2], Option<[f32; 2]>)>,
     resize: Option<ActiveResize>,
+}
+
+fn resolved_width(fallback_width: f32, measured_w: f32) -> f32 {
+    if fallback_width.is_finite() && fallback_width > 0.0 {
+        fallback_width
+    } else {
+        measured_w.max(0.0)
+    }
 }
 
 fn clamp_position(desired: [f32; 2], size: [f32; 2], viewport: [f32; 2], inset: f32) -> [f32; 2] {
@@ -99,17 +106,27 @@ impl FloatingWindow {
         self.position
     }
 
+    fn start_position(&self, fallback: [f32; 2]) -> [f32; 2] {
+        let [fx, fy, fw, _] = self.frame.get();
+        if fw > 0.0 {
+            let [ox, oy] = self.host_origin;
+            [fx - ox, fy - oy]
+        } else {
+            self.last_pin
+                .get()
+                .map(|pin| pin.pinned)
+                .or(self.position)
+                .unwrap_or(fallback)
+        }
+    }
+
     pub fn track_frame<S: 'static>(&self, element: El) -> El {
         let frame = self.frame.clone();
         let last_pin = self.last_pin.clone();
         element.on_layout_tx(move |_: &mut S, rect, tx| {
             frame.set(rect);
             let needs_reclamp = last_pin.get().is_some_and(|pin| {
-                let w = if rect[2] > 0.0 {
-                    rect[2]
-                } else {
-                    pin.fallback_width
-                };
+                let w = resolved_width(pin.fallback_width, rect[2]);
                 let h = rect[3].max(0.0);
                 let reclamped = clamp_position(pin.desired, [w, h], pin.viewport, pin.inset);
                 (reclamped[0] - pin.pinned[0]).abs() > 0.5
@@ -126,17 +143,7 @@ impl FloatingWindow {
     pub fn drag(&mut self, gesture: WindowDrag, tx: &mut Tx) {
         match gesture {
             WindowDrag::Start => {
-                let [fx, fy, fw, _] = self.frame.get();
-                let start = if fw > 0.0 {
-                    let [ox, oy] = self.host_origin;
-                    [fx - ox, fy - oy]
-                } else {
-                    self.last_pin
-                        .get()
-                        .map(|pin| pin.pinned)
-                        .or(self.position)
-                        .unwrap_or([0.0, 0.0])
-                };
+                let start = self.start_position([0.0, 0.0]);
                 self.drag = Some((start, self.position));
                 tx.live_only();
             }
@@ -145,6 +152,10 @@ impl FloatingWindow {
                     tx.live_only();
                     return;
                 };
+                if !dx.is_finite() || !dy.is_finite() {
+                    tx.live_only();
+                    return;
+                }
                 let next = Some([x + dx, y + dy]);
                 if self.position == next {
                     tx.live_only();
@@ -166,11 +177,7 @@ impl FloatingWindow {
                         let raw = [x + dx, y + dy];
                         if let Some(pin) = self.last_pin.get() {
                             let [_, _, fw, fh] = self.frame.get();
-                            let w = if pin.fallback_width > 0.0 && pin.fallback_width.is_finite() {
-                                pin.fallback_width
-                            } else {
-                                fw
-                            };
+                            let w = resolved_width(pin.fallback_width, fw);
                             clamp_position(raw, [w, fh.max(0.0)], pin.viewport, pin.inset)
                         } else {
                             raw
@@ -246,17 +253,8 @@ impl FloatingWindow {
         };
         match gesture {
             WindowResize::Start(edge) => {
-                let [fx, fy, fw, _] = self.frame.get();
-                let start_pos = if fw > 0.0 {
-                    let [ox, oy] = self.host_origin;
-                    [fx - ox, fy - oy]
-                } else {
-                    self.last_pin
-                        .get()
-                        .map(|pin| pin.pinned)
-                        .or(self.position)
-                        .unwrap_or([inset, inset])
-                };
+                let start_pos = self.start_position([inset, inset]);
+                let [_, _, fw, _] = self.frame.get();
                 let start_w = if fw > 0.0 {
                     fw
                 } else {
@@ -330,11 +328,7 @@ impl FloatingWindow {
         inset: f32,
     ) -> [f32; 2] {
         let [_, _, measured_w, measured_h] = self.frame.get();
-        let w = if fallback_width > 0.0 && fallback_width.is_finite() {
-            fallback_width
-        } else {
-            measured_w
-        };
+        let w = resolved_width(fallback_width, measured_w);
         let h = measured_h.max(0.0);
         let desired = self.position.unwrap_or(default_pos);
         let pinned = clamp_position(desired, [w, h], viewport, inset);
@@ -342,7 +336,7 @@ impl FloatingWindow {
             desired,
             pinned,
             viewport,
-            fallback_width: w,
+            fallback_width,
             inset,
         }));
         pinned
@@ -380,7 +374,7 @@ pub fn horizontal_resize_handle<S: 'static>(
     let base = rune::el()
         .key(key)
         .w(4.0)
-        .full_height()
+        .a11y_hidden()
         .cursor(rune::Cursor::ResizeColumn)
         .preserve_focus_on_press(true)
         .touch_drags_at_once()
@@ -617,5 +611,108 @@ mod tests {
                 && (after[1] - (before[1] + 20.0)).abs() <= 1.5,
             "RTL drag right (+dx) must move physically right: before={before:?} after={after:?}"
         );
+    }
+
+    #[test]
+    fn wider_panel_near_right_edge_converges_and_non_finite_drag_is_ignored() {
+        struct WideState {
+            floating: FloatingWindow,
+            fallback_width: f32,
+            renders: Rc<Cell<usize>>,
+        }
+
+        fn wide_view(s: &WideState, _cx: &mut Cx<WideState>) -> El {
+            s.renders.set(s.renders.get() + 1);
+            let [left, top] =
+                s.floating
+                    .pin_in([300.0, 20.0], [400.0, 400.0], s.fallback_width, 12.0);
+            let panel = s
+                .floating
+                .track_frame::<WideState>(col().key("wide-panel").w(260.0).h(100.0));
+            layout::with_overlays(
+                el().w(400.0).h(400.0),
+                vec![panel.pin(Some(left), Some(top), None, None).unmirrored()],
+            )
+        }
+
+        // Panel wider than `fallback_width` near the right edge must settle without relayout loops.
+        let renders = Rc::new(Cell::new(0));
+        let mut floating = FloatingWindow::default();
+        floating.position = Some([300.0, 20.0]);
+        let mut rt = Runtime::new(
+            WideState {
+                floating,
+                fallback_width: 200.0,
+                renders: renders.clone(),
+            },
+            wide_view,
+            (400.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.016);
+        let renders_after_first = renders.get();
+        let active_second = rt.frame(0.016);
+        let active_third = rt.frame(0.016);
+        assert!(
+            (rt.state.floating.frame.get()[2] - 260.0).abs() <= 0.5,
+            "expected tracked panel width 260, got {:?}",
+            rt.state.floating.frame.get()
+        );
+        assert_eq!(
+            renders.get(),
+            renders_after_first,
+            "wider panel must not re-trigger layout after initial frame"
+        );
+        assert!(
+            !active_second && !active_third,
+            "wider panel must settle cleanly: second={active_second} third={active_third}"
+        );
+
+        // When `fallback_width` is 0, measured width still reclamps once and then settles.
+        let zero_renders = Rc::new(Cell::new(0));
+        let mut zero_floating = FloatingWindow::default();
+        zero_floating.position = Some([300.0, 20.0]);
+        let mut zero_rt = Runtime::new(
+            WideState {
+                floating: zero_floating,
+                fallback_width: 0.0,
+                renders: zero_renders.clone(),
+            },
+            wide_view,
+            (400.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        zero_rt.frame(0.016);
+        zero_rt.frame(0.016);
+        let zero_after_reclamp = zero_renders.get();
+        zero_rt.frame(0.016);
+        let zero_settled = zero_rt.frame(0.016);
+        assert_eq!(
+            zero_renders.get(),
+            zero_after_reclamp,
+            "zero-fallback reclamp must converge without extra renders"
+        );
+        assert!(!zero_settled);
+        let zero_rect = zero_rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("wide-panel"))
+            .unwrap()
+            .visible;
+        assert!(
+            (zero_rect[0] - 128.0).abs() <= 1.0,
+            "zero-fallback panel must reclamp using measured width 260 to x=128, got {zero_rect:?}"
+        );
+
+        // Non-finite drag deltas must be ignored without corrupting position.
+        rt.update(|s, tx| {
+            s.floating.position = Some([40.0, 50.0]);
+            s.floating.drag(WindowDrag::Start, tx);
+            s.floating.drag(WindowDrag::Move([f32::NAN, 10.0]), tx);
+            s.floating.drag(WindowDrag::Move([10.0, f32::INFINITY]), tx);
+            s.floating
+                .drag(WindowDrag::Move([f32::NEG_INFINITY, 0.0]), tx);
+        });
+        assert_eq!(rt.state.floating.position(), Some([40.0, 50.0]));
     }
 }
