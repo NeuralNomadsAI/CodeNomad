@@ -103,6 +103,8 @@ impl Reader {
                             let reordered = !history::order_consistent(&self.resident, &page.rows);
                             self.historical = page.newer.is_some();
                             self.fence = stamp;
+                            self.overlap_snapshot = std::mem::take(&mut self.overlap_snapshot)
+                                .renewed(&page.rows, &self.resident);
                             let next_resident = if cancel.is_some() {
                                 std::mem::take(&mut page.rows)
                             } else {
