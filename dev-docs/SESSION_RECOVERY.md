@@ -673,10 +673,12 @@ edit `a.rs`, type a message, open another page in the Web preview, then
 quit before the result arrives. Follow the
 [shutdown callback](../packages/rune-app/src/lifecycle.rs) in order:
 
-1. [`preview::close_all`](../packages/rune-app/src/preview/session.rs) waits
-   up to five seconds for the [local command or a profile change already
-   being applied](../packages/rune-app/src/settings/startup_state.rs).
-   It applies the result, records which file and preview are open, then releases the pages.
+1. `lifecycle::close_previews` waits up to five seconds for a
+   [local command](../packages/rune-app/src/settings/startup_state.rs).
+   With no local command, it waits instead for a
+   [profile change already being applied](../packages/rune-app/src/workspace/state/polling.rs).
+   It applies the result, records which file and preview are open, then
+   [releases the pages](../packages/rune-app/src/preview/session.rs).
    A successful clear keeps the history of pages that still have an owner,
    and the saved tab reopens its preview only if it was recorded as open.
    Both steps therefore come before the release.
@@ -698,8 +700,9 @@ newer revisions than the clear and are written. Compare the outcome when
 | File edits | [`flush_file_drafts`](../packages/rune-app/src/workspace/persistence/file_drafts.rs) reports a failure. A [recovery window](../packages/rune-app/src/files/document/recovery.rs) lists each edited file with a **Copy** button for its unsaved text. With no edited file, it shows only the save error. |
 | Workspace and unsent messages | [`flush`](../packages/rune-app/src/workspace/persistence/snapshot.rs) refuses the snapshot. Text typed during the clear is missing from both the saved state and the recovery window. |
 
-On timeout, check which result was pending: the window's own `startup.flight`
-or a change from another window in `resetting_profile`.
+Inspect the receivers before the wait: `startup.flight` holds the local
+command and `resetting_profile` holds the change from another window.
+Both paths drop their receiver on timeout.
 
 ### Another window starts the clear
 
@@ -718,7 +721,7 @@ can publish its state and rejoin it.
 In the [two-window fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs),
 quit before the next UI poll. The unedited case reopens only A. Editing
 the message during the reset brings back B with the new text. Use
-`preview::close_all` before `workspace::finish` to exercise the wait, as
+`lifecycle::close_previews` before `workspace::finish` to exercise the wait, as
 in the [local clear](../packages/rune-app/src/settings/view/tests/palettes_startup.rs)
 and [open preview](../packages/rune-app/src/workspace/state/surface_restore_tests.rs) tests.
 

@@ -139,7 +139,7 @@ fn restoring_tab_reopens_markdown_scroll_and_web_preview_history() {
 
     // Quitting closes the preview but leaves it recorded as open for the next launch.
     rt.update(|s, tx| {
-        crate::preview::close_all(s);
+        crate::lifecycle::close_previews(s);
         crate::workspace::finish(s, tx);
     });
     let ui = rt.state.workspace.as_ref().unwrap();
