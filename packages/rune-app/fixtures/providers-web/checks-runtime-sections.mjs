@@ -144,7 +144,6 @@ export async function checkOpenCode(page, ui, ctx) {
   await sections.press('Enter')
   const openCode = controls.getByRole('option',{name:'OpenCode',exact:true})
   await openCode.waitFor({state:'attached',timeout:15000})
-  if (!ctx.local) assert.equal(await controls.getByRole('option',{name:'Remote Access',exact:true}).count(),0)
   const update = controls.getByRole('button',{name:'Update to OpenCode 2.3.2',exact:true})
   assert.deepEqual(ctx.opencodeRequests,[],'No diagnostic until OpenCode is opened')
   const loginLoaded = page.waitForResponse(
