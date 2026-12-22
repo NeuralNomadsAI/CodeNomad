@@ -79,7 +79,7 @@ Cihaz dosyalarının okunabilir olması ve ek bütçesine uygun olması gerekir:
 
 Bir beceri seçildiğinde `@query` jetonu kaldırılır ve bir çip eklenir. Gönderme işlemi, OpenCode tarafından gönderilen mesajla birlikte depolanan talimatları değil, ileti düzenleyicisi seçimini temizler. Geçmiş mesajlar beceri etiketlerini korur.
 
-Masaüstünde gönderme, klavye odağını konuşmaya taşır; böylece oklar, sayfa tuşları ve Boşluk konuşmayı kaydırır. Bir karakter yazmak, o karakterle birlikte ileti düzenleyicisine döner. **Diğer eylemler** içindeki **Prompt metnini temizle** (varsayılan **Ctrl/Cmd+K**) ileti düzenleyicisinin taslağını temizler.
+İleti göndermek, yukarı kaydırmış olsanız bile konuşmayı sona döndürür. Masaüstünde gönderme, klavye odağını konuşmaya taşır; böylece oklar, sayfa tuşları ve Boşluk konuşmayı kaydırır. Bir karakter yazmak, o karakterle birlikte ileti düzenleyicisine döner. **Diğer eylemler** içindeki **Prompt metnini temizle** (varsayılan **Ctrl/Cmd+K**) ileti düzenleyicisinin taslağını temizler.
 
 Taslaklar paylaşılan OpenCode mesajları değil, istemci çalışma durumudur. Başlangıçta geri yükleme desteklenen ileti düzenleyicisi durumunu koruyabilir; ancak gönderilmemiş taslak veya eki yedek saymayın ve başka cihazda göründüğünü varsaymayın. Başlangıç verilerini temizlemeden veya geri yüklemesi kapalı istemciyi kapatmadan önce önemli metni kaydedin; bkz. [Masaüstü](desktop.md).
 

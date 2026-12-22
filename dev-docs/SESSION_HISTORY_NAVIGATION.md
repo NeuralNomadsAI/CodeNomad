@@ -331,7 +331,8 @@ Passage restoration uses the top row from the current scroll generation.
 During reflow, either the scroll viewport or the drawn bounds can report
 the new size before layout commits. A temporary bottom clamp during this
 interval keeps the reading anchor. Live
-follow can hold at the start of a long reply; Latest returns to following.
+follow can hold at the start of a long reply; Latest and an accepted local
+send return to following ([`follow_sent`](../packages/rune-app/src/chat/reader/lifecycle.rs)).
 [Window admission](../packages/rune-app/src/timeline/navigation.rs)
 (`input_precedes_admission`) and [automatic rail reveals](../packages/rune-app/src/timeline/navigation/poll.rs)
 (`poll_reveal`) yield to queued Rune UI input.

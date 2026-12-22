@@ -79,7 +79,7 @@ Los archivos del dispositivo deben poder leerse y ajustarse al límite de adjunt
 
 Elegir una habilidad retira el token `@query` y añade una etiqueta. Enviar borra esa selección del editor, no las instrucciones ya almacenadas por OpenCode con el mensaje enviado. Los mensajes históricos conservan las etiquetas de habilidades.
 
-En el escritorio, enviar mueve el foco del teclado a la conversación, de modo que las flechas, las teclas de página y Espacio la desplazan; escribir un carácter vuelve al editor con ese carácter. **Borrar el texto del prompt** en **Más acciones** (por defecto **Ctrl/Cmd+K**) borra el borrador del editor.
+Al enviar un mensaje, la conversación vuelve al final, aunque te hubieras desplazado hacia arriba. En el escritorio, enviar mueve el foco del teclado a la conversación, de modo que las flechas, las teclas de página y Espacio la desplazan; escribir un carácter vuelve al editor con ese carácter. **Borrar el texto del prompt** en **Más acciones** (por defecto **Ctrl/Cmd+K**) borra el borrador del editor.
 
 Los borradores son estado de trabajo del cliente, no mensajes nativos compartidos. La restauración al iniciar puede conservar el estado compatible del editor, pero no trates un borrador o adjunto sin enviar como una copia de seguridad ni supongas que aparece en otro dispositivo. Guarda el texto importante antes de borrar los datos de inicio o cerrar un cliente cuya política de restauración esté desactivada; consulta [Escritorio](desktop.md).
 

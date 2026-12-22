@@ -470,15 +470,7 @@ pub(crate) fn latest_local(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
-    crate::chat::reading::release_long_reply(s);
-    cancel_page(s);
-    crate::timeline::cancel_jump(s);
-    let covered = crate::files::has_preview(s)
-        || crate::git::has_preview(s)
-        || crate::chat::mission_has_reader(s);
-    s.transcript_display
-        .reading_mut()
-        .reset_to_latest(s.revision);
+    release_position(s);
     if let Some(reader) = &mut s.reader
         && (reader.needs_latest() || s.history_error)
     {
@@ -486,7 +478,32 @@ pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
         s.history_error = false;
         s.paging = false;
         tx.instant();
-    } else if covered && let Some(reader) = &mut s.reader {
+    } else {
+        settle_at_tail(s, tx);
+    }
+}
+
+/// Returns to the end after a local send. Sending needs the live end in memory, so this never
+/// reloads history: a reload could drop the message that was just added.
+pub(crate) fn follow_sent(s: &mut State, tx: &mut Tx) {
+    release_position(s);
+    settle_at_tail(s, tx);
+}
+
+fn release_position(s: &mut State) {
+    crate::chat::reading::release_long_reply(s);
+    cancel_page(s);
+    crate::timeline::cancel_jump(s);
+    s.transcript_display
+        .reading_mut()
+        .reset_to_latest(s.revision);
+}
+
+fn settle_at_tail(s: &mut State, tx: &mut Tx) {
+    let covered = crate::files::has_preview(s)
+        || crate::git::has_preview(s)
+        || crate::chat::mission_has_reader(s);
+    if covered && let Some(reader) = &mut s.reader {
         reader.bookmark = Bookmark::Latest;
         reader.pending_scroll = true;
         reader.bookmark_width = 0.0;
