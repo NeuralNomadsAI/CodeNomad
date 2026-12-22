@@ -60,8 +60,9 @@ still blocks another creation. An explicit directory refresh clears that hold.
 2. **Which message?** `send` allocates [the message ID](../crates/codenomad-client/src/prompt.rs)
    before submitting `Command::Prompt`. Once `enqueue_input` accepts it, `PendingSend`
    keeps the original edit and attachments while the editor becomes available for
-   another draft. `Steer` adds an optimistic user row. `Queue` leaves the transcript
-   alone until the service publishes the message.
+   another draft. `Steer` adds an optimistic user row. `Queue` waits for
+   the service to publish the row. Both [return the reader to the end](SESSION_HISTORY_NAVIGATION.md#where-does-the-reader-land-after-send)
+   on local acceptance.
 3. **Can the transport still send?** The [command consumer](../crates/codenomad-client/src/recovery/transport/commands.rs)
    passes the attempt to [`send_prompt`](../crates/codenomad-client/src/recovery/receipts.rs).
    The client bounds the encoded body,
