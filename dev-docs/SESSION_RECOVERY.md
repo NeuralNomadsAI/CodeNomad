@@ -101,19 +101,44 @@ markers.
 
 ### Which server can update a hidden tab?
 
-Leave a parent conversation open in tab B and switch to A while a child
-is working. Record the parent and child markers **before returning to B**.
+Keep tab A selected. Check B's activity marker and completion alert
+**before returning to B**. An activity refresh can clear a Working marker.
+A completion alert also requires a verified event.
 
-- **Same server:** A and B reuse the [same saved connection](../packages/rune-app/src/launcher/saved_server/tests.rs). The launcher keeps its catalogue watch for that server.
-- **Different servers:** [Activation](../packages/rune-app/src/launcher/saved_server/selection.rs) switches the launcher's catalogue watch to A's server, and [`BackgroundWatches`](../packages/rune-app/src/workspace/state/background_watches.rs) keeps one lightweight catalogue watch per distinct non-active server with open workspace tabs on that backend's existing `Http.sse_hub()`. Each watch's hints flow through [`apply_hints_for_source`](../packages/rune-app/src/workspace/state/idle_markers/hints.rs) scoped by [`entry_matches_source`](../packages/rune-app/src/workspace/state/idle_markers/authority.rs), updating B's child markers and tab status while A remains active without touching A's launcher state. Closing the last tab on a background server drops its watch; an auth-expired background watch stops respawning until re-authenticated.
+If both tabs share the [same saved connection](../packages/rune-app/src/launcher/saved_server/tests.rs),
+the launcher keeps its catalogue watch. [Switching servers](../packages/rune-app/src/launcher/saved_server/selection.rs)
+starts a new watch once A is connected. [`BackgroundWatches`](../packages/rune-app/src/workspace/state/background_watches.rs)
+groups the remaining workspace tabs by [live connection](../crates/codenomad-client/src/backend.rs).
+Each group shares one watch on its existing `Http.sse_hub()`. Closing the
+last tab on B's connection drops its watch. If B's authentication expires,
+the registry waits for a fresh connection.
 
-The bound parent's transition to idle also clears its own working marker via [`observe_bound_tab`](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
-Check the [remaining markers](#tab-and-sidebar-activity-markers) separately.
+**B stays Working after a child finishes.** In the [two-server test](../packages/rune-app/src/workspace/state/idle_markers/tests/background_watches.rs),
+B shows `ses_parent`. Wait for B's watch to read active sessions, then
+finish `ses_child`. Follow [`apply_hints_for_source`](../packages/rune-app/src/workspace/state/idle_markers/hints.rs)
+through [`entry_matches_source`](../packages/rune-app/src/workspace/state/idle_markers/authority.rs).
+The child's Working marker clears and B changes from Working to Idle while
+A stays selected. Check the [parent's own marker](#tab-and-sidebar-activity-markers)
+separately.
 
-For a missing completion alert, follow the [background queue](../packages/rune-app/src/shell/notifications/background.rs).
-It drains attention events from both the launcher watch and every active background server watch, pruning pending checks only for a watch whose ID or generation changed. Verify the [target workspace and server](../packages/rune-app/src/workspace/state/notification.rs) via `workspace_notification_for`,
-then the [root session and idle evidence](architecture.md#checking-a-question-or-completion-before-notifying).
-An activity refresh can clear a badge without delivering a completion event.
+**B's main conversation finishes silently.** In the [remote notification test](../packages/rune-app/src/shell/notifications/tests.rs),
+leave the home tab selected and the window unfocused. Once the `Studio`
+watch connects, the fixture sends `session.execution.succeeded` with ID
+`done-bg`. Expect one recorded System notification containing `Studio`
+and `Remote Task`, with the remote tab as its click target.
+
+The [background queue](../packages/rune-app/src/shell/notifications/background.rs)
+reads from the launcher and background watches. A pending check belongs to
+one watch ID and generation. Trace the [workspace on the source server](../packages/rune-app/src/workspace/state/notification.rs)
+through `workspace_notification_for`, then check the [root session and idle evidence](architecture.md#checking-a-question-or-completion-before-notifying).
+The queue checks for a [previous System claim](SETTINGS.md#why-do-two-tabs-produce-one-system-notification)
+before starting the read and again before using its result.
+
+**Only A has a watch.** For a bound hidden tab, [`entry_workspace_attention`](../packages/rune-app/src/workspace/state/observation.rs)
+checks B's own connection. In the [unwatched case](../packages/rune-app/src/shell/notifications/tests.rs),
+the [cached conversation](../packages/rune-app/src/chat/events/workspace.rs)
+handles `done-unwatched` locally. Confirming idle queues `SessionDone`.
+With coverage, the watch handles the event and the local queue stays empty.
 
 ### The hidden tab's own conversation
 
