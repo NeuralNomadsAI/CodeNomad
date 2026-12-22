@@ -61,9 +61,13 @@ fn reveal_viewport(tx: &mut Tx, key: &'static str) {
 /// Permanent inner mode viewport with its own `ScrollBookmark`, bounded minimum height and
 /// automatic outer-panel reveal on focus entry and internal keyboard navigation.
 pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) -> El {
+    // `scroll()` uses `grow(1.0)` (zero `flex_basis`), so match `flex_basis` to `min_h` to
+    // propagate the list floor through nested `pane_column()` wrappers.
+    let min_height = list_min_height();
     bookmark
         .apply::<S>(scroll(), key)
-        .min_h(list_min_height())
+        .flex_basis(min_height)
+        .min_h(min_height)
         .on_focus_within_change_any(move |within, tx| {
             if within {
                 reveal_viewport(tx, key);
