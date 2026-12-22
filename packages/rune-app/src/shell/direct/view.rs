@@ -79,14 +79,37 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
         return;
     }
     let scope = s.input_scope.clone();
-    let anchor = anchor_key(s);
+    let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
     match &s.shell.direct.view {
-        View::Inbox => render_inbox(s, &scope, anchor, output),
-        View::Thread(thread_id) => render_thread(s, thread_id, &scope, anchor, output),
+        View::Inbox => render_inbox(s, &scope, rtl, output),
+        View::Thread(thread_id) => render_thread(s, thread_id, &scope, rtl, output),
     }
 }
 
-fn render_inbox(s: &State, scope: &std::rc::Rc<()>, anchor: &'static str, output: &mut Vec<El>) {
+fn on_drag(
+    scope: &std::rc::Rc<()>,
+) -> impl Fn(&mut State, rune_theme_codenomad::floating_window::WindowDrag, &mut Tx) + 'static {
+    let scope = scope.clone();
+    move |s: &mut State, gesture, tx: &mut Tx| {
+        if s.current_scope(&scope) {
+            s.shell.direct.floating.drag(gesture, tx);
+        }
+    }
+}
+
+fn on_resize(
+    scope: &std::rc::Rc<()>,
+) -> impl Fn(&mut State, rune_theme_codenomad::floating_window::WindowResize, &mut Tx) + Clone + 'static
+{
+    let scope = scope.clone();
+    move |s: &mut State, gesture, tx: &mut Tx| {
+        if s.current_scope(&scope) {
+            theme::resize_width(&mut s.shell.direct.floating, gesture, tx);
+        }
+    }
+}
+
+fn render_inbox(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &mut Vec<El>) {
     s.shell.direct.rendered_last_message.borrow_mut().take();
     let unread_chip =
         crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
@@ -197,7 +220,10 @@ fn render_inbox(s: &State, scope: &std::rc::Rc<()>, anchor: &'static str, output
         },
         body_items,
         s.shell.direct.viewport,
-        anchor,
+        rtl,
+        &s.shell.direct.floating,
+        on_drag(scope),
+        on_resize(scope),
         close,
         None,
     ));
@@ -207,7 +233,7 @@ fn render_thread(
     s: &State,
     thread_id: &str,
     scope: &std::rc::Rc<()>,
-    anchor: &'static str,
+    rtl: bool,
     output: &mut Vec<El>,
 ) {
     let summary = s.shell.direct.threads.iter().find(|t| t.id == thread_id);
@@ -233,6 +259,7 @@ fn render_thread(
         } else {
             s.shell.direct.rendered_last_message.borrow_mut().take();
         }
+        let agent_author = thread_agent_author(&thread.title, thread.label.as_deref());
         let active_ask_id = latest_unanswered_agent_message(thread).map(|m| m.id.as_str());
         if thread.messages.is_empty() {
             vec![theme::status_state::<State>(
@@ -244,7 +271,7 @@ fn render_thread(
             thread
                 .messages
                 .iter()
-                .map(|msg| build_message_card(msg, active_ask_id, sending, scope))
+                .map(|msg| build_message_card(msg, agent_author, active_ask_id, sending, scope))
                 .collect()
         }
     } else if s.shell.direct.thread_error.as_deref() == Some(thread_id) {
@@ -327,7 +354,10 @@ fn render_thread(
         },
         body_items,
         s.shell.direct.viewport,
-        anchor,
+        rtl,
+        &s.shell.direct.floating,
+        on_drag(scope),
+        on_resize(scope),
         close,
         Some(Box::new(screen::action_tx(scope, back_to_inbox))),
     ));
@@ -335,11 +365,17 @@ fn render_thread(
 
 fn build_message_card(
     msg: &DirectMessage,
+    agent_author: &str,
     active_ask_id: Option<&str>,
     sending: bool,
     scope: &std::rc::Rc<()>,
 ) -> El {
     let from_user = msg.sender == Sender::User;
+    let author = if from_user {
+        t("messageItem.speaker.you")
+    } else {
+        agent_author
+    };
     let kind_badge = if from_user {
         None
     } else {
@@ -417,6 +453,7 @@ fn build_message_card(
     theme::message_card(theme::MessageCard {
         id: &msg.id,
         from_user,
+        author,
         kind_badge,
         source_badge,
         body: &msg.text,
@@ -427,6 +464,17 @@ fn build_message_card(
         on_retry,
         choices,
     })
+}
+
+fn thread_agent_author<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
+    label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let trimmed = title.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .unwrap_or_else(|| t("missions.control.execution.agent"))
 }
 
 fn thread_display_title<'a>(title: &'a str, label: Option<&'a str>) -> &'a str {
