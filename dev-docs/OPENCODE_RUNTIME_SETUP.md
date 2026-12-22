@@ -130,6 +130,7 @@ The prefix lock is acquired by exclusive creation. A competing installer receive
 #### The OpenCode update button appeared but the version stayed the same
 
 Follow `/api/opencode/update` on the **server selected in OpenCode settings**.
+For a saved server the host sees `/api/backends/{id}/api/opencode/update`.
 Check `currentVersion` for the installed executable and `daemonVersion` for
 the [running service](#shared-service-actions). The [button](../packages/rune-app/src/settings/opencode/view.rs)
 requires a usable offer: check `canUpgrade`, the binary path and any
@@ -148,6 +149,7 @@ The local trace can show two status GETs across those visits and zero POSTs.
    1 and `opencode-admin`. A saved-server relay uses
    [server attestation](../crates/codenomad-client/src/catalog/meta.rs).
 2. **A second status GET starts on the same visit, but no POST follows.**
+   Check that the second read succeeded and still offers an upgrade.
    Compare the [offer](../packages/rune-app/src/settings/opencode/install.rs)
    at the click with the second response: binary path, installed and offered
    versions, shared or foreign installation and any legacy replacement.
