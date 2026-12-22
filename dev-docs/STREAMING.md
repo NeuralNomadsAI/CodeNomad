@@ -27,7 +27,65 @@ every fragment loses the beginning of a message whose saved part is still empty.
    [history window](../packages/rune-app/src/chat/events/sync.rs) and
    [text deltas](../packages/rune-app/src/chat/events/content.rs) to separate
    handlers. Check the client's emitted `ReaderSync` and `Text` events before
-   tracing a display problem into the renderer.
+   tracing [when the text reaches the view](#a-long-reply-appears-in-bursts).
+
+## A long reply appears in bursts
+
+Follow the same message ID and text ordinal from [dispatch](#follow-one-fragment)
+to the message body and the accessibility tree. In the [Markdown test](../packages/rune-app/src/chat/content_tests.rs)
+`long_streaming_markdown_coalesces_deltas_and_closes_immediately`, compare
+three observations on the fixture clock:
+
+| Input | What to check |
+|---|---|
+| Append `FIRST-RENDER`, then `WAITING-TAIL`, advancing 10 ms after each. | `WAITING-TAIL` appears in the message body first. |
+| Advance another 210 ms. | `WAITING-TAIL` appears in the tree. |
+| Send `TextEvent::End` with `FINAL-TAIL` and advance 10 ms. | The final text appears on that frame. |
+
+**The event is queued, but the body has yet to change.** Check
+[`emit_reader_event`](../crates/codenomad-client/src/recovery/transport/wake.rs).
+The first delta requests an immediate wake. In the [transport tests](../crates/codenomad-client/src/recovery/transport/tests.rs),
+deltas at 1–15 ms share a wake due at 16 ms. Each
+[deferred send](../crates/codenomad-client/src/recovery/reader/events.rs)
+still queues its own event while space remains. A full channel wakes
+the consumer immediately. Compare event counts and wake counts separately.
+
+**The body already contains the fragment.** Check two decisions:
+
+1. **When can the view update?** [`handle_text`](../packages/rune-app/src/chat/events/content.rs)
+   checks the open text part's length **before** the append. If that
+   part already exceeds 10,000 UTF-16 units and the delta extends it,
+   [`apply_text`](../crates/codenomad-client/src/content/text.rs) updates
+   the row first. During the [200 ms interval](../packages/rune-app/src/chat/actions.rs),
+   the handler can mark a visible update pending and return `Step::Skip`.
+   The [event loop](../packages/rune-app/src/chat/events/drain.rs)
+   then leaves the revision unchanged for that event.
+   [`Display::poll`](../packages/rune-app/src/chat/actions/polling.rs)
+   requests a wake at `stream.due`, then advances the stream version
+   when due. `handle_text` bypasses this deferral for the first nonblank
+   text, the timeline excerpt target and `TextEvent::End`. For an excerpt,
+   the revision can advance while long Markdown still waits for the stream version.
+2. **Did the visible text change?** In the [burst test](../packages/rune-app/src/chat/document/streaming_perf_tests.rs),
+   `m-stream` receives 30 deltas between 1.010 and 1.155 seconds with
+   no revision change. The poll at 1.21 adds one revision. After the
+   [50,000-unit prose window](TEXT_DISPLAY_BOUNDS.md#bounds) fills, five
+   further appends change the hidden count while [`prose_for`](../packages/rune-app/src/chat/document/prose_view.rs)
+   reuses the same Markdown prefix. `TextEvent::End` triggers one final
+   build with the same display limit.
+
+If the last lines seem frozen and the hidden count grows, [reveal more](../packages/rune-app/src/chat/document/text_window.rs).
+If the marker is already in the tree but outside the viewport, check
+[scroll ownership](SESSION_HISTORY_NAVIGATION.md#transcript-scroll-ownership).
+With **Hold long assistant replies** enabled, the [long reply test](../packages/rune-app/src/chat/reading/long_reply.rs)
+keeps the start in view until the reader scrolls. **Latest** resumes following.
+
+**The fragment is missing after the queue drains.** Check
+[stream delivery](#if-the-fragment-never-reached-the-reader) and
+[history overlap](#reconstruct-the-overlap). If the [client](../crates/codenomad-client/src/recovery/transport/stream_events.rs)
+records `TextFit::Settlement` for this ordinal, follow
+[the pending text](#a-large-reply-pushes-earlier-text-out-of-the-window). For
+[end-to-end timing](QUALITY.md#choose-a-measurement), record the actual
+arrival and presentation times of the same marker.
 
 ## Reconstruct the overlap
 
