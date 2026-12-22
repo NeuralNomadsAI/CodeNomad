@@ -128,11 +128,31 @@ The host-only disclosure renders a compact status badge (`Ready`, `Error`, `Paus
 
 1. **Bot**: Unconfigured hosts show **Open BotFather** (`https://t.me/BotFather`) and the masked **Bot token** form directly, with terse BotFather instructions behind the `i` button.
 2. **Pair**: Generates a one-time pairing code with a scannable QR code, **Open in Telegram** (`https://t.me/<bot_username>?start=<CODE>`), **Copy link**, and **Copy command** (`/pair <CODE>`).
-3. **Linked Direct threads**: Lists local Direct threads (`GET /api/direct/threads`), defaults **Create dedicated Telegram topic** on for private chats (`PUT /api/telegram/bindings/{threadId}` with `createTopic: true`), and exposes **Open topic** (`https://t.me/<bot_username>/<message_thread_id>`), **Send test** (`POST /api/telegram/test`), and **Unlink** per bound thread.
+3. **Linked Direct threads**: Choose an unbound thread and select **Link thread**. Private chats default to **Create dedicated Telegram topic**. Bound rows offer **Send test** and **Unlink**, plus **Open topic** for a private topic with a valid bot username.
 
 Optional controls (**Enable Telegram bridge**, **Auto-mirror new Direct threads**, **Default chat**, paired chat management, **Replace token**, and **Remove bot**) live inside the collapsed **Advanced** disclosure.
 
-The UI is covered by `packages/rune-app/src/settings/remote/tests/telegram.rs`, verifying host-only visibility (`403`/`404` hides the disclosure), token masking and immediate field wipe, QR/link pairing, thread binding with private topics, test delivery, SSE invalidation, and detached-write handling across Settings close/reopen.
+### Which chat receives a linked thread?
+
+Compare two cases in the [Settings fixtures](../packages/rune-app/src/settings/remote/tests/telegram.rs).
+When `GET /api/direct/threads` fails, `GET /api/telegram/status` can still
+supply existing bindings. The test button for `dth_bound_1` remains available.
+Once the list loads, `dth_dup_a` and `dth_dup_b` share the title `Shared Title`.
+The [picker](../packages/rune-app/src/settings/remote/telegram/threads_view.rs)
+appends the ID to duplicate names. **Link thread** sends the selected ID in
+the binding URL. On refresh, [selection](../packages/rune-app/src/settings/remote/telegram/sync.rs)
+stays with that ID while it remains listed and unbound, otherwise it moves
+to the first available thread.
+
+| Action | How the destination is chosen |
+|---|---|
+| **Link thread** | Use the default chat if still paired, otherwise the first paired chat. In the private-topic fixture, the PUT for `dth_orion_1` carries `chatId: 99001` and `createTopic: true`. |
+| **Send test** on a bound row | The POST supplies `threadId`. The [server resolves the binding](#did-the-topic-bind-to-the-intended-thread), which in this fixture points to chat `99001`, topic `101`. |
+| **Send test** for automatic mirroring | With no bindings, automatic mirroring enabled and a default chat set, this action targets the default chat root. |
+
+After **Unlink**, the thread becomes eligible for selection again. A missing
+picker can mean every listed thread already has a binding. Check the thread
+list and the paired chats before creating another pairing code.
 
 ## Why did the bot ask for a direct reply?
 
