@@ -519,6 +519,34 @@ and [output window](UI_SHELL.md#following-a-background-shell). The server proxy
 allowlists PTY list, get, create, update and delete operations. Attaching an
 interactive terminal requires routes outside that allowlist.
 
+### Why can a root session still offer Explore?
+
+Compare three cases in the [agent picker tests](../packages/rune-app/src/composer/aside_and_focus_tests/selectors.rs).
+Build is a primary agent and Explore is a subagent.
+
+| Session | What the picker offers |
+| --- | --- |
+| Root using Build | Build only |
+| Child using Build | Build and Explore, with a subagent badge on Explore |
+| Root with `Explore` saved as its current agent | Build and Explore. Selecting Explore again requests the native ID `explore`. |
+
+The [picker](../packages/rune-app/src/composer/selectors.rs) checks
+[`active_is_child`](../packages/rune-app/src/workspace/state/idle_markers/api.rs).
+At the root, [`selectable_agents_for`](../packages/rune-app/src/agent/session.rs)
+keeps primary agents and the current agent.
+[`resolve_agent_id`](../crates/codenomad-client/src/prompt_catalogue.rs)
+prefers an exact ID and accepts a display name only when it matches one entry.
+
+To confirm a change, follow the [client requests](../crates/codenomad-client/src/agent_api/actions.rs).
+The client rereads the session and its directory's catalog, checks eligibility,
+posts the exact ID and checks that the session returns that ID. In the
+[HTTP fixture](../crates/codenomad-client/src/agent_api/tests/control_tests.rs),
+the client rejects `Plan` before the POST. The server records `build`,
+`my-Custom_Agent` and `explore`.
+If the choice also changes the model, the agent write can already be
+confirmed when the model write fails. Check the [worker's fresh session
+snapshot](../packages/rune-app/src/agent/worker.rs) before retrying.
+
 ### Which bytes does a line mention send?
 
 Type `@foo#7` with both `dir/foo` and `dir/foo#7` in the

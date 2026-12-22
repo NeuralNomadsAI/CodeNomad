@@ -21,6 +21,7 @@ start at the last result you can confirm.
 | A folder selected in the launcher | [How the directory becomes an open project](PROJECTS.md#opening-a-local-folder) |
 | `POST /api/workspaces` reaches the backend | [How the backend acquires OpenCode after authorizing the folder](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace) |
 | A draft in the empty project | [How Send creates and binds a conversation](PROMPT_DELIVERY.md#first-send-in-a-project-without-a-selected-conversation) |
+| A subagent in the agent picker | [Why a root session can still offer Explore](RUNE.md#why-can-a-root-session-still-offer-explore) |
 | A user message in the transcript | [How the client confirms delivery](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt) |
 | An assistant reply in progress | [How live text joins saved history](STREAMING.md#follow-one-fragment) |
 
