@@ -14,6 +14,36 @@ Direct threads provide a short, human-facing messaging layer above raw session t
 - Schedule carrier sessions (`opencode_wire::is_carrier_session`) and unowned locations are refused.
 - Agents act only through the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
 
+## Why is a conversation missing from Direct?
+
+Open **Direct** and select **All**. The inbox lists threads on the active
+backend. A session gets its first thread when the agent publishes a Direct
+message. The [publish route](../packages/server-rs/src/direct/routes.rs)
+saves each new message, emits `direct.threadUpdated`, then notifies Web Push and the
+[optional Telegram bridge](TELEGRAM_BRIDGE.md).
+
+Follow `ses_orion_a` and `ses_orion_b` in the
+[routing fixture](../packages/server-rs/src/direct/tests.rs). Both publish
+under the label `Orion`. They get different thread IDs. Without a `threadId`,
+[`publish_agent_message`](../packages/server-rs/src/direct/store.rs) reuses
+the thread for the same session, so B's second message goes to B. If B
+explicitly supplies A's thread ID, the server refuses the publication.
+Replying to A sends one prompt to `ses_orion_a`.
+
+If a thread appears only under **All**, check its summary in
+`GET /api/direct/threads`. The [inbox](../packages/rune-app/src/shell/direct/view.rs)
+filters on `needsReply` alone.
+
+| Field | What changes it |
+|---|---|
+| `unreadCount` | Counts agent messages after `lastReadMessageId`. A read receipt advances this position. Saving a new user reply moves it to that reply, even while delivery is pending. |
+| `needsReply` | The latest [question or decision](../packages/server-rs/src/direct/model.rs) in the retained messages keeps the thread in **Needs reply** until a subsequent user reply has status `delivered`. |
+
+An unread status update alone appears only under **All**. A question can
+still need a reply after the unread count drops to zero. In the
+[lost-response case](#did-the-reply-reach-the-session), the question stays
+in **Needs reply** until the retry confirms delivery.
+
 ## User HTTP and SSE contract
 
 Authenticated local callers and paired remote clients (`auth_types::in_catalog`) consume:
