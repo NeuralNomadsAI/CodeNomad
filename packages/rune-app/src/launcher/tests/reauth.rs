@@ -140,7 +140,7 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
 #[test]
 fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace() {
     crate::platform::block_on(async {
-        use tokio::io::AsyncReadExt;
+        use tokio::io::{AsyncBufReadExt, BufReader};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut s = crate::init();
         crate::gallery::shell::fixture(&mut s);
@@ -190,10 +190,12 @@ fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace(
 
         let folder_opened = async {
             loop {
-                let (mut socket, _) = server.accept().await.unwrap();
-                let mut request = vec![0; 4096];
-                let read = socket.read(&mut request).await.unwrap();
-                let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                let (socket, _) = server.accept().await.unwrap();
+                let mut request = String::new();
+                BufReader::new(socket)
+                    .read_line(&mut request)
+                    .await
+                    .unwrap();
                 assert!(!request.contains("before-restart"), "{request}");
                 if request.starts_with("POST /api/workspaces ") {
                     return;
