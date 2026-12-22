@@ -1,4 +1,5 @@
 //! Shared draggable floating-window state and clamping over the application window.
+use crate::layout::Layout;
 use rune::{El, Phase, Tx};
 use std::{cell::Cell, rc::Rc};
 
@@ -7,6 +8,20 @@ pub enum WindowDrag {
     Start,
     Move([f32; 2]),
     End(Option<[f32; 2]>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeEdge {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum WindowResize {
+    Start(ResizeEdge),
+    Move(ResizeEdge, f32),
+    End(ResizeEdge, Option<f32>),
+    Reset,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -18,14 +33,19 @@ struct LastPin {
     inset: f32,
 }
 
+type ActiveResize = (ResizeEdge, [f32; 2], f32, Option<[f32; 2]>, Option<f32>);
+
 #[derive(Clone, Default)]
 pub struct FloatingWindow {
     position: Option<[f32; 2]>,
+    width: Option<f32>,
+    user_dragged: bool,
     host_origin: [f32; 2],
     viewport: [f32; 2],
     frame: Rc<Cell<[f32; 4]>>,
     last_pin: Rc<Cell<Option<LastPin>>>,
     drag: Option<([f32; 2], Option<[f32; 2]>)>,
+    resize: Option<ActiveResize>,
 }
 
 fn clamp_position(desired: [f32; 2], size: [f32; 2], viewport: [f32; 2], inset: f32) -> [f32; 2] {
@@ -43,7 +63,10 @@ fn clamp_position(desired: [f32; 2], size: [f32; 2], viewport: [f32; 2], inset: 
 impl FloatingWindow {
     pub fn reset(&mut self) {
         self.position = None;
+        self.width = None;
+        self.user_dragged = false;
         self.drag = None;
+        self.resize = None;
         self.frame.set([0.0; 4]);
         self.last_pin.set(None);
     }
@@ -135,24 +158,164 @@ impl FloatingWindow {
                     tx.live_only();
                     return;
                 };
-                let next = at
-                    .filter(|[dx, dy]| *dx != 0.0 || *dy != 0.0)
+                let committed = at.filter(|[dx, dy]| {
+                    dx.is_finite() && dy.is_finite() && (*dx != 0.0 || *dy != 0.0)
+                });
+                let next = committed
                     .map(|[dx, dy]| {
                         let raw = [x + dx, y + dy];
                         if let Some(pin) = self.last_pin.get() {
                             let [_, _, fw, fh] = self.frame.get();
-                            let w = if fw > 0.0 { fw } else { pin.fallback_width };
+                            let w = if pin.fallback_width > 0.0 && pin.fallback_width.is_finite() {
+                                pin.fallback_width
+                            } else {
+                                fw
+                            };
                             clamp_position(raw, [w, fh.max(0.0)], pin.viewport, pin.inset)
                         } else {
                             raw
                         }
                     })
                     .or(original);
+                if committed.is_some() {
+                    self.user_dragged = true;
+                }
                 if self.position == next {
                     tx.live_only();
                 } else {
                     self.position = next;
                     tx.instant();
+                }
+            }
+        }
+    }
+
+    /// Resolves width clamped within `[min_width, max_width]` and the available viewport width.
+    pub fn width_in(
+        &self,
+        default_width: f32,
+        min_width: f32,
+        max_width: f32,
+        viewport_w: f32,
+        inset: f32,
+    ) -> f32 {
+        let bound_max = (viewport_w - inset * 2.0).max(0.0).min(max_width);
+        let bound_min = min_width.min(bound_max);
+        self.width
+            .unwrap_or(default_width)
+            .clamp(bound_min, bound_max)
+    }
+
+    pub fn resize_width(
+        &mut self,
+        gesture: WindowResize,
+        default_width: f32,
+        min_width: f32,
+        max_width: f32,
+        inset: f32,
+        tx: &mut Tx,
+    ) {
+        let resolve = |edge: ResizeEdge, start_pos: [f32; 2], start_w: f32, dx: f32, vw: f32| {
+            let vw = if vw > inset * 2.0 {
+                vw
+            } else {
+                start_pos[0] + start_w + inset
+            };
+            let bound_max = (vw - inset * 2.0).max(0.0).min(max_width);
+            let bound_min = min_width.min(bound_max);
+            match edge {
+                ResizeEdge::Right => {
+                    let edge_max = (vw - inset - start_pos[0]).max(bound_min).min(bound_max);
+                    let next_w = (start_w + dx).clamp(bound_min, edge_max);
+                    (start_pos, next_w)
+                }
+                ResizeEdge::Left => {
+                    let right = start_pos[0] + start_w;
+                    let edge_max = (right - inset).max(bound_min).min(bound_max);
+                    let next_w = (start_w - dx).clamp(bound_min, edge_max);
+                    ([right - next_w, start_pos[1]], next_w)
+                }
+            }
+        };
+        let current_viewport_w = || {
+            if self.viewport[0] > 0.0 {
+                self.viewport[0]
+            } else {
+                self.last_pin.get().map(|p| p.viewport[0]).unwrap_or(0.0)
+            }
+        };
+        match gesture {
+            WindowResize::Start(edge) => {
+                let [fx, fy, fw, _] = self.frame.get();
+                let start_pos = if fw > 0.0 {
+                    let [ox, oy] = self.host_origin;
+                    [fx - ox, fy - oy]
+                } else {
+                    self.last_pin
+                        .get()
+                        .map(|pin| pin.pinned)
+                        .or(self.position)
+                        .unwrap_or([inset, inset])
+                };
+                let start_w = if fw > 0.0 {
+                    fw
+                } else {
+                    self.width.unwrap_or(default_width)
+                };
+                self.resize = Some((edge, start_pos, start_w, self.position, self.width));
+                tx.live_only();
+            }
+            WindowResize::Move(_, dx) => {
+                let Some((active_edge, start_pos, start_w, _, _)) = self.resize else {
+                    tx.live_only();
+                    return;
+                };
+                if !dx.is_finite() {
+                    tx.live_only();
+                    return;
+                }
+                let (next_pos, next_w) =
+                    resolve(active_edge, start_pos, start_w, dx, current_viewport_w());
+                let next_pos = Some(next_pos);
+                let next_w = Some(next_w);
+                if self.position == next_pos && self.width == next_w {
+                    tx.live_only();
+                } else {
+                    self.position = next_pos;
+                    self.width = next_w;
+                    tx.instant();
+                }
+            }
+            WindowResize::End(_, at) => {
+                let Some((active_edge, start_pos, start_w, orig_pos, orig_w)) = self.resize.take()
+                else {
+                    tx.live_only();
+                    return;
+                };
+                let (next_pos, next_w) = match at {
+                    Some(dx) if dx.is_finite() && dx != 0.0 => {
+                        let (pos, w) =
+                            resolve(active_edge, start_pos, start_w, dx, current_viewport_w());
+                        (Some(pos), Some(w))
+                    }
+                    _ => (orig_pos, orig_w),
+                };
+                if self.position == next_pos && self.width == next_w {
+                    tx.live_only();
+                } else {
+                    self.position = next_pos;
+                    self.width = next_w;
+                    tx.instant();
+                }
+            }
+            WindowResize::Reset => {
+                self.resize = None;
+                let cleared_width = self.width.take().is_some();
+                let cleared_pos = !self.user_dragged && self.position.take().is_some();
+                if cleared_width || cleared_pos {
+                    tx.instant();
+                } else {
+                    tx.live_only();
                 }
             }
         }
@@ -167,10 +330,10 @@ impl FloatingWindow {
         inset: f32,
     ) -> [f32; 2] {
         let [_, _, measured_w, measured_h] = self.frame.get();
-        let w = if measured_w > 0.0 {
-            measured_w
-        } else {
+        let w = if fallback_width > 0.0 && fallback_width.is_finite() {
             fallback_width
+        } else {
+            measured_w
         };
         let h = measured_h.max(0.0);
         let desired = self.position.unwrap_or(default_pos);
@@ -179,7 +342,7 @@ impl FloatingWindow {
             desired,
             pinned,
             viewport,
-            fallback_width,
+            fallback_width: w,
             inset,
         }));
         pinned
@@ -204,6 +367,36 @@ pub fn drag_surface<S: 'static>(
             };
             on_drag(s, event, tx)
         })
+}
+
+/// Thin pointer/touch edge handle for widening or narrowing a desktop floating window.
+/// Sized to `4 px` so it stays strictly outside the `4..8 px` inner hover-scrollbar thumb band.
+pub fn horizontal_resize_handle<S: 'static>(
+    key: &'static str,
+    edge: ResizeEdge,
+    on_resize: impl Fn(&mut S, WindowResize, &mut Tx) + Clone + 'static,
+) -> El {
+    let on_reset = on_resize.clone();
+    let base = rune::el()
+        .key(key)
+        .w(4.0)
+        .full_height()
+        .cursor(rune::Cursor::ResizeColumn)
+        .preserve_focus_on_press(true)
+        .touch_drags_at_once()
+        .on_drag(move |s, gesture, tx| {
+            let event = match gesture.phase {
+                Phase::Down => WindowResize::Start(edge),
+                Phase::Move => WindowResize::Move(edge, gesture.dx),
+                Phase::Up => WindowResize::End(edge, (!gesture.cancelled()).then_some(gesture.dx)),
+            };
+            on_resize(s, event, tx)
+        })
+        .on_double_press(move |s: &mut S, tx: &mut Tx| on_reset(s, WindowResize::Reset, tx));
+    match edge {
+        ResizeEdge::Left => base.pin(Some(0.0), Some(0.0), None, Some(0.0)).unmirrored(),
+        ResizeEdge::Right => base.pin(None, Some(0.0), Some(0.0), Some(0.0)).unmirrored(),
+    }
 }
 
 #[cfg(test)]
