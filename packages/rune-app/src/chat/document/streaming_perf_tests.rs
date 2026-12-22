@@ -178,7 +178,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
 
     // Once t >= 1.1, Display::poll fires one single 10 Hz tick.
     rt.update(|s, tx| {
-        assert!(Display::poll(s, false, 1.21, tx));
+        assert!(Display::poll(s, false, 1.11, tx));
     });
     assert_eq!(rt.state.revision, rev_before_burst + 1);
 

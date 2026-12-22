@@ -66,8 +66,8 @@ the consumer immediately. Compare event counts and wake counts separately.
    text, the timeline excerpt target and `TextEvent::End`. For an excerpt,
    the revision can advance while long Markdown still waits for the stream version.
 2. **Did the visible text change?** In the [burst test](../packages/rune-app/src/chat/document/streaming_perf_tests.rs),
-   `m-stream` receives 30 deltas between 1.010 and 1.155 seconds with
-   no revision change. The poll at 1.21 adds one revision. After the
+   `m-stream` receives 30 deltas between 1.010 and 1.097 seconds with
+   no revision change. The poll at 1.11 adds one revision. After the
    [50,000-unit prose window](TEXT_DISPLAY_BOUNDS.md#bounds) fills, five
    further appends change the hidden count while [`prose_for`](../packages/rune-app/src/chat/document/prose_view.rs)
    reuses the same Markdown prefix. `TextEvent::End` triggers one final
