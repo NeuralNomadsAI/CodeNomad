@@ -61,6 +61,34 @@ async fn discovery_revokes_issued_authority_when_checkout_is_still_on_disk() {
 }
 
 #[tokio::test]
+async fn git_changes_follow_the_latest_checkout_list_once_per_workspace() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("git-change-projection").await;
+    http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    let sibling = h.add_linked("sibling").await;
+    let changes = || {
+        emit_git_changed(&h.app, &sibling, &sibling, &sibling);
+        let mut directories = Vec::new();
+        while let crate::events::Next::Frame(frame) = h.app.events.pop(&h.events) {
+            let event: Value = serde_json::from_str(&frame).unwrap();
+            if event["type"] == "workspace.filesChanged" {
+                assert_eq!(event["workspaceId"], json!(h.id));
+                directories.push(event["changes"][0]["directory"].clone());
+            }
+        }
+        directories
+    };
+
+    http_read(&h.app, &h.ws, ReadMode::Registered).await.unwrap();
+    assert_eq!(changes(), [json!(sibling)]);
+    http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert_eq!(changes(), [json!(sibling)]);
+    h.native.extra.lock().unwrap().clear();
+    http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert!(changes().is_empty());
+}
+
+#[tokio::test]
 async fn delayed_discovery_cannot_republish_an_older_registration() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("overtaken-discovery").await;
