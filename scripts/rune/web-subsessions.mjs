@@ -5,8 +5,10 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {verifyLoopbackListenerOwner, verifyPrivateFixtureServer} from '../native-fixture-http.mjs'
-import {activateControl, launchOwnedChromium} from './web-chromium.mjs'
+import {launchOwnedChromium} from './web-chromium.mjs'
+import {browseProject} from './web-launcher.mjs'
 import {command, navigatePair} from './web-live.mjs'
+import {createConnectedControls} from './web-smoke/controls.mjs'
 import {
   assertWorktreeTestRoot,
   bundleAssetPaths,
@@ -81,8 +83,9 @@ try {
     targetStartId: attested.targetStartId,
     executablePath: values.executable,
   })
+  const viewport = {width: 1280, height: 860}
   const context = await ownedBrowser.browser.newContext({
-    viewport: {width: 1280, height: 860},
+    viewport,
     deviceScaleFactor: 1,
     colorScheme: 'dark',
     ignoreHTTPSErrors: true,
@@ -193,33 +196,25 @@ try {
 
   // Boot the routed paired session so every API call is policy-checked.
   await page.goto(`${url.origin}/?locale=${values.locale}`, {waitUntil: 'domcontentloaded'})
-  await page.waitForFunction(() => globalThis.__codenomadRuneBoot?.state === 'ready', undefined, {timeout: 60000})
+  await page.waitForFunction(() => ['ready', 'failed'].includes(globalThis.__codenomadRuneBoot?.state), undefined, {timeout: 60000})
+  assert.equal(await page.evaluate(() => globalThis.__codenomadRuneBoot.state), 'ready', 'Shared WASM app must initialize')
+  await page.waitForFunction(() => document.querySelector('[data-rune-a11y] button'), undefined, {timeout: 30000})
 
-  const clickControl = async locator => {
-    await locator.waitFor({state: 'attached'})
-    await locator.scrollIntoViewIfNeeded().catch(() => {})
-    const box = await locator.boundingBox()
-    assert(box && box.width > 0 && box.height > 0, 'Expected visible control bounding box')
-    await activateControl(page, locator, {touch: false, rect: box})
-  }
+  const {press, sessions: sidebar, openSessions, row: treeItem} = createConnectedControls({
+    page,
+    messages,
+    width: viewport.width,
+    height: viewport.height,
+    touch: false,
+    mobile: false,
+    onPress: () => {},
+  })
 
-  // Step 3: Browse to and open the isolated synthetic project folder (admitted via fulfillWorkspaceCreation).
-  const projectBase = path.basename(projectReal)
-  const connectBtn = page.getByRole('button', {name: messages['folderSelection.servers.dialog.connect'], exact: true})
-  const browseBtn = page
-    .getByRole('button', {name: messages['folderSelection.browseMenu.remoteComputer'], exact: true})
-    .or(page.getByRole('button', {name: messages['folderSelection.browseMenu.thisComputer'], exact: true}))
-    .first()
-  await connectBtn.or(browseBtn).first().waitFor({state: 'attached', timeout: 20000})
-  if (await connectBtn.count()) await clickControl(connectBtn)
-  await clickControl(browseBtn)
-  await clickControl(page.getByRole('option', {name: projectBase, exact: true}))
-  await clickControl(page.getByRole('button', {name: messages['directoryBrowser.openCurrent'], exact: true}))
-
-  const sidebar = page.getByRole('region', {name: messages['window.menu.leftPanel'], exact: true})
-  await sidebar.waitFor({state: 'attached'})
+  // Step 3: Connect, browse to and open the isolated synthetic project folder (admitted via fulfillWorkspaceCreation).
+  await press(messages['folderSelection.servers.dialog.connect'])
+  await browseProject(page, messages, projectReal, (target, label, role) => press(label, role, target))
+  await openSessions()
   assert.equal(policy.workspaces.size, 1, 'Expected one admitted private workspace')
-  const treeItem = name => sidebar.getByRole('treeitem', {name, exact: true})
   const expandLabel = messages['sessionList.expand.expandAriaLabel']
   const collapseLabel = messages['sessionList.expand.collapseAriaLabel']
 
@@ -229,7 +224,8 @@ try {
   await treeItem('Linked checkout session').waitFor({state: 'attached'})
   await sidebar.getByText(messages['rune.list_error'], {exact: true}).waitFor({state: 'attached'})
   assert.equal(await treeItem('Linked checkout next page').count(), 0, 'Failed linked continuation must keep first page visible before Retry')
-  await clickControl(sidebar.getByRole('button', {name: messages['sessionList.loadError.retry'], exact: true}))
+  const retryLabel = messages['sessionList.loadError.retry']
+  await press(retryLabel, 'button', sidebar.getByRole('button', {name: retryLabel, exact: true, disabled: false}))
   await treeItem('Linked checkout next page').waitFor({state: 'attached'})
   assert(linkedCursors[1], 'Expected linked continuation cursor')
   assert.deepEqual(linkedCursors, [null, linkedCursors[1], linkedCursors[1]], 'Retry must resume the exact linked cursor')
@@ -240,32 +236,36 @@ try {
     await row.waitFor({state: 'attached'})
     const box = await row.boundingBox()
     assert(box, `Missing bounding box for ${parentTitle}`)
-    const buttons = sidebar.getByRole('button', {name: label, exact: true})
+    const buttons = sidebar.getByRole('button', {name: label, exact: true, disabled: false})
     const count = await buttons.count()
+    const matches = []
     for (let i = 0; i < count; i++) {
       const btn = buttons.nth(i)
       const b = await btn.boundingBox()
-      if (b && Math.abs(b.y + b.height / 2 - (box.y + box.height / 2)) <= Math.max(box.height, 28)) return btn
+      if (b && Math.abs(b.y + b.height / 2 - (box.y + box.height / 2)) <= Math.max(box.height, 28)) matches.push(btn)
     }
-    return null
+    assert(matches.length <= 1, `Ambiguous expand/collapse button for ${parentTitle}: ${matches.length}`)
+    return matches[0] ?? null
   }
 
   const rootExpandBtn = await rowExpander('Existing history', expandLabel)
   assert(rootExpandBtn, 'Root session with sub-session must show an expand chevron on web')
-  await clickControl(rootExpandBtn)
+  await press(expandLabel, 'button', rootExpandBtn)
   await treeItem('Child subsession').waitFor({state: 'attached'})
 
   const childWin = page.waitForResponse(res => res.url().endsWith('/session-history/window') && res.ok() && res.request().postDataJSON()?.sessionID === 'ses_child')
-  await clickControl(treeItem('Child subsession'))
+  void childWin.catch(() => {})
+  await press('Child subsession', 'treeitem', treeItem('Child subsession'))
   assert.equal((await (await childWin).json()).status, 'window')
   await page.waitForFunction(() => document.querySelector('[data-rune-a11y]')?.textContent.includes('Child subsession answer'))
 
   const linkedExpandBtn = await rowExpander('Linked checkout session', expandLabel)
   assert(linkedExpandBtn, 'Linked worktree parent session with sub-session must show an expand chevron on web')
-  await clickControl(linkedExpandBtn)
+  await press(expandLabel, 'button', linkedExpandBtn)
   await treeItem('Linked child subsession').waitFor({state: 'attached'})
   const linkedChildWin = page.waitForResponse(res => res.url().endsWith('/session-history/window') && res.ok() && res.request().postDataJSON()?.sessionID === 'ses_linked_child')
-  await clickControl(treeItem('Linked child subsession'))
+  void linkedChildWin.catch(() => {})
+  await press('Linked child subsession', 'treeitem', treeItem('Linked child subsession'))
   assert.equal((await (await linkedChildWin).json()).status, 'window')
   await page.waitForFunction(() => document.querySelector('[data-rune-a11y]')?.textContent.includes('Linked child answer'))
 
@@ -282,7 +282,8 @@ try {
   assert.equal(await treeItem('Live spawned subagent').count(), 0)
 
   const liveWin = page.waitForResponse(res => res.url().endsWith('/session-history/window') && res.ok() && res.request().postDataJSON()?.sessionID === 'ses_child_live')
-  await clickControl(treeItem('Live renamed subagent'))
+  void liveWin.catch(() => {})
+  await press('Live renamed subagent', 'treeitem', treeItem('Live renamed subagent'))
   assert.equal((await (await liveWin).json()).status, 'window')
   await page.waitForFunction(() => document.querySelector('[data-rune-a11y]')?.textContent.includes('Live subagent answer'))
 
