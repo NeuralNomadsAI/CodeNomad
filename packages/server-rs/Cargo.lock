@@ -415,6 +415,7 @@ dependencies = [
  "rustls-pki-types",
  "same-file",
  "scrypt",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

@@ -477,6 +477,8 @@ pub(super) async fn setup(name: &str) -> TestHarness {
         crate::files::watch::Watches::new(tx),
     ));
     app.telegram.set_test_api_base(Some(format!("http://{tg_addr}")), Some(1));
+    #[cfg(target_os = "macos")]
+    app.telegram.set_test_secret_backend(Arc::new(super::secret_tests::SimulatedKeychain::default()));
 
     let ws_canonical = crate::fs_util::paths::canonicalize(&opened).unwrap();
     app.inner.lock().unwrap().workspaces.push(Workspace {

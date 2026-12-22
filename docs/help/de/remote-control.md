@@ -125,7 +125,7 @@ Die native Telegram-Bridge spiegelt Direct-Kanal-Threads bidirektional zwischen 
 Verwenden Sie **einen dedizierten Telegram-Bot pro CodeNomad-Host**, getrennt von jedem anderen Telegram-Bot oder Relay: Telegram erlaubt nur einen aktiven `getUpdates`-Verbraucher pro Bot-Token, und ein eigener Bot für den Direct-Kanal verhindert Routing-Konflikte.
 
 1. Öffnen Sie auf dem lokalen Host **Einstellungen → Fernzugriff → Telegram**.
-2. Wählen Sie **Bot konfigurieren**, fügen Sie das Bot-Token von BotFather in **Bot-Token** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft das Token bei Telegram, speichert es mit reinen Eigentümerrechten und leert das Feld sofort.
+2. Wählen Sie **Bot konfigurieren**, fügen Sie das Bot-Token von BotFather in **Bot-Token** ein und wählen Sie **Prüfen und speichern**. CodeNomad prüft das Token bei Telegram, speichert es geschützt (Windows DPAPI unter Windows, Anmelde-Schlüsselbund unter macOS oder `0600`-Eigentümerrechte unter Linux) und leert das Feld sofort.
 3. Aktivieren Sie **Telegram-Bridge aktivieren** und wählen Sie **Kopplungscode erstellen**.
 4. Senden Sie den erzeugten Befehl `/pair <CODE>` von einem persönlichen Telegram-Konto (Privatchat oder Forumsthema) an Ihren Bot. Jeder Code gilt **zehn Minuten**, erlaubt **zehn Versuche** und funktioniert **einmal**.
 5. Optional: Wählen Sie einen **Standard-Chat** und aktivieren Sie **Neue Direct-Threads automatisch spiegeln**, um neue Direct-Threads automatisch dorthin zu spiegeln.

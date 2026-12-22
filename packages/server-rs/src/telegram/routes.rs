@@ -51,6 +51,10 @@ fn map_store_error(err: StoreError) -> Error {
     match err {
         StoreError::Invalid(msg) => crate::error(Status::BAD_REQUEST, msg),
         StoreError::NotFound(msg) => crate::error(Status::NOT_FOUND, msg),
+        StoreError::Secret(msg) => {
+            eprintln!("telegram bridge credential store failed: {msg}");
+            crate::error(Status::SERVICE_UNAVAILABLE, &msg)
+        }
         StoreError::Io(detail) => {
             eprintln!("telegram bridge storage failed: {detail}");
             crate::error(Status::SERVICE_UNAVAILABLE, "Telegram bridge storage unavailable")

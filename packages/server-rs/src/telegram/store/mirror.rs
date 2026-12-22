@@ -25,6 +25,7 @@ impl TelegramState {
     ) -> Result<TelegramStatus, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
         if !doc.paired_chats.iter().any(|c| c.chat_id == chat_id) {
             return Err(StoreError::Invalid("chatId must reference a paired Telegram chat"));
         }
@@ -49,6 +50,7 @@ impl TelegramState {
     pub fn remove_binding(&self, thread_id: &str, now_ms: u64) -> Result<TelegramStatus, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
         let mut next = doc.clone();
         next.bindings.retain(|b| b.thread_id != thread_id);
         self.persist(&mut next)?;
@@ -69,12 +71,12 @@ impl TelegramState {
         if !doc.enabled || rt.shutdown.is_cancelled() {
             return Ok(None);
         }
-        let Some(ref bot_token) = doc.bot_token else {
+        let Some(bot_token) = doc.plaintext_token() else {
             return Ok(None);
         };
         Ok(Some(PollSnapshot {
             epoch: rt.config_epoch,
-            bot_token: bot_token.clone(),
+            bot_token: bot_token.to_owned(),
             bot_username: doc.bot_username.clone(),
             last_update_id: doc.last_update_id,
         }))
@@ -87,6 +89,7 @@ impl TelegramState {
     ) -> Result<(), StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
         {
             let rt = self.runtime.lock().unwrap();
             if rt.config_epoch != expected_epoch || rt.shutdown.is_cancelled() {
@@ -146,7 +149,7 @@ impl TelegramState {
     ) -> Option<Principal> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot).ok()?;
-        if !doc.enabled || doc.bot_token.is_none() {
+        if !doc.enabled || doc.plaintext_token().is_none() {
             return None;
         }
         let authorized = doc.paired_chats.iter().any(|c| c.chat_id == chat_id && c.paired_by_user_id == from_user_id);
@@ -172,7 +175,7 @@ impl TelegramState {
         if rt.shutdown.is_cancelled() {
             return None;
         }
-        let bot_token = doc.bot_token.clone()?;
+        let bot_token = doc.plaintext_token()?.to_owned();
         let (chat_id, message_thread_id) = routing::resolve_outbound(
             doc.enabled,
             doc.auto_mirror_new_threads,
@@ -201,6 +204,7 @@ impl TelegramState {
         }
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
         {
             let rt = self.runtime.lock().unwrap();
             if rt.config_epoch != expected_epoch || rt.shutdown.is_cancelled() {
@@ -227,6 +231,9 @@ impl TelegramState {
         }
         let mut slot = self.store.lock().unwrap();
         let Ok(doc) = self.load_locked(&mut slot) else { return };
+        if doc.is_locked() {
+            return;
+        }
         let mut next = doc.clone();
         next.callback_tokens.retain(|c| !tokens.iter().any(|t| t == &c.token));
         if self.persist(&mut next).is_ok() {
@@ -247,6 +254,7 @@ impl TelegramState {
     ) -> Result<(), StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
+        doc.ensure_unlocked()?;
         {
             let rt = self.runtime.lock().unwrap();
             if rt.config_epoch != expected_epoch || rt.shutdown.is_cancelled() {
