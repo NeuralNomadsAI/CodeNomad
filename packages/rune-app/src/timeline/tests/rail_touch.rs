@@ -27,7 +27,7 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
             y0 + step as f32 * 18.0,
             1.0 + step as f64 * 0.016,
         );
-        // Force an instant commit on the same frame to distinguish rail_scrolled() from user_scrolled().
+        // The rail must enter browse mode even on an instant frame.
         rt.update(|_, tx| tx.instant());
         rt.frame(0.016);
     }
