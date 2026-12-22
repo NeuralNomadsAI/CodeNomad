@@ -137,6 +137,7 @@ fn viewport_strip_supports_keyboard_selection_and_rtl() {
 struct PreviewState {
     edit: TextEdit,
     compact: bool,
+    detached: bool,
     detached_clicks: usize,
     closed_clicks: usize,
 }
@@ -146,13 +147,14 @@ impl PreviewState {
         Self {
             edit: TextEdit::new(url),
             compact,
+            detached: false,
             detached_clicks: 0,
             closed_clicks: 0,
         }
     }
 }
 
-fn preview_toolbar(state: &PreviewState, detached: bool) -> El {
+fn preview_toolbar(state: &PreviewState) -> El {
     fn noop(_: &mut PreviewState, _: &mut Tx) {}
     let picker = viewport_trigger(
         "Viewport size",
@@ -164,7 +166,7 @@ fn preview_toolbar(state: &PreviewState, detached: bool) -> El {
     toolbar(
         "Web preview",
         state.compact,
-        detached,
+        state.detached,
         None,
         &state.edit,
         "Preview URL",
@@ -185,9 +187,13 @@ fn preview_toolbar(state: &PreviewState, detached: bool) -> El {
         [
             picker,
             comment_button("Comment", false, false, noop),
-            detach_button("Floating window", detached, |s: &mut PreviewState, _| {
-                s.detached_clicks += 1;
-            }),
+            detach_button(
+                "Floating window",
+                state.detached,
+                |s: &mut PreviewState, _| {
+                    s.detached_clicks += 1;
+                },
+            ),
         ],
         crate::window_control::close_button(
             crate::window_control::CloseKind::Window,
@@ -209,7 +215,7 @@ fn compact_navigation_wheel_reveals_detach_with_mouse_or_touch() {
             PreviewState::new("https://example.test/", compact),
             |state, cx| {
                 layout::render(cx, |_| {
-                    let bar = preview_toolbar(state, false);
+                    let bar = preview_toolbar(state);
                     let preview =
                         viewport_shell(bar, None, None, el(), |_: &mut PreviewState, _, tx| {
                             tx.live_only()
@@ -245,7 +251,7 @@ fn dragging_compact_navigation_scrollbar_reveals_detach() {
         PreviewState::new("https://example.test/", true),
         |state, cx| {
             layout::render(cx, |_| {
-                let bar = preview_toolbar(state, false);
+                let bar = preview_toolbar(state);
                 viewport_shell(bar, None, None, el(), |_: &mut PreviewState, _, tx| {
                     tx.live_only()
                 })
@@ -278,7 +284,7 @@ fn web_preview_address_remains_editable_next_to_the_picker_on_a_narrow_canvas() 
         PreviewState::new("http://localhost:3000/", true),
         |state, cx| {
             layout::render(cx, |_| {
-                let bar = preview_toolbar(state, false);
+                let bar = preview_toolbar(state);
                 viewport_shell(
                     bar,
                     None,
@@ -307,15 +313,18 @@ fn web_preview_address_remains_editable_next_to_the_picker_on_a_narrow_canvas() 
 fn toolbar_controls_show_help_tooltips_on_hover() {
     for detached in [false, true] {
         let mut rt = Runtime::new(
-            PreviewState::new("https://example.test/", false),
-            move |state, cx| {
+            PreviewState {
+                detached,
+                ..PreviewState::new("https://example.test/", false)
+            },
+            |state, cx| {
                 layout::render(cx, |_| {
-                    let bar = preview_toolbar(state, detached);
+                    let bar = preview_toolbar(state);
                     let shell =
                         viewport_shell(bar, None, None, el(), |_: &mut PreviewState, _, tx| {
                             tx.live_only()
                         });
-                    if detached {
+                    if state.detached {
                         shell
                     } else {
                         col()
