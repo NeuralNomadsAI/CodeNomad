@@ -3,7 +3,8 @@ import path from 'node:path'
 
 export async function markerFilters(page, messages, url, project, {touch, pages, attestedPatch}) {
   assert(typeof attestedPatch==='function','Attested PATCH helper required for markerFilters')
-  const rail=page.getByRole('navigation',{name:messages['messageTimeline.ariaLabel']})
+  const mirror=page.locator('[data-rune-a11y]')
+  const rail=mirror.getByRole('navigation',{name:messages['messageTimeline.ariaLabel']})
   const reason=rail.getByRole('button',{name:messages['messageBlock.reasoning.thinkingLabel'],exact:true})
   const tool=rail.getByRole('button',{name:'read',exact:true})
   const system=rail.getByRole('button',{name:messages['messageBlock.system.label'],exact:true})
@@ -11,7 +12,7 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
   const title=messages['transcriptFilters.title']
   const thinking=messages['settings.behavior.expansionDefaults.thinking']
   const name=key=>messages[`transcriptFilters.${key}`].replace('{name}',thinking)
-  const button=label=>page.getByRole('button',{name:label,exact:true})
+  const button=label=>mirror.getByRole('button',{name:label,exact:true})
   const press=async locator=>{
     await locator.waitFor()
     const box=await locator.boundingBox()
@@ -62,14 +63,18 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
     await top()
     const count=pages()
     await press(button(title))
-    const popup=page.getByRole('dialog',{name:title})
+    const popup=mirror.getByRole('dialog',{name:title})
     await popup.waitFor()
     const shown=popup.getByRole('button',{name:name('hide'),exact:true})
     await shown.waitFor()
-    // App focus is on the canvas; walk real Tab stops to the visibility button.
+    // App focus is on the active application canvas; walk real Tab stops to the visibility button.
     const focusedLabel=()=>page.evaluate(()=>{
-      const key=document.activeElement?.getAttribute('aria-activedescendant')
-      return key?document.getElementById(key)?.getAttribute('aria-label'):null
+      const active=document.activeElement
+      if(active?.tagName!=='CANVAS'||active.getAttribute('role')!=='application')return null
+      const key=active.getAttribute('aria-activedescendant')
+      const desc=key?document.getElementById(key):null
+      if(!desc||(desc.getAttribute('role')!=='button'&&desc.localName!=='button'))return null
+      return (desc.getAttribute('aria-label')??desc.textContent??'').trim()
     })
     for(let n=0;n<12&&await focusedLabel()!==name('hide');n++){
       await page.keyboard.press('Tab')
@@ -89,17 +94,17 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
     await Promise.all([refreshed(),update(true,false)])
     await reason.first().waitFor()
     if(!touch){
-      const tab=page.getByRole('tab',{name:path.basename(project),exact:true})
+      const tab=mirror.getByRole('tab',{name:path.basename(project),exact:true})
       await press(button(messages['instanceTabs.new.ariaLabel']))
-      const blank=page.getByRole('tab',{name:messages['newTab.title'],exact:true})
-      await blank.and(page.locator('[aria-selected="true"]')).waitFor()
+      const blank=mirror.getByRole('tab',{name:messages['newTab.title'],exact:true})
+      await blank.and(mirror.locator('[aria-selected="true"]')).waitFor()
       const [updated]=await Promise.all([
         page.waitForResponse(res=>res.ok()&&res.url().endsWith('/api/storage/config/ui?authoritative=1')&&res.request().method()==='GET'),
         update(false),
       ])
       assert.equal((await updated.json()).settings.showThinkingBlocks,false)
       await press(tab)
-      await tab.and(page.locator('[aria-selected="true"]')).waitFor()
+      await tab.and(mirror.locator('[aria-selected="true"]')).waitFor()
       await rail.waitFor()
       const box=await rail.boundingBox()
       assert(box)
@@ -118,12 +123,12 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
       // Touch panels remember their state per orientation.
       for(const toggle of closed){
         await press(toggle)
-        await toggle.and(page.locator('[aria-expanded="true"]')).waitFor()
+        await toggle.and(mirror.locator('[aria-expanded="true"]')).waitFor()
       }
       await page.setViewportSize(before)
       // The canvas can resize before the mirror publishes the new text bounds.
       await page.waitForFunction(({width,height,right})=>{
-        const canvas=document.querySelector('canvas')?.getBoundingClientRect()
+        const canvas=(document.querySelector('canvas[role="application"]')??document.querySelector('canvas'))?.getBoundingClientRect()
         const nav=document.querySelector('[data-rune-a11y] nav')?.getBoundingClientRect()
         return canvas&&nav&&Math.abs(canvas.width-width)<=1&&Math.abs(canvas.height-height)<=1&&Math.abs(nav.right-right)<=2
       },{...before,right})
