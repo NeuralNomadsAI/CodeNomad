@@ -299,7 +299,7 @@ fn a_profile_reset_timeout_keeps_exit_writes_blocked() {
     state.begin_startup_mutation(1, 0, &documents, &mut outlines);
     state.resetting_profile = Some(reset);
     let timeout = Some(Duration::ZERO);
-    assert!(!state.poll_profile_policy(2, 0, &documents, &mut outlines, wake, timeout));
+    assert!(!state.poll_profile_policy(2, &documents, &mut outlines, wake, timeout));
     assert!(sender.is_closed());
     assert!(!state.flush_file_drafts(&documents));
     assert!(!state.flush(&crate::workspace::Ui::new().snapshot()));
@@ -341,11 +341,9 @@ fn audit_host_final_policy_repair_reloads_before_blank_window_can_flush() {
     let mut outlines = Default::default();
     fs::write(marker, br#"{"restoreEnabled":true}"#).unwrap();
     state.profile_policy = Some(windows::policy(&profile).unwrap());
-    assert!(state.poll_profile_policy(8, 0, &documents, &mut outlines, wake.clone(), None));
-    if state.mutating {
-        done.recv_timeout(Duration::from_secs(3)).unwrap();
-        state.poll_profile_policy(8, 0, &documents, &mut outlines, wake, None);
-    }
+    assert!(state.start_profile_policy(8, 0, &documents, &mut outlines, wake.clone()));
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(state.poll_profile_policy(8, &documents, &mut outlines, wake, None));
     assert!(!state.flush(&blank));
     assert!(documents.file_draft_updates_blocked());
     done.recv_timeout(Duration::from_secs(3)).unwrap();

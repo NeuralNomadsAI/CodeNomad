@@ -69,31 +69,41 @@ host, General stays open and the switch should keep focus as Memory appears.
 For a disabled switch, check [profile ownership](../packages/rune-app/src/workspace/state/persistence_state.rs),
 pending startup commands and any profile change or reload in progress.
 
-## Only one draft returns after turning restoration back on
+## Which drafts return after turning restoration back on?
 
 Use two desktop windows in one temporary profile. Turn **Restore previous
-state** off in A, let B apply the change, then type a short unsent message
-in each window. Turn restoration on in A, let B finish again and quit
-without changing either workspace. Compare the two `state.json` files:
+state** off in A, type a short unsent message in each window, then turn
+restoration on in A. Let B finish applying the change and quit without
+editing anything else. Both messages return:
 
 - **A issued the command.** After a confirmed disable, the
   [store](../packages/rune-app/src/platform/storage/native/lifecycle.rs)
   removes old startup files before enabling restoration. The
-  [workspace](../packages/rune-app/src/workspace/state/persistence_state.rs)
-  marks its live state for saving. A's draft returns.
-- **B received a new generation.** The
-  [profile policy](../packages/rune-app/src/platform/storage/native/windows.rs)
-  carries the generation and the enabled flag. An explicit clear can also
-  produce a new generation with restoration enabled. B therefore follows
-  [the clear path](../packages/rune-app/src/workspace/persistence/mutations.rs).
-  Its unchanged revision [suppresses the snapshot](../packages/rune-app/src/workspace/persistence/snapshot.rs)
-  even on exit. Repeat with an edit in B after it starts applying the change:
-  the newer revision lets B save the message and
-  [rejoin the restart list](SESSION_RECOVERY.md#another-window-starts-the-clear).
+  [workspace](../packages/rune-app/src/workspace/persistence/mutations.rs)
+  then marks everything still open for saving.
+- **B received a new generation.** An explicit clear also produces a new
+  generation with restoration enabled. The
+  [registry](../packages/rune-app/src/platform/storage/native/windows.rs)
+  records whether the last clear ran while restoration was off. Only then
+  does the policy report `reactivated`, and B marks its open content for
+  saving once its old files are gone.
+
+After an explicit clear with restoration on, B's unchanged revision
+[suppresses the snapshot](../packages/rune-app/src/workspace/persistence/snapshot.rs)
+even on exit. An edit made in B after it starts applying the clear lets it
+[rejoin the restart list](SESSION_RECOVERY.md#another-window-starts-the-clear).
+
+The [two-window test](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
+also covers a window that misses the disabled step, and a clear that lands
+before B reads the reactivation result. B finishes the first policy before
+starting the next one, so the later clear wins.
+
+Turning restoration off then on saves what is still open, including content
+that survived an earlier clear on screen.
 
 ### A notification arrives during a local change
 
-If A also loses its draft, trace the [watcher](../packages/rune-app/src/platform/window_restore.rs).
+If A loses its draft, trace the [watcher](../packages/rune-app/src/platform/window_restore.rs).
 It can read the new generation while `restore-enabled.json` still says
 `false`. The [restart test](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
 queues that observation, confirms the local command, then delivers the final
@@ -102,7 +112,8 @@ policy. Check the message after reopening A without another edit.
 Before removing files, the [store](../packages/rune-app/src/platform/storage/native/profile_policy.rs)
 rereads both values. A stale notification leaves the live draft eligible
 for saving. If the read fails, [writes stay blocked](../packages/rune-app/src/platform/storage/native/windows/tests.rs).
-Repairing an unreadable preference within the same generation reloads the
+**Retry** applies the same policy again, because the watcher reports each
+change once. Repairing an unreadable preference within the same generation reloads the
 existing files. The [repair test](../packages/rune-app/src/workspace/persistence/tests.rs)
 blocks a blank revision 8 from overwriting revision 7 during that read.
 

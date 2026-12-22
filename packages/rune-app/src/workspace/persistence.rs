@@ -61,6 +61,11 @@ pub(super) struct Persistence {
     pub(super) profile_policy: Option<RestorePolicy>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     resetting_profile: Option<Receiver<Result<ProfileUpdate>>>,
+    /// Kept until it is applied, so Retry can apply it after a failure.
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    unapplied_policy: Option<RestorePolicy>,
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    reactivated: bool,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     cleared_transcripts: Option<bool>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -118,6 +123,10 @@ impl Persistence {
             profile_policy: None,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]
             resetting_profile: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            unapplied_policy: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            reactivated: false,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]
             cleared_transcripts: None,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]

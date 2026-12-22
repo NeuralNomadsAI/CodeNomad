@@ -259,6 +259,116 @@ fn quitting_during_a_sibling_clear_restores_only_a_newer_workspace_revision() {
     }
 }
 
+fn settle_policy(s: &mut crate::State, done: &mpsc::Receiver<()>, tx: &mut Tx) {
+    crate::workspace::poll(s, 1.0, tx);
+    while !s.workspace.as_ref().unwrap().transcript_cache_readable() {
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        crate::workspace::poll(s, 1.0, tx);
+    }
+}
+
+#[test]
+fn turning_restore_back_on_keeps_a_siblings_unchanged_draft_until_an_explicit_clear() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Clear {
+        Never,
+        AfterReactivation,
+        BeforeItsResultIsRead,
+    }
+    for (sees_disable, clear) in [
+        (true, Clear::Never),
+        (false, Clear::Never),
+        (true, Clear::AfterReactivation),
+        (true, Clear::BeforeItsResultIsRead),
+    ] {
+        let profile = TempProfile::new();
+        let main = profile.open_window(Start::Ordinary);
+        let other = profile.open_window(Start::New);
+        let owner = block_on(TempProfile::open_store(&main));
+        let mut s = chat_window(&other);
+        let (wake, done) = completion_signal();
+        s.wake = wake;
+        let mut tx = Tx::default();
+        s.draft = TextEdit::new("unchanged");
+        crate::workspace::capture(&mut s);
+
+        assert!(block_on(owner.set_restore_enabled(false)).unwrap());
+        if sees_disable {
+            crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+            settle_policy(&mut s, &done, &mut tx);
+            assert!(!s.workspace.as_ref().unwrap().restore_enabled());
+        }
+        assert!(block_on(owner.set_restore_enabled(true)).unwrap());
+        crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+        if clear == Clear::BeforeItsResultIsRead {
+            crate::workspace::poll(&mut s, 1.0, &mut tx);
+            done.recv_timeout(Duration::from_secs(5)).unwrap();
+        } else {
+            settle_policy(&mut s, &done, &mut tx);
+            assert!(s.workspace.as_ref().unwrap().restore_enabled());
+        }
+        if clear != Clear::Never {
+            assert!(block_on(owner.clear_startup_state()).unwrap().all_ok());
+            crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
+            settle_policy(&mut s, &done, &mut tx);
+        }
+        crate::lifecycle::close_previews(&mut s);
+        crate::workspace::finish(&mut s, &mut tx);
+        drop((s, owner, other, main));
+
+        let main = profile.open_window(Start::Ordinary);
+        let kept = clear == Clear::Never;
+        assert_eq!(
+            main.children.len(),
+            usize::from(kept),
+            "{sees_disable} {clear:?}"
+        );
+        if kept {
+            let args = [main.child_arg(&main.children[0])];
+            let other = profile.open_window(Start::from_args(&args).unwrap());
+            assert_reopened_draft(&other, "unchanged");
+        }
+    }
+}
+
+#[test]
+fn retry_after_a_failed_policy_read_saves_new_text_again() {
+    let profile = TempProfile::new();
+    let main = profile.open_window(Start::Ordinary);
+    let other = profile.open_window(Start::New);
+    let owner = block_on(TempProfile::open_store(&main));
+    let mut s = chat_window(&other);
+    let (wake, done) = completion_signal();
+    s.wake = wake;
+    let mut tx = Tx::default();
+
+    assert!(block_on(owner.clear_startup_state()).unwrap().all_ok());
+    let observed = policy(&profile.0).unwrap();
+    let marker = profile.0.join("restore-enabled.json");
+    fs::write(&marker, b"{bad").unwrap();
+    crate::workspace::profile_policy_changed(&mut s, observed);
+    settle_policy(&mut s, &done, &mut tx);
+    assert!(!s.workspace.as_ref().unwrap().restore_enabled());
+
+    // Back to the state the watcher already reported: only Retry can apply it.
+    fs::remove_file(&marker).unwrap();
+    crate::workspace::retry(&mut s, &mut tx);
+    while !s.workspace.as_ref().unwrap().restore_enabled() {
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        crate::workspace::poll(&mut s, 1.0, &mut tx);
+    }
+    s.draft = TextEdit::new("after retry");
+    crate::workspace::capture(&mut s);
+    crate::lifecycle::close_previews(&mut s);
+    crate::workspace::finish(&mut s, &mut tx);
+    drop((s, owner, other, main));
+
+    let main = profile.open_window(Start::Ordinary);
+    let args = [main.child_arg(&main.children[0])];
+    let other = profile.open_window(Start::from_args(&args).unwrap());
+    assert_reopened_draft(&other, "after retry");
+}
+
 #[test]
 fn second_window_snapshot_and_draft_blobs_survive_stale_write_and_restore_on_restart() {
     let profile = TempProfile::new();
