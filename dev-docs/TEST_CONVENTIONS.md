@@ -19,7 +19,7 @@ The history window must start before placement finishes. The active reader
 must reuse that window, with zero repeat workspace catalog reads. A slow
 sample and a duplicate read need separate investigations. For the case
 where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is_still_opening`
-in the same test file.
+in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
 
 ## Checking the synthetic OpenCode request log
 
