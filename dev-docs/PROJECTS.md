@@ -99,14 +99,53 @@ address, TLS or SSH policy revokes the old browsing connection
 `packages/rune-app/src/launcher/saved_server.rs`,
 `packages/rune-app/src/workspace/state/tabs.rs`).
 
-Restoration keeps the original descriptor, drafts and tab position until it
-can validate the saved backend and installation. Retry repeats that admission.
-On the verified backend it can rebind a surviving record or create a fresh
-occurrence, then read the saved conversation and its fallback ancestry.
-`packages/rune-app/src/platform/opening.rs` tracks pending creation by
+Restoring an unopened tab keeps the original descriptor, drafts and tab
+position while the launcher validates the saved backend and installation.
+For a tab without cached state, [activation](../packages/rune-app/src/workspace/state/tabs/activation.rs)
+can reuse a background opening on the same connection. Otherwise
+[`restore`](../packages/rune-app/src/launcher/projects.rs) requests a new
+occurrence. Both paths try the saved conversation first. A `SessionMissing`
+result allows a lookup of the saved fallback parent.
+[Pending creation](../packages/rune-app/src/platform/opening.rs) tracks each
 request ID and revokes an obsolete opening against the original backend.
 An unattached record is released; transferred ownership goes to the tab.
 Uncertain creation is reconciled through its original request.
+
+#### Retry fails but reopening the folder works
+
+Record the saved profile, `serverId`, workspace ID and session ID before
+disconnecting. Two tabs on the same folder can have different workspace IDs.
+Compare the ID in `GET /workspaces/{id}/instance/api/session/{sessionID}`
+with the IDs in the next successful `GET /api/workspaces`.
+
+1. **Which Retry?** [`workspace-retry`](../packages/rune-app/src/shell/mod.rs)
+   retries [window persistence](../packages/rune-app/src/workspace/persistence/tests.rs).
+   For an open conversation, follow [`connection-retry`](../packages/rune-app/src/shell/panels/header.rs)
+   into [`retry_connection`](../packages/rune-app/src/chat/connection.rs).
+   A permission mode write blocks this click. With a saved server selected
+   and no send in flight, [reconnect](../packages/rune-app/src/launcher/saved_server/connect.rs)
+   takes priority. A pending launcher job prevents a second request.
+2. **Did the server return?** Follow `SavedServerConnected` into
+   [`apply_connected_with_meta`](../packages/rune-app/src/launcher/poll.rs).
+   [`renew_connection`](../packages/rune-app/src/workspace/state/lifecycle.rs)
+   checks the base URL and installation identity before updating a tab's
+   client. Check the workspace ID separately:
+   [session selection](../packages/rune-app/src/launcher/sessions/select.rs)
+   passes the active project to [the session read](../crates/codenomad-client/src/catalog/binding.rs).
+   A request still using an absent ID can fail even after authentication succeeds.
+   In the [reauthentication test](../packages/rune-app/src/launcher/tests/reauth.rs),
+   `proj-1` survives. The active conversation waits for a pending prompt's
+   rejection and restores `unsent prompt` before reconnecting.
+3. **Did the old workspace survive?** In the [inventory test](../crates/codenomad-client/src/catalog_tests/workspace_lifecycle.rs),
+   `401` leaves the answer unknown, as does a [redirect](../crates/codenomad-client/src/catalog_tests/regressions.rs).
+   A valid list with only `another` at the same path confirms `old` is gone.
+   Compare the [browser restart test](RUNE_WEB.md#the-server-restarts-while-session-search-is-open):
+   the replacement gets a fresh ID and the other opening survives.
+4. **What changed on reopen?** [`open_path`](../packages/rune-app/src/launcher/projects.rs)
+   creates a workspace before listing sessions. The [server](../packages/server-rs/src/workspaces.rs)
+   assigns a new ID. In the [duplicate-tab test](../packages/rune-app/src/launcher/disconnected.rs),
+   closing `ws-dup-b` leaves `ws-dup-a` active. Check [draft ownership](SESSION_RECOVERY.md#closing-and-reopening-a-project-tab)
+   before using close and reopen as a recovery step.
 
 ### Browse and recent tabs
 

@@ -89,9 +89,6 @@ To clear a collapsed branch explicitly, use
 These markers drive display only; native activity, pending requests and send
 admission keep their own authority.
 
-Remote tab Retry preserves its saved descriptor and validates its backend again.
-See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
-
 ## A finished conversation still shows Working
 
 First identify the session that still looks busy. The
@@ -669,6 +666,13 @@ inventories, a verified move elsewhere and uncertain reads retain the
 original association.
 
 ### Closing and reopening a project tab
+
+If [Retry fails after a server restart](PROJECTS.md#retry-fails-but-reopening-the-folder-works),
+compare two cases. [Switching tabs](../packages/rune-app/src/workspace/state/tests/tabs/binding_and_drafts.rs)
+keeps the `alpha` and `beta` drafts in their own tabs. On [reopening a closed
+project](../packages/rune-app/src/workspace/state/tests/drafts/delivery/closed_inheritance.rs),
+the latest clear for `alpha` wins over its older text and `beta` recovers
+`Beta`. A different installation, backend or folder excludes the old drafts.
 
 A closed occurrence stashes its draft bundles in memory. Each window retains
 up to 16 ordinary closed occurrences and evicts the oldest first. Pending
