@@ -8,7 +8,7 @@ use crate::{
         DISABLED_OPTION_OPACITY, mount_anchored_picker, option_a11y, option_row_colors,
         overlay_listbox,
     },
-    select::{self, Select},
+    select::{self, Select, SelectOption},
     tokens,
 };
 pub use rune::Icon as Glyph;
@@ -134,7 +134,7 @@ pub fn fit_modes<S: 'static>(
 }
 
 pub fn worktree_picker<S: 'static>(
-    labels: &[String],
+    options: impl IntoIterator<Item = SelectOption>,
     current: Option<&str>,
     name: &str,
     directory: Option<&str>,
@@ -148,7 +148,7 @@ pub fn worktree_picker<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let selector_w = super::selector_width(width);
-    let mut select = Select::new("git-worktree", labels)
+    let mut select = Select::options("git-worktree", options)
         .label(name)
         .current(current)
         .width(selector_w)
@@ -170,7 +170,7 @@ pub fn worktree_picker<S: 'static>(
 }
 
 pub fn session_worktree_picker<S: 'static>(
-    labels: &[String],
+    options: impl IntoIterator<Item = SelectOption>,
     current: Option<&str>,
     name: &str,
     unavailable: &str,
@@ -181,21 +181,7 @@ pub fn session_worktree_picker<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    if let Some(ctx) = crate::composer::worktree_bar_context() {
-        return crate::composer::worktree_bar_trigger(
-            &ctx,
-            labels,
-            current,
-            unavailable,
-            open,
-            disabled,
-            toggle,
-            close,
-            choose,
-            overlays,
-        );
-    }
-    Select::new("session-worktree", labels)
+    Select::options("session-worktree", options)
         .label(name)
         .placeholder(unavailable)
         .current(current)

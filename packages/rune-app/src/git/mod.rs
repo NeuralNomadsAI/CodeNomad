@@ -167,7 +167,6 @@ pub(super) struct CachedChoices {
     pub(super) trees_ptr: usize,
     pub(super) trees_len: usize,
     pub(super) choices: Vec<(String, String)>,
-    pub(super) labels: Vec<String>,
 }
 
 pub(crate) struct Ui {
