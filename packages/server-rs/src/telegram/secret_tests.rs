@@ -141,7 +141,7 @@ fn windows_dpapi_protects_new_token_and_reopens_without_plaintext_on_disk() {
                 bot_token: Some((SYNTH_TOKEN_A.to_owned(), 999000111, Some("cn_synth_bot".to_owned()))),
                 enabled: Some(true),
                 auto_mirror_new_threads: Some(true),
-                default_chat_id: None,
+                ..Default::default()
             },
             now_ms(),
         )
@@ -246,15 +246,7 @@ fn windows_dpapi_undecryptable_ciphertext_fails_closed_without_data_loss_and_all
 
     // Non-token mutations must return explicit Secret error without touching disk.
     let err = state
-        .update_config(
-            ConfigUpdate {
-                bot_token: None,
-                enabled: Some(false),
-                auto_mirror_new_threads: None,
-                default_chat_id: None,
-            },
-            now_ms(),
-        )
+        .update_config(ConfigUpdate { bot_token: None, enabled: Some(false), ..Default::default() }, now_ms())
         .unwrap_err();
     assert!(matches!(err, StoreError::Secret(ref m) if m.contains("Windows DPAPI")));
     assert!(matches!(state.issue_pairing_code(now_ms()), Err(StoreError::Secret(_))));
@@ -265,9 +257,7 @@ fn windows_dpapi_undecryptable_ciphertext_fails_closed_without_data_loss_and_all
         .update_config(
             ConfigUpdate {
                 bot_token: Some((SYNTH_TOKEN_B.to_owned(), 999000111, Some("cn_synth_bot".to_owned()))),
-                enabled: None,
-                auto_mirror_new_threads: None,
-                default_chat_id: None,
+                ..Default::default()
             },
             now_ms(),
         )
@@ -331,9 +321,7 @@ fn simulated_secret_store_failures_never_fallback_to_plaintext_or_lose_legacy_co
         .update_config(
             ConfigUpdate {
                 bot_token: Some((SYNTH_TOKEN_B.to_owned(), 999000111, Some("cn_synth_bot".to_owned()))),
-                enabled: None,
-                auto_mirror_new_threads: None,
-                default_chat_id: None,
+                ..Default::default()
             },
             now_ms(),
         )
@@ -347,9 +335,7 @@ fn simulated_secret_store_failures_never_fallback_to_plaintext_or_lose_legacy_co
         .update_config(
             ConfigUpdate {
                 bot_token: Some((SYNTH_TOKEN_B.to_owned(), 999000111, Some("cn_synth_bot".to_owned()))),
-                enabled: None,
-                auto_mirror_new_threads: None,
-                default_chat_id: None,
+                ..Default::default()
             },
             now_ms(),
         )
@@ -488,8 +474,7 @@ async fn non_status_caller_unlock_wakes_poll_loop() {
             ConfigUpdate {
                 bot_token: Some((SYNTH_TOKEN_A.to_owned(), 999000111, Some("cn_synth_bot".to_owned()))),
                 enabled: Some(true),
-                auto_mirror_new_threads: None,
-                default_chat_id: None,
+                ..Default::default()
             },
             now_ms(),
         )

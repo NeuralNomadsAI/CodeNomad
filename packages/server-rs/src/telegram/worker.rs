@@ -92,8 +92,8 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
     let Some(message) = thread.messages.iter().find(|m| m.id == message_id) else {
         return;
     };
-    // Suppress echo loops for replies that originated from Telegram.
-    if message.device_id.as_deref().is_some_and(|d| d.starts_with("telegram:")) {
+    // Suppress echo loops and involuntary cross-bridge fan-out for replies from any external bridge.
+    if crate::direct::bridge_common::is_external_bridge_device(message.device_id.as_deref()) {
         return;
     }
     // Mirror user messages only once delivered so failed/pending local drafts do not spam Telegram.

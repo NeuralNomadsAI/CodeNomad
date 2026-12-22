@@ -52,14 +52,19 @@ pub(super) fn resolve_inbound(
     reply_to_tg_msg_id: Option<i64>,
 ) -> InboundRoute {
     if let Some(reply_id) = reply_to_tg_msg_id {
-        if let Some(mirrored) =
-            mirrored_messages.iter().rev().find(|m| m.chat_id == chat_id && m.telegram_message_id == reply_id)
-        {
+        if let Some(mirrored) = mirrored_messages.iter().rev().find(|m| {
+            m.chat_id == chat_id && m.message_thread_id == message_thread_id && m.telegram_message_id == reply_id
+        }) {
             return InboundRoute::ExactMessage {
                 thread_id: mirrored.thread_id.clone(),
                 in_reply_to: mirrored.is_agent.then(|| mirrored.direct_message_id.clone()),
                 source_ref: mirrored.is_agent.then(|| mirrored.source_ref.clone()).flatten(),
             };
+        }
+        // Reject cross-topic replies even if `reply_id` matches a message in another topic or root,
+        // and reject any unmatched reply target other than the topic's own root marker.
+        if mirrored_messages.iter().any(|m| m.chat_id == chat_id && m.telegram_message_id == reply_id) {
+            return InboundRoute::Ambiguous;
         }
         // Telegram sets `reply_to_message.message_id == message_thread_id` for plain messages
         // inside a forum topic; any other unmatched reply target must fail closed.

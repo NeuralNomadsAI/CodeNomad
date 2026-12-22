@@ -21,11 +21,19 @@ impl TelegramState {
         thread_id: String,
         chat_id: i64,
         message_thread_id: Option<i64>,
+        topic_name: Option<String>,
+        expected_epoch: Option<u64>,
         now_ms: u64,
     ) -> Result<TelegramStatus, StoreError> {
         let mut slot = self.store.lock().unwrap();
         let doc = self.load_locked(&mut slot)?;
         doc.ensure_unlocked()?;
+        if let Some(expected) = expected_epoch {
+            let rt_epoch = self.runtime.lock().unwrap().config_epoch;
+            if !doc.is_configured() || rt_epoch != expected {
+                return Err(StoreError::Invalid("Telegram configuration changed while binding topic"));
+            }
+        }
         if !doc.paired_chats.iter().any(|c| c.chat_id == chat_id) {
             return Err(StoreError::Invalid("chatId must reference a paired Telegram chat"));
         }
@@ -34,7 +42,7 @@ impl TelegramState {
         if existing.is_none() && next.bindings.len() >= MAX_BINDINGS {
             next.bindings.remove(0);
         }
-        let binding = ThreadBinding { thread_id, chat_id, message_thread_id, created_at: now_ms };
+        let binding = ThreadBinding { thread_id, chat_id, message_thread_id, topic_name, created_at: now_ms };
         if let Some(idx) = existing {
             next.bindings[idx] = binding;
         } else {

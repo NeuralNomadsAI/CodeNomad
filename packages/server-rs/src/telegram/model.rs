@@ -13,8 +13,12 @@ pub const MAX_OUTBOUND_QUEUE: usize = 256;
 pub const PAIRING_TTL_MS: u64 = 10 * 60 * 1000;
 pub const PAIRING_MAX_ATTEMPTS: u8 = 10;
 pub const MAX_CHAT_LABEL_CHARS: usize = 120;
+/// Telegram `createForumTopic` name length limit (`1..=128` characters).
+pub const MAX_TOPIC_NAME_CHARS: usize = 128;
 /// Telegram's hard message limit is 4096 UTF-16 code units; keep safe headroom.
 pub const TELEGRAM_TEXT_UTF16_LIMIT: usize = 4000;
+
+pub use crate::direct::bridge_common::{normalize_pairing_code, truncate_utf16};
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -65,44 +69,11 @@ pub fn validate_message_thread_id(message_thread_id: i64) -> Result<i64, &'stati
 }
 
 pub fn sanitize_label(raw: &str) -> Option<String> {
-    let cleaned: String =
-        raw.chars().filter(|c| !c.is_control()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
-    if cleaned.is_empty() {
-        return None;
-    }
-    let truncated: String = cleaned.chars().take(MAX_CHAT_LABEL_CHARS).collect();
-    Some(truncated)
+    crate::direct::bridge_common::sanitize_label(raw, MAX_CHAT_LABEL_CHARS)
 }
 
-/// Truncates plain text to at most `max_utf16` UTF-16 code units without splitting UTF-8 codepoints.
-pub fn truncate_utf16(text: &str, max_utf16: usize) -> String {
-    let mut units = 0usize;
-    let mut end = 0usize;
-    for (idx, ch) in text.char_indices() {
-        let len16 = ch.len_utf16();
-        if units + len16 > max_utf16 {
-            let suffix = "…";
-            let mut out = text[..end].to_owned();
-            while out.encode_utf16().count() + suffix.encode_utf16().count() > max_utf16 {
-                out.pop();
-            }
-            out.push_str(suffix);
-            return out;
-        }
-        units += len16;
-        end = idx + ch.len_utf8();
-    }
-    text.to_owned()
-}
-
-/// Normalizes a user-entered pairing code (case-insensitive, ignores spaces/hyphens) for hashing.
-pub fn normalize_pairing_code(raw: &str) -> Option<String> {
-    let cleaned: String =
-        raw.chars().filter(|c| !c.is_whitespace() && *c != '-').map(|c| c.to_ascii_uppercase()).collect();
-    if !(6..=32).contains(&cleaned.len()) || !cleaned.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
-    Some(cleaned)
+pub fn sanitize_topic_name(raw: &str) -> Option<String> {
+    crate::direct::bridge_common::sanitize_label(raw, MAX_TOPIC_NAME_CHARS)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +98,8 @@ pub struct ThreadBinding {
     pub chat_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_thread_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_name: Option<String>,
     pub created_at: u64,
 }
 
@@ -147,6 +120,8 @@ pub struct TelegramStatus {
     pub bot_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_username: Option<String>,
+    #[serde(default)]
+    pub bot_topics_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub masked_token: Option<String>,
     pub auto_mirror_new_threads: bool,

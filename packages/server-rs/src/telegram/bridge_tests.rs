@@ -374,7 +374,7 @@ async fn shutdown_revokes_in_flight_delivery_and_preserves_interrupted_update_of
         "/api/telegram/config",
         principal.clone(),
         false,
-        Some(json!({ "botToken": VALID_TOKEN, "enabled": true })),
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true, "autoMirrorNewThreads": true })),
     )
     .await;
     assert_eq!(st, Status::OK);
