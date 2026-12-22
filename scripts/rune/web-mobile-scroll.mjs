@@ -21,26 +21,20 @@ export function movedTowardOlderHistory(before, after) {
 }
 
 // Post-scroll accessibility mirror updates flush off-rAF after scroll settle and idle timeout.
-export async function waitMovedTowardOlderHistory(before, readSample, {
-  timeoutMs = 1500,
-  sampleBudgetMs = 250,
-  intervalMs = 25,
-  label = 'touchScroll mirror',
-  wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
-} = {}) {
+export async function waitMovedTowardOlderHistory(page, before, readSample, timeoutMs = 1500) {
   let after = []
   if (!before.length) return {moved: false, after}
   const settleDeadline = now() + timeoutMs
   while (now() < settleDeadline) {
-    const sample = await withBudget(Math.min(settleDeadline, now() + sampleBudgetMs), label, () => readSample())
+    const sample = await withBudget(Math.min(settleDeadline, now() + 250), 'touchScroll mirror', () => readSample())
       .catch(err => { if (isExpectedWaitError(err)) return null; throw err })
     if (sample) {
       after = sample
       if (movedTowardOlderHistory(before, sample)) return {moved: true, after}
     }
-    const pause = Math.min(intervalMs, settleDeadline - now())
+    const pause = Math.min(25, settleDeadline - now())
     if (pause <= 0) break
-    await wait(pause)
+    await page.waitForTimeout(pause)
   }
   return {moved: false, after}
 }

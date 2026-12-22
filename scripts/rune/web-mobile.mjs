@@ -346,10 +346,7 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
         }
         requestAnimationFrame(frame)
       })))
-      const {moved, after} = await waitMovedTowardOlderHistory(before, rowSample, {
-        label: 'touchScroll mirror',
-        wait: ms => page.waitForTimeout(ms),
-      })
+      const {moved, after} = await waitMovedTowardOlderHistory(page, before, rowSample)
       const latest = await withBudget(now() + 5000, 'touchScroll latest', () => center(role('button', labels.latest)))
       await withBudget(now() + 5000, 'touchScroll tap latest', () => page.touchscreen.tap(latest.x, latest.y))
       return {moved,before,after,frameP95Ms:frames[Math.floor(frames.length*0.95)]}

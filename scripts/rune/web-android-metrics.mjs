@@ -17,7 +17,7 @@ export async function chromeMemory(run,cdp) {
     jsHeapUsedBytes:metrics.find(row=>row.name==='JSHeapUsedSize')?.value}
 }
 
-export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p',settle) {
+export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p',settleMs) {
   const sample=()=>page.evaluate(selector=>{
     const viewport=visualViewport.height
     return [...document.querySelectorAll(selector)]
@@ -59,11 +59,7 @@ export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p',set
   })))
   const {started,frames,point}=timing
   assert(started,'The native Android touch must reach the page')
-  const {moved,after}=await waitMovedTowardOlderHistory(before,sample,{
-    label:'androidScroll mirror',
-    ...(page.waitForTimeout?{wait:ms=>page.waitForTimeout(ms)}:{}),
-    ...settle,
-  })
+  const {moved,after}=await waitMovedTowardOlderHistory(page,before,sample,settleMs)
   assert(moved,`The native Android swipe must move the visible transcript down: ${JSON.stringify(point)}`)
   assert(frames.length>=5,'The swipe must produce a usable frame sample')
   frames.sort((a,b)=>a-b)
