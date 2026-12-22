@@ -122,8 +122,8 @@ anchor path and centers its selected match.
 Historical windows keep their reading anchor while live work continues.
 Paging or jumping into older history preserves the composer's selected model
 and agent (`packages/rune-app/src/chat/reader/pages.rs`).
-First/latest and edge paging use bounded reads; a local endpoint uses the
-current window when it already contains that endpoint.
+First/Latest and [edge paging](#earlier-messages-are-missing-at-the-top) use
+bounded reads. A jump can stay local when the current window contains the endpoint.
 For a missed tap after reconnection, check [when the floating Latest button moves](RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message).
 When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
@@ -205,8 +205,8 @@ For an already open conversation, distinguish two [reader actions](../packages/r
 - When **Latest** needs a fresh read, `jump_latest` targets `JumpLatest`
   and records the scroll sequence. That path can show a
   [temporary latest page](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs)
-  through `preview_latest`. The window is then admitted even while the reply
-  streams, so live updates resume right after that single read.
+  through `preview_latest`. Follow [the window and the next live fragment](STREAMING.md#returning-to-latest-during-a-reply)
+  to check when the reader accepts the page.
 
 ### Busy-session revert recovery
 
@@ -350,6 +350,56 @@ resume toward the active marker. The fixture uses a local notification
 and disables the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
 to keep network timing out of the measurement.
 
+#### Earlier messages are missing at the top
+
+Check `history_error` first. It suspends automatic paging. Once online,
+use [**Retry** in the composer](../packages/rune-app/src/composer/view.rs).
+For a failed page, [`older`](../packages/rune-app/src/chat/reader/pages.rs)
+uses `page_retry` before defaulting to `Before`. In the [disconnect test](../packages/rune-app/src/chat/reader/tests/pagination_and_search_sync.rs),
+`After` and `Oldest` keep their direction whichever arrives first:
+`PageFailed` or the disconnect. A visible parked reader takes precedence
+and uses [its own retry](../packages/rune-app/src/chat/reader/lifecycle.rs).
+
+**Did the gesture request a page?** Compare the [two edge handlers](../packages/rune-app/src/timeline/view.rs)
+at offset zero:
+
+| Gesture | Where to look |
+|---|---|
+| Scroll up from inside the page. | `observe_history_scroll` sees the offset decrease. A direct user scroll counts even on an instant frame. At the measured top (offset ≤ 0.5), it records `Before` for the [next call to `poll_edge`](../packages/rune-app/src/main.rs). |
+| [Turn the wheel up at the top](../packages/rune-app/tests/probes/native_store.rs). | `observe_history_wheel` checks the existing position and wheel direction. A mostly vertical wheel event can request `Before` immediately if the [viewport](../packages/rune-app/src/chat/reading/viewport.rs) passes it through and momentum is off. The offset can stay at zero. |
+
+In the [wheel tests](../packages/rune-app/src/timeline/tests/edge_wheel_burst.rs),
+each burst produces one `Command::Page`: `Before` at the top or `After`
+at the bottom of detached history. Programmatic positioning, coasting
+to the top and elastic return produce none. In the [touch tests](../packages/rune-app/src/timeline/tests/anchors_and_paging.rs),
+releasing the finger keeps the pending read. Dragging back cancels it
+even while the offset is still negative.
+
+**Where did the request stop?**
+
+1. [UI](../packages/rune-app/src/chat/reader/pages.rs): `request_page`
+   stops at `paging`, `stream_offline` or an active **Latest** preview.
+   With a reader, check for `Ready` or `Streaming`. `Before` requires
+   `can_older` and stops at `reconnect_sync_pending()`. `After` needs a
+   reader on detached history. A full command channel can leave `paging`
+   true while the send waits for space.
+2. [Client](../crates/codenomad-client/src/recovery/reader/pages.rs):
+   check the cursor, open and active reader and upstream connection. In the
+   `dirty_live_window` test a pending refresh blocks the neighboring
+   `Before` read but allows `Oldest`. A neighbor must advance its cursor.
+   For two nonempty windows, the [overlap check](../crates/codenomad-client/src/history/join.rs)
+   looks for the resident first row on `Before` or last row on `After`.
+3. [Installation](../packages/rune-app/src/chat/events/dispatch.rs):
+   `PageOffered` still needs an open ticket and [current history revision](../crates/codenomad-client/src/timeline/jump.rs).
+   `PageFailed` on the current ticket records the retry direction.
+   An earlier [reader sync](../packages/rune-app/src/chat/events/sync.rs)
+   keeps the pending request in place.
+
+**Did the page change but the view stay put?** Compare the installed
+message IDs with the [rows that pass the filter](../packages/rune-app/src/chat/transcript.rs).
+For `Before`, `install_page` anchors the first visible message shared
+with the new page. Check [its position after each read](#where-does-the-reader-land-after-send).
+
 #### Where does the reader land after Send?
 
 In the [composer test](../packages/rune-app/src/composer/aside_and_focus_tests/focus_and_typing.rs),
@@ -383,10 +433,11 @@ If reconnection takes the reader back to an old message, compare two tests:
 
 Before sending, the [private OpenCode probe](../packages/rune-app/tests/probes/real_history.rs)
 waits for the reader to install the live window. A preview can already
-contain all 200 rows. Before each older page, the [wheel gesture](../packages/rune-app/tests/probes/native_store.rs)
-at the top must start paging. Check that the overlapping row stays in
-place and that the pages start at indices 216, 32 and 0 in the stored
-history. Wait for the live window again after **Latest**.
+contain all 200 rows. Before each older page, [`wheel_older`](../packages/rune-app/tests/probes/native_store.rs)
+positions the view at the top, then turns the wheel up and checks `paging`.
+Check that the overlapping row stays in place and that the pages start
+at indices 216, 32 and 0 in the stored history. Wait for the live window
+again after **Latest**.
 
 Both this probe and the [recovery probe](../packages/rune-app/tests/probes/recovery.rs)
 start above the bottom, verify that Send reaches the end, then scroll back

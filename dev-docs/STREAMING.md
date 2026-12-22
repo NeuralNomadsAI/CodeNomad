@@ -225,6 +225,33 @@ The first later stream event reaching this check clears the overlap. A repeated
 letter after the boundary can therefore be a legitimate continuation. The fixture
 sends `Chunk1` after the overlap and checks that the reader emits it.
 
+### Returning to Latest during a reply
+
+When [**Latest** needs a fresh page](../packages/rune-app/src/chat/reader/lifecycle.rs),
+trace `JumpLatest` in the [reader](../crates/codenomad-client/src/recovery/reader/sync.rs).
+The read starts only when `rx.is_empty()`. A backlog can delay it.
+Once it starts, new text can arrive during the read. The reader can
+[admit the live page](../crates/codenomad-client/src/recovery/reader/fence.rs)
+if the history and interruption revisions still match and `newer` is absent.
+
+In the [live SSE test](../crates/codenomad-client/src/recovery/wake_tests/live_sse_reconciliation.rs)
+`latest_resumes_live_updates_while_the_reply_keeps_streaming`, watch
+`ReaderNavigation` for message `tail`:
+
+1. `B` arrives during the window read. The page already contains `AB`.
+   The reader captures `window_version` and sends `preview: true`.
+2. `C` arrives while the reader checks session activity. The same page
+   arrives with `preview: false` and `running: true`. [UI dispatch](../packages/rune-app/src/chat/events/dispatch.rs)
+   converts this event to `ReaderSync` while its history fence is current.
+3. Send `D`. Expect live deltas `C`, then `D`. For this read,
+   `window_version` sets the upper limit of the [overlap](#reconstruct-the-overlap).
+   Extending it through the status check would suppress `C` along with `B`.
+
+If the preview is visible but [paging still waits](SESSION_HISTORY_NAVIGATION.md#earlier-messages-are-missing-at-the-top),
+check the second event. In the [preview expiry test](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs),
+two successive previews expire back to `confirmed` and its original
+`can_older` value.
+
 ## Execution ended but the last message is incomplete
 
 The activity indicator can go idle before the final history page arrives.
