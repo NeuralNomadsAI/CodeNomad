@@ -288,15 +288,18 @@ fn release_action(
 
 fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delete: bool) -> El {
     let id = record.id;
-    let read_label = if read {
-        record.title.clone()
-    } else {
-        format!(
-            "{} · {}",
-            record.title,
-            t("toastHistory.unread").replace("{count}", "1")
-        )
-    };
+    // Rune drops the texts inside a labelled button, so its name carries the whole notification.
+    let unread = (!read).then(|| t("toastHistory.unread").replace("{count}", "1"));
+    let read_label = [
+        record.title.as_str(),
+        unread.as_deref().unwrap_or_default(),
+        record.body.as_str(),
+        time,
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
     let action = match &record.action {
         Some(action) => Some(release_action(s, action, id)),
         None => record

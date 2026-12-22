@@ -73,6 +73,23 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
     let origin_title_style =
         rune::TextStyle::new(origin_title_size, t.number("font-weight-semibold").px())
             .lh(origin_title_size * t.number("line-height-tight").px());
+    // Rune drops the texts inside a labelled button, so the toggle's name carries the heading.
+    let (heading_name, heading_source) = match &spec.heading {
+        DockHeading::Own {
+            title,
+            session_title,
+        } => (*title, session_title.unwrap_or_default().trim()),
+        DockHeading::Project { title } => (*title, ""),
+        DockHeading::Origin {
+            kind_label,
+            source_title,
+        } => (*kind_label, source_title.trim()),
+    };
+    let toggle_name = [heading_name, heading_source, spec.toggle_label]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     let title_col = match spec.heading {
         DockHeading::Own {
             title,
@@ -142,7 +159,7 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
     let on_toggle = spec.on_toggle;
     let toggle = crate::disclosure::DisclosureHeader::new(!spec.collapsed)
         .key("pending-toggle")
-        .label(spec.toggle_label)
+        .label(toggle_name)
         .help(spec.toggle_tooltip)
         .grow_trigger(true)
         .gap(gap)
@@ -272,7 +289,7 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             );
         let banner = crate::disclosure::Disclosure::<S>::new(false)
             .key("pending-external-preview")
-            .label(preview.aria_label)
+            .label(format!("{} · {}", preview.aria_label, preview.count))
             .hover(crate::disclosure::HoverFill::None)
             .trigger(trigger)
             .on_toggle(move |s: &mut S| on_open(s))
