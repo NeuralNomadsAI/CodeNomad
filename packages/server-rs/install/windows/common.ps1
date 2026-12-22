@@ -1,5 +1,6 @@
 # Shared layout for the CodeNomad Rust per-user background service. Dot-sourced.
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version 3
 
 function Get-Layout([string]$Root) {
@@ -132,6 +133,18 @@ function Protect-Folder([string]$Path) {
 # Release trust root: bin\cnrs-release.exe and the trust state (pinned key, highest
 # accepted serial, accepted releases) in config\release-trust and its copy state\release-trust.
 function Get-Trust($Layout) { @((Join-Path $Layout.Config 'release-trust'), (Join-Path $Layout.State 'release-trust')) }
+function Test-IdentityTool([string]$Tool) {
+  if (!(Test-Path -LiteralPath $Tool -PathType Leaf)) { return $false }
+  $global:LASTEXITCODE = 0
+  $out = try { "$(& $Tool identity --check 2>$null)".Trim() } catch { return $false }
+  !$LASTEXITCODE -and $out -ceq 'identity'
+}
+function Assert-IdentityTool($Layout, [string]$Tool = '') {
+  if (!$Tool) { $Tool = Join-Path $Layout.Bin 'cnrs-release.exe' }
+  if (!(Test-IdentityTool $Tool)) {
+    throw 'installed cnrs-release.exe lacks identity support: rerun install.ps1 ... -Tools <folder>'
+  }
+}
 function Invoke-Trust($Layout, [string]$Command, [string]$Dir, [switch]$NoReleases) {
   $verifier = Join-Path $Layout.Bin 'cnrs-release.exe'
   if (!(Test-Path $verifier)) { throw 'release verifier missing: run install.ps1' }
@@ -179,12 +192,6 @@ function Get-Pointer($Layout, [string]$Name) {
   if (Test-Path $file) { ([IO.File]::ReadAllText($file)).Trim() } else { $null }
 }
 function Set-Pointer($Layout, [string]$Name, [string]$Version) { Set-Text (Join-Path $Layout.Root "$Name.txt") $Version }
-
-function Get-ServiceCli($Layout) {
-  $version = [IO.File]::ReadAllText((Join-Path $Layout.OpenCode 'current.txt')).Trim()
-  if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'invalid OpenCode version' }
-  Join-Path $Layout.OpenCode "$version\opencode.exe"
-}
 
 function Get-Pid($Layout, [string]$Name) {
   $file = Join-Path $Layout.Run "$Name.pid"

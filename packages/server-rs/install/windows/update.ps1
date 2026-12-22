@@ -6,6 +6,7 @@ param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Releas
 . (Join-Path $PSScriptRoot 'common.ps1')
 $L = Get-Layout $Root
 Assert-PrivateTree $L
+Assert-IdentityTool $L
 $version = Install-Release $L $Release
 $running = Get-Pointer $L 'current'
 if (!$running) { throw 'not installed: run install.ps1' }

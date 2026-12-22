@@ -3,9 +3,10 @@
 #   [--port N] [--daemon-port N] [--plugins 1|<list>] [--https-bind IP:PORT --https-name NAME] [--test-markers DIR]
 # Idempotent first install of the user services. A later release goes through
 # update.sh; running install.sh again only rewrites identical units and keeps
-# secrets, identity, devices and the current release. The public key and the
-# verifier are pinned on the first install; every release must verify against
-# the pinned key and carry a serial above the highest one accepted.
+# secrets, identity, devices and the current release. The public key is pinned
+# on the first install; passing --verifier replaces the installed verifier
+# atomically. Every release must verify against the pinned key and carry a
+# serial above the highest one accepted.
 source "$(dirname "$0")/common.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 1 ] || die "usage: install.sh <release> --public-key <pub> --verifier <cnrs-release> [options]"
@@ -17,7 +18,12 @@ while [ $# -gt 0 ]; do
     --daemon-port) daemon_port=$2; shift 2 ;;
     --plugins) plugins=$2; shift 2 ;;
     --public-key) key=$2; shift 2 ;;
-    --verifier) verifier=$2; shift 2 ;;
+    --verifier)
+      case $2 in
+        ''|/*) verifier=$2 ;;
+        *) verifier=$PWD/$2 ;;
+      esac
+      shift 2 ;;
     --https-bind) bind=$2; shift 2 ;;
     --https-name) name=$2; shift 2 ;;
     --test-markers) markers=$2; shift 2 ;;
@@ -29,9 +35,22 @@ command -v curl >/dev/null && command -v jq >/dev/null || die "curl and jq are r
 mkdir -p "$CNRS_CONFIG" "$CNRS_STATE" "$CNRS_HOME/bin"
 chmod 700 "$CNRS_CONFIG" "$CNRS_STATE"
 if [ ! -f "$TRUST" ] && [ ! -f "$TRUST_COPY" ]; then
-  [ -n "$key" ] && [ -x "$verifier" ] || die "first install needs --public-key and --verifier"
-  install -m 0700 "$verifier" "$VERIFIER"
+  [ -n "$key" ] && [ -f "$verifier" ] && [ -x "$verifier" ] || die "first install needs --public-key and --verifier"
 fi
+if [ -n "$verifier" ]; then
+  [ -f "$verifier" ] && [ -x "$verifier" ] || die "verifier is not executable: $verifier"
+  tmp=$(mktemp "$CNRS_HOME/bin/.cnrs-release.XXXXXX")
+  if ! (cp "$verifier" "$tmp" && chmod 0700 "$tmp"); then
+    rm -f "$tmp"; die "failed to install verifier"
+  fi
+  if ! has_identity_tool "$tmp"; then
+    rm -f "$tmp"; die "verifier $verifier lacks identity support: rebuild cnrs-release"
+  fi
+  if ! mv -f "$tmp" "$VERIFIER"; then
+    rm -f "$tmp"; die "failed to install verifier"
+  fi
+fi
+require_identity_tool
 if [ -n "$key" ]; then
   # First install: pins the key at serial 0. Later: the key must be the pinned one
   # (after a rotation, the announced key); refused when releases are staged

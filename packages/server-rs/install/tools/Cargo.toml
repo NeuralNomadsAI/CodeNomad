@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 minisign = { version = "0.10", default-features = false }
+serde_norway = "0.9"
 sha2 = "0.10"
 
 [[bin]]
