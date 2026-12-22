@@ -344,6 +344,7 @@ impl Manager {
         let (stop_gen, close_id, tunnel, prev_cleanup, prev_closing, rollback) = {
             let mut state = self.state.lock().unwrap();
             state.shutting_down = true;
+            state.cli_direct = None;
             state.enabled = false;
             state.generation = state.generation.wrapping_add(1);
             let prev_cleanup = state.starting.as_ref().map(|s| {

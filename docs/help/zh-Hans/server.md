@@ -15,7 +15,7 @@
 
 ## 运行或安装 {#run}
 
-要在无头服务器上使用已配对的设备，请参阅[远程控制](remote-control.md#headless-server)。
+要在无头服务器上使用已配对的设备，请参阅[远程控制](remote-control.md#headless-server)或[局域网上的无头服务器](remote-access.md#headless-local-network)。
 
 在工作区目录中，用完整路径启动解压后的可执行文件，并使用一次性本地初始化令牌。请替换下方的示例路径；在 Windows PowerShell 中使用 `& "C:\path\to\codenomad-rs.exe"`：
 
@@ -72,8 +72,8 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`；字母、数字、`_` 和 `-` 之外的字符变为 `_`。 |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`；打印一次性、有效 60 秒的本地初始化令牌。 |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`；启动远程控制，无需密码。标准输出连接到终端时，会打印一次性配对链接和二维码。 |
-| `pair [--config <path>]` | `CLI_CONFIG` | 打印新的远程控制配对链接和二维码。请在运行服务器的主机终端中执行此命令，使用与 `serve` 相同的用户账户和配置。 |
-| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 在终端打印一次性邀请链接和二维码。默认 7 天，可设为 1–30 天。 |
+| `pair [--address <address>] [--config <path>]` | `CLI_CONFIG` | 在运行服务器的主机终端中以服务器用户身份运行，打印新的一次性配对链接和二维码。默认使用运行中的远程控制隧道，无隧道时使用推荐的直接 HTTPS 地址；`--address` 指定直接 HTTPS 地址，即使隧道运行中也会签发直接链接。请使用与 `serve` 相同的配置。 |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 在终端打印一次性隧道邀请链接和二维码。默认 7 天，可设为 1–30 天。 |
 | `pair --invites` | `CLI_CONFIG` | 列出邀请名称、创建和到期日期、使用状态及最后使用时间。 |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 撤销邀请。添加 `--with-devices` 可同时撤销通过该邀请配对的设备的访问权限。 |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`；仅跳过回环 HTTP 的密码验证。直接 HTTPS 和 OpenTunnel 仍要求设备已配对。参阅[安全](security.md)。 |

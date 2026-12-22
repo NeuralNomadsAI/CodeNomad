@@ -334,7 +334,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         })
         .layer(from_fn_with_state(state.clone(), auth::admit));
     let local = if cli_pairing {
-        state.remote_control.enable_cli_pairing();
+        state.remote_control.enable_cli_pairing(&state);
         local.merge(remote_control::cli_pair::routes())
     } else {
         local
@@ -349,6 +349,9 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     if launch.serve {
         // The remote listener is HTTPS when enabled, else the (then visible) HTTP one.
         host::announce(&local_url, Some(remote_url.unwrap_or(format!("http://localhost:{port}"))).as_deref());
+        if cli_pairing && !launch.remote_control && !host::native_parent::available() {
+            remote_control::cli_pair::announce_direct_hint(&state);
+        }
     } else {
         println!("{local_url}");
     }

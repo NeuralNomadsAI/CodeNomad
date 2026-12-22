@@ -307,8 +307,14 @@ impl Devices {
             self.pairing = None;
         }
     }
+    pub(crate) fn direct_origins(&self) -> Vec<String> {
+        if self.ingress { Vec::new() } else { self.origins.iter().filter(|o| direct_origin(o)).cloned().collect() }
+    }
     pub fn issue_tunnel(&mut self, base_url: &str) -> Result<Value, Fail> {
         self.issue_with_base(None, base_url)
+    }
+    pub fn issue_direct(&mut self, origin: &str) -> Result<Value, Fail> {
+        self.issue_with_base(Some(origin.to_owned()), origin)
     }
     fn active_pairing(&self) -> Option<&Pairing> {
         self.pairing.as_ref().filter(|p| p.until > Instant::now())

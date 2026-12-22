@@ -12,6 +12,8 @@ codenomad-rs serve --remote-control
 
 如果标准输出连接到终端，启动时会显示一次性配对链接和二维码；否则服务器会提示要在终端运行的命令。为每台设备生成新链接时，请以服务器用户身份在主机终端运行 `codenomad-rs pair`。使用与 `serve` 相同的配置，包括已设置的 `--config <path>` 或 `CLI_CONFIG`。
 
+对于局域网上不使用隧道的无头服务器，请参阅[局域网上的无头服务器](remote-access.md#headless-local-network)。隧道运行时，`pair` 默认使用隧道，`pair --address <address>` 则签发直接 HTTPS 链接。邀请（`--invite`、`--invites`、`--revoke-invite`）需要隧道处于运行状态。
+
 在终端运行 `./codenomad-rs pair --invite --name Ada` 来创建具名邀请。
 
 ### 邀请他人 {#invite-someone}
@@ -49,6 +51,8 @@ codenomad-rs serve --remote-control
 1. 在主机打开**设置 → 远程访问 → 远程控制**。
 2. 在 **HTTPS 直接配对** 下，从 **HTTPS 地址** 选择地址。如有推荐的网络地址，它会排在首位。选择 **创建 HTTPS 配对链接**。
 3. 在 **连接其他设备** 下扫描配对二维码，或在目标设备上打开链接。
+
+在无头服务器上，可改为主机终端中运行 `codenomad-rs pair`（或 `codenomad-rs pair --address <address>`）；请参阅[局域网上的无头服务器](remote-access.md#headless-local-network)。
 
 该链接遵循相同的五分钟、一次性规则，并替换任何未使用的链接；反复输入错误代码会被限流。
 

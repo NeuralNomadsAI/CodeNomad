@@ -12,6 +12,8 @@ Use `codenomad-rs` as shown if it is on your `PATH`. If you extracted the server
 
 When stdout is a terminal, startup prints a one-use pairing link and QR code. Otherwise it prints the command to run in a terminal. To issue a fresh link for each device, run `codenomad-rs pair` in a terminal on the server host as the server user, using the same executable and configuration as `serve`, including `--config <path>` or `CLI_CONFIG` if set.
 
+For a headless server on a local network without a tunnel, see [Headless server on a local network](remote-access.md#headless-local-network). While a tunnel is running, `pair` uses the tunnel by default and `pair --address <address>` issues a direct HTTPS link instead. Invitations (`--invite`, `--invites`, `--revoke-invite`) require a running tunnel.
+
 Run `./codenomad-rs pair --invite --name Ada` in a terminal to create a named invitation.
 
 ### Invite someone {#invite-someone}
@@ -49,6 +51,8 @@ To keep multiple pairings in the same browser profile, use different hostnames. 
 1. On the host, open **Settings → Remote Access → Remote Control**.
 2. Under **Direct HTTPS pairing**, select the address in **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.
 3. Under **Connect another device**, scan the pairing QR or open the link on the intended device.
+
+On a headless server, run `codenomad-rs pair` (or `codenomad-rs pair --address <address>`) in a terminal on the host instead; see [Headless server on a local network](remote-access.md#headless-local-network).
 
 The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited.
 

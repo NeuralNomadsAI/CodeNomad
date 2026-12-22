@@ -12,6 +12,8 @@ codenomad-rs serve --remote-control
 
 標準出力が端末の場合、起動時に 1 回限りのペアリングリンクと QR コードが表示されます。それ以外は端末で実行するコマンドが表示されます。端末ごとに新しいリンクを発行するには、サーバーホストの端末でサーバーユーザーとして `codenomad-rs pair` を実行します。`serve` と同じ構成を使い、指定している場合は `--config <path>` または `CLI_CONFIG` も合わせます。
 
+トンネルを使わないローカルネットワーク上のヘッドレスサーバーについては、[ローカルネットワーク上のヘッドレスサーバー](remote-access.md#headless-local-network)を参照してください。トンネル稼働中は `pair` が既定でトンネルを使い、`pair --address <address>` で直接 HTTPS のリンクを発行します。招待（`--invite`、`--invites`、`--revoke-invite`）には稼働中のトンネルが必要です。
+
 ターミナルで `./codenomad-rs pair --invite --name Ada` を実行して、名前付きの招待を作成します。
 
 ### 招待する {#invite-someone}
@@ -49,6 +51,8 @@ codenomad-rs serve --remote-control
 1. ホストで **設定 → リモートアクセス → リモートコントロール** を開きます。
 2. **HTTPS 直接ペアリング** の **HTTPS アドレス** で、アドレスを選びます。推奨ネットワークアドレスがあれば先頭に表示されます。**HTTPS ペアリングリンクを作成** を押します。
 3. **別の端末を接続** でペアリング用 QR を読み取るか、対象のデバイスでリンクを開きます。
+
+ヘッドレスサーバーでは、代わりにホストの端末で `codenomad-rs pair`（または `codenomad-rs pair --address <address>`）を実行できます。[ローカルネットワーク上のヘッドレスサーバー](remote-access.md#headless-local-network)を参照してください。
 
 リンクには同じ 5 分・1 回限りのルールが適用され、未使用のリンクを置き換えます。 誤ったコードの連続試行には制限があります。
 
