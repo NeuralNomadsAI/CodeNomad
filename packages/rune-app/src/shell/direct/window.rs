@@ -15,7 +15,6 @@ use {
 pub(super) struct NativeWindow {
     pub(super) handle: Option<WindowHandle>,
     pub(super) shown: bool,
-    pub(super) visible: bool,
     pub(super) width: f32,
     pub(super) title_locale: Option<&'static str>,
     pub(super) mount: u64,
@@ -27,7 +26,6 @@ impl Default for NativeWindow {
         Self {
             handle: None,
             shown: false,
-            visible: false,
             width: theme::NATIVE_DEFAULT_SIZE.0,
             title_locale: None,
             mount: 0,
@@ -64,18 +62,18 @@ pub(super) fn open_or_focus(s: &mut State, tx: &mut Tx) {
     if !available(s) {
         return;
     }
+    // Reuse any non-closed handle under `.keep_running()`, even after a previous recreate failure,
+    // so `window.open()` retries on the live host instead of colliding on `WINDOW_KEY`.
     let existing = s
         .shell
         .direct
         .native
         .handle
         .as_ref()
-        .filter(|w| !w.is_closed() && w.failure().is_none())
+        .filter(|w| !w.is_closed())
         .cloned();
     if let Some(window) = existing {
         s.shell.direct.native.shown = true;
-        s.shell.direct.native.visible = true;
-        window.show();
         window.open();
         window.focus();
         return;
@@ -83,19 +81,12 @@ pub(super) fn open_or_focus(s: &mut State, tx: &mut Tx) {
     let locale = crate::settings::app_locale(s);
     let title = crate::strings::with_locale(locale, || t("direct.title").to_owned());
     let wake = s.wake.clone();
-    let spec = theme::native_window_spec(
-        title,
-        content,
-        move |_| wake(),
-        visibility,
-        close_request,
-        closed,
-    );
+    let spec = theme::native_window_spec(title, content, move |_| wake(), close_request, closed);
     let native = &mut s.shell.direct.native;
+    native.width = theme::NATIVE_DEFAULT_SIZE.0;
     native.title_locale = Some(locale);
     native.mount = native.mount.wrapping_add(1);
     native.shown = true;
-    native.visible = true;
     native.handle = Some(tx.open_shared_window(spec));
 }
 
@@ -105,7 +96,6 @@ pub(super) fn open_or_focus(_s: &mut State, _tx: &mut Tx) {}
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn hide(s: &mut State) {
     s.shell.direct.native.shown = false;
-    s.shell.direct.native.visible = false;
     if let Some(window) = s
         .shell
         .direct
@@ -122,14 +112,8 @@ pub(super) fn hide(s: &mut State) {
 pub(super) fn hide(_s: &mut State) {}
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn visibility(s: &mut State, visible: bool, _tx: &mut Tx) {
-    s.shell.direct.native.visible = visible;
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
     s.shell.direct.native.shown = false;
-    s.shell.direct.native.visible = false;
     super::view::close_from_native(s, tx);
     CloseResponse::Close
 }
@@ -137,8 +121,15 @@ pub(super) fn close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn closed(s: &mut State, tx: &mut Tx) {
     s.shell.direct.native.shown = false;
-    s.shell.direct.native.visible = false;
-    s.shell.direct.native.handle = None;
+    if s.shell
+        .direct
+        .native
+        .handle
+        .as_ref()
+        .is_some_and(WindowHandle::is_closed)
+    {
+        s.shell.direct.native.handle = None;
+    }
     if s.shell.direct.opened {
         super::view::close_from_native(s, tx);
     }
@@ -149,15 +140,21 @@ pub(super) fn sync(s: &mut State, tx: &mut Tx) -> bool {
     let Some(window) = s.shell.direct.native.handle.clone() else {
         return false;
     };
-    if window.is_closed() || window.failure().is_some() {
+    if window.is_closed() {
         let was_open = s.shell.direct.opened || s.shell.direct.native.shown;
         s.shell.direct.native.handle = None;
         s.shell.direct.native.shown = false;
-        s.shell.direct.native.visible = false;
         if s.shell.direct.opened {
             super::view::close_from_native(s, tx);
         }
         return was_open;
+    }
+    if window.failure().is_some() && (s.shell.direct.opened || s.shell.direct.native.shown) {
+        s.shell.direct.native.shown = false;
+        if s.shell.direct.opened {
+            super::view::close_from_native(s, tx);
+        }
+        return true;
     }
     false
 }
@@ -170,7 +167,6 @@ pub(super) fn sync(_s: &mut State, _tx: &mut Tx) -> bool {
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) fn shutdown(s: &mut State) {
     s.shell.direct.native.shown = false;
-    s.shell.direct.native.visible = false;
     if let Some(window) = s.shell.direct.native.handle.take() {
         window.hide();
     }

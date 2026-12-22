@@ -137,18 +137,21 @@ fn title_and_agent(title: &str, agent_label: Option<&str>, title_is_agent: bool)
     } else {
         t.color("text-primary")
     };
-    let mut heading = text(title)
+    let heading_key = if title_is_agent {
+        AGENT_HEADER_KEY
+    } else {
+        "direct-header-title"
+    };
+    let heading = text(title)
+        .key(heading_key)
         .font(t.text(TextRole::Title))
         .color(title_color)
         .truncate()
         .min_w(0.0)
         .shrink()
         .role("heading");
-    if title_is_agent {
-        heading = heading.key(AGENT_HEADER_KEY);
-    }
     let mut title_row = row().center_y().gap(sm).min_w(0.0).grow(1.0).child(heading);
-    if let Some(agent) = agent_label {
+    if !title_is_agent && let Some(agent) = agent_label {
         title_row = title_row.child(
             text(agent)
                 .key(AGENT_HEADER_KEY)
@@ -175,6 +178,7 @@ pub fn thread_header(
     let chrome_h = t.length(Length::Chrome).px();
 
     let mut header = row()
+        .key("direct-thread-header")
         .full_width()
         .min_h(chrome_h)
         .px(md)
@@ -189,10 +193,12 @@ pub fn thread_header(
     header.child(title_and_agent(title, agent_label, title_is_agent))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn split_body(
     sidebar_toolbar: Option<El>,
     sidebar_items: impl IntoIterator<Item = El>,
     detail_header: Option<El>,
+    detail_body_key: impl Into<String>,
     detail_items: impl IntoIterator<Item = El>,
     detail_footer: Option<El>,
     stick_bottom: bool,
@@ -209,6 +215,7 @@ pub fn split_body(
         sidebar = sidebar.child(bar);
     }
     let mut sidebar_list = col()
+        .key("direct-split-sidebar-list")
         .full_width()
         .grow(1.0)
         .min_h(0.0)
@@ -232,6 +239,7 @@ pub fn split_body(
         detail = detail.child(header);
     }
     let mut detail_list = col()
+        .key(detail_body_key.into())
         .full_width()
         .grow(1.0)
         .min_h(0.0)
@@ -257,12 +265,14 @@ pub fn split_body(
 pub fn single_column_body(
     header: Option<El>,
     toolbar: Option<El>,
+    body_key: impl Into<String>,
     body_items: impl IntoIterator<Item = El>,
     footer: Option<El>,
     stick_bottom: bool,
 ) -> El {
     let t = tokens(layout::dark());
     let mut container = col()
+        .key("direct-single-body")
         .full_width()
         .grow(1.0)
         .min_h(0.0)
@@ -274,6 +284,7 @@ pub fn single_column_body(
         container = container.child(bar);
     }
     let mut list = col()
+        .key(body_key.into())
         .full_width()
         .grow(1.0)
         .min_h(0.0)
@@ -310,12 +321,10 @@ pub fn native_frame<S: 'static>(
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-#[allow(clippy::too_many_arguments)]
 pub fn native_window_spec<S: 'static>(
     title: impl Into<String>,
     view: fn(&S, &mut rune::Cx<S>) -> El,
     on_ready: impl FnMut(&rune::WindowHandle) + Send + 'static,
-    on_visibility: fn(&mut S, bool, &mut Tx),
     on_close_request: fn(&mut S, &mut Tx) -> super::CloseResponse,
     on_close: fn(&mut S, &mut Tx),
 ) -> rune::SharedWindowSpec<S> {
@@ -328,7 +337,6 @@ pub fn native_window_spec<S: 'static>(
     .min_size(NATIVE_MIN_SIZE)
     .keep_running()
     .on_ready(on_ready)
-    .on_visibility(on_visibility)
     .on_close_request(on_close_request)
     .on_close(on_close)
 }

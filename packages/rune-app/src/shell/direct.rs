@@ -430,7 +430,7 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
             }
             window::open_or_focus(s, tx);
             if let Some(tid) = target.thread_id {
-                open_thread(s, tid, tx);
+                open_thread_with_focus(s, tid, !window::is_hosting(s), tx);
             } else {
                 s.shell.direct.view = View::Inbox;
                 if !window::is_hosting(s) {
@@ -446,7 +446,7 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
                     s.shell.direct.list_dirty = true;
                 }
                 window::open_or_focus(s, tx);
-                open_thread(s, tid, tx);
+                open_thread_with_focus(s, tid, !window::is_hosting(s), tx);
             } else {
                 s.shell.direct.opened = false;
                 window::hide(s);
@@ -457,6 +457,10 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
 }
 
 pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {
+    open_thread_with_focus(s, thread_id, true, tx);
+}
+
+fn open_thread_with_focus(s: &mut State, thread_id: String, focus_back: bool, tx: &mut Tx) {
     if s.shell
         .direct
         .thread_in_flight
@@ -474,7 +478,7 @@ pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {
     if active_backend(s).is_some() {
         s.shell.direct.thread_dirty = Some(thread_id);
     }
-    if !view::is_split_active(s) {
+    if focus_back && !view::is_split_active(s) {
         tx.focus_when_shown(theme::BACK_KEY, tx.focus_visible());
     }
     tx.instant();

@@ -133,13 +133,14 @@ pub(super) fn render_native_window(s: &State) -> El {
         };
         let sidebar_toolbar = Some(build_filter_toolbar(s, &scope));
         let sidebar_items = build_inbox_items(s, &scope, active_id);
-        let (detail_header, detail_items, detail_footer, stick_bottom) =
+        let (detail_header, detail_body_key, detail_items, detail_footer, stick_bottom) =
             build_split_detail(s, active_id, &scope);
         (
             theme::split_body(
                 sidebar_toolbar,
                 sidebar_items,
                 detail_header,
+                detail_body_key,
                 detail_items,
                 detail_footer,
                 stick_bottom,
@@ -153,7 +154,14 @@ pub(super) fn render_native_window(s: &State) -> El {
                 let toolbar = Some(build_filter_toolbar(s, &scope));
                 let items = build_inbox_items(s, &scope, None);
                 (
-                    theme::single_column_body(None, toolbar, items, None, false),
+                    theme::single_column_body(
+                        None,
+                        toolbar,
+                        "direct-inbox-body",
+                        items,
+                        None,
+                        false,
+                    ),
                     None,
                 )
             }
@@ -170,7 +178,14 @@ pub(super) fn render_native_window(s: &State) -> El {
                     back,
                 ));
                 (
-                    theme::single_column_body(header, None, items, Some(footer), true),
+                    theme::single_column_body(
+                        header,
+                        None,
+                        format!("direct-thread-body-{thread_id}"),
+                        items,
+                        Some(footer),
+                        true,
+                    ),
                     Some(Box::new(screen::action_tx(&scope, back_to_inbox))
                         as Box<dyn Fn(&mut State, &mut Tx)>),
                 )
@@ -339,11 +354,12 @@ fn build_split_detail(
     s: &State,
     active_id: Option<&str>,
     scope: &std::rc::Rc<()>,
-) -> (Option<El>, Vec<El>, Option<El>, bool) {
+) -> (Option<El>, String, Vec<El>, Option<El>, bool) {
     let Some(thread_id) = active_id else {
         s.shell.direct.rendered_last_message.borrow_mut().take();
         return (
             None,
+            "direct-split-empty-body".into(),
             vec![theme::status_state::<State>(
                 "direct-split-empty",
                 t("direct.title"),
@@ -360,7 +376,13 @@ fn build_split_detail(
         header_info.title_is_agent,
         None,
     ));
-    (header, items, Some(footer), true)
+    (
+        header,
+        format!("direct-thread-body-{thread_id}"),
+        items,
+        Some(footer),
+        true,
+    )
 }
 
 fn build_thread_parts<'a>(
@@ -482,12 +504,13 @@ fn render_split_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
     };
     let sidebar_toolbar = Some(build_filter_toolbar(s, scope));
     let sidebar_items = build_inbox_items(s, scope, active_id);
-    let (detail_header, detail_items, detail_footer, stick_bottom) =
+    let (detail_header, detail_body_key, detail_items, detail_footer, stick_bottom) =
         build_split_detail(s, active_id, scope);
     let split = theme::split_body(
         sidebar_toolbar,
         sidebar_items,
         detail_header,
+        detail_body_key,
         detail_items,
         detail_footer,
         stick_bottom,

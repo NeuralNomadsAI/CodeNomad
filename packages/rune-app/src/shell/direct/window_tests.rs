@@ -535,6 +535,8 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
     settle(&mut win);
     assert_eq!(win.state.shell.direct.view, View::Thread("dth_marc".into()));
     assert!(win.find(theme::BACK_KEY).is_none());
+    assert!(win.find("direct-thread-header").is_some());
+    assert!(win.find("direct-thread-body-dth_marc").is_some());
     let marc_headers: Vec<String> = win
         .elements()
         .iter()
@@ -549,6 +551,8 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
         win.state.shell.direct.view,
         View::Thread("dth_orion".into())
     );
+    assert!(win.find("direct-thread-body-dth_orion").is_some());
+    assert!(win.find("direct-thread-body-dth_marc").is_none());
     let orion_headers: Vec<String> = win
         .elements()
         .iter()
@@ -574,11 +578,15 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
     settle(&mut narrow);
     assert!(narrow.find(theme::SPLIT_SIDEBAR_KEY).is_none());
     assert!(narrow.find(theme::BACK_KEY).is_some());
+    assert!(narrow.find("direct-thread-body-dth_orion").is_some());
     press_key(&mut narrow, Key::Escape, false);
     assert!(is_open(&narrow.state));
     assert_eq!(narrow.state.shell.direct.view, View::Inbox);
+    assert!(narrow.find("direct-inbox-body").is_some());
 
-    // OS window close request marks Direct closed cleanly.
+    // OS close under `.keep_running()` hides the live handle (`!is_closed()`) and preserves it
+    // so reopening reuses the warm host instead of colliding on `WINDOW_KEY`.
+    let original_mount = narrow.state.shell.direct.native.mount;
     narrow.update(|s, tx| {
         assert_eq!(
             window::close_request(s, tx),
@@ -587,4 +595,39 @@ fn native_desktop_window_split_switching_delivery_badges_and_agent_header() {
         window::closed(s, tx);
     });
     assert!(!is_open(&narrow.state));
+    assert!(
+        narrow.state.shell.direct.native.handle.is_some(),
+        "live keep_running handle must stay attached after OS hide/close"
+    );
+    narrow.update(|s, tx| open_inbox(s, tx));
+    assert!(is_open(&narrow.state));
+    assert_eq!(
+        narrow.state.shell.direct.native.mount, original_mount,
+        "reopen must reuse the warm handle instead of spawning a duplicate window"
+    );
+
+    // A non-fatal recreate failure (`!is_closed() && failure().is_some()`) closes Direct in
+    // `window::sync` while preserving the handle so a subsequent reopen retries on the same host.
+    let live_handle = narrow.state.shell.direct.native.handle.clone().unwrap();
+    live_handle.set_failure(Some("recreate failed".into()));
+    let mut synced = false;
+    narrow.update(|s, tx| {
+        synced = window::sync(s, tx);
+    });
+    assert!(synced);
+    assert!(!is_open(&narrow.state));
+    assert!(narrow.state.shell.direct.native.handle.is_some());
+    narrow.update(|s, tx| open_inbox(s, tx));
+    assert!(is_open(&narrow.state));
+    assert_eq!(narrow.state.shell.direct.native.mount, original_mount);
+
+    // Permanently closed handle clears `native.handle` in `window::sync`.
+    live_handle.mark_closed(None);
+    let mut closed_synced = false;
+    narrow.update(|s, tx| {
+        closed_synced = window::sync(s, tx);
+    });
+    assert!(closed_synced);
+    assert!(!is_open(&narrow.state));
+    assert!(narrow.state.shell.direct.native.handle.is_none());
 }
