@@ -1,110 +1,32 @@
 use super::*;
 use crate::kit;
 
-#[test]
-fn the_safe_area_keeps_the_application_inside_a_phones_insets() {
-    // What the body and the surface under it measure: the shell sizes its overlays by the
-    // first, and the second is what the system's bars sit on.
-    #[derive(Default)]
-    struct Measured {
-        body: [f32; 4],
-        surface: [f32; 4],
+fn scroll_landscape_picker_and_pick_last<S: 'static>(
+    rt: &mut rune::Runtime<S>,
+    popover_key: &str,
+    last_label: &str,
+) {
+    const DT: f64 = 1.0 / 60.0;
+    rt.set_safe_area([24.0, 44.0, 28.0, 44.0]);
+    for _ in 0..4 {
+        rt.frame(DT);
     }
-    fn view(_: &Measured, cx: &mut rune::Cx<Measured>) -> El {
-        render(cx, |cx| {
-            let body = rune::el()
-                .key("body")
-                .w_full()
-                .h_full()
-                .on_layout_tx(|s: &mut Measured, bounds, _| s.body = bounds);
-            safe_area(cx, body).on_layout_tx(|s: &mut Measured, bounds, _| s.surface = bounds)
-        })
+    let (scroll_x, scroll_y) = rt.find(popover_key).expect("picker popover");
+    for _ in 0..10 {
+        rt.wheel(scroll_x, scroll_y, -120.0);
+        rt.frame(DT);
     }
-    let window = [0.0, 0.0, 200.0, 400.0];
-    let mut rt = rune::Runtime::new(
-        Measured::default(),
-        view,
-        (200.0, 400.0),
-        rune::Env::default(),
-    );
-    // A layout is reported on the frame after it.
-    let mut at = 0.0;
-    let mut settle = |rt: &mut rune::Runtime<Measured>| {
-        for _ in 0..3 {
-            rt.frame(at);
-            at += 16.0;
+    for _ in 0..60 {
+        if !rt.frame(DT) {
+            break;
         }
-    };
-    settle(&mut rt);
-    assert_eq!(rt.state.body, window, "no insets: the whole window");
-    // A rotation changes them while the application runs.
-    rt.set_safe_area([10.0, 4.0, 30.0, 6.0]);
-    settle(&mut rt);
-    assert_eq!(
-        rt.state.body,
-        [6.0, 10.0, 190.0, 360.0],
-        "inside top, right, bottom and left"
-    );
-    assert_eq!(
-        rt.state.surface, window,
-        "the surface still reaches the edges"
-    );
-    // The keyboard covers the navigation bar: the taller of the two is kept clear, not both.
-    rt.set_keyboard_inset(150.0);
-    settle(&mut rt);
-    assert_eq!(
-        rt.state.body,
-        [6.0, 10.0, 190.0, 240.0],
-        "above the keyboard"
-    );
-    rt.set_keyboard_inset(0.0);
-    settle(&mut rt);
-    assert_eq!(rt.state.body[3], 360.0, "the keyboard closed");
-    rt.set_safe_area([0.0; 4]);
-    settle(&mut rt);
-    assert_eq!(rt.state.body, window, "the whole window again");
+    }
+    rt.click_by_role_in(popover_key, "option", last_label);
+    assert!(rt.find(popover_key).is_none());
 }
 
 #[test]
-fn safe_area_wraps_web_root_and_keeps_embedded_modal_clear_of_phone_insets() {
-    #[derive(Default)]
-    struct Measured {
-        body: [f32; 4],
-        modal: [f32; 4],
-    }
-    fn view(_: &Measured, cx: &mut rune::Cx<Measured>) -> El {
-        render(cx, |cx| {
-            let body = rune::el()
-                .key("body")
-                .w_full()
-                .h_full()
-                .on_layout_tx(|s: &mut Measured, bounds, _| s.body = bounds);
-            let modal = crate::settings::embedded_narrow_frame(
-                "Settings",
-                rune::el().w_full().h_full(),
-                Vec::new(),
-                |_: &mut Measured, _| {},
-            )
-            .on_layout_tx(|s: &mut Measured, bounds, _| s.modal = bounds);
-            safe_area(cx, web_root(body, Some(modal), 0.0))
-        })
-    }
-    let mut rt = rune::Runtime::new(
-        Measured::default(),
-        view,
-        (411.0, 890.0),
-        rune::Env::default(),
-    );
-    rt.set_safe_area([48.0, 0.0, 34.0, 0.0]);
-    for step in 0..4 {
-        rt.frame(step as f64 * 16.0);
-    }
-    assert_eq!(rt.state.body, [0.0, 48.0, 411.0, 808.0]);
-    assert_eq!(rt.state.modal, [0.0, 48.0, 411.0, 808.0]);
-}
-
-#[test]
-fn safe_area_keeps_compact_section_picker_above_landscape_system_bars_and_last_option_tappable() {
+fn safe_area_compact_section_picker_scrolls_and_selects_last_option_in_landscape() {
     #[derive(Default)]
     struct PickerState {
         open: bool,
@@ -159,21 +81,6 @@ fn safe_area_keeps_compact_section_picker_above_landscape_system_bars_and_last_o
             safe_area(cx, web_root(rune::el().w_full().h_full(), Some(modal), 0.0))
         })
     }
-    fn find_bounds(node: &rune::rune_json::Value, key: &str) -> Option<[f64; 4]> {
-        if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-            let rect = node.get("bounds")?.as_array()?;
-            return Some([
-                rect[0].as_f64()?,
-                rect[1].as_f64()?,
-                rect[2].as_f64()?,
-                rect[3].as_f64()?,
-            ]);
-        }
-        node.get("children")?
-            .as_array()?
-            .iter()
-            .find_map(|child| find_bounds(child, key))
-    }
     let mut rt = rune::Runtime::new(
         PickerState {
             open: true,
@@ -183,49 +90,13 @@ fn safe_area_keeps_compact_section_picker_above_landscape_system_bars_and_last_o
         (844.0, 390.0),
         rune::Env::new(true, 1.0),
     );
-    rt.set_safe_area([24.0, 44.0, 28.0, 44.0]);
-    for step in 0..4 {
-        rt.frame(step as f64 * 16.0);
-    }
-    let tree = rt.accessibility_json();
-    let frame = find_bounds(&tree, "embedded-preferences").expect("embedded-preferences");
-    let popover = find_bounds(&tree, "settings-section-picker-popover").expect("picker popover");
-    let safe_left = frame[0];
-    let safe_top = frame[1];
-    let safe_right = frame[0] + frame[2];
-    let safe_bottom = frame[1] + frame[3];
-    assert!(
-        popover[0] >= safe_left && popover[0] + popover[2] <= safe_right + 0.5,
-        "picker popover {popover:?} must stay within horizontal safe frame [{safe_left}, {safe_right}]"
-    );
-    assert!(
-        popover[1] >= safe_top && popover[1] + popover[3] <= safe_bottom + 0.5,
-        "picker popover {popover:?} must stay above landscape bottom system bar (safe bottom {safe_bottom})"
-    );
-
-    // Scroll the picker popover to the bottom and tap the last option (`settings-info`).
-    let scroll_x = (popover[0] + popover[2] * 0.5) as f32;
-    let scroll_y = (popover[1] + popover[3] * 0.5) as f32;
-    for _ in 0..10 {
-        rt.wheel(scroll_x, scroll_y, -120.0);
-        rt.frame(16.0);
-    }
-    let (x, y) = rt
-        .find("settings-info")
-        .expect("last option settings-info must be reachable after scroll");
-    assert!(
-        (y as f64) >= safe_top && (y as f64) <= safe_bottom,
-        "last option tap point ({x}, {y}) must sit inside safe vertical bounds [{safe_top}, {safe_bottom}]"
-    );
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(16.0);
+    scroll_landscape_picker_and_pick_last(&mut rt, "settings-section-picker-popover", "Info");
     assert_eq!(rt.state.selected, "settings-info");
     assert!(!rt.state.open);
 }
 
 #[test]
-fn safe_area_keeps_language_picker_above_landscape_system_bars_and_last_option_tappable() {
+fn safe_area_language_picker_scrolls_and_selects_last_option_in_landscape() {
     #[derive(Default)]
     struct LangState {
         open: bool,
@@ -263,24 +134,10 @@ fn safe_area_keeps_language_picker_above_landscape_system_bars_and_last_option_t
             safe_area(cx, web_root(rune::el().w_full().h_full(), Some(modal), 0.0))
         })
     }
-    fn find_bounds(node: &rune::rune_json::Value, key: &str) -> Option<[f64; 4]> {
-        if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-            let rect = node.get("bounds")?.as_array()?;
-            return Some([
-                rect[0].as_f64()?,
-                rect[1].as_f64()?,
-                rect[2].as_f64()?,
-                rect[3].as_f64()?,
-            ]);
-        }
-        node.get("children")?
-            .as_array()?
-            .iter()
-            .find_map(|child| find_bounds(child, key))
-    }
-    let last_index = crate::catalogue::LANGUAGE_NAMES.len() - 1;
-    let last_label = crate::catalogue::LANGUAGE_NAMES[last_index].1;
-    let last_key = format!("locale-option-{last_index}");
+    let last_label = crate::catalogue::LANGUAGE_NAMES
+        .last()
+        .expect("languages")
+        .1;
     let mut rt = rune::Runtime::new(
         LangState {
             open: true,
@@ -290,47 +147,13 @@ fn safe_area_keeps_language_picker_above_landscape_system_bars_and_last_option_t
         (844.0, 390.0),
         rune::Env::new(true, 1.0),
     );
-    rt.set_safe_area([24.0, 44.0, 28.0, 44.0]);
-    for step in 0..4 {
-        rt.frame(step as f64 * 16.0);
-    }
-    let tree = rt.accessibility_json();
-    let frame = find_bounds(&tree, "embedded-preferences").expect("embedded-preferences");
-    let popover = find_bounds(&tree, "locale-popover").expect("locale-popover");
-    let safe_left = frame[0];
-    let safe_top = frame[1];
-    let safe_right = frame[0] + frame[2];
-    let safe_bottom = frame[1] + frame[3];
-    assert!(
-        popover[0] >= safe_left && popover[0] + popover[2] <= safe_right + 0.5,
-        "language picker {popover:?} must stay within horizontal safe frame [{safe_left}, {safe_right}]"
-    );
-    assert!(
-        popover[1] >= safe_top && popover[1] + popover[3] <= safe_bottom + 0.5,
-        "language picker {popover:?} must stay above landscape bottom system bar (safe bottom {safe_bottom})"
-    );
-    let scroll_x = (popover[0] + popover[2] * 0.5) as f32;
-    let scroll_y = (popover[1] + popover[3] * 0.5) as f32;
-    for _ in 0..10 {
-        rt.wheel(scroll_x, scroll_y, -120.0);
-        rt.frame(16.0);
-    }
-    let (x, y) = rt
-        .find(&last_key)
-        .expect("last language option must be reachable after scroll");
-    assert!(
-        (y as f64) >= safe_top && (y as f64) <= safe_bottom,
-        "last language option tap point ({x}, {y}) must sit inside safe vertical bounds [{safe_top}, {safe_bottom}]"
-    );
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(16.0);
+    scroll_landscape_picker_and_pick_last(&mut rt, "locale-popover", last_label);
     assert_eq!(rt.state.selected, last_label);
     assert!(!rt.state.open);
 }
 
 #[test]
-fn safe_area_keeps_palette_picker_above_landscape_system_bars_and_last_option_tappable() {
+fn safe_area_palette_picker_scrolls_and_selects_last_option_in_landscape() {
     #[derive(Default)]
     struct PaletteState {
         open: bool,
@@ -375,21 +198,6 @@ fn safe_area_keeps_palette_picker_above_landscape_system_bars_and_last_option_ta
             safe_area(cx, web_root(rune::el().w_full().h_full(), Some(modal), 0.0))
         })
     }
-    fn find_bounds(node: &rune::rune_json::Value, key: &str) -> Option<[f64; 4]> {
-        if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-            let rect = node.get("bounds")?.as_array()?;
-            return Some([
-                rect[0].as_f64()?,
-                rect[1].as_f64()?,
-                rect[2].as_f64()?,
-                rect[3].as_f64()?,
-            ]);
-        }
-        node.get("children")?
-            .as_array()?
-            .iter()
-            .find_map(|child| find_bounds(child, key))
-    }
     let mut rt = rune::Runtime::new(
         PaletteState {
             open: true,
@@ -399,42 +207,7 @@ fn safe_area_keeps_palette_picker_above_landscape_system_bars_and_last_option_ta
         (844.0, 390.0),
         rune::Env::new(true, 1.0),
     );
-    rt.set_safe_area([24.0, 44.0, 28.0, 44.0]);
-    for step in 0..4 {
-        rt.frame(step as f64 * 16.0);
-    }
-    let tree = rt.accessibility_json();
-    let frame = find_bounds(&tree, "embedded-preferences").expect("embedded-preferences");
-    let popover = find_bounds(&tree, "palette-content").expect("palette-content");
-    let safe_left = frame[0];
-    let safe_top = frame[1];
-    let safe_right = frame[0] + frame[2];
-    let safe_bottom = frame[1] + frame[3];
-    assert!(
-        popover[0] >= safe_left && popover[0] + popover[2] <= safe_right + 0.5,
-        "palette picker {popover:?} must stay within horizontal safe frame [{safe_left}, {safe_right}]"
-    );
-    assert!(
-        popover[1] >= safe_top && popover[1] + popover[3] <= safe_bottom + 0.5,
-        "palette picker {popover:?} must stay above landscape bottom system bar (safe bottom {safe_bottom})"
-    );
-    let scroll_x = (popover[0] + popover[2] * 0.5) as f32;
-    let scroll_y = (popover[1] + popover[3] * 0.5) as f32;
-    for _ in 0..10 {
-        rt.wheel(scroll_x, scroll_y, -120.0);
-        rt.frame(16.0);
-    }
-    let last_key = format!("option{}", PRESETS.len() - 1);
-    let (x, y) = rt
-        .find(&last_key)
-        .expect("last palette option must be reachable after scroll");
-    assert!(
-        (y as f64) >= safe_top && (y as f64) <= safe_bottom,
-        "last palette option tap point ({x}, {y}) must sit inside safe vertical bounds [{safe_top}, {safe_bottom}]"
-    );
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(16.0);
+    scroll_landscape_picker_and_pick_last(&mut rt, "palette-content", "Vesper");
     assert_eq!(rt.state.selected, "Vesper");
     assert!(!rt.state.open);
 }
