@@ -109,7 +109,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
         wire_history_current: true,
         wire_valid_stamp: true,
         execution_revision_matches: true,
-        queue_drained: true,
         rx_empty: true,
         window_fence_current: true,
         cold_boundary_current: true,
@@ -132,16 +131,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
             ..base
         }),
         SyncAdmission::Streaming
-    );
-
-    // An event queued before the read would fall behind the window's version: read again.
-    assert_eq!(
-        decide_sync_admission(SyncAdmissionInput {
-            queue_drained: false,
-            rx_empty: false,
-            ..base
-        }),
-        SyncAdmission::Defer
     );
 
     // Cold/reused window requires matching execution revision and current window fence for quiescence.

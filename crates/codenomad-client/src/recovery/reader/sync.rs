@@ -35,11 +35,10 @@ impl Reader {
         if !(self
             .next_sync_at(opened, wire, reading)
             .is_some_and(|quiet| Instant::now() >= quiet)
-            && (rx.is_empty() || reading.is_some() && self.latest_snapshot_pending()))
+            && rx.is_empty())
         {
             return Ok(Turn::Process);
         }
-        let queue_drained = rx.is_empty();
         let stamp = wire.version.load(SeqCst);
         let revision = wire.history_revision.load(SeqCst);
         let execution_revision = wire.execution_revision.load(SeqCst);
@@ -145,7 +144,6 @@ impl Reader {
                     wire_valid_stamp: wire.valid(stamp),
                     execution_revision_matches: wire.execution_revision.load(SeqCst)
                         == execution_revision,
-                    queue_drained,
                     rx_empty: rx.is_empty(),
                     window_fence_current,
                     cold_boundary_current: cold_boundary
