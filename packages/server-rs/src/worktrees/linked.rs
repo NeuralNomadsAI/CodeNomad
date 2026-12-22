@@ -11,7 +11,7 @@ pub use super::inventory::{
 };
 pub(crate) use super::inventory::{
     HttpSnapshot, ReadMode, SCAN_TIMEOUT, catalogue_at, emit_git_init_changed, emit_worktrees_changed, http_read,
-    warm_http_snapshot,
+    is_http_inventory_warm, warm_http_snapshot,
 };
 use crate::{App, Error, Workspace, error, git_exec};
 use axum::http::{Method, StatusCode as Status};
