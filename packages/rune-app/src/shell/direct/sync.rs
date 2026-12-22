@@ -14,7 +14,7 @@ use codenomad_client::{
 use rune::{Tx, edit::TextEdit};
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = super::window::sync(s, tx);
     #[cfg(target_arch = "wasm32")]
     {
         crate::platform::push_web::install_listener(&s.wake);
