@@ -442,6 +442,28 @@ to the [standalone server](../packages/server-rs/src/host/upgrade/api.rs):
    requesting fresh metadata. Check the returned server version to confirm
    the upgrade, especially if the original response was lost.
 
+### Which files survived a failed portable server update?
+
+For `502 update_failed` from `POST /api/server/update`, check the server's
+`upgrade` log for `Server update failed` and the paths following
+`rollback incomplete`. The [handler](../packages/server-rs/src/host/upgrade/api.rs)
+schedules a restart only on `Upgraded`. Inspect the executable, `public/`
+and `plugins/` separately before retrying.
+
+The [portable installer](../packages/server-rs/src/host/upgrade/mod.rs)
+records each successful rename and installs the executable last. Compare
+three cases in the [rollback tests](../packages/server-rs/src/host/upgrade/tests.rs):
+
+| Failure | Expected state |
+|---|---|
+| Incomplete archive | Validation precedes the swap. The current executable and any existing `.old` copy remain intact. |
+| A broken `plugins/` link blocks installation after a new `public/` was installed | Undo runs in reverse order. The original executable returns and the newly added `public/` disappears, restoring its initial absence. |
+| A restore destination is occupied | The saved copy and the occupant both survive. Rollback still attempts the remaining paths and reports each failed move. Preserve those backups. |
+
+For a [managed user service](../packages/server-rs/install/README.md#release-serial-and-key-rotation),
+use its release rollback procedure. Never replace files in a managed release
+directory in place.
+
 ## Recovering a Config Files draft
 
 Why can a draft become dirty on reconnect when the text stays the same?
