@@ -11,6 +11,7 @@ use super::{detached, native_browser_views};
 use crate::{State, backend::Backend, platform, strings};
 use codenomad_client::{
     bounded,
+    http::ServerSource,
     previews::{self, DEFAULT_PREVIEW_URL},
 };
 use rune::{Tx, edit::TextEdit};
@@ -83,6 +84,12 @@ pub(super) fn open_docked_preview(
     backend: Option<Backend>,
     tx: &mut Tx,
 ) {
+    if backend
+        .as_ref()
+        .is_some_and(|b| b.client.server_identity_mismatch())
+    {
+        return;
+    }
     let (owner, _previous) =
         s.preview
             .owners
@@ -90,10 +97,6 @@ pub(super) fn open_docked_preview(
     s.preview
         .owners
         .used(session_id.to_owned(), MAIN_WINDOW_ID, tab_key.to_owned());
-    s.preview
-        .shown
-        .insert((tab_key.to_owned(), session_id.to_owned()));
-
     if owner.window == MAIN_WINDOW_ID && owner.instance_id == tab_key {
         // A transfer to this tab retires the previous owner's floating window.
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -105,33 +108,38 @@ pub(super) fn open_docked_preview(
                 strings::t(key).to_owned()
             })
         });
-        let restored = (!s.preview.sessions.contains_key(session_id))
-            .then(|| s.preview.saved_histories.remove(session_id))
-            .flatten();
-        if let Some((_, updated_at)) = &restored {
-            s.preview
-                .history_touched
-                .insert(session_id.to_owned(), *updated_at);
-        }
+        let source = backend.as_ref().map(ServerSource::from);
+        let restored = match s.preview.sessions.get(session_id) {
+            Some(entry) if entry.matches_source(source.as_ref()) => None,
+            previous => {
+                let key = (source.is_some() || s.workspace.is_none())
+                    .then(|| super::persistence::history_key(session_id, source.as_ref()))
+                    .flatten();
+                if previous.is_some() {
+                    close_session_content(s, session_id);
+                    s.preview.stash_history(session_id, key.as_deref());
+                }
+                key.and_then(|key| s.preview.take_history(session_id, &key))
+            }
+        };
+        let restricted = backend.as_ref().is_some_and(needs_backend_proxy);
         let mut inserted = false;
         let entry = s
             .preview
             .sessions
             .entry(session_id.to_owned())
             .or_insert_with(|| {
-                if let Some((history, _)) = restored {
-                    return SessionPreview::from_history(history);
+                if let Some(history) = restored {
+                    return SessionPreview::from_history(history, restricted);
                 }
                 inserted = true;
                 let initial = match &target {
                     Ok(Some(url)) => url.as_str(),
                     _ => DEFAULT_PREVIEW_URL,
                 };
-                SessionPreview::new(
-                    initial.to_owned(),
-                    backend.as_ref().is_some_and(needs_backend_proxy),
-                )
+                SessionPreview::new(initial.to_owned(), restricted)
             });
+        entry.source = source;
         match target {
             Ok(url) => {
                 if inserted && url.is_none() {
@@ -147,6 +155,9 @@ pub(super) fn open_docked_preview(
             }
         }
     }
+    s.preview
+        .shown
+        .insert((tab_key.to_owned(), session_id.to_owned()));
     sync(s);
     tx.instant();
 }
@@ -369,15 +380,15 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
     sync(s);
 }
 
-pub(crate) fn on_session_deleted(
-    s: &mut State,
-    session_id: &str,
-    source: &codenomad_client::http::ServerSource,
-) {
+pub(crate) fn on_session_deleted(s: &mut State, session_id: &str, source: &ServerSource) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     s.preview
         .native_browser_hold
         .forget_session(session_id, |held| source.matches(held));
+    s.preview.forget_saved_history(session_id, source);
+    if other_server(s, session_id, source) {
+        return;
+    }
     if let Some(owner) = s.preview.owners.get(session_id)
         && (owner.window != MAIN_WINDOW_ID
             || !s.workspace.as_ref().map_or_else(
@@ -403,15 +414,26 @@ pub(crate) fn on_catalogue_session_deleted(
         .forget_session(session_id, |held| {
             held.base == backend.base && held.client.same_connection(&backend.client)
         });
-    let _ = backend;
+    let source = ServerSource::from(backend);
+    s.preview.forget_saved_history(session_id, &source);
+    if other_server(s, session_id, &source) {
+        return;
+    }
     if owns_session_preview(s, session_id, tab) {
         remove_session_preview(s, session_id);
     } else if s.preview.owners.get(session_id).is_none()
-        && (s.preview.sessions.remove(session_id).is_some()
-            | s.preview.saved_histories.remove(session_id).is_some())
+        && s.preview.sessions.remove(session_id).is_some()
     {
         s.preview.note_history_removed(session_id);
     }
+}
+
+fn other_server(s: &State, session: &str, source: &ServerSource) -> bool {
+    s.preview
+        .sessions
+        .get(session)
+        .and_then(|entry| entry.source.as_ref())
+        .is_some_and(|origin| !origin.same_server(source))
 }
 
 fn remove_session_preview(s: &mut State, session_id: &str) {
@@ -421,9 +443,7 @@ fn remove_session_preview(s: &mut State, session_id: &str) {
     }
     s.preview.owners.release_session(session_id);
     close_session_content(s, session_id);
-    if s.preview.sessions.remove(session_id).is_some()
-        | s.preview.saved_histories.remove(session_id).is_some()
-    {
+    if s.preview.sessions.remove(session_id).is_some() {
         s.preview.note_history_removed(session_id);
     }
 }

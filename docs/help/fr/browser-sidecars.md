@@ -18,7 +18,9 @@ Sur ordinateur, choisissez **Fenêtre flottante** dans la barre d’outils de l�
 
 Si la restauration au démarrage est activée, sélectionner un onglet dont l’aperçu était ouvert peut recharger la page dès que la conversation se reconnecte. CodeNomad conserve la position dans l’historique et jusqu’à 64 URL par session, dans la limite de l’espace partagé par la fenêtre. Enregistrez vos formulaires avant de fermer la page : elle sera rechargée à neuf.
 
-L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter termine la page active. À la réouverture, l’adresse et l’historique reviennent, sans le travail non enregistré. Gardez les adresses internes privées.
+L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter ferme la page. Les saisies non enregistrées sont perdues. Gardez les adresses internes privées.
+
+CodeNomad conserve un historique d’aperçu par serveur. Si une adresse enregistrée n’est associée à aucun serveur, saisissez-la à nouveau sur le serveur voulu.
 
 **Ouvrir l'aperçu web** reste visible dans une conversation active. L’accès aux aperçus distants dépend de la politique de l’hôte.
 
