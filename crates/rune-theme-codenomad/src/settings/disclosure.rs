@@ -1,13 +1,12 @@
 use super::{memory_badge, server_action_icon_button, setting_label_style};
 use crate::{
-    Space, TextRole,
+    Length, Space, TextRole,
     chip::{Chip, ChipTone},
-    kit,
+    disclosure::{DisclosureHeader, chevron_rtl},
     layout::{self, Layout},
     tokens,
 };
 use rune::{El, col, row, text};
-use rune_kit::{Collapsible, ControlSize};
 
 /// Compact muted pill tag for profile badges (`Ouvert`, `Suivant`).
 fn profile_tag(label: &str, accent: bool) -> El {
@@ -171,6 +170,7 @@ pub fn disclosure_with_meta<S: 'static>(
             let mut inner = row()
                 .shrink()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .separate(Space::Xs)
                 .child(summary_label(&owned_label));
@@ -192,6 +192,7 @@ fn summary_label(label: &str) -> El {
         .text_role(TextRole::Label)
         .color(t.color("text-secondary"))
         .shrink()
+        .min_w(0.0)
         .wrap()
 }
 
@@ -206,32 +207,37 @@ fn collapsible_with<S: 'static>(
     toggle: impl Fn(&mut S) + 'static,
     title: impl FnOnce() -> El + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = &*kit(dark);
-    let mut c = Collapsible::new(visible_label, open)
-        .control_size(ControlSize::Regular)
-        .arrow_start()
-        .arrow_always()
-        .arrow_size(13.0)
-        .grow_header()
-        .title_with(move |_, _| title())
-        .child(
+    let t = tokens(layout::dark());
+    let min_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        t.length(Length::Control).px()
+    };
+    let label = a11y_label
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or(visible_label);
+    let chev = chevron_rtl(open, t.length(Length::Icon).px()).color(t.color("text-secondary"));
+    let header = DisclosureHeader::new(open)
+        .key("trigger")
+        .label(label)
+        .min_h(min_h)
+        .py(t.space(Space::Xs).px())
+        .row_gap(t.space(Space::Xs).px())
+        .chevron(chev)
+        .child(title().a11y_hidden())
+        .maybe_inline_trailing(inline_trailing)
+        .maybe_trailing(trailing)
+        .on_toggle(toggle)
+        .build();
+    let mut root = col().role("group").full_width().min_w(0.0).child(header);
+    if open {
+        root = root.child(
             col()
                 .full_width()
                 .min_w(0.0)
                 .pt(t.space(Space::Sm).px())
                 .child(body),
-        )
-        .on_toggle(toggle);
-    if let Some(label) = a11y_label {
-        c = c.a11y_label(label);
+        );
     }
-    if let Some(inline) = inline_trailing {
-        c = c.inline_trailing(inline);
-    }
-    if let Some(trailing) = trailing {
-        c = c.trailing(trailing);
-    }
-    c.build(k)
+    root
 }

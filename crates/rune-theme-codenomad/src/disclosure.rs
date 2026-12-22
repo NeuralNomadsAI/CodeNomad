@@ -342,6 +342,7 @@ pub(crate) struct DisclosureHeader<S: 'static> {
     row_fill: Option<Color>,
     row_hover: HoverFill,
     instant_hover: bool,
+    inline_trailing: Vec<El>,
     trailing: Vec<El>,
     hover_actions: Option<HoverActions>,
     _state: PhantomData<fn(&mut S)>,
@@ -375,6 +376,7 @@ impl<S: 'static> DisclosureHeader<S> {
             row_fill: None,
             row_hover: HoverFill::None,
             instant_hover: false,
+            inline_trailing: Vec::new(),
             trailing: Vec::new(),
             hover_actions: None,
             _state: PhantomData,
@@ -523,6 +525,13 @@ impl<S: 'static> DisclosureHeader<S> {
         self
     }
 
+    pub(crate) fn maybe_inline_trailing(mut self, item: Option<El>) -> Self {
+        if let Some(item) = item {
+            self.inline_trailing.push(item);
+        }
+        self
+    }
+
     pub(crate) fn trailing(mut self, items: impl IntoIterator<Item = El>) -> Self {
         self.trailing.extend(items);
         self
@@ -563,6 +572,7 @@ impl<S: 'static> DisclosureHeader<S> {
 
     pub(crate) fn build(self) -> El {
         let t = tokens(layout::dark());
+        let has_inline_trailing = !self.inline_trailing.is_empty();
         let has_hover_actions = self
             .hover_actions
             .as_ref()
@@ -572,12 +582,18 @@ impl<S: 'static> DisclosureHeader<S> {
             || self.row_hover != HoverFill::None
             || self.row_min_h.is_some()
             || self.row_pr.is_some()
+            || has_inline_trailing
             || !self.trailing.is_empty()
             || has_hover_actions;
 
         let mut trigger = row().min_w(0.0);
         if self.fit_width {
-            trigger = trigger.self_start().shrink();
+            trigger = trigger.shrink();
+            if !has_outer_row {
+                trigger = trigger.self_start();
+            }
+        } else if has_inline_trailing {
+            trigger = trigger.shrink();
         } else if has_outer_row || self.grow_trigger {
             trigger = trigger.grow(1.0).shrink();
         } else {
@@ -623,11 +639,8 @@ impl<S: 'static> DisclosureHeader<S> {
             return trigger;
         }
 
-        let mut bar = row()
-            .w_full()
-            .min_w(0.0)
-            .items_center()
-            .gap(self.row_gap.unwrap_or_else(|| t.space(Space::Xxs).px()));
+        let row_gap = self.row_gap.unwrap_or_else(|| t.space(Space::Xxs).px());
+        let mut bar = row().w_full().min_w(0.0).items_center().gap(row_gap);
         if let Some(key) = self.row_key {
             bar = bar.key(key);
         }
@@ -647,7 +660,20 @@ impl<S: 'static> DisclosureHeader<S> {
             bar = bar.hover_motion(Anim::INSTANT, Anim::INSTANT);
         }
         bar = self.row_hover.apply(bar, t);
-        bar = bar.child(trigger).children(self.trailing);
+        if has_inline_trailing {
+            let leading = row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .items_center()
+                .gap(row_gap)
+                .child(trigger)
+                .children(self.inline_trailing);
+            bar = bar.child(leading);
+        } else {
+            bar = bar.child(trigger);
+        }
+        bar = bar.children(self.trailing);
         if let Some(actions) = self.hover_actions
             && !actions.items.is_empty()
         {

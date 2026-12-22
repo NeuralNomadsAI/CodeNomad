@@ -30,6 +30,84 @@ fn collapsed_disclosure_announces_count_with_label() {
 }
 
 #[test]
+fn disclosure_toggles_by_click_enter_space_and_keeps_inline_info_outside_toggle() {
+    #[derive(Default)]
+    struct State {
+        open: bool,
+        info_hits: usize,
+    }
+
+    let send_key = |rt: &mut rune::Runtime<State>, key: rune::Key| {
+        let ev = rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.02);
+    };
+
+    let mut rt = rune::Runtime::new(
+        State::default(),
+        |s, cx| {
+            layout::render(cx, |_| {
+                disclosure_with_meta(
+                    "Variables",
+                    Some("(2 variables)"),
+                    Some(
+                        crate::info_trigger::tip("Variables", "Help", false, |s: &mut State| {
+                            s.info_hits += 1;
+                        })
+                        .key("disc-info"),
+                    ),
+                    Some(server_scope_badge("Server setting")),
+                    s.open,
+                    rune::text("Body item"),
+                    |s: &mut State| s.open = !s.open,
+                )
+                .key("vars-disclosure")
+            })
+        },
+        (320.0, 160.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let group = node(&tree, "vars-disclosure").expect("disclosure group");
+    let trigger = node(group, "trigger").expect("disclosure trigger");
+    assert_eq!(trigger["role"], "button");
+    assert_eq!(trigger["name"], "Variables (2 variables)");
+    assert!(trigger["states"].to_string().contains("collapsed"));
+    assert!(!tree.to_string().contains("Body item"));
+
+    rt.click("disc-info");
+    rt.frame(0.02);
+    assert_eq!(rt.state.info_hits, 1);
+    assert!(
+        !rt.state.open,
+        "inline info button must not toggle disclosure"
+    );
+
+    rt.click("trigger");
+    rt.frame(0.02);
+    assert!(rt.state.open, "click must open disclosure");
+    let open_tree = rt.accessibility_json();
+    let trigger = node(&open_tree, "trigger").expect("open trigger");
+    assert!(trigger["states"].to_string().contains("expanded"));
+    assert!(open_tree.to_string().contains("Body item"));
+
+    rt.update(|_, tx| tx.focus("trigger", true));
+    rt.frame(0.02);
+    send_key(&mut rt, rune::Key::Enter);
+    assert!(!rt.state.open, "Enter must close disclosure");
+    assert!(!rt.accessibility_json().to_string().contains("Body item"));
+
+    send_key(&mut rt, rune::Key::Text(" ".into()));
+    assert!(rt.state.open, "Space must reopen disclosure");
+}
+
+#[test]
 fn stepping_picker_steps_while_closed_and_opens_with_alt_down() {
     #[derive(Default)]
     struct State {
