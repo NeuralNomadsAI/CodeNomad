@@ -6,6 +6,15 @@ Before adding a new qualification driver, browser probe or standalone test harne
 
 Document new drivers, probes and standalone test harnesses in those method documents in the same change so contributors and agents can discover and reuse them.
 
+## A native job stops during restoration
+
+Check the [headless job](../.github/workflows/rune-native.yml) annotation
+and step times. Its two-hour limit covers setup, native and WebAssembly
+builds, tests and restoration together. If the job reaches that limit,
+compare the time left when restoration started with a completed run on
+the same OS. Use the last fixture result to identify the first unchecked
+case. With an empty step list, check whether GitHub assigned a runner.
+
 ## Diagnosing a slow cold session switch
 
 The [native workflow](../.github/workflows/rune-native.yml) runs the timed
