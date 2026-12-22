@@ -184,8 +184,7 @@ tab to the last change or commit and verify which item a click selects.
 
 - **Focus moves but the click misses:** [the outer scroller](../crates/rune-theme-codenomad/src/files_panel.rs)
   reveals the list; the inner one reveals the control. Each remembers its
-  position. The outer scroll range depends on both the list's minimum height
-  and its flex basis.
+  position. The outer scroll range depends on the list's minimum height.
 - **The menu is clipped:** trace the [panel owner](../packages/rune-app/src/shell/right_panel.rs).
   With a Git owner, pass the [tree and overlays](../packages/rune-app/src/files/view/tree.rs)
   separately so the menu escapes the list clip.
