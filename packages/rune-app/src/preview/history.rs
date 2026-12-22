@@ -32,6 +32,11 @@ impl Host {
 
     pub(crate) fn discard_saved_histories(&mut self) {
         self.saved_histories.clear();
+        // Closing a preview leaves its navigation in sessions for a quick reopen.
+        // Only pages with an owner are still open when the clear succeeds.
+        self.sessions.retain(|id, _| self.owners.get(id).is_some());
+        self.history_touched
+            .retain(|id, _| self.sessions.contains_key(id));
     }
 
     pub(crate) fn mark_history_dirty_if_nonempty(&mut self) {
