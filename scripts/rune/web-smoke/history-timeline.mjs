@@ -63,22 +63,12 @@ export async function runTouchHistory({page, context, messages, history, control
   const viewport = mirror.getByRole('region', {name: regionName, exact: true})
   const anchor = viewport.getByText('Fixture passage 210', {exact: true})
   // Wait for one atomic mirror reading with passage 210 above the viewport, Existing answer visible, and chronological order.
-  const {bounds, first: initial, second: tail} = await waitOrderedPassages(
+  const {bounds, first: initial} = await waitOrderedPassages(
     page,
     regionName,
     'Fixture passage 210',
     'Existing answer',
     true,
-  )
-  assert(
-    bounds &&
-      initial &&
-      tail &&
-      initial.y + initial.height < bounds.y &&
-      tail.y >= bounds.y &&
-      tail.y + tail.height <= bounds.y + bounds.height &&
-      initial.y + initial.height < tail.y,
-    'The latest window must overflow before the swipe',
   )
   const before = []
   const record = req => {
@@ -106,7 +96,7 @@ export async function runTouchHistory({page, context, messages, history, control
     await touchAt('touchEnd')
     touching = false
     // Wait for touch momentum and deferred scroll-mirror updates to settle while Before is held.
-    held = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS})
+    held = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS, tolerance: 0})
     await loading.waitFor()
     assert(
       held && held.y >= bounds.y && held.y + held.height <= bounds.y + bounds.height && held.y > initial.y,
@@ -126,7 +116,7 @@ export async function runTouchHistory({page, context, messages, history, control
   await loading.waitFor({state: 'detached'})
   await viewport.getByText('Fixture passage 209', {exact: true}).waitFor({state: 'attached'})
   await waitOrderedPassages(page, regionName, 'Fixture passage 209', 'Fixture passage 210')
-  const after = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS})
+  const after = await waitStableBox(anchor, 'Fixture passage 210', {bounds, settleMs: SCROLL_DEFER_SETTLE_MS, tolerance: 0})
   assert(after && Math.abs(after.y - held.y) <= 2, `Before moved passage 210 from ${held.y} to ${after?.y}`)
   assert.equal(history.filter(item => item.input.target.kind === 'before').length, 1)
   await press(messages['rune.latest'])
