@@ -59,6 +59,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
         std::rc::Rc::as_ptr(&s.input_scope) as usize,
         locale(),
         live_tick,
+        super::shell::matches(tool).then(|| s.window_size[1].to_bits()),
         [
             message_completed,
             reveal_actions,
