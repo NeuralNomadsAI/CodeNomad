@@ -20,7 +20,7 @@ Missions are recursive, headless orchestration documents managed by the `codenom
 
 The plugin creates managed coordinators with a persistent `autonomy` record. Documents without it, including adopted conversations, use the native Goal path. The lifecycle lock serializes idle decisions, child wakes and user controls. The coordinator finishes a pass with `mission.report`. The idle hook waits for owned background work and children with active work or a registered future launch, otherwise admitting a synthetic continuation. Quiet children synchronize their status only. Five consecutive turns without a new high-water mark in started or completed tasks pause a one-time Mission; on a scheduled pass, stalling, execution errors (including exhausted quota retries and undelivered continuations) and inactivity timeouts fail the pass and return to `idle` while schedules remain enabled (or `failed` once none remain). A user interruption requires explicit resume.
 
-Once an autonomous pause commits, the runtime publishes the transition, cascades the pause to descendants and rechecks the parent's wait independently of worker cleanup. Interrupting a worker requires both a complete ownership snapshot and a verified native session. Resume continues the admitted pass.
+Once an autonomous pause commits, the runtime publishes the transition, attempts to [pause descendants](#why-is-a-descendant-still-running-after-a-blocked-report) and rechecks the parent's wait independently of worker cleanup. Interrupting a worker requires both a complete ownership snapshot and a verified native session. Resume continues the admitted pass.
 
 Ready or running tasks take priority over an autonomous child wait, including tasks added during verification. A progress report returns the current plan in `working` without starting another turn. An idle coordinator uses its normal continuation path.
 
@@ -58,6 +58,26 @@ report wakes the middle coordinator, whose report then wakes the root.
 The same file checks a quiet child: with `autoReport: false`, its completion
 releases an autonomous parent while the summary stays private. A native
 Goal wait requires a reporting child.
+
+### Why is a descendant still running after a blocked report?
+
+In the [three-level pause fixture](../packages/opencode-plugins/src/missions-v3/inventory-resolve.test.ts),
+a parent waits for an autonomous child. The child's coordinator reports
+`blocked` while its own child is running. Check each Mission separately:
+
+| Where to look | What the fixture confirms |
+|---|---|
+| Reporting child | The [report write](../packages/opencode-plugins/src/missions-v3/runtime-crud.ts) records `status: paused` and `autonomy.phase: blocked`. |
+| Waiting parent | The link shows `blocked` and `notifiedParent` is true. An autonomous parent starts one turn; a native Goal parent receives one `resume` command. |
+| Leaf | A successful interruption leaves the leaf paused. If interruption fails, the leaf stays `running` with the same report and parent notification above. |
+
+If the leaf is running, distinguish an interruption failure from a newer
+**Resume**. In the next fixture case, Resume wins just after the pause
+commits. Both Missions run and the leaf receives zero interrupts.
+[`pauseAutonomousTree`](../packages/opencode-plugins/src/missions-v3/runtime-pause.ts)
+rereads the paused Mission and retries a revision conflict only while the
+same coordinator, pass, pause state and report still match. Check those
+identities before treating an outstanding pause as current.
 
 ## Playbooks
 - `missions/one_time_view/` shares one form for creation and editing. A Mission detail header carries editable metadata at its revision; the controller reads full objective and notes through the bounded content reader. Changing the parent uses the same cycle-checked store operation as `tools.mission.manage`.
