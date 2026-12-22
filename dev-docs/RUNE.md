@@ -409,18 +409,22 @@ hides the synthetic rows that carry the reports.
 | 40 | `Second result` |
 
 For a completed `task` or `subagent` tool whose metadata still says `running`,
-the [card renderer](../packages/rune-app/src/chat/tools/render/body.rs) takes
-two values from [`resolve_delivery`](../packages/rune-app/src/chat/tools/task/delivery.rs):
+the [card renderer](../packages/rune-app/src/chat/tools/render/body.rs) uses
+[`resolve_delivery`](../packages/rune-app/src/chat/tools/task/delivery.rs) for two decisions:
 
 - **Body.** Starting at the tool's start time (or message creation time),
   find the first report for this child. The next launch strictly after that
   report ends the interval. Use the latest report inside it, breaking ties
   by row ID. Here the first card's interval ends at 30. Until a report is
   available, the output stays empty.
-- **Status.** Look for the latest report at or after the child's newest
+- **Status and end time.** Look for the latest report at or after the child's newest
   launch. Between 30 and 40, the first card can still show `First result`
   while the child is running. A `completed` report settles the status;
   `error` and `cancelled` both map to the error state.
+  Each timer measures from its own tool start to the terminal report's
+  creation time. In the [duration test](../packages/rune-app/src/chat/tools/render/tests/duration_clock.rs),
+  launches 15 seconds apart share an end time. The cards show `21s` and
+  `6s`. For other tools, check [the call's own timer](STREAMING.md#the-tool-timer-stops-before-the-result-arrives).
 
 If a result disappears after a refresh, follow
 [the live report into history](STREAMING.md#a-subagent-report-arrives-before-history).
