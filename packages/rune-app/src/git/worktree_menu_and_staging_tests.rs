@@ -151,29 +151,6 @@ fn worktree_menu_sorts_root_first_formats_relative_paths_and_exposes_actions() {
     crate::workspace::opened(&mut s, &project);
     let _ = crate::workspace::bound(&mut s, &backend);
 
-    fn render_worktree_menu(s: &State, cx: &mut Cx<State>) -> El {
-        use rune_theme_codenomad::layout::Layout;
-        crate::settings::render(s, cx, |_| {
-            let mut overlays = Vec::new();
-            let ctx = rune_theme_codenomad::composer::WorktreeBarContext {
-                prefix: "Worktree".into(),
-                workspace_label: "Workspace".into(),
-                is_root: true,
-                show_prefix: true,
-                compact_icon_only: false,
-            };
-            let trigger = rune_theme_codenomad::composer::with_worktree_bar(ctx, || {
-                super::session_worktree(s, &mut overlays)
-            })
-            .unwrap_or_else(rune::el);
-            let mut root = rune::col().full_width().full_height().child(trigger);
-            for layer in overlays {
-                root = root.child(layer);
-            }
-            root
-        })
-    }
-
     let mut rt = Runtime::new(s, render_worktree_menu, (960.0, 640.0), Env::new(true, 1.0));
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -487,29 +464,6 @@ fn worktree_selector_shows_open_in_file_manager_for_local_projects_and_emits_cop
     crate::workspace::opened(&mut s, &project);
     let _ = crate::workspace::bound(&mut s, &backend);
 
-    fn render_worktree_menu(s: &State, cx: &mut Cx<State>) -> El {
-        use rune_theme_codenomad::layout::Layout;
-        crate::settings::render(s, cx, |_| {
-            let mut overlays = Vec::new();
-            let ctx = rune_theme_codenomad::composer::WorktreeBarContext {
-                prefix: "Worktree".into(),
-                workspace_label: "Workspace".into(),
-                is_root: true,
-                show_prefix: true,
-                compact_icon_only: false,
-            };
-            let trigger = rune_theme_codenomad::composer::with_worktree_bar(ctx, || {
-                super::session_worktree(s, &mut overlays)
-            })
-            .unwrap_or_else(rune::el);
-            let mut root = rune::col().full_width().full_height().child(trigger);
-            for layer in overlays {
-                root = root.child(layer);
-            }
-            root
-        })
-    }
-
     let mut rt = Runtime::new(s, render_worktree_menu, (960.0, 640.0), Env::new(true, 1.0));
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -649,16 +603,15 @@ fn press_key(rt: &mut Runtime<State>, key: rune::Key) {
     settle(rt);
 }
 
-fn render_files_browse(s: &State, cx: &mut Cx<State>) -> El {
+fn render_with_overlays(
+    s: &State,
+    cx: &mut Cx<State>,
+    build: impl FnOnce(&State, &mut Vec<El>) -> El,
+) -> El {
     use rune_theme_codenomad::layout::Layout;
     crate::settings::render(s, cx, |_| {
         let mut overlays = Vec::new();
-        let trigger = s
-            .git
-            .owner
-            .as_ref()
-            .map(|ui| super::view::browse(ui, 320.0, &mut overlays))
-            .unwrap_or_else(rune::el);
+        let trigger = build(s, &mut overlays);
         let mut root = rune::col().full_width().full_height().child(trigger);
         for layer in overlays {
             root = root.child(layer);
@@ -667,16 +620,24 @@ fn render_files_browse(s: &State, cx: &mut Cx<State>) -> El {
     })
 }
 
-fn render_session_picker(s: &State, cx: &mut Cx<State>) -> El {
-    use rune_theme_codenomad::layout::Layout;
-    crate::settings::render(s, cx, |_| {
-        let mut overlays = Vec::new();
-        let trigger = super::session_worktree(s, &mut overlays);
-        let mut root = rune::col().full_width().full_height().child(trigger);
-        for layer in overlays {
-            root = root.child(layer);
-        }
-        root
+fn render_files_browse(s: &State, cx: &mut Cx<State>) -> El {
+    render_with_overlays(s, cx, |s, overlays| {
+        s.git
+            .owner
+            .as_ref()
+            .map(|ui| super::view::browse(ui, 320.0, overlays))
+            .unwrap_or_else(rune::el)
+    })
+}
+
+fn render_worktree_menu(s: &State, cx: &mut Cx<State>) -> El {
+    render_with_overlays(s, cx, |s, overlays| {
+        let bar = rune_theme_codenomad::composer::WorktreeBarContext {
+            prefix: "Worktree".into(),
+            show_prefix: true,
+            compact_icon_only: false,
+        };
+        super::session_worktree(s, &bar, overlays).unwrap_or_else(rune::el)
     })
 }
 
@@ -793,7 +754,7 @@ fn missing_non_root_slug_is_not_labelled_with_root_folder() {
 }
 
 #[test]
-fn session_worktree_picker_refreshes_choices_when_inventory_arrives_while_open() {
+fn session_worktree_menu_refreshes_choices_when_inventory_arrives_while_open() {
     let initial = vec![Worktree {
         slug: "root".into(),
         label: None,
@@ -827,20 +788,27 @@ fn session_worktree_picker_refreshes_choices_when_inventory_arrives_while_open()
     s.phase = crate::Phase::Ready;
     crate::workspace::opened(&mut s, &project);
     let _ = crate::workspace::bound(&mut s, &backend);
+    let mut agent = crate::agent::Ui::new(crate::agent::start(backend.clone(), s.wake.clone()));
+    agent.fixture_ready();
+    s.agent = Some(agent);
 
-    let mut rt = Runtime::new(
-        s,
-        render_session_picker,
-        (640.0, 480.0),
-        Env::new(true, 1.0),
-    );
+    let mut rt = Runtime::new(s, render_worktree_menu, (640.0, 480.0), Env::new(true, 1.0));
     settle(&mut rt);
+    assert!(
+        rt.find(rune_theme_codenomad::composer::WORKTREE_MENU)
+            .is_some(),
+        "rich worktree menu must be open"
+    );
+    assert!(
+        rt.find("session-worktree-row-wt-fresh").is_none(),
+        "wt-fresh row must not exist before refreshed inventory arrives"
+    );
     assert!(
         !rt.accessibility_json().to_string().contains("fresh-wt"),
         "fresh-wt should not exist before refreshed inventory arrives"
     );
 
-    // Accept updated inventory while the session picker remains open.
+    // Accept updated inventory while the session menu remains open.
     rt.update(|s, _| {
         let ui = s.git.owner.as_mut().unwrap();
         ui.accept(
@@ -873,9 +841,37 @@ fn session_worktree_picker_refreshes_choices_when_inventory_arrives_while_open()
         );
     });
     settle(&mut rt);
-    let open_json = rt.accessibility_json().to_string();
+    let open_a11y = rt.accessibility_json();
+    let open_json = open_a11y.to_string();
     assert!(
-        open_json.contains("repo-fresh · fresh-wt"),
-        "open session_worktree_picker must display newly arrived worktree immediately: {open_json}"
+        rt.find("session-worktree-row-wt-fresh").is_some(),
+        "open worktree menu must render row for newly arrived slug `wt-fresh`: {open_json}"
+    );
+    let fresh_option = find_node(&open_a11y, "session-worktree-option-wt-fresh")
+        .expect("open worktree menu must expose option for newly arrived slug `wt-fresh`");
+    assert_eq!(
+        fresh_option["name"], "fresh-wt",
+        "open worktree menu must display newly arrived branch name immediately: {open_json}"
+    );
+    assert!(
+        !has_state(fresh_option, "disabled"),
+        "newly arrived worktree option must be selectable: {fresh_option}"
+    );
+
+    assert!(!rt.state.screen.launcher().unwrap().pending);
+    click(&mut rt, "session-worktree-option-wt-fresh");
+    assert!(
+        rt.state
+            .git
+            .owner
+            .as_ref()
+            .unwrap()
+            .placement_picker
+            .is_none(),
+        "selecting the newly arrived worktree must close the menu"
+    );
+    assert!(
+        rt.state.screen.launcher().unwrap().pending,
+        "selecting the newly arrived worktree must start session placement"
     );
 }

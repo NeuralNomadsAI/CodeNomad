@@ -169,34 +169,6 @@ pub fn worktree_picker<S: 'static>(
     select.build(overlay)
 }
 
-pub fn session_worktree_picker<S: 'static>(
-    options: impl IntoIterator<Item = SelectOption>,
-    current: Option<&str>,
-    name: &str,
-    unavailable: &str,
-    open: bool,
-    disabled: bool,
-    toggle: impl Fn(&mut S) + 'static,
-    close: impl Fn(&mut S) + 'static,
-    choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
-    overlays: &mut Vec<El>,
-) -> El {
-    Select::options("session-worktree", options)
-        .label(name)
-        .placeholder(unavailable)
-        .current(current)
-        .width(160.0)
-        .height(28.0)
-        .open(open)
-        .disabled(disabled)
-        .step_closed(true)
-        .on_toggle(toggle)
-        .on_close(close)
-        .on_choose(choose)
-        .build(overlays)
-        .shrink()
-}
-
 /// Entry rendered in the rich session worktree menu (`session_worktree_bar`).
 pub struct WorktreeMenuEntry<'a> {
     pub slug: &'a str,
@@ -210,6 +182,7 @@ pub struct WorktreeMenuEntry<'a> {
 
 /// Properties for the rich session worktree menu (`~440px` wide with full path, Copy, Open, and Delete).
 pub struct WorktreeMenuProps<'a> {
+    pub bar: &'a crate::composer::WorktreeBarContext,
     pub entries: &'a [WorktreeMenuEntry<'a>],
     pub current_label: Option<&'a str>,
     pub unavailable: &'a str,
@@ -236,8 +209,8 @@ pub fn session_worktree_bar<S: 'static>(
     on_open_in_file_manager: impl Fn(&mut S, String, String, &mut Tx) + Clone + 'static,
     on_delete: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
-) -> Option<El> {
-    let ctx = crate::composer::worktree_bar_context()?;
+) -> El {
+    let ctx = props.bar;
     let dark_mode = dark();
     let t = tokens(dark_mode);
     let k = kit(dark_mode);
@@ -515,7 +488,7 @@ pub fn session_worktree_bar<S: 'static>(
         );
     }
 
-    Some(trigger)
+    trigger
 }
 
 pub fn with_file_drop<S: 'static>(
