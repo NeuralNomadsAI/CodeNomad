@@ -1,6 +1,6 @@
 use super::{
     attach_path_to_composer, document_action_tx, document_state_action_tx, editor,
-    is_find_shortcut, markdown, open_search, reader_action, reader_view_width, search,
+    is_find_shortcut, markdown, open_search, reader_action, search,
 };
 use crate::{
     State,
@@ -29,7 +29,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
     };
     let wrap = s.shell.file_wrap;
     let scope = ui.document.scope();
-    let view_width = reader_view_width(ui);
+    let view_width = ui.reader_width;
     let mut actions = vec![reader_action(
         s,
         "file-refresh",

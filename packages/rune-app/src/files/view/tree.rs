@@ -1,6 +1,10 @@
 use crate::{State, screen, strings::t};
 use rune::El;
-use rune_theme_codenomad::{Space, feedback, files_panel, layout, workspace_tree};
+use rune_theme_codenomad::{
+    Space, feedback, files_panel,
+    layout::{self, Layout},
+    workspace_tree,
+};
 use std::borrow::Cow;
 
 /// Standalone Workspace tree wrapped in the shared scrollable Files panel and overlay root.

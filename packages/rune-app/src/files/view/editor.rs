@@ -1,7 +1,9 @@
-use super::{State, document_action_tx, t, theme};
+use super::{State, document_action_tx};
 use crate::files::{Ui, document::editor::Decision};
 use crate::settings::shortcuts;
+use crate::strings::t;
 use rune::{El, TextEdit};
+use rune_theme_codenomad::document_reader as theme;
 
 pub(super) fn source(
     s: &State,

@@ -69,10 +69,6 @@ fn reader_action(
     button::toolbar_button(label, disabled, document_action_tx(s, run)).key(key)
 }
 
-fn reader_view_width(ui: &super::Ui) -> Option<f32> {
-    ui.reader_width
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct AttachHooks {
     pub(crate) draft_admissible: fn(&State) -> bool,
