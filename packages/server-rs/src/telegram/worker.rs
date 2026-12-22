@@ -201,6 +201,7 @@ async fn poll_loop(app: Shared, stop: CancellationToken) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 app.telegram.set_running(false);
+                app.telegram.set_last_error(None);
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,

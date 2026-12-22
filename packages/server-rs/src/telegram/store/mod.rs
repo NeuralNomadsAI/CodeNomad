@@ -96,6 +96,11 @@ impl TelegramState {
     }
 
     #[cfg(test)]
+    pub(in crate::telegram) fn secret_backend_for_test(&self) -> Arc<dyn SecretBackend> {
+        self.secret_backend()
+    }
+
+    #[cfg(test)]
     pub fn set_test_api_base(&self, base: Option<String>, poll_timeout_secs: Option<u64>) {
         *self.test_api_base.lock().unwrap() = base;
         *self.test_poll_timeout_secs.lock().unwrap() = poll_timeout_secs;
@@ -159,10 +164,14 @@ impl TelegramState {
     }
 
     fn load_locked<'a>(&self, slot: &'a mut Option<LoadedStore>) -> Result<&'a mut LoadedStore, StoreError> {
-        self.load_locked_with_unlock(slot).map(|(doc, _)| doc)
+        let (doc, unlocked_now) = self.load_locked_raw(slot)?;
+        if unlocked_now {
+            self.wake.notify_waiters();
+        }
+        Ok(doc)
     }
 
-    fn load_locked_with_unlock<'a>(
+    fn load_locked_raw<'a>(
         &self,
         slot: &'a mut Option<LoadedStore>,
     ) -> Result<(&'a mut LoadedStore, bool), StoreError> {
@@ -292,15 +301,9 @@ impl TelegramState {
 
     pub fn status(&self, now_ms: u64) -> Result<TelegramStatus, StoreError> {
         let mut slot = self.store.lock().unwrap();
-        let (doc, unlocked_now) = self.load_locked_with_unlock(&mut slot)?;
+        let doc = self.load_locked(&mut slot)?;
         let rt = self.runtime.lock().unwrap();
-        let status = self.status_from(doc, &rt, now_ms);
-        drop(rt);
-        drop(slot);
-        if unlocked_now {
-            self.wake.notify_waiters();
-        }
-        Ok(status)
+        Ok(self.status_from(doc, &rt, now_ms))
     }
 
     pub fn update_config(&self, update: ConfigUpdate, now_ms: u64) -> Result<TelegramStatus, StoreError> {

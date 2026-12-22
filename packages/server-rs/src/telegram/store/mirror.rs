@@ -66,7 +66,7 @@ impl TelegramState {
 
     pub(in crate::telegram) fn poll_snapshot(&self) -> Result<Option<PollSnapshot>, StoreError> {
         let mut slot = self.store.lock().unwrap();
-        let doc = self.load_locked(&mut slot)?;
+        let (doc, _) = self.load_locked_raw(&mut slot)?;
         let rt = self.runtime.lock().unwrap();
         if !doc.enabled || rt.shutdown.is_cancelled() {
             return Ok(None);

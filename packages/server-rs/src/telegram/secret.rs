@@ -162,6 +162,37 @@ mod windows_dpapi {
         Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData},
     };
 
+    struct DpapiBuffer {
+        ptr: *mut u8,
+        len: usize,
+        zero_on_drop: bool,
+    }
+
+    impl DpapiBuffer {
+        fn as_slice(&self) -> &[u8] {
+            if self.ptr.is_null() || self.len == 0 {
+                &[]
+            } else {
+                // SAFETY: `self.ptr` was allocated by Win32 DPAPI with `self.len` readable bytes.
+                unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+            }
+        }
+    }
+
+    impl Drop for DpapiBuffer {
+        fn drop(&mut self) {
+            if !self.ptr.is_null() {
+                // SAFETY: `self.ptr` was allocated by Win32 DPAPI via `LocalAlloc` with `self.len` bytes.
+                unsafe {
+                    if self.zero_on_drop && self.len > 0 {
+                        zeroize_bytes(std::slice::from_raw_parts_mut(self.ptr, self.len));
+                    }
+                    LocalFree(self.ptr as _);
+                }
+            }
+        }
+    }
+
     pub(super) fn protect(plaintext: &str) -> Result<ProtectedToken, SecretError> {
         let raw = plaintext.as_bytes();
         let cb_in = u32::try_from(raw.len())
@@ -191,18 +222,9 @@ mod windows_dpapi {
                 "Windows DPAPI failed to protect the Telegram bot token (error {code}). The token was not saved."
             )));
         }
-        let ciphertext = unsafe {
-            let slice = if out_blob.pbData.is_null() || out_blob.cbData == 0 {
-                &[][..]
-            } else {
-                std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize)
-            };
-            let encoded = STANDARD.encode(slice);
-            if !out_blob.pbData.is_null() {
-                LocalFree(out_blob.pbData as _);
-            }
-            encoded
-        };
+        let out_guard = DpapiBuffer { ptr: out_blob.pbData, len: out_blob.cbData as usize, zero_on_drop: false };
+        let ciphertext = STANDARD.encode(out_guard.as_slice());
+        drop(out_guard);
         if ciphertext.is_empty() {
             return Err(SecretError::Protect(
                 "Windows DPAPI returned an empty protected payload. The token was not saved.".to_owned(),
@@ -238,7 +260,7 @@ mod windows_dpapi {
         let mut out_blob = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
 
         // SAFETY: `in_blob` and `entropy_blob` reference live byte slices; `out_blob.pbData` is
-        // allocated by Win32 and zeroed before `LocalFree`.
+        // allocated by Win32 and owned by `DpapiBuffer` which zeros before `LocalFree`.
         let ok = unsafe {
             CryptUnprotectData(
                 &in_blob,
@@ -256,20 +278,9 @@ mod windows_dpapi {
                 "Windows DPAPI could not decrypt the stored Telegram bot token (error {code}). Replace the token or remove the bot configuration."
             )));
         }
-        let bytes = unsafe {
-            if out_blob.pbData.is_null() || out_blob.cbData == 0 {
-                if !out_blob.pbData.is_null() {
-                    LocalFree(out_blob.pbData as _);
-                }
-                Vec::new()
-            } else {
-                let slice = std::slice::from_raw_parts_mut(out_blob.pbData, out_blob.cbData as usize);
-                let copied = slice.to_vec();
-                zeroize_bytes(slice);
-                LocalFree(out_blob.pbData as _);
-                copied
-            }
-        };
+        let out_guard = DpapiBuffer { ptr: out_blob.pbData, len: out_blob.cbData as usize, zero_on_drop: true };
+        let bytes = out_guard.as_slice().to_vec();
+        drop(out_guard);
         let text = match String::from_utf8(bytes) {
             Ok(s) => s,
             Err(err) => {
@@ -282,7 +293,11 @@ mod windows_dpapi {
             }
         };
         match validate_bot_token(&text) {
-            Ok(valid) => Ok(valid),
+            Ok(valid) => {
+                let mut raw = text.into_bytes();
+                zeroize_bytes(&mut raw);
+                Ok(valid)
+            }
             Err(_) => {
                 let mut raw = text.into_bytes();
                 zeroize_bytes(&mut raw);
@@ -380,7 +395,11 @@ mod macos_keychain {
             }
         };
         match validate_bot_token(&text) {
-            Ok(valid) => Ok(valid),
+            Ok(valid) => {
+                let mut raw = text.into_bytes();
+                zeroize_bytes(&mut raw);
+                Ok(valid)
+            }
             Err(_) => {
                 let mut raw = text.into_bytes();
                 zeroize_bytes(&mut raw);

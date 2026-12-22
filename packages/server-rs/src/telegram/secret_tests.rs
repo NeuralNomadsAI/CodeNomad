@@ -10,7 +10,9 @@ use std::{
     },
 };
 
-use serde_json::{Value, json};
+#[cfg(windows)]
+use serde_json::Value;
+use serde_json::json;
 
 use super::{
     model::now_ms,
@@ -472,4 +474,40 @@ async fn route_surfaces_explicit_503_on_secret_store_failure_without_leaking_tok
     // DELETE /api/telegram/config still allows explicit removal of a locked bot config.
     let (st, _, _) = call_tg_route(&h.app, Method::DELETE, "/api/telegram/config", principal, false, None).await;
     assert_eq!(st, Status::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn non_status_caller_unlock_wakes_poll_loop() {
+    use std::time::Duration;
+
+    let dir = TempDir::new("unlock-wake");
+    let backend = Arc::new(SimulatedKeychain::default());
+    let state = TelegramState::with_secret_backend(&dir.path, backend.clone());
+    state
+        .update_config(
+            ConfigUpdate {
+                bot_token: Some((SYNTH_TOKEN_A.to_owned(), 999000111, Some("cn_synth_bot".to_owned()))),
+                enabled: Some(true),
+                auto_mirror_new_threads: None,
+                default_chat_id: None,
+            },
+            now_ms(),
+        )
+        .unwrap();
+
+    // Reopen while OS store is locked and simulate poll_loop parking on `wake`.
+    backend.fail_unprotect.store(true, Ordering::SeqCst);
+    let reopened = TelegramState::with_secret_backend(&dir.path, backend.clone());
+    let wake = reopened.wake.notified();
+    tokio::pin!(wake);
+    wake.as_mut().enable();
+    assert!(reopened.poll_snapshot().unwrap().is_none());
+
+    // Unlock OS store and trigger load_locked via a non-status() caller (e.g. outbound mirror check).
+    backend.fail_unprotect.store(false, Ordering::SeqCst);
+    assert!(!reopened.is_direct_message_mirrored("dth_1", "dmsg_1"));
+
+    // The parked poll_loop waiter must be woken immediately without needing GET /status.
+    tokio::time::timeout(Duration::from_secs(1), wake).await.expect("unlock via non-status caller must wake poll_loop");
+    assert_eq!(reopened.poll_snapshot().unwrap().unwrap().bot_token, SYNTH_TOKEN_A);
 }
