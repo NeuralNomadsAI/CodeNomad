@@ -1,18 +1,6 @@
 use super::*;
+use crate::test_ui::find_node as find_a11y;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, text};
-
-fn find_a11y<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"].as_str() == Some(key) {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
-}
 
 fn send_key<S: 'static>(rt: &mut Runtime<S>, key: Key) {
     let ev = KeyEvent {

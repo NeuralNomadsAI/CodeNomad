@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout;
+use crate::{layout, test_ui::find_node as find};
 use rune::{Env, Runtime, col};
 
 #[test]
@@ -177,16 +177,6 @@ fn focus_group_exposes_sidebar_rows_and_activates_them_with_enter() {
 
 #[test]
 fn favorites_filter_toggle_exposes_pressed_state_and_activates() {
-    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find(child, key))
-    }
-
     let mut rt = Runtime::new(
         false,
         |active, cx| {
@@ -242,16 +232,6 @@ fn favorites_filter_toggle_exposes_pressed_state_and_activates() {
 
 #[test]
 fn session_row_exposes_treeitem_aria_level_expanded_and_position_while_isolating_expander() {
-    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find(child, key))
-    }
-
     #[derive(Default)]
     struct App {
         expanded: bool,

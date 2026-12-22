@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout::Layout;
+use crate::{layout::Layout, test_ui::find_node as find_accesskit};
 use rune::{El, col, text};
 
 #[test]
@@ -72,18 +72,6 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
         rune::Env::new(true, 1.0),
     );
     rt.frame(0.0);
-    fn find_accesskit<'a>(
-        tree: &'a rune::rune_json::Value,
-        key: &str,
-    ) -> Option<&'a rune::rune_json::Value> {
-        if tree["key"] == key {
-            return Some(tree);
-        }
-        tree["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find_accesskit(child, key))
-    }
     let is_checked = |tree: &rune::rune_json::Value, key: &str| {
         let node = find_accesskit(tree, key).unwrap_or_else(|| panic!("missing radio {key}"));
         assert_eq!(node["role"], "radio-button");

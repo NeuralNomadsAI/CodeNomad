@@ -3,6 +3,7 @@ use crate::{
     TextRole,
     icons::{COPY, PENCIL, TRASH},
     layout,
+    test_ui::find_node as find_a11y,
 };
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
@@ -60,19 +61,6 @@ fn selectable_rows_view(s: &RowState, cx: &mut Cx<RowState>) -> El {
                     .build_for(s.dark),
             )
     })
-}
-
-fn find_a11y<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"] == key {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
 }
 
 #[test]

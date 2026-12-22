@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::find_node as find_a11y_node;
 use rune::{Env, Runtime};
 
 #[test]
@@ -156,19 +157,6 @@ fn click<S: 'static>(rt: &mut Runtime<S>, key: &str, t: f64) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(t);
-}
-
-fn find_a11y_node<'a>(
-    node: &'a rune::rune_json::Value,
-    key: &str,
-) -> Option<&'a rune::rune_json::Value> {
-    if node["key"] == key {
-        return Some(node);
-    }
-    node["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| find_a11y_node(child, key))
 }
 
 #[test]

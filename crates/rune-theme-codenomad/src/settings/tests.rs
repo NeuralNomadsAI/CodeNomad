@@ -1,17 +1,7 @@
 use super::*;
-use crate::layout;
+use crate::{layout, test_ui::find_node as node};
 use rune::rune_json::Value;
 use rune::{Cx, El, col, el};
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
-}
 
 #[test]
 fn collapsed_disclosure_announces_count_with_label() {

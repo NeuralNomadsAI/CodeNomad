@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::find_node as by_key;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
 #[derive(Default)]
@@ -368,18 +369,6 @@ fn content_search_controls_preserve_roles_rtl_and_touch_geometry() {
         );
         rt.frame(0.0);
         let tree = rt.accessibility_json();
-        fn by_key<'a>(
-            node: &'a rune::rune_json::Value,
-            key: &str,
-        ) -> Option<&'a rune::rune_json::Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| by_key(child, key))
-        }
         assert_eq!(
             by_key(&tree, "files-content-search-bar").unwrap()["role"],
             "search"

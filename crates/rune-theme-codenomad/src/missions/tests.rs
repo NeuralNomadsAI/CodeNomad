@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout;
+use crate::{layout, test_ui::find_node as find};
 
 #[test]
 fn playbook_button_announces_the_visible_scenario() {
@@ -24,16 +24,6 @@ fn playbook_button_announces_the_visible_scenario() {
 
 #[test]
 fn mission_and_task_rows_expose_treeitem_aria_and_isolate_nested_controls() {
-    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
-        if node["key"] == key {
-            return Some(node);
-        }
-        node["children"]
-            .as_array()?
-            .iter()
-            .find_map(|child| find(child, key))
-    }
-
     #[derive(Default)]
     struct App {
         expanded: bool,

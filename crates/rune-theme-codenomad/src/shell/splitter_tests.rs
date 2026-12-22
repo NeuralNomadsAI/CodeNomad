@@ -1,17 +1,6 @@
 use super::*;
-use crate::{composer, layout, shell};
-use rune::rune_json::Value;
+use crate::{composer, layout, shell, test_ui::find_node as find_a11y};
 use rune::{Env, Runtime, col, el, row};
-
-fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
-        return Some(node);
-    }
-    node.get("children")
-        .and_then(Value::as_array)?
-        .iter()
-        .find_map(|child| find_a11y(child, key))
-}
 
 #[test]
 fn panel_grip_and_composer_handle_expose_separator_aria_orientation_and_range() {

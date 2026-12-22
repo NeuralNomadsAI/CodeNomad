@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::find_node as node;
 use rune::rune_json::Value;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
@@ -90,16 +91,6 @@ fn astral_key_without_room_preserves_selection() {
     assert_eq!(rt.state.text, "abcd");
     assert_eq!(rt.state.range(), (1, 2));
     assert_eq!(rt.state.history_len(), (1, 0));
-}
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    if tree["key"] == key {
-        return Some(tree);
-    }
-    tree["children"]
-        .as_array()?
-        .iter()
-        .find_map(|child| node(child, key))
 }
 
 fn has_state(node: &Value, state: &str) -> bool {
