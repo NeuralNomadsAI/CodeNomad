@@ -238,7 +238,7 @@ fn focused_secondary_moves_to_trigger_and_back_while_pin_stays() {
     assert_eq!(focused(&rt).as_deref(), Some("files:pinned:pin"));
 }
 #[test]
-fn compact_secondaries_are_inert_and_hidden_from_accessibility() {
+fn compact_secondaries_are_unmounted_and_hidden_from_accessibility() {
     let mut rt = runtime(80.0);
     assert!(
         rt.state.row.compact(),
@@ -246,12 +246,11 @@ fn compact_secondaries_are_inert_and_hidden_from_accessibility() {
         rt.state.width,
         30.0 + natural_width(&rt.state.actions)
     );
-    let hidden = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("files:inline:open"))
-        .unwrap();
-    assert!(hidden.inert);
+    assert!(!rt.elements().iter().any(|e| {
+        e.key
+            .as_deref()
+            .is_some_and(|key| key == "files:inline" || key.starts_with("files:inline:"))
+    }));
     assert!(
         !rt.accessibility_json()
             .to_string()
@@ -267,6 +266,32 @@ fn compact_secondaries_are_inert_and_hidden_from_accessibility() {
     rt.frame(0.0);
     assert_eq!(focused(&rt).as_deref(), Some("files:trigger"));
     assert!(!rt.state.events.contains(&"open"));
+
+    rt.update(|s, tx| {
+        s.width = 220.0;
+        update(s, tx)
+    });
+    rt.frame(0.0);
+    assert!(!rt.state.row.compact());
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("files:trigger"))
+    );
+    assert!(
+        !rt.accessibility_json()
+            .to_string()
+            .contains("\"name\":\"Actions\"")
+    );
+    focus(&mut rt, "files:trigger");
+    assert_ne!(focused(&rt).as_deref(), Some("files:trigger"));
+    focus(&mut rt, "files:pinned:pin");
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: Mods::default(),
+    });
+    rt.frame(0.0);
+    assert_eq!(focused(&rt).as_deref(), Some("files:inline:open"));
 }
 #[test]
 fn menu_remains_open_on_resize_then_focus_returns_to_inline() {
