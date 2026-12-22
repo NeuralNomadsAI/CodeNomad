@@ -75,6 +75,55 @@ fn button<S: 'static>(
     }
     e
 }
+fn trigger<S: 'static>(
+    state: &State,
+    at: StateAt<S>,
+    menus: &action_menu::State<S>,
+    menu_at: action_menu::StateAt<S>,
+    menu: Rc<Menu<S>>,
+    open: bool,
+    viewport: f32,
+) -> (El, Option<El>) {
+    let t = tokens(layout::dark());
+    let key = &menu.key;
+    let trigger_key = format!("{key}:trigger");
+    let menu_key = format!("{key}:menu");
+    let hover = state.hovered.as_deref() == Some(trigger_key.as_str());
+    let focus = state.focused.as_deref() == Some(trigger_key.as_str()) && state.focus_visible;
+    let alpha = if open || hover || focus {
+        1.0
+    } else {
+        t.metric("fileRowAction", "opacity").px()
+    };
+    let hover_owner = key.to_owned();
+    let control = action_menu::MenuTrigger::compact(&menu.label)
+        .dimensions(
+            t.metric("fileRowAction", "minWidth").px(),
+            t.metric("fileRowAction", "minHeight").px(),
+        )
+        .icon_size(t.metric("fileRowActionGlyph", "width").px())
+        .no_focus_ring()
+        .no_motion()
+        .build(open, Some(&menu_key))
+        .padding(t.metric("fileRowAction", "paddingLeft").px())
+        .opacity(alpha)
+        .focus_ring(
+            t.metric("fileRowActionFocus", "outlineWidth").px(),
+            t.metric("fileRowActionFocus", "outlineOffset").px(),
+            t.color("accent-primary"),
+        )
+        .on_hover_change(move |s, inside, _| {
+            if let Some(state) = at(s, &hover_owner) {
+                if inside {
+                    state.hovered = Some(trigger_key.clone());
+                } else if state.hovered.as_deref() == Some(trigger_key.as_str()) {
+                    state.hovered = None;
+                }
+            }
+        });
+    action_menu::view_el(menus, menu_at, menu, control, viewport)
+}
+
 pub fn view<S: 'static>(
     state: &State,
     at: StateAt<S>,
@@ -88,6 +137,7 @@ pub fn view<S: 'static>(
     let key = &actions.menu.key;
     let open = menus.is_open(key);
     let compact = state.compact || open;
+    let has_menu = actions.menu.items.len() >= actions.menu.min_items;
     let buttons = |items: &[Rc<Item<S>>], kind: &str| {
         rune::row()
             .gap(
@@ -113,77 +163,35 @@ pub fn view<S: 'static>(
             }))
     };
     let pinned = buttons(&actions.pinned, "pinned").key(format!("{key}:pinned"));
-    let inline = buttons(&actions.menu.items, "inline").key(format!("{key}:inline"));
-    let inline = if compact {
-        inline
-            .pin(None, Some(0.0), Some(0.0), None)
-            .inert()
-            .a11y_hidden()
-            .opacity(0.0)
-    } else {
-        inline
-    };
-    let trigger_key = format!("{key}:trigger");
-    let menu_key = format!("{key}:menu");
-    let trigger_hover = state.hovered.as_deref() == Some(trigger_key.as_str());
-    let trigger_focus =
-        state.focused.as_deref() == Some(trigger_key.as_str()) && state.focus_visible;
-    let trigger_alpha = if open || trigger_hover || trigger_focus {
-        1.0
-    } else {
-        t.metric("fileRowAction", "opacity").px()
-    };
-    let hover_owner = key.to_owned();
-    let hover_key = trigger_key.clone();
-    let trigger = action_menu::MenuTrigger::compact(&actions.menu.label)
-        .dimensions(
-            t.metric("fileRowAction", "minWidth").px(),
-            t.metric("fileRowAction", "minHeight").px(),
+    let (secondary, popup) = if compact && has_menu {
+        let (control, popup) = trigger(
+            state,
+            at,
+            menus,
+            menu_at,
+            actions.menu.clone(),
+            open,
+            viewport,
+        );
+        (Some(control), popup)
+    } else if !compact && !actions.menu.items.is_empty() {
+        (
+            Some(buttons(&actions.menu.items, "inline").key(format!("{key}:inline"))),
+            None,
         )
-        .icon_size(t.metric("fileRowActionGlyph", "width").px())
-        .no_focus_ring()
-        .no_motion()
-        .build(open, Some(&menu_key))
-        .padding(t.metric("fileRowAction", "paddingLeft").px())
-        .opacity(trigger_alpha)
-        .focus_ring(
-            t.metric("fileRowActionFocus", "outlineWidth").px(),
-            t.metric("fileRowActionFocus", "outlineOffset").px(),
-            t.color("accent-primary"),
-        )
-        .on_hover_change(move |s, inside, _| {
-            if let Some(state) = at(s, &hover_owner) {
-                if inside {
-                    state.hovered = Some(hover_key.clone());
-                } else if state.hovered.as_deref() == Some(hover_key.as_str()) {
-                    state.hovered = None;
-                }
-            }
-        });
-    let (trigger, popup) =
-        action_menu::view_el(menus, menu_at, actions.menu.clone(), trigger, viewport);
-    let has_menu = actions.menu.items.len() >= actions.menu.min_items;
-    let trigger = if compact && has_menu {
-        trigger
     } else {
-        trigger
-            .pin(None, Some(0.0), Some(0.0), None)
-            .inert()
-            .a11y_hidden()
-            .opacity(0.0)
+        (None, None)
     };
     let reveal = visibility.coarse_pointer
         || visibility.focus_within
         || open
         || actions.pinned.iter().any(|item| item.checked == Some(true));
-    let mut band =
+    let root =
         crate::list_row::RowActions::new(crate::list_row::RowActionReveal::from_always(reveal))
             .key(format!("{key}:actions"))
             .child(pinned)
-            .child(inline);
-    if has_menu {
-        band = band.child(trigger);
-    }
-    let root = band.build().on_background_press(|_: &mut S| {});
+            .children(secondary)
+            .build()
+            .on_background_press(|_: &mut S| {});
     (root, popup)
 }
