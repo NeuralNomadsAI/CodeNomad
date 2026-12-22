@@ -10,10 +10,12 @@ import {browseProject} from './web-launcher.mjs'
 import {command, navigatePair} from './web-live.mjs'
 import {createConnectedControls} from './web-smoke/controls.mjs'
 import {
+  GITHUB_STARS_URL,
   assertWorktreeTestRoot,
   bundleAssetPaths,
   createPrivateOutputDir,
   fulfillWorkspaceCreation,
+  githubStarsResponse,
   privateChromiumEnv,
   privateWebFixture,
   workspacePolicy,
@@ -141,20 +143,32 @@ try {
     if (u.pathname === '/api/events' && res.status() === 200) eventSourceOpened++
   })
 
+  const describeForbidden = (req, u, suffix = '') => {
+    const http = u.protocol === 'http:' || u.protocol === 'https:'
+    const target = u.origin === url.origin ? u.pathname : http ? u.origin : u.protocol
+    return `${req.method()} ${target}${suffix}`
+  }
+
   await context.route('**/*', async route => {
     const req = route.request()
     const u = new URL(req.url())
-    if (u.origin !== url.origin) return route.abort('blockedbyclient')
+    if (req.method() === 'GET' && u.href === GITHUB_STARS_URL) {
+      return route.fulfill(githubStarsResponse(url.origin, 10))
+    }
+    if (u.origin !== url.origin) {
+      forbiddenRequests.push(describeForbidden(req, u, ' (off-origin)'))
+      return route.abort('blockedbyclient')
+    }
     const protectedRoute = /^\/(api|workspaces)(?:\/|$)/.test(u.pathname)
     const hasCookie = Boolean((await req.allHeaders()).cookie)
     if (protectedRoute && !hasCookie) {
-      forbiddenRequests.push(`${req.method()} ${u.pathname}${u.search} (no-cookie)`)
+      forbiddenRequests.push(describeForbidden(req, u, ' (no-cookie)'))
       return route.abort('blockedbyclient')
     }
     if (u.pathname === '/api/workspaces' && req.method() === 'POST') {
       const allowed = await policy.request(req, {allowApi: true})
       if (!allowed) {
-        forbiddenRequests.push(`${req.method()} ${u.pathname}${u.search}`)
+        forbiddenRequests.push(describeForbidden(req, u))
         return route.abort('blockedbyclient')
       }
       try {
@@ -175,7 +189,7 @@ try {
     }
     const allowed = (await policy.request(req, {allowApi: true})) || extraReadAllowed(req, u)
     if (!allowed) {
-      forbiddenRequests.push(`${req.method()} ${u.pathname}${u.search}`)
+      forbiddenRequests.push(describeForbidden(req, u))
       return route.abort('blockedbyclient')
     }
     if (u.pathname.endsWith('/instance/api/session') && req.method() === 'GET') {
@@ -231,25 +245,13 @@ try {
   assert.deepEqual(linkedCursors, [null, linkedCursors[1], linkedCursors[1]], 'Retry must resume the exact linked cursor')
 
   // Step 5: Verify expand chevrons on BOTH root and linked parents, expand & navigate to sub-sessions.
-  const rowExpander = async (parentTitle, label) => {
-    const row = treeItem(parentTitle)
-    await row.waitFor({state: 'attached'})
-    const box = await row.boundingBox()
-    assert(box, `Missing bounding box for ${parentTitle}`)
-    const buttons = sidebar.getByRole('button', {name: label, exact: true, disabled: false})
-    const count = await buttons.count()
-    const matches = []
-    for (let i = 0; i < count; i++) {
-      const btn = buttons.nth(i)
-      const b = await btn.boundingBox()
-      if (b && Math.abs(b.y + b.height / 2 - (box.y + box.height / 2)) <= Math.max(box.height, 28)) matches.push(btn)
-    }
-    assert(matches.length <= 1, `Ambiguous expand/collapse button for ${parentTitle}: ${matches.length}`)
-    return matches[0] ?? null
-  }
+  const rowExpander = (parentTitle, label) =>
+    sidebar
+      .getByRole('group', {name: parentTitle, exact: true})
+      .getByRole('button', {name: label, exact: true, disabled: false})
 
-  const rootExpandBtn = await rowExpander('Existing history', expandLabel)
-  assert(rootExpandBtn, 'Root session with sub-session must show an expand chevron on web')
+  const rootExpandBtn = rowExpander('Existing history', expandLabel)
+  await rootExpandBtn.waitFor({state: 'attached'})
   await press(expandLabel, 'button', rootExpandBtn)
   await treeItem('Child subsession').waitFor({state: 'attached'})
 
@@ -259,8 +261,8 @@ try {
   assert.equal((await (await childWin).json()).status, 'window')
   await page.waitForFunction(() => document.querySelector('[data-rune-a11y]')?.textContent.includes('Child subsession answer'))
 
-  const linkedExpandBtn = await rowExpander('Linked checkout session', expandLabel)
-  assert(linkedExpandBtn, 'Linked worktree parent session with sub-session must show an expand chevron on web')
+  const linkedExpandBtn = rowExpander('Linked checkout session', expandLabel)
+  await linkedExpandBtn.waitFor({state: 'attached'})
   await press(expandLabel, 'button', linkedExpandBtn)
   await treeItem('Linked child subsession').waitFor({state: 'attached'})
   const linkedChildWin = page.waitForResponse(res => res.url().endsWith('/session-history/window') && res.ok() && res.request().postDataJSON()?.sessionID === 'ses_linked_child')
@@ -291,7 +293,9 @@ try {
   assert.equal(statsAfterSse.lists, statsBeforeSse.lists, 'Live SSE child events must NOT trigger /api/session rescans on web')
   assert.equal(observedSessionCalls.length, sessionCallsBeforeSse, 'Browser must not issue extra GET /instance/api/session calls on SSE child arrival/rename')
   assert(observedSessionCalls.every(c => c.parentID === null), 'Web directory pages must omit parentID=null')
-  assert.equal(await rowExpander('Existing history', collapseLabel) !== null, true)
+  const rootCollapseBtn = rowExpander('Existing history', collapseLabel)
+  await rootCollapseBtn.waitFor({state: 'attached'})
+  assert.equal(await rootCollapseBtn.count(), 1, 'Expected unique collapse button for Existing history')
   assert.deepEqual(forbiddenRequests, [], `Unexpected forbidden requests: ${JSON.stringify(forbiddenRequests)}`)
   assert.deepEqual(errors, [], `Unexpected page errors: ${JSON.stringify(errors)}`)
 
