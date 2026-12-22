@@ -1,43 +1,6 @@
-import assert from 'node:assert/strict'
-import {mkdir,readFile,writeFile} from 'node:fs/promises'
+import {mkdir,writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
-
-function readShellGeometry(source) {
-  const text = source.replace(/\r\n/g, '\n')
-  const scalar = name => {
-    const match = text.match(new RegExp(`^pub const ${name}: f32 = (\\d+(?:\\.\\d+)?);$`, 'm'))
-    assert(match, `Missing ${name} constant in crates/rune-theme-codenomad/src/shell.rs`)
-    const value = Number(match[1])
-    assert(Number.isFinite(value), `Invalid ${name} constant: ${match[1]}`)
-    return value
-  }
-  const pair = name => {
-    const match = text.match(new RegExp(`^pub const ${name}: \\[f32; 2\\] = \\[(\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?)\\];$`, 'm'))
-    assert(match, `Missing ${name} constant in crates/rune-theme-codenomad/src/shell.rs`)
-    const values = [Number(match[1]), Number(match[2])]
-    assert(values.every(Number.isFinite), `Invalid ${name} constant: ${match[0]}`)
-    return values
-  }
-  return {
-    minimumSessionCenterWidth: scalar('CENTER_MIN'),
-    minimumRightDrawerWidth: pair('PANEL_MIN')[1],
-    rightDrawerWidth: pair('PANEL_DEFAULT')[1],
-  }
-}
-
-// The reference drawer layout: narrowing shrinks the conversation to its minimum, then the right
-// panel to its minimum, where it hides; it docks only beside a wanted left panel at full width.
-function resolveEmbeddedDrawers(options) {
-  const availableWidth = Math.max(0, options.hostWidth - options.minimumCenterWidth)
-  const desiredLeftWidth = Math.max(options.minimumLeftWidth, options.leftWidth)
-  const desiredRightWidth = Math.max(options.minimumRightWidth, options.rightWidth)
-  const left = options.leftOpen && availableWidth >= options.minimumLeftWidth
-  const right = options.rightOpen && availableWidth >= options.minimumRightWidth + (options.leftOpen ? desiredLeftWidth : 0)
-  const leftWidth = left ? Math.min(desiredLeftWidth, availableWidth) : desiredLeftWidth
-  const rightWidth = right ? Math.min(desiredRightWidth, availableWidth - (left ? leftWidth : 0)) : desiredRightWidth
-  return { left, right, leftWidth, rightWidth }
-}
 
 const root=path.resolve(import.meta.dirname,'../../..')
 const cases=[]
@@ -58,14 +21,6 @@ const documents=[
   ['reader.rs','fn main() {\n    println!("été 日本語 🦀");\n}\n'],
 ].map(([name,text])=>({name,base64:Buffer.from(text).toString('base64')}))
 const target=path.join(root,'packages/rune-app/tests/fixtures/reader-content.json')
-const geometry=readShellGeometry(await readFile(path.join(root,'crates/rune-theme-codenomad/src/shell.rs'),'utf8'))
-const layouts=[]
-for(const wanted of [false,true])for(const hostWidth of [0,390,589,590,591,620,650,1000,400,1000]){
-  const input={hostWidth,minimumCenterWidth:geometry.minimumSessionCenterWidth,leftWidth:0,
-    rightWidth:geometry.rightDrawerWidth,minimumLeftWidth:0,minimumRightWidth:geometry.minimumRightDrawerWidth,leftOpen:false,rightOpen:wanted}
-  const expected=resolveEmbeddedDrawers(input)
-  layouts.push({hostWidth,wanted,pinned:expected.right,width:expected.rightWidth})
-}
 await mkdir(path.dirname(target),{recursive:true})
-await writeFile(target,JSON.stringify({encoder:{sharp:sharp.versions.sharp,vips:sharp.versions.vips},images:cases,documents,layouts},null,2)+'\n')
+await writeFile(target,JSON.stringify({encoder:{sharp:sharp.versions.sharp,vips:sharp.versions.vips},images:cases,documents},null,2)+'\n')
 console.log(target)

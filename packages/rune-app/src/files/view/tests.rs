@@ -4,6 +4,7 @@ use crate::files::{document::store::Store, ui::Row};
 use crate::test_ui::find_node as accessible;
 use codenomad_client::files::{Entry, EntryKind};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune_theme_codenomad::document_reader as theme;
 use std::time::{Duration, Instant};
 
 mod content_search;

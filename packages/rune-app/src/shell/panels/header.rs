@@ -310,7 +310,8 @@ pub(super) fn header(
         if let Some(filters) = crate::settings::transcript_filters::trigger(s, touch) {
             actions.push(filters);
         }
-        actions.push(crate::files::view::toggle(s));
+        // Keep the empty slot so the row gap before the connection indicator stays unchanged.
+        actions.push(rune::el());
     }
     actions.push(shell::connection_indicator(
         connection_dot(s),

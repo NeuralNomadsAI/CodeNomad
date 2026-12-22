@@ -237,7 +237,6 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
             rt.state.reads.clone(),
             rt.state.wake.clone(),
         );
-        files.host_width = Some(1200.0);
         files.show(true);
         files.activate(true);
         files.online(true);

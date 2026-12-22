@@ -142,8 +142,7 @@ fn floating_reader_follows_its_project_tab_and_keeps_rendered_position() {
         });
         assert!(rt.state.files.is_none());
         let other = http::Http::new().await;
-        let mut files = other.ui(Store::default(), "other-tab");
-        files.set_shell_managed(true);
+        let files = other.ui(Store::default(), "other-tab");
         rt.update(|s, tx| {
             let project = crate::catalog::Project {
                 id: other.backend.workspace.clone(),
@@ -207,8 +206,7 @@ fn two_tabs_in_one_project_save_only_the_returned_editors_file() {
         });
         rt.frame(0.02);
         click(&mut rt, "file-detach");
-        let mut second = http.ui(store, "second");
-        second.set_shell_managed(true);
+        let second = http.ui(store, "second");
         rt.update(|s, tx| {
             crate::workspace::new_tab(s, tx);
             s.screen.launcher_mut().unwrap().project = Some(project.clone());
