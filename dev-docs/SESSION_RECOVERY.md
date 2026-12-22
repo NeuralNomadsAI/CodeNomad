@@ -165,43 +165,23 @@ answered the one in `/wt/a`. On reconnect the first scan covers `/wt/a`
 but fails to read `/wt/b`. For the server route, batching and fallback rules, see
 [pending recovery](NATIVE_INTERRUPTION_UX.md#pending-recovery).
 
-After reconnect, an open conversation calls `stream_opened` and refreshes both
-lanes ([connection.rs](../packages/rune-app/src/chat/events/connection.rs),
-[session.rs](../packages/rune-app/src/agent/session.rs)). Tabs without a live
-`agent::Ui` call `schedule_reconnect_hydration` and poll pending snapshots
-([hydration.rs](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs),
-[pending.rs](../packages/rune-app/src/workspace/state/idle_markers/poll/pending.rs)).
+Both [live conversations](../packages/rune-app/src/chat/events/connection.rs)
+and [tabs without a live agent](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
+refresh pending state. For each missing request, check
+[`covers_owner`](../crates/codenomad-client/src/agent_api/types.rs) against
+[`scanned_global_directories`](../crates/codenomad-client/src/agent_api/forms.rs).
+Attempting a directory and covering it are separate outcomes.
 
-Compare [the directories attempted](../crates/codenomad-client/src/agent_api/pending_accumulator.rs)
-with [`scanned_global_directories`](../crates/codenomad-client/src/agent_api/forms.rs).
-The latter records where the client can interpret absence. The
-[scanner](../crates/codenomad-client/src/agent_api/pending_scan.rs) can split
-a failed batch into smaller reads. In the [split fixture](../crates/codenomad-client/src/agent_api/tests/pending_split_tests.rs),
-every multi-directory request fails, yet individual reads cover all 32 worktrees.
-An unresolved directory or unfinished split leaves the scan incomplete.
-Check the owner of each missing request
-with [`covers_owner`](../crates/codenomad-client/src/agent_api/types.rs).
+| Directory | Evidence | Effect |
+|---|---|---|
+| `/wt/a` | A successful read omits the Form | [Retire the Form and draft](../packages/rune-app/src/agent/forms_sync/apply.rs). Keep [newer badge events](../packages/rune-app/src/workspace/state/idle_markers/reconcile/coverage.rs). |
+| `/wt/b` | No verified coverage | Preserve the draft even off screen. Continue [bounded follow-up reads](../packages/rune-app/src/agent/forms_sync.rs). |
 
-Reconciliation then separates absence by exact coverage:
-
-- **Settled request:** `/wt/a` is in `scanned_global_directories` without the
-  item. [`apply_forms_with_authority`](../packages/rune-app/src/agent/forms_sync/apply.rs)
-  retires the missing Form and its draft. `apply_coverage`
-  ([agent.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/agent.rs),
-  [coverage.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/coverage.rs))
-  keeps badge changes from newer events.
-- **Uncovered request:** `/wt/b` is absent from `scanned_global_directories`.
-  `merge_prior_with_dirs` preserves prior data for uncovered owners. Keep the
-  draft even if the Form falls outside the visible dock list. Follow
-  [bounded follow-up reads](../packages/rune-app/src/agent/forms_sync.rs)
-  until one covers `/wt/b`.
-
-Witnesses: client
-[forms_reconcile_tests.rs](../crates/codenomad-client/src/agent_api/tests/forms_reconcile_tests.rs),
-[pending_scan_tests.rs](../crates/codenomad-client/src/agent_api/tests/pending_scan_tests.rs);
-app [badge_pruning.rs](../packages/rune-app/src/agent/tests/badge_pruning.rs),
-[global_forms_scan.rs](../packages/rune-app/src/agent/tests/global_forms_scan.rs),
-[reconcile/tests.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/tests.rs).
+Check the [split fixture](../crates/codenomad-client/src/agent_api/tests/pending_split_tests.rs)
+before interpreting a batch error: individual reads can still cover every
+worktree. Compare the [client merge](../crates/codenomad-client/src/agent_api/tests/forms_reconcile_tests.rs)
+with the [visible Forms](../packages/rune-app/src/agent/tests/global_forms_scan.rs)
+and [tab markers](../packages/rune-app/src/workspace/state/idle_markers/reconcile/tests.rs).
 
 ## Why can a queued prompt stay visible with its actions disabled?
 
@@ -210,18 +190,12 @@ keeps its rows and marks them stale. The user can still
 [copy text](../packages/rune-app/src/chat/queue/tests/actions_and_navigation.rs).
 Changing delivery, editing or removing a prompt requires a current queue.
 
-Compare two cases in the [queue tests](../packages/rune-app/src/chat/queue/tests/gestures_and_attachments.rs):
-
-- **A newer event arrived.** Removing `m1` leaves `q-att` visible. An empty
-  list marked `authoritative: false` leaves the queue stale. Even an
-  authoritative list captured at revision 1 arrives too late once the
-  [inbox revision](../crates/codenomad-client/src/inbox.rs) reaches 2.
-  The current empty list at revision 2 clears both the row and the error.
-- **A local action succeeded.** Choose **Steer now** on `q1`. The successful
-  PATCH advances `mutation_epoch` to 1 and requests `SyncInbox(1)`. Even
-  with a current revision, the snapshot from epoch 0 would switch `q1`
-  back to `Queue`. [`receive_authoritative`](../packages/rune-app/src/chat/queue/sync.rs)
-  rejects it before replacing the rows.
+The [queue tests](../packages/rune-app/src/chat/queue/tests/gestures_and_attachments.rs)
+separate two clocks. A newer event advances the [inbox revision](../crates/codenomad-client/src/inbox.rs).
+Only a current authoritative empty list can clear stale rows and the error.
+A successful **Steer now** also advances the local `mutation_epoch`.
+[Reject a snapshot from before that change](../packages/rune-app/src/chat/queue/sync.rs)
+even at the current revision, or the prompt reverts to **Queue**.
 
 ### What if the conversation was hidden?
 
@@ -324,35 +298,25 @@ See [client-state capture checkpoints](CACHE_REFRESH_CONVENTIONS.md#client-state
 and [project occurrences](PROJECTS.md#project-occurrences) for debounce and
 exit release baselines.
 
-Desktop hosts isolate per-window stores with OS locks (`windows*.lock`,
-`state.lock`) and verify `windows-v1.json` in `publish_window`.
-`platform/window_restore.rs` polls `policy_stamp` every 300 ms on raw bytes of
-`windows-v1.json` and `restore-enabled.json` (catching same-length/same-mtime
-Clears): same-generation preference repair reloads disk state before unblocking
-writes, Clear rotates registry `generation` to retire live and offline windows
-(`window_generation` purges stale `window-policy.json` on reopen), and failed
-`accept_generation` unfreezes `WriteGate` into `RestoreMode::Unknown`
-(`packages/rune-app/src/platform/storage/native/{windows,profile_policy,lifecycle}.rs`,
-`workspace/persistence/mutations.rs`; tests `windows/tests.rs`,
-`persistence/tests.rs`, `chat/cross_lot_f01_tests/multi_window_restart.rs`).
+Desktop locks isolate window stores. A window that owns its lock can still
+lose permission to publish under the shared profile policy.
+[Compare revision, staged sequence and profile generation](#trace-a-desktop-draft-through-restart)
+before treating a save as durable. The [policy watcher](../packages/rune-app/src/platform/window_restore.rs)
+compares bytes because a clear can preserve size and timestamp. A frozen
+startup mutation blocks exit flush; failed generation acceptance restores
+the gate to `RestoreMode::Unknown`.
 
-`Persistence::saved` advances only on published writes (`Ok(true)`) with
-unchanged `stage_seq`; superseded writes keep the newer revision eligible and
-a frozen startup mutation rejects exit `flush` (`workspace/persistence/snapshot.rs`,
-`platform/storage/native/snapshots.rs`). Native file drafts serialize in
-`FileDraftQueue` with a 5 s deadline, pre-/post-CAS (`DRAFT_ACTIVE ->
-DRAFT_PUBLISHING`) gate/deadline checks around `fs::rename`, and an explicit
-drop of `Arc<Files>` before `task.reply` when idle so immediate `Store` reopen
-avoids `state.lock` `WouldBlock`; failed native writes stay dirty without
-auto-retry and exit surfaces unpersisted drafts via
-`files::document::recovery::show`. On Web, failed `sessionStorage` draft writes
-stay staged for `depart_web_state` (`pagehide`) and withhold record release;
-`set_web_restore_enabled` keeps staged open drafts only across a confirmed
-`Disabled -> Enabled` purge (`platform/storage/native/file_drafts.rs`,
-`platform/storage/{mod,web}.rs`, `workspace/persistence/{file_drafts,exit}.rs`;
-tests `platform/storage/tests.rs` `file_draft_save_releases_files_before_waking_caller`,
-`stale_async_file_draft_write_cannot_overwrite_newer_write`,
-`workspace/persistence/tests.rs`).
+File drafts have an independent publication boundary:
+
+- **Native:** the [writer](../packages/rune-app/src/platform/storage/native/file_drafts.rs)
+  checks the deadline and gate on both sides of the publication claim before
+  rename. An idle writer must drop the store before waking its caller so an
+  [immediate reopen](../packages/rune-app/src/platform/storage/tests.rs) can
+  acquire `state.lock`. Failed writes stay dirty until deliberate recovery;
+  [exit](../packages/rune-app/src/workspace/persistence/exit.rs) offers unsaved text for copying.
+- **Web:** a failed `sessionStorage` write keeps the record and staged
+  bytes for `pagehide`. [Restore policy](../packages/rune-app/src/platform/storage/web.rs)
+  retains staged open drafts across a confirmed disabled-to-enabled purge.
 
 ## When a session disappears from Back and Forward
 
@@ -733,23 +697,21 @@ hold, so the draft survives confirmation even if its text is identical
 `packages/rune-app/src/workspace/state/drafts/delivery.rs`,
 `packages/rune-app/src/workspace/state/drafts/receipts.rs`).
 
-**Keep as draft** applies to unconfirmed ordinary prompts once the local POST
-settles and no check is pending. Each click runs one 15 s `check_prompt_draft`
-probe (re-attesting after an unattested stream drop, fenced before/after by
-`history_fence`): HTTP 404 with `_tag: "MessageNotFoundError"` and exact
-`sessionID`/`messageID` gates a fresh `read_activity_session(true)` requiring
-matching `sessionID`, no foreign `workspaceID`, matching `session_directory`
-when set, and idle timestamps (`time.busy <= time.idle`, or `busy: null` with
-numeric `created`). `Found` (awaiting normal sync), `Running` and `Failed`
-keep the hold. On `MissingWhileIdle` with no prompt POST pending, Rune
-releases the unconfirmed hold, drops any local optimistic row and bookmark,
-captures workspace state, refocuses the composer and warns to check the
-conversation and queue before resending. If a newer `ObservedRunning` moved
-`running_revision` during the check, `MissingWhileIdle` still releases the
-unconfirmed hold and optimistic row while keeping the newer running phase
-(`packages/rune-app/src/composer/actions/recover_draft.rs`, `composer/view.rs`,
-`crates/codenomad-client/src/prompt_recovery.rs`; tests `reconcile_tests.rs`,
-`recover_draft.rs`, `chat/cross_lot_f01_tests/reconnect_single_action.rs`).
+**Keep as draft** checks an ordinary prompt after the local POST settles
+and any earlier check finishes. The [client](../crates/codenomad-client/src/prompt_recovery.rs)
+verifies the connection and history fence. Only HTTP 404 with `MessageNotFoundError` for
+the exact session and message permits a fresh activity read for the same
+placement. A generic 404, a running session or an inconclusive read keeps
+the hold. A found message awaits [normal confirmation](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt).
+
+On `MissingWhileIdle` with no POST pending, the
+[composer](../packages/rune-app/src/composer/actions/recover_draft.rs)
+releases the hold, removes the optimistic row and bookmark, captures state
+and refocuses the draft. Check the conversation and queue before resending.
+**The hold and the running phase have separate owners.** If `ObservedRunning`
+arrived during the check, preserve that newer phase even as the hold clears.
+Compare the running-observation test in the same file with
+[reconnect confirmation](../packages/rune-app/src/chat/cross_lot_f01_tests/reconnect_single_action.rs).
 
 Clearing a draft derived from a restored copy retires matching copies and
 preserves independent sibling edits. The snapshot keeps a clear marker or
