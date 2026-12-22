@@ -60,6 +60,7 @@ pub struct Display {
     saved: HashMap<String, Box<SessionDisplay>>,
     stream: StreamRender,
     live_ansi: RefCell<VecDeque<(String, rune_theme_codenomad::ansi::Stream)>>,
+    pub(super) live_shells: super::tools::live_shell::LiveShells,
     pub(super) diffs: super::tool_diff::Cache,
     pub(crate) timeline: crate::timeline::Timeline,
     pub(crate) timeline_hooks: TimelineHooks,

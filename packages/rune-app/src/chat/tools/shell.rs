@@ -72,16 +72,32 @@ pub(super) fn interrupted(tool: &Tool) -> Option<(&str, &str)> {
     Some((output.strip_suffix("\n\n").unwrap_or(output), notice))
 }
 
-pub(super) fn output(tool: &Tool) -> [&str; 4] {
-    let command = string(&tool.input, &["command"]);
-    let output = interrupted(tool).map_or_else(
+pub(super) fn shell_id(tool: &Tool) -> Option<&str> {
+    tool.metadata["shellID"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| codenomad_client::history::valid_id(id))
+}
+
+pub(super) fn native_output(tool: &Tool) -> &str {
+    interrupted(tool).map_or_else(
         || match tool.status.as_str() {
             "completed" => tool.output.as_str(),
             "running" | "error" => string(&tool.metadata, &["output"]),
             _ => "",
         },
         |(output, _)| output,
-    );
+    )
+}
+
+pub(super) fn output_with_live<'a>(tool: &'a Tool, live: Option<&'a str>) -> [&'a str; 4] {
+    let command = string(&tool.input, &["command"]);
+    let native = native_output(tool);
+    let output = if native.is_empty() {
+        live.unwrap_or("")
+    } else {
+        native
+    };
     [
         if command.is_empty() { "" } else { "$ " },
         command,
@@ -92,6 +108,10 @@ pub(super) fn output(tool: &Tool) -> [&str; 4] {
         },
         output,
     ]
+}
+
+pub(super) fn output(tool: &Tool) -> [&str; 4] {
+    output_with_live(tool, None)
 }
 
 #[cfg(test)]

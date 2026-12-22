@@ -84,7 +84,11 @@ Retained inline image sources share a 256 KiB encoded budget per message
 previews admit up to 5 MiB, 8,192 pixels per side and
 8 Mi pixels total. Admission checks dimensions before handing bytes to the
 decoder, including native AVIF still headers and Web AVIF sequence dimensions
-(`crates/codenomad-client/src/files/images/admission.rs`).
+(`crates/codenomad-client/src/files/images/admission.rs`). Live output buffers
+for expanded root running shell/bash cards retain up to 256 KiB from the tail
+per card across at most 8 cards, trimming on UTF-8 and ANSI escape boundaries
+(`crates/codenomad-client/src/background_shells.rs`,
+`packages/rune-app/src/chat/tools/live_shell.rs`).
 
 ## Agent conventions
 

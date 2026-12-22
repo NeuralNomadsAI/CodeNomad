@@ -10,6 +10,9 @@ pub(super) fn handle_history(s: &mut State, messages: Vec<crate::history::Row>) 
         reader.clear_sync_undo();
     }
     s.messages = messages;
+    s.transcript_display
+        .live_shells
+        .reconcile_authoritative(&s.messages);
     s.transcript_display.note_session_candidates_changed();
     chat::queue::prune_committed(s);
     s.transcript_display
@@ -36,6 +39,9 @@ pub(super) fn handle_message(s: &mut State, m: crate::Message) {
     } else {
         s.messages.push(m.into());
     }
+    s.transcript_display
+        .live_shells
+        .reconcile_authoritative(&s.messages);
     s.transcript_display.note_session_candidates_changed();
     chat::queue::prune_committed(s);
     s.transcript_display
