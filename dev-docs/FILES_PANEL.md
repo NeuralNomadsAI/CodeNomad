@@ -28,7 +28,9 @@ render a detached checkout in English and activate it in French. Check the
 selected slug even if the menu closed. A stale menu callback loses authority
 when the owner scope changes; a missing or removed checkout fails the
 current inventory check. To distinguish two equal folder names, inspect
-the selected directory and its files.
+the selected directory and its files. If the picker opens quickly but
+listing files or reading Git status stalls, trace the
+[server's checkout lookup](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery).
 
 During a commit or **Replace**, opening the checkout picker keeps existing
 choices and defers its refresh until settlement; otherwise it refreshes while
