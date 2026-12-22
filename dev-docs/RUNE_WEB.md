@@ -14,7 +14,7 @@ Host the Rune web bundle on a dedicated origin so browser storage and service-wo
 
 The session list publishes the first page for the opened directory and follows declared worktree cursors (`packages/rune-app/src/workspace/state/catalogue.rs`, `shell/sidebar/`). Collection and results belong to the project tab. A pagination error leaves loaded rows visible; use **Retry** to recover the failed page. An explicit refresh starts from the first page. Search reads the same folders independently of displayed pages and cancels on project or query change.
 
-After a stream drop with unavailable history, the authenticated workspace inventory confirms whether the occurrence is absent. `packages/rune-app/src/chat/` and `workspace/state/` recover the same native session, reopening its folder on the attested server if needed. Preserve the open document and draft, reload the ordinary session catalogue even while search is open, and never replay a pending mutation as part of recovery.
+After a stream drop, [recover the same conversation](#the-server-restarts-while-session-search-is-open) and preserve the open document and draft. Reload the ordinary session catalogue even while search is open. Never replay a pending mutation as part of recovery.
 
 **Settings → General** writes host contrast, with **Auto** following `prefers-contrast: more` (`packages/rune-app/src/settings/web_contrast.rs`). **Providers** reads the captured project's catalogue even without an open conversation and cancels on invalidation before refreshing the same project. `bun packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected` exercises Providers and verifies saving contrast from **On** to **Off** in Chromium against a built WASM bundle.
 
@@ -81,6 +81,32 @@ On touch layouts, fixed project-bar controls use 44 × 44 CSS px targets (`crate
 ## Reproducible verification
 
 `bun packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for mobile tab-bar controls, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
+
+### The server restarts while session search is open
+
+In the [mobile Web fixture](../scripts/rune/web-live.mjs) (`phone-dpr1-control`), leave a draft in
+`ses_existing` and search for `Another session`. [`restartWeb`](../packages/rune-app/fixtures/launcher-fixture.mjs)
+restarts the server at the same HTTPS address, checks `serverId` and opens
+the same folder independently. Keep that workspace ID as `witness`.
+
+1. **Check the old ID.** After a connection loss and a failed history read,
+   the [Web reader](../crates/codenomad-client/src/recovery/reader/sync.rs)
+   emits `WorkspaceMissing` only on confirmed absence. Compare the three
+   [inventory responses](../crates/codenomad-client/src/catalog_tests/workspace_lifecycle.rs):
+   a `401` leaves the old ID's presence unknown, a `200` containing it
+   confirms its presence, and a `200` listing only a different ID for the same folder
+   confirms the old occurrence is gone.
+2. **Follow the new ID.** The [launcher](../packages/rune-app/src/launcher/reopen.rs)
+   rechecks the server identity and the old ID's absence. It opens the saved
+   folder, verifies the returned path and new ID, then binds the saved session.
+   If the new workspace stopped while
+   the reply was pending, [reply handling](../packages/rune-app/src/launcher/reply.rs)
+   enters `RestoreFailed` before adoption.
+3. **Check both views.** While search stays open, the history request for
+   `ses_existing` must use the tab's one new workspace ID. The inventory
+   must still contain `witness` separately. Close search and look for both
+   `Existing history` and `Linked checkout next page`. In the conversation,
+   check `Mobile Rust restart history`, the original URL and the unsent draft.
 
 ### The pairing dialog appears after pairing in another tab
 
