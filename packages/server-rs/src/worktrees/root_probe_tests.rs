@@ -582,6 +582,12 @@ async fn repo_target_and_worktrees_list_avoid_duplicate_root_probe() {
         "git::repo_target must run rev-parse once, not twice: {:?}",
         h.trace.lock().unwrap()
     );
+    assert_eq!(
+        h.native_calls("native POST /api/worktree/refresh"),
+        worktree_refreshes_before,
+        "cold git::repo_target on a registered checkout must not trigger native /api/worktree/refresh: {:?}",
+        h.trace.lock().unwrap()
+    );
 
     // 3. exact_root_supported reuses warm HTTP inventory (0 rev-parse, 0 /api/location), falls back to
     //    1 rev-parse when cold after invalidation, and reuses the cached root proof on repeated calls.
@@ -660,6 +666,12 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
         h.native_calls("native GET /api/worktree"),
         1,
         "linked session GET must run catalogue once, not repeat it in owns() or x-codenomad-location: {:?}",
+        h.trace.lock().unwrap()
+    );
+    assert_eq!(
+        h.native_calls("native POST /api/worktree/refresh"),
+        0,
+        "cold linked session GET on a registered worktree must not trigger native /api/worktree/refresh: {:?}",
         h.trace.lock().unwrap()
     );
 
@@ -790,3 +802,4 @@ mod active_sessions_guards;
 mod active_sessions_paged;
 mod active_sessions_paged_bounds;
 mod active_sessions_perf;
+mod registered_fast_path;

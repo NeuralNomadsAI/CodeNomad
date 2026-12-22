@@ -484,7 +484,36 @@ pub async fn placement_verified(
 }
 
 async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<Option<linked::Tree>, ()> {
-    let hit = crate::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
+    if !inventory::is_http_inventory_warm(app, w.id)
+        && let Ok(hit) =
+            Box::pin(crate::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Registered))).await
+    {
+        match hit.snapshot {
+            inventory::HttpSnapshot::Git(cat) => {
+                let dir = directory.to_owned();
+                let opened = w.path.clone();
+                let check_root = hit.from_cache;
+                let found = tokio::task::spawn_blocking(move || {
+                    let live = !check_root || cat.root_live_for(&opened);
+                    if live { cat.by_directory(&dir).cloned() } else { None }
+                })
+                .await
+                .unwrap_or(None);
+                if found.is_some() {
+                    return Ok(found);
+                }
+                if !hit.registered_only && !hit.from_cache {
+                    return Ok(None);
+                }
+            }
+            inventory::HttpSnapshot::NonGit | inventory::HttpSnapshot::MissingGit => {
+                if !hit.from_cache {
+                    return Err(());
+                }
+            }
+        }
+    }
+    let hit = Box::pin(crate::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated)))
         .await
         .map_err(|_| ())?;
     let Some(cat) = hit.snapshot.catalogue() else {
@@ -509,7 +538,8 @@ async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<
     if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
         let retry_mode =
             if root_live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
-        let fresh = crate::diagnostics::suppress(inventory::http_read(app, w, retry_mode)).await.map_err(|_| ())?;
+        let fresh =
+            Box::pin(crate::diagnostics::suppress(inventory::http_read(app, w, retry_mode))).await.map_err(|_| ())?;
         let Some(cat) = fresh.snapshot.catalogue() else {
             return Err(());
         };
