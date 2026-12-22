@@ -143,7 +143,8 @@ zero POSTs can occur even when the offer check stopped at `/api/meta`:
   saves a diagnostic even when it has no status. When the open section
   consumes it, [`Status::read`](../packages/rune-app/src/settings/opencode/poll.rs)
   requests [display status](../packages/rune-app/src/settings/opencode/service.rs)
-  again. This GET has no `recheck=1`.
+  again. This GET and the offer check's [status GET](../crates/codenomad-client/src/settings/opencode_status.rs)
+  use the same URL without `recheck=1`.
 - [Switching servers](../packages/rune-app/src/settings/opencode.rs) during
   the local metadata request cancels the check. [Returning to the local target](../packages/rune-app/src/settings/opencode/remote_recovery_tests/host_support_and_switching.rs)
   starts a new status read for that visit.
@@ -166,7 +167,9 @@ zero POSTs can occur even when the offer check stopped at `/api/meta`:
    matching response also prevents the POST.
 3. **One POST, then `GET /api/opencode/update?recheck=1`.** The same tests drop the POST reply.
    The action reports failure, yet the fresh read finds the installed version.
-   Check that read before another attempt. For a [502 from a saved server](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_relay.rs),
+   Check that read before another attempt. If the section stays open, it
+   can follow the recheck with another ordinary display GET.
+   For a [502 from a saved server](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_relay.rs),
    `upgrade_failed` keeps the connection usable and permits the reread.
    A relay classified as unreachable needs a fresh connection proof first.
 
