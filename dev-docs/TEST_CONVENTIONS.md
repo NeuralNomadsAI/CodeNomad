@@ -15,6 +15,18 @@ compare the time left when restoration started with a completed run on
 the same OS. Use the last fixture result to identify the first unchecked
 case. With an empty step list, check whether GitHub assigned a runner.
 
+On Windows the [launcher](../packages/rune-app/fixtures/launcher-fixture.mjs)
+runs three family moves. Find the profile's `proof.json` in the native
+artifact. Read `result` first, then `placement.mode`, `placement.moves`
+and `placement.client`. Both `normal` and `busy` issue one native move.
+In `busy`, the [client](../packages/rune-app/tests/probes/git_panel.rs)
+must see a refusal, keep the original checkout available and choose the
+destination again. In `ambiguous`, the second move attempts a
+[rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees).
+`unconfirmed: true` describes the hold the probe exercised. It verifies
+that a fresh check lifts the hold before printing the proof. All three
+cases require the draft to survive and zero prompts.
+
 ## Diagnosing a slow cold session switch
 
 The [native workflow](../.github/workflows/rune-native.yml) runs the timed
