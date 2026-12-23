@@ -38,6 +38,30 @@ pub(crate) enum DictationRoute {
     PreferenceUnavailable,
 }
 
+/// Whether a device or its program is there. Asking is slow, so an answer serves five seconds.
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+struct DeviceCheck(std::sync::Mutex<Option<(std::time::Instant, bool)>>);
+
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+impl DeviceCheck {
+    const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    fn get(&self, ask: impl FnOnce() -> bool) -> bool {
+        let last = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, available)) = last
+            && at.elapsed().as_secs() < 5
+        {
+            return available;
+        }
+        let available = ask();
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((std::time::Instant::now(), available));
+        available
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 static SHUTTING_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
