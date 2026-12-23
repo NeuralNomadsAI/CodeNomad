@@ -57,6 +57,7 @@ pub struct Capabilities {
     pub automation_run: bool,
     pub job_cancel: bool,
     pub automation_update: bool,
+    pub session_import: bool,
 }
 
 /// `assertSupportedOpenCode`, then for any other version than the reviewed minimum the declared
@@ -67,7 +68,13 @@ pub async fn inspect(client: &Client, endpoint: &Endpoint) -> Result<Capabilitie
         return Err(unsupported("native_contract"));
     }
     if endpoint.version == MINIMUM_VERSION {
-        return Ok(Capabilities { reload: true, automation_run: false, job_cancel: true, automation_update: false });
+        return Ok(Capabilities {
+            reload: true,
+            automation_run: false,
+            job_cancel: true,
+            automation_update: false,
+            session_import: true,
+        });
     }
     let target = endpoint.url.join("/openapi.json").map_err(|_| Refusal::Failed("Missing OpenCode contract".into()))?;
     let response = client
@@ -134,5 +141,6 @@ pub fn contract(document: &Value) -> Result<Capabilities, &'static str> {
         automation_run: has("/api/experimental/automation/{automationID}/run", "post"),
         job_cancel: has("/api/experimental/job/{id}/cancel", "post"),
         automation_update: has("/api/experimental/automation/{automationID}", "patch"),
+        session_import: has("/api/experimental/session/import", "post"),
     })
 }

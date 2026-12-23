@@ -264,3 +264,36 @@ fn rejects_wrapped_envelope_session_mismatch_malformed_json_and_oversized_payloa
         Some(&SessionTransferError::TooLarge)
     );
 }
+
+#[test]
+fn import_returns_the_new_id_or_says_why_nothing_was_imported() {
+    let answers = Arc::new(Mutex::new(vec![
+        (
+            "409 Conflict",
+            json!({"code": "exists", "sessionID": "ses_1", "openable": true}).to_string(),
+        ),
+        ("201 Created", json!({"sessionID": "ses_1"}).to_string()),
+    ]));
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (answers_srv, seen_srv) = (answers.clone(), seen.clone());
+    let server = MiniServer::spawn(move |line| {
+        seen_srv.lock().unwrap().push(line);
+        answers_srv.lock().unwrap().pop().unwrap()
+    });
+    let backend = backend_for(server.addr, "ws1", "");
+    let rt = test_rt();
+
+    let id = rt.block_on(backend.import_session(b"{}".to_vec())).unwrap();
+    assert_eq!(id, "ses_1");
+    let err = rt
+        .block_on(backend.import_session(b"{}".to_vec()))
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<SessionTransferError>(),
+        Some(&SessionTransferError::AlreadyPresent {
+            session: "ses_1".into(),
+            openable: true
+        })
+    );
+    assert!(seen.lock().unwrap()[0].starts_with("POST /api/workspaces/ws1/sessions/import HTTP/"));
+}

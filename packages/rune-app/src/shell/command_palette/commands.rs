@@ -342,6 +342,10 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             ));
         }
     }
+    // Beside the export; it needs no conversation, only a project.
+    if !session_open {
+        items.extend(super::import::command(s));
+    }
     if crate::timeline::search::available(s) {
         items.push(static_item(
             "session-search",
@@ -394,6 +398,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             None,
             !super::export::available(s),
         ));
+        items.extend(super::import::command(s));
         items.push(static_item(
             "remove-session-tools-and-reasoning",
             t("commands.removeSessionTechnicalParts.label"),

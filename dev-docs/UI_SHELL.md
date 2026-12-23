@@ -266,11 +266,30 @@ when writing the file. The [client fixture](../crates/codenomad-client/src/sessi
 checks both the unknown field `futureRoot` and the spelling `123.450`.
 Re-serializing a parsed object can change that number's representation.
 
-For import, follow the [workspace relay](../packages/server-rs/src/opencode_proxy/request.rs)
-past its reference list. `POST /api/experimental/session/import` matches
-that list. The [control classifier](../packages/server-rs/src/opencode/controls.rs)
-returns `None` and [`guarded`](../packages/server-rs/src/opencode_proxy/guards.rs)
-returns `false`, so the relay stops at `unavailable()` before dispatch.
+## Importing a session from JSON
+
+**Import a conversation…**, beside the export in the Command Palette, sends a
+file to the current project
+([dialog](../packages/rune-app/src/shell/command_palette/import.rs)). It is
+listed while the server advertises `session-import`, which `/api/meta`
+withdraws once the connected OpenCode lacks
+`POST /api/experimental/session/import`.
+
+`POST /api/workspaces/{id}/sessions/import`
+([server](../packages/server-rs/src/sessions/import/mod.rs)) takes the file as
+its body and is admitted for server devices.
+
+- Treat the file as untrusted. [`prepare`](../packages/server-rs/src/sessions/import/prepare.rs)
+  rebuilds `info` from the ID, title, usage, outcome and dates, so its
+  permissions, agent, model, project, folder, parent and metadata stay out.
+  The conversation goes to the project's folder with the user's
+  new-conversation permissions. `system` and `location-switched` messages are
+  dropped: they speak to the model for the source machine.
+- A conversation with that ID answers `409 exists`, with `openable` when this
+  project may show it; messages another conversation holds answer
+  `409 conflict`. Nothing is overwritten or retried.
+- Keep the native import route off the workspace relay.
+- 32 MiB; 60 s server write, 100 s client.
 
 ## Reading a session's background jobs
 
