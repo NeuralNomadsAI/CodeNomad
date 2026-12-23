@@ -59,13 +59,6 @@ impl AuthorizedTab<'_> {
             .is_some_and(|dir| self.dir_in_nested_tab(&dir))
     }
 
-    fn dir_matches_exact(&self, dir: &(bool, String)) -> bool {
-        self.project_root.as_ref() == Some(dir)
-            || self
-                .owned_directories
-                .is_some_and(|owned| owned.contains(dir))
-    }
-
     fn dir_is_served(&self, dir: &(bool, String)) -> bool {
         self.project_root
             .as_ref()
@@ -99,7 +92,7 @@ impl AuthorizedTab<'_> {
                     if self.dir_in_nested_tab(&dir) {
                         continue;
                     }
-                    if self.dir_matches_exact(&dir) {
+                    if self.dir_is_served(&dir) {
                         return true;
                     }
                 }

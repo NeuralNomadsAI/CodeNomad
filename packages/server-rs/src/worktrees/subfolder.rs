@@ -40,15 +40,6 @@ pub(crate) async fn settle_location(
     if !read {
         return (row_write && plain_subfolder(app, w, directory).await).then_some(true);
     }
-    // A refusal proved from the filesystem would only wait for Git to say the same.
-    if let Some(verdict) = read_verdict(app, w, directory).await {
-        return Some(verdict);
-    }
-    super::owns_location(app, w, directory, true).await.then_some(true)
-}
-
-/// The filesystem's own answer for a read location; `None` when it cannot tell.
-async fn read_verdict(app: &App, w: &Workspace, directory: &str) -> Option<bool> {
     let path = canonical(app, w, directory).await?;
     if path == w.path {
         return Some(true);
@@ -59,7 +50,11 @@ async fn read_verdict(app: &App, w: &Workspace, directory: &str) -> Option<bool>
     // Boxed: the proxy routes run on a 1 MiB stack.
     match Box::pin(ownership::resolve_read_placement(app, w, &path)).await {
         FastPlacement::Owned(_) => Some(true),
+        // A refusal proved from the filesystem would only wait for Git to say the same.
         FastPlacement::NotOwned { .. } => Some(false),
-        FastPlacement::Indeterminate => None,
+        // The catalogue lookup of a read placement, without discovering the folder again.
+        FastPlacement::Indeterminate => {
+            matches!(Box::pin(super::lookup_owned_tree(app, w, directory)).await, Ok(Some(_))).then_some(true)
+        }
     }
 }

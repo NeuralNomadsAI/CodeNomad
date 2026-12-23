@@ -273,7 +273,8 @@ fn collect_filter_candidates(
     let archive_ok = archive_filter
         .constraint()
         .is_none_or(|want| want == archived);
-    let worktree_ok = active_worktree.is_none_or(|wt| worktree_matches_dir(wt, directory));
+    let worktree_ok = active_worktree
+        .is_none_or(|wt| worktree_label_for_dir(worktree_labels, directory) == wt.label);
     let favorite = session_actions::is_favorite(s, &id);
     let favorite_ok = !favorites_only || favorite;
     let query_ok = filter.is_empty() || {

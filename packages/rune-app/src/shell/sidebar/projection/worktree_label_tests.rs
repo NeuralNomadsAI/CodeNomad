@@ -34,6 +34,12 @@ fn worktree_label_map_matches_host_service_root_and_preserves_precedence() {
         );
         // Falls back to Workspace label for project root, and raw dir for unknown paths.
         assert_eq!(worktree_label_for_dir(&map, r"d:/repo/"), "Workspace");
+        // A subfolder takes the label of the nearest checkout containing it.
+        assert_eq!(worktree_label_for_dir(&map, r"D:\Repo\pkg"), "Workspace");
+        assert_eq!(
+            worktree_label_for_dir(&map, r"D:\Repo\wt-a\pkg"),
+            "Feature A"
+        );
         assert_eq!(worktree_label_for_dir(&map, "/other/dir"), "/other/dir");
         assert_eq!(worktree_label_for_dir(&map, ""), "");
     });

@@ -410,7 +410,10 @@ async fn proxy_session_rename_and_delete_reach_a_plain_subfolder_only() {
                 .body(Body::from(body))
                 .unwrap();
             req.extensions_mut().insert(Principal(CancellationToken::new()));
-            let _ = crate::opencode_proxy::relay(axum::extract::State(h.app.clone()), req).await;
+            let response = crate::opencode_proxy::relay(axum::extract::State(h.app.clone()), req).await;
+            if !admitted {
+                assert_eq!(response.expect_err("another repository is refused").0, Status::FORBIDDEN);
+            }
             let sent = format!("native {method} /api/session/ses_linked");
             assert_eq!(h.trace.lock().unwrap().contains(&sent), admitted, "{method} {folder:?}");
         }
