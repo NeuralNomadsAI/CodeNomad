@@ -10,7 +10,6 @@ use serde_json::Value;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
-use super::guards::{foreign, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{Endpoint, pre_dispatch_unavailable, proof_read::ProofReadBudget, upstream_error};
 use crate::worktrees::VerifiedPlacement;
@@ -177,32 +176,15 @@ pub(super) async fn admit_location_and_session(
     let verified_placement =
         Box::pin(session::session_placement(cx, &actual, allow_subfolder, &input_checkout)).await?;
     let list_slug = verified_placement.as_ref().map(|p| p.slug.clone());
-    if allow_subfolder {
-        if input_checkout.is_none() {
-            return Err(foreign());
-        }
-    } else {
-        let is_read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
-        let reused_ok = if let Some(verified) = verified_placement.as_ref()
-            && let Some(native) = native_directory
-            && (native == directory.as_str()
-                || (is_read && same_directory_off_thread(&app.scope, &workspace.path, native, &directory).await))
-        {
-            let verified = verified.clone();
-            let scope = app.scope.clone();
-            let ws = workspace.clone();
-            let dir = directory.clone();
-            tokio::task::spawn_blocking(move || verified.owns_now(&scope, &ws, &dir)).await.unwrap_or(false)
-        } else {
-            false
-        };
-        if !resolved_location_route
-            && !reused_ok
-            && !crate::worktrees::owns_location(app, workspace, &directory, location_read).await
-        {
-            return Err(foreign());
-        }
-    }
+    Box::pin(session::check_directory(
+        cx,
+        allow_subfolder,
+        &input_checkout,
+        &verified_placement,
+        native_directory,
+        &directory,
+    ))
+    .await?;
     drop(list_admission_slot);
     Ok(AdmittedSession {
         actual,

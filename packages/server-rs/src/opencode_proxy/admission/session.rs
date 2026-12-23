@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use axum::{Json, http::StatusCode as Status};
 use serde_json::{Value, json};
 
-use super::super::guards::{directory_identity, foreign, same_directory};
+use super::super::guards::{directory_identity, foreign, same_directory, same_directory_off_thread};
 use super::location::Requested;
 use super::{Admission, ListSlot, input_proof_error};
 use crate::opencode::{SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, upstream_error};
@@ -218,4 +218,43 @@ pub(super) async fn session_placement(
         }
         None => None,
     })
+}
+
+/// The directory the relay will use belongs to this workspace.
+pub(super) async fn check_directory(
+    cx: Admission<'_>,
+    allow_subfolder: bool,
+    input_checkout: &Option<DirectoryProof>,
+    verified_placement: &Option<VerifiedPlacement>,
+    native_directory: Option<&str>,
+    directory: &str,
+) -> Result<(), Error> {
+    let Admission { app, workspace, head, resolved_location_route, location_read, .. } = cx;
+    if allow_subfolder {
+        if input_checkout.is_none() {
+            return Err(foreign());
+        }
+    } else {
+        let is_read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
+        let reused_ok = if let Some(verified) = verified_placement.as_ref()
+            && let Some(native) = native_directory
+            && (native == directory
+                || (is_read && same_directory_off_thread(&app.scope, &workspace.path, native, directory).await))
+        {
+            let verified = verified.clone();
+            let scope = app.scope.clone();
+            let ws = workspace.clone();
+            let dir = directory.to_owned();
+            tokio::task::spawn_blocking(move || verified.owns_now(&scope, &ws, &dir)).await.unwrap_or(false)
+        } else {
+            false
+        };
+        if !resolved_location_route
+            && !reused_ok
+            && !crate::worktrees::owns_location(app, workspace, directory, location_read).await
+        {
+            return Err(foreign());
+        }
+    }
+    Ok(())
 }
