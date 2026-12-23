@@ -222,16 +222,19 @@ fn split_windows_args(input: &str) -> Option<Vec<String>> {
 }
 
 fn parse_task_target(arguments: &str, supervise: bool) -> Option<PathBuf> {
-    let args = split_windows_args(arguments)?;
-    let target = if supervise {
-        (args.first().map(String::as_str) == Some("--supervise") && args.get(1).map(String::as_str) == Some("--"))
-            .then(|| args.get(2))
-            .flatten()?
-    } else {
-        (args.first().map(String::as_str) == Some("--")).then(|| args.get(1)).flatten()?
-    };
-    let path = PathBuf::from(target);
-    (!target.is_empty() && path.is_absolute()).then_some(path)
+    let mut args = split_windows_args(arguments)?.into_iter();
+    if supervise && args.next()? != "--supervise" {
+        return None;
+    }
+    loop {
+        match args.next()?.as_str() {
+            "--env" => args.next()?,
+            "--" => break,
+            _ => return None,
+        };
+    }
+    let path = PathBuf::from(args.next()?);
+    path.is_absolute().then_some(path)
 }
 
 fn literal(text: &str) -> String {
@@ -266,21 +269,27 @@ fn argument(value: &str) -> String {
     output
 }
 
+/// The launcher's arguments: its mode, the variables of the started process, then the command.
+fn task_words(spec: Spec, launch: &Launch) -> Vec<String> {
+    let mut words = Vec::new();
+    if spec.supervise {
+        words.push("--supervise".to_owned());
+    }
+    for (name, value) in spec.env {
+        words.extend(["--env".to_owned(), format!("{name}={value}")]);
+    }
+    words.extend(["--".to_owned(), launch.command.clone()]);
+    words.extend(launch.args.iter().cloned());
+    words
+}
+
 fn task_for(spec: Spec, sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<String, Failure> {
     let sid_pattern = regex::Regex::new(r"^S-1-\d+(?:-\d+)+$").unwrap();
     if !sid_pattern.is_match(sid) || !sid.is_ascii() {
         return Err(Failure::Failed);
     }
     let xml = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let prefix: &[&str] = if spec.supervise { &["--supervise", "--"] } else { &["--"] };
-    let args = prefix
-        .iter()
-        .copied()
-        .chain(std::iter::once(launch.command.as_str()))
-        .chain(launch.args.iter().map(String::as_str))
-        .map(argument)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let args = task_words(spec, launch).iter().map(|word| argument(word)).collect::<Vec<_>>().join(" ");
     let launcher = xml(&launcher.to_string_lossy());
     let home = xml(&home.to_string_lossy());
     let args = xml(&args);
@@ -381,6 +390,16 @@ fn task_target_parser_handles_spaces_quotes_and_accents() {
         assert_eq!(parse_task_target(&args, true).as_deref(), Some(Path::new(raw)));
         assert_eq!(parse_task_target(&format!("  {args}  "), true).as_deref(), Some(Path::new(raw)));
     }
+    let spec = Spec {
+        env: &[("CLI_CONFIG", r#"C:\Users\Élodie "é"\my config\config.yaml"#), ("CODENOMAD_UPDATE_CHANNEL", "work")],
+        ..super::SERVER_SPEC
+    };
+    let own = r"C:\Program Files\Café Nomad\codenomad-rs.exe";
+    let words = task_words(spec, &super::server_launch_for(own));
+    let line = words.iter().map(|word| argument(word)).collect::<Vec<_>>().join(" ");
+    assert_eq!(split_windows_args(&line), Some(words.clone()));
+    assert_eq!(words[2], format!("CLI_CONFIG={}", spec.env[0].1));
+    assert_eq!(parse_task_target(&line, true).as_deref(), Some(Path::new(own)));
     assert_eq!(parse_task_target(r#"--supervise -- "unterminated"#, true), None);
     assert_eq!(parse_task_target(r#"--wrong-prefix C:\CodeNomad\codenomad-rs.exe"#, true), None);
     assert_eq!(parse_task_target(r#"--supervise -- relative\codenomad-rs.exe"#, true), None);

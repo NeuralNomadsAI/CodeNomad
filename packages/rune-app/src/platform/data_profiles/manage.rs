@@ -302,12 +302,55 @@ pub(super) fn delete_in_roots(
     DeleteOutcome::Deleted
 }
 
+/// Deletes a scope and, once it is gone, the launch-at-login entry of its server data folder,
+/// which goes with it when a configuration lived there.
+pub(super) fn delete_scope(
+    roots: &Roots,
+    current_scope: Option<&str>,
+    id: &str,
+    remove_login_entry: impl FnOnce(&Path),
+) -> DeleteOutcome {
+    let result = delete_in_roots(roots, current_scope, id);
+    if result == DeleteOutcome::Deleted
+        && let Some(scope) = id.strip_prefix("scope:")
+    {
+        remove_login_entry(&roots.electron_base.join("scopes").join(scope));
+    }
+    result
+}
+
+/// The server writes the login entries, so its binary removes a deleted folder's.
+fn remove_login_entry(folder: &Path) {
+    #[cfg(not(mobile))]
+    {
+        use std::process::{Command, Stdio};
+        let Some(server) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| crate::host::discover_sibling_server(&exe))
+        else {
+            return;
+        };
+        let mut command = Command::new(server);
+        command
+            .arg("--remove-login-entry")
+            .arg(folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        let _ = command.status();
+    }
+    #[cfg(mobile)]
+    let _ = folder;
+}
+
 pub(crate) fn delete_profile(id: &str) -> DeleteOutcome {
     let Ok(profile) = active() else {
         return DeleteOutcome::Failed;
     };
     let scope = profile.scope_dir();
-    let result = delete_in_roots(&profile.roots, scope.as_deref(), id);
+    let result = delete_scope(&profile.roots, scope.as_deref(), id, remove_login_entry);
     if result == DeleteOutcome::Deleted
         && let Some(scope) = id.strip_prefix("scope:")
         && let Some(key) = parse_scope_dir_name(scope)

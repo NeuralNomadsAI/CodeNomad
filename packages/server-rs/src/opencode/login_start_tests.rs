@@ -56,10 +56,9 @@ impl LoginOwner for CountingOwner {
     }
 }
 
-#[tokio::test]
-async fn selection_honors_pinned_binary_over_settings() {
-    let data = crate::shared::test_dir("login-start-pinned");
-    std::fs::create_dir_all(&data).unwrap();
+/// An app over `data`, with OpenCode pinned to `/pinned/opencode`.
+fn fixture_app(data: &std::path::Path) -> crate::App {
+    std::fs::create_dir_all(data).unwrap();
     let auth = crate::auth::Auth::new(crate::auth::Settings {
         username: "fixture".into(),
         password: None,
@@ -83,11 +82,11 @@ async fn selection_honors_pinned_binary_over_settings() {
     );
     let native = crate::opencode::Native::connect("/pinned/opencode").unwrap();
     native.pin_binary();
-    let app = crate::App::new(
+    crate::App::new(
         auth,
         0,
-        data.clone(),
-        data.clone(),
+        data.to_path_buf(),
+        data.to_path_buf(),
         true,
         settings,
         json!({}),
@@ -95,7 +94,13 @@ async fn selection_honors_pinned_binary_over_settings() {
         "/pinned/opencode".into(),
         None,
         crate::files::watch::Watches::new(tx),
-    );
+    )
+}
+
+#[tokio::test]
+async fn selection_honors_pinned_binary_over_settings() {
+    let data = crate::shared::test_dir("login-start-pinned");
+    let app = fixture_app(&data);
 
     assert_eq!(selection(&app).await, "/pinned/opencode");
 
@@ -106,8 +111,10 @@ async fn selection_honors_pinned_binary_over_settings() {
 async fn test_builds_never_touch_the_host_login_unit() {
     assert!(host_owner(OPENCODE_SPEC).is_none());
     assert!(host_owner(SERVER_SPEC).is_none());
-    let Json(state) = read().await.unwrap();
+    let data = crate::shared::test_dir("login-start-untouched");
+    let Json(state) = read(State(Arc::new(fixture_app(&data)))).await.unwrap();
     assert_eq!(state, json!({"state":"unavailable"}));
+    let _ = std::fs::remove_dir_all(&data);
 }
 
 #[tokio::test]

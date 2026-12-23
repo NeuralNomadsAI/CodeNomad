@@ -117,11 +117,20 @@ fn pair_requires_inline_syntax_for_values_starting_with_a_double_dash() {
     ));
 }
 
+/// The desktop's call when a configuration folder is deleted: it must never start a server.
+#[test]
+fn removing_a_login_entry_is_a_command_of_its_own() {
+    let args = ["--remove-login-entry", "/scopes/work é"].map(str::to_owned);
+    assert!(matches!(parse(&args), Ok(Command::RemoveLoginEntry(folder)) if folder == PathBuf::from(&args[1])));
+    assert!(parse(&args[..1]).is_err());
+}
+
 fn launch(args: &[&str]) -> Result<Launch, String> {
     match parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())? {
         cmd @ (Command::Serve(_) | Command::ServeFromConfig(_)) => Ok(prepared(cmd)),
         Command::Pair(..) => Err("pair".into()),
         Command::Upgrade(_) => Err("upgrade".into()),
+        Command::RemoveLoginEntry(_) => Err("remove-login-entry".into()),
         Command::Print(_) => Err("printed".into()),
     }
 }

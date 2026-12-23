@@ -280,6 +280,14 @@ fn cleanup_respects_unit_referenced_version_running_servers_and_foreign_files() 
     assert!(v1_running_dir.is_dir(), "running version must survive cleanup");
     assert!(legacy_bin.is_file(), "running legacy binary must survive cleanup");
 
+    // Another folder's unit beside the default one keeps its copy, also without the default unit.
+    let other_unit = root.join("codenomad-server-login-0123456789abcdef.service");
+    write_owned_unit(&other_unit, &staged2);
+    fs::remove_file(&unit_file).unwrap();
+    cleanup_unused_locked_with(&guard.base, Some(&unit_file), None, |_| false).unwrap();
+    assert!(v2_dir.is_dir(), "another folder's version must survive cleanup");
+    fs::remove_file(&other_unit).unwrap();
+
     // Cleanup with no unit file removes all idle versions and legacy binary, keeping foreign files.
     let missing_unit = root.join("missing.service");
     cleanup_unused_locked_with(&guard.base, Some(&missing_unit), None, |_| false).unwrap();

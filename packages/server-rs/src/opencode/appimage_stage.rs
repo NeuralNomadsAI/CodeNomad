@@ -13,6 +13,14 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+#[path = "appimage_units.rs"]
+mod units;
+#[cfg(test)]
+use units::SERVER_UNIT_DESCRIPTION;
+use units::read_unit_protected_exes;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+pub(super) use units::{default_systemd_unit_file, parse_owned_unit_exe};
+
 #[cfg(test)]
 #[path = "appimage_stage_tests.rs"]
 mod tests;
@@ -30,7 +38,6 @@ const OPPORTUNISTIC_LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const CLEANUP_LOCK_TIMEOUT: Duration = Duration::from_secs(1);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
-const SERVER_UNIT_DESCRIPTION: &str = "Description=CodeNomad: start CodeNomad server at login\n";
 static LOGGED_LOCK_UNSUPPORTED: std::sync::Once = std::sync::Once::new();
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -199,11 +206,6 @@ pub(super) fn needs_stage_lock(exe: &Path, appdir: Option<&OsStr>, xdg: Option<&
 
 fn abs_env_path(value: Option<&OsStr>) -> Option<PathBuf> {
     value.filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute())
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn default_systemd_unit_file(home: Option<&OsStr>, unit_name: &str) -> Option<PathBuf> {
-    Some(abs_env_path(home)?.join(".config").join("systemd").join("user").join(unit_name))
 }
 
 fn is_plain_dir(path: &Path) -> bool {
@@ -601,63 +603,6 @@ fn stage_payload_locked_with(
     Ok(target_dir.join(SERVER_BIN_NAME))
 }
 
-fn is_systemd_abs_path(raw: &str) -> bool {
-    Path::new(raw).is_absolute() || (cfg!(windows) && raw.starts_with('/'))
-}
-
-fn parse_systemd_exec_start(value: &str) -> Option<PathBuf> {
-    let trimmed = value.trim_start();
-    let (quoted, rest) = trimmed.strip_prefix('"').map_or((false, trimmed), |r| (true, r));
-    let (mut out, mut chars, mut closed) = (String::with_capacity(rest.len()), rest.chars(), !quoted);
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' if quoted => {
-                closed = true;
-                break;
-            }
-            c if !quoted && c.is_whitespace() => break,
-            '\\' if quoted => out.push(chars.next()?),
-            '%' if chars.next() == Some('%') => out.push('%'),
-            '$' if chars.next() == Some('$') => out.push('$'),
-            '%' | '$' => return None,
-            other => out.push(other),
-        }
-    }
-    (closed && is_systemd_abs_path(&out)).then(|| PathBuf::from(out))
-}
-
-fn parse_systemd_condition_path(value: &str) -> Option<PathBuf> {
-    let (mut out, mut chars) = (String::with_capacity(value.len()), value.chars());
-    while let Some(ch) = chars.next() {
-        match ch {
-            '%' if chars.next() == Some('%') => out.push('%'),
-            '%' => return None,
-            other => out.push(other),
-        }
-    }
-    is_systemd_abs_path(&out).then(|| PathBuf::from(out))
-}
-
-pub(super) fn parse_owned_unit_exe(text: &str) -> Option<PathBuf> {
-    if !text.contains(SERVER_UNIT_DESCRIPTION) {
-        return None;
-    }
-    let (mut exec_path, mut cond_path) = (None, None);
-    for line in text.lines() {
-        if let Some(val) = line.strip_prefix("ExecStart=") {
-            if exec_path.replace(parse_systemd_exec_start(val)?).is_some() {
-                return None;
-            }
-        } else if let Some(val) = line.strip_prefix("ConditionPathExists=")
-            && cond_path.replace(parse_systemd_condition_path(val)?).is_some()
-        {
-            return None;
-        }
-    }
-    let exec = exec_path?;
-    cond_path.is_none_or(|c| c == exec).then_some(exec)
-}
-
 fn canonical_path_variants(exe: &Path) -> Vec<PathBuf> {
     let mut paths = vec![exe.to_path_buf()];
     if let Ok(canon) = dunce::canonicalize(exe) {
@@ -668,21 +613,6 @@ fn canonical_path_variants(exe: &Path) -> Vec<PathBuf> {
         paths.push(canon_parent.join(name));
     }
     paths
-}
-
-/// Returns `None` when the unit file exists but cannot be read or parsed (abort cleanup).
-fn read_unit_protected_exes(unit_file: Option<&Path>) -> Option<Vec<PathBuf>> {
-    let Some(unit_file) = unit_file else { return Some(Vec::new()) };
-    let meta = match fs::symlink_metadata(unit_file) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
-        Err(_) => return None,
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 64 * 1024 {
-        return None;
-    }
-    let text = fs::read_to_string(unit_file).ok()?;
-    parse_owned_unit_exe(&text).map(|exe| canonical_path_variants(&exe))
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

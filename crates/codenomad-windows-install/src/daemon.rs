@@ -71,15 +71,39 @@ pub(crate) fn request_graceful_shutdown(running_pids: &[u32]) {
     }
 }
 
-/// Stops a resident supervised `server-login-launcher.exe` before force-terminating a stubborn
-/// `codenomad-rs.exe` under an install root so it cannot respawn the server during a folder swap.
+/// Stops the resident supervised server login launchers before force-terminating a stubborn
+/// `codenomad-rs.exe` under an install root so they cannot respawn the server during a folder swap.
 pub(crate) fn stop_server_login_launcher() {
-    let Some(launcher) = launcher_path(&SERVER_LOGIN_SPEC) else {
-        return;
-    };
-    if launcher.is_file() {
-        let _ = crate::process::close_executable(&launcher, Duration::from_secs(2));
+    for launcher in launchers(&SERVER_LOGIN_SPEC) {
+        if launcher.is_file() {
+            let _ = crate::process::close_executable(&launcher, Duration::from_secs(2));
+        }
     }
+}
+
+/// The launcher of `spec` and, beside it, one `<name>-<folder>.exe` per other configuration folder.
+fn launchers(spec: &LoginSpec) -> Vec<PathBuf> {
+    launcher_path(spec).map_or_else(Vec::new, |launcher| launchers_beside(&launcher))
+}
+
+fn launchers_beside(launcher: &Path) -> Vec<PathBuf> {
+    let mut found = vec![launcher.to_path_buf()];
+    let named = launcher
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(|stem| format!("{stem}-"));
+    if let Some(named) = named
+        && let Some(entries) = launcher
+            .parent()
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+    {
+        found.extend(entries.flatten().map(|entry| entry.path()).filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&named) && name.ends_with(".exe"))
+        }));
+    }
+    found
 }
 
 /// Removes CodeNomad's owned Windows login-start Scheduled Tasks and helper launchers during
@@ -87,18 +111,19 @@ pub(crate) fn stop_server_login_launcher() {
 pub(crate) fn remove_owned_login_tasks() -> Vec<String> {
     let mut done = Vec::new();
     for spec in [&SERVER_LOGIN_SPEC, &OPENCODE_LOGIN_SPEC] {
-        if let Some(launcher) = launcher_path(spec) {
+        let launchers = launchers(spec);
+        for launcher in &launchers {
             if launcher.is_file() {
-                let _ = crate::process::close_executable(&launcher, Duration::from_secs(2));
+                let _ = crate::process::close_executable(launcher, Duration::from_secs(2));
             }
-            if remove_scheduled_task_if_owned(spec.task_name, spec.description) {
-                done.push(format!("removed scheduled task {}", spec.task_name));
-            }
-            if remove_launcher_in(&launcher) {
+        }
+        if remove_scheduled_task_if_owned(spec.task_name, spec.description) {
+            done.push(format!("removed scheduled task {}", spec.task_name));
+        }
+        for launcher in &launchers {
+            if remove_launcher_in(launcher) {
                 done.push(format!("removed {}", launcher.display()));
             }
-        } else if remove_scheduled_task_if_owned(spec.task_name, spec.description) {
-            done.push(format!("removed scheduled task {}", spec.task_name));
         }
     }
     done
@@ -194,16 +219,15 @@ fn remove_scheduled_task_if_owned(task_name: &str, description: &str) -> bool {
     let script = format!(
         "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';\
          Import-Module '{}';\
-         try {{ $t=Get-ScheduledTask -TaskPath '\\' -TaskName '{}' -ErrorAction Stop }} \
+         try {{ $all=Get-ScheduledTask -TaskPath '\\' -TaskName '{}*' -ErrorAction Stop }} \
          catch {{ exit 0 }};\
-         if ($t.Description -ceq '{}') {{ \
-           Unregister-ScheduledTask -TaskPath '\\' -TaskName '{}' -Confirm:$false; \
+         foreach ($t in $all) {{ if ($t.Description -ceq '{}') {{ \
+           Unregister-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName -Confirm:$false; \
            Write-Output 'removed' \
-         }}",
+         }} }}",
         module.to_string_lossy().replace('\'', "''"),
         task_name,
-        description,
-        task_name
+        description
     );
     let output = Command::new(powershell)
         .env("PSModulePath", &modules)
@@ -503,6 +527,23 @@ mod tests {
         });
         assert!(shutdown_loopback_server(port, "tok-xyz", None));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn launchers_of_other_folders_are_found_beside_the_default_one() {
+        let dir = std::env::temp_dir().join(format!("codenomad-win-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let launcher = dir.join("server-login-launcher.exe");
+        let named = dir.join("server-login-launcher-0123456789abcdef.exe");
+        for file in [
+            &launcher,
+            &named,
+            &dir.join("server-login-launcher.exe.old.1"),
+        ] {
+            std::fs::write(file, b"exe").unwrap();
+        }
+        assert_eq!(launchers_beside(&launcher), [launcher, named]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
