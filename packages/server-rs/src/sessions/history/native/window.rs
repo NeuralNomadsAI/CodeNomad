@@ -283,8 +283,13 @@ fn build_window(
                 push_bytes_bounded(&mut out, b",", MAX_PLAIN_WIRE_BYTES).map_err(fallback)?;
             }
             let mut projected = projector.project(&rows[idx], out.capacity())?;
-            if let (Some(fields), Some(message)) = (assembly.usage.remove(&idx), projected.message.as_object_mut()) {
-                message.extend(fields);
+            // Counted before writing, so the output reservation covers it.
+            if let Some(added) = assembly.usage.remove(&idx)
+                && let Some(message) = projected.message.as_object_mut()
+            {
+                message.extend(added.fields);
+                projected.bytes = added.bytes;
+                projected.floats += added.floats;
             }
             projector.write(&mut out, projected, window_floats)?;
         }

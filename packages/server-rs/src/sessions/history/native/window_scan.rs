@@ -44,14 +44,13 @@ impl FilterScan<'_> {
 
     /// The keep expression, `2` for a row too large to evaluate within the reader's memory bound.
     fn keep_sql(&self) -> String {
-        let oversized = if self.split {
-            format!(
-                "type='assistant' AND (octet_length(data)>{MESSAGE_LIMIT} OR EXISTS (SELECT 1 FROM session_part p \
-                 WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND octet_length(p.data)>{MESSAGE_LIMIT}))"
-            )
-        } else {
-            format!("type IN ('assistant','idle') AND octet_length(data)>{MESSAGE_LIMIT}")
-        };
+        let mut oversized = format!("type IN ('assistant','idle') AND octet_length(data)>{MESSAGE_LIMIT}");
+        if self.split {
+            oversized.push_str(&format!(
+                " OR type='assistant' AND EXISTS (SELECT 1 FROM session_part p WHERE p.message_id=session_message.id \
+                 AND p.session_id=session_message.session_id AND octet_length(p.data)>{MESSAGE_LIMIT})"
+            ));
+        }
         format!("CASE WHEN {oversized} THEN 2 ELSE {} END", self.filter.keep_sql(self.split))
     }
 

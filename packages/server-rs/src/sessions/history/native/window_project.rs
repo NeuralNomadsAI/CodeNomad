@@ -219,7 +219,8 @@ impl<'a> Projector<'a> {
         };
         let text_bytes = if self.filter.is_some() {
             let serialized = json_byte_len(&parsed).map_err(fallback)?;
-            bytes.saturating_sub(measured.max(serialized)).saturating_add(serialized)
+            // `bytes` counts inlined media on top of the larger size; a missing file shortens it.
+            bytes.saturating_add(serialized).saturating_sub(measured.max(serialized))
         } else {
             0
         };

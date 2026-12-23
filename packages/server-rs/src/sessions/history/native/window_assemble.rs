@@ -16,10 +16,17 @@ use std::{
     ops::Range,
 };
 
+/// Usage to add to a message, with the size the message was assembled with.
+pub(super) struct Added {
+    pub(super) fields: Map<String, Value>,
+    pub(super) bytes: usize,
+    pub(super) floats: usize,
+}
+
 pub(super) struct Assembly {
     pub(super) range: Range<usize>,
-    /// Fields to add to a message, by row index.
-    pub(super) usage: HashMap<usize, Map<String, Value>>,
+    /// By row index.
+    pub(super) usage: HashMap<usize, Added>,
     pub(super) floats: usize,
     pub(super) older: bool,
     pub(super) newer: bool,
@@ -296,6 +303,8 @@ impl Assembler<'_, '_, '_> {
         let Some(entry) = held.entries[at].as_ref() else { return Ok(()) };
         let (bytes, base_bytes, text_bytes) = (entry.bytes, entry.base_bytes, entry.text_bytes);
         let (usage_keys, floats) = (entry.usage_keys, entry.floats);
+        // A revisited row replaces its usage, floats included.
+        let replaced = entry.total_floats() - floats;
         let Some((fields, added_floats)) = summary else {
             // Trimming the previous shown row can widen the gap to an unreadable step.
             if let Some(entry) = held.entries[at].as_mut()
@@ -318,7 +327,7 @@ impl Assembler<'_, '_, '_> {
             while !fits(
                 held.bytes - bytes + updated,
                 held.budget,
-                held.floats + added_floats,
+                held.floats - replaced + added_floats,
                 "window_limit_ambiguous",
             )? {
                 let edge = self.trim(held).ok_or(Stop::Blocked("unsupported_storage"))?;
@@ -352,7 +361,14 @@ impl Assembler<'_, '_, '_> {
         self.expand(&mut held)?;
         self.attach_usage(&mut held)?;
         let range = held.lo..held.end;
-        let usage = range.clone().filter_map(|idx| Some((idx, held.entries[idx].as_mut()?.usage.take()?.0))).collect();
+        let usage = range
+            .clone()
+            .filter_map(|idx| {
+                let entry = held.entries[idx].as_mut()?;
+                let (fields, floats) = entry.usage.take()?;
+                Some((idx, Added { fields, bytes: entry.bytes, floats }))
+            })
+            .collect();
         Ok(Assembly {
             older: self.older || range.start > 0,
             newer: self.newer || range.end < len,
