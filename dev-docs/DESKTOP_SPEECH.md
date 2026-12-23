@@ -107,7 +107,7 @@ endpoint untouched.
 - The recognizer owns the microphone. It ends at each pause, so it listens again until the recording is stopped, and stops after `MAX_RECORDING_SECONDS`.
 - [`platform/speech/android/recognition.rs`](../packages/rune-app/src/platform/speech/android/recognition.rs) polls it through `VoiceAudio`, which delegates to `VoiceRecognizer`. The capture ends on `CaptureEvent::Heard`, and the words follow a transcription's path to the draft. Partial results feed the [preview](#words-heard-while-recording), joined to the segments already finished.
 - The language is the app's selected locale, else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
-- [`platform/speech/recorded.rs`](../packages/rune-app/src/platform/speech/recorded.rs) transcribes audio the app recorded itself: [`RecordedRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/RecordedRecognizer.kt) pipes it to the same on-device recognizer (API 33+), so the app keeps the microphone. The words count only once the recognizer has read the pipe through (the audio, then 64 KiB of silence), which rejects an engine that ignores `EXTRA_AUDIO_SOURCE`.
+- [`platform/speech/recorded.rs`](../packages/rune-app/src/platform/speech/recorded.rs) transcribes audio the app recorded itself: [`RecordedRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/RecordedRecognizer.kt) pipes it to the same on-device recognizer (API 33+), so the app keeps the microphone. The words count only if the recognizer took the audio out of the pipe, bar its last second, which rejects an engine that ignores `EXTRA_AUDIO_SOURCE`.
 
 ## Live dictation
 

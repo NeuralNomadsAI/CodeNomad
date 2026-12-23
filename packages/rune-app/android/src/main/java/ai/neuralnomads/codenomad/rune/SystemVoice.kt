@@ -127,10 +127,11 @@ object SystemVoice : Synthesis {
         private fun begin(status: Int) {
             val engine = engine ?: return
             try {
-                if (status != TextToSpeech.SUCCESS || !choose(engine)) {
+                if (status != TextToSpeech.SUCCESS) {
                     state = FAILED
                     return
                 }
+                choose(engine)
                 heard = SystemClock.elapsedRealtime()
                 engine.setOnUtteranceProgressListener(this)
                 sink = File.createTempFile("speech", ".wav", app.cacheDir)
@@ -141,20 +142,16 @@ object SystemVoice : Synthesis {
             }
         }
 
-        /** Selects the language, then a voice of it that needs no network. */
-        private fun choose(engine: TextToSpeech): Boolean {
-            if (language.isNotEmpty() &&
-                engine.setLanguage(Locale.forLanguageTag(language)) < TextToSpeech.LANG_AVAILABLE
-            ) {
-                return false
-            }
-            val voice = engine.voice ?: return true
-            if (!voice.isNetworkConnectionRequired) return true
+        /** Selects the language, then a voice of it that needs no network; else the engine's own. */
+        private fun choose(engine: TextToSpeech) {
+            if (language.isNotEmpty()) engine.setLanguage(Locale.forLanguageTag(language))
+            val voice = engine.voice ?: return
+            if (!voice.isNetworkConnectionRequired) return
             val local = engine.voices?.firstOrNull {
                 it.locale.language == voice.locale.language && !it.isNetworkConnectionRequired &&
-                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
             }
-            return local != null && engine.setVoice(local) == TextToSpeech.SUCCESS
+            if (local != null) engine.setVoice(local)
         }
 
         private fun next() {
@@ -164,9 +161,14 @@ object SystemVoice : Synthesis {
             val piece = pieces.removeFirstOrNull()
             if (piece == null) {
                 state = DONE
-            } else if (engine.synthesizeToFile(piece, null, sink, "speech") != TextToSpeech.SUCCESS) {
-                state = FAILED
+                return
             }
+            val started = try {
+                engine.synthesizeToFile(piece, null, sink, "speech")
+            } catch (_: RuntimeException) {
+                TextToSpeech.ERROR
+            }
+            if (started != TextToSpeech.SUCCESS) state = FAILED
         }
 
         fun close() {

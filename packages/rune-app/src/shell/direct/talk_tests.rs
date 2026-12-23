@@ -106,7 +106,7 @@ fn only_messages_after_the_tap_are_read_and_speaking_stops_them() {
     let reading = &mut rt.state.shell.direct.talk.as_mut().unwrap().reading;
     assert_eq!(reading.queue, [("after".to_owned(), "after".to_owned())]);
 
-    reading.fed = 9_600;
+    reading.ends = Some(codenomad_client::runtime::Instant::now());
     for _ in 0..20 {
         let chunk = LiveAudioEvent::InputPcm {
             pcm_base64: STANDARD.encode([0; 640]),

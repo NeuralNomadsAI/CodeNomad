@@ -1,5 +1,9 @@
 //! Windows' installed voices, through `Windows.Media.SpeechSynthesis`.
-use std::{sync::OnceLock, thread, time::Duration};
+use std::{
+    sync::OnceLock,
+    thread,
+    time::{Duration, Instant},
+};
 
 use windows_media::{
     Media::SpeechSynthesis::{SpeechSynthesizer, VoiceInformation},
@@ -9,6 +13,9 @@ use windows_media::{
 
 use super::Spoken;
 use crate::platform::speech::wav;
+
+/// A synthesis that takes longer is given up.
+const LIMIT: Duration = Duration::from_secs(30);
 
 pub(super) fn available() -> bool {
     // Asking is slow: a voice installed later shows after a restart.
@@ -26,8 +33,9 @@ pub(super) fn synthesize(
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Spoken> {
     let synthesizer = SpeechSynthesizer::new().ok()?;
-    if let Some(language) = language {
-        synthesizer.SetVoice(&voice(language)?).ok()?;
+    // Without a voice of that language, the system's own reads.
+    if let Some(voice) = language.and_then(voice) {
+        synthesizer.SetVoice(&voice).ok()?;
     }
     let bytes = read(&synthesizer, text, cancelled).ok()??;
     let wav = wav::parse_pcm16_wav(&bytes)?;
@@ -54,16 +62,17 @@ fn voice(language: &str) -> Option<VoiceInformation> {
         .map(|(_, voice)| voice)
 }
 
-/// The WAV file of `text`, `None` once cancelled.
+/// The WAV file of `text`, `None` once cancelled or late.
 fn read(
     synthesizer: &SpeechSynthesizer,
     text: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Vec<u8>>> {
     let operation = synthesizer.SynthesizeTextToStreamAsync(&HSTRING::from(text))?;
+    let started = Instant::now();
     // 0 is `AsyncStatus::Started`, a type `windows` does not re-export.
     while operation.Status()?.0 == 0 {
-        if cancelled() {
+        if cancelled() || started.elapsed() > LIMIT {
             operation.Cancel()?;
             return Ok(None);
         }

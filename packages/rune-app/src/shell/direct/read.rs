@@ -1,11 +1,12 @@
 //! Reads the agent's messages aloud through the microphone's live stream, whose echo
 //! cancellation keeps the reading out of the microphone.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Duration};
 
 use codenomad_client::{
     Receiver, Sender, TryRecvError, Wake, bounded,
     direct::DirectMessage,
+    runtime::Instant,
     settings::speech::{
         SpeechCapabilities, SpeechPlaybackMode, SpeechPlaybackSupport, SpeechTtsFormat,
         speech_playback_support,
@@ -23,8 +24,11 @@ use crate::{
 pub(super) const OUTPUT_RATE: u32 = 24_000;
 /// 200 ms of output.
 const CHUNK: usize = 9_600;
-/// 1 s of output: the device's queue is bounded.
-const AHEAD: u64 = 48_000;
+const CHUNK_TIME: Duration = Duration::from_millis(200);
+/// The device's queue is bounded.
+const AHEAD: Duration = Duration::from_secs(1);
+/// The speaker finishes later than the audio handed to it.
+const TAIL: Duration = Duration::from_millis(300);
 const PIECE_CHARS: usize = 300;
 
 pub(super) enum Voice {
@@ -48,8 +52,8 @@ pub(super) struct Reading {
     next: Vec<u8>,
     /// Audio not handed to the device yet.
     pub(super) pcm: Vec<u8>,
-    /// Bytes handed to the device since it was last flushed.
-    pub(super) fed: u64,
+    /// When the audio handed to the device has been played.
+    pub(super) ends: Option<Instant>,
 }
 
 impl Voice {
@@ -173,13 +177,13 @@ impl Reading {
             .extend(pieces(&text).map(|piece| (message.id.clone(), piece.to_owned())));
     }
 
-    /// The device still holds audio, which the microphone may hear.
-    pub(super) fn audible(&self, audio: &LiveAudioHandle) -> bool {
-        self.fed > audio.played_bytes()
+    /// The speaker still plays, and the microphone may hear it.
+    pub(super) fn audible(&self) -> bool {
+        self.ends.is_some_and(|ends| Instant::now() < ends + TAIL)
     }
 
-    pub(super) fn pending(&self, audio: &LiveAudioHandle) -> bool {
-        self.audible(audio)
+    pub(super) fn pending(&self) -> bool {
+        self.audible()
             || self.synthesis.is_some()
             || !self.queue.is_empty()
             || !self.pcm.is_empty()
@@ -223,19 +227,18 @@ impl Reading {
         {
             self.synthesis = Some(voice.synthesize(message, text, language, wake));
         }
-        while !self.pcm.is_empty()
-            && self.fed.saturating_sub(audio.played_bytes()) + CHUNK as u64 <= AHEAD
-        {
-            // Buffers of a flushed reading can still complete until the next one is queued.
-            if self.fed == 0 {
-                audio.reset_played_bytes();
+        let now = Instant::now();
+        while !self.pcm.is_empty() {
+            let ends = self.ends.map_or(now, |ends| ends.max(now));
+            if ends + CHUNK_TIME > now + AHEAD {
+                break;
             }
             let len = self.pcm.len().min(CHUNK);
             if !audio.play_pcm(self.pcm[..len].to_vec()) {
                 break;
             }
             self.pcm.drain(..len);
-            self.fed += len as u64;
+            self.ends = Some(ends + CHUNK_TIME);
         }
     }
 }

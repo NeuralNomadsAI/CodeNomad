@@ -58,6 +58,8 @@ pub(crate) struct Talk {
     /// the thread has loaded.
     seen: Option<HashSet<String>>,
     pub(super) reading: Reading,
+    /// Why the last utterance was lost.
+    error: Option<&'static str>,
 }
 
 /// Who writes the words; `None` when nothing usable is set up.
@@ -98,6 +100,11 @@ fn report(s: &mut State, thread: &str, error: CaptureError) {
     s.shell.direct.send_error = Some((thread.to_owned(), key));
 }
 
+/// The open thread is up to date, so its messages are those there now.
+fn is_fresh(s: &State) -> bool {
+    s.shell.direct.thread_dirty.is_none() && s.shell.direct.thread_in_flight.is_none()
+}
+
 pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
     let on = s.shell.direct.talk.is_some();
     if !on && (active_backend(s).is_none() || !live_audio_available()) {
@@ -135,14 +142,13 @@ fn toggle(s: &mut State, tx: &mut Tx) {
             _ => None,
         };
         platform::speech::refresh_dictation_route();
+        // Its first answer is slow, and kept.
+        platform::speech::system_voice::available();
         let _ = done.send(caps).await;
         wake();
     });
     let mut talk = Talk::new(thread);
     talk.setup = Some(setup);
-    if let Some(detail) = s.shell.direct.details.get(&talk.thread) {
-        talk.take_messages(detail);
-    }
     s.shell.direct.talk = Some(Box::new(talk));
 }
 
@@ -170,7 +176,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     changed |= heard;
     changed |= talk.transcribe(s);
-    if let Some(detail) = s.shell.direct.details.get(&talk.thread) {
+    if (talk.seen.is_some() || is_fresh(s))
+        && let Some(detail) = s.shell.direct.details.get(&talk.thread)
+    {
         talk.take_messages(detail);
     }
     if !talk.detector.speaking()
@@ -186,6 +194,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && talk.transcription.is_none()
         && !s.shell.direct.is_sending(&talk.thread);
     let words = send.then(|| std::mem::take(&mut talk.words));
+    let error = talk.error.take().map(|key| (talk.thread.clone(), key));
     s.shell.direct.talk = Some(talk);
     if let Some(words) = words {
         // Through the field, which keeps the words if the send fails.
@@ -198,6 +207,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         *draft = TextEdit::new(&text);
         submit_draft_reply(s, tx);
         changed = true;
+    }
+    // After the send, which clears the previous error.
+    if error.is_some() {
+        s.shell.direct.send_error = error;
     }
     changed
 }
@@ -219,7 +232,7 @@ pub(super) fn escape(s: &mut State) -> bool {
         return true;
     }
     match &talk.audio {
-        Some(audio) if talk.reading.pending(audio) => {
+        Some(audio) if talk.reading.pending() => {
             talk.reading.stop(audio);
             true
         }
@@ -240,14 +253,12 @@ impl Talk {
             words: String::new(),
             seen: None,
             reading: Reading::default(),
+            error: None,
         }
     }
 
     pub(super) fn status(&self) -> CallStatus<'static> {
-        let reading = self
-            .audio
-            .as_ref()
-            .is_some_and(|audio| self.reading.audible(audio));
+        let reading = self.reading.audible();
         let key = if self.audio.is_none() {
             "voice.live.status.connecting"
         } else if self.detector.speaking() {
@@ -309,7 +320,7 @@ impl Talk {
                     let Ok(pcm) = STANDARD.decode(pcm_base64) else {
                         continue;
                     };
-                    match self.detector.hear(&pcm, rms, self.reading.audible(audio)) {
+                    match self.detector.hear(&pcm, rms, self.reading.audible()) {
                         // Speaking over the reading stops it.
                         Some(Heard::Started) => self.reading.stop(audio),
                         Some(Heard::Speech(speech)) => self.utterances.push_back(speech),
@@ -343,7 +354,7 @@ impl Talk {
                     }
                     self.words.push_str(text.trim());
                 }
-                Ok(Err(key)) => s.shell.direct.send_error = Some((self.thread.clone(), key)),
+                Ok(Err(key)) => self.error = Some(key),
                 _ => {}
             }
         }
@@ -355,8 +366,7 @@ impl Talk {
         let Some(transcriber) =
             active_backend(s).and_then(|backend| transcriber(&backend, caps, language))
         else {
-            let key = "voice.command.setupDictation";
-            s.shell.direct.send_error = Some((self.thread.clone(), key));
+            self.error = Some("voice.command.setupDictation");
             return true;
         };
         let mut rate = HEX_PCM_RATE;

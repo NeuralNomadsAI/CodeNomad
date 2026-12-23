@@ -16,6 +16,7 @@ import android.speech.SpeechRecognizer
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 
@@ -43,9 +44,6 @@ object RecordedRecognizer : Transcription {
 
     /** The time a recognizer has on top of the recording's own length. */
     private const val GRACE_MS = 30_000L
-
-    /** A pipe's capacity: once this much silence followed the audio into it, the audio was read. */
-    private const val PADDING = 64 * 1024
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Context
@@ -163,11 +161,13 @@ object RecordedRecognizer : Transcription {
 
         /**
          * The words count only if the recognizer read the whole recording: an engine that ignores
-         * `EXTRA_AUDIO_SOURCE` listens to the microphone and leaves the pipe full.
+         * `EXTRA_AUDIO_SOURCE` listens to the microphone and leaves the pipe full. The quiet that
+         * ends the recording may be skipped.
          */
         private fun finish() {
             if (state != RUNNING) return
-            state = if (pipe?.delivered == true) DONE else FAILED
+            val unread = audio.size - (pipe?.read() ?: 0)
+            state = if (unread <= 2 * rate) DONE else FAILED
         }
 
         override fun onSegmentResults(segmentResults: Bundle) = heard(segmentResults)
@@ -213,14 +213,14 @@ object RecordedRecognizer : Transcription {
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
-    /** Feeds [audio], then [PADDING] bytes of silence, into a pipe from a thread of its own. */
+    /** Feeds [audio] into a pipe from a thread of its own. */
     @TargetApi(33)
     private class Pipe(private val audio: ByteArray) : Runnable {
         private val ends = ParcelFileDescriptor.createPipe()
         /** The recognizer's end, kept open until [close]: it is sent after `startListening`. */
         val source: ParcelFileDescriptor = ends[0]
         private val sink = ends[1]
-        @Volatile var delivered = false
+        @Volatile private var written = 0
         @Volatile private var closed = false
 
         init {
@@ -231,26 +231,28 @@ object RecordedRecognizer : Transcription {
 
         override fun run() {
             try {
-                if (write(audio) && write(ByteArray(PADDING))) delivered = true
+                while (written < audio.size && !closed) {
+                    try {
+                        written += Os.write(sink.fileDescriptor, audio, written, audio.size - written)
+                    } catch (e: ErrnoException) {
+                        if (e.errno != OsConstants.EAGAIN) throw e
+                        Thread.sleep(10)
+                    }
+                }
             } catch (_: Exception) {
-                // The reader is gone: `delivered` stays false.
+                // The reader is gone.
             } finally {
                 // The recognizer's end of input.
                 closeQuietly(sink)
             }
         }
 
-        private fun write(bytes: ByteArray): Boolean {
-            var at = 0
-            while (at < bytes.size && !closed) {
-                try {
-                    at += Os.write(sink.fileDescriptor, bytes, at, bytes.size - at)
-                } catch (e: ErrnoException) {
-                    if (e.errno != OsConstants.EAGAIN) throw e
-                    Thread.sleep(10)
-                }
-            }
-            return at == bytes.size
+        /** How many bytes the recognizer took: those written and no longer in the pipe. */
+        fun read(): Int = try {
+            // Not closed: the descriptor belongs to [source].
+            written - FileInputStream(source.fileDescriptor).available()
+        } catch (_: IOException) {
+            0
         }
 
         fun close() {

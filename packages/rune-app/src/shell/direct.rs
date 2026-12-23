@@ -195,6 +195,10 @@ pub(crate) fn is_open(s: &State) -> bool {
     s.shell.direct.opened
 }
 
+pub(crate) fn stop_talking(s: &mut State) {
+    s.shell.direct.talk = None;
+}
+
 pub(crate) fn is_talking(s: &State) -> bool {
     s.shell.direct.talk.is_some()
 }

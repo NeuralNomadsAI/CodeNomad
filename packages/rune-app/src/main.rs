@@ -193,6 +193,10 @@ impl State {
             || shell::direct::is_talking(self)
     }
 
+    pub(crate) fn stop_talking(&mut self) {
+        shell::direct::stop_talking(self);
+    }
+
     pub(crate) fn close_timeline_search(&mut self) {
         timeline::search::close(self);
     }
