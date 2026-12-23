@@ -104,6 +104,8 @@ fn a_call_outlives_the_session_it_was_started_from_and_ends_with_its_server() {
     assert!(call.sent.try_recv().unwrap().contains("audio-end"));
     call.click("direct-call-hang-up");
     assert_eq!(call.phase(), LivePhase::Closed);
+    // Its audio mock is exclusive: the next call would wait for it forever.
+    drop(call);
 
     let mut call = Call::start();
     call.rt.update(|s, _| {
