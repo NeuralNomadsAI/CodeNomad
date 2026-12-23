@@ -14,6 +14,8 @@ use sonora::{AudioProcessing, Config, StreamConfig, config::EchoCanceller};
 const FRAME: Duration = Duration::from_millis(10);
 /// Beyond this lateness the microphone stalled, and its clock starts again.
 const STALL: Duration = Duration::from_millis(200);
+/// The canceller follows smaller shifts by itself: correcting them would only chop the audio.
+const SLACK: Duration = Duration::from_millis(20);
 
 #[derive(Clone)]
 pub(super) struct Echo(Arc<Mutex<State>>);
@@ -24,8 +26,8 @@ struct State {
     output_rate: u32,
     /// Samples handed to the speaker and not yet replayed next to the microphone.
     playing: VecDeque<i16>,
-    /// When `playing` started, until its first sample is replayed.
-    started: Option<Instant>,
+    /// When the speaker plays the first sample of `playing`.
+    starts: Instant,
     /// When the microphone audio already processed ended.
     heard: Option<Instant>,
     /// Microphone samples short of a whole frame.
@@ -51,7 +53,7 @@ impl Echo {
             input_frame: input.num_frames(),
             output_rate,
             playing: VecDeque::new(),
-            started: None,
+            starts: Instant::now(),
             heard: None,
             partial: Vec::new(),
         })))
@@ -80,10 +82,11 @@ impl Echo {
 
 impl State {
     fn play(&mut self, pcm: &[u8], now: Instant) {
-        let due = self.due(now);
         if self.playing.is_empty() {
-            self.started = Some(now);
-        } else if due > self.playing.len() {
+            self.starts = now;
+        }
+        let due = self.due(now);
+        if due > self.playing.len() {
             // The speaker ran dry in the meantime.
             self.playing.resize(due, 0);
         }
@@ -96,14 +99,7 @@ impl State {
 
     /// How much of `playing` the speaker has had the time to play.
     fn due(&self, now: Instant) -> usize {
-        let from = self.started.or(self.heard).unwrap_or(now);
-        self.output_samples(now.saturating_duration_since(from))
-    }
-
-    /// Forgets what the speaker played while the microphone gave nothing.
-    fn skip(&mut self, span: Duration) {
-        let missed = self.output_samples(span).min(self.playing.len());
-        self.playing.drain(..missed);
+        self.output_samples(now.saturating_duration_since(self.starts))
     }
 
     fn hear(&mut self, pcm: &[u8], muted: bool, now: Instant) -> Vec<u8> {
@@ -136,41 +132,32 @@ impl State {
     /// When `span` of microphone audio received at `now` started. Audio arrives in bursts, so
     /// its own length sets the pace and the earliest arrivals set the clock.
     fn captured(&mut self, span: Duration, now: Instant) -> Instant {
-        let next = self
+        let end = self
             .heard
             .map(|heard| heard + span + span / 100)
-            .filter(|&end| end <= now && now - end < STALL);
-        let end = next.unwrap_or(now);
-        let start = end.checked_sub(span).unwrap_or(end);
-        if next.is_none()
-            && self.started.is_none()
-            && let Some(heard) = self.heard
-        {
-            self.skip(start.saturating_duration_since(heard));
-        }
+            .filter(|&end| end <= now && now - end < STALL)
+            .unwrap_or(now);
         self.heard = Some(end);
-        start
+        end.checked_sub(span).unwrap_or(end)
     }
 
     /// What the speaker received during the frame that starts at `start`.
     fn replay(&mut self, start: Instant) -> Vec<i16> {
         let len = self.output_samples(FRAME);
         let mut frame = vec![0; len];
-        if let Some(at) = self.started {
-            self.skip(start.saturating_duration_since(at));
+        let late = start.saturating_duration_since(self.starts);
+        if late > SLACK {
+            // The speaker played this while the microphone gave nothing.
+            let missed = self.output_samples(late).min(self.playing.len());
+            self.playing.drain(..missed);
+            self.starts = start;
         }
-        let lead = match self.started {
-            Some(at) => self
-                .output_samples(at.saturating_duration_since(start))
-                .min(len),
-            None => 0,
-        };
-        if lead < len {
-            self.started = None;
-            let ready = self.playing.len().min(len - lead);
-            for (slot, sample) in frame[lead..].iter_mut().zip(self.playing.drain(..ready)) {
+        if self.starts.saturating_duration_since(start) <= SLACK {
+            let ready = self.playing.len().min(len);
+            for (slot, sample) in frame.iter_mut().zip(self.playing.drain(..ready)) {
                 *slot = sample;
             }
+            self.starts += FRAME;
         }
         frame
     }
@@ -312,6 +299,22 @@ mod tests {
             echo.hear(&bytes(&[0; 1_600]), false, t0 + Duration::from_millis(now));
             assert_eq!(echo.playing.front(), Some(&(now as i16)));
         }
+    }
+
+    #[test]
+    fn a_late_arrival_leaves_no_lasting_shift() {
+        let echo = Echo::new(16_000, 24_000);
+        let mut echo = echo.state();
+        let t0 = Instant::now();
+        let spoken: Vec<i16> = (0..480_000).map(|i| (i / 24) as i16).collect();
+        echo.play(&bytes(&spoken), t0);
+        echo.hear(&bytes(&[0; 1_600]), false, t0 + STEP);
+        for step in 0..=120 {
+            let now = t0 + Duration::from_millis(280) + STEP * step;
+            echo.hear(&bytes(&[0; 1_600]), false, now);
+        }
+        let front = echo.playing.front().copied().unwrap_or_default();
+        assert!((12_260..=12_300).contains(&front), "{front}");
     }
 
     #[test]
