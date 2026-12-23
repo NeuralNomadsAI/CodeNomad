@@ -65,10 +65,13 @@ fn try_attach_existing(
         return None;
     }
     let expected_server_id = record.server_id.as_deref();
-    let (backend, cookie_name, session_id) = match record.attach_token.as_deref() {
-        Some(token) => {
-            let (cookie_name, session_id) =
-                runtime::exchange_attach_token(record.port, token, expected_server_id)?;
+    // A password set while the server runs revokes the published token: sign in instead.
+    let exchanged = record
+        .attach_token
+        .as_deref()
+        .and_then(|token| runtime::exchange_attach_token(record.port, token, expected_server_id));
+    let (backend, cookie_name, session_id) = match exchanged {
+        Some((cookie_name, session_id)) => {
             let cookie_pair = format!("{cookie_name}={session_id}");
             let meta_server_id = runtime::probe_meta_server_id(record.port, &cookie_pair)?;
             if record.server_id.is_some() && meta_server_id != record.server_id {
@@ -413,6 +416,55 @@ mod tests {
 
         let host = try_attach_existing(&dir, "2.0.8", false, &test_identity()).unwrap();
         assert_eq!(host.session_id, None);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reopening_after_a_password_was_set_attaches_without_a_session() {
+        use std::io::{Read, Write};
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let dir = temp_dir("attach-revoked");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "startId": "start-revoked",
+            "url": format!("http://127.0.0.1:{port}"),
+            "serverId": "srv-pw",
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": "revoked-tok"
+        });
+        std::fs::write(
+            dir.join(runtime::RUNTIME_FILE),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+
+        let server = std::thread::spawn(move || {
+            for (path, reply) in [
+                (
+                    "POST /api/auth/token",
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+                ),
+                (
+                    "GET /api/auth/status",
+                    "HTTP/1.1 200 OK\r\nContent-Length: 23\r\n\r\n{\"authenticated\":false}",
+                ),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).unwrap();
+                assert!(String::from_utf8_lossy(&buf[..n]).starts_with(path));
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+
+        let host = try_attach_existing(&dir, "2.0.8", false, &test_identity());
+        assert_eq!(host.expect("attached").session_id, None);
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
