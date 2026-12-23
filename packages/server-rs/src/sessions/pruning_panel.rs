@@ -49,6 +49,9 @@ pub(crate) async fn panel_method(
             return Ok(output);
         }
     }
+    if remaining().is_zero() {
+        return Err(());
+    }
     let mut payload = input.clone();
     let mut root_permissions = None;
     if method == "imagesConversation" && matches!(payload.get("mode").and_then(Value::as_str), Some("open" | "new")) {

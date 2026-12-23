@@ -220,8 +220,8 @@ impl Reader<'_> {
                 coverage.undecoded.push((seq, time));
                 continue;
             }
-            let Some(job) = text(row, 4)?.filter(|_| matches!(text(row, 3), Ok(source) if is_image_tool(source)))
-            else {
+            let source = text(row, 3)?;
+            let Some(job) = text(row, 4)?.filter(|_| is_image_tool(source)) else {
                 continue;
             };
             let state = text(row, 5)?;

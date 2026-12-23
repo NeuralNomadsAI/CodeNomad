@@ -33,7 +33,8 @@ too; pruning runs on the plugin.
   `images` (`assets-gallery.ts` and its proof), `imageRead` and
   `imageReference`, split storage included, under the same database proof and
   slots. The page cursor is the plugin's, so either side continues it. One
-  message is parsed at a time and only what the proof reads of it is kept. File names follow the daemon's path
+  message is parsed at a time and only what the proof reads of it is kept. A generation's first 64 references
+  are proven and the rest count as `otherRefs`, so an entry always fits a page. File names follow the daemon's path
   style; a shape whose Node path rules `gallery/paths.rs` leaves out goes to the
   plugin.
 

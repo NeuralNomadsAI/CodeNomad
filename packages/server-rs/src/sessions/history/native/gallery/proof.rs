@@ -217,6 +217,10 @@ fn prove_writer<'a>(
     Ok((!overlapped).then_some((writer, job, notice)))
 }
 
+/// The references proven per generation, the rest counting as `others`: far more than a generation
+/// takes, and few enough that an entry always fits a page, so the cursor always moves.
+const REFERENCES: usize = 64;
+
 /// What a proven read image knows of the generation that wrote it.
 pub(super) struct Proof<'a> {
     pub(super) key: String,
@@ -241,8 +245,8 @@ pub(super) fn annotate<'a>(
     let Some((call, job, notice)) = prove_writer(coverage, paths, file, read.interval(), seq, floor)? else {
         return Ok(None);
     };
-    let (mut parents, mut others) = (Vec::new(), 0);
-    for reference in &call.refs {
+    let (mut parents, mut others) = (Vec::new(), call.refs.len().saturating_sub(REFERENCES));
+    for reference in call.refs.iter().take(REFERENCES) {
         let parent = match reference {
             Some(name) => paths.resolve(name)?,
             None => None,
