@@ -119,7 +119,16 @@ Writes, cleanup, pruning and strict media keep their fresh proof
 On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
 `RefreshOnMiss(generation)`, sharing at most one refresh per observed
-generation. Event routing stays registered-only on its own flight.
+generation. Event routing does not wait for Git when the filesystem can answer: it
+checks the last known catalogue on disk, then owns a checkout of the opened
+repository or refuses an unrelated folder from the filesystem alone, while its
+registered-only catalogue refreshes on its own flight. While the inventory finds no
+usable Git, the filesystem only refuses. When the opened repository's config may
+move its worktree (`core.worktree`, `include`), events and reads leave the verdict
+to Git. `worktree.updated` invalidates the inventory and permission-receipt scan of
+its `data.projectID`, or all of them when it carries none; authority checks repeat
+only for workspaces of that project or of an unknown one, and a non-Git answer
+expires with it.
 Physical checkout/Git identity and workspace generation fence late results
 (`packages/server-rs/src/worktrees/ownership/mod.rs`,
 `packages/server-rs/src/worktrees/inventory/cache.rs`).
@@ -422,7 +431,8 @@ compare its exact session read, directory-scoped inventory and workspace proof.
 ## Agent conventions
 
 - Keep native strategy discovery out of event routing. Establish checkout
-  authority from current filesystem and native registration evidence.
+  authority from current filesystem evidence, and never await Git for an event the
+  filesystem can answer.
 - Concurrent root-only and common-directory Git probes share a queued command
   for the same path and probe kind. Slot acquisition closes the probe to new
   callers before Git starts; last-waiter cancellation removes an abandoned

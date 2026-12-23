@@ -714,11 +714,12 @@ async fn warm_event_ownership_skips_git_rev_parse_and_falls_back_when_git_change
     std::fs::create_dir_all(&foreign).unwrap();
     let foreign_str = foreign.to_string_lossy().into_owned();
 
-    // 1. Cold call warms the SSE catalogue and owns the linked worktree.
+    // 1. A cold call owns the linked worktree from the filesystem and warms the catalogue behind it.
     let first =
         REQUEST.scope(("cold-event", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &linked_str)).await;
     assert_eq!(first, EventOwnership::Owned);
-    assert!(h.rev_parse_runs("cold-event") >= 1, "cold check runs rev-parse to establish Git root");
+    assert_eq!(h.git_runs("cold-event"), 0, "a cold event must not wait for Git");
+    assert!(crate::worktrees::linked::event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_some());
 
     // 2. Subsequent warm checks for both linked worktree and foreign directory must spawn ZERO git processes.
     let warm_linked =
@@ -783,17 +784,14 @@ async fn non_git_workspace_external_event_ownership_skips_git_rev_parse() {
         h.trace.lock().unwrap()
     );
 
-    // Once `git init` turns the workspace into a Git repo, external-event ownership must stop
-    // short-circuiting as non-Git and probe Git.
+    // Once `git init` turns the workspace into a Git repo, an unrelated folder is still
+    // dismissed from the filesystem.
     let status = std::process::Command::new("git").args(["init", "-q"]).current_dir(&h.ws.path).status().unwrap();
     assert!(status.success());
-    let _after_init =
+    let after_init =
         REQUEST.scope(("post-git-init", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &other_str)).await;
-    assert!(
-        h.git_runs("post-git-init") >= 1,
-        "git init on a non-Git workspace must fall through to Git probe: {:?}",
-        h.trace.lock().unwrap()
-    );
+    assert_eq!(after_init, EventOwnership::NotOwned);
+    assert_eq!(h.git_runs("post-git-init"), 0);
 
     // If a non-Git workspace's canonical path changes (deleted/renamed/replaced), external-event
     // ownership must return Unavailable rather than NotOwned so routing resync still runs.
@@ -815,5 +813,6 @@ mod active_sessions_guards;
 mod active_sessions_paged;
 mod active_sessions_paged_bounds;
 mod active_sessions_perf;
+mod event_storm;
 mod registered_fast_path;
 mod slow_git_reads;

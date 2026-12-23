@@ -11,14 +11,17 @@ mod verify;
 
 use super::linked::{conflict, native_error};
 use crate::{App, Error, Workspace};
-pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
+pub use cache::{
+    EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking, invalidate_project,
+};
 pub(crate) use cache::{
     HttpSnapshot, ReadMode, emit_git_changed, emit_git_init_changed, emit_worktrees_changed, http_read,
     http_read_with_local, is_http_inventory_warm, warm_http_snapshot,
 };
 pub(super) use cache::{
-    LastKnownLookup, ReadProof, authority_revision, event_revision, history_catalogue, http_list, last_known_catalogue,
-    media_http_read, receipt_catalogue, revision,
+    LastKnownLookup, ReadProof, authority_revision, event_revision, git_unusable, history_catalogue, http_list,
+    last_known_catalogue, media_http_read, receipt_catalogue, revision, trigger_background_sse_refresh,
+    workspace_revision,
 };
 pub(super) use config::config_keeps_worktree;
 use discovery::{catalogue_in_at_timed, catalogue_in_at_timed_with_prefetch};

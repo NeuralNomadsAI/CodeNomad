@@ -375,24 +375,32 @@ pub async fn event_ownership_resolved(
         return EventOwnership::Owned;
     }
     let external = !path.starts_with(&w.path);
-    // Warm-path: when a Git SSE catalogue is already warm for `(w.id, endpoint)`, verify the
-    // workspace root's in-process layout/markers via `root_live_for` instead of spawning
-    // `git rev-parse` on every event. Fall back to `root_only(w)` whenever the cache is cold,
-    // non-Git/missing-Git, or the root layout changed on disk.
-    if app.linked_events.lock().unwrap().cached(w.id, endpoint).is_some()
-        && let Some(catalogue) = crate::worktrees::linked::event_catalogue_at(app, w, endpoint).await
-        && let Some(owned) =
+    // Streamed text never waits for Git when the last known catalogue, checked on disk, or
+    // the filesystem alone can answer.
+    let listed = match inventory::last_known_catalogue(app, w, Some(endpoint)) {
+        inventory::LastKnownLookup::Git(catalogue) => {
             ownership::catalogue_owns_event_if_root_live(catalogue, w.path.clone(), path.clone(), external).await
-    {
-        return if owned { EventOwnership::Owned } else { EventOwnership::NotOwned };
+        }
+        _ => None,
+    };
+    if listed == Some(true) {
+        inventory::trigger_background_sse_refresh(app, w, endpoint);
+        return EventOwnership::Owned;
     }
-    // An external directory can never be owned by a proven, still-canonical non-Git workspace
-    // (whether Git is installed or absent). Avoid spawning `git rev-parse --show-toplevel` on
-    // every streaming event of other workspaces when an unrelated non-Git tab is open, while
-    // falling through to `root_only` (returning `Unavailable`) if the workspace was deleted,
-    // case-renamed, or replaced by a symlink/junction.
-    if external && ownership::strict_non_git_canonical(&w.path).await {
-        return EventOwnership::NotOwned;
+    let (scope, opened, target) = (app.scope.clone(), w.path.clone(), path.clone());
+    let proved = tokio::task::spawn_blocking(move || ownership::fs_event_owner(&scope, &opened, &target)).await;
+    match proved.ok().flatten() {
+        Some(true) if !inventory::git_unusable(app, w.id) => {
+            inventory::trigger_background_sse_refresh(app, w, endpoint);
+            return EventOwnership::Owned;
+        }
+        Some(false) => return EventOwnership::NotOwned,
+        // A layout left to Git keeps a warm catalogue's refusal instead of probing per event.
+        None if listed == Some(false) && app.linked_events.lock().unwrap().cached(w.id, endpoint).is_some() => {
+            inventory::trigger_background_sse_refresh(app, w, endpoint);
+            return EventOwnership::NotOwned;
+        }
+        _ => {}
     }
     match crate::diagnostics::suppress(root_only(w)).await {
         Ok(Some(true)) => return if external { EventOwnership::NotOwned } else { EventOwnership::Owned },

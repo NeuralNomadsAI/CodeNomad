@@ -281,6 +281,41 @@ async fn removed_and_replaced_worktrees_are_noticed_and_writes_still_wait_for_gi
     assert!(placement_for(&h.app, &h.ws, &json!({"directory": nested_str}), true).await.is_err());
 }
 
+/// A repository that moves its worktree has no marker there: the filesystem must not call that
+/// folder foreign on any of the three paths that trust it.
+#[tokio::test]
+async fn a_moved_worktree_of_the_opened_repository_is_left_to_git() {
+    let _git = crate::git::test_git_serial().await;
+    for through_include in [false, true] {
+        let h = Harness::new("slow-git-moved-worktree", true, false).await;
+        let endpoint = h.app.native.endpoint().unwrap();
+        let outside = h._dir.0.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let moved = outside.to_string_lossy().replace('\\', "/");
+        if through_include {
+            std::fs::write(h.ws.path.join(".git").join("extra"), format!("[core]\n\tworktree = {moved}\n")).unwrap();
+            git_fixture(&h.ws.path, &["config", "include.path", "extra"]).await;
+        } else {
+            git_fixture(&h.ws.path, &["config", "core.worktree", &moved]).await;
+        }
+        let _hang = crate::git_exec::block_git_for_test().await;
+
+        assert_eq!(ownership::fs_event_owner(&h.app.scope, &h.ws.path, &outside), None, "events");
+        assert!(
+            matches!(
+                ownership::resolve_read_placement(&h.app, &h.ws, &outside).await,
+                ownership::FastPlacement::Indeterminate
+            ),
+            "session read"
+        );
+        let missing = outside.join("missing");
+        let media =
+            tokio::time::timeout(FAST_BUDGET, media_directory(&h.app, &h.ws, &endpoint, &missing, &outside, false))
+                .await;
+        assert!(!matches!(media, Ok(Ok(None))), "conversation read");
+    }
+}
+
 #[tokio::test]
 async fn proxy_session_get_accepts_other_case_main_checkout_with_hung_git() {
     let _git = crate::git::test_git_serial().await;

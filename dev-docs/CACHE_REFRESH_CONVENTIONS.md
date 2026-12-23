@@ -181,7 +181,8 @@ Compare the opposite orders before tracing client rendering ([streaming text](ST
   ([ownership and close](../packages/server-rs/src/events/bridge/tests/owner_and_move.rs)).
   A resync before pruning falls back to open workspaces ([regression events](../packages/server-rs/src/events/bridge/tests/regression_events.rs)).
 
-Ownership uses registered-only checkout evidence, fenced by worktree
+Ownership answers from the filesystem before the registered-only scan
+([placement](WORKTREE_SESSION_PLACEMENT.md)), fenced by worktree
 invalidations and source/recipient lifetime ([OpenCode compatibility](OPENCODE_COMPATIBILITY.md)
 covers fallbacks, retries and backoff). `server.connected` carries an opaque
 daemon token that survives verified same-source reconnects and rotates on
