@@ -15,6 +15,7 @@ use super::{
 use rusqlite::{Connection, Statement, types::Value as Sql};
 use serde_json::Value;
 use std::sync::Arc;
+use tokio::time::Instant;
 
 /// The rows of a location, as `historyScopeSQL` selects them.
 struct Scope {
@@ -67,13 +68,14 @@ pub(crate) async fn answer(
     input: &Value,
     directory: &str,
     project: impl Future<Output = Option<String>>,
+    deadline: Instant,
 ) -> Option<Value> {
     let label = match method {
         "history" if input["purpose"] == "search" => "search",
         "historyRanked" => "rankedSearch",
         _ => return None,
     };
-    let database = super::proven(app, endpoint, label).await?;
+    let database = super::proven(app, endpoint, label, deadline).await?;
     let text = |key: &str| input[key].as_str().map(str::to_owned);
     let query = text("query")?;
     let technical = input["includeTechnical"].as_bool()?;

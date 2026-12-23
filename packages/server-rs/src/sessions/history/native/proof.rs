@@ -2,7 +2,7 @@
 //! value (`POST /api/experimental/space/write`), which another database or a copy made before the
 //! write cannot hold. One key is overwritten, so a database keeps one row and no deletion marker.
 use super::{
-    BlockingError,
+    BlockingError, InterruptGuard,
     binding::{EndpointKey, FileIdentity},
     binding_cache, in_snapshot,
 };
@@ -13,7 +13,8 @@ use tokio_util::sync::CancellationToken;
 
 const SPACE: &str = "codenomad.database-proof";
 const KEY: &str = "database";
-pub(super) const TIMEOUT: Duration = Duration::from_secs(3);
+const TIMEOUT: Duration = Duration::from_secs(3);
+const NO_ROUTE: &str = "proof_route_missing";
 
 /// Binds `path` to this daemon, once per daemon generation and file. `Err` names why the read goes
 /// to the plugin.
@@ -27,21 +28,37 @@ pub(super) async fn ensure(
 ) -> Result<(), &'static str> {
     // The key holds one value: a second write would replace the one the first is still looking for.
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let bound = || binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(endpoint_key, path, file_id);
-    if bound() {
-        return Ok(());
+    let known = || {
+        let mut cache = binding_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if cache.lacks_proof_route(endpoint_key) {
+            Some(Err(NO_ROUTE))
+        } else {
+            cache.contains(endpoint_key, path, file_id).then_some(Ok(()))
+        }
+    };
+    if let Some(known) = known() {
+        return known;
     }
     let proof = async {
         let _one = ONE.lock().await;
-        if bound() {
-            return Ok(());
+        if let Some(known) = known() {
+            return known;
         }
         let value = uuid::Uuid::new_v4().to_string();
-        let revision = write(app, endpoint, &value).await?;
+        let revision = write(app, endpoint, &value).await.inspect_err(|cause| {
+            // Before the lock is released: those waiting for it send no write of their own.
+            if *cause == NO_ROUTE {
+                binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_lacks_proof_route(endpoint_key.clone());
+            }
+        })?;
         let (native, daemon) = (app.native.clone(), Arc::clone(endpoint));
         let (file, id) = (path.to_path_buf(), file_id.clone());
+        let cancel = CancellationToken::new();
+        let interrupt = Arc::default();
+        // A proof dropped at its deadline, or with its request, stops its read.
+        let _guard = InterruptGuard { cancel: cancel.clone(), handle: Arc::clone(&interrupt) };
         tokio::task::spawn_blocking(move || {
-            in_snapshot(&native, &daemon, &file, &id, &CancellationToken::new(), &Arc::default(), |conn| {
+            in_snapshot(&native, &daemon, &file, &id, &cancel, &interrupt, |conn| {
                 if holds(conn, &value, revision) { Ok(()) } else { Err(BlockingError::Fallback("database_not_proven")) }
             })
         })
@@ -76,7 +93,7 @@ async fn write(app: &crate::App, endpoint: &crate::opencode::Endpoint, value: &s
         .await
         .map_err(|_| FAILED)?;
     if matches!(response.status().as_u16(), 404 | 405) {
-        return Err("proof_route_missing");
+        return Err(NO_ROUTE);
     }
     if !response.status().is_success() {
         return Err(FAILED);

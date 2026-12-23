@@ -424,8 +424,16 @@ struct Proven {
     file_id: FileIdentity,
 }
 
+/// How long a search waits for a proof before the plugin answers it instead.
+const SEARCH_PROOF_WAIT: Duration = Duration::from_millis(500);
+
 /// The proof a read that no session witnesses, such as a search across a project, requires.
-async fn proven(app: &crate::App, endpoint: &Arc<crate::opencode::Endpoint>, label: &'static str) -> Option<Proven> {
+async fn proven(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    label: &'static str,
+    deadline: Instant,
+) -> Option<Proven> {
     let generation = app.native.generation();
     if !app.native.current(endpoint) {
         return None;
@@ -443,9 +451,8 @@ async fn proven(app: &crate::App, endpoint: &Arc<crate::opencode::Endpoint>, lab
             return None;
         }
     };
-    if let Err(cause) =
-        proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, Instant::now() + proof::TIMEOUT).await
-    {
+    let wait = deadline.min(Instant::now() + SEARCH_PROOF_WAIT);
+    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }

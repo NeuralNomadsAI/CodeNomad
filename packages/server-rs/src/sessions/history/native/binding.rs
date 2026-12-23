@@ -62,9 +62,22 @@ pub(super) enum CachedCandidate {
 pub(super) struct BindingCache {
     entries: VecDeque<CachedBinding>,
     endpoint_states: VecDeque<(EndpointKey, CachedCandidate)>,
+    /// Daemons without the route the proof writes through. It says nothing about their database path.
+    without_proof_route: VecDeque<EndpointKey>,
 }
 
 impl BindingCache {
+    pub(super) fn lacks_proof_route(&self, endpoint: &EndpointKey) -> bool {
+        self.without_proof_route.contains(endpoint)
+    }
+
+    pub(super) fn set_lacks_proof_route(&mut self, endpoint: EndpointKey) {
+        while self.without_proof_route.len() >= MAX_CACHED_BINDINGS {
+            self.without_proof_route.pop_front();
+        }
+        self.without_proof_route.push_back(endpoint);
+    }
+
     pub(super) fn candidate(&self, endpoint: &EndpointKey) -> Option<CachedCandidate> {
         self.endpoint_states.iter().find(|(k, _)| k == endpoint).map(|(_, v)| v.clone())
     }
@@ -118,7 +131,6 @@ pub(super) fn is_lasting_fallback(cause: &'static str) -> bool {
             | "unknown_session_schema"
             | "unknown_message_schema"
             | "unexpected_base_schema"
-            | "proof_route_missing"
     )
 }
 

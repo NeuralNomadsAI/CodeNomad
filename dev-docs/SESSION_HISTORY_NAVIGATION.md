@@ -53,9 +53,12 @@ attachments and pruning run on the plugin.
      table of the candidate file. Another database, or a copy made before the
      write, cannot hold it. The space `codenomad.database-proof` has one key,
      overwritten each time: one row, no deletion marker. Proofs run one at a
-     time and concurrent first reads share one. Searches prove on their own.
-     A 404 or 405 is cached for the daemon generation; any other failure is
-     retried by the next read. The plugin answers both.
+     time and concurrent first reads share one. Searches prove on their own and
+     wait at most 500 ms for it. A 404 or 405 is remembered for the daemon
+     generation, apart from the resolved path, which `history::database` still
+     returns; any other failure is retried by the next read. The plugin answers
+     both. Two servers sharing one daemon can replace each other's value: that
+     read is refused and the next one proves again.
   2. On every read (zero extra HTTP calls), inside the same SQLite `BEGIN`
      transaction as the scan, `session_v2` must match the pre-read
      `GET /api/session/{id}` placement snapshot on `id`, `project_id`,
