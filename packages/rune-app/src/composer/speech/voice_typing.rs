@@ -16,26 +16,32 @@ pub(super) struct Request {
     seen: Option<(u64, f64)>,
 }
 
-/// The shortcut toggles, so it is sent once per activation, on release.
+/// Win+H toggles, so it is sent once per activation, on release.
 pub(super) fn handle_hold(s: &mut State, event: VoiceHoldEvent) -> bool {
-    let (hold, released) = match event {
-        VoiceHoldEvent::PointerDown => (VoiceHold::Pointer, false),
-        VoiceHoldEvent::KeyDown(key) => (VoiceHold::Key(key), false),
-        VoiceHoldEvent::PointerUp { cancelled: false } => (VoiceHold::Pointer, true),
-        VoiceHoldEvent::KeyUp(key) => (VoiceHold::Key(key), true),
+    match event {
+        VoiceHoldEvent::PointerDown => press(s, VoiceHold::Pointer),
+        VoiceHoldEvent::KeyDown(key) => press(s, VoiceHold::Key(key)),
+        VoiceHoldEvent::PointerUp { cancelled: false } => release(s, VoiceHold::Pointer),
+        VoiceHoldEvent::KeyUp(key) => release(s, VoiceHold::Key(key)),
         VoiceHoldEvent::PointerUp { cancelled: true }
         | VoiceHoldEvent::Blur
-        | VoiceHoldEvent::Escape => return s.composer.voice.hold.take().is_some(),
-    };
-    if !released {
-        if s.composer.voice.hold.is_some() || unavailable_reason(s).is_some() {
-            return false;
-        }
-        s.composer.voice.hold = Some(hold);
-        // One shortcut for a double click: the second would close what the first opened.
-        s.composer.voice.typing = None;
-        return true;
+        | VoiceHoldEvent::Escape => s.composer.voice.hold.take().is_some(),
     }
+}
+
+pub(super) fn press(s: &mut State, hold: VoiceHold) -> bool {
+    // A shortcut's release can be lost, so only the microphone being down blocks a press.
+    let held = s.composer.voice.hold;
+    if held.is_some_and(|held| held != VoiceHold::Shortcut) || unavailable_reason(s).is_some() {
+        return false;
+    }
+    s.composer.voice.hold = Some(hold);
+    // One Win+H for a double click: the second would close what the first opened.
+    s.composer.voice.typing = None;
+    true
+}
+
+pub(super) fn release(s: &mut State, hold: VoiceHold) -> bool {
     if s.composer.voice.hold != Some(hold) {
         return false;
     }

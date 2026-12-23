@@ -2,6 +2,7 @@
 //! real microphone capture, and API or local Hex transcription.
 mod availability;
 mod dictation;
+mod gesture;
 mod guard;
 mod partial;
 mod poll;
@@ -12,6 +13,9 @@ mod voice_typing;
 pub(super) use availability::capabilities_failed;
 pub(crate) use availability::{dictation_opens_settings, loaded_capabilities, unavailable_reason};
 pub(crate) use dictation::handle_escape;
+pub(crate) use gesture::{
+    awaits_words, send_after_words, shortcut_held, shortcut_pressed, shortcut_released,
+};
 pub(crate) use partial::heard_line;
 pub(crate) use poll::poll;
 pub(crate) use recovery::{
@@ -25,6 +29,7 @@ use std::rc::Rc;
 use codenomad_client::bounded;
 use codenomad_client::{
     Receiver, Sender,
+    runtime::Instant,
     settings::speech::{SpeechCapabilities, SpeechCapabilitiesOutcome},
 };
 use guard::{DictationScope, DraftSnapshot};
@@ -64,6 +69,7 @@ struct PendingTranscription {
     draft_snapshot: DraftSnapshot,
     cancel: Sender<()>,
     replies: Receiver<Result<String, &'static str>>,
+    send: Option<bool>,
 }
 
 enum DictationState {
@@ -76,6 +82,8 @@ enum DictationState {
         finishing: bool,
         use_hex: bool,
         handle: CaptureHandle,
+        /// Send was asked: whether with the alternate delivery.
+        send: Option<bool>,
     },
     Transcribing(PendingTranscription),
 }
@@ -103,6 +111,7 @@ impl Default for Mode {
 enum VoiceHold {
     Pointer,
     Key(theme_composer::VoiceHoldKey),
+    Shortcut,
 }
 
 #[derive(Default)]
@@ -117,6 +126,9 @@ pub(crate) struct Voice {
     dictation: DictationState,
     partial: partial::Partial,
     hold: Option<VoiceHold>,
+    /// When the press that started the recording went down: released late, it stops it.
+    pressed_at: Option<Instant>,
+    shortcut: Option<gesture::ShortcutKey>,
     typing: Option<voice_typing::Request>,
     recovered: Option<RecoveredTranscript>,
     error_key: Option<&'static str>,
@@ -240,6 +252,7 @@ pub(crate) fn fixture_transcribing(
         draft_snapshot,
         cancel,
         replies,
+        send: None,
     });
     cancelled
 }
@@ -267,7 +280,14 @@ pub(crate) fn hold_event_for_test(
     bound: &std::cell::RefCell<Option<Rc<()>>>,
     recording_button: bool,
 ) -> bool {
-    dictation::handle_hold(s, event, bound, recording_button)
+    gesture::handle_hold(s, event, bound, recording_button)
+}
+
+/// Makes the press that started the recording old enough to be a hold.
+#[cfg(test)]
+pub(crate) fn age_hold_for_test(s: &mut State) {
+    let at = s.composer.voice.pressed_at;
+    s.composer.voice.pressed_at = at.and_then(|at| at.checked_sub(gesture::TAP));
 }
 
 pub(super) fn select_mode(s: &mut State, requested: Mode) {

@@ -54,6 +54,7 @@ pub(in crate::settings) fn active(id: &str) -> bool {
             | "open-agent-selector"
             | "focus-variant"
             | "session-background"
+            | "prompt-dictate"
             | "prompt-send"
             | "prompt-alternate-send"
             | "prompt-newline"
@@ -348,13 +349,13 @@ fn scopes_overlap(first: &Row, second: &Row) -> bool {
 #[test]
 fn solid_catalog_keeps_every_action_and_decodes_every_default() {
     let defs = definitions();
-    assert_eq!(defs.len(), 75);
+    assert_eq!(defs.len(), 76);
     let keys: std::collections::BTreeSet<_> =
         defs.iter().filter_map(|def| def["id"].as_str()).collect();
-    assert_eq!(keys.len(), 75);
+    assert_eq!(keys.len(), 76);
     assert_eq!(
         keys.iter().filter(|id| active(id)).count(),
-        68 + usize::from(crate::platform::folder_picker_available())
+        69 + usize::from(crate::platform::folder_picker_available())
             + 6 * usize::from(crate::platform::workspace_open::AVAILABLE)
     );
     for def in defs {
@@ -370,7 +371,7 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
         "close-instance":[]
     }));
     let rows = rows(&prefs, "");
-    assert_eq!(rows.len(), 75);
+    assert_eq!(rows.len(), 76);
     let save = rows.iter().find(|row| row.id == FILE_SAVE).unwrap();
     let open = rows.iter().find(|row| row.id == "new-instance").unwrap();
     assert!(

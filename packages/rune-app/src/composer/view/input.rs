@@ -125,6 +125,10 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.draft.is_composing() {
         return false;
     }
+    // Escape cancels a dictation before anything else it would do here.
+    if super::super::speech::handle_escape(s, event, tx) {
+        return true;
+    }
     if !s.screen.is_launcher()
         && super::super::shortcuts::is_session_busy(s)
         && Action::Background.matches(s, event, tx)
@@ -246,9 +250,6 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if !tx.key_repeat() {
             super::super::live_voice::dismiss(s);
         }
-        return true;
-    }
-    if super::super::speech::handle_escape(s, event, tx) {
         return true;
     }
     if super::super::btw::handle_escape(s, event, tx) {

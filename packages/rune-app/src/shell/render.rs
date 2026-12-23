@@ -75,6 +75,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         s.transcript_display.reading_mut().end_wheel_gesture();
         tx.live_only();
     });
+    // Only while the dictation shortcut is held: a key-up handler costs typing its fast path.
+    let shell = if composer::speech::shortcut_held(s) {
+        shell.chain_on_key_up(composer::speech::shortcut_released)
+    } else {
+        shell
+    };
     // Elsewhere the shell fills the window.
     #[cfg(not(mobile))]
     let shell = shell.on_layout_tx(measure);

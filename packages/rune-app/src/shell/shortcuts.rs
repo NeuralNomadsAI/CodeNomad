@@ -269,6 +269,7 @@ enum Action {
     NextUserMessage,
     ClearInput,
     FocusInput,
+    Dictate,
     SessionBackground,
     CloseSession,
     CleanupBlankSessions,
@@ -428,6 +429,9 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
         if composer_visible && matches("focus-input") {
             return Some(Action::FocusInput);
         }
+        if composer_visible && matches("prompt-dictate") {
+            return Some(Action::Dictate);
+        }
         if session_busy && matches("session-background") {
             return Some(Action::SessionBackground);
         }
@@ -546,6 +550,7 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
             tx.focus("composer", false);
             tx.scroll_into_view("composer");
         }
+        Action::Dictate => crate::composer::speech::shortcut_pressed(s, event, tx),
         Action::SessionBackground => crate::chat::background_session(s),
         Action::CloseSession => {
             launcher::close_session(s, tx);

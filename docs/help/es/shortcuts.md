@@ -9,7 +9,7 @@
    - **Archivos**: en búsquedas no vacías, rutas coincidentes de la copia de trabajo seleccionada en **Espacio de trabajo** del proyecto activo (hasta 100 al final de la lista, incluso con el panel **Archivos** oculto o sin sesión activa, excluyendo carpetas y rutas `.git`, que se abren en el lector de **Espacio de trabajo** sin crear una sesión).
 3. Ejecuta **Abrir ayuda** para abrir esta guía en el idioma actual de la interfaz en un contexto de navegador externo. **Ayuda → Ayuda de CodeNomad** nativo abre la misma guía. **Apoyar a CodeNomad** (**Ayuda → Apoyar a CodeNomad** nativo) abre del mismo modo la página [Apoyar a CodeNomad](sponsor.md).
 
-La ayuda deja intactos la vista de la aplicación y el borrador. Que un comando se pueda descubrir no significa que tenga un atajo personalizable: el gestor de atajos cubre 68 acciones configurables principales en todos los clientes más 7 acciones locales de escritorio (selección de carpeta, carpeta del proyecto, terminal y editores), 75 en total, no todas las acciones de la paleta o del menú. Incluye comandos de la paleta como **Compactar sesión**, **Eliminar herramientas y razonamientos de la sesión**, **Deshacer último mensaje**, **Rehacer último mensaje**, **Abrir ayuda**, **Apoyar a CodeNomad** y **Acerca de CodeNomad**, que empiezan con **Sin atajo**.
+La ayuda deja intactos la vista de la aplicación y el borrador. Que un comando se pueda descubrir no significa que tenga un atajo personalizable: el gestor de atajos cubre 69 acciones configurables principales en todos los clientes más 7 acciones locales de escritorio (selección de carpeta, carpeta del proyecto, terminal y editores), 76 en total, no todas las acciones de la paleta o del menú. Incluye comandos de la paleta como **Compactar sesión**, **Eliminar herramientas y razonamientos de la sesión**, **Deshacer último mensaje**, **Rehacer último mensaje**, **Abrir ayuda**, **Apoyar a CodeNomad** y **Acerca de CodeNomad**, que empiezan con **Sin atajo**.
 
 ## Grabar, desactivar y restablecer {#customize}
 
@@ -43,6 +43,7 @@ Las asignaciones se guardan en la configuración de interfaz de CodeNomad y afec
 | Enfocar entrada / Borrar entrada | `Mod+P` / `Mod+K` |
 | Abrir selector de modelo / agente | `Mod+Shift+M` / `Mod+Shift+A` |
 | Seleccionar variante del modelo | `Mod+Shift+T` |
+| Dictar (tocar para empezar o parar, mantener para hablar) | `Mod+Shift+D` |
 | Pasar herramientas bloqueantes a segundo plano (editor) | `Mod+B` |
 | Enviar entrada | `Enter` |
 | Enviar con comportamiento de seguimiento alternativo | `Alt+Enter` (Windows, Linux) o `Mod+Shift+Enter` |

@@ -163,7 +163,7 @@ pub fn view(
             "promptInput.send.ariaLabel"
         },
     );
-    let send_disabled = !can_send(s);
+    let send_disabled = !can_send(s) && !super::speech::awaits_words(s);
     let (send_label, send_description) = if s.composer.shell_mode {
         (t("promptInput.send.ariaLabel"), None)
     } else {
