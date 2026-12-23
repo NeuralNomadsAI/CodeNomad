@@ -39,7 +39,8 @@ the server has a doubt about.
 - A search reads a database
   [proven](SESSION_HISTORY_NAVIGATION.md#native-history-reads) to be the
   daemon's. Two run at a time, each holding one message, at most 32 MiB parsed;
-  a third waits 250 ms, then goes to the plugin.
+  a third waits up to 5 s, within its request's deadline, then goes to the
+  plugin.
 - The project is the searched conversation's, or the one `GET /api/location`
   reports for the directory.
 - Literal cursors are interchangeable with the plugin's. A ranked cursor belongs

@@ -86,11 +86,8 @@ impl Paths {
         if name.is_empty() {
             return Ok(None);
         }
+        // Node's `resolveName` only normalizes an absolute name: without a drive it stays without one.
         if self.is_absolute(name) {
-            // Without a drive, Windows takes the one of the process.
-            if self.windows && !self.rooted(name) {
-                return Err(UNUSUAL);
-            }
             return self.normalize(name).map(Some);
         }
         let base = self.directory.trim_end_matches(|c: char| self.separator(c));
@@ -166,4 +163,16 @@ pub(super) fn cut_utf16(text: &str, limit: usize) -> &str {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Paths;
+
+    /// Such a name, `/tmp/a.png` from a POSIX shell on Windows, must not cost the whole gallery.
+    #[test]
+    fn a_name_from_the_root_without_a_drive_keeps_no_drive() {
+        let paths = Paths::new("D:\\project", true).ok().unwrap();
+        assert_eq!(paths.resolve("/tmp/a.png").ok().flatten().as_deref(), Some("\\tmp\\a.png"));
+    }
 }

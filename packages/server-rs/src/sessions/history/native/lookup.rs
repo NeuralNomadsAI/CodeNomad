@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 /// How long a single read waits for a proof before the plugin answers it instead.
 const PROOF_WAIT: Duration = Duration::from_millis(500);
+/// How long it waits for one of the slots, within its request's deadline.
+const SLOT_WAIT: Duration = Duration::from_secs(5);
 
 /// A database proven to be this daemon's.
 pub(super) struct Proven {
@@ -32,6 +34,8 @@ pub(super) struct Proven {
     path: PathBuf,
     blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
+    /// The request's.
+    deadline: Instant,
 }
 
 /// The proof a read that no session witnesses, such as a search across a project, requires.
@@ -73,7 +77,7 @@ async fn proven_by(
         record_fallback(&endpoint_key, label, cause);
         return None;
     }
-    Some(Proven { generation, path, blobs_dir, file_id })
+    Some(Proven { generation, path, blobs_dir, file_id, deadline })
 }
 
 /// The plugin's `sessionAttachment` for the session `placement` witnessed. `None` sends the request
@@ -211,12 +215,12 @@ pub(super) async fn read_proven(
     label: &'static str,
     read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
 ) -> Option<Value> {
-    // Bounds the memory of concurrent reads. A third one does not queue for long, since the plugin
-    // answers it; without a plugin it would wait until the request's deadline.
+    // Bounds the memory of concurrent reads. A third one waits rather than go to the plugin at once,
+    // so that it is answered without one.
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    const SLOT_WAIT: Duration = Duration::from_millis(250);
-    let Proven { generation, path, file_id, .. } = database;
-    let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, SLOTS.acquire()).await else {
+    let Proven { generation, path, file_id, deadline, .. } = database;
+    let until = deadline.min(Instant::now() + SLOT_WAIT);
+    let Ok(Ok(slot)) = tokio::time::timeout_at(until, SLOTS.acquire()).await else {
         log_fallback_once(generation, label, "slots_busy");
         return None;
     };

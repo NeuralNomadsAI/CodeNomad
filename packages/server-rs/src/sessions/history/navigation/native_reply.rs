@@ -1,7 +1,7 @@
 //! The native reader's answer to a navigation read.
 use super::{Navigation, RPC_LIMIT, Read};
 use crate::sessions::history::{
-    native,
+    Recheck, native,
     payload::{blocked, process_native_window_payload},
     project, wants_outline_tools,
 };
@@ -9,6 +9,9 @@ use axum::{http::StatusCode as Status, response::Response};
 use bytes::Bytes;
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
+
+/// How long a window waits for its native reservation before taking the plugin's smaller one.
+const POOL_WAIT: Duration = Duration::from_secs(1);
 
 /// `None` leaves the request to the plugin.
 pub(super) async fn answer(navigation: &Navigation<'_>) -> Option<Response> {
@@ -31,7 +34,11 @@ pub(super) async fn answer(navigation: &Navigation<'_>) -> Option<Response> {
         native::NativeOutcome::Cancelled { .. } => Some(blocked("unavailable")),
         native::NativeOutcome::Fallback { mem } => {
             drop(mem);
-            None
+            // A session that moved under the read is a conflict, whoever reads it.
+            match navigation.placement.current(&read.app, &read.id, &read.session).await {
+                Recheck::Conflict => Some(blocked("conflict")),
+                _ => None,
+            }
         }
     }
 }
@@ -66,12 +73,15 @@ async fn reserve(navigation: &Navigation<'_>) -> Result<Option<OwnedSemaphorePer
         if navigation.read.action == "window" { RPC_LIMIT + 8 * 1024 * 1024 } else { reserve_bytes };
     if native_reserve_bytes > reserve_bytes {
         let reservation = navigation.reserve_memory(native_reserve_bytes);
-        match tokio::time::timeout(Duration::from_millis(50), reservation).await {
+        match tokio::time::timeout(POOL_WAIT, reservation).await {
             Ok(Some(permit)) => Ok(Some(permit)),
             Ok(None) => Err(blocked("unavailable")),
             // Pool is busy with slow streaming responses: fall back to the smaller plugin
             // reservation instead of blocking WINDOW_SLOTS or failing as unavailable.
-            Err(_) => Ok(None),
+            Err(_) => {
+                native::log_fallback_once(navigation.read.app.native.generation(), "window", "memory_busy");
+                Ok(None)
+            }
         }
     } else {
         match navigation.reserve_memory(native_reserve_bytes).await {
