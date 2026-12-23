@@ -1,4 +1,5 @@
-//! Server target picker and server-scoped lifecycle wrappers for Settings -> Remote Access.
+//! Server target picker, shared by Settings -> Remote Access and Settings -> Chat, and
+//! server-scoped lifecycle wrappers.
 use super::Remote;
 use crate::{
     backend::Backend,

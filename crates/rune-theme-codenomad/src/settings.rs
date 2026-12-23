@@ -25,13 +25,13 @@ pub use actions::{
     secondary_action, secondary_action_icon, secondary_action_icon_tx, secondary_action_tx,
     text_link_button,
 };
+use choices::LANGUAGE_PICKER_WIDTH;
 #[cfg(test)]
 pub(crate) use choices::committing_segments;
-use choices::{LANGUAGE_PICKER_WIDTH, table_width};
 pub use choices::{
     build_picker, build_stacked_picker, full_picker, language_picker, palette_picker, picker,
-    preset_buttons, preset_columns, segments, stepping_picker, table_picker, theme_segments,
-    wide_options_picker, wide_picker, wide_stepping_picker,
+    segments, stepping_picker, theme_segments, wide_options_picker, wide_picker,
+    wide_stepping_picker,
 };
 pub use disclosure::{disclosure, disclosure_with_badges, disclosure_with_meta, profile_entry_row};
 pub use language_picker::build_language_picker_in;
@@ -73,8 +73,7 @@ pub use shell::{
     narrow_frame, narrow_pane, pane, render, save_warning_spec, spec, with_stacked,
 };
 pub use tables::{
-    checkbox_table_frame, checkbox_table_header_with_info, checkbox_table_row, setting_table_frame,
-    setting_table_header, setting_table_row_with_icon, shortcut_row,
+    checkbox_table_frame, checkbox_table_header_with_info, checkbox_table_row, shortcut_row,
 };
 
 fn blend(fg: rune::Color, bg: rune::Color, weight: f32) -> rune::Color {

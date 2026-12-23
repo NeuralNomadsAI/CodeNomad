@@ -1,4 +1,4 @@
-//! The native Telegram bridge card inside Settings -> Remote Access.
+//! The native Telegram bridge card inside Settings -> Chat.
 mod chats_view;
 mod service;
 mod threads_view;

@@ -351,6 +351,7 @@ export function createFixtureServer(ctx) {
           connections:ctx.searchConnected?[{type:'credential',id:'search-key',label:'Fixture search account'}]:[]})
         return json({location:{directory},data:data[p.slice(base.length)]})
       }
+      if (/^\/api\/(telegram|discord|slack)\/status$/.test(p)) return res.writeHead(404).end()
       if (ctx.files.has(p)) {
         const filename = p === '/' ? '/index.html' : p
         const bytes = await readFile(path.join(ctx.bundle, filename))

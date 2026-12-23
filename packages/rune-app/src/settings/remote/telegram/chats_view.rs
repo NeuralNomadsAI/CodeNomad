@@ -1,5 +1,5 @@
 //! Pairing challenge (QR + Telegram deep link + `/pair` fallback) and paired Telegram chats
-//! management inside Settings -> Remote Access -> Telegram.
+//! management inside Settings -> Chat -> Telegram.
 use super::{
     Action, Confirm, Preferences, Remote, TelegramBridge, bridge::on_backend, valid_bot_username,
 };

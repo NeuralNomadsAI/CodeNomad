@@ -32,10 +32,6 @@ function buildUiConfigPayload(ctx) {
 }
 
 export async function handleUiConfigRoute(req, res, ctx, json, readJson) {
-  if (req.method === 'GET' && ctx.failConfigReadOnce) {
-    ctx.failConfigReadOnce = false
-    return res.writeHead(503).end()
-  }
   if (req.method === 'PATCH') {
     const patch = await readJson(req)
     ctx.writes.push(patch)
@@ -49,10 +45,6 @@ export async function handleUiConfigRoute(req, res, ctx, json, readJson) {
     ctx.showMessageTimeline = patch.settings.showMessageTimeline ?? ctx.showMessageTimeline
     ctx.scrollControlsInTimelineCorner = patch.settings.scrollControlsInTimelineCorner ?? ctx.scrollControlsInTimelineCorner
     ctx.diffViewMode = patch.settings.diffViewMode ?? ctx.diffViewMode
-    if (ctx.failEverythingOnce && patch.settings.toolCallExpansionDefaults?.preset === 'everything') {
-      ctx.failEverythingOnce = false
-      return res.writeHead(503).end()
-    }
     ctx.autoExpandActiveSubsessions = patch.settings.autoExpandActiveSubsessions ?? ctx.autoExpandActiveSubsessions
     ctx.followUpBehavior = patch.settings.followUpBehavior ?? ctx.followUpBehavior
     for (const key of TRANSCRIPT_SETTING_KEYS) {

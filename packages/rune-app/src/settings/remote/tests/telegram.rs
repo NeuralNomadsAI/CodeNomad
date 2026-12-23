@@ -60,7 +60,7 @@ fn telegram_configure_token_wipes_field_and_shows_masked_bot() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial status", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -134,7 +134,7 @@ fn telegram_pairing_code_create_cancel_and_sse_refresh() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram configured", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -268,7 +268,7 @@ fn telegram_toggles_unpair_and_remove_config() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -328,7 +328,7 @@ fn telegram_forbidden_hides_card_on_remote_client() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram hidden on forbidden", |s| {
             s.remote.telegram.is_hidden()
         })
@@ -368,7 +368,7 @@ fn telegram_mutation_error_survives_trailing_refresh_and_clears_on_explicit_refr
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -421,7 +421,7 @@ fn telegram_not_found_hides_card_without_flashing() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         // Before the first status response arrives, the disclosure stays hidden.
         rt.frame(0.02);
         assert!(rt.find("remote-telegram-disclosure").is_none());
@@ -465,7 +465,7 @@ fn telegram_non_token_bad_request_reports_invalid_request_not_token() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -549,7 +549,7 @@ fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
             }
         });
 
-        let mut rt = new_runtime(&format!("http://127.0.0.1:{port}/"));
+        let mut rt = chat_runtime(&format!("http://127.0.0.1:{port}/"));
         pump(&mut rt, "telegram initial", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -562,10 +562,7 @@ fn telegram_close_detaches_inflight_write_and_blocks_premature_refresh() {
         rt.update(|s, _| s.remote.close());
         rt.frame(0.02);
         // Reopening while the detached write is still running must keep it busy.
-        rt.update(|s, _| {
-            let prefs = s.shared.borrow();
-            s.remote.poll(&prefs, &s.wake);
-        });
+        rt.update(|s, _| poll_page(s));
         assert!(rt.state.remote.telegram.has_write_in_flight());
         assert!(!rt.state.remote.telegram.status_loaded());
 
@@ -656,7 +653,7 @@ fn telegram_links_single_direct_thread_with_private_topic_tests_and_unlinks() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(&mut rt, "telegram paired with threads", |s| {
             s.remote.telegram.status_loaded()
         })
@@ -794,7 +791,7 @@ fn telegram_threads_failure_test_error_and_duplicate_labels_remain_resilient() {
         })
         .await;
 
-        let mut rt = new_runtime(&server.base);
+        let mut rt = chat_runtime(&server.base);
         pump(
             &mut rt,
             "status loads even when direct threads fails",

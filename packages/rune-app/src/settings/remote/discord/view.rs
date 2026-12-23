@@ -1,4 +1,4 @@
-//! View builder for the native Discord bridge disclosure inside Settings -> Remote Access.
+//! View builder for the native Discord bridge disclosure inside Settings -> Chat.
 use super::{
     Action, Confirm, DiscordBridge, Preferences, Remote,
     bridge::{on_backend, with_backend},

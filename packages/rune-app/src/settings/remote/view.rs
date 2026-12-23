@@ -1,7 +1,7 @@
 //! View builder for Settings -> Remote Access.
 use super::{Action, Mutation, Remote, approval, can_stop, device_actions, pairing_view};
 use crate::{
-    settings::{Preferences, ServerOwner},
+    settings::{Preferences, ServerOwner, opencode::remote::ServersSupport},
     strings::t,
 };
 use codenomad_client::settings::remote::TunnelState;
@@ -32,8 +32,6 @@ impl Remote {
             && self
                 .active_backend(&prefs)
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
-        // Every connected client manages the bridges, with or without host controls.
-        let bridges_available = prefs.can_retry() && self.active_backend(&prefs).is_some();
         let approval_available = is_local
             && prefs.can_retry()
             && !prefs.transport_lost()
@@ -80,7 +78,7 @@ impl Remote {
         let refresh_shared = shared.clone();
         let refresh = chrome::refresh_icon_button(
             t("remoteControl.refresh"),
-            !(available || approval_available || bridges_available) || busy,
+            !(available || approval_available) || busy,
             move |s: &mut S| {
                 if is_local && approval_access(s).is_some() {
                     let mut prefs = refresh_shared.borrow_mut();
@@ -90,14 +88,6 @@ impl Remote {
                     }
                 }
                 let prefs = refresh_shared.borrow();
-                if let Some(state) = approval_access(s)
-                    && let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.telegram.explicit_refresh(&prefs, &backend, wake);
-                    state.discord.explicit_refresh(&prefs, &backend, wake);
-                    state.slack.explicit_refresh(&prefs, &backend, wake);
-                }
                 let Some(state) = access(s).filter(|_| host_ready) else {
                     return;
                 };
@@ -446,26 +436,59 @@ impl Remote {
             .children(
                 (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
             )
+    }
+
+    /// Settings -> Chat: the Telegram, Discord and Slack cards of the selected server, or the
+    /// state that stands in for them. Every connected client manages them.
+    pub(in crate::settings) fn bridges_view<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        servers_support: ServersSupport,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Self>,
+        edit: fn(&mut S) -> &mut Self,
+    ) -> El {
+        let prefs = shared.borrow();
+        let page = col()
+            .full_width()
+            .separate(Space::Md)
             .children(
-                bridges_available
-                    .then(|| {
-                        self.telegram
-                            .view(shared, true, layers, approval_access, edit)
-                    })
-                    .flatten(),
-            )
-            .children(
-                bridges_available
-                    .then(|| {
-                        self.discord
-                            .view(shared, true, layers, approval_access, edit)
-                    })
-                    .flatten(),
-            )
-            .children(
-                bridges_available
-                    .then(|| self.slack.view(shared, true, layers, approval_access, edit))
-                    .flatten(),
-            )
+                self.server
+                    .selector_view(&prefs, servers_support, shared, layers, edit),
+            );
+        if !self.server.is_local() && !self.server.ready() {
+            return page.child(self.server.status_card_view(&prefs, edit));
+        }
+        if self.active_backend(&prefs).is_none() {
+            let shared = shared.clone();
+            return page.child(
+                layout::action_row()
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "rune.connect_error",
+                    )))
+                    .child(layout::button(
+                        t("sessionList.loadError.retry"),
+                        !prefs.can_retry(),
+                        move |_: &mut S| shared.borrow_mut().retry_general(),
+                    )),
+            );
+        }
+        let cards = [
+            self.telegram.view(shared, true, layers, access, edit),
+            self.discord.view(shared, true, layers, access, edit),
+            self.slack.view(shared, true, layers, access, edit),
+        ];
+        if cards.iter().any(Option::is_some) {
+            page.children(cards.into_iter().flatten())
+        } else if self.telegram.hidden_unavailable
+            && self.discord.hidden_unavailable
+            && self.slack.hidden_unavailable
+        {
+            page.child(rune_theme_codenomad::feedback::empty_box(t(
+                "settings.chat.bridgesUnavailable",
+            )))
+        } else {
+            page.child(rune_theme_codenomad::loading::status(t("rune.loading")))
+        }
     }
 }

@@ -23,7 +23,7 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 |---|---|
 | General | `general.rs`, `fonts.rs`, `behavior.rs`, `data_profiles.rs`, `startup_state.rs`: locale, appearance, optional custom interface and monospace font stacks (`ui.settings.uiFontFamily`, `ui.settings.monoFontFamily`, applied live via `Tx::set_font_families`), defaults for new conversations, active-subsession auto-expansion, and startup restoration. **Autonomous permissions for new conversations** is checked by default (`ui.settings.newConversationPermissions`: `autonomous`); unchecking it selects `supervised`. **Status → Permissions** controls the mode of an existing conversation. Data profiles are folded inside Restore previous state. **Keep computer awake** (`platform/wake_lock.rs`) uses Rune's system-sleep lock (`rune::KeepAwakeGuard`, `KeepAwakeScope::System`) on desktop (Windows, macOS, and Linux D-Bus/portal) while enabled on a local window or when eligible conversations are working or a workspace background shell runs; the desktop server (`packages/server-rs/src/host/wake_lock.rs`) also holds a system-sleep lock while `ui.settings.keepComputerAwake` is enabled (including with all windows closed or after login start) or a session works. Both permit display sleep. |
 | Memory in General | `memory.rs`, `memory/`: enable, global/project review, revision-checked edit and Forget, and one-shot Tidy up under the captured workspace and authorized directory. See [Agent memory](AGENT_MEMORY.md). |
-| Chat | `conversation.rs`, `transcript_preset.rs`, `transcript_filters/`: message detail presets and per-row visibility/expansion share the transcript popover's owner. Pointer sweeps commit as a batch and restore the last visible expansion. |
+| Chat | `remote/telegram.rs`, `remote/discord.rs`, `remote/slack.rs`: the Telegram, Discord and Slack bridge cards of the selected server. Every connected client manages them. |
 | Keyboard shortcuts | `shortcuts.rs`, `shortcuts/`: [keyboard shortcuts](HOTKEYS.md). |
 | Notifications | `notification_routing.rs`, `notification_settings.rs`: nine categories with independent Screen, History and System choices. The first routing table uses `osNotificationsEnabled`, `notifyOnNeedsInput` and `notifyOnIdle` for System defaults. Enabling a System route requests OS/browser permission in that gesture only in the `Ask` state. |
 | Voice | `speech/{view,device,conversation,shared}.rs`: Dictation, Playback and Conversation; lazy `/api/speech/capabilities`, server-owned speech credentials, and Classic as the conversation default. Preserve sibling settings when saving credentials; explicit `null` clears a saved key. `speech/device.rs` protects `device-speech/choice.json` with `choices.lock` (15-second stale threshold), shows remaining Hex bytes before activation and cancels owned preparation on departure. The server exposes only credential presence, model and voice for Gemini Live and OpenAI Realtime (`packages/server-rs/src/speech/config.rs`). See [desktop speech](DESKTOP_SPEECH.md). |
@@ -37,6 +37,8 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 | Config Files | `config_files.rs`, `config_files/syntax.rs`: server catalogue IDs, a dirty-draft guard and JSON/JSONC diagnostics. Trace [the server's destination and version checks](architecture.md#saving-an-opencode-configuration-file) and [draft recovery](#recovering-a-config-files-draft). |
 | Advanced | `advanced.rs`, `advanced/`: blank-session cleanup, unseen subagent markers, Files whitespace, provider balance, follow behavior, desktop second-launch focus, and host execution environment. |
 | Info | `info.rs`, `info/diagnostics.rs`: versions, support, update feed (`stable`, `preview`, `alpha`), and copy/save diagnostics. The bug report prefills CodeNomad and OpenCode versions, client OS, runtime/platform and window context, UI source, server OS and architecture, and browser information when available. It checks the published form and uses a Markdown fallback for a confirmed incompatible schema (`crates/codenomad-client/src/settings/info.rs`). |
+
+Message detail presets and per-row visibility/expansion are in the conversation header's **Message content** menu (`settings/transcript_preset.rs`, `settings/transcript_filters/`). Pointer sweeps commit as a batch and restore the last visible expansion.
 
 `settings/{appearance,contrast,web_contrast,palettes}.rs` separates contrast writes from palette edits and reconciles failed contrast writes authoritatively. Host `ui.settings.highContrast` defaults to `auto`, following the platform contrast preference, including `prefers-contrast: more` on Web. The 13-color workbench supports live drafts and built-in overrides and reset. The 50-preset limit applies to creation; valid saved presets beyond it remain readable. Preserve unrelated slots and merge only edited fields into a freshly read preset. See [contrast curve](PALETTE_SOURCES.md#contrast-curve).
 
@@ -405,10 +407,6 @@ with the Chromium fixture:
 For a failed save, trace `settings.preferenceSaveFailed` from the
 [settings poll](../packages/rune-app/src/settings/poll.rs) through
 [`variant_for`](../packages/rune-app/src/shell/notifications/messages.rs).
-In the [Chat preset fixture](../packages/rune-app/fixtures/providers-web/checks-providers.mjs),
-selecting **Everything** returns `503` on the configuration PATCH.
-Check the assertive region for **Could not save the preference.** and
-the dialog for **Retry**. Activating Retry sends a PATCH that returns `200`.
 
 ## Counting conversations on the app icon
 

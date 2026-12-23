@@ -53,7 +53,6 @@ pub(crate) struct Window {
     closing: bool,
     narrow: NarrowState,
     general: Box<super::general::Controls>,
-    transcript_picker: Cell<Option<super::TranscriptRow>>,
     behavior: super::behavior::General,
     memory_help: super::ExternalLink,
     memory_editor: Box<super::memory::editor::Editor>,

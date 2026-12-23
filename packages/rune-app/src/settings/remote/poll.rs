@@ -29,17 +29,19 @@ impl<'a> Link<'a> {
 }
 
 impl Remote {
-    pub(in crate::settings) fn poll_with_servers(
+    /// Polls the Telegram, Discord and Slack cards of Settings -> Chat.
+    pub(in crate::settings) fn poll_bridges(
         &mut self,
         prefs: &Preferences,
         servers_support: ServersSupport,
         wake: &Waker,
     ) -> bool {
-        self.poll_control(prefs, servers_support, wake) | self.poll_bridges(prefs, wake)
-    }
-
-    /// Polls only the Telegram, Discord and Slack cards, for clients without host controls.
-    pub(in crate::settings) fn poll_bridges(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
+        let synced = self.server.sync(prefs, servers_support, wake);
+        // A control write left behind in Remote Access holds the server picker until it settles.
+        let _ = self
+            .starting
+            .take_if(|start| !start.flight.2.is_empty() || start.flight.2.is_closed());
+        let drained = self.drain_detached_mutations();
         let backend_owned = self.active_backend(prefs).cloned();
         let backend = backend_owned.as_ref();
         let saved = !self.server.is_local();
@@ -49,7 +51,8 @@ impl Remote {
             prefs.take_discord_dirty();
             prefs.take_slack_dirty();
         }
-        let mut changed = self.telegram.poll(prefs, backend, wake);
+        let mut changed = synced | drained;
+        changed |= self.telegram.poll(prefs, backend, wake);
         changed |= self.discord.poll(prefs, backend, wake);
         changed |= self.slack.poll(prefs, backend, wake);
 
@@ -83,7 +86,8 @@ impl Remote {
         changed
     }
 
-    fn poll_control(
+    /// Polls the host controls of Settings -> Remote Access.
+    pub(in crate::settings) fn poll_with_servers(
         &mut self,
         prefs: &Preferences,
         servers_support: ServersSupport,

@@ -9,7 +9,6 @@ mod catalogue_sync;
 mod config_files;
 mod connection;
 mod contrast;
-mod conversation;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod data_profiles;
 mod delivery;

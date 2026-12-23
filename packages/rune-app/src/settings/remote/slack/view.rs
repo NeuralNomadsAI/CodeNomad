@@ -1,4 +1,4 @@
-//! View builder for the native Slack bridge disclosure inside Settings -> Remote Access.
+//! View builder for the native Slack bridge disclosure inside Settings -> Chat.
 use super::{
     Action, Confirm, Preferences, Remote, SlackBridge,
     bridge::{on_backend, with_backend},

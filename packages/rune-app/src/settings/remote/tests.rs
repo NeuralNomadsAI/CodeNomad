@@ -26,6 +26,8 @@ struct Harness {
     shared: Rc<RefCell<Preferences>>,
     remote: Remote,
     wake: Waker,
+    /// Settings -> Chat, which holds the bridge cards, instead of Remote Access.
+    chat: bool,
 }
 
 fn harness_view(s: &Harness, cx: &mut rune::Cx<Harness>) -> El {
@@ -36,12 +38,17 @@ fn localized_view(s: &Harness, cx: &mut rune::Cx<Harness>, locale: &'static str)
     crate::strings::with_locale(locale, || {
         layout::render(cx, |_| {
             let mut layers = Vec::new();
-            let body = s.remote.view(
-                &s.shared,
-                &mut layers,
-                |s: &mut Harness| Some(&mut s.remote),
-                |s| &mut s.remote,
-            );
+            fn access(s: &mut Harness) -> Option<&mut Remote> {
+                Some(&mut s.remote)
+            }
+            let body = if s.chat {
+                let support = crate::settings::opencode::remote::ServersSupport::Unsupported;
+                s.remote
+                    .bridges_view(&s.shared, support, &mut layers, access, |s| &mut s.remote)
+            } else {
+                s.remote
+                    .view(&s.shared, &mut layers, access, |s| &mut s.remote)
+            };
             col().full_width().child(body).children(layers)
         })
     })
@@ -199,6 +206,7 @@ fn new_runtime(base: &str) -> Runtime<Harness> {
             shared,
             remote: Remote::default(),
             wake,
+            chat: false,
         },
         harness_view,
         (960.0, 2000.0),
@@ -206,12 +214,25 @@ fn new_runtime(base: &str) -> Runtime<Harness> {
     )
 }
 
+fn chat_runtime(base: &str) -> Runtime<Harness> {
+    let mut rt = new_runtime(base);
+    rt.update(|s, _| s.chat = true);
+    rt
+}
+
+fn poll_page(s: &mut Harness) {
+    let prefs = s.shared.borrow();
+    if s.chat {
+        let support = crate::settings::opencode::remote::ServersSupport::Unsupported;
+        s.remote.poll_bridges(&prefs, support, &s.wake);
+    } else {
+        s.remote.poll(&prefs, &s.wake);
+    }
+}
+
 async fn pump(rt: &mut Runtime<Harness>, label: &str, until: impl Fn(&Harness) -> bool) {
     for _ in 0..100 {
-        rt.update(|s, _| {
-            let prefs = s.shared.borrow();
-            s.remote.poll(&prefs, &s.wake);
-        });
+        rt.update(|s, _| poll_page(s));
         rt.frame(0.02);
         if until(&rt.state) {
             rt.frame(1.0);
