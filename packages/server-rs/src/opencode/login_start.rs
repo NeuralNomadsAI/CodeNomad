@@ -159,12 +159,12 @@ fn server_launch_for(command: &str) -> Launch {
     }
 }
 
-fn server_launch_locked(versions_dir: Option<&std::path::Path>) -> Result<Launch, Failure> {
+fn server_launch_locked(versions_dir: Option<&std::path::Path>, has_lock: bool) -> Result<Launch, Failure> {
     let exe = std::env::current_exe().map_err(|_| Failure::Failed)?;
     let path =
         if cfg!(target_os = "linux") && appimage_stage::is_appimage_exe(&exe, std::env::var_os("APPDIR").as_deref()) {
             let versions_dir = versions_dir.ok_or(Failure::Failed)?;
-            appimage_stage::stage_payload_in(&exe, versions_dir).map_err(|err| {
+            appimage_stage::stage_payload_in(&exe, versions_dir, has_lock).map_err(|err| {
                 eprintln!("[login-start] failed to stage AppImage server payload: {err}");
                 Failure::Failed
             })?
@@ -188,18 +188,23 @@ fn server_launch_locked(versions_dir: Option<&std::path::Path>) -> Result<Launch
     Ok(server_launch_for(command))
 }
 
-async fn acquire_stage_guard_async() -> Result<Option<appimage_stage::StageGuard>, Failure> {
+async fn acquire_stage_guard_async(enabling: bool) -> Result<Option<appimage_stage::StageGuard>, Failure> {
     #[cfg(target_os = "linux")]
     {
-        tokio::task::spawn_blocking(|| {
+        tokio::task::spawn_blocking(move || {
             let Ok(exe) = std::env::current_exe() else { return Ok(None) };
             let appdir = std::env::var_os("APPDIR");
             let xdg = std::env::var_os("XDG_DATA_HOME");
             let home = std::env::var_os("HOME");
-            if !appimage_stage::needs_stage_lock(&exe, appdir.as_deref(), xdg.as_deref(), home.as_deref()) {
-                return Ok(None);
-            }
-            appimage_stage::StageGuard::acquire_default().map(Some).map_err(|err| {
+            appimage_stage::acquire_guard_for(
+                &exe,
+                appdir.as_deref(),
+                xdg.as_deref(),
+                home.as_deref(),
+                enabling,
+                appimage_stage::LOCK_TIMEOUT,
+            )
+            .map_err(|err| {
                 eprintln!("[login-start] failed to acquire AppImage staging lock: {err}");
                 Failure::Failed
             })
@@ -209,6 +214,7 @@ async fn acquire_stage_guard_async() -> Result<Option<appimage_stage::StageGuard
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = enabling;
         Ok(None)
     }
 }
@@ -217,8 +223,9 @@ fn server_launch_locked_async(
     guard: Option<&appimage_stage::StageGuard>,
 ) -> impl std::future::Future<Output = Result<Launch, Failure>> + Send + use<> {
     let versions_dir = guard.map(|g| g.versions_dir.clone());
+    let has_lock = guard.is_some_and(appimage_stage::StageGuard::has_lock);
     async move {
-        tokio::task::spawn_blocking(move || server_launch_locked(versions_dir.as_deref()))
+        tokio::task::spawn_blocking(move || server_launch_locked(versions_dir.as_deref(), has_lock))
             .await
             .map_err(|_| Failure::Failed)?
     }
@@ -226,7 +233,9 @@ fn server_launch_locked_async(
 
 async fn cleanup_locked_async(guard: Option<&appimage_stage::StageGuard>, active_command: Option<&str>) {
     #[cfg(target_os = "linux")]
-    if let Some(guard) = guard {
+    if let Some(guard) = guard
+        && guard.has_lock()
+    {
         let base = guard.base.clone();
         let active = active_command.map(std::path::PathBuf::from);
         let unit_file =
@@ -305,7 +314,7 @@ pub(super) async fn read() -> Result<Json<Value>, Error> {
                     }
                     true
                 } else if legacy.installed().await == Ok(true) {
-                    let stage_guard = acquire_stage_guard_async().await?;
+                    let stage_guard = acquire_stage_guard_async(true).await?;
                     let (installed, _) = migrate_owners_async(
                         &legacy,
                         &server,
@@ -353,7 +362,7 @@ pub(super) async fn set(
         return run_serialized(SERIAL.clone(), async move {
             principal.live()?;
             if enabled {
-                let stage_guard = acquire_stage_guard_async().await?;
+                let stage_guard = acquire_stage_guard_async(true).await?;
                 let launch = server_launch_locked_async(stage_guard.as_ref()).await?;
                 server.install(&launch).await?;
                 cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
@@ -362,7 +371,7 @@ pub(super) async fn set(
                     let _ = legacy.remove().await;
                 }
             } else {
-                let stage_guard = acquire_stage_guard_async().await?;
+                let stage_guard = acquire_stage_guard_async(false).await?;
                 server.remove().await?;
                 cleanup_locked_async(stage_guard.as_ref(), None).await;
                 drop(stage_guard);
@@ -400,7 +409,7 @@ pub(crate) fn refresh(app: &Shared) {
             if !server_on && !legacy_on {
                 return;
             }
-            let Ok(stage_guard) = acquire_stage_guard_async().await else { return };
+            let Ok(stage_guard) = acquire_stage_guard_async(true).await else { return };
             if server_on {
                 if let Ok(launch) = server_launch_locked_async(stage_guard.as_ref()).await
                     && server.install(&launch).await.is_ok()
@@ -575,8 +584,8 @@ mod host_owner_tests {
             async move {
                 let guard = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5))
                     .map_err(|_| Failure::Failed)?;
-                let staged1 =
-                    appimage_stage::stage_payload_in(&src1_exe, &guard.versions_dir).map_err(|_| Failure::Failed)?;
+                let staged1 = appimage_stage::stage_payload_in(&src1_exe, &guard.versions_dir, guard.has_lock())
+                    .map_err(|_| Failure::Failed)?;
                 let _ = entered_tx.send(staged1.clone());
                 let _ = release_rx.await;
                 let s = staged1.to_string_lossy();
@@ -622,7 +631,7 @@ mod host_owner_tests {
                     let guard =
                         appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5))
                             .map_err(|_| Failure::Failed)?;
-                    let staged2 = appimage_stage::stage_payload_in(&src2_exe, &guard.versions_dir)
+                    let staged2 = appimage_stage::stage_payload_in(&src2_exe, &guard.versions_dir, guard.has_lock())
                         .map_err(|_| Failure::Failed)?;
                     let _ = appimage_stage::cleanup_unused_in(&guard.base, Some(&unit_file), Some(&staged2));
                     Ok(())

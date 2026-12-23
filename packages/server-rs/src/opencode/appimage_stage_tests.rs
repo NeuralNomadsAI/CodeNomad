@@ -84,7 +84,7 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
     let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
 
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     let version_dir = staged.parent().unwrap();
     assert!(version_dir.starts_with(&guard.versions_dir));
     assert!(is_staged_exe(&staged, Some(xdg.as_os_str()), None));
@@ -117,7 +117,7 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
     let home = root.join("home");
     let guard_home =
         StageGuard::acquire(Some(OsStr::new("relative/xdg")), Some(home.as_os_str()), LOCK_TIMEOUT).unwrap();
-    let staged_home = stage_payload_locked_with(&exe, &guard_home.versions_dir, |_| false).unwrap();
+    let staged_home = stage_payload_locked_with(&exe, &guard_home.versions_dir, true, |_| false).unwrap();
     let expected_root = dunce::canonicalize(home.join(".local").join("share")).unwrap();
     assert!(staged_home.starts_with(expected_root.join("CodeNomad").join("server").join("versions")));
 
@@ -126,7 +126,7 @@ fn stages_complete_payload_with_private_permissions_and_home_fallback() {
     fs::create_dir_all(&incomplete_src).unwrap();
     let bare_exe = incomplete_src.join(SERVER_BIN_NAME);
     fs::write(&bare_exe, b"bare").unwrap();
-    assert!(stage_payload_locked_with(&bare_exe, &guard.versions_dir, |_| false).is_err());
+    assert!(stage_payload_locked_with(&bare_exe, &guard.versions_dir, true, |_| false).is_err());
 
     drop(guard_home);
     drop(guard);
@@ -141,7 +141,7 @@ fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
     let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
 
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     let version_dir = staged.parent().unwrap().to_path_buf();
 
     // Leftover .tmp-* / .broken-* entries are cleaned right before staging.
@@ -152,28 +152,28 @@ fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
 
     // 1. Corrupt the staged binary -> refused while in use, repaired once idle.
     fs::write(&staged, b"corrupt").unwrap();
-    assert!(stage_payload_locked_with(&exe, &guard.versions_dir, |p| p == version_dir).is_err());
+    assert!(stage_payload_locked_with(&exe, &guard.versions_dir, true, |p| p == version_dir).is_err());
     assert!(!stale_tmp.exists() && !stale_broken.exists());
-    let repaired = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    let repaired = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     assert_eq!(repaired, staged);
     assert_eq!(fs::read(&staged).unwrap(), b"server-v1");
 
     // 2. Truncate an arbitrary nested public/ file -> repaired.
     let nested_public = version_dir.join("public").join("snippets").join("mod").join("inline.js");
     fs::write(&nested_public, b"").unwrap();
-    stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     assert_eq!(fs::read_to_string(&nested_public).unwrap(), "export {}");
 
     // 3. Corrupt a plugins/ file -> repaired.
     let plugin = version_dir.join("plugins").join("codenomad").join("plugin.mjs");
     fs::write(&plugin, b"truncated").unwrap();
-    stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     assert_eq!(fs::read_to_string(&plugin).unwrap(), "export default 1;");
 
     // 4. Re-check is_in_use right before rename away: becomes busy after staging temp copy.
     fs::write(&plugin, b"corrupt-again").unwrap();
     let checks = std::cell::Cell::new(0u32);
-    let err = stage_payload_locked_with(&exe, &guard.versions_dir, |p| {
+    let err = stage_payload_locked_with(&exe, &guard.versions_dir, true, |p| {
         if p == version_dir {
             let n = checks.get();
             checks.set(n + 1);
@@ -185,7 +185,7 @@ fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
     assert_eq!(fs::read_to_string(&plugin).unwrap(), "corrupt-again");
 
     // 5. Re-check is_in_use before deleting renamed .broken-* folder: keep .broken-* while in use.
-    stage_payload_locked_with(&exe, &guard.versions_dir, |p| {
+    stage_payload_locked_with(&exe, &guard.versions_dir, true, |p| {
         p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BROKEN_DIR_PREFIX))
     })
     .unwrap();
@@ -198,7 +198,7 @@ fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
         "busy .broken-* directory must not be deleted while in use"
     );
     // Once idle, a subsequent staging pass cleans the leftover .broken-* directory.
-    stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     assert!(
         !fs::read_dir(&guard.versions_dir)
             .unwrap()
@@ -221,8 +221,8 @@ fn cleanup_respects_unit_referenced_version_running_servers_and_foreign_files() 
     let exe2 = create_fake_bundle(&src2, b"server-v2", "<html>v2</html>", "export default 2;");
 
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-    let staged1 = stage_payload_locked_with(&exe1, &guard.versions_dir, |_| false).unwrap();
-    let staged2 = stage_payload_locked_with(&exe2, &guard.versions_dir, |_| false).unwrap();
+    let staged1 = stage_payload_locked_with(&exe1, &guard.versions_dir, true, |_| false).unwrap();
+    let staged2 = stage_payload_locked_with(&exe2, &guard.versions_dir, true, |_| false).unwrap();
     let v1_dir = staged1.parent().unwrap().to_path_buf();
     let v2_dir = staged2.parent().unwrap().to_path_buf();
 
@@ -253,7 +253,7 @@ fn cleanup_respects_unit_referenced_version_running_servers_and_foreign_files() 
     assert!(!v1_dir.exists());
 
     // Malformed / unparseable unit file -> cleanup deletes NOTHING.
-    let staged1_again = stage_payload_locked_with(&exe1, &guard.versions_dir, |_| false).unwrap();
+    let staged1_again = stage_payload_locked_with(&exe1, &guard.versions_dir, true, |_| false).unwrap();
     let v1_again_dir = staged1_again.parent().unwrap().to_path_buf();
     fs::write(&unit_file, "unparseable garbage").unwrap();
     cleanup_unused_locked_with(&guard.base, Some(&unit_file), Some(&staged2), |_| false).unwrap();
@@ -270,7 +270,7 @@ fn cleanup_respects_unit_referenced_version_running_servers_and_foreign_files() 
     assert!(foreign_bin.is_file());
 
     // Running version and running legacy binary both survive cleanup even when not named by the unit.
-    let staged1_running = stage_payload_locked_with(&exe1, &guard.versions_dir, |_| false).unwrap();
+    let staged1_running = stage_payload_locked_with(&exe1, &guard.versions_dir, true, |_| false).unwrap();
     let v1_running_dir = staged1_running.parent().unwrap().to_path_buf();
     fs::write(&legacy_bin, b"old-bin-running").unwrap();
     cleanup_unused_locked_with(&guard.base, Some(&unit_file), Some(&staged2), |p| {
@@ -311,7 +311,7 @@ fn lock_selection_covers_staged_exe_without_appdir_and_existing_server_root() {
     // Stage a payload into an XDG path containing spaces.
     let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
     let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
     drop(guard);
 
     // Staged server running without APPDIR takes the lock.
@@ -340,7 +340,7 @@ fn concurrent_staging_and_lock_timeout_behave_safely() {
         handles.push(thread::spawn(move || {
             barrier.wait();
             let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-            stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap()
+            stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap()
         }));
     }
     let results: HashSet<PathBuf> = handles.into_iter().map(|h| h.join().unwrap()).collect();
@@ -378,7 +378,7 @@ fn linked_container_folders_work_and_nothing_behind_a_link_is_deleted() {
         fs::create_dir_all(&real_home).unwrap();
         symlink(&real_home, &link_home).unwrap();
         let guard = StageGuard::acquire(None, Some(link_home.as_os_str()), LOCK_TIMEOUT).unwrap();
-        let staged = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+        let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
         let canonical_real_home = dunce::canonicalize(&real_home).unwrap();
         assert!(staged.starts_with(&canonical_real_home));
         assert!(is_staged_exe(&staged, None, Some(link_home.as_os_str())));
@@ -406,7 +406,7 @@ fn linked_container_folders_work_and_nothing_behind_a_link_is_deleted() {
                 }
             }
             let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-            let staged = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+            let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
             let canonical_disk = dunce::canonicalize(&target_disk).unwrap();
             assert!(staged.starts_with(&canonical_disk), "{label} symlink must resolve to real disk");
             assert!(is_staged_exe(&staged, Some(xdg.as_os_str()), None));
@@ -428,7 +428,7 @@ fn linked_container_folders_work_and_nothing_behind_a_link_is_deleted() {
         let guard_v = StageGuard::acquire(Some(xdg_v.as_os_str()), None, LOCK_TIMEOUT).unwrap();
         let target_slot = guard_v.versions_dir.join(&payload.version_key);
         symlink(&decoy, &target_slot).unwrap();
-        let staged_v = stage_payload_locked_with(&exe, &guard_v.versions_dir, |_| false).unwrap();
+        let staged_v = stage_payload_locked_with(&exe, &guard_v.versions_dir, true, |_| false).unwrap();
         assert_eq!(staged_v, target_slot.join(SERVER_BIN_NAME));
         assert!(!fs::symlink_metadata(&target_slot).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&decoy_file).unwrap(), b"keep-my-data");
@@ -445,6 +445,117 @@ fn linked_container_folders_work_and_nothing_behind_a_link_is_deleted() {
         assert!(fs::symlink_metadata(guard_v.versions_dir.join("v-linked-old")).is_ok());
         assert!(fs::symlink_metadata(bin_dir.join(SERVER_BIN_NAME)).is_ok());
         drop(guard_v);
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unsupported_file_locking_falls_back_without_timeout_masking() {
+    // Unsupported lock errors succeed with `has_lock == false` so staging proceeds without cleanup.
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut unsupported_kinds =
+        vec![io::Error::from(io::ErrorKind::Unsupported), io::Error::from(io::ErrorKind::InvalidInput)];
+    #[cfg(unix)]
+    unsupported_kinds.extend([
+        io::Error::from_raw_os_error(libc::ENOTSUP),
+        io::Error::from_raw_os_error(libc::EOPNOTSUPP),
+        io::Error::from_raw_os_error(libc::ENOLCK),
+        io::Error::from_raw_os_error(libc::EINVAL),
+    ]);
+    for err in unsupported_kinds {
+        assert!(is_unsupported_lock_error(&err), "expected unsupported: {err:?}");
+        let raw = err.raw_os_error();
+        let kind = err.kind();
+        let got = lock_with_timeout(Duration::from_millis(50), || {
+            let e = raw.map(io::Error::from_raw_os_error).unwrap_or_else(|| io::Error::from(kind));
+            Err(TryLockError::Error(e))
+        });
+        assert!(!got.unwrap());
+    }
+
+    // Real lock contention past timeout still returns TimedOut; real I/O errors still fail.
+    let timed_out = lock_with_timeout(Duration::from_millis(80), || Err(TryLockError::WouldBlock)).unwrap_err();
+    assert_eq!(timed_out.kind(), io::ErrorKind::TimedOut);
+
+    let real_err = io::Error::from(io::ErrorKind::PermissionDenied);
+    assert!(!is_unsupported_lock_error(&real_err));
+    let failed = lock_with_timeout(Duration::from_millis(50), || {
+        Err(TryLockError::Error(io::Error::from(io::ErrorKind::PermissionDenied)))
+    })
+    .unwrap_err();
+    assert_eq!(failed.kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn directory_sync_ignores_unsupported_errors_but_propagates_real_io_errors() {
+    assert!(is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::InvalidInput)));
+    assert!(is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::Unsupported)));
+    #[cfg(unix)]
+    for code in [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP] {
+        assert!(is_unsupported_dir_sync_error(&io::Error::from_raw_os_error(code)));
+    }
+
+    assert!(!is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::PermissionDenied)));
+    assert!(!is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::NotFound)));
+    #[cfg(unix)]
+    for code in [libc::EIO, libc::ENOSPC] {
+        assert!(!is_unsupported_dir_sync_error(&io::Error::from_raw_os_error(code)));
+    }
+}
+
+#[test]
+fn package_install_and_disable_treat_unusable_stage_lock_as_best_effort() {
+    let root = crate::shared::test_dir("appimage-stage-best-effort");
+    let appdir = root.join("appdir");
+    let app_exe = create_fake_bundle(&appdir.join("usr").join("bin"), b"app", "<html>a</html>", "export default 1;");
+    let pkg_exe = root.join("usr").join("bin").join(SERVER_BIN_NAME);
+    fs::create_dir_all(pkg_exe.parent().unwrap()).unwrap();
+    fs::write(&pkg_exe, b"pkg").unwrap();
+
+    // Hold the staging lock so another acquisition times out, simulating an unusable lock.
+    let xdg = root.join("xdg");
+    let held = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
+    let short = Duration::from_millis(80);
+
+    // Enabling from a package install with leftover CodeNomad/server: best-effort (Ok(None)).
+    assert!(acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, true, short).unwrap().is_none());
+    // Disabling from either a package install or an AppImage: best-effort (Ok(None)).
+    assert!(acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, false, short).unwrap().is_none());
+    assert!(
+        acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(xdg.as_os_str()), None, false, short)
+            .unwrap()
+            .is_none()
+    );
+    // Enabling from an AppImage still requires the lock and returns TimedOut.
+    let err =
+        acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(xdg.as_os_str()), None, true, short).err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+    drop(held);
+
+    // On Unix, also verify an unwritable (0500) leftover CodeNomad/server dir does not block
+    // package-install enable or disable.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro_xdg = root.join("ro-xdg");
+        let ro_server = ro_xdg.join("CodeNomad").join("server");
+        fs::create_dir_all(&ro_server).unwrap();
+        fs::set_permissions(&ro_server, fs::Permissions::from_mode(0o500)).unwrap();
+
+        assert!(acquire_guard_for(&pkg_exe, None, Some(ro_xdg.as_os_str()), None, true, short).unwrap().is_none());
+        assert!(acquire_guard_for(&pkg_exe, None, Some(ro_xdg.as_os_str()), None, false, short).unwrap().is_none());
+        assert!(
+            acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(ro_xdg.as_os_str()), None, false, short)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(ro_xdg.as_os_str()), None, true, short).is_err()
+        );
+
+        let _ = fs::set_permissions(&ro_server, fs::Permissions::from_mode(0o700));
     }
 
     let _ = fs::remove_dir_all(&root);

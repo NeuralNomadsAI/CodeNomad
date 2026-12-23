@@ -23,24 +23,22 @@ const STAGE_LOCK: &str = ".stage.lock";
 const VERSION_DIR_PREFIX: &str = "v-";
 const TEMP_DIR_PREFIX: &str = ".tmp-";
 const BROKEN_DIR_PREFIX: &str = ".broken-";
-const LOCK_TIMEOUT: Duration = Duration::from_secs(45);
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) const LOCK_TIMEOUT: Duration = Duration::from_secs(45);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const SERVER_UNIT_DESCRIPTION: &str = "Description=CodeNomad: start CodeNomad server at login\n";
+static LOGGED_LOCK_UNSUPPORTED: std::sync::Once = std::sync::Once::new();
 
 /// Cross-process exclusive lock guarding `stage -> install/remove unit -> cleanup`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) struct StageGuard {
-    _file: File,
+    _file: Option<File>,
     pub(super) base: PathBuf,
     pub(super) versions_dir: PathBuf,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl StageGuard {
-    pub(super) fn acquire_default() -> io::Result<Self> {
-        Self::acquire(std::env::var_os("XDG_DATA_HOME").as_deref(), std::env::var_os("HOME").as_deref(), LOCK_TIMEOUT)
-    }
-
     pub(super) fn acquire(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>, timeout: Duration) -> io::Result<Self> {
         let base = xdg_data_root(xdg_data_home, home, true)?;
         let app_dir = ensure_container_dir(&base.join("CodeNomad"), false)?;
@@ -49,11 +47,38 @@ impl StageGuard {
         let file = acquire_stage_lock(&server_dir, timeout)?;
         Ok(Self { _file: file, base, versions_dir })
     }
+
+    pub(super) fn has_lock(&self) -> bool {
+        self._file.is_some()
+    }
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn stage_payload_in(exe: &Path, versions_dir: &Path) -> io::Result<PathBuf> {
-    stage_payload_locked_with(exe, versions_dir, default_path_in_use)
+pub(super) fn acquire_guard_for(
+    exe: &Path,
+    appdir: Option<&OsStr>,
+    xdg: Option<&OsStr>,
+    home: Option<&OsStr>,
+    enabling: bool,
+    timeout: Duration,
+) -> io::Result<Option<StageGuard>> {
+    let staging = enabling && is_appimage_exe(exe, appdir);
+    if !staging && !needs_stage_lock(exe, appdir, xdg, home) {
+        return Ok(None);
+    }
+    match StageGuard::acquire(xdg, home, timeout) {
+        Ok(guard) => Ok(Some(guard)),
+        Err(err) if !staging => {
+            eprintln!("[login-start] skipping AppImage staging cleanup: {err}");
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn stage_payload_in(exe: &Path, versions_dir: &Path, has_lock: bool) -> io::Result<PathBuf> {
+    stage_payload_locked_with(exe, versions_dir, has_lock, default_path_in_use)
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -65,8 +90,7 @@ pub(super) fn cleanup_unused_in(base: &Path, unit_file: Option<&Path>, active_ex
 /// AppImage temporary mount/extraction prefix. An inherited `APPIMAGE` variable does not count.
 pub(super) fn is_appimage_exe(exe: &Path, appdir_env: Option<&OsStr>) -> bool {
     let canonical_exe = dunce::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
-    if let Some(appdir) = appdir_env.filter(|v| !v.is_empty()).map(PathBuf::from)
-        && appdir.is_absolute()
+    if let Some(appdir) = abs_env_path(appdir_env)
         && !appdir.components().any(|c| matches!(c, Component::ParentDir))
         && let Ok(canonical_appdir) = dunce::canonicalize(&appdir)
         && canonical_appdir.parent().is_some()
@@ -240,61 +264,76 @@ fn set_mode(path: &Path, mode: u32) {
 }
 
 fn ensure_container_dir(path: &Path, enforce_private: bool) -> io::Result<PathBuf> {
+    let created = !path.exists();
     fs::create_dir_all(path)?;
     let canonical = dunce::canonicalize(path)?;
     if enforce_private {
-        set_mode(&canonical, 0o700);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if created {
+                set_mode(&canonical, 0o700);
+            } else if let Ok(meta) = fs::metadata(&canonical)
+                && let mode = meta.permissions().mode() & 0o777
+                && mode & 0o077 != 0
+            {
+                set_mode(&canonical, mode & 0o700);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = created;
     }
     Ok(canonical)
 }
 
-fn ensure_dir(path: &Path, enforce_private: bool) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {
-            if enforce_private {
-                set_mode(path, 0o700);
-            }
-            Ok(())
-        }
-        Ok(_) => Err(io::Error::other(format!("Refusing symlink or non-directory: {}", path.display()))),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            #[cfg_attr(not(unix), allow(unused_mut))]
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(path) {
-                Ok(()) => {
-                    set_mode(path, 0o700);
-                    Ok(())
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => ensure_dir(path, enforce_private),
-                Err(e) => Err(e),
-            }
-        }
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    match builder.create(path) {
+        Ok(()) => Ok(set_mode(path, 0o700)),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && is_plain_dir(path) => Ok(set_mode(path, 0o700)),
         Err(e) => Err(e),
     }
 }
 
-fn acquire_stage_lock(server_dir: &Path, timeout: Duration) -> io::Result<File> {
+fn is_unsupported_lock_error(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    if matches!(err.raw_os_error(), Some(c) if [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOLCK, libc::EINVAL, libc::ENOSYS].contains(&c))
+    {
+        return true;
+    }
+    matches!(err.kind(), io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput)
+}
+
+fn lock_with_timeout(timeout: Duration, mut try_lock: impl FnMut() -> Result<(), TryLockError>) -> io::Result<bool> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match try_lock() {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => thread::sleep(LOCK_POLL_INTERVAL),
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Timed out waiting for AppImage staging lock"));
+            }
+            Err(TryLockError::Error(err)) if is_unsupported_lock_error(&err) => {
+                LOGGED_LOCK_UNSUPPORTED.call_once(|| {
+                    eprintln!("[login-start] staging file lock unsupported ({err}); skipping old version cleanup");
+                });
+                return Ok(false);
+            }
+            Err(TryLockError::Error(err)) => return Err(err),
+        }
+    }
+}
+
+fn acquire_stage_lock(server_dir: &Path, timeout: Duration) -> io::Result<Option<File>> {
     let lock_path = server_dir.join(STAGE_LOCK);
     if fs::symlink_metadata(&lock_path).is_ok_and(|m| m.file_type().is_symlink() || !m.is_file()) {
         return Err(io::Error::other("Refusing symlink or non-file staging lock"));
     }
     let file = open_nofollow(&lock_path, true, true, false, 0o600)?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => thread::sleep(LOCK_POLL_INTERVAL),
-            Err(TryLockError::WouldBlock) => {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Timed out waiting for AppImage staging lock"));
-            }
-            Err(TryLockError::Error(err)) => return Err(err),
-        }
-    }
+    Ok(lock_with_timeout(timeout, || file.try_lock())?.then_some(file))
 }
 
 fn is_complete_staged_payload(dir: &Path, expected_fingerprint: &str) -> bool {
@@ -306,9 +345,22 @@ fn is_complete_staged_payload(dir: &Path, expected_fingerprint: &str) -> bool {
             .is_some_and(|staged| staged.fingerprint == expected_fingerprint)
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
+fn is_unsupported_dir_sync_error(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    if matches!(err.raw_os_error(), Some(c) if [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&c)) {
+        return true;
+    }
+    matches!(err.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported)
+}
+
 fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    File::open(dir)?.sync_all()?;
+    if let Err(err) = File::open(dir).and_then(|f| f.sync_all())
+        && !is_unsupported_dir_sync_error(&err)
+    {
+        return Err(err);
+    }
     #[cfg(not(unix))]
     let _ = dir;
     Ok(())
@@ -324,15 +376,14 @@ fn copy_file_synced(src: &Path, dst: &Path, mode: u32) -> io::Result<()> {
 }
 
 fn copy_tree_synced(src_root: &Path, dst_root: &Path, files: &[PathBuf]) -> io::Result<()> {
-    ensure_dir(dst_root, true)?;
+    create_private_dir(dst_root)?;
     let mut dirs = vec![dst_root.to_path_buf()];
     for rel in files {
         let mut cursor = dst_root.to_path_buf();
         for component in rel.parent().into_iter().flat_map(Path::components) {
             cursor.push(component.as_os_str());
-            let new = !cursor.exists();
-            ensure_dir(&cursor, true)?;
-            if new {
+            if !cursor.exists() {
+                create_private_dir(&cursor)?;
                 dirs.push(cursor.clone());
             }
         }
@@ -345,7 +396,7 @@ fn copy_tree_synced(src_root: &Path, dst_root: &Path, files: &[PathBuf]) -> io::
 }
 
 fn populate_temp_dir(tmp_dir: &Path, payload: &PayloadManifest) -> io::Result<()> {
-    ensure_dir(tmp_dir, true)?;
+    create_private_dir(tmp_dir)?;
     copy_file_synced(&payload.exe, &tmp_dir.join(SERVER_BIN_NAME), 0o700)?;
     copy_tree_synced(&payload.public_dir, &tmp_dir.join("public"), &payload.public_files)?;
     copy_tree_synced(&payload.plugins_dir, &tmp_dir.join("plugins"), &payload.plugins_files)?;
@@ -378,11 +429,14 @@ fn remove_stale_temp_entries(versions_dir: &Path, is_in_use: &impl Fn(&Path) -> 
 fn stage_payload_locked_with(
     exe: &Path,
     versions_dir: &Path,
+    has_lock: bool,
     is_in_use: impl Fn(&Path) -> bool,
 ) -> io::Result<PathBuf> {
     let payload = PayloadManifest::inspect(exe)?;
     let versions_dir = ensure_container_dir(versions_dir, true)?;
-    remove_stale_temp_entries(&versions_dir, &is_in_use);
+    if has_lock {
+        remove_stale_temp_entries(&versions_dir, &is_in_use);
+    }
 
     let target_dir = versions_dir.join(&payload.version_key);
     let replace_existing = match fs::symlink_metadata(&target_dir) {
