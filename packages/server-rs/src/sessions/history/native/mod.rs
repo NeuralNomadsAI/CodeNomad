@@ -1,10 +1,12 @@
 //! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
 //! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`), and the
-//! plugin's history searches ([`search`]) and `sessionAttachment` download.
+//! plugin's history searches ([`search`]), `sessionAttachment` download and `imageRead` ([`lookup`]).
 //! Opens a single read-only transaction and falls back silently to the bundled plugin on any
 //! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
+mod gallery_image;
 pub(crate) mod layout;
+mod lookup;
 pub(crate) mod media;
 pub(crate) mod media_stream;
 mod outline_cache;
@@ -45,6 +47,9 @@ use binding::{
     database_path_from_env, is_lasting_fallback, is_loopback_url, validate_local_regular_file,
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
+pub(super) use lookup::attachment;
+pub(crate) use lookup::image_read;
+use lookup::{proven, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};
 use serde_json::Value;
@@ -52,12 +57,10 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
 };
 use storage::{StorageError, detect_split_storage, open_readonly, verify_base_schema};
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
-use user_files::read_stored_user_file;
 use window::{NavigationTarget, WindowPayload, WindowRequest, read_window_in_tx};
 pub(super) use window_filter::WindowFilter;
 use witness::{SessionWitness, check_after_updated, verify_session_row};
@@ -414,120 +417,6 @@ pub(super) async fn execute(
             outline_cache::forget(&plan.endpoint_key, &plan.canonical_path);
             record_fallback(&plan.endpoint_key, label, cause);
             NativeOutcome::Fallback { mem }
-        }
-    }
-}
-
-/// A database proven to be this daemon's.
-struct Proven {
-    generation: u64,
-    path: PathBuf,
-    blobs_dir: Option<PathBuf>,
-    file_id: FileIdentity,
-}
-
-/// How long a single read waits for a proof before the plugin answers it instead.
-const PROOF_WAIT: Duration = Duration::from_millis(500);
-
-/// The proof a read that no session witnesses, such as a search across a project, requires.
-async fn proven(
-    app: &crate::App,
-    endpoint: &Arc<crate::opencode::Endpoint>,
-    label: &'static str,
-    deadline: Instant,
-) -> Option<Proven> {
-    let generation = app.native.generation();
-    if !app.native.current(endpoint) {
-        return None;
-    }
-    let endpoint_key = EndpointKey {
-        url: endpoint.url.as_str().to_owned(),
-        pid: endpoint.pid,
-        version: endpoint.version.clone(),
-        generation,
-    };
-    let (path, blobs_dir, file_id) = match resolve_or_cached_candidate(app, endpoint, &endpoint_key).await {
-        Ok(found) => found,
-        Err(cause) => {
-            record_fallback(&endpoint_key, label, cause);
-            return None;
-        }
-    };
-    let wait = deadline.min(Instant::now() + PROOF_WAIT);
-    if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
-        record_fallback(&endpoint_key, label, cause);
-        return None;
-    }
-    Some(Proven { generation, path, blobs_dir, file_id })
-}
-
-/// The plugin's `sessionAttachment` for the session `placement` witnessed. `None` sends the request
-/// to the plugin.
-pub(super) async fn attachment(
-    app: &crate::App,
-    placement: &super::Placement,
-    input: Value,
-    deadline: Instant,
-) -> Option<Value> {
-    let witness = SessionWitness::from_placement_source(placement.source())?;
-    if input["sessionID"] != witness.id {
-        return None;
-    }
-    let database = proven(app, &placement.endpoint, "attachment", deadline).await?;
-    let blobs_dir = database.blobs_dir.clone();
-    read_proven(app, &placement.endpoint, database, "attachment", move |conn, _, cancelled| {
-        let (boundary, _) = verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
-        read_stored_user_file(conn, blobs_dir.as_deref(), &input, boundary.as_deref(), cancelled)
-    })
-    .await
-}
-
-/// Runs `read` on one snapshot of the proven database. `None` sends the request to the plugin.
-async fn read_proven(
-    app: &crate::App,
-    endpoint: &Arc<crate::opencode::Endpoint>,
-    database: Proven,
-    label: &'static str,
-    read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
-) -> Option<Value> {
-    // Bounds the memory of concurrent searches and attachment reads. A third one does not queue for long,
-    // since the plugin answers it; without a plugin it would wait until the request's deadline.
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    const SLOT_WAIT: Duration = Duration::from_millis(250);
-    let Proven { generation, path, file_id, .. } = database;
-    let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, SLOTS.acquire()).await else {
-        log_fallback_once(generation, label, "slots_busy");
-        return None;
-    };
-    let cancel = CancellationToken::new();
-    let interrupt_slot = Arc::new(Mutex::new(None::<rusqlite::InterruptHandle>));
-    let guard = InterruptGuard { cancel: cancel.clone(), handle: interrupt_slot.clone() };
-    let native_conn = app.native.clone();
-    let endpoint = Arc::clone(endpoint);
-    let mut tasks = tokio::task::JoinSet::new();
-    tasks.spawn_blocking(move || {
-        let _slot = slot;
-        in_snapshot(&native_conn, &endpoint, &path, &file_id, &cancel, &interrupt_slot, |conn| {
-            verify_base_schema(conn).map_err(|_| BlockingError::Fallback("unexpected_base_schema"))?;
-            let split = detect_split_storage(conn).map_err(|_| BlockingError::Fallback("unsupported_storage"))?;
-            read(conn, split, &|| cancel.is_cancelled()).map_err(|error| match error {
-                ReadError::Cancelled => BlockingError::Cancelled,
-                ReadError::Fallback(cause) => BlockingError::Fallback(cause),
-            })
-        })
-    });
-    let joined = tasks.join_next().await;
-    drop(guard);
-    match joined {
-        Some(Ok(Ok(value))) => Some(value),
-        Some(Ok(Err(BlockingError::Cancelled))) => None,
-        Some(Ok(Err(BlockingError::Fallback(cause)))) => {
-            log_fallback_once(generation, label, cause);
-            None
-        }
-        _ => {
-            log_fallback_once(generation, label, "worker_join_failed");
-            None
         }
     }
 }
