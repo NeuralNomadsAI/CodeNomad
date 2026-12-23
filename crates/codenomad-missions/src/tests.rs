@@ -752,7 +752,7 @@ fn a_pass_opens_once_before_anything_else() {
     let first = store
         .prepare_opening(&pass.id, &session, "start", 3)
         .unwrap();
-    assert!(first.text.contains("OBJECTIVE"));
+    assert!(first.text.contains("you coordinate it"));
     // The user paused, resumed and wrote in the conversation before the opening left.
     store.pause(&pass.id, PauseReason::User, None, 4).unwrap();
     assert!(store.prepare_opening(&pass.id, &session, "s1", 5).is_err());

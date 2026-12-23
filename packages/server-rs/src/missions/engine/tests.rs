@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use codenomad_missions::{
-    Execution, Model, NewMission, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id,
+    Edit, Execution, Model, NewMission, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id,
 };
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
@@ -45,6 +45,8 @@ struct Fake {
     lose_answer: Mutex<bool>,
     /// Held to keep OpenCode from listing the tools.
     unlisted: tokio::sync::Mutex<()>,
+    /// Instructions of the conversation.
+    guide: Mutex<Option<Value>>,
     /// Requests to stop or delete a conversation or a job.
     ended: Mutex<Vec<String>>,
     /// The tools socket, once OpenCode has listed the tools.
@@ -103,6 +105,11 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     if path == "/api/location" {
         let project = json!({ "id": "prj", "canonical": fake.directory });
         return Json(json!({ "directory": fake.directory, "project": project })).into_response();
+    }
+    if path.ends_with("/instructions/entries/missions") {
+        let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
+        *fake.guide.lock().unwrap() = serde_json::from_slice::<Value>(&body).ok().map(|body| body["value"].clone());
+        return Status::NO_CONTENT.into_response();
     }
     if method == Method::DELETE || path.ends_with("/interrupt") || path.ends_with("/cancel") {
         fake.ended.lock().unwrap().push(format!("{method} {path}"));
@@ -193,6 +200,7 @@ async fn launched(name: &str, new: NewMission) -> Fixture {
         sends: Default::default(),
         lose_answer: Default::default(),
         unlisted: Default::default(),
+        guide: Default::default(),
         ended: Default::default(),
         tools: Default::default(),
     });
@@ -473,10 +481,23 @@ async fn a_launch_creates_one_conversation_and_opens_it_once() {
     assert_eq!(created[0]["model"], json!({ "providerID": "p", "id": "m" }));
     assert_eq!(created[0]["permissions"][1]["action"], "missions_read");
     let sends = f.fake.sends.lock().unwrap().clone();
-    assert!(sends[0]["text"].as_str().unwrap().contains("OBJECTIVE"));
-    assert!(!sends[1]["text"].as_str().unwrap().contains("OBJECTIVE"));
+    assert!(sends[0]["text"].as_str().unwrap().contains("Title"));
+    assert!(!sends[1]["text"].as_str().unwrap().contains("Title"));
+    let guide = || f.fake.guide.lock().unwrap().clone();
+    assert!(guide().unwrap().as_str().unwrap().contains("OBJECTIVE"));
+    let edit = Edit { objective: Some("CHANGED".into()), ..Default::default() };
+    f.engine.store.lock().unwrap().edit(&f.mission, None, &edit, 9).unwrap();
+    f.engine.held.clear();
+    f.engine.tick(&f.app).await;
+    let changed = guide().unwrap();
+    assert!(changed.as_str().unwrap().contains("CHANGED"));
     let read = f.call(&session, "read", Value::Null).await;
     assert_eq!(read["structuredContent"]["id"], f.mission);
+    // The user can go on in this conversation: the Mission leaves it once it ended, even after a restart.
+    f.call(&session, "finish", json!({ "outcome": "completed", "summary": "" })).await;
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
+    f.engine.tick(&f.app).await;
+    assert_eq!(f.fake.guide.lock().unwrap().clone(), None);
 }
 
 /// The user launches a Mission from a conversation they just interrupted: that is not a reason to pause it.

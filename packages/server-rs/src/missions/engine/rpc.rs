@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Record, changes, now, observe,
+    Record, changes, guide, now, observe,
     stop::{interrupt, send},
     with,
 };
@@ -393,12 +393,20 @@ impl Request<'_> {
         let endpoint = &self.opened.endpoint;
         for (mission, made) in &removed {
             let Some(session) = &mission.session else { continue };
+            // Another Mission took it over.
+            let other = session.clone();
+            if self.with(move |store| store.drives(&other)).await?.is_some() {
+                continue;
+            }
             // Only a conversation created for the Mission goes with it.
             if sessions && *made {
                 let _ = send(self.app, endpoint, Method::DELETE, &format!("/api/session/{session}")).await;
-            } else if busy(mission) {
+                continue;
+            }
+            if busy(mission) {
                 let _ = interrupt(self.app, endpoint, session).await;
             }
+            let _ = send(self.app, endpoint, Method::DELETE, &guide::path(session)).await;
         }
         Ok(json!({ "affectedIDs": removed.iter().map(|(mission, _)| &mission.id).collect::<Vec<_>>() }))
     }

@@ -148,11 +148,11 @@ await withCodenomadRs({
   assert(unconfirmed <= sendKills + kills, `${unconfirmed} unconfirmed after ${sendKills + kills} kills`)
   assert(delivered.length >= 5 && delivered.length <= 5 + unconfirmed, `${delivered.length} turns (${unconfirmed} unconfirmed)`)
   assert.equal(calls.get("KILL"), delivered.length, "One model call per turn")
-  assert.equal(delivered.filter(turn => turn.text.includes("MODE_KILL_END")).length, 1, "One opening")
+  assert.equal(delivered.filter(turn => turn.text.includes("you coordinate it")).length, 1, "One opening")
   assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => ids.KILL))
   console.log(`PASS ${kills} random kills and ${sendKills} during a send: ${sends} sends, ${delivered.length} turns, none lost or repeated`)
 
-  await start("WORK")
+  const worked = await start("WORK")
   const status = () => db.query("SELECT status FROM mission WHERE id = ?1").get(ids.WORK).status
   kills = 0
   const workEnd = Date.now() + 240_000
@@ -168,6 +168,10 @@ await withCodenomadRs({
   const ended = calls.get("WORK")
   await delay(7_000, undefined, { signal: fixture.signal })
   assert.equal(calls.get("WORK"), ended, "A finished Mission gets no turn")
+  const instructions = async sessionID => (await (await fixture.fetchNative(
+    `/api/experimental/session/${sessionID}/instructions/entries`)).json()).data.map(entry => entry.key)
+  assert(!(await instructions(worked)).includes("missions"), "A finished Mission leaves its conversation")
+  assert((await instructions(killed)).includes("missions"), "A paused Mission keeps its instructions")
   const done = await read("WORK")
   assert.deepEqual([done.status, done.nodes.map(node => [node.key, node.status, node.stage])],
     ["completed", [["review", "completed", "review"], ["fix", "completed", "fix"]]])

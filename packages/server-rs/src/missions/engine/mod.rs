@@ -2,6 +2,7 @@
 //! it is owed. Decisions and durable state live in `codenomad-missions`; contract in `dev-docs/MISSIONS_ENGINE.md`.
 pub(super) mod calendar;
 mod changes;
+mod guide;
 mod link;
 mod observe;
 mod open;
@@ -115,13 +116,15 @@ struct Engine {
     held: HashMap<String, (String, Instant)>,
     /// Directory of each coordinator conversation.
     homes: HashMap<String, String>,
+    /// Instructions last given to each coordinator conversation.
+    guides: HashMap<String, String>,
     links: Links,
 }
 
 impl Engine {
     fn new(store: Record, stop: CancellationToken) -> Self {
         let links = Links::new(store.clone());
-        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), links }
+        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), guides: HashMap::new(), links }
     }
 
     async fn tick(&mut self, app: &Shared) {
@@ -133,6 +136,7 @@ impl Engine {
         self.settle_homes(app, coordinators).await;
         if let Some(endpoint) = app.native.endpoint() {
             self.halt(app, &endpoint).await;
+            self.retire_guides(app, &endpoint).await;
         }
         self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
         for run in running {
@@ -185,6 +189,7 @@ impl Engine {
             Err(Unread::Gone) => return self.lose(run).await,
             Err(Unread::Failed(err)) => return Err(err),
         };
+        self.guide(app, &endpoint, run, &session).await?;
         if !run.opened {
             if !self.tools_ready(app, &endpoint, &session).await? {
                 return Ok(());
