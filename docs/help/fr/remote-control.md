@@ -137,3 +137,26 @@ Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre
 L’administration du pont Telegram est **réservée à l’hôte local** (`/api/telegram/*` est bloqué pour les clients distants jumelés). Chaque conversation jumelée n’accepte de réponses que de l’utilisateur Telegram ayant validé son code de jumelage. Les réponses dans un sujet dédié, les réponses directes (swipe) et les boutons de choix reviennent vers la session propriétaire ; les réponses croisées entre sujets et les messages simples ambigus échouent en sécurité tant que vous ne répondez pas à un message précis.
 
 Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Ouvrez **Avancé** puis choisissez **Désappairer** sur une conversation ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+## Pont Discord {#discord-bridge}
+
+Le pont natif Discord reflète de façon bidirectionnelle les fils du Fil direct entre CodeNomad et des messages privés ou salons privés Discord appairés via Discord Gateway v10, sans aucun point de terminaison webhook public.
+
+1. Sur l’hôte local, ouvrez **Paramètres → Accès distant → Discord**.
+2. Choisissez **Ouvrir le portail développeur Discord** pour créer un bot Discord dédié, collez son jeton dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Discord avant de l’enregistrer (Windows DPAPI, trousseau de session macOS ou permissions `0600` sous Linux) et vide immédiatement le champ.
+3. Choisissez **Créer un code d'appairage**, copiez la commande `!pair <CODE>` générée avec **Copier la commande**, puis envoyez-la en message privé ou dans un salon privé avec le bot. Chaque code expire après **dix minutes**, autorise **dix essais** et ne sert **qu’une fois**.
+4. Sous **Fils directs reliés**, choisissez un **Fil direct**, puis **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.
+5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Refléter automatiquement les nouveaux fils directs**, choisir un **Salon par défaut**, gérer les salons appairés, **Remplacer le jeton** ou choisir **Supprimer le bot**.
+
+L’administration du pont Discord est **réservée à l’hôte local** (`/api/discord/*` est bloqué pour les clients distants appairés). Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Discord. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+
+## Pont Slack {#slack-bridge}
+
+Le pont natif Slack reflète de façon bidirectionnelle les fils du Fil direct entre CodeNomad et des messages privés Slack appairés via Socket Mode, sans aucun webhook public ni port exposé.
+
+1. Sur l’hôte local, ouvrez **Paramètres → Accès distant → Slack**.
+2. Choisissez **Ouvrir Slack Apps** pour créer une application Slack avec Socket Mode activé, collez son **Jeton du bot (xoxb-)** et son **Jeton d'application (xapp-)**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie les deux jetons auprès de Slack avant de les enregistrer (Windows DPAPI, trousseau de session macOS ou permissions `0600` sous Linux) et vide immédiatement les deux champs.
+3. Choisissez **Créer un code d'appairage**, copiez la commande `pair <CODE>` générée avec **Copier la commande**, puis envoyez-la en message privé à l’application Slack. Chaque code expire après **dix minutes**, autorise **dix essais** et ne sert **qu’une fois**.
+4. Sous **Fils directs reliés**, choisissez un **Fil direct**, laissez **Créer un fil Slack dédié** activé pour isoler chaque agent dans son propre fil Slack, puis choisissez **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.
+5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Refléter automatiquement les nouveaux fils directs**, choisir un **Message privé par défaut**, gérer les messages privés Slack appairés, **Remplacer les jetons** ou choisir **Supprimer l'app**.
+
+L’administration du pont Slack est **réservée à l’hôte local** (`/api/slack/*` est bloqué pour les clients distants appairés). Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Slack. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer l'app** pour révoquer l’accès immédiatement.

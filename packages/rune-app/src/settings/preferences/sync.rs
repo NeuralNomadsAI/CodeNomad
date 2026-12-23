@@ -28,6 +28,28 @@ impl Preferences {
         self.telegram_dirty.replace(false)
     }
 
+    pub(in crate::settings) fn invalidate_discord(&self) {
+        self.discord_dirty.set(true);
+        for wake in [&self.window_wake, &self.main_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
+    pub(in crate::settings) fn take_discord_dirty(&self) -> bool {
+        self.discord_dirty.replace(false)
+    }
+
+    pub(in crate::settings) fn invalidate_slack(&self) {
+        self.slack_dirty.set(true);
+        for wake in [&self.window_wake, &self.main_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
+    pub(in crate::settings) fn take_slack_dirty(&self) -> bool {
+        self.slack_dirty.replace(false)
+    }
+
     fn apply_mission_effects(
         &mut self,
         effects: crate::settings::missions::ConfigEffects,
@@ -231,6 +253,12 @@ impl Preferences {
             }
             if stream.take_telegram_status_updated() {
                 self.invalidate_telegram();
+            }
+            if stream.take_discord_status_updated() {
+                self.invalidate_discord();
+            }
+            if stream.take_slack_status_updated() {
+                self.invalidate_slack();
             }
             let (direct_full, direct_threads) = stream.take_direct_updates();
             let (sidecars_reconnect, sidecar_events) = stream.take_sidecars();

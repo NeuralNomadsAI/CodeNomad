@@ -21,6 +21,7 @@ The native Discord bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bi
   - `POST /api/discord/test`: sends a synthetic connectivity ping to a bound thread's exact `channelId` (`404` when unbound, `400` on mismatched `channelId`, never falling back to `defaultChannelId`) or to an explicit paired/default channel when `threadId` is omitted.
 - State mutations and Gateway ready/failure transitions emit `discord.statusUpdated` SSE events (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::DiscordStatusUpdated` and `PreferencesWatch::take_discord_status_updated`.
 - `crates/codenomad-client/src/discord.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
+- `packages/rune-app/src/settings/remote/discord.rs` (and `discord/{sync,view,threads_view}.rs`) renders the host-only **Settings → Remote Access → Discord** disclosure (three-step setup, pairing code copy, thread linking, per-destination test receipt reconciled on `discord.statusUpdated` SSE, and collapsed **Advanced** controls).
 
 ## Gateway lifecycle, pairing and sender authorization
 

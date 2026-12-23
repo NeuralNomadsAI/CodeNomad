@@ -13,8 +13,10 @@ use tokio::{
 mod device_approval;
 mod devices_and_policies;
 mod direct_access;
+mod discord;
 mod pairing;
 mod reopen_and_recovery;
+mod slack;
 mod telegram;
 mod telegram_threads;
 mod tunnel_lifecycle;
