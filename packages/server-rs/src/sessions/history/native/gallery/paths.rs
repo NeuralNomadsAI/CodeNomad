@@ -103,6 +103,11 @@ impl Paths {
         Ok(if self.windows { path.to_lowercase() } else { path })
     }
 
+    /// `sameFile` of two normalized names.
+    pub(super) fn same(&self, a: &str, b: &str) -> bool {
+        if self.windows { a.to_lowercase() == b.to_lowercase() } else { a == b }
+    }
+
     fn base_name<'a>(&self, file: &'a str) -> &'a str {
         file.rsplit(|c: char| self.separator(c)).find(|part| !part.is_empty()).unwrap_or("")
     }

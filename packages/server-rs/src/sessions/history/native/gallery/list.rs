@@ -9,7 +9,7 @@ use super::{
     Gallery, Reader,
     coverage::{Coverage, Notice, Preloaded},
     paths::cut_utf16,
-    proof::{annotate, generation_state, key},
+    proof::{annotate, generation_digest, generation_state, key},
     summary::{Call, Image, Message},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -84,7 +84,7 @@ fn prompt_fields(entry: &mut Value, call: &Call, notice: Option<&Notice>) {
 
 impl Reader<'_> {
     /// The highest visible assistant or synthetic `seq`, which the next pages keep.
-    fn through(&self) -> Result<i64, ReadError> {
+    pub(super) fn through(&self) -> Result<i64, ReadError> {
         let sql = format!(
             "SELECT coalesce(max(seq),0) FROM session_message \
              WHERE session_id=? AND type IN ('assistant','synthetic'){}",
@@ -112,7 +112,11 @@ impl Reader<'_> {
     }
 
     /// Leaves out the images whose blob is gone, as native reads show those as text.
-    fn drop_missing(&self, message: &mut Message, storage: &mut Option<BlobStorage>) -> Result<(), ReadError> {
+    pub(super) fn drop_missing(
+        &self,
+        message: &mut Message,
+        storage: &mut Option<BlobStorage>,
+    ) -> Result<(), ReadError> {
         if message.blobs.is_empty() {
             return Ok(());
         }
@@ -142,21 +146,13 @@ impl Reader<'_> {
         Ok(match item {
             Item::Call(call) => {
                 let state = generation_state(coverage, call);
-                let (part_id, job) = (&call.part_id, state.job.unwrap_or(""));
-                let digest = match call.index {
-                    Some(index) => format!("{part_id}\0{index}\0{job}"),
-                    None => {
-                        let job = call.job.as_deref().filter(|_| call.status == "completed").unwrap_or("");
-                        format!("{part_id}\0{job}")
-                    }
-                };
                 let (part, index) = (call.part.to_string(), call.index.map(|index| index.to_string()));
                 let entry_key = match (state.job.filter(|job| !job.is_empty()), &index) {
                     (Some(job), _) => key(&[session_id, job]),
                     (None, Some(index)) => key(&[session_id, &message.id, &part, index]),
                     (None, None) => key(&[session_id, &message.id, &part]),
                 };
-                let digest = format!("{:x}", Sha256::digest(digest.as_bytes()));
+                let digest = generation_digest(call, state.job);
                 let mut target = json!({ "messageID": message.id, "part": call.part, "digest": digest });
                 if let Some(index) = call.index {
                     target["call"] = index.into();
@@ -244,7 +240,7 @@ pub(in super::super) fn read_gallery_images(
         preloaded.insert(stored.id.clone(), message.clone());
         page.push(message);
     }
-    let coverage = reader.coverage(page.first().map_or(0, |message| message.seq), through, &preloaded)?;
+    let coverage = reader.coverage(page.first().map_or(0, |message| message.seq), through, &preloaded, None)?;
     let (mut entries, mut size) = (Vec::new(), 256);
     'page: for message in &page {
         let offset =

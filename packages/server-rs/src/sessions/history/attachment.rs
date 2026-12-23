@@ -109,6 +109,8 @@ pub async fn attachment(
             let bytes = user_files::inline(&output["data"])
                 .filter(|bytes| user_files::digest(bytes) == sha)
                 .ok_or_else(missing)?;
+            // The base64 is not held through the second read.
+            drop(output);
             input["confirm"] = true.into();
             let confirmed = ask(&app, &placement, directory, &input, deadline).await.filter(valid_attachment_output);
             if confirmed.is_none_or(|reply| reply["status"] != "current") {

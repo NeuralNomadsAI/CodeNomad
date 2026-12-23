@@ -17,26 +17,31 @@ use std::path::Path;
 
 const ASSET_URI_LIMIT: usize = 8 * 1024 * 1024;
 
-struct Target<'a> {
-    message: &'a str,
-    part: usize,
-    index: usize,
-    digest: &'a str,
+pub(super) struct Target<'a> {
+    pub(super) message: &'a str,
+    pub(super) part: usize,
+    pub(super) index: usize,
+    pub(super) digest: &'a str,
 }
 
-fn position(target: &Map<String, Value>, key: &str) -> Option<usize> {
+pub(super) fn position(target: &Map<String, Value>, key: &str) -> Option<usize> {
     target.get(key)?.as_u64().filter(|&at| at <= 100_000).and_then(|at| usize::try_from(at).ok())
 }
 
+/// The message, part and digest every gallery target names.
+pub(super) fn pinned(target: &Map<String, Value>) -> Option<(&str, usize, &str)> {
+    Some((
+        target.get("messageID")?.as_str().filter(|id| (1..=256).contains(&id.encode_utf16().count()))?,
+        position(target, "part")?,
+        target.get("digest")?.as_str().filter(|digest| is_hex64(digest))?,
+    ))
+}
+
 /// `None` for what the plugin's input schema refuses.
-fn read_target(input: &Value) -> Option<Target<'_>> {
+pub(super) fn read_target(input: &Value) -> Option<Target<'_>> {
     let target = input["target"].as_object().filter(|target| target.len() == 4)?;
-    Some(Target {
-        message: target.get("messageID")?.as_str().filter(|id| (1..=256).contains(&id.encode_utf16().count()))?,
-        part: position(target, "part")?,
-        index: position(target, "index")?,
-        digest: target.get("digest")?.as_str().filter(|digest| is_hex64(digest))?,
-    })
+    let (message, part, digest) = pinned(target)?;
+    Some(Target { message, part, index: position(target, "index")?, digest })
 }
 
 pub(super) fn is_mime(mime: &str) -> bool {

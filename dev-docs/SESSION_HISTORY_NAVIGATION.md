@@ -23,17 +23,18 @@ blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
 or unexpected row shape (logging one bounded cause line per action and daemon
 generation to `history.native` without file paths or conversation content).
 [Searches](SESSION_HISTORY_QUERIES.md#native-search), the `session-attachment`
-download and a panel's `images` and `imageRead` are native too; image
-references and pruning run on the plugin.
+download and a panel's `images`, `imageRead` and `imageReference` are native
+too; pruning runs on the plugin.
 
 - **Attachments** (`user_files.rs`) give `sessionAttachment`'s answers for the
   download and its confirmation, under the database proof. They share the two
   search slots; after 250 ms without one, the plugin answers.
 - **Image gallery** (`gallery/`, `gallery_image.rs`) gives the answers of
-  `images` (`assets-gallery.ts` and its proof) and `imageRead`, split storage
-  included, under the same database proof and slots. The page cursor is the
-  plugin's, so either side continues it. One message is parsed at a time and
-  only what the proof reads of it is kept. File names follow the daemon's path
+  `images` (`assets-gallery.ts` and its proof), `imageRead` and
+  `imageReference`, split storage included, under the same database proof and
+  slots. The page cursor is the plugin's, so either side continues it. One
+  message is parsed at a time and only what the proof reads of it is kept. A generation's first 64 references
+  are proven and the rest count as `otherRefs`, so an entry always fits a page. File names follow the daemon's path
   style; a shape whose Node path rules `gallery/paths.rs` leaves out goes to the
   plugin.
 
