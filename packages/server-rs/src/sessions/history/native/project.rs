@@ -1,20 +1,21 @@
-//! Variant B native outline projector: reads bounded 512-row checkpoint ranges from SQLite,
-//! parses message envelopes and split parts in Rust without allocating large tool outputs, and
-//! produces byte-identical `outline`, `outlineLayout` and `outlineLayoutToolsV1` pages.
+//! Variant B native outline projector: serves bounded 512-row checkpoint ranges from the held
+//! conversation or SQLite, parses message envelopes and split parts in Rust without allocating
+//! large tool outputs, and produces byte-identical `outline`, `outlineLayout` and
+//! `outlineLayoutToolsV1` pages.
 use super::{
     layout::{
         Cursor, KnownCheckpoint, OutlineCheckpointOut, OutlineEntry, OutlineRequest, OutlineResult,
         build_assistant_entry, non_assistant_entry, valid_message_type,
     },
+    outline_cache::Held,
     parse::{RawPart, SplitPartOutcome, parse_message_envelope, parse_split_part},
-    storage::{
-        BEFORE_REVERT, HeaderRead, HeaderRow, MAX_PARTS, MAX_SAFE_INTEGER, MESSAGE_LIMIT, checkpoint_digest,
-        headers_sql, read_headers_chunk,
-    },
+    storage::{MAX_PARTS, MAX_SAFE_INTEGER, MESSAGE_LIMIT, checkpoint_digest, headers_sql},
 };
 use rusqlite::{Connection, types::ValueRef};
 
 const LAYOUT_PAGE_CHARACTERS: usize = 16_384 * 64;
+/// Rows one page examines at most.
+const PAGE_ROWS: usize = 16_384;
 const ENTRY_BYTES: usize = 24 * 1024 * 1024 - 128 * 1024;
 const ENTRY_NODES: usize = 400_000 - 4096;
 
@@ -33,13 +34,27 @@ fn check_known_conflict(known: &[KnownCheckpoint]) -> bool {
     false
 }
 
-/// Executes the Variant B outline projection inside an already-open read transaction whose
-/// `session_v2` row and revert boundary have already been verified.
+/// The outline of a conversation nothing is held for.
+#[cfg(test)]
 pub(super) fn read_outline_in_tx(
     conn: &Connection,
     req: &OutlineRequest,
     boundary: Option<&str>,
     split: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<OutlineResult, ReadError> {
+    read_outline_held(conn, req, boundary, split, &mut Held::default(), cancelled)
+}
+
+/// Executes the Variant B outline projection inside an already-open read transaction whose
+/// `session_v2` row and revert boundary have already been verified, reading only what `held`
+/// does not already prove.
+pub(super) fn read_outline_held(
+    conn: &Connection,
+    req: &OutlineRequest,
+    boundary: Option<&str>,
+    split: bool,
+    held: &mut Held,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<OutlineResult, ReadError> {
     if cancelled() {
@@ -48,20 +63,26 @@ pub(super) fn read_outline_in_tx(
     if check_known_conflict(&req.known) {
         return Ok(OutlineResult::Blocked { reason: "conflict" });
     }
-
-    let where_clause = if boundary.is_some() { format!("session_id=?{BEFORE_REVERT}") } else { "session_id=?".into() };
     let map_sql = |cause: &'static str| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
 
-    let maximum: i64 = {
-        let sql = format!("SELECT coalesce(max(seq),0) AS value FROM session_message WHERE {where_clause}");
-        let mut stmt = conn.prepare(&sql).map_err(|_| map_sql("max_seq_prepare"))?;
-        if let Some(b) = boundary {
-            stmt.query_row(rusqlite::params![&req.session_id, b], |r| r.get(0))
-        } else {
-            stmt.query_row(rusqlite::params![&req.session_id], |r| r.get(0))
-        }
-        .map_err(|_| map_sql("max_seq_query"))?
+    // The last `seq` a staged revert leaves visible.
+    let visible: i64 = match boundary {
+        Some(id) => conn
+            .query_row(
+                "SELECT coalesce((SELECT seq - 1 FROM session_message WHERE id=?), 9223372036854775807)",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|_| map_sql("revert_boundary"))?,
+        None => i64::MAX,
     };
+    let maximum: i64 = conn
+        .query_row(
+            "SELECT coalesce(max(seq),0) FROM session_message WHERE session_id=? AND seq<=?",
+            rusqlite::params![&req.session_id, visible],
+            |r| r.get(0),
+        )
+        .map_err(|_| map_sql("max_seq_query"))?;
 
     let through = req
         .cursor
@@ -72,16 +93,9 @@ pub(super) fn read_outline_in_tx(
         return Err(ReadError::Fallback("seq_bounds"));
     }
 
-    let total: i64 = {
-        let sql = format!("SELECT count(*) AS value FROM session_message WHERE {where_clause} AND seq<=?");
-        let mut stmt = conn.prepare(&sql).map_err(|_| map_sql("total_prepare"))?;
-        if let Some(b) = boundary {
-            stmt.query_row(rusqlite::params![&req.session_id, b, through], |r| r.get(0))
-        } else {
-            stmt.query_row(rusqlite::params![&req.session_id, through], |r| r.get(0))
-        }
-        .map_err(|_| map_sql("total_query"))?
-    };
+    let interrupted = |e| if cancelled() { ReadError::Cancelled } else { e };
+    held.verify(conn, &req.session_id, split, cancelled).map_err(interrupted)?;
+    let total = held.total(conn, &req.session_id, through.min(visible)).map_err(interrupted)?;
     if !(0..=MAX_SAFE_INTEGER).contains(&total) {
         return Err(ReadError::Fallback("total_bounds"));
     }
@@ -90,23 +104,29 @@ pub(super) fn read_outline_in_tx(
     if after >= through {
         return Ok(OutlineResult::Outline { entries: Vec::new(), checkpoints: Vec::new(), total, cursor: None });
     }
-
-    let mut headers_stmt = conn.prepare(&headers_sql(split, &where_clause)).map_err(|_| map_sql("headers_prepare"))?;
-    let msg_sql = if !split {
-        format!(
-            "SELECT id,type,seq,CASE WHEN type='assistant' THEN data END AS data \
-             FROM session_message WHERE {where_clause} AND seq>? AND seq<=? ORDER BY seq LIMIT 512"
-        )
+    let mut skipped;
+    // A walk's next page reads forward from what is held, across at most one page of `seq`. With
+    // nothing held or further ahead, a request reads only what it asks for.
+    let near = |covered: i64| covered >= 0 && after - covered <= PAGE_ROWS as i64;
+    let held = if after <= held.covered() || (req.cursor.is_some() && near(held.covered())) {
+        held
     } else {
-        format!(
-            "SELECT id,session_id,type,seq,\
-               CASE WHEN type='assistant' THEN data END AS data,\
-               octet_length(data) AS data_bytes,\
-               CASE WHEN type<>'assistant' THEN EXISTS(SELECT 1 FROM session_part WHERE message_id=session_message.id) ELSE 0 END AS bad_non_asst \
-             FROM session_message WHERE {where_clause} AND seq>? AND seq<=? ORDER BY seq LIMIT 512"
-        )
+        skipped = Held::start_at(after);
+        &mut skipped
     };
-    let mut msg_stmt = conn.prepare(&msg_sql).map_err(|_| map_sql("msg_prepare"))?;
+
+    let mut headers_stmt = conn.prepare(&headers_sql(split, "session_id=?")).map_err(|_| map_sql("headers_prepare"))?;
+    let msg_sql = if !split {
+        "SELECT id,type,seq,CASE WHEN type='assistant' THEN data END AS data \
+         FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+    } else {
+        "SELECT id,session_id,type,seq,\
+           CASE WHEN type='assistant' THEN data END AS data,\
+           octet_length(data) AS data_bytes,\
+           CASE WHEN type<>'assistant' THEN EXISTS(SELECT 1 FROM session_part WHERE message_id=session_message.id) ELSE 0 END AS bad_non_asst \
+         FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+    };
+    let mut msg_stmt = conn.prepare(msg_sql).map_err(|_| map_sql("msg_prepare"))?;
     let mut parts_stmt = if split {
         Some(
             conn.prepare(&format!(
@@ -127,7 +147,6 @@ pub(super) fn read_outline_in_tx(
     let mut bytes: usize = 0;
     let mut nodes: usize = 0;
 
-    let mut header_rows: Vec<HeaderRow> = Vec::with_capacity(512);
     let mut scratch: Vec<u8> = Vec::with_capacity(64 * 1024);
     let mut entry_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut combined_parts: Vec<RawPart> = Vec::with_capacity(32);
@@ -147,56 +166,49 @@ pub(super) fn read_outline_in_tx(
             _ => through,
         };
 
-        match read_headers_chunk(
-            &mut headers_stmt,
-            &req.session_id,
-            boundary,
-            after,
-            end,
-            split,
-            &mut header_rows,
-            cancelled,
-        ) {
-            HeaderRead::Ok => {}
-            HeaderRead::BlockedUnsupported => return Ok(OutlineResult::Blocked { reason: "unsupported_storage" }),
-            HeaderRead::Cancelled => return Err(ReadError::Cancelled),
-            HeaderRead::Error(cause) => return Err(ReadError::Fallback(cause)),
-        }
-
-        let chunk_end = if header_rows.len() == 512 { header_rows.last().unwrap().seq } else { end };
-        let digest = checkpoint_digest(&header_rows, digest_tag, &mut scratch).map_err(ReadError::Fallback)?;
+        let range = match held.range(&mut headers_stmt, &req.session_id, split, after, end.min(visible), cancelled)? {
+            Ok(range) => range,
+            Err(_) => return Ok(OutlineResult::Blocked { reason: "unsupported_storage" }),
+        };
+        let header_rows = &held.rows()[range.clone()];
+        let count = header_rows.len();
+        let chunk_end = if count == 512 { header_rows[511].seq } else { end };
+        let digest = checkpoint_digest(header_rows, digest_tag, &mut scratch).map_err(ReadError::Fallback)?;
         let changed = previous.is_none_or(|p| p.through != chunk_end || p.digest != digest) || chunk_end >= maximum;
 
         if changed {
             let start = entries.len();
-            let mut mrows = if let Some(b) = boundary {
-                msg_stmt.query(rusqlite::params![&req.session_id, b, after, chunk_end])
-            } else {
-                msg_stmt.query(rusqlite::params![&req.session_id, after, chunk_end])
-            }
-            .map_err(|_| map_sql("msg_query"))?;
-
-            while let Some(row) = mrows.next().map_err(|_| map_sql("msg_step"))? {
-                if cancelled() {
-                    return Err(ReadError::Cancelled);
-                }
-                let entry = match project_row(
-                    conn,
-                    row,
-                    split,
-                    req.mode,
-                    parts_stmt.as_mut(),
-                    &mut combined_parts,
-                    &mut inline_parts,
-                    &mut kinds_buf,
-                    &mut tool_names_by_idx,
-                    cancelled,
-                )? {
-                    RowProjection::Entry(e) => e,
-                    RowProjection::BlockedUnsupported => {
-                        return Ok(OutlineResult::Blocked { reason: "unsupported_storage" });
+            if let Some(first) = range.clone().find(|&at| !held.projected(at)) {
+                let (above, last) = (held.rows()[first].seq - 1, held.rows()[range.end - 1].seq);
+                let mut mrows = msg_stmt
+                    .query(rusqlite::params![&req.session_id, above, last])
+                    .map_err(|_| map_sql("msg_query"))?;
+                while let Some(row) = mrows.next().map_err(|_| map_sql("msg_step"))? {
+                    if cancelled() {
+                        return Err(ReadError::Cancelled);
                     }
-                };
+                    let entry = match project_row(
+                        conn,
+                        row,
+                        split,
+                        req.mode,
+                        parts_stmt.as_mut(),
+                        &mut combined_parts,
+                        &mut inline_parts,
+                        &mut kinds_buf,
+                        &mut tool_names_by_idx,
+                        cancelled,
+                    )? {
+                        RowProjection::Entry(e) => e,
+                        RowProjection::BlockedUnsupported => {
+                            return Ok(OutlineResult::Blocked { reason: "unsupported_storage" });
+                        }
+                    };
+                    held.keep(&entry)?;
+                }
+            }
+            for at in range.clone() {
+                let entry = held.entry(at)?;
                 layout_characters += entry.layout.as_ref().map_or(0, String::len);
 
                 entry_buf.clear();
@@ -207,8 +219,9 @@ pub(super) fn read_outline_in_tx(
                     if entries.len() > start {
                         let last_seq = entries.last().unwrap().seq;
                         let prefix_len = entries.len() - start;
-                        let prefix_digest = checkpoint_digest(&header_rows[..prefix_len], digest_tag, &mut scratch)
-                            .map_err(ReadError::Fallback)?;
+                        let prefix = &held.rows()[range.start..range.start + prefix_len];
+                        let prefix_digest =
+                            checkpoint_digest(prefix, digest_tag, &mut scratch).map_err(ReadError::Fallback)?;
                         checkpoints.push(OutlineCheckpointOut {
                             after,
                             through: last_seq,
@@ -228,10 +241,10 @@ pub(super) fn read_outline_in_tx(
 
         checkpoints.push(OutlineCheckpointOut { after, through: chunk_end, digest, changed });
         after = chunk_end;
-        examined += header_rows.len();
+        examined += count;
 
         if !(after < through
-            && examined <= 16_384 - 512
+            && examined <= PAGE_ROWS - 512
             && checkpoints.len() < 512
             && layout_characters < LAYOUT_PAGE_CHARACTERS)
         {

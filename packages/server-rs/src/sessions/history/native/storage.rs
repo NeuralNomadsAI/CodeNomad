@@ -1,5 +1,6 @@
 //! Read-only SQLite connection setup, OpenCode storage-layout validation, header chunk
 //! reading and byte-identical checkpoint digests.
+use super::layout::message_type;
 use rusqlite::{Connection, OpenFlags, types::ValueRef};
 use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -51,11 +52,11 @@ impl SqlScalar {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub(super) struct HeaderRow {
-    pub(super) id: String,
+    pub(super) id: Box<str>,
     #[serde(rename = "type")]
-    pub(super) kind: String,
+    pub(super) kind: &'static str,
     pub(super) seq: i64,
     pub(super) time_updated: SqlScalar,
     pub(super) bytes: i64,
@@ -190,11 +191,9 @@ pub(super) enum HeaderRead {
     Error(&'static str),
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn read_headers_chunk(
     stmt: &mut rusqlite::Statement<'_>,
     session_id: &str,
-    boundary: Option<&str>,
     after: i64,
     end: i64,
     split: bool,
@@ -202,12 +201,7 @@ pub(super) fn read_headers_chunk(
     cancelled: &dyn Fn() -> bool,
 ) -> HeaderRead {
     out.clear();
-    let rows_res = if let Some(b) = boundary {
-        stmt.query(rusqlite::params![session_id, b, after, end])
-    } else {
-        stmt.query(rusqlite::params![session_id, after, end])
-    };
-    let mut rows = match rows_res {
+    let mut rows = match stmt.query(rusqlite::params![session_id, after, end]) {
         Ok(r) => r,
         Err(_) => return if cancelled() { HeaderRead::Cancelled } else { HeaderRead::Error("headers_query") },
     };
@@ -273,7 +267,10 @@ pub(super) fn read_headers_chunk(
         if row_bytes > limit {
             return HeaderRead::BlockedUnsupported;
         }
-        out.push(HeaderRow { id, kind, seq, time_updated, bytes: row_bytes });
+        let Some(kind) = message_type(&kind) else {
+            return HeaderRead::Error("unknown_message_type");
+        };
+        out.push(HeaderRow { id: id.into_boxed_str(), kind, seq, time_updated, bytes: row_bytes });
     }
 }
 
