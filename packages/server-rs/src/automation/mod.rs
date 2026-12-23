@@ -10,6 +10,10 @@ mod ownership_tests;
 mod registry;
 
 pub use developer::Pins;
+
+pub fn developer_routes() -> Router<Shared> {
+    developer::channel::routes()
+}
 pub use registry::Record;
 
 use std::{
@@ -190,7 +194,7 @@ async fn session(app: Shared, body: Value) -> Response {
     };
     // The host can confirm the relaunch even before the session's project has been restored.
     let reconnect = if mode == "developer-reconnect" {
-        match developer::restart::Reconnect::read(&body).await {
+        match developer::restart::Reconnect::read(&app.automation_pins, &body).await {
             Ok(reconnect) => Some(reconnect),
             Err(response) => return response,
         }

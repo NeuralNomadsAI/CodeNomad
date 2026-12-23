@@ -1,4 +1,5 @@
 //! The exact-window bridge. The host drives the page; only the bridge issues inspection receipts.
+pub(super) mod channel;
 mod pins;
 pub(super) mod restart;
 
@@ -13,7 +14,7 @@ use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{NATIVE, actions, diagnostics, native_parent, refuse, result};
+use super::{NATIVE, actions, diagnostics, refuse, result};
 pub use pins::Pins;
 
 const TARGETS: usize = 16;
@@ -84,9 +85,11 @@ impl Target {
         selector
     }
 
-    async fn still_available(&self) -> bool {
+    async fn still_available(&self, pins: &Pins) -> bool {
         self.window.window_instance.is_none()
-            || native_parent::request("developer.status", self.native_params(), PROBE)
+            || pins
+                .channel
+                .request("developer.status", self.native_params(), PROBE)
                 .await
                 .ok()
                 .and_then(|native| Self::ready(&native))
@@ -96,6 +99,7 @@ impl Target {
 
     async fn execute(
         &self,
+        pins: &Pins,
         session: &str,
         document: Option<&str>,
         command: Value,
@@ -107,7 +111,7 @@ impl Target {
         if let Some(document) = document {
             params["document"] = json!(document);
         }
-        let done = native_parent::request("developer.execute", params, deadline).await.map_err(Failure::Action)?;
+        let done = pins.channel.request("developer.execute", params, deadline).await.map_err(Failure::Action)?;
         match done["error"].as_str() {
             Some(error) if done["stage"] == "target" => Err(Failure::Target(error.into())),
             Some(error) if done["stage"] == "document" => Err(Failure::Document(error.into())),
@@ -116,8 +120,8 @@ impl Target {
         }
     }
 
-    async fn context(&self, session: &str) -> Result<Value, Failure> {
-        let result = self.execute(session, None, json!({ "action": "context" }), PROBE).await?;
+    async fn context(&self, pins: &Pins, session: &str) -> Result<Value, Failure> {
+        let result = self.execute(pins, session, None, json!({ "action": "context" }), PROBE).await?;
         if !self.window.matches(&result["context"]) {
             return Err(Failure::Target("CodeNomad window or active session changed; inspect again".into()));
         }
@@ -213,11 +217,11 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
     let exact = explicit.as_ref().or_else(|| pin.as_ref().map(|pin| &pin.target));
     let is_exact = exact.is_some();
     let method = if inventory { "developer.targets" } else { "developer.status" };
-    let native =
-        match native_parent::request(method, exact.map_or_else(|| json!({}), Target::native_params), PROBE).await {
-            Ok(native) => native,
-            Err(error) => return unavailable(is_exact, Some(&error)),
-        };
+    let native = match pins.channel.request(method, exact.map_or_else(|| json!({}), Target::native_params), PROBE).await
+    {
+        Ok(native) => native,
+        Err(error) => return unavailable(is_exact, Some(&error)),
+    };
     let Some(target) = Target::ready(&native).filter(|target| exact.is_none_or(|exact| target == exact)) else {
         return unavailable(is_exact, None);
     };
@@ -225,9 +229,10 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
     if probe {
         let mut selected = json!({ "available": true, "nativeIdentity": target.native_identity, "runId": run });
         if inventory {
-            selected["windows"] = json!(inventory_windows(&native, &target, session).await);
+            selected["windows"] = json!(inventory_windows(pins, &native, &target, session).await);
         } else {
-            if explicit.is_none() && (pins.access(run, false).is_none() || target.context(session).await.is_err()) {
+            if explicit.is_none() && (pins.access(run, false).is_none() || target.context(pins, session).await.is_err())
+            {
                 return unavailable(false, None);
             }
             if let Some(instance) = &target.window.window_instance {
@@ -249,11 +254,11 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
     let action = command["action"].as_str().unwrap_or_default();
     let capture = action == "inspect" || action == "screenshot";
     let inspecting = action == "inspect";
-    let mut done = match target.execute(session, document, command, NATIVE).await {
+    let mut done = match target.execute(pins, session, document, command, NATIVE).await {
         Ok(done) => done,
         Err(error) => return error.response(is_exact),
     };
-    if capture && !target.still_available().await {
+    if capture && !target.still_available(pins).await {
         return unavailable(is_exact, None);
     }
     if inspecting {
@@ -294,7 +299,7 @@ fn inspection_document(target: &Target, done: &mut Value, document: Option<&str>
     Ok(captured)
 }
 
-async fn inventory_windows(native: &Value, target: &Target, session: &str) -> Vec<Value> {
+async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session: &str) -> Vec<Value> {
     let windows: Vec<_> = native["windows"]
         .as_array()
         .into_iter()
@@ -308,7 +313,7 @@ async fn inventory_windows(native: &Value, target: &Target, session: &str) -> Ve
         .collect();
     stream::iter(windows)
         .map(|(target, focused, open, title)| async move {
-            let context = match target.context(session).await {
+            let context = match target.context(pins, session).await {
                 Ok(done) => Some(done),
                 Err(Failure::Target(_)) if open => return None,
                 Err(_) => None,
