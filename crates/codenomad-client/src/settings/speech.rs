@@ -1,6 +1,6 @@
-//! Host speech settings (`config.server.speech`) normalization, patch construction, and capabilities.
+//! Host speech settings (`config.server.speech`, `server.soundProviders`) and capabilities.
 mod capabilities;
-mod patch;
+mod providers;
 #[cfg(test)]
 mod tests;
 mod voice_conversation;
@@ -8,25 +8,15 @@ mod voice_conversation;
 pub use capabilities::{
     SpeechCapabilities, SpeechCapabilitiesOutcome, SpeechPlaybackSupport, live_voice_consent_key,
     parse_speech_capabilities, read_desktop_voice_conversation_engine, read_speech_capabilities,
-    set_desktop_voice_conversation_engine, speech_playback_support, url_display_host,
+    set_desktop_voice_conversation_engine, speech_playback_support,
 };
-pub use patch::{
-    build_dir_save, build_speech_patch, normalize_speech_settings, speech_patch_confirmed,
-};
+pub use providers::{GEMINI_PROVIDER, OPENAI_PROVIDER, SYSTEM_PROVIDER, SoundKey, SoundProvider};
 pub use voice_conversation::{
-    VoiceConversationCapabilities, VoiceConversationConfig, VoiceConversationDraft,
-    VoiceConversationEngine, VoiceConversationProvider, VoiceConversationProviderCapabilities,
-    VoiceConversationProviderConfig, build_voice_conversation_patch,
-    normalize_voice_conversation_config, voice_conversation_patch_confirmed,
+    VoiceConversationCapabilities, VoiceConversationEngine, VoiceConversationProvider,
+    VoiceConversationProviderCapabilities,
 };
 
-use serde_json::{Map, Value};
-
-pub const DEFAULT_PROVIDER: &str = "openai-compatible";
-pub const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
-pub const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
-pub const DEFAULT_TTS_VOICE: &str = "alloy";
-
+use serde_json::Value;
 /// ECMAScript `String.prototype.trim()` whitespace (excludes U+0085 NEL, includes U+FEFF BOM).
 pub fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}')
@@ -104,95 +94,51 @@ impl SpeechTtsFormat {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpeechDirectionConfig {
-    pub has_api_key: bool,
-    pub base_url: Option<String>,
-    pub model: String,
-    pub model_inherited: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpeechSettings {
-    pub provider: String,
-    pub has_api_key: bool,
-    pub base_url: Option<String>,
-    pub stt_model: String,
-    pub tts_model: String,
-    pub tts_voice: String,
     pub playback_mode: SpeechPlaybackMode,
     pub tts_format: SpeechTtsFormat,
-    pub separate_providers: bool,
-    pub stt: SpeechDirectionConfig,
-    pub tts: SpeechDirectionConfig,
 }
 
-impl Default for SpeechSettings {
-    fn default() -> Self {
-        Self {
-            provider: DEFAULT_PROVIDER.to_owned(),
-            has_api_key: false,
-            base_url: None,
-            stt_model: DEFAULT_STT_MODEL.to_owned(),
-            tts_model: DEFAULT_TTS_MODEL.to_owned(),
-            tts_voice: DEFAULT_TTS_VOICE.to_owned(),
-            playback_mode: SpeechPlaybackMode::Streaming,
-            tts_format: SpeechTtsFormat::Mp3,
-            separate_providers: false,
-            stt: SpeechDirectionConfig {
-                has_api_key: false,
-                base_url: None,
-                model: DEFAULT_STT_MODEL.to_owned(),
-                model_inherited: true,
-            },
-            tts: SpeechDirectionConfig {
-                has_api_key: false,
-                base_url: None,
-                model: DEFAULT_TTS_MODEL.to_owned(),
-                model_inherited: true,
-            },
-        }
+/// The playback choices of `config.server.speech`.
+pub fn normalize_speech_settings(server_doc: Option<&Value>) -> SpeechSettings {
+    let field = |name: &str| server_doc?.get("speech")?.get(name)?.as_str();
+    SpeechSettings {
+        playback_mode: SpeechPlaybackMode::parse(field("playbackMode"))
+            .unwrap_or(SpeechPlaybackMode::Streaming),
+        tts_format: SpeechTtsFormat::parse(field("ttsFormat")).unwrap_or(SpeechTtsFormat::Mp3),
     }
 }
 
-/// An explicit API key entry paired with the endpoint displayed beside it at entry time,
-/// preventing concurrent server refreshes from re-pairing the typed key with another URL.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpeechKeyWrite {
-    pub api_key: String,
-    pub base_url: String,
+/// Whether a fresh server config snapshot shows every value of a `speech` / `soundProviders`
+/// patch. A key write is never confirmed: `hasApiKey` cannot tell which key is stored.
+pub fn speech_patch_confirmed(patch: &Value, snapshot: &Value) -> bool {
+    let Some(owners) = patch.as_object() else {
+        return false;
+    };
+    !owners.is_empty()
+        && owners
+            .iter()
+            .all(|(owner, want)| confirmed(want, snapshot.get(owner)))
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SpeechDirectionDraft {
-    pub clear_key: bool,
-    pub key_write: Option<SpeechKeyWrite>,
-    pub base_url: Option<String>,
-    pub model: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SpeechDraft {
-    pub separate_providers: Option<bool>,
-    pub shared_clear_key: bool,
-    pub shared_key_write: Option<SpeechKeyWrite>,
-    pub shared_base_url: Option<String>,
-    pub stt_model: Option<String>,
-    pub tts_model: Option<String>,
-    pub tts_voice: Option<String>,
-    pub playback_mode: Option<SpeechPlaybackMode>,
-    pub tts_format: Option<SpeechTtsFormat>,
-    pub stt: SpeechDirectionDraft,
-    pub tts: SpeechDirectionDraft,
+fn confirmed(want: &Value, have: Option<&Value>) -> bool {
+    match want {
+        Value::Null => have.is_none_or(Value::is_null),
+        Value::Object(fields) => fields.iter().all(|(key, want)| {
+            if key == "apiKey" {
+                let kept = have.and_then(|have| have.get("hasApiKey"));
+                want.is_null() && kept.and_then(Value::as_bool) != Some(true)
+            } else {
+                confirmed(want, have.and_then(|have| have.get(key)))
+            }
+        }),
+        other => have == Some(other),
+    }
 }
 
 fn non_empty_trimmed(value: Option<&Value>) -> Option<String> {
     let raw = value?.as_str()?;
     let trimmed = js_trim(raw);
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
-fn has_stored_key(map: &Map<String, Value>) -> bool {
-    map.get("hasApiKey").and_then(Value::as_bool) == Some(true)
-        || non_empty_trimmed(map.get("apiKey")).is_some()
 }

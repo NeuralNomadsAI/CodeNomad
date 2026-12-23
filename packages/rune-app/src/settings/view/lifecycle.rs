@@ -236,6 +236,8 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     )
                 });
                 let speech_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    s.speech.sound.shown =
+                        s.section == Section::Providers && s.confirm_close.is_none() && !s.closing;
                     s.speech.poll(
                         &mut prefs,
                         &wake,

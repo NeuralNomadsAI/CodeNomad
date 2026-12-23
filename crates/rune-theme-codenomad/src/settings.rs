@@ -39,7 +39,8 @@ pub use navigation::{compact_bar, compact_bar_in, nav};
 pub use picker::{SettingsPicker, SettingsSelect};
 pub use providers::{
     account_env_badge, account_picker_row, model_visibility_header, model_visibility_list,
-    model_visibility_row, model_visibility_toolbar, provider_card_header, tool_icon_button,
+    model_visibility_row, model_visibility_toolbar, provider_card_header, sound_provider_row,
+    tool_icon_button,
 };
 pub use remote::{
     refresh_icon_button, remote_address_card, remote_address_disclosure_toggle, remote_card_header,

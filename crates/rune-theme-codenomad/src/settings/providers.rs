@@ -18,6 +18,27 @@ pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El
         .build()
 }
 
+/// Sound provider row: name over its key state, actions after it.
+pub fn sound_provider_row(
+    row_key: String,
+    name: &str,
+    state: &str,
+    actions: impl IntoIterator<Item = El>,
+) -> El {
+    let title = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xxs)
+        .child(text(name).content_direction().wrap())
+        .child(text(state).text_role(TextRole::Small).wrap());
+    layout::action_row()
+        .justify_between()
+        .child(title)
+        .child(layout::action_row().justify_end().children(actions))
+        .key(row_key)
+}
+
 /// Provider "Active account" row: label on left, dropdown + compact icon buttons inline.
 pub fn account_picker_row(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
     let stacked = stacked_controls();

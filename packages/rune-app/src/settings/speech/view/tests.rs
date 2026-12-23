@@ -19,7 +19,8 @@ fn audit_prefs_voice_unsupported_capabilities_end_conversation_loading() {
         |s, cx| {
             chrome::render(cx, false, None, |_| {
                 crate::strings::with_locale("en", || {
-                    s.0.view(&s.1, true, &mut Vec::new(), |s: &mut Harness| &mut s.0)
+                    let speech: fn(&mut Harness) -> &mut Speech = |s| &mut s.0;
+                    s.0.view(&s.1, true, &mut Vec::new(), speech, |_, _| {})
                 })
             })
         },
@@ -46,41 +47,21 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
         let shared = Rc::new(RefCell::new(prefs));
         let mut speech = Speech::default();
         speech.cap_state = CapState::Loaded;
-        speech.cached_caps = Some(codenomad_client::settings::speech::SpeechCapabilities {
-            available: true,
-            configured: true,
-            provider: "openai-compatible".into(),
-            supports_stt: true,
-            supports_tts: true,
-            supports_streaming_tts: false,
-            base_url: None,
-            stt_model: "whisper-1".into(),
-            tts_model: "tts-1".into(),
-            tts_voice: "alloy".into(),
-            tts_formats: vec!["mp3".into()],
-            streaming_tts_formats: vec![],
-            supports_separate_providers: false,
-            separate_providers: false,
-            stt_configured: true,
-            tts_configured: true,
-            stt_base_url: None,
-            tts_base_url: None,
-            voice_conversation: Some(
-                codenomad_client::settings::speech::VoiceConversationCapabilities {
-                    gemini_live:
-                        codenomad_client::settings::speech::VoiceConversationProviderCapabilities {
-                            configured: true,
-                        },
-                    openai_realtime:
-                        codenomad_client::settings::speech::VoiceConversationProviderCapabilities {
-                            configured: false,
-                        },
-                },
-            ),
-            desktop_voice_conversation_engine: true,
-            desktop_live_voice_consents: Default::default(),
-            direct_call_conversations: false,
-        });
+        speech.cached_caps =
+            codenomad_client::settings::speech::parse_speech_capabilities(&serde_json::json!({
+                "available": true,
+                "configured": true,
+                "supportsStt": true,
+                "supportsTts": true,
+                "sttConfigured": true,
+                "ttsConfigured": true,
+                "desktopVoiceConversationEngine": true,
+                "voiceConversation": {"geminiLive": {"configured": true}},
+                "sttProvider": "openai",
+                "ttsProvider": "openai",
+                "soundProviders": [{"id": "openai", "name": "OpenAI", "key": "saved",
+                    "sttModel": "whisper-1", "ttsModel": "tts-1"}]
+            }));
         speech.device.loaded = true;
         {
             let _mic = platform::speech::capture::mock_capture(false, None);
@@ -141,11 +122,10 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
                 rune_theme_codenomad::settings::render(cx, s.dark, None, |_| {
                     crate::strings::with_locale("en", || {
                         let mut layers = Vec::new();
-                        let body =
-                            s.speech
-                                .view(&s.shared, true, &mut layers, |h: &mut Harness| {
-                                    &mut h.speech
-                                });
+                        let speech: fn(&mut Harness) -> &mut Speech = |h| &mut h.speech;
+                        let body = s
+                            .speech
+                            .view(&s.shared, true, &mut layers, speech, |_, _| {});
                         layout::with_overlays(body, layers)
                     })
                 })
@@ -171,7 +151,9 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             tree.contains("Dictation engine on this device"),
             "dark={dark}"
         );
-        assert!(tree.contains("API provider"), "dark={dark}");
+        assert!(tree.contains("OpenAI"), "dark={dark}");
+        assert!(rt.find("speech-open-providers").is_none(), "dark={dark}");
+        assert!(!tree.contains("API key"), "dark={dark}");
         assert!(tree.contains("Test API input"), "dark={dark}");
         assert!(tree.contains("Test playback"), "dark={dark}");
         assert!(tree.contains("Conversation"), "dark={dark}");

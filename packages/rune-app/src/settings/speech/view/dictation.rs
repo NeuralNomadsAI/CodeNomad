@@ -1,16 +1,19 @@
 //! Dictation card rendering and status helpers for Preferences → Voice.
-use super::super::{CapState, InfoTip, Speech, TestInputPhase};
 #[cfg(not(target_arch = "wasm32"))]
-use super::super::{Picker, device::DeviceEngine};
+use super::super::device::DeviceEngine;
+use super::super::{CapState, Card, InfoTip, Picker, Speech, TestInputPhase};
+use super::provider_choices;
 use crate::{
     platform,
     settings::preferences::{Preferences, behavior::GeneralToggle},
     strings::t,
 };
+use codenomad_client::settings::speech::SoundProvider;
 use rune::{El, col, text};
 use rune_theme_codenomad::{Space, TextRole, info_trigger, layout::Layout, settings as chrome};
 #[cfg(not(target_arch = "wasm32"))]
 use rune_theme_codenomad::{catalogue, layout};
+use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
 impl Speech {
@@ -92,6 +95,7 @@ impl Speech {
         &self,
         shared: &Rc<RefCell<Preferences>>,
         prefs: &Preferences,
+        active: bool,
         config_unavailable: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
@@ -129,78 +133,7 @@ impl Speech {
             .busy(pending)
             .key("behavior-showPromptVoiceInput");
 
-        // Hex runs on computers only; the system's engine shows where the device has one.
-        let api_row = || {
-            let engine_value = text(t("settings.speech.device.api"))
-                .text_role(TextRole::Small)
-                .key("speech-device-engine");
-            chrome::setting_row(t("settings.speech.device.engine"), engine_value)
-        };
-        let engine_row = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let shown = self.shown_engine();
-                let system = platform::speech::system_dictation();
-                let offers_system = system.is_some() || shown == DeviceEngine::System;
-                if cfg!(mobile) && !offers_system {
-                    api_row()
-                } else {
-                    let mut options =
-                        vec![(DeviceEngine::Api, t("settings.speech.device.api"), false)];
-                    if !cfg!(mobile) {
-                        let hex_key = self.device.hex_label_key();
-                        let disabled = hex_key != "settings.speech.device.hex";
-                        options.push((DeviceEngine::Hex, t(hex_key), disabled));
-                    }
-                    if offers_system {
-                        let label = t("settings.speech.device.system");
-                        options.push((DeviceEngine::System, label, system.is_none()));
-                    }
-                    let engine_options: Vec<&str> = options.iter().map(|option| option.1).collect();
-                    let disabled_flags: Vec<bool> = options.iter().map(|option| option.2).collect();
-                    let current_label = options
-                        .iter()
-                        .find(|option| option.0 == shown)
-                        .map(|option| option.1);
-                    let picker_disabled = !self.device.can_change();
-                    let engine_picker = chrome::build_stacked_picker(
-                        chrome::picker(
-                            "speech-device-engine",
-                            t("settings.speech.device.engine"),
-                            &engine_options,
-                        )
-                        .current(current_label)
-                        .disabled(picker_disabled)
-                        .disabled_options(&disabled_flags)
-                        .open(self.open_picker == Some(Picker::DeviceEngine) && !picker_disabled)
-                        .on_toggle(move |s: &mut S| {
-                            let sp = access(s);
-                            sp.open_picker = (sp.open_picker != Some(Picker::DeviceEngine))
-                                .then_some(Picker::DeviceEngine);
-                        })
-                        .on_close(move |s: &mut S| access(s).open_picker = None)
-                        .on_choose(move |s: &mut S, chosen, _| {
-                            let sp = access(s);
-                            sp.open_picker = None;
-                            let Some(wake) = sp.wake.clone() else {
-                                return;
-                            };
-                            if let Some(option) = options.iter().find(|option| option.1 == chosen) {
-                                sp.select_device_engine(option.0, &wake);
-                            }
-                        }),
-                        layers,
-                    );
-                    chrome::picker_row(t("settings.speech.device.engine"), None, engine_picker)
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                let _ = layers;
-                api_row()
-            }
-        };
-
+        let engine_row = self.engine_row(shared, prefs, active, layers, access);
         let (test_input_label, test_input_icon, test_input_disabled, test_input_busy) =
             match &self.test_input {
                 TestInputPhase::Idle => (
@@ -223,40 +156,19 @@ impl Speech {
                 ),
             };
         let test_input_shared = shared.clone();
-        let mut actions = chrome::trailing_action_row()
-            .child(
-                chrome::text_link_button(
-                    t("settings.voice.credentials.title"),
-                    false,
-                    move |s: &mut S, tx| {
-                        let sp = access(s);
-                        sp.credentials_open = true;
-                        let target = if sp.separate_supported() {
-                            "speech-separate-providers"
-                        } else {
-                            "speech-shared-api-key"
-                        };
-                        tx.scroll_into_view("speech-credentials");
-                        if tx.focus_visible() {
-                            tx.focus(target, true);
-                        }
-                    },
-                )
-                .key("speech-open-credentials"),
+        let mut actions = chrome::trailing_action_row().child(
+            chrome::icon_label_action(
+                test_input_icon,
+                test_input_label,
+                test_input_disabled,
+                move |s: &mut S, _| {
+                    let prefs = test_input_shared.borrow();
+                    access(s).toggle_test_input(&prefs);
+                },
             )
-            .child(
-                chrome::icon_label_action(
-                    test_input_icon,
-                    test_input_label,
-                    test_input_disabled,
-                    move |s: &mut S, _| {
-                        let prefs = test_input_shared.borrow();
-                        access(s).toggle_test_input(&prefs);
-                    },
-                )
-                .busy(test_input_busy)
-                .key("speech-test-input"),
-            );
+            .busy(test_input_busy)
+            .key("speech-test-input"),
+        );
         if toggle_failed {
             let retry_owner = shared.clone();
             actions = actions.child(
@@ -405,6 +317,11 @@ impl Speech {
             );
         }
 
+        if self.save_failed(prefs, Card::Dictation) {
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.speech.save.error",
+            )));
+        }
         if self.device.save_failed {
             card = card.child(rune_theme_codenomad::feedback::inline_error(t(
                 "settings.speech.device.failed",
@@ -430,6 +347,123 @@ impl Speech {
             )));
         }
         chrome::card(card.child(actions))
+    }
+
+    /// One choice for this device: a provider that transcribes, Hex on computers, or the
+    /// system's engine where the device has one.
+    fn engine_row<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        prefs: &Preferences,
+        active: bool,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> &mut Self,
+    ) -> El {
+        #[derive(Clone, PartialEq)]
+        enum Choice {
+            Provider(String),
+            /// A server without a provider list.
+            Api,
+            #[cfg(not(target_arch = "wasm32"))]
+            Device(DeviceEngine),
+        }
+        let caps = self.loaded_capabilities();
+        let chosen = caps.and_then(|caps| caps.stt_provider.clone());
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut options: Vec<(Choice, String, bool)> = match caps {
+            Some(caps) if !caps.sound_providers.is_empty() => {
+                provider_choices(caps, SoundProvider::transcribes)
+                    .into_iter()
+                    .map(|(id, label)| (Choice::Provider(id), label, false))
+                    .collect()
+            }
+            _ => vec![(
+                Choice::Api,
+                t("settings.speech.device.api").to_owned(),
+                false,
+            )],
+        };
+        let api = match &chosen {
+            Some(id) if caps.is_some_and(|c| !c.sound_providers.is_empty()) => {
+                Choice::Provider(id.clone())
+            }
+            _ => Choice::Api,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let current = {
+            let shown = self.shown_engine();
+            let system = platform::speech::system_dictation();
+            if !cfg!(mobile) {
+                let key = self.device.hex_label_key();
+                let disabled = key != "settings.speech.device.hex";
+                let choice = Choice::Device(DeviceEngine::Hex);
+                options.push((choice, t(key).to_owned(), disabled));
+            }
+            if system.is_some() || shown == DeviceEngine::System {
+                let label = t("settings.speech.device.system").to_owned();
+                let choice = Choice::Device(DeviceEngine::System);
+                options.push((choice, label, system.is_none()));
+            }
+            match shown {
+                DeviceEngine::Api => api,
+                engine => Choice::Device(engine),
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let current = api;
+        #[cfg(not(target_arch = "wasm32"))]
+        let device_ready = self.device.can_change();
+        #[cfg(target_arch = "wasm32")]
+        let device_ready = true;
+
+        let labels: Vec<&str> = options.iter().map(|option| option.1.as_str()).collect();
+        let flags: Vec<bool> = options.iter().map(|option| option.2).collect();
+        let current_label = options
+            .iter()
+            .find(|option| option.0 == current)
+            .map(|option| option.1.as_str());
+        let disabled = !active || !device_ready || prefs.speech.saving() || options.is_empty();
+        let open = self.open_picker == Some(Picker::DeviceEngine) && !disabled;
+        let owner = shared.clone();
+        let choices = options.clone();
+        let picker = chrome::build_stacked_picker(
+            chrome::picker(
+                "speech-device-engine",
+                t("settings.speech.device.engine"),
+                &labels,
+            )
+            .current(current_label)
+            .disabled(disabled)
+            .disabled_options(&flags)
+            .open(open)
+            .on_toggle(move |s: &mut S| {
+                access(s).open_picker = (!open).then_some(Picker::DeviceEngine);
+            })
+            .on_close(move |s: &mut S| access(s).open_picker = None)
+            .on_choose(move |s: &mut S, label, _| {
+                let sp = access(s);
+                sp.open_picker = None;
+                let Some((choice, ..)) = choices.iter().find(|option| option.1 == label) else {
+                    return;
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(wake) = sp.wake.clone() {
+                    let engine = match choice {
+                        Choice::Device(engine) => *engine,
+                        _ => DeviceEngine::Api,
+                    };
+                    sp.select_device_engine(engine, &wake);
+                }
+                if let Choice::Provider(id) = choice
+                    && chosen.as_deref() != Some(id)
+                {
+                    let patch = json!({"speech": {"sttProvider": id}});
+                    sp.save(&mut owner.borrow_mut(), Card::Dictation, patch);
+                }
+            }),
+            layers,
+        );
+        chrome::picker_row(t("settings.speech.device.engine"), None, picker)
     }
 }
 

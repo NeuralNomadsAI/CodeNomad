@@ -1,4 +1,4 @@
-//! Conversation engine polling, switching, retry, and provider save lifecycle.
+//! Conversation engine polling, switching and retry.
 use super::{
     EngineReply, VoiceConversation,
     storage::{
@@ -13,8 +13,7 @@ use crate::{
 use codenomad_client::{
     bounded,
     settings::speech::{
-        SpeechCapabilities, VoiceConversationEngine, build_voice_conversation_patch,
-        normalize_voice_conversation_config, read_desktop_voice_conversation_engine,
+        SpeechCapabilities, VoiceConversationEngine, read_desktop_voice_conversation_engine,
         set_desktop_voice_conversation_engine,
     },
 };
@@ -154,7 +153,6 @@ impl VoiceConversation {
             return;
         }
         self.engine_save_failed = false;
-        self.save_failed = false;
         let desktop_engine = !cfg!(target_arch = "wasm32")
             && caps.is_some_and(|c| c.desktop_voice_conversation_engine);
         if desktop_engine {
@@ -224,33 +222,5 @@ impl VoiceConversation {
         self.engine_save_failed = false;
         self.engine_loaded = false;
         self.flight = None;
-    }
-
-    pub(in crate::settings::speech) fn save(
-        &mut self,
-        prefs: &mut Preferences,
-        wake: Option<&Waker>,
-    ) {
-        let Some(provider) = self.engine.provider() else {
-            return;
-        };
-        let saved_config = normalize_voice_conversation_config(prefs.saved(Owner::Server));
-        let submitted = self.draft(provider).to_draft();
-        let Some(patch) =
-            build_voice_conversation_patch(provider, saved_config.provider(provider), &submitted)
-        else {
-            return;
-        };
-        let Some(wake) = wake
-            .cloned()
-            .or_else(|| prefs.window_wake.clone())
-            .or_else(|| prefs.main_wake.clone())
-        else {
-            return;
-        };
-        self.save_failed = false;
-        if prefs.start_speech_save(patch, &wake) {
-            self.pending_save = Some((provider, submitted));
-        }
     }
 }

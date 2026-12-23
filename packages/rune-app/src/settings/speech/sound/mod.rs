@@ -1,0 +1,185 @@
+//! Preferences › Providers › Sound: the server's registered sound providers.
+#[cfg(test)]
+mod tests;
+mod view;
+
+use codenomad_client::{
+    runtime::{SystemTime, UNIX_EPOCH},
+    settings::speech::{GEMINI_PROVIDER, OPENAI_PROVIDER, SoundKey, SoundProvider, js_trim},
+};
+use rune::TextEdit;
+use serde_json::{Map, Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::settings) enum Field {
+    Name,
+    BaseUrl,
+    Key,
+    SttModel,
+    TtsModel,
+    LiveModel,
+}
+
+impl Field {
+    const ALL: [Self; 6] = [
+        Self::Name,
+        Self::BaseUrl,
+        Self::Key,
+        Self::SttModel,
+        Self::TtsModel,
+        Self::LiveModel,
+    ];
+
+    fn json(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::BaseUrl => "baseUrl",
+            Self::Key => "apiKey",
+            Self::SttModel => "sttModel",
+            Self::TtsModel => "ttsModel",
+            Self::LiveModel => "liveModel",
+        }
+    }
+}
+
+/// The add or edit form, a snapshot of its provider taken when opened.
+pub(in crate::settings) struct Form {
+    pub(in crate::settings) id: String,
+    added: bool,
+    has_key: bool,
+    pub(in crate::settings) fields: [TextEdit; 6],
+    opened: [String; 6],
+}
+
+impl Form {
+    fn new(id: String, added: bool, has_key: bool, opened: [String; 6]) -> Self {
+        Self {
+            id,
+            added,
+            has_key,
+            fields: std::array::from_fn(|index| TextEdit::new(&opened[index])),
+            opened,
+        }
+    }
+
+    fn add() -> Self {
+        // Never a removed provider's id: a selection may still name it.
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis());
+        Self::new(
+            format!("custom-{millis:x}"),
+            true,
+            false,
+            Default::default(),
+        )
+    }
+
+    fn edit(provider: &SoundProvider) -> Self {
+        let opened = Field::ALL.map(|field| {
+            match field {
+                Field::Name => Some(&provider.name),
+                Field::BaseUrl => provider.base_url.as_ref(),
+                Field::Key => None,
+                Field::SttModel => provider.stt_model.as_ref(),
+                Field::TtsModel => provider.tts_model.as_ref(),
+                Field::LiveModel => provider.live_model.as_ref(),
+            }
+            .cloned()
+            .unwrap_or_default()
+        });
+        let has_key = provider.key == SoundKey::Saved;
+        Self::new(provider.id.clone(), false, has_key, opened)
+    }
+
+    fn compatible(&self) -> bool {
+        self.id != OPENAI_PROVIDER && self.id != GEMINI_PROVIDER
+    }
+
+    /// The fields of what this provider can do.
+    fn shows(&self, field: Field) -> bool {
+        match field {
+            Field::Name | Field::BaseUrl => self.compatible(),
+            Field::Key => true,
+            Field::SttModel | Field::TtsModel => self.id != GEMINI_PROVIDER,
+            Field::LiveModel => !self.compatible(),
+        }
+    }
+
+    fn value(&self, field: Field) -> &str {
+        js_trim(&self.fields[field as usize].text)
+    }
+
+    /// The saved key stays with the URL it was saved for.
+    fn keeps_key(&self) -> bool {
+        self.has_key && self.value(Field::BaseUrl) == self.opened[Field::BaseUrl as usize]
+    }
+
+    pub(in crate::settings) fn patch(&self) -> Option<Value> {
+        if self.compatible()
+            && (self.value(Field::Name).is_empty() || self.value(Field::BaseUrl).is_empty())
+        {
+            return None;
+        }
+        let mut entry = Map::new();
+        for field in Field::ALL.into_iter().filter(|field| self.shows(*field)) {
+            let value = self.value(field);
+            let changed = match field {
+                Field::Key => !value.is_empty(),
+                _ => value != self.opened[field as usize],
+            };
+            if changed {
+                entry.insert(field.json().into(), json!(value));
+            }
+        }
+        // A typed key is saved with the URL shown beside it.
+        if self.compatible() && entry.contains_key("apiKey") {
+            entry.insert("baseUrl".into(), json!(self.value(Field::BaseUrl)));
+        }
+        (!entry.is_empty()).then(|| json!({ "soundProviders": { &self.id: entry } }))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Removal {
+    Key,
+    Provider,
+}
+
+impl Removal {
+    fn patch(self, id: &str) -> Value {
+        let entry = match self {
+            Self::Key => json!({ "apiKey": null }),
+            Self::Provider => Value::Null,
+        };
+        json!({ "soundProviders": { id: entry } })
+    }
+}
+
+#[derive(Default)]
+pub(in crate::settings) struct Sound {
+    /// The Providers section is on screen; each host sets it before polling.
+    pub(in crate::settings) shown: bool,
+    pub(in crate::settings) open: bool,
+    pub(in crate::settings) form: Option<Form>,
+    /// A removal awaiting its second press.
+    confirm: Option<(String, Removal)>,
+    /// The open form closes once its save is confirmed.
+    pub(super) submitted: bool,
+}
+
+impl Sound {
+    pub(super) fn clear_secrets(&mut self) {
+        self.submitted = false;
+        if let Some(form) = &mut self.form {
+            form.fields[Field::Key as usize] = TextEdit::default();
+        }
+    }
+
+    /// Leaving the group drops what was typed.
+    pub(super) fn leave(&mut self) {
+        self.submitted = false;
+        self.form = None;
+        self.confirm = None;
+    }
+}

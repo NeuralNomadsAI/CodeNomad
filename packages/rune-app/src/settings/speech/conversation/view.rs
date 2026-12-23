@@ -1,5 +1,5 @@
 //! Conversation card rendering for Preferences → Voice.
-use super::super::{CapState, Picker, Speech};
+use super::super::{CapState, Card, Picker, Speech};
 use super::{
     VoiceConversation,
     storage::{current_origin, has_local_live_voice_consent},
@@ -10,12 +10,12 @@ use crate::{
     strings::t,
 };
 use codenomad_client::settings::speech::{
-    SpeechPlaybackSupport, VoiceConversationEngine, build_voice_conversation_patch, js_trim,
-    normalize_speech_settings, normalize_voice_conversation_config, speech_playback_support,
+    SoundKey, SpeechPlaybackSupport, VoiceConversationEngine, normalize_speech_settings,
+    speech_playback_support,
 };
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, TextRole, form_controls,
+    Space, form_controls,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -37,7 +37,10 @@ impl VoiceConversation {
         let server_failed = prefs.speech_server_failed();
         let unavailable = self.engine_read_failed || speech.cap_failed() || server_failed;
         let saving = prefs.speech.saving();
-        let config = normalize_voice_conversation_config(prefs.saved(Owner::Server));
+        let entry = self
+            .engine
+            .provider()
+            .and_then(|engine| caps?.sound_provider(engine.sound_provider()));
 
         let speech_saved = normalize_speech_settings(prefs.saved(Owner::Server));
         let status = if speech.cap_state() == CapState::Unsupported {
@@ -52,10 +55,9 @@ impl VoiceConversation {
             } else if !server_loaded {
                 t("settings.speech.status.loading")
             } else {
-                let pcfg = config.provider(provider);
-                if !pcfg.has_api_key {
+                if entry.is_none_or(|entry| entry.key == SoundKey::Missing) {
                     t("settings.voice.conversation.keyMissing")
-                } else if pcfg.model.is_none() {
+                } else if entry.is_some_and(|entry| entry.live_model.is_none()) {
                     t("settings.voice.conversation.modelMissing")
                 } else if !caps
                     .and_then(|c| c.voice_conversation)
@@ -192,132 +194,39 @@ impl VoiceConversation {
             )));
         }
 
-        if let Some(provider) = self.engine.provider()
-            && supported
-        {
-            let pcfg = config.provider(provider);
-            let draft = self.draft(provider);
+        if entry.is_some() && supported {
             let edit_disabled =
                 !active || saving || self.changing_engine || !server_loaded || unavailable;
-            let key_placeholder = (pcfg.has_api_key && !draft.clear_key)
-                .then(|| t("settings.voice.conversation.keySaved"));
-            let key_field = if let Some(ph) = key_placeholder {
-                layout::hinted_field(&draft.api_key, ph)
-            } else {
-                layout::literal_field(&draft.api_key)
-            }
-            .label(t("settings.speech.apiKey.title"))
-            .secure()
-            .revealed(false)
-            .autofill(rune::Autofill::Off)
-            .disabled(edit_disabled)
-            .on_edit(move |s: &mut S| &mut access(s).conversation.draft_mut(provider).api_key)
-            .on_change(move |s: &mut S, _| {
-                access(s).conversation.draft_mut(provider).clear_key = false;
-            });
-            let key_el =
-                form_controls::build_text_input(key_field).key("speech-conversation-api-key");
-
-            let model_el = form_controls::build_text_input(
-                layout::literal_field(&draft.model)
-                    .label(t("settings.voice.conversation.model"))
-                    .disabled(edit_disabled)
-                    .on_edit(move |s: &mut S| &mut access(s).conversation.draft_mut(provider).model)
-                    .on_change(move |s: &mut S, _| {
-                        access(s).conversation.draft_mut(provider).model_edited = true;
-                    }),
-            )
-            .key("speech-conversation-model");
-
-            let voice_el = form_controls::build_text_input(
-                layout::literal_field(&draft.voice)
+            let voice = form_controls::build_text_input(
+                layout::literal_field(&self.voice.edit)
                     .label(t("settings.voice.conversation.voice"))
                     .disabled(edit_disabled)
-                    .on_edit(move |s: &mut S| &mut access(s).conversation.draft_mut(provider).voice)
-                    .on_change(move |s: &mut S, _| {
-                        access(s).conversation.draft_mut(provider).voice_edited = true;
-                    }),
+                    .on_edit(move |s: &mut S| &mut access(s).conversation.voice.edit),
             )
             .key("speech-conversation-voice");
-
-            let mut fields = col()
-                .full_width()
-                .separate(Space::Xs)
-                .child(chrome::field_row(
-                    t("settings.speech.apiKey.title"),
-                    None,
-                    key_el,
-                ));
-
-            if pcfg.has_api_key && js_trim(&draft.api_key.text).is_empty() {
-                if draft.clear_key {
-                    fields = fields.child(
-                        chrome::end_aligned_actions().child(
-                            text(t("settings.speech.apiKey.clearPending"))
-                                .text_role(TextRole::Small)
-                                .role("status")
-                                .wrap(),
-                        ),
-                    );
-                } else {
-                    fields = fields.child(
-                        chrome::end_aligned_actions().child(
-                            chrome::text_link_button(
-                                t("settings.speech.apiKey.clearAction"),
-                                edit_disabled,
-                                move |s: &mut S, _| {
-                                    access(s).conversation.draft_mut(provider).clear_key = true;
-                                },
-                            )
-                            .key("speech-conversation-clear-key"),
-                        ),
-                    );
-                }
-            }
-
-            fields = fields
-                .child(chrome::field_row(
-                    t("settings.voice.conversation.model"),
-                    None,
-                    model_el,
-                ))
-                .child(chrome::field_row(
-                    t("settings.voice.conversation.voice"),
-                    None,
-                    voice_el,
-                ));
-
-            let dirty = build_voice_conversation_patch(provider, pcfg, &draft.to_draft()).is_some();
-            let save_shared = shared.clone();
-            let saving_provider = saving
-                && self
-                    .pending_save
-                    .as_ref()
-                    .is_some_and(|(p, _)| *p == provider);
-            let save_label = t(if saving_provider {
-                "settings.speech.save.saving"
-            } else {
-                "settings.speech.save.action"
-            });
-            card = card.child(fields);
-            if self.save_failed {
+            card = card.child(chrome::field_row(
+                t("settings.voice.conversation.voice"),
+                None,
+                voice,
+            ));
+            if speech.save_failed(prefs, Card::Conversation) {
                 card = card.child(rune_theme_codenomad::feedback::inline_error(t(
-                    "settings.voice.conversation.saveError",
+                    "settings.speech.save.error",
                 )));
             }
+            let save_shared = shared.clone();
             card = card.child(
                 chrome::trailing_action_row().child(
                     chrome::primary_action(
-                        save_label,
-                        !dirty || edit_disabled,
+                        t("settings.speech.save.action"),
+                        !self.voice.dirty() || edit_disabled,
                         move |s: &mut S| {
                             let sp = access(s);
-                            let wake = sp.wake.clone();
-                            sp.conversation
-                                .save(&mut save_shared.borrow_mut(), wake.as_ref());
+                            if let Some(patch) = sp.conversation.voice.patch("liveVoice") {
+                                sp.save(&mut save_shared.borrow_mut(), Card::Conversation, patch);
+                            }
                         },
                     )
-                    .busy(saving_provider)
                     .key("speech-conversation-save"),
                 ),
             );
