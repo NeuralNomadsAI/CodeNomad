@@ -232,7 +232,11 @@ impl DirectState {
             && let Some(existing) = next_threads[idx]
                 .messages
                 .iter()
-                .find(|m| m.sender == Sender::Agent && m.client_message_id.as_deref() == Some(cid))
+                .find(|m| {
+                    m.sender == Sender::Agent
+                        && m.client_message_id.as_deref() == Some(cid)
+                        && m.form.is_some() == input.form.is_some()
+                })
                 .cloned()
         {
             return Ok(PublishOutcome { thread: next_threads[idx].clone(), message: existing, deduplicated: true });
@@ -547,10 +551,12 @@ impl DirectState {
         }
         thread.needs_reply = recompute_needs_reply(&thread.messages);
         thread.unread_count = recompute_unread_count(thread);
-        let out = thread.clone();
-        self.persist(&next_threads)?;
+        let id = thread.id.clone();
+        let bytes = compact_to_budget(&mut next_threads, &id, self.write_budget_bytes)?;
+        self.persist_bytes(&bytes)?;
+        let out = next_threads.iter().find(|thread| thread.id == id).cloned();
         inner.threads = next_threads;
-        Ok(Some(out))
+        Ok(out)
     }
 
     /// Returns true if `message_id` in `thread_id` is still unread or awaiting a human reply

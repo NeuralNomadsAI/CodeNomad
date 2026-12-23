@@ -111,6 +111,8 @@ fn settle(app: &Shared, form: &str, status: FormStatus, answer: Option<Value>) {
     if status == FormStatus::Pending {
         return;
     }
+    // A larger answer stays in the conversation; the card still closes.
+    let answer = answer.filter(|answer| answer.to_string().len() <= MAX_FORM_BYTES);
     match app.direct.settle_form(form, status, answer) {
         Ok(Some(thread)) => routes::emit_thread_updated(app, &thread),
         Ok(None) => {}
@@ -212,6 +214,7 @@ pub async fn respond(
     })
     .await
     .map_err(|_| crate::error(Status::INTERNAL_SERVER_ERROR, "Question reply task failed"))??;
+    principal.live()?;
     app.direct.get_thread(thread).map_err(routes::map_store_error)
 }
 

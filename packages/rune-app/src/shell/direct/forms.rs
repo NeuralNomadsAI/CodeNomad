@@ -47,6 +47,7 @@ impl Forms {
                 (FormStatus::Answered | FormStatus::Cancelled, Some(index)) => {
                     self.pending.remove(index);
                     self.failed.remove(&card.id);
+                    self.drafts.retain(|(form, _), _| *form != card.id);
                 }
                 _ => {}
             }
@@ -84,6 +85,21 @@ impl Forms {
                 value,
                 preserved,
             );
+        }
+    }
+}
+
+/// A settled form never reopens: a response read before its answer may still show it waiting.
+pub(super) fn keep_settled(thread: &mut DirectThread, known: &DirectThread) {
+    let known: Vec<_> = known
+        .messages
+        .iter()
+        .filter_map(|m| m.form.as_ref())
+        .filter(|card| card.status != FormStatus::Pending)
+        .collect();
+    for card in thread.messages.iter_mut().filter_map(|m| m.form.as_mut()) {
+        if let Some(settled) = known.iter().find(|known| known.id == card.id) {
+            *card = (*settled).clone();
         }
     }
 }

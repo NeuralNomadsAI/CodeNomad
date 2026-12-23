@@ -98,7 +98,11 @@ fn a_question_is_answered_in_its_card_and_closes_when_settled() {
     rt.update(|s, _| {
         s.shell
             .direct
-            .apply_thread(question(FormStatus::Answered, Some(answer)))
+            .apply_thread(question(FormStatus::Answered, Some(answer)));
+        // A response read before the answer arrives last.
+        s.shell
+            .direct
+            .apply_thread(question(FormStatus::Pending, None));
     });
     settle(&mut rt);
     assert!(rt.find(submit).is_none());

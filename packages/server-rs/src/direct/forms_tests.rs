@@ -1,6 +1,6 @@
 use super::{
     forms,
-    model::{DirectThread, FormStatus},
+    model::{DirectThread, FormStatus, MAX_STORE_BYTES},
     tests::{FakeOpenCodeState, call_route, fixture},
 };
 use crate::{Shared, auth::Principal};
@@ -74,6 +74,18 @@ async fn a_native_question_is_answered_once_under_its_own_form() {
     let (code, _) = call_route(&app, Method::POST, &reply, principal, None, Some(answer.clone())).await;
     assert_eq!(code, Status::CONFLICT);
     assert_eq!(fake.form_calls.lock().unwrap().as_slice(), &[(Method::POST, "form_1".to_owned(), answer)]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_oversized_answer_still_closes_the_card() {
+    let (app, fake, _dir, server) = fixture().await;
+    observe(&app, &ask(&fake, "form_big"));
+    thread_where(&app, |t| status(t, "form_big") == Some(FormStatus::Pending)).await;
+    let answer = json!({ "q1": "x".repeat(MAX_STORE_BYTES) });
+    observe(&app, &json!({ "type": "form.replied", "data": { "id": "form_big", "answer": answer } }));
+    let thread = thread_where(&app, |t| status(t, "form_big") == Some(FormStatus::Answered)).await;
+    assert!(!thread.needs_reply);
     server.abort();
 }
 

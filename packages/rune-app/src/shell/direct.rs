@@ -336,7 +336,10 @@ impl Host {
         *rev = rev.wrapping_add(1);
     }
 
-    fn apply_thread(&mut self, thread: DirectThread) {
+    fn apply_thread(&mut self, mut thread: DirectThread) {
+        if let Some(known) = self.details.get(&thread.id) {
+            forms::keep_settled(&mut thread, known);
+        }
         let summary = summary_from_thread(&thread);
         if let Some(slot) = self.threads.iter_mut().find(|t| t.id == summary.id) {
             *slot = summary;
