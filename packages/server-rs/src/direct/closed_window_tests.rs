@@ -60,7 +60,14 @@ impl Drop for Harness {
 }
 
 async fn setup(name: &str, unrestricted: bool) -> Harness {
+    setup_scoped(name, unrestricted, "").await
+}
+
+/// `scope` is the authorized root below the test folder.
+async fn setup_scoped(name: &str, unrestricted: bool, scope: &str) -> Harness {
     let root = dunce::canonicalize(crate::shared::test_dir(name)).unwrap();
+    let allowed: PathBuf = root.components().chain(Path::new(scope).components()).collect();
+    fs::create_dir_all(&allowed).unwrap();
     let fake = Arc::new(FakeState::default());
 
     let fs_loc = fake.clone();
@@ -201,7 +208,7 @@ async fn setup(name: &str, unrestricted: bool) -> Harness {
         auth,
         0,
         root.clone(),
-        root.clone(),
+        allowed,
         unrestricted,
         settings,
         Value::Null,
@@ -298,7 +305,7 @@ async fn closed_windows_delivery_works_for_main_worktree_and_subfolders_without_
     for (sid, expected_dir) in [("ses_main", &main), ("ses_wt", &wt), ("ses_sub", &sub), ("ses_wt_sub", &wt_sub)] {
         // Automation probe + agent publish must succeed with no project open.
         let (probe_status, probe_body) =
-            call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": sid })).await;
+            call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": sid, "folders": true })).await;
         assert_eq!(probe_status, Status::OK, "direct-probe for {sid}: {probe_body}");
         assert_eq!(probe_body["result"]["available"], true);
 
@@ -435,11 +442,14 @@ async fn closed_windows_delivery_works_for_main_worktree_and_subfolders_without_
 
     // Memory and quota probes also succeed with no project open.
     for mode in ["memory-probe", "quota-probe"] {
-        let (st, body) = call_automation(&h.app, json!({ "mode": mode, "sessionID": "ses_wt" })).await;
+        let (st, body) = call_automation(&h.app, json!({ "mode": mode, "sessionID": "ses_wt", "folders": true })).await;
         assert_eq!(st, Status::OK, "{mode}: {body}");
         assert_eq!(body["result"]["available"], true);
         assert_eq!(body["result"]["open"], false);
     }
+    // A plugin that does not rank folder answers is told this server does not own the session.
+    let (_, body) = call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": "ses_wt" })).await;
+    assert_eq!(body["owned"], false);
 
     // No workspace record was implicitly registered.
     assert!(h.app.inner.lock().unwrap().workspaces.is_empty());
@@ -492,7 +502,7 @@ async fn closed_windows_rejects_deleted_folder_and_out_of_scope_session_in_restr
 
     // Session outside authorized root in restricted mode must be refused on probe, publish, and send_guarded.
     let (probe_status, probe_body) =
-        call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": "ses_outside" })).await;
+        call_automation(&h.app, json!({ "mode": "direct-probe", "sessionID": "ses_outside", "folders": true })).await;
     assert_eq!(probe_status, Status::NOT_FOUND);
     assert_eq!(probe_body["owned"], false);
     assert!(bridge(&h.app, "direct-publish", "ses_outside", Some(json!({ "text": "nope" }))).await.is_err());
@@ -866,5 +876,18 @@ async fn deliver_reply_waits_for_codenomad_plugin_readiness_before_posting_promp
 
     stop_responder.cancel();
     let _ = responder.await;
+    let _ = fs::remove_dir_all(&h.root);
+}
+
+#[tokio::test]
+async fn a_checkout_above_the_authorized_root_is_clamped_to_the_folder() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_scoped("direct-closed-clamp", false, "repo/packages").await;
+    let (_, _, sub, _) = init_repo_with_worktree(&h.root);
+    let owned = crate::worktrees::ownership::resolve_standalone_checked(&h.app, &sub.to_string_lossy(), false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(owned.checkout, sub);
     let _ = fs::remove_dir_all(&h.root);
 }

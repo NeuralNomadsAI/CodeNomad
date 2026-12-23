@@ -376,10 +376,7 @@ pub async fn deliver_reply(
         Some(endpoint) => endpoint,
         None => {
             let deadline = tokio::time::Instant::now() + crate::opencode::daemon::TIMEOUT;
-            let endpoint =
-                app.native.acquire(deadline).await.map_err(|_| "OpenCode service is unavailable".to_owned())?;
-            app.prepare_extensions(&endpoint).await;
-            endpoint
+            app.native.acquire(deadline).await.map_err(|_| "OpenCode service is unavailable".to_owned())?
         }
     };
     let (_, _, record) = verify_owned_session_at(app, &endpoint, &thread.target.session_id)

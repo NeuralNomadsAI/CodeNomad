@@ -78,7 +78,7 @@ async function probeOwner(operation: "quota-retry" | "memory-context" | "memory-
   for (let index = 0; index < active.length; index += PROBE_CONCURRENCY) {
     signal?.throwIfAborted()
     const batch = active.slice(index, index + PROBE_CONCURRENCY)
-    const probes = await Promise.allSettled(batch.map(registration => callBridge(registration, { mode, sessionID }, timeout, signal)))
+    const probes = await Promise.allSettled(batch.map(registration => callBridge(registration, { mode, sessionID, folders: true }, timeout, signal)))
     signal?.throwIfAborted()
     for (const [i, probe] of probes.entries()) {
       if (probe.status === "rejected") return "unreadable"

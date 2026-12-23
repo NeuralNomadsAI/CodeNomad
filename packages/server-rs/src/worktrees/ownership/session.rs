@@ -8,32 +8,20 @@ use super::{Owned, git_discovery, resolve_session_ownership};
 use crate::{App, Workspace};
 
 fn lexically_admitted_standalone(scope: &Path, directory: &str) -> bool {
-    if !crate::fs_util::paths::workspace_absolute(directory) {
-        return false;
-    }
-    if !scope.as_os_str().is_empty() {
-        let dir_is_unc = crate::fs_util::paths::unc_share_absolute(directory);
-        let scope_is_unc = scope.to_str().is_some_and(crate::fs_util::paths::unc_share_absolute);
-        if (dir_is_unc || !scope_is_unc) && !crate::fs_util::paths::under(scope, Path::new(directory)) {
-            return false;
-        }
-    }
-    true
+    use crate::fs_util::paths::{local_absolute, unc_share_absolute, under};
+    // A UNC scope also admits a mapped-drive alias, confined by the canonical check. Everything else, an empty
+    // scope included, goes through `under`, which refuses a network share no open project anchors.
+    let alias = scope.to_str().is_some_and(unc_share_absolute) && local_absolute(directory);
+    alias || under(scope, Path::new(directory))
 }
 
 fn canonical_in_scope(scope: &Path, real: PathBuf) -> Option<PathBuf> {
-    if !real.is_dir() {
-        return None;
-    }
-    if scope.as_os_str().is_empty() {
-        real.to_str().is_some_and(crate::fs_util::paths::workspace_absolute).then_some(real)
-    } else {
-        crate::fs_util::paths::under(scope, &real).then_some(real)
-    }
+    (real.is_dir() && crate::fs_util::paths::under(scope, &real)).then_some(real)
 }
 
 /// Canonicalizes an existing session directory under `scope` without needing an open workspace.
-/// Refuses out-of-scope, nonexistent, non-directory, device, verbatim, and foreign UNC paths.
+/// Refuses out-of-scope, nonexistent, non-directory, device and verbatim paths, foreign UNC paths, and with an
+/// empty scope every network share.
 pub(crate) fn canonical_standalone(scope: &Path, directory: &str) -> Option<PathBuf> {
     if !lexically_admitted_standalone(scope, directory) {
         return None;
@@ -74,6 +62,8 @@ pub(crate) async fn resolve_standalone_checked(app: &App, directory: &str, stric
         Err(()) if strict => return Err(()),
         Err(()) => git_discovery::repository_root(&physical).await,
     };
+    // Like `fence::checkout_root`, never above the authorized root.
+    let checkout = if crate::fs_util::paths::under(&app.scope, &checkout) { checkout } else { physical.clone() };
     Ok(Some(Owned { directory: physical.to_string_lossy().into_owned(), checkout }))
 }
 
@@ -164,4 +154,17 @@ pub(crate) async fn resolve_session_target(app: &App, directory: &str) -> Option
 
 pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Option<String> {
     resolve_session_target(app, directory).await.map(|(_, owned)| owned.directory)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// A conversation on a network share needs its project open.
+    #[test]
+    fn an_empty_scope_admits_no_network_share() {
+        let anywhere = Path::new("");
+        assert!(lexically_admitted_standalone(anywhere, r"C:\Work\project"));
+        assert!(!lexically_admitted_standalone(anywhere, r"\\host\share\project"));
+    }
 }

@@ -7,7 +7,7 @@ async fn probe(app: &Shared, mode: &str, session: &str) -> (Status, Value) {
     let request = Request::post(PATH)
         .header("content-type", "application/json")
         .header("x-codenomad-automation-token", app.bridge_token.as_ref().unwrap())
-        .body(Body::from(json!({"mode":mode, "sessionID":session}).to_string()))
+        .body(Body::from(json!({"mode":mode, "sessionID":session, "folders":true}).to_string()))
         .unwrap();
     let response = handle(State(app.clone()), request).await;
     let status = response.status();

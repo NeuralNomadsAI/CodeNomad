@@ -130,7 +130,13 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
             if !crate::opencode::valid_id(id) || id.len() > limit {
                 return invalid();
             }
-            match probe_owner(&app, id).await {
+            // Only a plugin that sends `folders` ranks an open project above a folder; an older one would report a
+            // conflict between the two.
+            let claim = probe_owner(&app, id).await.map(|claim| match claim {
+                Claim::Folder if body["folders"] != true => Claim::Nobody,
+                claim => claim,
+            });
+            match claim {
                 Some(Claim::Project) => result(json!({"available":true})),
                 // The plugin prefers a backend that has the project open over this one.
                 Some(Claim::Folder) => result(json!({"available":true,"open":false})),
@@ -174,15 +180,13 @@ enum Claim {
 
 /// Only a verified absence can exclude this backend when another backend claims the session.
 async fn probe_owner(app: &Shared, id: &str) -> Option<Claim> {
-    let endpoint = match app.native.endpoint() {
-        Some(endpoint) => endpoint,
-        None => {
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            app.native.acquire(deadline).await.ok()?
-        }
-    };
+    // Attach and location read end before the plugin's shortest probe timeout (5 s).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    // A probe never starts OpenCode: with none running, no conversation is at work here.
+    let Some(endpoint) = app.native.attach_running(deadline).await.ok()? else { return Some(Claim::Nobody) };
     let revision = app.session_placement_snapshot();
-    let claim = match crate::opencode::session_location_at(app, &endpoint, id).await {
+    let location = crate::opencode::session_location_at(app, &endpoint, id);
+    let claim = match tokio::time::timeout_at(deadline, location).await.ok()? {
         Ok(Some(directory)) => {
             if owned(app, &directory, true).await? {
                 Claim::Project

@@ -882,3 +882,23 @@ async fn service_and_update_enforce_fastify_1mib_limit_reject_3xx_reload_and_hon
     daemon.abort();
     let _ = fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn an_ownership_probe_never_starts_opencode() {
+    let dir = scratch("probe-never-starts");
+    let cli = write_fake_cli(&dir, "opencode-probe", "2.5.0");
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), "stopped\n").unwrap();
+    fs::write(dir.join("config").join("service.json"), r#"{"password":"secret"}"#).unwrap();
+    let (app, _router) = test_app(&dir, &cli);
+    let request = axum::extract::Request::post(crate::automation::PATH)
+        .header("content-type", "application/json")
+        .header("x-codenomad-automation-token", app.bridge_token.as_ref().unwrap())
+        .body(axum::body::Body::from(json!({"mode":"direct-probe", "sessionID":"ses_probe"}).to_string()))
+        .unwrap();
+    let response = crate::automation::handle(axum::extract::State(app.clone()), request).await;
+    assert_eq!(response.status(), Status::NOT_FOUND);
+    assert!(app.native.endpoint().is_none());
+    assert!(!dir.join("start.log").exists());
+    let _ = fs::remove_dir_all(dir);
+}
