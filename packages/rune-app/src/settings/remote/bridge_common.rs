@@ -1,4 +1,4 @@
-//! Shared flight guards, display helpers, and state classifiers for host-only Direct bridge
+//! Shared flight guards, display helpers, and state classifiers for Direct bridge
 //! disclosures (Discord and Slack) inside Settings -> Remote Access.
 use super::Preferences;
 use crate::backend::Backend;

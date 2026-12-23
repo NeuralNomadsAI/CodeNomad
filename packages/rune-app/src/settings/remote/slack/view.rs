@@ -1,4 +1,4 @@
-//! View builder for the host-only native Slack bridge disclosure inside Settings -> Remote Access.
+//! View builder for the native Slack bridge disclosure inside Settings -> Remote Access.
 use super::{
     Action, Confirm, Preferences, Remote, SlackBridge, bridge_state,
     channels_view::channel_picker_label,
@@ -159,7 +159,7 @@ impl SlackBridge {
             move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = refresh_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.slack.explicit_refresh(&prefs, &backend, wake);
@@ -349,7 +349,7 @@ impl SlackBridge {
                 .confirm_danger(t("remoteControl.slack.app.remove"), move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = delete_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
+                    if let Some(backend) = state.active_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
                         state
@@ -413,7 +413,7 @@ impl SlackBridge {
                 }
                 let Some(state) = access(s) else { return };
                 let prefs = submit_bot_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.slack.submit_tokens(&prefs, &backend, wake);
@@ -439,7 +439,7 @@ impl SlackBridge {
                 }
                 let Some(state) = access(s) else { return };
                 let prefs = submit_app_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.slack.submit_tokens(&prefs, &backend, wake);
@@ -466,7 +466,7 @@ impl SlackBridge {
                         move |s: &mut S| {
                             let Some(state) = access(s) else { return };
                             let prefs = save_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
+                            if let Some(backend) = state.active_backend(&prefs).cloned()
                                 && let Some(wake) =
                                     prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                             {
@@ -494,7 +494,7 @@ impl SlackBridge {
             .on_toggle(move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = enable_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.slack.start(
@@ -521,7 +521,7 @@ impl SlackBridge {
         .on_toggle(move |s: &mut S| {
             let Some(state) = access(s) else { return };
             let prefs = auto_shared.borrow();
-            if let Some(backend) = state.local_backend(&prefs).cloned()
+            if let Some(backend) = state.active_backend(&prefs).cloned()
                 && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
             {
                 state.slack.start(
@@ -596,7 +596,7 @@ impl SlackBridge {
                     Some(chosen_id.to_owned())
                 };
                 let prefs = pick_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.slack.start(

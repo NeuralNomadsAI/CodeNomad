@@ -1,4 +1,4 @@
-//! State model for the host-only native Telegram bridge card inside Settings -> Remote Access.
+//! State model for the native Telegram bridge card inside Settings -> Remote Access.
 mod chats_view;
 mod sync;
 mod threads_view;
@@ -345,6 +345,12 @@ impl TelegramBridge {
         self.status_verified && self.status.is_some() && !self.busy()
     }
 
+    pub(super) fn awaits_pairing(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|s| s.active_pairing.is_some())
+    }
+
     #[cfg(test)]
     pub(super) fn is_hidden(&self) -> bool {
         self.hidden_unavailable && !self.busy()
@@ -376,12 +382,10 @@ pub(super) fn error_key_for_config(err: telegram::Error, had_token: bool) -> &'s
         telegram::Error::Invalid if had_token => "remoteControl.telegram.error.invalidToken",
         telegram::Error::Invalid => "remoteControl.telegram.error.invalidRequest",
         telegram::Error::BadGateway => "remoteControl.telegram.error.verifyFailed",
-        telegram::Error::Unauthorized | telegram::Error::Forbidden => {
-            "remoteControl.telegram.error.hostOnly"
-        }
-        telegram::Error::NotFound | telegram::Error::Unavailable => {
-            "remoteControl.telegram.error.saveFailed"
-        }
+        telegram::Error::Unauthorized
+        | telegram::Error::Forbidden
+        | telegram::Error::NotFound
+        | telegram::Error::Unavailable => "remoteControl.telegram.error.saveFailed",
     }
 }
 
@@ -389,11 +393,9 @@ pub(super) fn error_key_for_action(err: telegram::Error) -> &'static str {
     match err {
         telegram::Error::Invalid => "remoteControl.telegram.error.invalidRequest",
         telegram::Error::BadGateway => "remoteControl.telegram.error.verifyFailed",
-        telegram::Error::Unauthorized | telegram::Error::Forbidden => {
-            "remoteControl.telegram.error.hostOnly"
-        }
-        telegram::Error::NotFound | telegram::Error::Unavailable => {
-            "remoteControl.telegram.error.actionFailed"
-        }
+        telegram::Error::Unauthorized
+        | telegram::Error::Forbidden
+        | telegram::Error::NotFound
+        | telegram::Error::Unavailable => "remoteControl.telegram.error.actionFailed",
     }
 }

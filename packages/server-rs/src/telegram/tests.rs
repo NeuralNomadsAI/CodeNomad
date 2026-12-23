@@ -584,20 +584,19 @@ pub(super) async fn call_tg_route(
 }
 
 #[tokio::test]
-async fn config_verifies_token_masks_secret_never_leaks_and_blocks_remote_callers() {
+async fn config_verifies_token_masks_secret_never_leaks_and_serves_paired_servers() {
     let h = setup("tg-config").await;
     let principal = Principal(CancellationToken::new());
 
-    // 1. Path classification and host-only remote gate invariants.
+    // 1. Path classification and remote catalog.
     assert!(crate::auth_types::is_telegram_path("/api/telegram/status"));
     assert!(crate::auth_types::is_telegram_path("/api/%74elegram/config;v=1"));
     assert!(!crate::auth_types::is_telegram_path("/api/direct/threads"));
-    assert!(!crate::auth::remote::in_catalog(&Method::GET, "/api/telegram/status"));
-    assert!(!crate::auth::remote::is_server_admin_route(&Method::GET, "/api/telegram/status"));
+    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/telegram/status"));
 
-    // 2. Relayed server header is refused with no-store.
+    // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_tg_route(&h.app, Method::GET, "/api/telegram/status", principal.clone(), true, None).await;
-    assert_eq!(st, Status::NOT_FOUND);
+    assert_eq!(st, Status::OK);
     assert_eq!(cc.as_deref(), Some("no-store"));
 
     // 3. Invalid token rejected by getMe is never persisted and never echoed in error body.

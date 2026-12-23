@@ -78,7 +78,7 @@ pub(crate) fn is_slack_path(path: &str) -> bool {
     is_api_segment_path(path, "slack")
 }
 
-/// Apply no-store to every host-only messaging bridge administration path.
+/// Apply no-store to every messaging bridge administration path.
 pub(crate) fn is_bridge_path(path: &str) -> bool {
     is_telegram_path(path) || is_discord_path(path) || is_slack_path(path)
 }

@@ -375,11 +375,24 @@ impl Remote {
             .or_else(|| status.direct_origins.first().map(String::as_str))
     }
 
+    /// A saved server sends this window no events, so a code redeemed in the messaging app
+    /// is found by rechecking while it is active.
+    fn awaits_saved_bridge_pairing(&self) -> bool {
+        !self.server.is_local()
+            && (self.telegram.awaits_pairing()
+                || self.discord.awaits_pairing()
+                || self.slack.awaits_pairing())
+    }
+
     fn sync_status_poll(&mut self, wake: &Waker) {
         let status = self.snapshot.as_ref().map(|(status, _)| status);
         let connecting = self.starting.is_some() || status.is_some_and(|s| s.state.is_connecting());
         let link_id = self.pairing.as_ref().and_then(|p| p.pairing.id.as_ref());
-        if !connecting && !status.is_some_and(|s| s.enabled) && link_id.is_none() {
+        if !connecting
+            && !status.is_some_and(|s| s.enabled)
+            && link_id.is_none()
+            && !self.awaits_saved_bridge_pairing()
+        {
             self.recheck = None;
             self.consecutive_poll_errors = 0;
             return;
@@ -391,7 +404,7 @@ impl Remote {
         let (out, ready) = bounded(1);
         self.recheck = Some((cancel, ready));
         let mut delay = connecting_poll_delay(self.consecutive_poll_errors);
-        if !connecting {
+        if !connecting && !self.awaits_saved_bridge_pairing() {
             delay = delay.max(Duration::from_secs(15));
         }
         let wake = wake.clone();

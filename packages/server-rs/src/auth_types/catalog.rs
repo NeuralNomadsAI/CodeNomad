@@ -75,6 +75,11 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("GET",r"^/api/workspaces/[^/]+/service-usage(?:/(?:owner|cache))?$"),
     ("GET",r"^/api/direct/threads(?:/dth_[A-Za-z0-9_-]{1,60})?$"),
     ("POST",r"^/api/direct/threads/dth_[A-Za-z0-9_-]{1,60}/(?:replies|read)$"),
+    ("GET",r"^/api/(?:telegram|discord|slack)/status$"),
+    ("PUT DELETE",r"^/api/(?:telegram|discord|slack)/(?:config|bindings/dth_[A-Za-z0-9_-]{1,60})$"),
+    ("POST DELETE",r"^/api/(?:telegram|discord|slack)/pairing$"),
+    ("DELETE",r"^/api/(?:telegram/chats|(?:discord|slack)/channels)/[^/]+$"),
+    ("POST",r"^/api/(?:telegram|discord|slack)/test$"),
 ].into_iter().map(|(method,path)|(method,Regex::new(path).unwrap())).collect()
 });
 

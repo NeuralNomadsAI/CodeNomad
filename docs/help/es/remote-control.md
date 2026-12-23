@@ -128,13 +128,13 @@ El puente nativo de Telegram refleja hilos de Direct en ambos sentidos entre Cod
 
 Use **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier otro bot o retransmisor de Telegram: Telegram solo permite un consumidor `getUpdates` activo por token de bot y mantener este bot independiente evita conflictos de enrutamiento.
 
-1. En el host local, abra **Ajustes → Acceso remoto → Telegram**.
+1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Telegram**.
 2. Elija **Abrir BotFather** para crear un bot dedicado con `/newbot` (o reutilice un bot dedicado existente), pegue el token en **Token del bot** y elija **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo (protegido mediante Windows DPAPI en Windows, el Llavero de inicio de sesión en macOS o permisos `0600` solo para el propietario en Linux) y limpia el campo de inmediato.
 3. Elija **Crear código de vinculación** y luego escanee el código QR, elija **Abrir en Telegram** o envíe el comando `/pair <CODE>` generado a su bot desde una cuenta personal de Telegram. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
 4. En **Hilos Direct vinculados**, elija un **Hilo Direct**, mantenga activado **Crear tema dedicado de Telegram** para aislar cada agente en su propio tema privado con nombre y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la recepción y **Abrir tema** para abrir directamente ese tema en Telegram; el puente muestra **Listo** una vez vinculado y activo.
 5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **Chat predeterminado**, administrar chats vinculados, **Reemplazar token** o eliminar el bot.
 
-La administración del puente de Telegram es **solo local en el host** (`/api/telegram/*` está bloqueado para clientes remotos vinculados). Cada chat vinculado solo acepta respuestas del usuario de Telegram que canjeó su código. Las respuestas dentro de un tema dedicado, las respuestas directas y los botones de opción regresan a la sesión propietaria; las respuestas cruzadas entre temas y los mensajes simples ambiguos fallan de forma segura hasta que responda a un mensaje concreto.
+Cada chat vinculado solo acepta respuestas del usuario de Telegram que canjeó su código. Las respuestas dentro de un tema dedicado, las respuestas directas y los botones de opción regresan a la sesión propietaria; las respuestas cruzadas entre temas y los mensajes simples ambiguos fallan de forma segura hasta que responda a un mensaje concreto.
 
 Los permisos, formularios nativos y puertas humanas de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Abra **Avanzado** y elija **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.
 
@@ -142,22 +142,22 @@ Los permisos, formularios nativos y puertas humanas de Wayfinder permanecen en C
 
 El puente nativo de Discord refleja de forma bidireccional los hilos Direct entre CodeNomad y mensajes directos o canales privados de Discord vinculados mediante Discord Gateway v10 sin ningún webhook público.
 
-1. En el host local, abra **Ajustes → Acceso remoto → Discord**.
+1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Discord**.
 2. Elija **Abrir Discord Developer Portal** para crear un bot dedicado de Discord, pegue su token en **Token del bot** y elija **Verificar y guardar**. CodeNomad verifica el token con Discord antes de guardarlo (Windows DPAPI, llavero de sesión de macOS o permisos `0600` en Linux) y limpia el campo de inmediato.
 3. Elija **Crear código de vinculación**, copie el comando `!pair <CODE>` con **Copiar comando** y envíelo en un mensaje directo o canal privado con el bot. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
 4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct** y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.
 5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **Canal predeterminado**, gestionar canales vinculados, **Reemplazar token** o elegir **Eliminar bot**.
 
-La administración del puente de Discord es **exclusiva del host local** (`/api/discord/*` está bloqueado para clientes remotos vinculados). Los permisos, formularios nativos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Discord. Abra **Avanzado** y elija **Desvincular** o **Eliminar bot** para revocar el acceso de inmediato.
+Los permisos, formularios nativos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Discord. Abra **Avanzado** y elija **Desvincular** o **Eliminar bot** para revocar el acceso de inmediato.
 
 ## Puente de Slack {#slack-bridge}
 
 El puente nativo de Slack refleja de forma bidireccional los hilos Direct entre CodeNomad y mensajes directos de Slack vinculados mediante Socket Mode sin ningún webhook público ni puerto expuesto.
 
-1. En el host local, abra **Ajustes → Acceso remoto → Slack**.
+1. En el host o en un dispositivo vinculado, abra **Ajustes → Acceso remoto → Slack**.
 2. Elija **Abrir Slack Apps** para crear una app de Slack con Socket Mode activado, pegue su **Token del bot (xoxb-)** y su **Token de aplicación (xapp-)** y elija **Verificar y guardar**. CodeNomad verifica ambos tokens con Slack antes de guardarlos (Windows DPAPI, llavero de sesión de macOS o permisos `0600` en Linux) y limpia ambos campos de inmediato.
 3. Elija **Crear código de vinculación**, copie el comando `pair <CODE>` con **Copiar comando** y envíelo en un mensaje directo a la app de Slack. Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
 4. En **Hilos Direct vinculados**, seleccione un **Hilo Direct**, mantenga activado **Crear hilo dedicado de Slack** para aislar cada agente en su propio hilo de Slack y elija **Vincular hilo**. Use **Enviar prueba** para comprobar la entrega; el puente muestra **Listo** una vez vinculado y activo.
 5. Opcional: abra **Avanzado** para pausar o activar el puente, activar **Reflejar automáticamente nuevos hilos directos**, elegir un **MD predeterminado**, gestionar mensajes directos de Slack vinculados, **Reemplazar tokens** o elegir **Eliminar app**.
 
-La administración del puente de Slack es **exclusiva del host local** (`/api/slack/*` está bloqueado para clientes remotos vinculados). Los permisos, formularios nativos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Slack. Abra **Avanzado** y elija **Desvincular** o **Eliminar app** para revocar el acceso de inmediato.
+Los permisos, formularios nativos y puertas Wayfinder permanecen en CodeNomad y no se pueden aprobar desde Slack. Abra **Avanzado** y elija **Desvincular** o **Eliminar app** para revocar el acceso de inmediato.

@@ -42,10 +42,10 @@ impl Remote {
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 if is_local {
                     self.direct.poll(prefs, Some(backend), wake);
-                    self.telegram.poll(prefs, Some(backend), wake);
-                    self.discord.poll(prefs, Some(backend), wake);
-                    self.slack.poll(prefs, Some(backend), wake);
                 }
+                self.telegram.poll(prefs, Some(backend), wake);
+                self.discord.poll(prefs, Some(backend), wake);
+                self.slack.poll(prefs, Some(backend), wake);
             }
             return true;
         }
@@ -76,17 +76,17 @@ impl Remote {
             self.owner_auth_gen = auth_gen;
             if is_local {
                 self.direct.on_unverified();
-                self.telegram.on_unverified();
-                self.discord.on_unverified();
-                self.slack.on_unverified();
             }
+            self.telegram.on_unverified();
+            self.discord.on_unverified();
+            self.slack.on_unverified();
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
             if is_local {
                 self.direct.refresh(prefs, backend, wake);
-                self.telegram.refresh(prefs, backend, wake);
-                self.discord.refresh(prefs, backend, wake);
-                self.slack.refresh(prefs, backend, wake);
             }
+            self.telegram.refresh(prefs, backend, wake);
+            self.discord.refresh(prefs, backend, wake);
+            self.slack.refresh(prefs, backend, wake);
             changed = true;
         }
         if self.drain_detached_mutations() {
@@ -103,9 +103,12 @@ impl Remote {
         }
         if is_local {
             changed |= self.direct.poll(prefs, backend, wake);
-            changed |= self.telegram.poll(prefs, backend, wake);
-            changed |= self.discord.poll(prefs, backend, wake);
-            changed |= self.slack.poll(prefs, backend, wake);
+        }
+        changed |= self.telegram.poll(prefs, backend, wake);
+        changed |= self.discord.poll(prefs, backend, wake);
+        changed |= self.slack.poll(prefs, backend, wake);
+        if self.awaits_saved_bridge_pairing() {
+            self.sync_status_poll(wake);
         }
         changed |= self.copy.poll();
         let expired = self
@@ -125,6 +128,11 @@ impl Remote {
             if self.flight.is_none()
                 && let Some(backend) = backend
             {
+                if self.awaits_saved_bridge_pairing() {
+                    self.telegram.refresh(prefs, backend, wake);
+                    self.discord.refresh(prefs, backend, wake);
+                    self.slack.refresh(prefs, backend, wake);
+                }
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 changed = true;
             }

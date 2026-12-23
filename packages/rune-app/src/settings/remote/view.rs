@@ -98,11 +98,9 @@ impl Remote {
                     return;
                 };
                 state.start(&prefs, &backend, wake, Action::Refresh { explicit: true });
-                if is_local {
-                    state.telegram.explicit_refresh(&prefs, &backend, wake);
-                    state.discord.explicit_refresh(&prefs, &backend, wake);
-                    state.slack.explicit_refresh(&prefs, &backend, wake);
-                }
+                state.telegram.explicit_refresh(&prefs, &backend, wake);
+                state.discord.explicit_refresh(&prefs, &backend, wake);
+                state.slack.explicit_refresh(&prefs, &backend, wake);
             },
         )
         .key("remote-control-refresh");
@@ -442,17 +440,17 @@ impl Remote {
                 (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
             )
             .children(
-                (is_local && available)
+                available
                     .then(|| self.telegram.view(shared, available, layers, access, edit))
                     .flatten(),
             )
             .children(
-                (is_local && available)
+                available
                     .then(|| self.discord.view(shared, available, layers, access, edit))
                     .flatten(),
             )
             .children(
-                (is_local && available)
+                available
                     .then(|| self.slack.view(shared, available, layers, access, edit))
                     .flatten(),
             )

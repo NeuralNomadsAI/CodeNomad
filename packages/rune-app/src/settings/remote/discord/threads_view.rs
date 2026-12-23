@@ -129,7 +129,7 @@ impl DiscordBridge {
                             move |s: &mut S| {
                                 let Some(state) = access(s) else { return };
                                 let prefs = link_shared.borrow();
-                                if let Some(backend) = state.local_backend(&prefs).cloned()
+                                if let Some(backend) = state.active_backend(&prefs).cloned()
                                     && let Some(wake) =
                                         prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                                 {
@@ -198,7 +198,7 @@ impl DiscordBridge {
                         move |s: &mut S| {
                             let Some(state) = access(s) else { return };
                             let prefs = test_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
+                            if let Some(backend) = state.active_backend(&prefs).cloned()
                                 && let Some(wake) =
                                     prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                             {
@@ -230,7 +230,7 @@ impl DiscordBridge {
                         move |s: &mut S| {
                             let Some(state) = access(s) else { return };
                             let prefs = unlink_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
+                            if let Some(backend) = state.active_backend(&prefs).cloned()
                                 && let Some(wake) =
                                     prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                             {
@@ -280,7 +280,7 @@ impl DiscordBridge {
                 move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = test_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
+                    if let Some(backend) = state.active_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
                         state.discord.start(

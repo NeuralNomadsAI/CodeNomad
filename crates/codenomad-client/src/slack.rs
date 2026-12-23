@@ -1,4 +1,4 @@
-//! Typed client contract for the host-only native Slack bridge (`/api/slack/*`),
+//! Typed client contract for the native Slack bridge (`/api/slack/*`),
 //! shared across desktop, mobile, and WebAssembly (`wasm32`) clients.
 use crate::backend::Backend;
 use reqwest::{Response, StatusCode};

@@ -1,4 +1,4 @@
-//! View builder for the host-only native Discord bridge disclosure inside Settings -> Remote Access.
+//! View builder for the native Discord bridge disclosure inside Settings -> Remote Access.
 use super::{
     Action, Confirm, DiscordBridge, Preferences, Remote, bridge_state,
     channels_view::channel_picker_label,
@@ -153,7 +153,7 @@ impl DiscordBridge {
             move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = refresh_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.discord.explicit_refresh(&prefs, &backend, wake);
@@ -343,7 +343,7 @@ impl DiscordBridge {
                 .confirm_danger(t("remoteControl.discord.bot.remove"), move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = delete_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
+                    if let Some(backend) = state.active_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
                         state
@@ -404,7 +404,7 @@ impl DiscordBridge {
                 }
                 let Some(state) = access(s) else { return };
                 let prefs = submit_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.discord.submit_token(&prefs, &backend, wake);
@@ -430,7 +430,7 @@ impl DiscordBridge {
                         move |s: &mut S| {
                             let Some(state) = access(s) else { return };
                             let prefs = save_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
+                            if let Some(backend) = state.active_backend(&prefs).cloned()
                                 && let Some(wake) =
                                     prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                             {
@@ -458,7 +458,7 @@ impl DiscordBridge {
             .on_toggle(move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = enable_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.discord.start(
@@ -485,7 +485,7 @@ impl DiscordBridge {
         .on_toggle(move |s: &mut S| {
             let Some(state) = access(s) else { return };
             let prefs = auto_shared.borrow();
-            if let Some(backend) = state.local_backend(&prefs).cloned()
+            if let Some(backend) = state.active_backend(&prefs).cloned()
                 && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
             {
                 state.discord.start(
@@ -560,7 +560,7 @@ impl DiscordBridge {
                     Some(chosen_id.to_owned())
                 };
                 let prefs = pick_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.discord.start(

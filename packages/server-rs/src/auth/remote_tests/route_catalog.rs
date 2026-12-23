@@ -74,6 +74,9 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             .merge(crate::opencode_proxy::routes())
             .merge(crate::files::routes())
             .merge(crate::extensions::routes())
+            .merge(crate::telegram::routes())
+            .merge(crate::discord::routes())
+            .merge(crate::slack::routes())
             .merge(host_only_probe)
             .layer(from_fn_with_state((app.clone(), None), admit))
             .layer(from_fn(per_request_channel(origin.clone(), Arc::from(origins), ingress)))
@@ -210,6 +213,12 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             // Panel scripts reach extensions::scripts handlers for both paired browser and paired server device.
             let scripts_list = send(Method::GET, "/api/panel-scripts".into(), None).await.unwrap();
             assert_eq!(scripts_list.status(), Status::OK, "{mode} {label} GET /api/panel-scripts");
+            for bridge in ["telegram", "discord", "slack"] {
+                let status = send(Method::GET, format!("/api/{bridge}/status"), None).await.unwrap();
+                assert_eq!(status.status(), Status::OK, "{mode} {label} GET {bridge} status");
+                let pairing = send(Method::DELETE, format!("/api/{bridge}/pairing"), None).await.unwrap();
+                assert!(pairing.status().is_success(), "{mode} {label} DELETE {bridge} pairing");
+            }
             let scripts_inspect =
                 send(Method::POST, "/api/panel-scripts/inspect".into(), Some(json!({}))).await.unwrap();
             assert_eq!(scripts_inspect.status(), Status::BAD_REQUEST, "{mode} {label} POST /api/panel-scripts/inspect");
