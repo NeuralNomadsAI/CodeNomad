@@ -174,11 +174,14 @@ pub(crate) fn shortcut_pressed(s: &mut State, event: &KeyEvent, tx: &mut Tx) {
     if s.composer.voice.is_transcribing() || s.composer.voice.mode == Mode::Conversation {
         return;
     }
+    let reason = unavailable_reason(s);
+    // The mode changes only where dictation can start, or be set up.
+    if reason.is_some_and(|reason| !dictation_opens_settings(reason)) {
+        return;
+    }
     s.composer.voice.mode = Mode::Dictation;
-    if let Some(reason) = unavailable_reason(s) {
-        if dictation_opens_settings(reason) {
-            crate::settings::open_voice(s);
-        }
+    if reason.is_some() {
+        crate::settings::open_voice(s);
         return;
     }
     let key = ShortcutKey {
@@ -213,7 +216,8 @@ pub(crate) fn shortcut_released(s: &mut State, event: &KeyEvent, tx: &mut Tx) ->
     {
         return false;
     }
-    if s.composer.voice.is_recording() {
+    // Send may have ended the recording with the shortcut still down: only the hold is left.
+    if s.composer.voice.dictation_occurrence().is_some() {
         return release(s, VoiceHold::Shortcut);
     }
     let handled = voice_typing::release(s, VoiceHold::Shortcut);

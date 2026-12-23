@@ -1,5 +1,6 @@
 //! Tap or hold, send and Escape, on the microphone and its shortcut.
 use super::*;
+use crate::platform::speech::{SystemDictation, mock_system_dictation};
 use crate::transport::Command;
 use codenomad_client::Receiver;
 
@@ -112,6 +113,40 @@ fn the_shortcut_taps_and_holds_like_the_microphone() {
         mods: Mods::default(),
     });
     wait_until(&mut rt, |s| s.draft.text == "held");
+}
+
+#[test]
+fn a_shortcut_released_after_send_starts_nothing() {
+    let mods = Mods {
+        ctrl: !cfg!(target_os = "macos"),
+        cmd: true,
+        logo: cfg!(target_os = "macos"),
+        shift: true,
+        alt: false,
+    };
+    let chord = KeyEvent {
+        key: Key::Command('d'),
+        mods,
+    };
+    let (base, _hits) = spawn_transcribe_mock(1, "unused");
+    let (_mic, events, _stop) = mock_deferred_capture();
+    let route = mock_dictation_route(DictationRoute::Api);
+    let (mut rt, _sent) = sending_runtime(&base, "");
+    rt.on_key = Some(crate::shell::keys);
+    rt.key(chord.clone());
+    rt.frame(0.02);
+    events.try_send(CaptureEvent::Started).expect("started");
+    rt.frame(0.02);
+    press(&mut rt, Key::Enter, Mods::default());
+    // The engine changed meanwhile: a release taken for a click would send Win+H, which fails here.
+    drop(route);
+    let _route = mock_dictation_route(DictationRoute::System);
+    mock_system_dictation(SystemDictation::VoiceTyping);
+    rt.key_up(chord);
+    for _ in 0..8 {
+        rt.frame(0.02);
+    }
+    assert!(rt.find("composer-voice-error").is_none());
 }
 
 #[test]
