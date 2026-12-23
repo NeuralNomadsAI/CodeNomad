@@ -73,6 +73,8 @@ async function probeOwner(operation: "quota-retry" | "memory-context" | "memory-
       : "memory-probe"
   const timeout = mode === "memory-probe" || mode === "direct-probe" ? OWNERSHIP_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS
   let owner: DiscoveredBridgeRegistration | undefined
+  // Backends that only reach the session's folder (`open: false`): used when none has its project open.
+  const folders: DiscoveredBridgeRegistration[] = []
   for (let index = 0; index < active.length; index += PROBE_CONCURRENCY) {
     signal?.throwIfAborted()
     const batch = active.slice(index, index + PROBE_CONCURRENCY)
@@ -83,12 +85,17 @@ async function probeOwner(operation: "quota-retry" | "memory-context" | "memory-
       const { status, body } = probe.value
       // Older bridges also returned 400/404 when ownership could not be verified.
       if (body?.owned === false && (mode === "memory-probe" ? status === 400 && body.code === "invalid" : status === 404)) continue
-      if (status !== 200 || (body?.result as { available?: unknown } | undefined)?.available !== true) return "unreadable"
+      const result = body?.result as { available?: unknown; open?: unknown } | undefined
+      if (status !== 200 || result?.available !== true) return "unreadable"
+      if (result.open === false) {
+        folders.push(batch[i]!)
+        continue
+      }
       if (owner) return "conflict"
       owner = batch[i]
     }
   }
-  return owner ?? "unowned"
+  return owner ?? (folders.length > 1 ? "conflict" : folders[0] ?? "unowned")
 }
 
 /** Ask the single owning CodeNomad backend to rotate accounts or pause until quota reset. */

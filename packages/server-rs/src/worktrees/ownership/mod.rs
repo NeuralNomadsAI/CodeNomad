@@ -10,6 +10,7 @@
 //! Every location also stays under the authorized scope (`App::scope`). WSL is not ported.
 mod git_discovery;
 mod media_path;
+mod session;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,10 @@ pub(in crate::worktrees) use media_path::{FastPlacement, resolve_read_placement}
 pub(crate) use media_path::{
     awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
     media_directory_with_slot, refresh_after_read, resolve_media_path, resolve_media_path_checked,
+};
+pub(crate) use session::{
+    canonical_standalone, capture_standalone_git_common, resolve_session_directory, resolve_session_target,
+    resolve_standalone_checked, standalone_checkout_live,
 };
 
 use crate::{App, Workspace};
@@ -561,8 +566,7 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
     resolve_checked(app, w, directory, false).await.ok().flatten()
 }
 
-/// Memory and Direct channels need the authorized directory, owning workspace, and checkout root,
-/// so an exact opened root needs no worktree inventory lookup.
+/// The open project owning `directory`, if any. An exact opened root needs no worktree inventory lookup.
 pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Option<(Workspace, Owned)> {
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
     if workspaces.is_empty() {
@@ -587,16 +591,6 @@ pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Opt
         }
     }
     None
-}
-
-/// Memory and Direct channels need the authorized directory (and owning workspace ID),
-/// so an exact opened root needs no checkout lookup.
-pub(crate) async fn resolve_session_owner(app: &App, directory: &str) -> Option<(uuid::Uuid, String)> {
-    resolve_session_ownership(app, directory).await.map(|(ws, owned)| (ws.id, owned.directory))
-}
-
-pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Option<String> {
-    resolve_session_owner(app, directory).await.map(|(_, dir)| dir)
 }
 
 /// Registered-only ownership (`purpose: "event"` in the TS reference): uses the registered

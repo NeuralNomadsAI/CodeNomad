@@ -15,8 +15,9 @@ async fn probe(app: &Shared, mode: &str, session: &str) -> (Status, Value) {
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-async fn fixture() -> (Shared, tokio::task::JoinHandle<()>) {
+async fn fixture() -> (Shared, std::path::PathBuf, tokio::task::JoinHandle<()>) {
     let root = crate::shared::test_dir("bridge-probe");
+    let outside = crate::shared::test_dir("bridge-probe-outside");
     let opened = root.join("opened");
     let broken = root.join("broken");
     let sibling = root.join("sibling");
@@ -24,22 +25,30 @@ async fn fixture() -> (Shared, tokio::task::JoinHandle<()>) {
     fs::create_dir(&sibling).unwrap();
     fs::create_dir_all(broken.join(".git")).unwrap();
     let directory = opened.clone();
+    let outside_dir = outside.clone();
     let routes = Router::new().route(
         "/api/session/{id}",
-        get(move |Path(id): Path<String>| async move {
-            let location = match id.as_str() {
-                "ses_root" => json!({"directory":directory}),
-                "ses_removed" => json!({"directory":directory.join("removed")}),
-                "ses_sibling" => json!({"directory":sibling}),
-                "ses_broken" => json!({"directory":broken}),
-                "ses_foreign" => json!({"directory":directory,"workspaceID":"other"}),
-                "ses_invalid" => json!({}),
-                "ses_absent" => {
-                    return (Status::NOT_FOUND, Json(json!({"_tag":"SessionNotFoundError","sessionID":id})));
-                }
-                _ => return (Status::NOT_FOUND, Json(json!({"error":"missing route"}))),
-            };
-            (Status::OK, Json(json!({"data":{"id":id,"location":location}})))
+        get(move |Path(id): Path<String>| {
+            let directory = directory.clone();
+            let sibling = sibling.clone();
+            let broken = broken.clone();
+            let outside_dir = outside_dir.clone();
+            async move {
+                let location = match id.as_str() {
+                    "ses_root" => json!({"directory":directory}),
+                    "ses_removed" => json!({"directory":directory.join("removed")}),
+                    "ses_sibling" => json!({"directory":sibling}),
+                    "ses_outside" => json!({"directory":outside_dir}),
+                    "ses_broken" => json!({"directory":broken}),
+                    "ses_foreign" => json!({"directory":directory,"workspaceID":"other"}),
+                    "ses_invalid" => json!({}),
+                    "ses_absent" => {
+                        return (Status::NOT_FOUND, Json(json!({"_tag":"SessionNotFoundError","sessionID":id})));
+                    }
+                    _ => return (Status::NOT_FOUND, Json(json!({"error":"missing route"}))),
+                };
+                (Status::OK, Json(json!({"data":{"id":id,"location":location}})))
+            }
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -87,13 +96,13 @@ async fn fixture() -> (Shared, tokio::task::JoinHandle<()>) {
         updated_at: String::new(),
         temporary: None,
     });
-    (app, server)
+    (app, outside, server)
 }
 
 #[tokio::test]
 async fn ownership_probes_distinguish_unreadable_checkouts_and_session_failures_from_refusals() {
     let _git = crate::git::test_git_serial().await;
-    let (app, server) = fixture().await;
+    let (app, outside, server) = fixture().await;
     let mut outcomes = Vec::new();
     for mode in ["memory-probe", "quota-probe"] {
         for id in ["ses_broken", "ses_invalid", "ses_offline", "ses_root", "ses_foreign", "ses_absent"] {
@@ -105,6 +114,7 @@ async fn ownership_probes_distinguish_unreadable_checkouts_and_session_failures_
     let root = app.root.clone();
     drop(app);
     fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(outside).unwrap();
     let expected = [400, 404].into_iter().flat_map(|refusal| {
         [
             (503, None, None),
@@ -121,7 +131,7 @@ async fn ownership_probes_distinguish_unreadable_checkouts_and_session_failures_
 #[tokio::test]
 async fn probes_do_not_exclude_an_admitted_missing_subfolder_of_a_non_git_workspace() {
     let _git = crate::git::test_git_serial().await;
-    let (app, server) = fixture().await;
+    let (app, outside, server) = fixture().await;
     let root = app.root.clone();
     let removed = root.join("opened").join("removed");
     fs::create_dir(&removed).unwrap();
@@ -131,10 +141,15 @@ async fn probes_do_not_exclude_an_admitted_missing_subfolder_of_a_non_git_worksp
     let memory = crate::memory::bridge(&app, "memory-probe", "ses_removed", None).await;
     let quota = owned(&app, removed.to_str().unwrap(), false).await;
     let probes = [probe(&app, "memory-probe", "ses_removed").await, probe(&app, "quota-probe", "ses_removed").await];
+    // An in-scope sibling directory is owned without needing an open workspace; an out-of-scope
+    // directory is refused.
     let sibling = [probe(&app, "memory-probe", "ses_sibling").await, probe(&app, "quota-probe", "ses_sibling").await];
+    let out_of_scope =
+        [probe(&app, "memory-probe", "ses_outside").await, probe(&app, "quota-probe", "ses_outside").await];
     server.abort();
     drop(app);
     fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(outside).unwrap();
 
     assert_eq!(memory.unwrap().0["result"]["available"], true);
     assert_eq!(quota, Some(true));
@@ -143,7 +158,11 @@ async fn probes_do_not_exclude_an_admitted_missing_subfolder_of_a_non_git_worksp
         assert_eq!(body["code"], "unreadable");
         assert!(body.get("owned").is_none());
     }
-    for ((status, body), expected) in sibling.into_iter().zip([Status::BAD_REQUEST, Status::NOT_FOUND]) {
+    for (status, body) in sibling {
+        assert_eq!(status, Status::OK, "{body}");
+        assert_eq!(body["result"]["available"], true);
+    }
+    for ((status, body), expected) in out_of_scope.into_iter().zip([Status::BAD_REQUEST, Status::NOT_FOUND]) {
         assert_eq!(status, expected, "{body}");
         assert_eq!(body["owned"], false);
     }
