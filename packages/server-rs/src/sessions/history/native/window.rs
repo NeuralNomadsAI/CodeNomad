@@ -163,6 +163,110 @@ fn select_by_position(
     Ok(rows)
 }
 
+/// The sequence of the message a target names.
+fn anchor_sequence(
+    conn: &Connection,
+    req: &WindowRequest,
+    where_clause: &str,
+    boundary: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<i64>, Stop> {
+    let Some(anchor_id) = req.target.message_id() else {
+        return Ok(None);
+    };
+    let map_sql = |cause: &'static str| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
+    let sql = format!("SELECT seq FROM session_message WHERE {where_clause} AND id=?");
+    let mut stmt = conn.prepare(&sql).map_err(|_| map_sql("window_anchor_prepare"))?;
+    let found: Result<i64, _> = if let Some(b) = boundary {
+        stmt.query_row(rusqlite::params![&req.session_id, b, anchor_id], |r| r.get(0))
+    } else {
+        stmt.query_row(rusqlite::params![&req.session_id, anchor_id], |r| r.get(0))
+    };
+    match found {
+        Ok(seq) if (0..=MAX_SAFE_INTEGER).contains(&seq) => Ok(Some(seq)),
+        Ok(_) => Err(fallback("window_anchor_seq_bounds")),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(Stop::Blocked("anchor_missing")),
+        Err(_) => Err(map_sql("window_anchor_query").into()),
+    }
+}
+
+/// Refuses stored rows too large to serve; a filtered window measures its total after projection.
+fn check_stored_size(rows: &[SelectedRow], req: &WindowRequest, shells: &HashSet<i64>) -> Result<(), Stop> {
+    let mut ordinary_bytes: i64 = 0;
+    for row in rows {
+        if (req.reference_files && row.kind == "user") || shells.contains(&row.seq) {
+            continue;
+        }
+        if row.bytes > MESSAGE_LIMIT {
+            return Err(Stop::Blocked("unsupported_storage"));
+        }
+        if req.filter.is_none() {
+            match ordinary_bytes.checked_add(row.bytes) {
+                Some(total) if total <= WINDOW_BYTES as i64 => ordinary_bytes = total,
+                _ => return Err(Stop::Blocked("unsupported_storage")),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether rows remain before and after an unfiltered window.
+fn neighbors(
+    conn: &Connection,
+    session_id: &str,
+    where_clause: &str,
+    boundary: Option<&str>,
+    rows: &[SelectedRow],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(bool, bool), ReadError> {
+    let map_sql = |cause: &'static str| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
+    let has_neighbor = |op: &str, seq: i64| -> Result<bool, ReadError> {
+        let sql = format!("SELECT 1 FROM session_message WHERE {where_clause} AND seq {op} ? LIMIT 1");
+        let mut stmt = conn.prepare(&sql).map_err(|_| map_sql("window_edge_prepare"))?;
+        let res: Result<i64, _> = if let Some(b) = boundary {
+            stmt.query_row(rusqlite::params![session_id, b, seq], |r| r.get(0))
+        } else {
+            stmt.query_row(rusqlite::params![session_id, seq], |r| r.get(0))
+        };
+        match res {
+            Ok(_) => Ok(true),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(_) => Err(map_sql("window_edge_query")),
+        }
+    };
+    let older = match rows.first() {
+        Some(first) => has_neighbor("<", first.seq)?,
+        None => false,
+    };
+    let newer = match rows.last() {
+        Some(last) => has_neighbor(">", last.seq)?,
+        None => false,
+    };
+    Ok((older, newer))
+}
+
+/// The closing fields: the page's edges, the target to resume and the file reference marker.
+fn window_footer(req: &WindowRequest, rows: &[SelectedRow], older: bool, newer: bool) -> Result<Vec<u8>, Stop> {
+    let older = rows.first().filter(|_| older).map(|r| NavigationTarget::Before { message_id: r.id.clone() });
+    let newer = rows.last().filter(|_| newer).map(|r| NavigationTarget::After { message_id: r.id.clone() });
+    let latest = newer.is_none();
+
+    let mut footer = Vec::with_capacity(256);
+    footer.extend_from_slice(br#"],"older":"#);
+    serde_json::to_writer(&mut footer, &older).map_err(|_| fallback("serialize_error"))?;
+    footer.extend_from_slice(br#","newer":"#);
+    serde_json::to_writer(&mut footer, &newer).map_err(|_| fallback("serialize_error"))?;
+    footer.extend_from_slice(br#","resume":"#);
+    serde_json::to_writer(&mut footer, &req.target).map_err(|_| fallback("serialize_error"))?;
+    footer.extend_from_slice(if latest { br#","latest":true"# } else { br#","latest":false"# });
+    if req.reference_files {
+        footer.extend_from_slice(br#","userFiles":""#);
+        footer.extend_from_slice(USER_FILES_REFERENCE.as_bytes());
+        footer.push(b'"');
+    }
+    footer.push(b'}');
+    Ok(footer)
+}
 fn build_window(
     conn: &Connection,
     req: &WindowRequest,
@@ -175,27 +279,8 @@ fn build_window(
         return Err(ReadError::Cancelled.into());
     }
     let where_clause = if boundary.is_some() { format!("session_id=?{BEFORE_REVERT}") } else { "session_id=?".into() };
-    let map_sql = |cause: &'static str| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
-
     // 1. Anchor lookup when target names a messageID.
-    let sequence = if let Some(anchor_id) = req.target.message_id() {
-        let sql = format!("SELECT seq FROM session_message WHERE {where_clause} AND id=?");
-        let mut stmt = conn.prepare(&sql).map_err(|_| map_sql("window_anchor_prepare"))?;
-        let found: Result<i64, _> = if let Some(b) = boundary {
-            stmt.query_row(rusqlite::params![&req.session_id, b, anchor_id], |r| r.get(0))
-        } else {
-            stmt.query_row(rusqlite::params![&req.session_id, anchor_id], |r| r.get(0))
-        };
-        match found {
-            Ok(seq) if (0..=MAX_SAFE_INTEGER).contains(&seq) => Some(seq),
-            Ok(_) => return Err(fallback("window_anchor_seq_bounds")),
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Err(Stop::Blocked("anchor_missing")),
-            Err(_) => return Err(map_sql("window_anchor_query").into()),
-        }
-    } else {
-        None
-    };
-
+    let sequence = anchor_sequence(conn, req, &where_clause, boundary, cancelled)?;
     // 2. Select candidate rows for the target.
     let selection = match req.filter {
         Some(filter) => FilterScan {
@@ -232,22 +317,7 @@ fn build_window(
     }
 
     // 3. Ordinary stored-size check (excludes user rows when reference_files is enabled).
-    let mut ordinary_bytes: i64 = 0;
-    for row in &rows {
-        if (req.reference_files && row.kind == "user") || shells.contains(&row.seq) {
-            continue;
-        }
-        if row.bytes > MESSAGE_LIMIT {
-            return Err(Stop::Blocked("unsupported_storage"));
-        }
-        if req.filter.is_none() {
-            match ordinary_bytes.checked_add(row.bytes) {
-                Some(total) if total <= WINDOW_BYTES as i64 => ordinary_bytes = total,
-                _ => return Err(Stop::Blocked("unsupported_storage")),
-            }
-        }
-    }
-
+    check_stored_size(&rows, req, &shells)?;
     // 4. Project rows one at a time into one bounded output buffer, so at most one message's DOM
     // is live at a time.
     let mut projector =
@@ -311,49 +381,10 @@ fn build_window(
     }
 
     // 5. A filtered window knows its edges from the scan; otherwise check for neighbours.
-    let has_neighbor = |op: &str, seq: i64| -> Result<bool, ReadError> {
-        let sql = format!("SELECT 1 FROM session_message WHERE {where_clause} AND seq {op} ? LIMIT 1");
-        let mut stmt = conn.prepare(&sql).map_err(|_| map_sql("window_edge_prepare"))?;
-        let res: Result<i64, _> = if let Some(b) = boundary {
-            stmt.query_row(rusqlite::params![&req.session_id, b, seq], |r| r.get(0))
-        } else {
-            stmt.query_row(rusqlite::params![&req.session_id, seq], |r| r.get(0))
-        };
-        match res {
-            Ok(_) => Ok(true),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
-            Err(_) => Err(map_sql("window_edge_query")),
-        }
-    };
     if req.filter.is_none() {
-        older = match rows.first() {
-            Some(first) => has_neighbor("<", first.seq)?,
-            None => false,
-        };
-        newer = match rows.last() {
-            Some(last) => has_neighbor(">", last.seq)?,
-            None => false,
-        };
+        (older, newer) = neighbors(conn, &req.session_id, &where_clause, boundary, &rows, cancelled)?;
     }
-    let older = rows.first().filter(|_| older).map(|r| NavigationTarget::Before { message_id: r.id.clone() });
-    let newer = rows.last().filter(|_| newer).map(|r| NavigationTarget::After { message_id: r.id.clone() });
-    let latest = newer.is_none();
-
-    let mut footer = Vec::with_capacity(256);
-    footer.extend_from_slice(br#"],"older":"#);
-    serde_json::to_writer(&mut footer, &older).map_err(|_| fallback("serialize_error"))?;
-    footer.extend_from_slice(br#","newer":"#);
-    serde_json::to_writer(&mut footer, &newer).map_err(|_| fallback("serialize_error"))?;
-    footer.extend_from_slice(br#","resume":"#);
-    serde_json::to_writer(&mut footer, &req.target).map_err(|_| fallback("serialize_error"))?;
-    footer.extend_from_slice(if latest { br#","latest":true"# } else { br#","latest":false"# });
-    if req.reference_files {
-        footer.extend_from_slice(br#","userFiles":""#);
-        footer.extend_from_slice(USER_FILES_REFERENCE.as_bytes());
-        footer.push(b'"');
-    }
-    footer.push(b'}');
-
+    let footer = window_footer(req, &rows, older, newer)?;
     let final_len = out.len().saturating_add(footer.len());
     let wire_len = final_len.saturating_add(RPC_OUTPUT_WRAPPER_BYTES);
     if req.reference_files || req.filter.is_some() {
