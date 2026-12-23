@@ -40,7 +40,7 @@ HTTPS direct exige un [navigateur appairé](remote-control.md#direct-https), et 
 En cas de compromission suspectée :
 
 1. Restreignez l’exposition réseau et définissez un nouveau mot de passe sur l’hôte, ou changez votre secret d’exécution et redémarrez.
-2. Redémarrez le backend pour invalider ses sessions locales existantes.
+2. Redémarrez le backend pour invalider ses sessions locales existantes. Sur ordinateur, redémarrez avec **Fichier → Quitter complètement** : fermer les fenêtres laisse le serveur actif.
 3. Sous **Contrôle à distance → Appareils appairés**, utilisez séparément **Révoquer** pour les appareils inconnus. Arrêtez le Contrôle à distance pour couper immédiatement tout ce chemin d’accès au besoin.
 4. Vérifiez les fichiers, comptes fournisseurs et activités OpenCode concernés. Recherchez les changements dus aux opérations admises avant la coupure de l’accès.
 
