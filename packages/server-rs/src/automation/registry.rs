@@ -94,6 +94,26 @@ fn publisher(path: &Path) -> Option<u64> {
     valid.then(|| positive("pid")).flatten()
 }
 
+/// Whether no other running server advertises a bridge. An unreadable or overfull registry does not say so.
+pub fn alone(dir: &Path) -> bool {
+    const MOST: usize = 64;
+    let own = u64::from(std::process::id());
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => return err.kind() == io::ErrorKind::NotFound,
+    };
+    let registrations = entries
+        .flatten()
+        .filter_map(|entry| name(&entry.file_name().to_string_lossy()).map(|(started, _)| (started, entry.path())));
+    let registrations: Vec<_> = registrations.take(MOST + 1).collect();
+    // A process younger than its registration was given the ID of a server that is gone.
+    let serving = |pid: u64, since: u64| alive(pid) && !crate::memory::started_after(pid as i64, since);
+    registrations.len() <= MOST
+        && !registrations
+            .iter()
+            .any(|(since, path)| publisher(path).is_some_and(|pid| pid != own && serving(pid, *since)))
+}
+
 fn prune(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     let mut files: Vec<_> = entries
@@ -113,6 +133,16 @@ fn prune(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The host's start times are compared with registration dates: a wrong epoch or unit would not be seen.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_process_is_younger_than_a_date_only_when_it_started_after_it() {
+        let own = i64::from(std::process::id());
+        let now = crate::shared::now_ms();
+        assert!(crate::memory::started_after(own, now - 3_600_000));
+        assert!(!crate::memory::started_after(own, now));
+    }
 
     #[test]
     fn publication_prunes_dead_publishers_and_leaves_the_rest() {

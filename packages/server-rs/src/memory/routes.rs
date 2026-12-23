@@ -18,6 +18,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 pub const KEY: &str = "codenomad.memory";
 const MAX_CLEANED_SESSIONS: usize = 512;
@@ -270,8 +271,11 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                 let task_app = app.clone();
                 let cmd = command.unwrap_or(Value::Null);
                 let session_id = session.to_owned();
+                // The plugin drops its request when the call is cancelled: a change not yet journaled is not made.
+                let cancel = CancellationToken::new();
+                let _abandoned = cancel.clone().drop_guard();
                 tokio::spawn(async move {
-                    service::execute(&task_app, &cmd, Target::Session(session_id), false, None).await
+                    service::execute(&task_app, &cmd, Target::Session(session_id), false, Some(&cancel)).await
                 })
                 .await
                 .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")))

@@ -1,65 +1,14 @@
 //! What any conversation can do with the Missions of its project: the user asks an agent for a Mission, or to change
 //! one. The operations are those of the application.
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use std::time::Duration;
 
 use codenomad_missions::tools;
 use serde_json::{Map, Value, json};
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
-use super::{Record, observe, rpc};
-use crate::{App, Error, missions::v3_rpc, opencode_wire::Endpoint, worktrees::ownership};
+use super::{Record, rpc};
+use crate::{App, Error, missions::v3_rpc, worktrees::ownership};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The next request can come from a conversation at work. The event does not say where it is.
-pub(crate) fn seen(app: &App, kind: &str, event: &Value) {
-    if app.missions.get().is_some()
-        && matches!(kind, "session.created" | "session.execution.started")
-        && let Some(session) = event["data"]["sessionID"].as_str()
-    {
-        app.mission_callers.lock().unwrap().insert(session.to_owned());
-    }
-}
-
-/// Where conversations of the open projects are.
-pub(super) async fn places(
-    app: &App,
-    endpoint: &Endpoint,
-    stop: &CancellationToken,
-    known: &mut HashMap<String, Uuid>,
-) -> HashSet<String> {
-    let windows: HashMap<Uuid, Option<String>> = {
-        let inner = app.inner.lock().unwrap();
-        let place = |window: &crate::Workspace| window.location["directory"].as_str().map(str::to_owned);
-        inner.workspaces.iter().map(|window| (window.id, place(window))).collect()
-    };
-    for (place, window) in std::mem::take(known) {
-        if windows.contains_key(&window) && tokio::fs::try_exists(&place).await.unwrap_or(false) {
-            known.insert(place, window);
-        }
-    }
-    let callers = std::mem::take(&mut *app.mission_callers.lock().unwrap());
-    for session in callers {
-        let place = match observe::directory(app, endpoint, stop, &session).await {
-            Ok(place) => place,
-            Err(observe::Unread::Failed(_)) => {
-                app.mission_callers.lock().unwrap().insert(session);
-                continue;
-            }
-            Err(_) => continue,
-        };
-        if !known.contains_key(&place)
-            && let Some((window, _)) = ownership::resolve_session_ownership(app, &place).await
-        {
-            known.insert(place, window.id);
-        }
-    }
-    known.keys().cloned().chain(windows.into_values().flatten()).collect()
-}
 
 /// None when `tool` is one of the coordinator's.
 pub(super) async fn call(
