@@ -41,6 +41,17 @@ pub(super) async fn proven(
     label: &'static str,
     deadline: Instant,
 ) -> Option<Proven> {
+    proven_by(app, endpoint, label, deadline, deadline.min(Instant::now() + PROOF_WAIT)).await
+}
+
+/// [`proven`], waiting for the proof until `wait`: for a read that no plugin answers instead.
+async fn proven_by(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    label: &'static str,
+    deadline: Instant,
+    wait: Instant,
+) -> Option<Proven> {
     let generation = app.native.generation();
     if !app.native.current(endpoint) {
         return None;
@@ -58,7 +69,6 @@ pub(super) async fn proven(
             return None;
         }
     };
-    let wait = deadline.min(Instant::now() + PROOF_WAIT);
     if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
@@ -164,7 +174,7 @@ pub(crate) async fn images_conversation(
 ) -> Option<Value> {
     /// As many of the location's root sessions as are searched before answering `unknown`.
     const SCAN: usize = 20_000;
-    let database = proven(app, endpoint, "imagesConversation", deadline).await?;
+    let database = proven_by(app, endpoint, "imagesConversation", deadline, deadline).await?;
     let (directory, project) = (storage_directory(directory), project.to_owned());
     read_proven(app, endpoint, database, "imagesConversation", move |conn, _, cancelled| {
         let failed = |_| {
