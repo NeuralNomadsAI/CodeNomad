@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 /// How long a single read waits for a proof before the plugin answers it instead.
 const PROOF_WAIT: Duration = Duration::from_millis(500);
+/// The longest it waits for one of the slots.
+const SLOT_WAIT: Duration = Duration::from_secs(5);
 
 /// A database proven to be this daemon's.
 pub(super) struct Proven {
@@ -32,6 +34,10 @@ pub(super) struct Proven {
     path: PathBuf,
     blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
+    /// The request's.
+    deadline: Instant,
+    /// Whether the plugin answers what this read does not.
+    plugin: bool,
 }
 
 /// The proof a read that no session witnesses, such as a search across a project, requires.
@@ -41,16 +47,16 @@ pub(super) async fn proven(
     label: &'static str,
     deadline: Instant,
 ) -> Option<Proven> {
-    proven_by(app, endpoint, label, deadline, deadline.min(Instant::now() + PROOF_WAIT)).await
+    proven_by(app, endpoint, label, deadline, true).await
 }
 
-/// [`proven`], waiting for the proof until `wait`: for a read that no plugin answers instead.
+/// [`proven`]; a read that no `plugin` answers instead waits as long as its request allows.
 async fn proven_by(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     label: &'static str,
     deadline: Instant,
-    wait: Instant,
+    plugin: bool,
 ) -> Option<Proven> {
     let generation = app.native.generation();
     if !app.native.current(endpoint) {
@@ -69,11 +75,12 @@ async fn proven_by(
             return None;
         }
     };
+    let wait = if plugin { deadline.min(Instant::now() + PROOF_WAIT) } else { deadline };
     if let Err(cause) = proof::ensure(app, endpoint, &endpoint_key, &path, &file_id, wait).await {
         record_fallback(&endpoint_key, label, cause);
         return None;
     }
-    Some(Proven { generation, path, blobs_dir, file_id })
+    Some(Proven { generation, path, blobs_dir, file_id, deadline, plugin })
 }
 
 /// The plugin's `sessionAttachment` for the session `placement` witnessed. `None` sends the request
@@ -174,7 +181,7 @@ pub(crate) async fn images_conversation(
 ) -> Option<Value> {
     /// As many of the location's root sessions as are searched before answering `unknown`.
     const SCAN: usize = 20_000;
-    let database = proven_by(app, endpoint, "imagesConversation", deadline, deadline).await?;
+    let database = proven_by(app, endpoint, "imagesConversation", deadline, false).await?;
     let (directory, project) = (storage_directory(directory), project.to_owned());
     read_proven(app, endpoint, database, "imagesConversation", move |conn, _, cancelled| {
         let failed = |_| {
@@ -211,12 +218,14 @@ pub(super) async fn read_proven(
     label: &'static str,
     read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
 ) -> Option<Value> {
-    // Bounds the memory of concurrent reads. A third one does not queue for long, since the plugin
-    // answers it; without a plugin it would wait until the request's deadline.
+    // Bounds the memory of concurrent reads. A third one waits rather than go to the plugin at once,
+    // so that it is answered without one.
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    const SLOT_WAIT: Duration = Duration::from_millis(250);
-    let Proven { generation, path, file_id, .. } = database;
-    let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, SLOTS.acquire()).await else {
+    let Proven { generation, path, file_id, deadline, plugin, .. } = database;
+    let left = deadline.saturating_duration_since(Instant::now());
+    // The plugin keeps half of what is left.
+    let until = Instant::now() + SLOT_WAIT.min(if plugin { left / 2 } else { left });
+    let Ok(Ok(slot)) = tokio::time::timeout_at(until, SLOTS.acquire()).await else {
         log_fallback_once(generation, label, "slots_busy");
         return None;
     };

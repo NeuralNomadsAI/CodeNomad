@@ -127,7 +127,7 @@ fn binding_cache() -> &'static Mutex<BindingCache> {
     CACHE.get_or_init(|| Mutex::new(BindingCache::default()))
 }
 
-fn log_fallback_once(generation: u64, action: &'static str, cause: &'static str) {
+pub(super) fn log_fallback_once(generation: u64, action: &'static str, cause: &'static str) {
     static LOGGED: OnceLock<Mutex<(u64, HashSet<(&'static str, &'static str)>)>> = OnceLock::new();
     let mut guard =
         LOGGED.get_or_init(|| Mutex::new((u64::MAX, HashSet::new()))).lock().unwrap_or_else(|e| e.into_inner());

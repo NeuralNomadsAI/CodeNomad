@@ -80,7 +80,11 @@ pub(crate) async fn answer(
     let query = text("query")?;
     let technical = input["includeTechnical"].as_bool()?;
     let token = text("cursor");
-    let mut scope = Scope { directory: directory.to_owned(), project: project.await?, session: None };
+    let Some(project) = project.await else {
+        super::log_fallback_once(app.native.generation(), label, "search_project_unknown");
+        return None;
+    };
+    let mut scope = Scope { directory: directory.to_owned(), project, session: None };
     if method == "history" {
         scope.session = text("sessionID");
         super::read_proven(app, endpoint, database, label, move |conn, split, cancelled| {

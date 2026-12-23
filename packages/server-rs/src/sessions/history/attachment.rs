@@ -43,16 +43,30 @@ fn valid_attachment_output(output: &Value) -> bool {
     }
 }
 
-/// The `sessionAttachment` answer: read natively, else by the plugin.
-async fn ask(app: &Shared, placement: &Placement, directory: &str, input: &Value, deadline: Instant) -> Option<Value> {
+/// The `sessionAttachment` answer: read natively, else by the plugin, which only then is waited for.
+async fn ask(
+    app: &Shared,
+    placement: &Placement,
+    id: &str,
+    session: &str,
+    input: &Value,
+    deadline: Instant,
+) -> Result<Option<Value>, Error> {
     if let Some(output) = native::attachment(app, placement, input.clone(), deadline).await {
-        return Some(output);
+        return Ok(Some(output));
     }
-    let (status, body) = rpc(app, &placement.endpoint, directory, "sessionAttachment", input).await.ok()?;
+    let directory = match placement.ready(app, id, session).await {
+        Ok(directory) => directory,
+        Err(Recheck::Conflict) => return Err(error(Status::CONFLICT, "Session location changed")),
+        Err(_) => return Ok(None),
+    };
+    let Ok((status, body)) = rpc(app, &placement.endpoint, directory, "sessionAttachment", input).await else {
+        return Ok(None);
+    };
     if !status.is_success() {
-        return None;
+        return Ok(None);
     }
-    serde_json::from_slice::<Value>(&body).ok()?.get_mut("output").map(Value::take)
+    Ok(serde_json::from_slice::<Value>(&body).ok().and_then(|mut reply| reply.get_mut("output").map(Value::take)))
 }
 
 pub async fn attachment(
@@ -85,14 +99,9 @@ pub async fn attachment(
             if !placement.live(&app, &id).await {
                 return Err(error(Status::CONFLICT, "Session location changed"));
             }
-            let directory = match placement.ready(&app, &id, &session).await {
-                Ok(directory) => directory,
-                Err(Recheck::Conflict) => return Err(error(Status::CONFLICT, "Session location changed")),
-                Err(_) => return Err(missing()),
-            };
             let mut input = json!({"sessionID":session,"messageID":message,"fileIndex":index,"sha256":sha});
-            let output = ask(&app, &placement, directory, &input, deadline)
-                .await
+            let output = ask(&app, &placement, &id, &session, &input, deadline)
+                .await?
                 .filter(valid_attachment_output)
                 .ok_or_else(missing)?;
             match placement.current(&app, &id, &session).await {
@@ -112,7 +121,8 @@ pub async fn attachment(
             // The base64 is not held through the second read.
             drop(output);
             input["confirm"] = true.into();
-            let confirmed = ask(&app, &placement, directory, &input, deadline).await.filter(valid_attachment_output);
+            let confirmed =
+                ask(&app, &placement, &id, &session, &input, deadline).await?.filter(valid_attachment_output);
             if confirmed.is_none_or(|reply| reply["status"] != "current") {
                 return Err(missing());
             }

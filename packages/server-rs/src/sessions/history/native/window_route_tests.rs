@@ -69,6 +69,7 @@ struct MockState {
     root: String,
     /// Every plugin call, whichever the method.
     rpc_calls: AtomicUsize,
+    plugin_polls: AtomicUsize,
     filtered_rpc_calls: AtomicUsize,
     window_rpc_calls: AtomicUsize,
     session_get_calls: AtomicUsize,
@@ -161,6 +162,7 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Res
         return Json(json!({ "spaces": [{ "space": change["space"], "revision": revision }] })).into_response();
     }
     if method == Method::GET && path == "/api/plugin" {
+        state.plugin_polls.fetch_add(1, Relaxed);
         return Json(json!({
             "location": { "directory": state.root },
             "data": [{ "id": "codenomad", "state": { "status": "active" } }]
@@ -240,6 +242,7 @@ impl RouteHarness {
         let state = Arc::new(MockState {
             root: root_str.clone(),
             rpc_calls: AtomicUsize::new(0),
+            plugin_polls: AtomicUsize::new(0),
             filtered_rpc_calls: AtomicUsize::new(0),
             window_rpc_calls: AtomicUsize::new(0),
             session_get_calls: AtomicUsize::new(0),
@@ -538,6 +541,7 @@ async fn attachment_image_gallery_and_reference_routes_are_answered_natively() {
     let references = panel_call("composer.references", json!([target])).await;
     assert_eq!(references, json!({ "paths": ["shot.png"] }));
     assert_eq!(h.state.rpc_calls.load(Relaxed), 0);
+    assert_eq!(h.state.plugin_polls.load(Relaxed), 0, "nothing waits for the plugin");
 }
 
 /// A PNG large enough for its data URI to be deferred.
@@ -673,6 +677,27 @@ async fn revert_conflict_after_native_read_returns_blocked_conflict() {
         .json()
         .await
         .unwrap();
+    assert_eq!(resp, json!({ "status": "blocked", "reason": "conflict" }));
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+}
+
+#[tokio::test]
+async fn an_undo_cancelled_under_the_native_read_is_a_conflict_without_the_plugin() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    // The capture sees an undo the database no longer holds.
+    let h = RouteHarness::start(
+        "moved-under-read",
+        seed_default,
+        vec![
+            SessionReply { updated: 200, revert: Some(json!({ "messageID": "m2" })) },
+            SessionReply { updated: 205, revert: None },
+        ],
+    )
+    .await;
+
+    let window = h.client.post(format!("{}/window", h.base));
+    let window = window.json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }));
+    let resp: Value = window.send().await.unwrap().json().await.unwrap();
     assert_eq!(resp, json!({ "status": "blocked", "reason": "conflict" }));
     assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
 }
