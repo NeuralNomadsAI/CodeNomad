@@ -269,6 +269,49 @@ fn no_audio_leaves_once_the_device_no_longer_chooses_the_api() {
 }
 
 #[test]
+fn a_recording_over_before_its_tail_had_audio_still_ends_with_its_words() {
+    // The silent server makes the composer wait out the whole bound before it uploads.
+    for (live, words) in [
+        (Live::Answers, "live words"),
+        (Live::Silent, "uploaded words"),
+    ] {
+        let (base, seen) = serve(live);
+        let (_mic, events, _stop) = mock_deferred_capture();
+        let _route = mock_dictation_route(DictationRoute::Api);
+        let mut rt = live_runtime(&base);
+
+        let at = record(&mut rt, &events);
+        release(&mut rt, &events, at);
+        wait_until(&mut rt, |s| s.draft.text == words);
+
+        // The recording's own bytes went over the socket.
+        assert_eq!(seen.audio_bytes.load(Ordering::SeqCst), 3200);
+    }
+}
+
+#[test]
+fn a_change_of_engine_during_the_recording_stops_the_audio_from_leaving() {
+    let (base, seen) = serve(Live::Answers);
+    let (_mic, events, _stop) = mock_deferred_capture();
+    let route = mock_dictation_route(DictationRoute::Api);
+    let mut rt = live_runtime(&base);
+
+    let at = record(&mut rt, &events);
+    speak();
+    wait_until(&mut rt, |s| heard_line(s).is_some());
+    drop(route);
+    let _route = mock_dictation_route(DictationRoute::HexReady);
+    mock_tail().push(&[1; 1600]);
+    wait_until(&mut rt, |_| seen.closed.load(Ordering::SeqCst) == 1);
+    release(&mut rt, &events, at);
+    wait_until(&mut rt, |s| !s.composer.voice.is_transcribing());
+
+    assert_eq!(seen.audio_bytes.load(Ordering::SeqCst), 1600);
+    assert_eq!(seen.uploads.load(Ordering::SeqCst), 0);
+    assert!(rt.state.draft.text.is_empty());
+}
+
+#[test]
 fn cancel_ends_the_live_transcription_while_recording_and_while_waiting_for_its_text() {
     for released in [false, true] {
         let (base, seen) = serve(Live::Silent);

@@ -1,12 +1,18 @@
 //! Live transcription of an API dictation: the audio streams to the server while it is recorded,
 //! for the words shown meanwhile and for the transcription itself. A failure is silent:
 //! [`LiveTranscription::finish`] answers `None` and the caller uploads the recording.
-use codenomad_client::{Receiver, Sender};
+use std::time::Duration;
+
+use codenomad_client::{Receiver, Sender, runtime::recv_timeout};
 #[cfg(target_arch = "wasm32")]
 use codenomad_client::{Wake, backend::Backend};
 
 #[cfg(target_arch = "wasm32")]
 use super::{CaptureEvent, Tail};
+
+/// How long the text may take after the recording ends. The server sends audio no faster than it
+/// was spoken, so it first catches up on what the provider's connection delayed.
+const FINAL_WAIT: Duration = Duration::from_secs(10);
 
 /// The live transcription of one recording. Dropping it cancels it.
 // The browser records no PCM and never starts one.
@@ -18,10 +24,11 @@ pub struct LiveTranscription {
 }
 
 impl LiveTranscription {
-    /// The text of the whole `wav`, or `None` when it has to be uploaded instead.
+    /// The text of the whole `wav`, or `None` when it has to be uploaded instead: at the latest
+    /// after [`FINAL_WAIT`], whatever holds the live transcription up.
     pub async fn finish(self, wav: &[u8]) -> Option<String> {
         self.recording.try_send(wav.to_vec()).ok()?;
-        self.text.recv().await.ok()
+        recv_timeout(&self.text, FINAL_WAIT).await
     }
 }
 
@@ -42,7 +49,6 @@ mod stream {
         backend::Backend,
         bounded,
         live_voice::dictation::{self, DictationEvent, DictationStart},
-        runtime::Instant,
     };
 
     use super::LiveTranscription;
@@ -52,9 +58,6 @@ mod stream {
     };
 
     const TICK: Duration = Duration::from_millis(100);
-    /// How long the text may take after the recording ends. The server sends audio no faster than
-    /// it was spoken, so it first catches up on what the provider's connection delayed.
-    const FINAL_WAIT: Duration = Duration::from_secs(10);
 
     impl LiveTranscription {
         /// Streams what `tail` reads of the recording and reports the words heard on `words`.
@@ -75,7 +78,8 @@ mod stream {
         }
     }
 
-    /// `recorded` closes when the dictation is cancelled: nothing more leaves then.
+    /// `recorded` closes when the dictation is cancelled or no longer waits: nothing more leaves
+    /// then.
     async fn transcribe(
         backend: Backend,
         tail: Tail,
@@ -83,13 +87,21 @@ mod stream {
         words: Sender<CaptureEvent>,
         wake: Wake,
     ) -> Option<String> {
-        // The capture knows its true rate once it has audio.
+        // The PCM of the finished recording.
+        let mut whole = None;
+        // The capture knows its true rate once its tail has audio. A very short recording ends
+        // before that: its own rate and bytes stand in.
         let sample_rate = loop {
             if recorded.is_closed() {
                 return None;
             }
             if let Some(rate) = tail.rate() {
                 break rate;
+            }
+            if let Ok(recording) = recorded.try_recv() {
+                let recording = wav::parse_pcm16_wav(&recording)?;
+                whole = Some(recording.pcm);
+                break recording.sample_rate;
             }
             platform::sleep(TICK).await;
         };
@@ -104,15 +116,24 @@ mod stream {
         };
         let (session, socket) = dictation::open_native(&backend, &start, Arc::new(|| {}));
         platform::spawn(socket);
-        let (mut sent, mut deadline) = (0, None);
+        let (mut sent, mut ended) = (0, false);
         while !recorded.is_closed() {
-            if deadline.is_none() {
-                if let Ok(recording) = recorded.try_recv() {
-                    let pcm = wav::parse_pcm16_wav(&recording)?.pcm;
+            if !ended {
+                // A change of the choice ends the live transcription before more audio leaves.
+                if !authorize_api_upload() {
+                    return None;
+                }
+                if whole.is_none()
+                    && let Ok(recording) = recorded.try_recv()
+                {
+                    whole = Some(wav::parse_pcm16_wav(&recording)?.pcm);
+                }
+                if let Some(pcm) = &whole {
+                    // Its end includes what the capture drained after the tail's last read.
                     if !(session.push(pcm.get(sent..)?) && session.finish()) {
                         return None;
                     }
-                    deadline = Some(Instant::now() + FINAL_WAIT);
+                    ended = true;
                 } else {
                     let pcm = tail.since(sent)?;
                     if !session.push(&pcm) {
@@ -131,13 +152,10 @@ mod stream {
                         }
                     }
                     // A text that precedes the end of the recording is not the whole one.
-                    Ok(DictationEvent::Final(text)) => return deadline.map(|_| text),
+                    Ok(DictationEvent::Final(text)) => return ended.then_some(text),
                     Ok(DictationEvent::Closed(_)) | Err(TryRecvError::Closed) => return None,
                     Err(TryRecvError::Empty) => break,
                 }
-            }
-            if deadline.is_some_and(|at| Instant::now() >= at) {
-                return None;
             }
             platform::sleep(TICK).await;
         }

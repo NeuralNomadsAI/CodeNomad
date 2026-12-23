@@ -125,13 +125,13 @@ With a live model, `POST /api/speech/transcribe` sends the recording to the file
 
 ### In the app
 
-[`platform/speech/live_transcription.rs`](../packages/rune-app/src/platform/speech/live_transcription.rs) runs beside the recording of an API dictation when the loaded capabilities report `supportsLiveStt`. It rereads the device's engine choice, opens the socket at the capture's true rate, and streams what [`capture/tail.rs`](../packages/rune-app/src/platform/speech/capture/tail.rs) reads of the recording. `final` is the transcription and follows the usual path to the draft. Cancelling the dictation closes the socket.
+[`platform/speech/live_transcription.rs`](../packages/rune-app/src/platform/speech/live_transcription.rs) runs beside the recording of an API dictation when the loaded capabilities report `supportsLiveStt`. It rereads the device's engine choice before opening the socket and before each send, so a change of engine closes the socket and the recording follows the upload's rules. It opens at the capture's true rate (the finished recording's when the capture ends before any audio was read), streams what [`capture/tail.rs`](../packages/rune-app/src/platform/speech/capture/tail.rs) reads of the recording, then sends the rest of the finished recording, which holds what the capture drained last. `final` is the transcription and follows the usual path to the draft. Cancelling the dictation closes the socket.
 
 The recording stays whole in memory. The app uploads it through `POST /api/speech/transcribe`, without an error of its own, when the live transcription:
 
 - is refused, closes or fails before `final`;
 - cannot take audio, or falls more than the tail's kept audio behind the capture;
-- gives no `final` within 10 seconds of the end of the recording, which covers the server catching up on audio held while the provider connected.
+- gives no `final` within 10 seconds of the end of the recording, whatever holds it up. The delay covers the server catching up on audio held while the provider connected.
 
 The recording limit is the API one (`API_MAX_PCM_BYTES`), so that the upload can always hold the whole recording.
 
