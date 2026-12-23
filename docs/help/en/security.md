@@ -40,7 +40,7 @@ Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and br
 For suspected compromise:
 
 1. Restrict network exposure and set a new password on the host, or change your runtime secret and restart.
-2. Restart the backend to invalidate its existing local sessions.
+2. Restart the backend to invalidate its existing local sessions. On desktop, restart with **File → Quit Completely**: closing the windows leaves the server running.
 3. Under **Remote Control → Paired devices**, **Revoke** unknown devices separately. Stop Remote Control if you need to cut off its entire access path immediately.
 4. Review affected files, provider accounts and native OpenCode activity. Check for changes from work admitted before access was cut off.
 

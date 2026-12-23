@@ -40,7 +40,7 @@ HTTPS directo requiere un [navegador emparejado](remote-control.md#direct-https)
 Si sospechas una intrusión:
 
 1. Restringe la exposición de red y establece una contraseña nueva en el anfitrión, o cambia el secreto de ejecución y reinicia.
-2. Reinicia el backend para invalidar sus sesiones locals existentes.
+2. Reinicia el backend para invalidar sus sesiones locals existentes. En el escritorio, reinicia con **Archivo → Salir por completo**: al cerrar las ventanas, el servidor sigue activo.
 3. En **Control remoto → Dispositivos emparejados**, usa **Revocar** por separado para los dispositivos desconocidos. Detén Control remoto si necesitas cortar inmediatamente toda su vía de acceso.
 4. Revisa los archivos afectados, las cuentas de proveedores y la actividad de OpenCode. Comprueba los cambios del trabajo admitido antes de cortar el acceso.
 
