@@ -64,7 +64,7 @@ Every action requires `scope: "global" | "project"`. Read takes `query`; save ta
 
 `packages/opencode-plugins/src/opencode/automation-plugin.ts` probes the authenticated loopback bridge for exactly one backend that owns the session. The Rust bridge in `packages/server-rs/src/memory/routes.rs` checks ownership for `memory-probe` and again for the actual operation. Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write.
 
-The backend includes `"memory": true` in the unified `codenomad` JSON lease (`{"version":1,…}`) when memory is requested, omitting it (or writing an empty lease when no `codenomad` feature is requested) when unavailable or disabled. Tool cancellation fences bridge discovery and dispatch; an admitted storage transaction follows journal recovery. Enablement changes are picked up by the plugin's presence cycle.
+The backend includes `"memory": true` in the unified `codenomad` JSON lease (`{"version":1,…}`) when memory is requested, omitting it (or writing an empty lease when no `codenomad` feature is requested) when unavailable or disabled. Tool cancellation fences bridge discovery and dispatch, and a dropped bridge request cancels its write up to the journal; an admitted storage transaction follows journal recovery. Enablement changes are picked up by the plugin's presence cycle.
 
 For a plugin running inside WSL, shared bridge discovery can include the Windows registration directory. The plugin resolves it with cancellable interop commands, caches a successful path, and retries failed discovery on later cancellable calls. The receiving backend still verifies native session ownership.
 
