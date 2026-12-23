@@ -170,6 +170,10 @@ export async function checkOpenCode(page, ui, ctx) {
     assert.equal(ctx.opencodeLogsReads,1)
     await controls.getByRole('dialog',{name:'OpenCode logs',exact:true}).getByRole('button',{name:'Close',exact:true}).click({force:true})
   } else assert.equal(await openLogs.count(),0,'OpenCode logs stay on the host')
+  await click('Troubleshooting')
+  await click('Reload OpenCode configuration')
+  await visible('OpenCode configuration reloaded.')
+  assert.deepEqual(ctx.serviceWrites,[{reload:true}])
   await Promise.all([
     page.waitForRequest(request=>new URL(request.url()).pathname==='/api/opencode/update' && request.method()==='POST'),
     update.click({force:true}),
