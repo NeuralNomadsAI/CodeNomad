@@ -6,6 +6,9 @@ pub const OPENAI_PROVIDER: &str = "openai";
 pub const GEMINI_PROVIDER: &str = "gemini";
 /// `ttsProvider` value for the device's own voices.
 pub const SYSTEM_PROVIDER: &str = "system";
+/// What the server uses for OpenAI while its model is blank.
+pub const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
+pub const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SoundKey {
@@ -20,8 +23,6 @@ pub struct SoundProvider {
     pub id: String,
     pub name: String,
     pub key: SoundKey,
-    /// Written under `server.soundProviders`, not only read from older fields.
-    pub stored: bool,
     pub base_url: Option<String>,
     /// Absent: the provider does not offer that ability.
     pub stt_model: Option<String>,
@@ -55,7 +56,6 @@ pub(super) fn parse_sound_providers(value: Option<&Value>) -> Vec<SoundProvider>
                     Some("environment") => SoundKey::Environment,
                     _ => SoundKey::Missing,
                 },
-                stored: entry.get("stored").and_then(Value::as_bool) == Some(true),
                 base_url: field("baseUrl"),
                 stt_model: field("sttModel"),
                 tts_model: field("ttsModel"),

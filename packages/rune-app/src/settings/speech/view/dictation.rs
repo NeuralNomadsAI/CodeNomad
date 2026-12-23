@@ -370,12 +370,23 @@ impl Speech {
         let caps = self.loaded_capabilities();
         let chosen = caps.and_then(|caps| caps.stt_provider.clone());
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let system_label = t(if cfg!(windows) {
+            "settings.speech.device.windowsDictation"
+        } else {
+            "settings.speech.device.system"
+        });
         let mut options: Vec<(Choice, String, bool)> = match caps {
             Some(caps) if !caps.sound_providers.is_empty() => {
-                provider_choices(caps, SoundProvider::transcribes)
-                    .into_iter()
-                    .map(|(id, label)| (Choice::Provider(id), label, false))
-                    .collect()
+                let reserved = [system_label, t("settings.speech.device.hex")];
+                provider_choices(
+                    caps,
+                    SoundProvider::transcribes,
+                    chosen.as_deref(),
+                    &reserved,
+                )
+                .into_iter()
+                .map(|(id, label, unavailable)| (Choice::Provider(id), label, unavailable))
+                .collect()
             }
             _ => vec![(
                 Choice::Api,
@@ -386,6 +397,9 @@ impl Speech {
         let api = match &chosen {
             Some(id) if caps.is_some_and(|c| !c.sound_providers.is_empty()) => {
                 Choice::Provider(id.clone())
+            }
+            None if caps.is_some_and(|c| !c.sound_providers.is_empty()) => {
+                Choice::Provider(String::new())
             }
             _ => Choice::Api,
         };
@@ -400,9 +414,8 @@ impl Speech {
                 options.push((choice, t(key).to_owned(), disabled));
             }
             if system.is_some() || shown == DeviceEngine::System {
-                let label = t("settings.speech.device.system").to_owned();
                 let choice = Choice::Device(DeviceEngine::System);
-                options.push((choice, label, system.is_none()));
+                options.push((choice, system_label.to_owned(), system.is_none()));
             }
             match shown {
                 DeviceEngine::Api => api,
@@ -416,12 +429,13 @@ impl Speech {
         #[cfg(target_arch = "wasm32")]
         let device_ready = true;
 
+        // Another engine in use: only providers that work are offered.
+        options.retain(|option| {
+            !option.2 || option.0 == current || !matches!(option.0, Choice::Provider(_))
+        });
         let labels: Vec<&str> = options.iter().map(|option| option.1.as_str()).collect();
         let flags: Vec<bool> = options.iter().map(|option| option.2).collect();
-        let current_label = options
-            .iter()
-            .find(|option| option.0 == current)
-            .map(|option| option.1.as_str());
+        let current_index = options.iter().position(|option| option.0 == current);
         let disabled = !active || !device_ready || prefs.speech.saving() || options.is_empty();
         let open = self.open_picker == Some(Picker::DeviceEngine) && !disabled;
         let owner = shared.clone();
@@ -432,7 +446,7 @@ impl Speech {
                 t("settings.speech.device.engine"),
                 &labels,
             )
-            .current(current_label)
+            .selected_index(current_index)
             .disabled(disabled)
             .disabled_options(&flags)
             .open(open)
@@ -440,12 +454,23 @@ impl Speech {
                 access(s).open_picker = (!open).then_some(Picker::DeviceEngine);
             })
             .on_close(move |s: &mut S| access(s).open_picker = None)
-            .on_choose(move |s: &mut S, label, _| {
+            .on_choose_index(move |s: &mut S, index, _, _| {
                 let sp = access(s);
                 sp.open_picker = None;
-                let Some((choice, ..)) = choices.iter().find(|option| option.1 == label) else {
+                let Some((choice, ..)) = choices.get(index) else {
                     return;
                 };
+                // The device moves to the server only once the new choice is being saved.
+                if let Choice::Provider(id) = choice
+                    && chosen.as_deref() != Some(id)
+                    && !sp.save(
+                        &mut owner.borrow_mut(),
+                        Card::Dictation,
+                        json!({"speech": {"sttProvider": id}}),
+                    )
+                {
+                    return;
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(wake) = sp.wake.clone() {
                     let engine = match choice {
@@ -453,12 +478,6 @@ impl Speech {
                         _ => DeviceEngine::Api,
                     };
                     sp.select_device_engine(engine, &wake);
-                }
-                if let Choice::Provider(id) = choice
-                    && chosen.as_deref() != Some(id)
-                {
-                    let patch = json!({"speech": {"sttProvider": id}});
-                    sp.save(&mut owner.borrow_mut(), Card::Dictation, patch);
                 }
             }),
             layers,

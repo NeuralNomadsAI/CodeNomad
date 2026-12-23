@@ -5,7 +5,10 @@ mod view;
 
 use codenomad_client::{
     runtime::{SystemTime, UNIX_EPOCH},
-    settings::speech::{GEMINI_PROVIDER, OPENAI_PROVIDER, SoundKey, SoundProvider, js_trim},
+    settings::speech::{
+        DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER, SoundKey,
+        SoundProvider, js_trim,
+    },
 };
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
@@ -45,7 +48,7 @@ impl Field {
 /// The add or edit form, a snapshot of its provider taken when opened.
 pub(in crate::settings) struct Form {
     pub(in crate::settings) id: String,
-    added: bool,
+    pub(super) added: bool,
     has_key: bool,
     pub(in crate::settings) fields: [TextEdit; 6],
     opened: [String; 6],
@@ -76,18 +79,24 @@ impl Form {
     }
 
     fn edit(provider: &SoundProvider) -> Self {
-        let opened = Field::ALL.map(|field| {
-            match field {
-                Field::Name => Some(&provider.name),
-                Field::BaseUrl => provider.base_url.as_ref(),
-                Field::Key => None,
-                Field::SttModel => provider.stt_model.as_ref(),
-                Field::TtsModel => provider.tts_model.as_ref(),
-                Field::LiveModel => provider.live_model.as_ref(),
-            }
-            .cloned()
-            .unwrap_or_default()
-        });
+        let opened =
+            Field::ALL.map(|field| {
+                match field {
+                    Field::Name => Some(&provider.name),
+                    Field::BaseUrl => provider.base_url.as_ref(),
+                    Field::Key => None,
+                    // OpenAI's default is shown as the placeholder of a blank field.
+                    Field::SttModel => provider.stt_model.as_ref().filter(|model| {
+                        provider.id != OPENAI_PROVIDER || *model != DEFAULT_STT_MODEL
+                    }),
+                    Field::TtsModel => provider.tts_model.as_ref().filter(|model| {
+                        provider.id != OPENAI_PROVIDER || *model != DEFAULT_TTS_MODEL
+                    }),
+                    Field::LiveModel => provider.live_model.as_ref(),
+                }
+                .cloned()
+                .unwrap_or_default()
+            });
         let has_key = provider.key == SoundKey::Saved;
         Self::new(provider.id.clone(), false, has_key, opened)
     }
@@ -104,6 +113,16 @@ impl Form {
             Field::SttModel | Field::TtsModel => self.id != GEMINI_PROVIDER,
             Field::LiveModel => !self.compatible(),
         }
+    }
+
+    /// What a blank model field stands for.
+    fn default_model(&self, field: Field) -> Option<&'static str> {
+        match field {
+            Field::SttModel => Some(DEFAULT_STT_MODEL),
+            Field::TtsModel => Some(DEFAULT_TTS_MODEL),
+            _ => None,
+        }
+        .filter(|_| self.id == OPENAI_PROVIDER)
     }
 
     fn value(&self, field: Field) -> &str {
@@ -129,7 +148,11 @@ impl Form {
                 _ => value != self.opened[field as usize],
             };
             if changed {
-                entry.insert(field.json().into(), json!(value));
+                // A blanked model is removed.
+                entry.insert(
+                    field.json().into(),
+                    json!((!value.is_empty()).then_some(value)),
+                );
             }
         }
         // A typed key is saved with the URL shown beside it.
@@ -164,22 +187,22 @@ pub(in crate::settings) struct Sound {
     pub(in crate::settings) form: Option<Form>,
     /// A removal awaiting its second press.
     pub(super) confirm: Option<(String, Removal)>,
-    /// The open form closes once its save is confirmed.
+    /// The dialog closes once its save is confirmed.
     pub(super) submitted: bool,
 }
 
 impl Sound {
-    pub(super) fn clear_secrets(&mut self) {
-        self.submitted = false;
-        if let Some(form) = &mut self.form {
-            form.fields[Field::Key as usize] = TextEdit::default();
-        }
-    }
-
-    /// Leaving the group drops what was typed.
+    /// Leaving the group, or signing out, drops what was typed and disarms a removal.
     pub(super) fn leave(&mut self) {
         self.submitted = false;
         self.form = None;
         self.confirm = None;
+    }
+
+    /// Escape and the dialog's close button.
+    pub(in crate::settings) fn dismiss_modal(&mut self) -> bool {
+        let open = self.form.is_some() || self.confirm.is_some();
+        self.leave();
+        open
     }
 }

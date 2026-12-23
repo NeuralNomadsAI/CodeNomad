@@ -10,7 +10,10 @@ pub use capabilities::{
     parse_speech_capabilities, read_desktop_voice_conversation_engine, read_speech_capabilities,
     set_desktop_voice_conversation_engine, speech_playback_support,
 };
-pub use providers::{GEMINI_PROVIDER, OPENAI_PROVIDER, SYSTEM_PROVIDER, SoundKey, SoundProvider};
+pub use providers::{
+    DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER, SYSTEM_PROVIDER,
+    SoundKey, SoundProvider,
+};
 pub use voice_conversation::{
     VoiceConversationCapabilities, VoiceConversationEngine, VoiceConversationProvider,
     VoiceConversationProviderCapabilities,

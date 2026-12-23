@@ -1,5 +1,6 @@
 use super::super::{CapState, Speech};
 use crate::{platform, settings::preferences::Preferences, strings::t};
+use codenomad_client::settings::speech::{SoundProvider, parse_speech_capabilities};
 use rune_theme_codenomad::layout;
 #[cfg(not(mobile))]
 use rune_theme_codenomad::settings as chrome;
@@ -168,4 +169,27 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             "dark={dark}"
         );
     }
+}
+
+#[test]
+fn a_chosen_provider_stays_listed_while_it_cannot_serve() {
+    let provider = |id: &str, key: &str| serde_json::json!({"id": id, "name": "System", "key": key, "sttModel": "whisper"});
+    let caps = parse_speech_capabilities(&serde_json::json!({
+        "available": true,
+        "configured": true,
+        "soundProviders": [provider("gone", "missing"), provider("works", "saved")],
+    }))
+    .unwrap();
+    let shown = |chosen| {
+        super::provider_choices(&caps, SoundProvider::transcribes, chosen, &["System"])
+            .into_iter()
+            .map(|(id, _, unavailable)| (id, unavailable))
+            .collect::<Vec<_>>()
+    };
+    let works = ("works".to_owned(), false);
+    assert_eq!(
+        shown(Some("gone")),
+        [("gone".to_owned(), true), works.clone()]
+    );
+    assert_eq!(shown(None), [works, (String::new(), true)]);
 }

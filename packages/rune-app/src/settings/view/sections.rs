@@ -161,6 +161,7 @@ pub(super) fn content(
                 .child(s.speech.sound_view(
                     &s.shared,
                     !s.closing && s.confirm_close.is_none(),
+                    layers,
                     |s: &mut Window| &mut *s.speech,
                 )),
         ),

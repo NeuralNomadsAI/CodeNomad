@@ -112,7 +112,6 @@ impl Speech {
     pub(super) fn suspend_for_auth(&mut self) {
         self.close();
         self.owner = None;
-        self.sound.clear_secrets();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -158,8 +157,12 @@ impl Speech {
         prefs.speech.failed && self.saved_from == Some(card)
     }
 
-    /// The voice fields follow the providers in use, on a current answer only.
+    /// The playback voice follows the provider in use, on a current answer only. The conversation
+    /// engine is this device's, so its voice follows it at once.
     fn sync_voices(&mut self) {
+        if let Some(caps) = &self.cached_caps {
+            self.conversation.sync_voice(caps);
+        }
         if self.cap_failed() || self.cap_flight.is_some() {
             return;
         }
@@ -177,7 +180,6 @@ impl Speech {
             ),
             None => self.voice = Default::default(),
         }
-        self.conversation.sync_voice(caps);
     }
 
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &Waker, active: bool) -> bool {
@@ -211,7 +213,7 @@ impl Speech {
                     self.cap_seen_key = None;
                     self.stop_test_input();
                     self.stop_test_playback();
-                    self.sound.clear_secrets();
+                    self.sound.leave();
                     changed = true;
                 }
                 Some(new_owner) if self.binding_epoch == Some(epoch) => {
@@ -219,7 +221,7 @@ impl Speech {
                     self.owner = Some(new_owner.to_owned());
                     self.cancel_cap_flight();
                     self.cap_seen_key = None;
-                    self.sound.clear_secrets();
+                    self.sound.leave();
                     changed = true;
                 }
                 Some(new_owner) => {
@@ -276,7 +278,7 @@ impl Speech {
         let caps_snapshot = self.cached_caps.clone();
         changed |= self
             .conversation
-            .poll(prefs, caps_snapshot.as_ref(), wake, active);
+            .poll(prefs, caps_snapshot.as_ref(), wake, reading);
 
         changed |= self.poll_capabilities(prefs, wake, reading);
         self.sync_voices();

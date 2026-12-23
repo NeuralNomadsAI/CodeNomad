@@ -184,6 +184,7 @@ pub(super) fn body(
                 .child(panel.speech.sound_view(
                     &s.settings.shared,
                     panel.shown && panel.section == Section::Providers,
+                    layers,
                     |s: &mut State| &mut s.settings.web.speech,
                 ))
         }

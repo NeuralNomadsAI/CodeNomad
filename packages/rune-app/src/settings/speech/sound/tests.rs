@@ -1,4 +1,4 @@
-use super::{super::Speech, Field, Form};
+use super::{super::Speech, Field, Form, Removal};
 use crate::settings::preferences::Preferences;
 use codenomad_client::settings::speech::{SoundKey, SoundProvider};
 use rune::TextEdit;
@@ -9,7 +9,6 @@ fn local() -> SoundProvider {
         id: "local".into(),
         name: "Local".into(),
         key: SoundKey::Saved,
-        stored: true,
         base_url: Some("https://a.test/v1".into()),
         stt_model: Some("whisper".into()),
         tts_model: Some("kokoro".into()),
@@ -44,33 +43,26 @@ fn a_typed_key_names_the_url_shown_beside_it_and_a_new_url_keeps_no_key() {
 }
 
 #[test]
-fn signing_out_drops_the_typed_key_and_keeps_the_rest() {
+fn signing_out_closes_the_dialog_and_disarms_a_removal() {
     let mut speech = Speech {
         owner: Some("signed-in".into()),
         ..Default::default()
     };
-    let mut form = Form::edit(&local());
-    typed(&mut form, Field::Key, "sk-secret");
-    typed(&mut form, Field::Name, "Renamed");
-    speech.sound.form = Some(form);
+    speech.sound.form = Some(Form::edit(&local()));
+    speech.sound.confirm = Some(("local".into(), Removal::Provider));
     speech.sound.shown = true;
     speech.sound.open = true;
     let wake: rune::Waker = std::sync::Arc::new(|| {});
     speech.poll(&mut Preferences::default(), &wake, false);
-    let form = speech
-        .sound
-        .form
-        .expect("the form stays for the next sign-in");
-    assert_eq!(form.value(Field::Key), "");
-    assert_eq!(form.value(Field::Name), "Renamed");
+    assert!(speech.sound.form.is_none() && speech.sound.confirm.is_none());
 }
 
 #[test]
-fn a_blanked_model_is_sent_blank() {
+fn a_blanked_model_is_removed() {
     let mut form = Form::edit(&local());
     typed(&mut form, Field::TtsModel, "");
     assert_eq!(
         form.patch(),
-        Some(json!({"soundProviders": {"local": {"ttsModel": ""}}}))
+        Some(json!({"soundProviders": {"local": {"ttsModel": null}}}))
     );
 }

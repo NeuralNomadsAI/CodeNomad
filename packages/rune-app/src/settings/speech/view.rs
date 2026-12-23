@@ -12,24 +12,42 @@ use rune::{El, col};
 use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
 use std::{cell::RefCell, rc::Rc};
 
-/// `(id, selector label)` of the providers able to serve a direction. Equal names show their id.
+/// `(id, label, unavailable)` of the providers able to serve a direction, and of the chosen one
+/// even while it cannot: a selection is shown, never moved. Its id is empty when nothing is chosen.
+/// A name repeated, or taken by a device engine, shows its id.
 fn provider_choices(
     caps: &SpeechCapabilities,
     able: fn(&SoundProvider) -> bool,
-) -> Vec<(String, String)> {
-    let listed: Vec<&SoundProvider> = caps.sound_providers.iter().filter(|p| able(p)).collect();
-    listed
+    chosen: Option<&str>,
+    reserved: &[&str],
+) -> Vec<(String, String, bool)> {
+    let listed: Vec<&SoundProvider> = caps
+        .sound_providers
+        .iter()
+        .filter(|p| able(p) || chosen == Some(p.id.as_str()))
+        .collect();
+    let mut choices: Vec<_> = listed
         .iter()
         .map(|provider| {
-            let repeated = listed.iter().filter(|p| p.name == provider.name).count() > 1;
-            let label = if repeated {
-                format!("{} ({})", provider.name, provider.id)
+            let name = provider.name.as_str();
+            let repeated = listed.iter().filter(|p| p.name == name).count() > 1;
+            let mut label = if repeated || reserved.contains(&name) {
+                format!("{name} ({})", provider.id)
             } else {
-                provider.name.clone()
+                name.to_owned()
             };
-            (provider.id.clone(), label)
+            let unavailable = !able(provider);
+            if unavailable {
+                label = format!("{label} ({})", t("settings.voice.notConfigured"));
+            }
+            (provider.id.clone(), label, unavailable)
         })
-        .collect()
+        .collect();
+    if chosen.is_none() && !caps.sound_providers.is_empty() {
+        let label = t("settings.voice.notConfigured").to_owned();
+        choices.push((String::new(), label, true));
+    }
+    choices
 }
 
 impl Speech {

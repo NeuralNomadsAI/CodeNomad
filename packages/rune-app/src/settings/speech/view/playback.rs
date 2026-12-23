@@ -69,24 +69,25 @@ impl Speech {
         let ready = active && prefs.speech_server_ready();
         let caps = self.loaded_capabilities();
 
+        let chosen = caps.and_then(|caps| caps.tts_provider.clone());
+        let system_label = t("settings.speech.device.system");
+        // The device's voices stand for no provider, so nothing is missing while they read.
         let mut choices = caps.map_or_else(Vec::new, |caps| {
-            provider_choices(caps, SoundProvider::reads_aloud)
+            let picked = chosen.as_deref();
+            provider_choices(caps, SoundProvider::reads_aloud, picked, &[system_label])
         });
+        choices.retain(|choice| !self.reads_with_system() || !choice.2);
         // The device's voices are asked once the server has answered (`poll_capabilities`).
         let system = self.reads_with_system()
             || caps.is_some() && platform::speech::system_voice::available();
         if system {
-            choices.push((
-                SYSTEM_PROVIDER.to_owned(),
-                t("settings.speech.device.system").to_owned(),
-            ));
+            choices.push((SYSTEM_PROVIDER.to_owned(), system_label.to_owned(), false));
         }
-        let chosen = caps.and_then(|caps| caps.tts_provider.clone());
         let labels: Vec<&str> = choices.iter().map(|choice| choice.1.as_str()).collect();
+        let flags: Vec<bool> = choices.iter().map(|choice| choice.2).collect();
         let current = choices
             .iter()
-            .find(|choice| Some(&choice.0) == chosen.as_ref())
-            .map(|choice| choice.1.as_str());
+            .position(|choice| Some(&choice.0) == chosen.as_ref().or(Some(&String::new())));
         let disabled = !ready || choices.is_empty();
         let open = self.open_picker == Some(Picker::PlaybackProvider) && !disabled;
         let owner = shared.clone();
@@ -97,18 +98,19 @@ impl Speech {
                 t("settings.speech.provider.title"),
                 &labels,
             )
-            .current(current)
+            .selected_index(current)
             .disabled(disabled)
+            .disabled_options(&flags)
             .open(open)
             .on_toggle(move |s: &mut S| {
                 access(s).open_picker = (!open).then_some(Picker::PlaybackProvider);
             })
             .on_close(move |s: &mut S| access(s).open_picker = None)
-            .on_choose(move |s: &mut S, label, _| {
+            .on_choose_index(move |s: &mut S, index, _, _| {
                 let sp = access(s);
                 sp.open_picker = None;
-                let picked = options.iter().find(|option| option.1 == label);
-                if let Some((id, _)) = picked.filter(|option| Some(&option.0) != chosen.as_ref()) {
+                let picked = options.get(index);
+                if let Some((id, ..)) = picked.filter(|option| Some(&option.0) != chosen.as_ref()) {
                     let patch = json!({"speech": {"ttsProvider": id}});
                     sp.save(&mut owner.borrow_mut(), Card::Playback, patch);
                 }

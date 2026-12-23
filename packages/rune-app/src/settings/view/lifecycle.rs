@@ -328,7 +328,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 && s.section == Section::OpenCode
                 && s.opencode.dismiss_overlays()
             {
-            } else if s.section == Section::Providers && s.providers.dismiss_modal(tx) {
+            } else if s.section == Section::Providers
+                && (s.providers.dismiss_modal(tx) || s.speech.sound.dismiss_modal())
+            {
             } else if s.memory_editor.shown() {
                 s.memory_editor.dismiss();
             } else if s.section == Section::General
