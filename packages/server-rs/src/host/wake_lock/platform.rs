@@ -138,6 +138,9 @@ impl Drop for OsWakeGuard {
     }
 }
 
+#[cfg(all(test, unix, not(target_os = "macos")))]
+pub(super) use linux::spawn_ready_for_test;
+
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux {
     use std::{
@@ -205,7 +208,11 @@ mod linux {
                 return false;
             }
             let mut byte = [0u8; 1];
-            return matches!(stdout.read(&mut byte), Ok(1) if byte[0] == b'x');
+            match stdout.read(&mut byte) {
+                Ok(1) => return byte[0] == b'x',
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                _ => return false,
+            }
         }
     }
 
@@ -249,6 +256,16 @@ mod linux {
         let _ = child.kill();
         let _ = child.wait();
         None
+    }
+
+    #[cfg(test)]
+    pub(in crate::host::wake_lock) fn spawn_ready_for_test(
+        program: &str,
+        args: &[&str],
+        timeout: Duration,
+        abort: &dyn Fn() -> bool,
+    ) -> Option<OsWakeGuard> {
+        spawn_with_ready_pipe(program, args, LinuxBackend::SystemdSleep, timeout, abort)
     }
 
     fn acquire_gnome_session(timeout: Duration, abort: &dyn Fn() -> bool) -> Option<OsWakeGuard> {

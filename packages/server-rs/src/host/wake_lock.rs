@@ -9,7 +9,7 @@ mod tests;
 
 use std::{
     collections::HashSet,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -90,6 +90,7 @@ struct SharedState {
     tracker: WorkTracker,
     keep_awake: bool,
     stopped: bool,
+    waited: bool,
     exited: bool,
 }
 
@@ -121,6 +122,7 @@ impl WakeController {
                 tracker: WorkTracker::default(),
                 keep_awake,
                 stopped: false,
+                waited: !enabled,
                 exited: !enabled,
             }),
             cvar: Condvar::new(),
@@ -133,7 +135,9 @@ impl WakeController {
             {
                 Ok(handle) => Some(handle),
                 Err(_) => {
-                    shared.state.lock().unwrap_or_else(|e| e.into_inner()).exited = true;
+                    let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.exited = true;
+                    state.waited = true;
                     None
                 }
             }
@@ -167,12 +171,25 @@ impl WakeController {
         self.update(|s| s.tracker.clear());
     }
 
+    /// First call only signals stop (non-blocking for the runtime shutdown callback); one later
+    /// call or `Drop` performs the single bounded wait; further calls return immediately.
     fn clear_all(&self) {
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.stopped = true;
-        state.keep_awake = false;
-        state.tracker.clear();
-        self.shared.cvar.notify_all();
+        if !state.stopped {
+            state.stopped = true;
+            state.keep_awake = false;
+            state.tracker.clear();
+            self.shared.cvar.notify_all();
+            return;
+        }
+        self.wait_stopped_locked(state);
+    }
+
+    fn wait_stopped_locked(&self, mut state: MutexGuard<'_, SharedState>) {
+        if state.waited {
+            return;
+        }
+        state.waited = true;
         let (state, _) = self
             .shared
             .cvar
@@ -184,6 +201,28 @@ impl WakeController {
             let _ = handle.join();
         }
     }
+}
+
+impl Drop for WakeController {
+    fn drop(&mut self) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.stopped {
+            state.stopped = true;
+            state.keep_awake = false;
+            state.tracker.clear();
+            self.shared.cvar.notify_all();
+        }
+        self.wait_stopped_locked(state);
+    }
+}
+
+fn next_wait(has_guard: bool, next_gnome_retry: Option<Instant>, timing: Timing, now: Instant) -> Duration {
+    if !has_guard {
+        return timing.check_interval;
+    }
+    next_gnome_retry
+        .map(|at| at.saturating_duration_since(now).min(timing.check_interval))
+        .unwrap_or(timing.check_interval)
 }
 
 fn run_worker<B: WakeBackend>(shared: Arc<Shared>, backend: B, timing: Timing) {
@@ -227,6 +266,8 @@ fn run_worker<B: WakeBackend>(shared: Arc<Shared>, backend: B, timing: Timing) {
 
         if guard.as_mut().is_some_and(|g| !g.is_alive()) {
             guard = None;
+            next_gnome_retry = None;
+            gnome_backoff = timing.gnome_backoff_initial;
         }
 
         if guard.is_none() {
@@ -275,9 +316,7 @@ fn run_worker<B: WakeBackend>(shared: Arc<Shared>, backend: B, timing: Timing) {
         if state.stopped || !state.wanted() {
             continue;
         }
-        let wait_for = next_gnome_retry
-            .map(|at| at.saturating_duration_since(Instant::now()).min(timing.check_interval))
-            .unwrap_or(timing.check_interval);
+        let wait_for = next_wait(guard.is_some(), next_gnome_retry, timing, Instant::now());
         let _ = shared.cvar.wait_timeout(state, wait_for);
     }
 
@@ -320,11 +359,5 @@ impl ActivityWakeLock {
     #[cfg(test)]
     pub(crate) fn keep_awake_for_test(&self) -> bool {
         self.controller.shared.state.lock().unwrap_or_else(|e| e.into_inner()).keep_awake
-    }
-}
-
-impl Drop for ActivityWakeLock {
-    fn drop(&mut self) {
-        self.clear_all();
     }
 }
