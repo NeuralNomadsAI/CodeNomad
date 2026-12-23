@@ -80,16 +80,30 @@ impl Echo {
 
 impl State {
     fn play(&mut self, pcm: &[u8], now: Instant) {
+        let due = self.due(now);
         if self.playing.is_empty() {
             self.started = Some(now);
+        } else if due > self.playing.len() {
+            // The speaker ran dry in the meantime.
+            self.playing.resize(due, 0);
         }
         self.playing.extend(samples(pcm));
     }
 
     fn flush(&mut self, now: Instant) {
+        self.playing.truncate(self.due(now));
+    }
+
+    /// How much of `playing` the speaker has had the time to play.
+    fn due(&self, now: Instant) -> usize {
         let from = self.started.or(self.heard).unwrap_or(now);
-        let since = now.saturating_duration_since(from);
-        self.playing.truncate(self.output_samples(since));
+        self.output_samples(now.saturating_duration_since(from))
+    }
+
+    /// Forgets what the speaker played while the microphone gave nothing.
+    fn skip(&mut self, span: Duration) {
+        let missed = self.output_samples(span).min(self.playing.len());
+        self.playing.drain(..missed);
     }
 
     fn hear(&mut self, pcm: &[u8], muted: bool, now: Instant) -> Vec<u8> {
@@ -122,19 +136,29 @@ impl State {
     /// When `span` of microphone audio received at `now` started. Audio arrives in bursts, so
     /// its own length sets the pace and the earliest arrivals set the clock.
     fn captured(&mut self, span: Duration, now: Instant) -> Instant {
-        let end = self
+        let next = self
             .heard
             .map(|heard| heard + span + span / 100)
-            .filter(|&end| end <= now && now - end < STALL)
-            .unwrap_or(now);
+            .filter(|&end| end <= now && now - end < STALL);
+        let end = next.unwrap_or(now);
+        let start = end.checked_sub(span).unwrap_or(end);
+        if next.is_none()
+            && self.started.is_none()
+            && let Some(heard) = self.heard
+        {
+            self.skip(start.saturating_duration_since(heard));
+        }
         self.heard = Some(end);
-        end.checked_sub(span).unwrap_or(end)
+        start
     }
 
     /// What the speaker received during the frame that starts at `start`.
     fn replay(&mut self, start: Instant) -> Vec<i16> {
         let len = self.output_samples(FRAME);
         let mut frame = vec![0; len];
+        if let Some(at) = self.started {
+            self.skip(start.saturating_duration_since(at));
+        }
         let lead = match self.started {
             Some(at) => self
                 .output_samples(at.saturating_duration_since(start))
@@ -273,6 +297,20 @@ mod tests {
             let second = echo.captured(half, now);
             assert!(now - first >= STEP - 2 * FRAME / 10, "{:?}", now - first);
             assert_eq!(now - second, half);
+        }
+    }
+
+    #[test]
+    fn a_microphone_that_starts_late_or_stalls_catches_up_with_the_speaker() {
+        let echo = Echo::new(16_000, 24_000);
+        let mut echo = echo.state();
+        let t0 = Instant::now();
+        // Each sample holds the millisecond at which it plays.
+        let spoken: Vec<i16> = (0..48_000).map(|i| (i / 24) as i16).collect();
+        echo.play(&bytes(&spoken), t0);
+        for now in [500, 600, 1_500] {
+            echo.hear(&bytes(&[0; 1_600]), false, t0 + Duration::from_millis(now));
+            assert_eq!(echo.playing.front(), Some(&(now as i16)));
         }
     }
 
