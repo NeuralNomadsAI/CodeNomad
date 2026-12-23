@@ -334,6 +334,26 @@ async fn put_session_environment(
     Ok(())
 }
 
+/// A cold Location registers `tools.codenomad.*` after a turn can already start: waits for them on the
+/// history path's readiness check, at most `readiness::WAIT`, and lets the caller send either way.
+async fn await_codenomad_tools(
+    app: &Shared,
+    endpoint: &Arc<opencode_wire::Endpoint>,
+    principal: &Principal,
+    dir: &str,
+) {
+    let deadline = tokio::time::Instant::now() + crate::bundled_plugins::readiness::WAIT;
+    let _ = tokio::time::timeout_at(deadline, async {
+        app.prepare_extensions(endpoint).await;
+        if crate::bundled_plugins::lifecycle::provisioning_active(endpoint)
+            && !crate::bundled_plugins::lifecycle::check_cached_ready(app, endpoint, dir).await
+        {
+            crate::sessions::prepare_location(app, endpoint, dir, deadline, || principal.live().is_ok()).await;
+        }
+    })
+    .await;
+}
+
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
 /// Pins one daemon `Endpoint` across ownership check, fail-closed reconciliation, pre-send
 /// environment/permission gates, and `POST /api/session/{id}/prompt`.
@@ -362,12 +382,16 @@ pub async fn deliver_reply(
             endpoint
         }
     };
-    verify_owned_session_at(app, &endpoint, &thread.target.session_id)
+    let (_, _, record) = verify_owned_session_at(app, &endpoint, &thread.target.session_id)
         .await
         .map_err(|(_, axum::Json(body))| body["error"].as_str().unwrap_or("target session is not owned").to_owned())?;
 
     if needs_reconcile && session_has_message(app, &endpoint, &thread.target.session_id, opencode_message_id).await? {
         return Ok(DeliveryOutcome { reconciled: true });
+    }
+    // Before `send_guarded`: the wait must not hold the cleanup and worktree fences.
+    if let Some(dir) = record["location"]["directory"].as_str() {
+        await_codenomad_tools(app, &endpoint, principal, dir).await;
     }
 
     let payload = json!({

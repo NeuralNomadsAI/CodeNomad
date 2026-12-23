@@ -92,6 +92,16 @@ An already delivered reply returns immediately. After a recorded attempt,
 | 404 with `MessageNotFoundError` matching both IDs | Run the send checks again and reuse the OpenCode ID. |
 | Generic 404, malformed success or transport failure | Keep delivery failed and skip the POST. |
 
+Before the send, delivery waits for the bundled `codenomad` plugin in the
+session's Location, through the
+[history readiness check](OPENCODE_COMPATIBILITY.md), so the turn starts with
+`tools.codenomad.*`. The wait is skipped once that Location is proven ready and
+is bounded to five seconds: a plugin that stays absent or not ready never holds
+the reply, which is then sent and marked `delivered`. That turn may run without
+`tools.codenomad.direct`, so no answer comes back to the thread. Telegram,
+Discord and Slack each handle their inbound messages in order, so the next
+message of the same bridge waits behind this one.
+
 For a fresh attempt, [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs)
 acquires the same session-cleanup (`app.session_cleanup.enter_mutation`) and
 worktree/session mutation (`worktrees::fence::admit`) guards as the OpenCode
