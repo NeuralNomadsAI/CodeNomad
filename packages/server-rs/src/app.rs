@@ -77,6 +77,8 @@ pub struct App {
     /// The published automation bridge token.
     pub bridge_token: Option<String>,
     pub automation_pins: crate::automation::Pins,
+    /// The window each conversation inspected, for the automation tools this server answers.
+    pub(crate) automation_selections: crate::automation::Selections,
     pub wake_lock: crate::host::wake_lock::ActivityWakeLock,
     pub mission_control_slot: Semaphore,
     pub sidecars: Lock<Vec<crate::sidecars::SideCar>>,
@@ -271,6 +273,7 @@ impl App {
             slack,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
+            automation_selections: Default::default(),
             wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
             auth,
             port,
