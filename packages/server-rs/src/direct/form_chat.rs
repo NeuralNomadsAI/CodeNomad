@@ -295,6 +295,7 @@ fn draw(chat: Chat, thread: &DirectThread, form: &FormCard, draft: &Draft) -> Sc
         let answers: Vec<String> = form
             .fields
             .iter()
+            .filter(|field| field["hidden"] != true)
             .filter_map(|field| chosen(field, form.answer.as_ref()?.get(field["key"].as_str()?)))
             .collect();
         let tail = match form.status {

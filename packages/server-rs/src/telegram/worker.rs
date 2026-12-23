@@ -11,8 +11,8 @@ use super::{
     api::{self, ApiError, InlineButton, SendMessageParams, TgCallbackQuery, TgMessage, TgUpdate},
     forms,
     model::{
-        PairedChat, TELEGRAM_TEXT_UTF16_LIMIT, now_ms, parse_pairing_command, parse_slash_command, sanitize_label,
-        truncate_utf16,
+        PairedChat, TELEGRAM_TEXT_UTF16_LIMIT, is_command, now_ms, parse_pairing_command, parse_slash_command,
+        sanitize_label, truncate_utf16,
     },
     store::{
         CallbackTarget, InboundRoute, MirroredMessage, OutboundEvent, PairingOutcome, PollSnapshot,
@@ -473,7 +473,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
     };
 
     // 3. Handle paired slash commands (respecting `@botname` in multi-bot groups).
-    if trimmed.starts_with('/') {
+    if is_command(trimmed) {
         if let Some(cmd) = parse_slash_command(trimmed, bot_username) {
             match cmd.as_str() {
                 "/threads" => {

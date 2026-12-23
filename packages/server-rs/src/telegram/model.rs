@@ -178,6 +178,12 @@ pub fn parse_pairing_command(text: &str, bot_username: Option<&str>) -> Option<S
     normalize_pairing_code(&rest.join(""))
 }
 
+/// Whether a message starts with a bot command, as opposed to a path such as `/var/log`.
+pub fn is_command(text: &str) -> bool {
+    let name = text.split_whitespace().next().and_then(|first| first.strip_prefix('/'));
+    name.is_some_and(|name| name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@')))
+}
+
 /// Parses a Telegram slash command (e.g. `/threads` or `/unpair@botname`) into its lowercase verb,
 /// ignoring commands addressed to another bot in multi-bot groups.
 pub fn parse_slash_command(text: &str, bot_username: Option<&str>) -> Option<String> {

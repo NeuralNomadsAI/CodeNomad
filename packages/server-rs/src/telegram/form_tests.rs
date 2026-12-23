@@ -81,8 +81,8 @@ async fn a_question_is_answered_from_telegram() {
     assert_eq!(status(&h.app, "ses_tg_forms", "form_1"), Some(FormStatus::Answered));
     assert!(h.oc.prompts.lock().unwrap().is_empty(), "an answer never becomes a prompt");
 
-    // Once nothing waits for text, a message goes to the agent again.
-    say(5, "Thanks");
+    // Once nothing waits for text, a message goes to the agent again, even a path.
+    say(5, "/var/log/app.log");
     h.oc.wait_prompt_count(1).await;
 
     // Answered in the conversation: the buttons disappear here.
