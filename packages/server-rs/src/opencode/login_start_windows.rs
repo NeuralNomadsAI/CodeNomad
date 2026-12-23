@@ -110,7 +110,7 @@ impl Owner {
         let sid = self.powershell("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value").await?;
         let xml = task_for(self.spec, &sid, &self.launcher, &self.home, launch)?;
         if !std::fs::read(&self.launcher).is_ok_and(|old| old == LAUNCHER_BYTES) {
-            install_file(&self.launcher, LAUNCHER_BYTES)?;
+            replace_launcher(&self.launcher, LAUNCHER_BYTES)?;
         }
         let task_name = self.spec.task_name;
         let effect = format!(
@@ -291,4 +291,43 @@ fn wsl_uses_an_explicit_distro_and_executable_without_a_shell() {
         ["--distribution", "Fixture distro", "--exec", "/home/user/opencode", "serve", "--service"]
     );
     assert_eq!(wsl_launch(r"\\wsl.localhost\Fixture distro").err(), Some(Failure::Unsupported));
+}
+
+#[test]
+fn embedded_launcher_uses_the_gui_subsystem() {
+    let pe = u32::from_le_bytes(LAUNCHER_BYTES[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(&LAUNCHER_BYTES[pe..pe + 4], b"PE\0\0");
+    assert_eq!(&LAUNCHER_BYTES[pe + 0x5c..pe + 0x5e], &2u16.to_le_bytes());
+}
+
+fn replace_launcher(target: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    if let Some(dir) = target.parent()
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().contains(".old.") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    if install_file(target, bytes).is_ok() {
+        return Ok(());
+    }
+    // Supervised launchers stay resident while the server runs; NTFS allows renaming
+    // a running executable aside before placing the updated copy, with rollback on failure.
+    let dir = target.parent().ok_or(Failure::Failed)?;
+    let stem = target.file_name().and_then(|n| n.to_str()).unwrap_or("launcher.exe");
+    let backup = dir.join(format!("{stem}.old.{}", uuid::Uuid::new_v4()));
+    std::fs::rename(target, &backup).map_err(|_| Failure::Failed)?;
+    match install_file(target, bytes) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::rename(&backup, target);
+            Err(err)
+        }
+    }
 }

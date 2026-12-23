@@ -248,7 +248,7 @@ async fn migration_from_legacy_opencode_agent_is_idempotent_and_preserves_foreig
 
     // 1. Foreign legacy artifact is never touched and never triggers server install.
     std::fs::write(&legacy.file, "<string>user.custom.agent</string>").unwrap();
-    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert_eq!(super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await, Ok((false, false)));
     assert!(!server.installed().await.unwrap());
     assert_eq!(std::fs::read_to_string(&legacy.file).unwrap(), "<string>user.custom.agent</string>");
     std::fs::remove_file(&legacy.file).unwrap();
@@ -256,19 +256,19 @@ async fn migration_from_legacy_opencode_agent_is_idempotent_and_preserves_foreig
     // 2. If server install fails (foreign server plist), owned legacy stays intact.
     legacy.install(&opencode_launch).await.unwrap();
     std::fs::write(&server.file, "<string>user.foreign.server</string>").unwrap();
-    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert_eq!(super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await, Ok((false, false)));
     assert!(legacy.installed().await.unwrap(), "legacy artifact must survive failed server install");
     assert_eq!(std::fs::read_to_string(&server.file).unwrap(), "<string>user.foreign.server</string>");
     std::fs::remove_file(&server.file).unwrap();
 
     // 3. Owned legacy migrates cleanly to server and removes legacy; 2nd run is idempotent.
-    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert_eq!(super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await, Ok((true, true)));
     assert!(server.installed().await.unwrap());
     assert!(!legacy.installed().await.unwrap());
     assert!(!legacy.file.exists());
 
     let snapshot = std::fs::read_to_string(&server.file).unwrap();
-    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert_eq!(super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await, Ok((true, false)));
     assert_eq!(std::fs::read_to_string(&server.file).unwrap(), snapshot);
 
     let _ = std::fs::remove_dir_all(&root);

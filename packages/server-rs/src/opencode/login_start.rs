@@ -17,7 +17,7 @@ mod platform;
 
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
-pub(super) struct Spec {
+struct Spec {
     pub description: &'static str,
     pub task_name: &'static str,
     pub launcher_dir: &'static str,
@@ -200,6 +200,12 @@ fn stage_linux_appimage_binary(
             let _ = std::fs::remove_file(&temporary);
             return Err(Failure::Failed);
         }
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700));
+        }
     }
     Ok(target)
 }
@@ -234,36 +240,45 @@ fn server_launch() -> Result<Launch, Failure> {
     Ok(server_launch_for(command))
 }
 
-pub(super) trait LoginOwner {
+trait LoginOwner {
     async fn is_installed(&self) -> Result<bool, Failure>;
     async fn install_launch(&self, launch: &Launch) -> Result<(), Failure>;
     async fn remove_owned(&self) -> Result<(), Failure>;
 }
 
-async fn migrate_owners<O: LoginOwner>(legacy: &O, server: &O, build_launch: impl FnOnce() -> Result<Launch, Failure>) {
-    if server.is_installed().await == Ok(true) {
+/// Returns `(server_installed, freshly_installed)` so callers avoid redundant host probes/writes.
+async fn migrate_owners<O: LoginOwner>(
+    legacy: &O,
+    server: &O,
+    build_launch: impl FnOnce() -> Result<Launch, Failure>,
+) -> Result<(bool, bool), Failure> {
+    if server.is_installed().await? {
         if legacy.is_installed().await == Ok(true) {
             let _ = legacy.remove_owned().await;
         }
-        return;
+        return Ok((true, false));
     }
     if legacy.is_installed().await != Ok(true) {
-        return;
+        return Ok((false, false));
     }
-    let Ok(launch) = build_launch() else { return };
+    let Ok(launch) = build_launch() else { return Ok((false, false)) };
     if server.install_launch(&launch).await.is_ok() {
         let _ = legacy.remove_owned().await;
+        return Ok((true, true));
     }
+    Ok((false, false))
 }
 
 pub(super) async fn read() -> Result<Json<Value>, Error> {
     if crate::config::desktop_daemon() {
         let Some(server) = host_owner(SERVER_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
         let _guard = SERIAL.lock().await;
-        if let Some(legacy) = host_owner(OPENCODE_SPEC) {
-            migrate_owners(&legacy, &server, server_launch).await;
-        }
-        return Ok(status(server.installed().await?));
+        let on = if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+            migrate_owners(&legacy, &server, server_launch).await?.0
+        } else {
+            server.installed().await?
+        };
+        return Ok(status(on));
     }
     let Some(owner) = host_owner(OPENCODE_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
     let _guard = SERIAL.lock().await;
@@ -291,17 +306,13 @@ pub(super) async fn set(
         principal.live()?;
         if input.enabled {
             server.install(&server_launch()?).await?;
-            if let Some(legacy) = host_owner(OPENCODE_SPEC)
-                && legacy.installed().await == Ok(true)
-            {
+            if let Some(legacy) = host_owner(OPENCODE_SPEC) {
                 let _ = legacy.remove().await;
             }
         } else {
             server.remove().await?;
-            if let Some(legacy) = host_owner(OPENCODE_SPEC)
-                && legacy.installed().await == Ok(true)
-            {
-                let _ = legacy.remove().await;
+            if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                legacy.remove().await?;
             }
         }
         return Ok(status(server.installed().await?));
@@ -323,10 +334,13 @@ pub(crate) fn refresh(app: &Shared) {
         let Some(server) = host_owner(SERVER_SPEC) else { return };
         tokio::spawn(async move {
             let _guard = SERIAL.lock().await;
-            if let Some(legacy) = host_owner(OPENCODE_SPEC) {
-                migrate_owners(&legacy, &server, server_launch).await;
-            }
-            if server.installed().await == Ok(true)
+            let (installed, freshly_installed) = if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                migrate_owners(&legacy, &server, server_launch).await.unwrap_or((false, false))
+            } else {
+                (server.installed().await == Ok(true), false)
+            };
+            if installed
+                && !freshly_installed
                 && let Ok(launch) = server_launch()
             {
                 let _ = server.install(&launch).await;
@@ -471,10 +485,16 @@ mod selection_tests {
         assert_eq!(staged_updated, staged);
         assert_eq!(std::fs::read(&staged).unwrap(), b"version-2");
 
-        // Fallback to HOME/.local/share when XDG_DATA_HOME is absent.
+        // Fallback to HOME/.local/share when XDG_DATA_HOME is absent or relative.
         let home = root.join("home");
-        let staged_home = stage_linux_appimage_binary(&source, None, Some(home.as_os_str())).unwrap();
+        let staged_home =
+            stage_linux_appimage_binary(&source, Some(OsStr::new("relative/xdg")), Some(home.as_os_str())).unwrap();
         assert_eq!(staged_home, home.join(".local").join("share").join("CodeNomad").join("bin").join("codenomad-rs"));
+
+        // Refuse staging when the target path is a directory (or non-file).
+        let blocked = root.join("blocked-xdg");
+        std::fs::create_dir_all(blocked.join("CodeNomad").join("bin").join("codenomad-rs")).unwrap();
+        assert_eq!(stage_linux_appimage_binary(&source, Some(blocked.as_os_str()), None), Err(Failure::Failed));
 
         let _ = std::fs::remove_dir_all(&root);
     }
