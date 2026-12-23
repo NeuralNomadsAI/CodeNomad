@@ -3,7 +3,7 @@ mod cards;
 
 pub use cards::{
     ChoiceAction, DeliveryTone, Filter, MessageCard, ThreadRow, filter_bar, message_card,
-    reply_footer, status_state, thread_row,
+    question_form, reply_footer, status_state, thread_row,
 };
 
 use crate::{
