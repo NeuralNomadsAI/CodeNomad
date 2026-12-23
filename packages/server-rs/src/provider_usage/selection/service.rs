@@ -1,21 +1,24 @@
 use std::{
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 
 use super::super::{
     Endpoint,
     quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
+    shared::FAILED,
 };
 use super::{
-    accepts_method, adapter_for_provider, any_adapter_enabled_in_owner_map,
+    accepts_method, adapter_for_provider, after_step, any_adapter_enabled_in_owner_map,
     native::{active_credential, active_identity, native_integration, native_provider, native_session},
+    quota::{Age, Fetched, ReadOutcome, ReadState},
     supports,
 };
 use crate::{App, Shared, shared::now_ms};
@@ -23,12 +26,57 @@ use crate::{App, Shared, shared::now_ms};
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(15);
 const MARK_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MARK_SETTLE: Duration = Duration::from_millis(500);
+/// How long a step check reuses an account's reading.
+const READING_TTL: Duration = Duration::from_secs(60);
+const MAX_READINGS: usize = 64;
+
+/// The last answer about an account and the last time it was asked, kept apart: a call that is
+/// pending or cancelled leaves the answer readable.
+struct Reading {
+    identity: String,
+    asked: Instant,
+    answer: Option<(Instant, Arc<Fetched>)>,
+}
 
 #[derive(Default)]
 pub(in crate::provider_usage) struct ConnectionInner {
     pub(in crate::provider_usage) epoch: u64,
     pub(in crate::provider_usage) manual: usize,
     pub(in crate::provider_usage) marks: QuotaMarks,
+    /// The account last picked outside this service, by integration.
+    held: HashMap<String, String>,
+    /// The account this service asked OpenCode to activate, until that switch is reported.
+    requested: HashMap<String, String>,
+}
+
+impl ConnectionInner {
+    /// Whether the user picked `id` while it was past the margin, which keeps it until it is full.
+    /// A reading under the margin ends that: the account is then left like any other.
+    pub(in crate::provider_usage) fn holds(&mut self, integration_id: &str, id: &str, read: ReadOutcome) -> bool {
+        if self.held.get(integration_id).is_none_or(|held| held != id) {
+            return false;
+        }
+        if read.state == ReadState::Available && !read.tight {
+            self.held.remove(integration_id);
+            return false;
+        }
+        true
+    }
+
+    /// Recorded before the request leaves, so that its report is ours even if the answer is lost.
+    pub(in crate::provider_usage) fn activating(&mut self, integration_id: &str, id: &str) {
+        self.held.remove(integration_id);
+        self.requested.insert(integration_id.to_owned(), id.to_owned());
+    }
+
+    /// Any switch this service did not ask for is the user's, or another client's, which counts the same.
+    fn switch_reported(&mut self, integration_id: &str, id: &str) {
+        if self.requested.get(integration_id).is_some_and(|requested| requested == id) {
+            self.requested.remove(integration_id);
+        } else {
+            self.held.insert(integration_id.to_owned(), id.to_owned());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -37,7 +85,31 @@ pub(crate) struct ConnectionState {
     pub(in crate::provider_usage) activate_gate: Arc<AsyncMutex<()>>,
     observer_gate: Arc<AsyncMutex<()>>,
     observer_pending: AtomicUsize,
+    step_checks: AtomicUsize,
+    /// Sends and refusals waiting for `gate` or holding it: step checks give way to them.
+    foreground: watch::Sender<usize>,
     pub(in crate::provider_usage) inner: Mutex<ConnectionInner>,
+}
+
+pub(in crate::provider_usage) struct Foreground<'a>(&'a watch::Sender<usize>);
+
+impl Drop for Foreground<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
+}
+
+impl ConnectionState {
+    /// Announces a send or a refusal until the guard drops.
+    pub(in crate::provider_usage) fn foreground(&self) -> Foreground<'_> {
+        self.foreground.send_modify(|n| *n += 1);
+        Foreground(&self.foreground)
+    }
+
+    /// Resolves once a send or a refusal is there.
+    pub(super) async fn wanted(&self) {
+        let _ = self.foreground.subscribe().wait_for(|n| *n > 0).await;
+    }
 }
 
 /// RAII fence held while a local manual credential/integration mutation is in flight.
@@ -58,6 +130,7 @@ pub(crate) struct AccountService {
     policy_revision: AtomicU64,
     connections: Mutex<Vec<(Weak<Endpoint>, Arc<ConnectionState>)>>,
     dedupe: Mutex<EventDedupe>,
+    readings: Mutex<VecDeque<Reading>>,
     mark_settle: Duration,
     pub(in crate::provider_usage) preflight_timeout: Duration,
 }
@@ -74,9 +147,53 @@ impl AccountService {
             policy_revision: AtomicU64::new(0),
             connections: Mutex::new(Vec::new()),
             dedupe: Mutex::new(EventDedupe::default()),
+            readings: Mutex::new(VecDeque::new()),
             mark_settle,
             preflight_timeout,
         }
+    }
+
+    /// `Err` is what to reuse: an answer under a minute old, else a failure when no call is due.
+    /// `Ok` records the call the caller now makes.
+    pub(super) fn claim_reading(&self, identity: &str, age: Age) -> Result<Instant, Arc<Fetched>> {
+        let mut readings = self.readings.lock().unwrap();
+        let position = readings.iter().position(|reading| reading.identity == identity);
+        if age != Age::New {
+            if let Some(i) = position
+                && let Some((at, fetched)) = &readings[i].answer
+                && at.elapsed() < READING_TTL
+            {
+                return Err(Arc::clone(fetched));
+            }
+            if age == Age::Known || position.is_some_and(|i| readings[i].asked.elapsed() < READING_TTL) {
+                return Err(Arc::new(Err(FAILED)));
+            }
+        }
+        let asked = Instant::now();
+        if let Some(i) = position {
+            readings[i].asked = asked;
+        } else {
+            if readings.len() >= MAX_READINGS {
+                readings.pop_front();
+            }
+            readings.push_back(Reading { identity: identity.to_owned(), asked, answer: None });
+        }
+        Ok(asked)
+    }
+
+    pub(super) fn keep_reading(&self, identity: &str, asked: Instant, fetched: Arc<Fetched>) {
+        let mut readings = self.readings.lock().unwrap();
+        if let Some(reading) = readings.iter_mut().find(|reading| reading.identity == identity)
+            && reading.answer.as_ref().is_none_or(|(at, _)| *at <= asked)
+        {
+            reading.answer = Some((asked, fetched));
+        }
+    }
+
+    /// Stands for the minute passing.
+    #[cfg(test)]
+    pub(in crate::provider_usage) fn expire_readings(&self) {
+        self.readings.lock().unwrap().clear();
     }
 
     #[cfg(test)]
@@ -122,6 +239,7 @@ impl AccountService {
             inner.epoch = inner.epoch.saturating_add(1);
             inner.manual = inner.manual.saturating_add(1);
             inner.marks.manual_change(now_ms());
+            inner.requested.clear();
         }
         drop(activate);
         ManualGuard { state }
@@ -144,14 +262,22 @@ impl AccountService {
         any_adapter_enabled_in_owner_map(&owner)
     }
 
-    /// Synchronous, bounded native event hook called when an `instance.event` is routed to an
-    /// owned workspace. Attribution reads run off the relay per connection.
+    /// Synchronous, bounded hook on every native event, open project or not.
+    /// Attribution reads and step checks run off the event stream.
     pub(crate) fn observe_event(&self, app: &Shared, endpoint: &Arc<Endpoint>, event: &Value) {
         let Some(kind) = event["type"].as_str() else { return };
         if !matches!(
             kind,
-            "credential.switched" | "session.step.started" | "session.step.failed" | "session.execution.failed"
+            "credential.switched"
+                | "session.step.started"
+                | "session.step.ended"
+                | "session.step.failed"
+                | "session.execution.failed"
         ) {
+            return;
+        }
+        // Most step ends call for no check: leave them before they take a place or a dedupe slot.
+        if kind == "session.step.ended" && (!self.any_enabled(app) || event["location"].get("workspaceID").is_some()) {
             return;
         }
         {
@@ -169,15 +295,38 @@ impl AccountService {
                     Some(Value::Null) => Some(None),
                     _ => None,
                 };
-                state.inner.lock().unwrap().marks.switched(integration_id, created, cred);
+                let mut inner = state.inner.lock().unwrap();
+                if let Some(Some(id)) = &cred {
+                    inner.switch_reported(integration_id, id);
+                }
+                inner.marks.switched(integration_id, created, cred);
             }
+            return;
+        }
+        if kind == "session.step.ended" {
+            let Some(session_id) = event["data"]["sessionID"].as_str().map(str::to_owned) else { return };
+            if state
+                .step_checks
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_PENDING).then_some(n + 1))
+                .is_err()
+            {
+                return;
+            }
+            let app = Arc::clone(app);
+            let endpoint = Arc::clone(endpoint);
+            tokio::spawn(async move {
+                let _pending = PendingGuard(&state.step_checks);
+                after_step(&app, &endpoint, &session_id).await;
+            });
             return;
         }
         if kind == "session.step.started" {
             if let Some(session_id) = event["data"]["sessionID"].as_str() {
                 let provider_id = event["data"]["model"]["providerID"].as_str().map(str::to_owned);
                 let model_id = event["data"]["model"]["id"].as_str().map(str::to_owned);
-                state.inner.lock().unwrap().marks.step_started(session_id, created, provider_id, model_id);
+                // The request left before this event: a switch in between does not make it the new account's.
+                let sent = event["data"]["started"].as_f64().filter(|n| n.is_finite()).unwrap_or(created);
+                state.inner.lock().unwrap().marks.step_started(session_id, sent, provider_id, model_id);
             }
             return;
         }

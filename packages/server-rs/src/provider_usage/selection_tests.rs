@@ -17,6 +17,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod margin;
 mod policy_and_routes;
 mod quota_and_contracts;
 mod rotation_and_fences;
@@ -46,6 +47,8 @@ struct MockState {
     quota_calls: Vec<String>,
     quota_responses: HashMap<String, (u16, Value)>,
     quota_delay: Duration,
+    /// Accounts whose usage call never answers.
+    quota_hang: HashSet<String>,
     credential_hold: Option<(usize, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     plugin_response: Option<(Status, Value)>,
 }
@@ -254,7 +257,8 @@ async fn fake_quota_upstream(State(state): State<Arc<Mutex<MockState>>>, req: Re
     let (delay, result) = {
         let mut s = state.lock().unwrap();
         s.quota_calls.push(key.clone());
-        (s.quota_delay, s.quota_responses.get(&key).cloned())
+        let delay = if s.quota_hang.contains(&key) { Duration::from_secs(3600) } else { s.quota_delay };
+        (delay, s.quota_responses.get(&key).cloned())
     };
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
@@ -308,6 +312,7 @@ async fn setup_harness_with_timeout(
         quota_calls: Vec::new(),
         quota_responses: HashMap::new(),
         quota_delay: Duration::ZERO,
+        quota_hang: HashSet::new(),
         credential_hold: None,
         plugin_response: None,
     }));

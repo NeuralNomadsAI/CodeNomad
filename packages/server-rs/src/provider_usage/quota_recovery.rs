@@ -1,22 +1,24 @@
 //! Mid-turn provider account rotation and universal quota-reset retry scheduling.
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
 
 use axum::{
     Json,
-    http::StatusCode as Status,
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{
-    Endpoint, google, plans,
+    Endpoint, google,
     quota_marks::{
         COPILOT_WINDOWS, Evidence, FailureKind, Limit, QuotaMarks, error_reset, is_limit_error, parse_limit_name,
     },
     selection::{
-        ActivationGuard, ReadState, accepts_method, adapter_for_provider, build_credential, native_credentials,
-        native_integration, native_provider, native_session, read_credential_quota,
+        Activation, Leave, ReadState, Rotation, accepts_method, adapter_for_provider, build_credential,
+        native_credentials, native_integration, native_provider, read_credential_quota,
     },
     shared::Http,
 };
@@ -337,6 +339,7 @@ pub(super) async fn decide_retry(
     let policy_revision = service.policy_revision();
     let current_authority = || app.native.current(endpoint) && state.inner.lock().unwrap().epoch == epoch;
 
+    let _foreground = state.foreground();
     let work = async {
         let _gate = state.gate.lock().await;
         if !app.native.current(endpoint) {
@@ -458,145 +461,42 @@ pub(super) async fn decide_retry(
                 }
 
                 if auto_enabled {
-                    for candidate in connections.iter().skip(1).take(20) {
-                        if candidate["type"] != "credential"
-                            || !candidate["method"].as_str().is_some_and(|m| accepts_method(spec, m))
-                            || candidate["status"]["status"] == "needs_auth"
-                        {
-                            continue;
-                        }
-                        let Some(candidate_id) = candidate["id"].as_str() else { continue };
-                        if state.inner.lock().unwrap().marks.is_ping_pong(
-                            integration_id,
-                            candidate_id,
-                            &current_scope,
-                            now_ms() as f64,
-                        ) {
-                            continue;
-                        }
-                        let Some(entry) =
-                            entries.iter().find(|e| e["integrationID"] == integration_id && e["id"] == candidate_id)
-                        else {
-                            continue;
-                        };
-                        let Some(cred) = build_credential(spec, entry, now_ms()) else { continue };
-                        let candidate_scope = cred.quota_scope(Some(model_id));
-                        let read = read_credential_quota(&app.provider_usage, &cred, http, Some(model_id))
-                            .await
-                            .reconcile(&state, epoch, integration_id, candidate_id, &candidate_scope);
-                        if !current_authority() {
-                            return keep();
-                        }
-                        if read.state == ReadState::Exhausted {
-                            earliest_reset = earliest(started, earliest_reset, read.reset_at);
-                            continue;
-                        }
-                        let acceptable = match read.state {
-                            ReadState::Available => true,
-                            ReadState::Unknown => {
-                                let inner = state.inner.lock().unwrap();
-                                if let Some(mark) =
-                                    inner.marks.blocking(integration_id, candidate_id, &candidate_scope, now_ms())
-                                {
-                                    earliest_reset = earliest(started, earliest_reset, mark.reset_at);
-                                    false
-                                } else {
-                                    spec.reactive
-                                }
+                    let dispatched = AtomicBool::new(false);
+                    let rotation = Rotation {
+                        app,
+                        endpoint,
+                        state: &state,
+                        http,
+                        spec,
+                        epoch,
+                        policy_revision,
+                        session_id,
+                        directory,
+                        provider_id,
+                        model_id,
+                        connections,
+                        entries: &entries,
+                        active_id: selected_id,
+                        active_identity: &current.identity,
+                        active_scope: &current_scope,
+                        dispatched: &dispatched,
+                    };
+                    let skipped = |reset| earliest_reset = earliest(started, earliest_reset, reset);
+                    let Ok(picked) = rotation.pick(Leave::Spent, false, skipped).await else { return keep() };
+                    if !current_authority() {
+                        return keep();
+                    }
+                    if let Some(candidate) = picked {
+                        let live = || {
+                            if !app.native.current(endpoint) {
+                                return Err(crate::opencode_wire::pre_dispatch_unavailable());
                             }
-                            _ => false,
+                            Ok(())
                         };
-                        if !acceptable {
-                            continue;
-                        }
-
-                        if !current_authority()
-                            || policy_revision != service.policy_revision()
-                            || !service.is_enabled(app, integration_id)
-                        {
-                            return keep();
-                        }
-                        let Ok(latest) = native_integration(app, endpoint, integration_id, directory).await else {
-                            return keep();
+                        return match rotation.activate(candidate, |_| async { true }, live).await {
+                            Ok(Activation::Done) => rotated_retry(),
+                            _ => keep(),
                         };
-                        let Ok(fresh_entries) = native_credentials(app, endpoint).await else { return keep() };
-                        let latest_conns = latest["connections"].as_array();
-                        let current_conn = latest_conns.and_then(|c| c.first());
-                        let candidate_conn = latest_conns.and_then(|c| {
-                            c.iter().find(|item| item["type"] == "credential" && item["id"] == candidate_id)
-                        });
-                        let fresh_current = fresh_entries.iter().find(|e| {
-                            e["id"] == selected_id && e["active"] == true && e["integrationID"] == integration_id
-                        });
-                        let fresh_candidate = fresh_entries
-                            .iter()
-                            .find(|e| e["id"] == candidate_id && e["integrationID"] == integration_id);
-                        let verify_now = now_ms();
-                        if current_conn.is_none_or(|c| c["type"] != "credential" || c["id"] != selected_id)
-                            || candidate_conn.is_none_or(|c| c["status"]["status"] == "needs_auth")
-                            || fresh_current
-                                .and_then(|e| build_credential(spec, e, verify_now))
-                                .map(|c| c.identity)
-                                .as_deref()
-                                != Some(current.identity.as_str())
-                            || fresh_candidate
-                                .and_then(|e| build_credential(spec, e, verify_now))
-                                .map(|c| c.identity)
-                                .as_deref()
-                                != Some(cred.identity.as_str())
-                        {
-                            return keep();
-                        }
-                        let Ok(latest_session) = native_session(app, endpoint, session_id).await else {
-                            return keep();
-                        };
-                        if latest_session["location"]["directory"] != directory
-                            || latest_session["location"].get("workspaceID").is_some()
-                            || latest_session["model"]["providerID"] != provider_id
-                            || latest_session["model"]["id"] != model_id
-                        {
-                            return keep();
-                        }
-
-                        let _activate_lock = state.activate_gate.lock().await;
-                        if !app.native.current(endpoint) {
-                            return keep();
-                        }
-                        {
-                            let mut inner = state.inner.lock().unwrap();
-                            if epoch != inner.epoch
-                                || inner.manual > 0
-                                || policy_revision != service.policy_revision()
-                                || !service.is_enabled(app, integration_id)
-                                || (read.state == ReadState::Unknown
-                                    && inner.marks.has(integration_id, candidate_id, &candidate_scope, now_ms()))
-                            {
-                                return keep();
-                            }
-                            let switched_at = now_ms() as f64;
-                            inner.marks.switched(integration_id, switched_at, Some(Some(candidate_id.to_owned())));
-                            inner.marks.record_auto_switch(integration_id, selected_id, &current_scope, switched_at);
-                        }
-                        let Ok(url) =
-                            endpoint.url.join(&format!("/api/credential/{}/activate", plans::encode(candidate_id)))
-                        else {
-                            return keep();
-                        };
-                        let mut guard =
-                            ActivationGuard { state: Arc::clone(&state), integration_id, completed_ok: false };
-                        let activated = app
-                            .native
-                            .client
-                            .post(url)
-                            .basic_auth("opencode", Some(&endpoint.password))
-                            .send()
-                            .await
-                            .is_ok_and(|res| res.status() == Status::NO_CONTENT);
-                        if !activated {
-                            return keep();
-                        }
-                        guard.completed_ok = true;
-                        return rotated_retry();
                     }
                 }
             }
