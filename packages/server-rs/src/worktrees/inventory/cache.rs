@@ -2,6 +2,7 @@
 //! HTTP discovery, registered-only HTTP admission and SSE/receipt reads have separate flights
 //! and share one invalidation serial and lock order (`app.inner` before `app.linked_events`).
 mod http;
+mod http_bg;
 mod http_scan;
 mod sse;
 
@@ -11,6 +12,7 @@ use axum::http::StatusCode as Status;
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
 pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
+pub(in crate::worktrees) use http_bg::{LastKnownLookup, last_known_catalogue, trigger_background_http_refresh};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -366,6 +368,7 @@ pub struct InventoryCache {
     http_authority: HashMap<Uuid, HttpAuthority>,
     sse_entries: HashMap<Uuid, SseEntry>,
     http_entries: HashMap<HttpKey, HttpEntry>,
+    last_known: HashMap<Uuid, (Option<Arc<crate::opencode_wire::Endpoint>>, Arc<Catalogue>)>,
     #[cfg(test)]
     test_joins: usize,
     #[cfg(test)]
@@ -375,6 +378,31 @@ pub struct InventoryCache {
 }
 
 impl InventoryCache {
+    fn record_last_known(
+        &mut self,
+        id: Uuid,
+        endpoint: Option<Arc<crate::opencode_wire::Endpoint>>,
+        cat: Arc<Catalogue>,
+    ) {
+        if let Some((prev_ep, prev)) = self.last_known.get(&id)
+            && prev.observation > cat.observation
+            && match (prev_ep, &endpoint) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            return;
+        }
+        if self.last_known.len() >= MAX_ENTRIES
+            && !self.last_known.contains_key(&id)
+            && let Some(oldest) = self.last_known.iter().min_by_key(|(_, (_, c))| c.observation).map(|(&k, _)| k)
+        {
+            self.last_known.remove(&oldest);
+        }
+        self.last_known.insert(id, (endpoint, cat));
+    }
+
     pub(in crate::worktrees) fn stamp(&self) -> u64 {
         self.serial
     }
@@ -723,6 +751,7 @@ pub fn forget(app: &App, id: Uuid) {
     cache.http_entries.retain(|(workspace, _), _| *workspace != id);
     cache.sse_generation.remove(&id);
     cache.http_authority.remove(&id);
+    cache.last_known.remove(&id);
 }
 
 #[cfg(test)]

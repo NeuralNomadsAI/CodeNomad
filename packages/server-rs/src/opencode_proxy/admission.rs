@@ -398,6 +398,7 @@ pub(super) async fn admit_location_and_session(
             None
         }
         Some(record) => {
+            let read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
             let placement = if message_list {
                 tokio::select! {
                     biased;
@@ -406,7 +407,7 @@ pub(super) async fn admit_location_and_session(
                     _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                     res = tokio::time::timeout_at(
                         list_deadline,
-                        Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])),
+                        Box::pin(crate::worktrees::placement_for(app, workspace, &record["location"], read)),
                     ) => res.map_err(|_| upstream_error())?,
                 }
             } else {
@@ -415,7 +416,7 @@ pub(super) async fn admit_location_and_session(
                     _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-                    res = Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])) => res,
+                    res = Box::pin(crate::worktrees::placement_for(app, workspace, &record["location"], read)) => res,
                 }
             };
             match placement {
@@ -441,9 +442,13 @@ pub(super) async fn admit_location_and_session(
             return Err(foreign());
         }
     } else {
-        let reused_ok = if let Some(verified) =
-            verified_placement.as_ref().filter(|_| native_directory == Some(directory.as_str()))
-        {
+        let is_read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
+        let reused_ok = if let Some(verified) = verified_placement.as_ref().filter(|_| {
+            native_directory.is_some_and(|native| {
+                native == directory.as_str()
+                    || (is_read && same_directory(&app.scope, &workspace.path, native, &directory))
+            })
+        }) {
             let verified = verified.clone();
             let scope = app.scope.clone();
             let ws = workspace.clone();

@@ -60,6 +60,14 @@ pub(crate) static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4
 /// background Git commands (`status`, `diff`, `log`) cannot starve them.
 pub(crate) static PROBE_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 
+#[cfg(test)]
+pub(crate) async fn block_git_for_test()
+-> (tokio::sync::SemaphorePermit<'static>, tokio::sync::SemaphorePermit<'static>) {
+    let probe = PROBE_SLOTS.acquire_many(4).await.unwrap();
+    let slots = SLOTS.acquire_many(4).await.unwrap();
+    (probe, slots)
+}
+
 #[derive(Default)]
 pub(crate) struct GitTiming {
     slot_wait_ns: AtomicU64,

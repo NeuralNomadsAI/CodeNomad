@@ -294,6 +294,9 @@ impl Scope<'_> {
         if self.workspace.location["directory"].as_str() == Some(directory) {
             return Ok(());
         }
+        if crate::fs_util::paths::names_folder(&self.app.scope, &self.workspace.path, directory).await {
+            return Ok(());
+        }
         let left = self.remaining();
         if left.is_zero() || !self.current() {
             return Err(None);

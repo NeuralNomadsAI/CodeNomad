@@ -417,11 +417,21 @@ pub struct VerifiedPlacement {
 }
 
 impl VerifiedPlacement {
+    pub(super) fn with_tree(tree: linked::Tree) -> Self {
+        Self { slug: tree.slug.clone(), tree: Some(tree) }
+    }
+
     /// Re-verifies live ownership of `directory` against the already-validated checkout
     /// (`owns()` parity without repeating `catalogue()`).
     pub fn owns_now(&self, scope: &std::path::Path, w: &Workspace, directory: &str) -> bool {
-        if w.location["directory"] == directory
-            && crate::fs_util::paths::canonicalize(directory).ok().as_ref() == Some(&w.path)
+        // Only a read (no tree) accepts another spelling of the opened folder.
+        if (self.tree.is_none() || w.location["directory"] == directory)
+            && crate::fs_util::paths::admits_for(scope, &w.path, directory)
+            && crate::bench::checked_fixture_path(std::path::Path::new(directory))
+                .and_then(crate::fs_util::paths::canonicalize)
+                .ok()
+                .as_ref()
+                == Some(&w.path)
         {
             return true;
         }
@@ -443,6 +453,17 @@ pub async fn placement_verified(
     w: &Workspace,
     location: &serde_json::Value,
 ) -> Result<VerifiedPlacement, bool> {
+    placement_for(app, w, location, false).await
+}
+
+/// `read` answers a conversation read from the filesystem and the last known catalogue
+/// without awaiting Git. Writes and cleanup pass `false` and keep the fresh proof.
+pub(crate) async fn placement_for(
+    app: &App,
+    w: &Workspace,
+    location: &serde_json::Value,
+    read: bool,
+) -> Result<VerifiedPlacement, bool> {
     let Some(directory) = location["directory"].as_str() else { return Err(false) };
     if location.get("workspaceID").is_some() {
         return Err(true);
@@ -462,8 +483,16 @@ pub async fn placement_verified(
     else {
         return Err(false);
     };
-    if w.location["directory"] == directory && path == w.path {
+    // A read recognises the opened folder under any spelling.
+    if (read || w.location["directory"] == directory) && path == w.path {
         return Ok(VerifiedPlacement { slug: "root".into(), tree: None });
+    }
+    if read && path.starts_with(&app.scope) {
+        match ownership::resolve_read_placement(app, w, &path).await {
+            ownership::FastPlacement::Owned(verified) => return Ok(verified),
+            ownership::FastPlacement::NotOwned { elsewhere } => return Err(elsewhere),
+            ownership::FastPlacement::Indeterminate => {}
+        }
     }
     let owned = if path.starts_with(&app.scope) {
         match lookup_owned_tree(app, w, directory).await {

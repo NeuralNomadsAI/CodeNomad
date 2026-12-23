@@ -1,6 +1,7 @@
 use super::super::{
     Catalogue, Physical, ROOT_REGISTRATION_MISSING, ScanContext, inventory_read, timing::SLOW_SCAN_WARN,
 };
+use super::http_bg::HttpFlightGuard;
 use super::http_scan::{HttpScanOutcome, run_http_scan};
 use super::{
     AuthorityObservation, CachedError, CachedHttp, CachedRootProof, HttpEntry, HttpFlight, HttpFlightResult, HttpKey,
@@ -23,32 +24,6 @@ fn to_error((status, value, _): CachedError) -> Error {
     (status, Json(value))
 }
 
-/// Drop guard that clears an in-flight HTTP scan if its caller is cancelled before completion.
-struct HttpFlightGuard<'a> {
-    app: &'a App,
-    key: HttpKey,
-    flight_id: Uuid,
-    committed: bool,
-}
-
-impl Drop for HttpFlightGuard<'_> {
-    fn drop(&mut self) {
-        if self.committed {
-            return;
-        }
-        let mut cache = self.app.linked_events.lock().unwrap();
-        if let Some(entry) = cache.http_entries.get_mut(&self.key)
-            && entry.loading.as_ref().is_some_and(|f| f.id == self.flight_id)
-        {
-            entry.loading = None;
-            entry.pending_refreshed_on_miss = false;
-            if entry.value.is_none() {
-                cache.http_entries.remove(&self.key);
-            }
-        }
-    }
-}
-
 /// Aborts a spawned scan task if its caller is cancelled before completion.
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
@@ -67,18 +42,31 @@ fn finish_http_scan(
     scan_ceiling: Option<std::ffi::OsString>,
     outcome: HttpScanOutcome,
 ) -> HttpFlightResult {
+    finish_http_scan_parts(&app.detached(), w, key, flight_id, epoch, scan_ceiling, outcome)
+}
+
+pub(super) fn finish_http_scan_parts(
+    handle: &crate::Detached,
+    w: &Workspace,
+    key: HttpKey,
+    flight_id: Uuid,
+    epoch: u64,
+    scan_ceiling: Option<std::ffi::OsString>,
+    outcome: HttpScanOutcome,
+) -> HttpFlightResult {
     let outcome = outcome.map(|success| {
         let fingerprint = success.snapshot.authority_fingerprint();
         (success, fingerprint)
     });
-    // Keep `workspaces` (`app.inner`) locked through `app.emit` (after dropping `cache`), matching
+    // Keep `workspaces` (`handle.inner`) locked through `events.publish` (after dropping `cache`), matching
     // `App::remove` so `workspace.worktreesChanged` can never be emitted after `workspace.stopped`.
-    let workspaces = app.inner.lock().unwrap();
+    let workspaces = handle.inner.lock().unwrap();
     let alive = workspaces.workspaces.iter().any(|item| item.id == w.id);
-    let mut cache = app.linked_events.lock().unwrap();
+    let mut cache = handle.linked_events.lock().unwrap();
     if !alive {
         cache.http_entries.remove(&key);
         cache.http_authority.remove(&w.id);
+        cache.last_known.remove(&w.id);
         return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None, epoch)));
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
@@ -88,7 +76,7 @@ fn finish_http_scan(
             fingerprint,
         )) => {
             let effective_epoch = observed_epoch.max(epoch);
-            let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
+            let endpoint_current = endpoint.as_ref().is_none_or(|ep| handle.native.current(ep));
             let latest = cache.http_authority.get(&w.id).and_then(|authority| authority.latest.as_ref());
             let overtaken_with_change =
                 latest.is_some_and(|latest| latest.observation > observation && latest.fingerprint != fingerprint);
@@ -148,6 +136,9 @@ fn finish_http_scan(
                     entry.endpoint = endpoint.clone();
                     entry.loading = None;
                 }
+                if let HttpSnapshot::Git(cat) = &snapshot {
+                    cache.record_last_known(w.id, endpoint.clone(), Arc::clone(cat));
+                }
                 cache.evict_http_if_full(key);
                 (
                     Some(Ok((snapshot, endpoint, generation, refreshed_on_miss, effective_epoch, git_probed))),
@@ -158,7 +149,7 @@ fn finish_http_scan(
         }
         Err((err, endpoint, observed_epoch)) => {
             let effective_epoch = observed_epoch.max(epoch);
-            let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
+            let endpoint_current = endpoint.as_ref().is_none_or(|ep| handle.native.current(ep));
             let valid = endpoint_current && cache.valid_since(epoch, effective_epoch, None);
             if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                 entry.loading = None;
@@ -180,11 +171,11 @@ fn finish_http_scan(
     };
     drop(cache);
     if emit_changed {
-        app.emit(json!({"type":"workspace.worktreesChanged","workspaceId":w.id}));
+        handle.events.publish(json!({"type":"workspace.worktreesChanged","workspaceId":w.id}));
     }
     drop(workspaces);
     if notify_authority {
-        app.linked_authority_changed.notify_waiters();
+        handle.linked_authority_changed.notify_waiters();
     }
     result
 }
@@ -235,7 +226,12 @@ pub(in crate::worktrees) async fn http_list(
                         let capture = crate::diagnostics::test_capture_current();
                         let task =
                             crate::diagnostics::suppress(async move {
-                                let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
+                                let mut guard = HttpFlightGuard {
+                                    linked_events: Arc::clone(&shared.linked_events),
+                                    key,
+                                    flight_id,
+                                    committed: false,
+                                };
                                 let ctx = ScanContext::from_app(&shared, w_owned.id)
                                     .with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
                                 let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None, cached_proof).await;
@@ -621,7 +617,8 @@ async fn http_read_core(
                 }
             }
             Step::RunInline { flight_id, epoch, done, scan_ceiling, cached_proof } => {
-                let mut guard = HttpFlightGuard { app, key, flight_id, committed: false };
+                let mut guard =
+                    HttpFlightGuard { linked_events: Arc::clone(&app.linked_events), key, flight_id, committed: false };
                 let mut ctx = ScanContext::from_app(app, w.id);
                 if key.1 == HttpLane::Discovery {
                     ctx = ctx.with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });

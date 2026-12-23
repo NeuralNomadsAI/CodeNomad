@@ -19,6 +19,19 @@ use crate::{
     worktrees::linked::{conflict, host, native_error},
 };
 
+pub(in crate::worktrees) fn checkout_slug(check: &Physical) -> Result<String, Error> {
+    // A confirmation follows the physical checkout across commits, never its replacement.
+    let mut hash = Sha256::new();
+    for (path, id) in check.checkout_identity() {
+        hash.update(host(path)?);
+        hash.update([0]);
+        hash.update(id);
+        hash.update([0]);
+    }
+    let digest = format!("{:x}", hash.finalize());
+    Ok(format!("worktree-{}", &digest[..20]))
+}
+
 pub(super) async fn verify_sibling_checkouts(
     scope: &Path,
     local: &Physical,
@@ -155,20 +168,7 @@ pub(super) async fn project_trees(
             } else {
                 Path::new(service_root).join(tail).to_str().ok_or_else(|| native_error())?.into()
             };
-            let slug = if opened {
-                "root".into()
-            } else {
-                // A confirmation follows the physical checkout across commits, never its replacement.
-                let mut hash = Sha256::new();
-                for (path, id) in check.checkout_identity() {
-                    hash.update(host(path)?);
-                    hash.update([0]);
-                    hash.update(id);
-                    hash.update([0]);
-                }
-                let digest = format!("{:x}", hash.finalize());
-                format!("worktree-{}", &digest[..20])
-            };
+            let slug = if opened { "root".into() } else { checkout_slug(&check)? };
             let field = |prefix: &str| meta.split('\0').find_map(|s| s.strip_prefix(prefix)).map(str::to_owned);
             let locked = meta.split('\0').any(|s| s == "locked" || s.starts_with("locked "));
             Ok(Some(Tree {

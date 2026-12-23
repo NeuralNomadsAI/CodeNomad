@@ -104,9 +104,14 @@ attachment retries once on `CONFIG_CHANGED_ERROR`. Only the read repeats
 After lazy invalidation, the display inventory can serve the last good
 snapshot while revalidating. Create, remove, place and Git initialization
 require validation: even a cached display read waits for a new scan.
-When ordinary prompts or transcript reads need checkout inventory to prove
-ownership, they try a scoped registered snapshot first and fall back to
-validated discovery if the registrations alone cannot prove the target.
+Conversation reads (session GET, message list, `session-history/*`) never wait
+for Git when the filesystem can answer. They use the last known catalogue, expired
+or invalidated included, after checking the checkout on disk; a folder it does
+not list is owned when filesystem discovery finds the opened repository's common
+Git directory. One coalesced discovery refresh then runs in the background. An
+ambiguous layout, a Git environment override or a foreign owner waits for a scan.
+Writes, cleanup, pruning and strict media keep their fresh proof
+(`packages/server-rs/src/worktrees/ownership/media_path/read_fast.rs`).
 On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
 `RefreshOnMiss(generation)`, sharing at most one refresh per observed
@@ -257,7 +262,7 @@ last good list while the server checks a request.
 
 | Request | What to compare |
 |---|---|
-| [Session placement lookup](../packages/server-rs/src/worktrees/mod.rs) | `placement_verified` accepts the exact opened Location and canonical path directly. For a linked checkout, `lookup_owned_tree` looks up the physical directory. A [family move](#family-transactions) starts with a fresh inventory. |
+| [Session placement lookup](../packages/server-rs/src/worktrees/mod.rs) | A read (`placement_for`) accepts any spelling of the opened folder and resolves a linked checkout without waiting for Git. `placement_verified`, used by writes and cleanup, accepts the exact opened Location directly and looks a linked checkout up in current inventory. A [family move](#family-transactions) starts with a fresh inventory. |
 | [Git](../packages/server-rs/src/git/mod.rs) | `repo_target` resolves a slug, including `root`, to a direct folder. On a cached hit, check which identity the root proof already covers and which `target_tree_live` verifies separately. |
 | [Files](../packages/server-rs/src/files/resolve.rs) | `select` can use the opened folder directly. For a linked target, `pick_tree` requires the slug and directory to identify the same tree when both are supplied. |
 

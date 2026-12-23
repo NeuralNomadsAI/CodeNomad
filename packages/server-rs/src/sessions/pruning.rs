@@ -487,7 +487,7 @@ async fn prove_ownership(
     let Some((path, anchor, anchor_id)) = resolved else {
         return Ok(None);
     };
-    let proof = ownership::media_directory(app, workspace, endpoint, &path, &anchor, false).await.map_err(|_| ())?;
+    let proof = ownership::mutation_media_directory(app, workspace, endpoint, &path, &anchor).await.map_err(|_| ())?;
     Ok(proof.map(|checkout| OwnedTarget { directory: directory.to_owned(), path, anchor, anchor_id, checkout }))
 }
 
