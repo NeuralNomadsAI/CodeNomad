@@ -29,15 +29,15 @@ Al cerrar una pestaña de proyecto, se desvincula de inmediato y CodeNomad inten
 
 ## Iniciar al arrancar {#login-start}
 
-En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema inicie el servicio OpenCode en segundo plano cuando inicias sesión, incluso con CodeNomad cerrado. Permanece desactivado hasta que lo actives, se aplica desde tu próximo inicio de sesión y afecta a tu cuenta en el equipo que ejecuta el servidor CodeNomad. Al elegir otro ejecutable compatible se actualiza el registro de inicio. Si el nuevo ejecutable no es compatible, el registro existente sigue iniciando el anterior.
+En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema operativo inicie el servidor de CodeNomad (y OpenCode) en segundo plano al iniciar sesión, incluso con la ventana de CodeNomad cerrada. Está desactivado hasta que lo actives, surte efecto en el próximo inicio de sesión y se aplica a tu cuenta en el equipo que ejecuta el servidor de CodeNomad. Al actualizar CodeNomad el registro se actualiza automáticamente.
 
-| Sistema | Qué inicia OpenCode | Tras un fallo |
+| Sistema | Qué inicia CodeNomad | Tras un fallo |
 | --- | --- | --- |
-| Windows | Una tarea programada oculta para tu cuenta, sin contraseña ni derechos de administrador. Un ejecutable de WSL se inicia en su distribución. | No se reinicia. |
-| macOS | Un LaunchAgent. | macOS lo reinicia. |
-| Linux | Un servicio de usuario de systemd que se inicia al iniciar sesión, sin activar linger. | systemd lo reinicia. |
+| Windows | Una tarea programada oculta para tu cuenta, sin contraseña ni permisos de administrador. | Reiniciado con espera progresiva. |
+| macOS | Un LaunchAgent. | Reiniciado por macOS. |
+| Linux | Un servicio de usuario de systemd al iniciar sesión, sin activar lingering. | Reiniciado por systemd. |
 
-Desactivarlo solo retira esa tarea, ese LaunchAgent o ese servicio; un OpenCode en ejecución sigue funcionando. **No disponible en este sistema** aparece cuando el servidor CodeNomad se ejecuta dentro de WSL o en otro sistema sin inicio al iniciar sesión.
+Desactivarlo elimina únicamente esa tarea, LaunchAgent o servicio; un servidor de CodeNomad y OpenCode en ejecución siguen activos. **No disponible en este sistema.** aparece cuando el servidor de CodeNomad se ejecuta en WSL o en otro sistema sin inicio de sesión.
 
 ## Actualizar, reiniciar o recargar {#maintenance}
 

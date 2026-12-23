@@ -29,15 +29,15 @@ Beim Schließen eines Projekt-Tabs wird er sofort getrennt, und CodeNomad versuc
 
 ## Beim Systemstart starten {#login-start}
 
-Unter **Einstellungen → OpenCode** lässt **Beim Systemstart starten** das Betriebssystem den OpenCode-Dienst bei Ihrer Anmeldung im Hintergrund starten, auch wenn CodeNomad geschlossen ist. Die Einstellung bleibt aus, bis Sie sie einschalten, wirkt ab Ihrer nächsten Anmeldung und gilt für Ihr Konto auf dem Computer, auf dem der CodeNomad-Server läuft. Die Auswahl einer anderen unterstützten Programmdatei aktualisiert den Starteintrag. Wird die neue Auswahl nicht unterstützt, startet der vorhandene Eintrag weiterhin die vorherige Programmdatei.
+Unter **Einstellungen → OpenCode** weist **Beim Systemstart starten** das Betriebssystem an, den CodeNomad-Server (und OpenCode) bei der Anmeldung im Hintergrund zu starten, auch wenn das CodeNomad-Fenster geschlossen ist. Die Option ist standardmäßig aus, greift ab der nächsten Anmeldung und gilt für Ihr Konto auf dem Rechner des CodeNomad-Servers. Ein Update von CodeNomad aktualisiert die Registrierung automatisch.
 
-| System | Was OpenCode startet | Nach einem Absturz |
+| System | Was CodeNomad startet | Nach einem Absturz |
 | --- | --- | --- |
-| Windows | Eine verborgene geplante Aufgabe für Ihr Konto, ohne Kennwort oder Administratorrechte. Eine WSL-Programmdatei startet in ihrer Distribution. | Kein Neustart. |
+| Windows | Eine verborgene geplante Aufgabe für Ihr Konto, ohne Passwort oder Administratorrechte. | Neustart mit Wartezeit. |
 | macOS | Ein LaunchAgent. | Neustart durch macOS. |
-| Linux | Ein systemd-Benutzerdienst, der bei der Anmeldung startet, ohne Lingering zu aktivieren. | Neustart durch systemd. |
+| Linux | Ein systemd-Benutzerdienst bei der Anmeldung, ohne Lingering zu aktivieren. | Neustart durch systemd. |
 
-Ausschalten entfernt nur diese Aufgabe, diesen LaunchAgent oder Dienst; ein laufendes OpenCode läuft weiter. **Auf diesem System nicht verfügbar** erscheint, wenn der CodeNomad-Server in WSL oder auf einem anderen System ohne Anmeldestart läuft.
+Das Deaktivieren entfernt nur diese Aufgabe, den LaunchAgent oder den Dienst; ein laufender CodeNomad-Server und OpenCode laufen weiter. **Auf diesem System nicht verfügbar.** erscheint, wenn der CodeNomad-Server in WSL oder auf einem System ohne Anmeldestart läuft.
 
 ## Aktualisieren, neu starten oder neu laden {#maintenance}
 

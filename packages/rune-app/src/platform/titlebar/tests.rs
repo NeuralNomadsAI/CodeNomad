@@ -97,6 +97,19 @@ fn desktop_menus_construct_localized_items_with_platform_accelerators() {
                         )),
                     "{language}: File menu expected {file_id}"
                 );
+                let quit_completely_label =
+                    catalogue::message(language, "window.menu.native.quitCompletely").unwrap();
+                assert!(
+                    entries(&state, Menu::File, desktop)
+                        .iter()
+                        .any(|entry| matches!(
+                            entry,
+                            TitlebarMenuEntry::Item { id, enabled: true, shortcut: None, label, .. }
+                                if *id == "titlebar-menu-quit-completely"
+                                    && label == quit_completely_label
+                        )),
+                    "{language}: File menu expected titlebar-menu-quit-completely"
+                );
                 let (devtools_enabled, devtools_chord) = if desktop == Desktop::Mac {
                     (false, None)
                 } else {

@@ -244,6 +244,7 @@ impl ChildHost {
     }
 
     #[cfg(not(mobile))]
+    #[allow(dead_code)]
     pub fn cookie_name(&self) -> &str {
         &self.cookie
     }

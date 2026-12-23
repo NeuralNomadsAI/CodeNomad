@@ -29,15 +29,15 @@
 
 ## 开机时启动 {#login-start}
 
-在**设置 → OpenCode** 中，**开机时启动**会让操作系统在你登录时于后台启动 OpenCode 服务，即使 CodeNomad 已关闭。在你开启之前它保持关闭，从下次登录起生效，并作用于运行 CodeNomad 服务器的电脑上你的账户。选择另一个受支持的可执行文件会更新启动注册项。如果新选择不受支持，现有启动项会继续启动原先的可执行文件。
+在 **设置 → OpenCode** 中，开启 **开机时启动** 后，即使 CodeNomad 窗口已关闭，操作系统也会在你登录时于后台启动 CodeNomad 服务器（及 OpenCode）。该选项默认关闭，在下次登录时生效，仅作用于运行 CodeNomad 服务器的计算机上的当前账户。更新 CodeNomad 时会自动刷新注册信息。
 
-| 系统 | 由什么启动 OpenCode | 崩溃之后 |
+| 系统 | 启动 CodeNomad 的方式 | 崩溃后 |
 | --- | --- | --- |
-| Windows | 为你的账户创建的隐藏计划任务，无需密码或管理员权限。WSL 可执行文件在其发行版中启动。 | 不会重启。 |
-| macOS | 一个 LaunchAgent。 | 由 macOS 重启。 |
-| Linux | 一个在登录时启动的 systemd 用户服务，不启用 linger。 | 由 systemd 重启。 |
+| Windows | 适用于当前账户的隐藏计划任务，无需密码或管理员权限。 | 按退避间隔自动重启。 |
+| macOS | LaunchAgent。 | 由 macOS 重启。 |
+| Linux | 登录时启动的 systemd 用户服务，不启用 lingering。 | 由 systemd 重启。 |
 
-关闭只会移除该任务、LaunchAgent 或服务；正在运行的 OpenCode 会继续运行。当 CodeNomad 服务器运行在 WSL 内或其他不支持登录启动的系统上时，会显示**此系统不可用。**
+关闭该选项只会移除对应的任务、LaunchAgent 或服务；正在运行的 CodeNomad 服务器和 OpenCode 会继续运行。若 CodeNomad 服务器运行在 WSL 或不支持登录启动的系统上，则会显示 **此系统不可用。**
 
 ## 更新、重启或重新加载 {#maintenance}
 

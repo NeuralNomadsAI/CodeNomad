@@ -363,6 +363,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 {
                     lanes.receipts.retire(id);
                 }
+                app.wake_lock.observe_event(&kind, &event["data"]);
                 let (raw_event, bytes) = match routing_payload(&mut event, raw) {
                     Ok(payload) => payload,
                     Err(limit) => {
@@ -389,6 +390,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
             }
             drop(browser_source);
             lanes.failed.cancel();
+            app.wake_lock.clear_all();
         }
         if shutdown.is_cancelled() {
             return;

@@ -406,6 +406,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         // Fail pending native-parent and HTTP developer calls immediately so handlers don't block shutdown.
         host::native_parent::close();
         local_state.automation_pins.close_channel();
+        local_state.wake_lock.clear_all();
     })
     .await;
     shutdown.cancel();
@@ -421,6 +422,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     }
     host::native_parent::close();
     state.automation_pins.close_channel();
+    state.wake_lock.clear_all();
     browser_holds.await?;
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and

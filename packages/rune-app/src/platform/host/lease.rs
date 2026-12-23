@@ -32,7 +32,7 @@ fn is_symlink_or_non_file(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(unix)]
-const fn o_nofollow() -> i32 {
+pub(super) const fn o_nofollow() -> i32 {
     #[cfg(all(
         target_os = "linux",
         any(
@@ -227,6 +227,7 @@ pub(crate) fn hold_attached(path: &Path) -> io::Result<AttachHold> {
 }
 
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn has_attached_windows(path: &Path) -> bool {
     presence_in_use(path).unwrap_or(false)
 }

@@ -1,6 +1,8 @@
 //! Owned desktop server lifetime. Call blocking methods from a worker thread.
 mod config;
 mod control;
+#[cfg(not(mobile))]
+pub(crate) mod detached;
 mod dispatch;
 mod lease;
 mod lifecycle;
@@ -27,6 +29,7 @@ pub(crate) use dispatch::register_browser_bridge;
 #[cfg(test)]
 use dispatch::{MAX_CONCURRENT_SERVICE_STARTS, dispatch_service_start};
 #[cfg(not(mobile))]
+#[allow(unused_imports)]
 pub(crate) use lease::{
     AttachHold, desktop_scope_in_use, has_attached_windows, hold_attached, presence_in_use,
 };

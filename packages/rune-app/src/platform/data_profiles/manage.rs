@@ -267,6 +267,18 @@ pub(super) fn delete_in_roots(
     let Ok(_windows) = presence::idle_windows(&rune_root.join(dir_name), true) else {
         return DeleteOutcome::InUse;
     };
+    #[cfg(not(mobile))]
+    {
+        let server_data_dir = roots.electron_base.join("scopes").join(dir_name);
+        if crate::host::runtime::is_server_lock_held(&server_data_dir)
+            && !crate::host::runtime::request_graceful_shutdown(
+                &server_data_dir,
+                std::time::Duration::from_secs(5),
+            )
+        {
+            return DeleteOutcome::InUse;
+        }
+    }
     let tauri_lock = tauri_scope_lock_dir(roots, dir_name);
     for (base, scopes, path) in &existing {
         // Re-verify non-symlink ancestors and idle immediately before each deletion.

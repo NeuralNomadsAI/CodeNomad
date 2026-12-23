@@ -29,15 +29,15 @@ Closing a project tab detaches it immediately and CodeNomad tries to delete its 
 
 ## Launch at startup {#login-start}
 
-In **Settings → OpenCode**, **Launch at startup** has your operating system start the OpenCode service in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. Selecting another supported executable updates the registration. If the new selection is unsupported, the existing registration keeps launching the previous executable.
+In **Settings → OpenCode**, **Launch at startup** has your operating system start the CodeNomad server (and OpenCode) in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. Updating CodeNomad refreshes the registration automatically.
 
-| System | What starts OpenCode | After a crash |
+| System | What starts CodeNomad | After a crash |
 | --- | --- | --- |
-| Windows | A hidden scheduled task for your account, without password or administrator rights. A WSL executable starts in its distribution. | Not restarted. |
+| Windows | A hidden scheduled task for your account, without password or administrator rights. | Restarted with backoff. |
 | macOS | A LaunchAgent. | Restarted by macOS. |
 | Linux | A systemd user service started at login, without enabling lingering. | Restarted by systemd. |
 
-Turning it off removes only that task, LaunchAgent or service; a running OpenCode keeps running. **Unavailable on this system** appears when the CodeNomad server runs inside WSL or on another system without login start.
+Turning it off removes only that task, LaunchAgent or service; a running CodeNomad server and OpenCode keep running. **Unavailable on this system** appears when the CodeNomad server runs inside WSL or on another system without login start.
 
 ## Update, restart or reload {#maintenance}
 

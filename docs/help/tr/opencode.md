@@ -29,15 +29,15 @@ Proje sekmesi kapatıldığında bağlantısı hemen kesilir ve CodeNomad sunucu
 
 ## Başlangıçta başlat {#login-start}
 
-**Ayarlar → OpenCode** içindeki **Başlangıçta başlat**, oturum açtığınızda işletim sisteminin OpenCode hizmetini arka planda başlatmasını sağlar; CodeNomad kapalıyken de çalışır. Siz açana kadar kapalı kalır, bir sonraki oturum açılışınızda etkinleşir ve CodeNomad sunucusunu çalıştıran bilgisayardaki hesabınız için geçerlidir. Desteklenen başka bir yürütülebilir dosya seçtiğinizde başlangıç kaydı güncellenir. Yeni seçim desteklenmiyorsa mevcut kayıt önceki yürütülebilir dosyayı çalıştırmaya devam eder.
+**Ayarlar → OpenCode** altındaki **Başlangıçta başlat**, CodeNomad penceresi kapalı olsa bile oturum açtığınızda işletim sisteminin CodeNomad sunucusunu (ve OpenCode’u) arka planda başlatmasını sağlar. Varsayılan olarak kapalıdır, bir sonraki oturum açılışında devreye girer ve CodeNomad sunucusunun çalıştığı bilgisayardaki hesabınız için geçerlidir. CodeNomad güncellendiğinde kayıt otomatik olarak yenilenir.
 
-| Sistem | OpenCode'u ne başlatır | Çökmeden sonra |
+| Sistem | CodeNomad’ı ne başlatır | Çökme sonrası |
 | --- | --- | --- |
-| Windows | Hesabınız için gizli bir zamanlanmış görev; parola veya yönetici hakkı gerekmez. Bir WSL yürütülebilir dosyası kendi dağıtımında başlar. | Yeniden başlatılmaz. |
-| macOS | Bir LaunchAgent. | macOS yeniden başlatır. |
-| Linux | Oturum açılışında başlayan bir systemd kullanıcı hizmeti; linger etkinleştirilmez. | systemd yeniden başlatır. |
+| Windows | Parola veya yönetici hakları gerektirmeyen, hesabınıza özel gizli bir zamanlanmış görev. | Artan bekleme süresiyle yeniden başlatılır. |
+| macOS | Bir LaunchAgent. | macOS tarafından yeniden başlatılır. |
+| Linux | Lingering etkinleştirilmeden oturum açılışında başlayan bir systemd kullanıcı servisi. | systemd tarafından yeniden başlatılır. |
 
-Kapatmak yalnızca o görevi, LaunchAgent'ı veya hizmeti kaldırır; çalışan bir OpenCode çalışmaya devam eder. CodeNomad sunucusu WSL içinde veya oturum açılışında başlatma olmayan başka bir sistemde çalıştığında **Bu sistemde kullanılamaz.** görünür.
+Kapatmak yalnızca bu görevi, LaunchAgent’ı veya servisi kaldırır; çalışan CodeNomad sunucusu ve OpenCode çalışmaya devam eder. CodeNomad sunucusu WSL içinde veya oturum başlangıcı desteklemeyen bir sistemde çalışıyorsa **Bu sistemde kullanılamaz.** görünür.
 
 ## Güncelleme, yeniden başlatma veya yeniden yükleme {#maintenance}
 

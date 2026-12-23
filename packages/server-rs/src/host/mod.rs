@@ -8,6 +8,7 @@ pub mod log_file;
 pub mod native_parent;
 pub mod ui;
 pub mod upgrade;
+pub mod wake_lock;
 
 use std::{
     ffi::{OsStr, OsString},

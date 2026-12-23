@@ -244,6 +244,10 @@ pub fn finish() {
         boot::finish();
     }
 }
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+pub(crate) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
+    boot::request_daemon_shutdown_on_exit(session_cookie);
+}
 pub fn release_records_on_exit(
     records: Vec<(crate::backend::Backend, String)>,
     openings: opening::Openings,

@@ -39,6 +39,7 @@ pub struct LaunchConfig {
     pub(super) persistent_root: Option<PathBuf>,
     pub(super) state_directory: Option<PathBuf>,
     pub(super) desktop_lock: Option<PathBuf>,
+    #[allow(dead_code)]
     pub(super) attach_lock: Option<PathBuf>,
 }
 impl LaunchConfig {
@@ -183,6 +184,7 @@ impl LaunchConfig {
             .or_else(|| self.persistent_root.as_ref().map(|root| root.join("rune")))
     }
     #[cfg(not(mobile))]
+    #[allow(dead_code)]
     pub(crate) fn attach_lock(&self) -> Option<&Path> {
         self.attach_lock.as_deref()
     }

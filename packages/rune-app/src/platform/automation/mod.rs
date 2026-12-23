@@ -7,6 +7,8 @@ mod driver;
 #[cfg(test)]
 mod driver_tests;
 mod frames;
+#[cfg(not(mobile))]
+pub(crate) mod http_channel;
 mod keys;
 #[cfg(test)]
 mod offscreen_tests;
@@ -219,6 +221,8 @@ pub(crate) fn on_ready() {
 
 /// Called from `main.rs` when the main desktop window closes or quits.
 pub(crate) fn on_close() {
+    #[cfg(not(mobile))]
+    http_channel::detach();
     global().mark_closed();
 }
 

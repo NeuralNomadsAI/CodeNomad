@@ -68,6 +68,8 @@ fn releasing_ui_ownership_signals_the_worker() {
         attach_scope: None,
         #[cfg(not(mobile))]
         attach_hold: None,
+        #[cfg(not(mobile))]
+        detached_data_dir: None,
     });
     assert!(stopping.load(Ordering::SeqCst));
     assert!(matches!(

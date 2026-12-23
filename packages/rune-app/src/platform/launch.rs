@@ -70,6 +70,7 @@ fn desktop_managed_slot() -> &'static AtomicBool {
 /// attached secondary windows, and windows that later disconnect never take over the profile
 /// coordinator.
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn mark_desktop_managed() {
     desktop_managed_slot().store(true, Ordering::Release);
 }
@@ -106,6 +107,7 @@ fn focus_registered_window(activation: Option<String>) {
 /// Immediately claims the scope coordinator as `Booting` when this process acquires `DesktopLease`,
 /// preventing concurrent second launches from stealing coordinator ownership with `Inactive`.
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn claim_desktop_owner(
     scope_id: Option<&str>,
     on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
@@ -131,6 +133,7 @@ pub(crate) fn claim_desktop_owner(
 }
 
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn release_desktop_owner() {
     set_owner_attach(AttachState::Inactive);
     if let Ok(mut slot) = owner_coordinator_slot().lock() {
@@ -139,6 +142,7 @@ pub(crate) fn release_desktop_owner() {
 }
 
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn set_owner_attach(state: AttachState) {
     if let Ok(mut slot) = owner_attach_slot().lock() {
         *slot = state;
@@ -148,6 +152,7 @@ pub(crate) fn set_owner_attach(state: AttachState) {
 /// Atomically switches the owner's advertised attach state to `Inactive` and returns the
 /// previous state so shutdown can re-check for late attached windows without a TOCTOU window.
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn take_owner_attach_for_retire() -> AttachState {
     owner_attach_slot()
         .lock()
@@ -156,11 +161,13 @@ pub(crate) fn take_owner_attach_for_retire() -> AttachState {
 }
 
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn take_pending_attach() -> Option<AttachTarget> {
     pending_attach_slot().lock().ok()?.take()
 }
 
 #[cfg(not(mobile))]
+#[allow(dead_code)]
 pub(crate) fn current_attach_scope() -> Option<String> {
     if cfg!(any(test, feature = "test-support")) {
         return None;
