@@ -1,7 +1,13 @@
 use codenomad_client::settings::speech::SpeechCapabilities;
 
 use super::CapState;
-use crate::{State, platform};
+use crate::{
+    State,
+    platform::{
+        self,
+        speech::{DictationRoute, SystemDictation},
+    },
+};
 
 pub(in crate::composer) fn capabilities_failed(s: &State) -> bool {
     matches!(
@@ -44,14 +50,19 @@ fn secure_context() -> bool {
     true
 }
 
-/// Whether the device's recognizer stands in for a transcription service the server does not have.
-pub(super) fn uses_recognizer(s: &State) -> bool {
-    let unconfigured = match &s.composer.voice.state {
-        CapState::Unsupported => true,
-        CapState::Loaded(caps) => !transcribes(caps),
-        CapState::Idle | CapState::Loading | CapState::Error => false,
+/// The device's own speech input, when the next press uses it: the chosen one, or the stand-in
+/// for a transcription service the server does not have while no engine was chosen.
+pub(super) fn system_engine(s: &State) -> Option<SystemDictation> {
+    let used = match platform::speech::dictation_route() {
+        DictationRoute::System => true,
+        DictationRoute::Unchosen => match &s.composer.voice.state {
+            CapState::Unsupported => true,
+            CapState::Loaded(caps) => !transcribes(caps),
+            CapState::Idle | CapState::Loading | CapState::Error => false,
+        },
+        _ => false,
     };
-    unconfigured && platform::speech::recognizer_available()
+    used.then(platform::speech::system_dictation).flatten()
 }
 
 fn transcribes(caps: &SpeechCapabilities) -> bool {
@@ -90,9 +101,14 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
         | platform::speech::DictationRoute::PreferenceUnavailable => {
             return Some("voice.command.setupDictation");
         }
-        platform::speech::DictationRoute::Api => {}
+        DictationRoute::System => {
+            return platform::speech::system_dictation()
+                .is_none()
+                .then_some("voice.command.setupDictation");
+        }
+        DictationRoute::Unchosen | DictationRoute::Api => {}
     }
-    if uses_recognizer(s) {
+    if system_engine(s).is_some() {
         return None;
     }
     match &s.composer.voice.state {

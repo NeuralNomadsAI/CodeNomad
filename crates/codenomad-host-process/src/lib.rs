@@ -30,6 +30,8 @@ mod unix;
 #[cfg(any(unix, test))]
 mod unix_signal;
 #[cfg(windows)]
+mod voice_typing;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use date::{local_clock, local_clock_seconds, local_month_day};
@@ -38,6 +40,8 @@ pub use memory::total_physical_memory_bytes;
 pub use second_launch::{AttachProbe, AttachState, AttachTarget, LaunchCoordinator, SecondLaunch};
 #[cfg(unix)]
 use unix::Family;
+#[cfg(windows)]
+pub use voice_typing::open_voice_typing;
 #[cfg(windows)]
 use windows::Family;
 

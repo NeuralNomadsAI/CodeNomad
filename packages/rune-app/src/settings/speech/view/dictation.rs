@@ -14,17 +14,47 @@ use rune_theme_codenomad::{catalogue, layout};
 use std::{cell::RefCell, rc::Rc};
 
 impl Speech {
+    /// The engine the next dictation uses: while none is chosen, the system's stands in for a
+    /// service the server does not have.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shown_engine(&self) -> DeviceEngine {
+        let unconfigured = match self.cap_state() {
+            CapState::Unsupported => true,
+            CapState::Loaded => self
+                .loaded_capabilities()
+                .is_some_and(|c| !(c.available && c.supports_stt && c.stt_configured)),
+            CapState::Idle | CapState::Loading => false,
+        };
+        if self.device.unchosen
+            && !self.device.hex_ready
+            && !self.cap_failed()
+            && unconfigured
+            && platform::speech::system_dictation().is_some()
+        {
+            DeviceEngine::System
+        } else {
+            self.device.engine
+        }
+    }
+
     pub(super) fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
         }
-        #[cfg(not(any(target_arch = "wasm32", mobile)))]
+        #[cfg(not(target_arch = "wasm32"))]
         {
             if self.device.read_failed {
                 return t("settings.voice.unavailable");
             }
             if !self.device.loaded {
                 return t("settings.speech.status.loading");
+            }
+            if self.shown_engine() == DeviceEngine::System {
+                return if platform::speech::system_dictation().is_some() {
+                    t("settings.voice.ready")
+                } else {
+                    t("settings.voice.unavailable")
+                };
             }
             if self.device.engine == DeviceEngine::Hex {
                 let key = self.device.hex_label_key();
@@ -99,7 +129,7 @@ impl Speech {
             .busy(pending)
             .key("behavior-showPromptVoiceInput");
 
-        // Hex runs on computers only.
+        // Hex runs on computers only; the system's engine shows where the device has one.
         let api_row = || {
             let engine_value = text(t("settings.speech.device.api"))
                 .text_role(TextRole::Small)
@@ -109,19 +139,29 @@ impl Speech {
         let engine_row = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                if cfg!(mobile) {
+                let shown = self.shown_engine();
+                let system = platform::speech::system_dictation();
+                let offers_system = system.is_some() || shown == DeviceEngine::System;
+                if cfg!(mobile) && !offers_system {
                     api_row()
                 } else {
-                    let api_label = t("settings.speech.device.api");
-                    let hex_key = self.device.hex_label_key();
-                    let hex_label = t(hex_key);
-                    let hex_selectable = hex_key == "settings.speech.device.hex";
-                    let engine_options = [api_label, hex_label];
-                    let current_label = match self.device.engine {
-                        DeviceEngine::Api => api_label,
-                        DeviceEngine::Hex => hex_label,
-                    };
-                    let disabled_flags = [false, !hex_selectable];
+                    let mut options =
+                        vec![(DeviceEngine::Api, t("settings.speech.device.api"), false)];
+                    if !cfg!(mobile) {
+                        let hex_key = self.device.hex_label_key();
+                        let disabled = hex_key != "settings.speech.device.hex";
+                        options.push((DeviceEngine::Hex, t(hex_key), disabled));
+                    }
+                    if offers_system {
+                        let label = t("settings.speech.device.system");
+                        options.push((DeviceEngine::System, label, system.is_none()));
+                    }
+                    let engine_options: Vec<&str> = options.iter().map(|option| option.1).collect();
+                    let disabled_flags: Vec<bool> = options.iter().map(|option| option.2).collect();
+                    let current_label = options
+                        .iter()
+                        .find(|option| option.0 == shown)
+                        .map(|option| option.1);
                     let picker_disabled = !self.device.can_change();
                     let engine_picker = chrome::build_stacked_picker(
                         chrome::picker(
@@ -129,7 +169,7 @@ impl Speech {
                             t("settings.speech.device.engine"),
                             &engine_options,
                         )
-                        .current(Some(current_label))
+                        .current(current_label)
                         .disabled(picker_disabled)
                         .disabled_options(&disabled_flags)
                         .open(self.open_picker == Some(Picker::DeviceEngine) && !picker_disabled)
@@ -145,10 +185,8 @@ impl Speech {
                             let Some(wake) = sp.wake.clone() else {
                                 return;
                             };
-                            if chosen == api_label {
-                                sp.select_device_engine(DeviceEngine::Api, &wake);
-                            } else if chosen == hex_label {
-                                sp.select_device_engine(DeviceEngine::Hex, &wake);
+                            if let Some(option) = options.iter().find(|option| option.1 == chosen) {
+                                sp.select_device_engine(option.0, &wake);
                             }
                         }),
                         layers,

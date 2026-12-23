@@ -6,7 +6,7 @@ Sprachfunktionen stehen auf dem Desktop, in unterstützten Browsern und in den m
 
 Öffnen Sie **Einstellungen → Sprache**. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext. **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
 
-1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser und die mobilen Apps verwenden die API. Ohne Transkriptionsdienst nutzt das Mikrofon des Eingabefelds auf einem Telefon ab Android 12 dessen Spracherkennung auf dem Gerät, sofern vorhanden: Es ist kein API-Schlüssel nötig, der Ton bleibt auf dem Telefon und der Text erscheint beim Loslassen. Erkannt wird in der Sprache der App, sonst in der des Systems. Fehlt diese Sprache auf dem Telefon, schlägt das Diktat fehl und ab Android 13 wird das Telefon zum Herunterladen aufgefordert; versuchen Sie es nach der Installation erneut.
+1. Wählen Sie im Desktop-Fenster **Einstellungen** oder in der Android-App unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser und die iPhone-App verwenden die API.
 2. Öffnen Sie für API-Diktat und Wiedergabe **API-Zugangsdaten** auf einer der beiden Karten. Geben Sie den **API-Schlüssel** und optional **Basis-URL**, **Transkriptionsmodell** und **Sprachmodell (TTS)** ein. Für verschiedene Dienste aktivieren Sie **Getrennte Anbieter für Ein- und Ausgabe**, füllen deren Felder aus und wählen **Speichern**.
 3. **Wiedergabe** zeigt den **Anbieter**. Stellen Sie **Standardstimme**, **Wiedergabemodus** und **Ausgabeformat** ein und wählen Sie **Speichern**.
 
@@ -38,14 +38,19 @@ Der Wiedergabetest verwendet den gewählten Modus und das Format sofort, aber En
 
 1. Lassen Sie **Prompt-Spracheingabe** unter **Sprache** aktiviert (standardmäßig eingeschaltet).
 2. Aktivieren Sie **Diktiermodus** unter **Weitere Aktionen** (das Aktivieren eines Sprachmodus wechselt direkt dorthin und zeigt seine Schaltfläche neben **Weitere Aktionen**).
-3. Verwenden Sie für lokale und gespeicherte Remote-Projekte dasselbe Mikrofon im Eingabefeld neben **Weitere Aktionen**. Halten Sie die Schaltfläche gedrückt (oder die Leertaste, wenn sie den Fokus hat), sprechen Sie und lassen Sie zum Transkribieren los. Erlauben Sie bei Aufforderung den Mikrofonzugriff. Wenn Sie die Unterhaltung wechseln oder das Eingabefeld schließen, wird das Diktat abgebrochen.
+3. Verwenden Sie für lokale und gespeicherte Remote-Projekte dasselbe Mikrofon im Eingabefeld neben **Weitere Aktionen**. Halten Sie die Schaltfläche gedrückt (oder die Leertaste, wenn sie den Fokus hat), sprechen Sie und lassen Sie zum Transkribieren los. Erlauben Sie bei Aufforderung den Mikrofonzugriff. Wenn Sie die Unterhaltung wechseln oder das Eingabefeld schließen, wird das Diktat abgebrochen. Mit **System** unter Windows klicken Sie auf die Schaltfläche, statt sie gedrückt zu halten.
 4. Prüfen Sie den Text. Er ersetzt die ursprüngliche Auswahl nur, wenn Entwurf und Auswahl unverändert sind. Andernfalls wählen Sie vor dem nächsten Diktat **Transkription einfügen** im normalen Modus oder **Transkription verwerfen**. Beim Diktieren wird nichts gesendet.
 
 Lokale Hex-Aufnahmen enden bei 120 Sekunden. API-Aufnahmen enden automatisch am Größenlimit der Anfrage (etwa 49 Sekunden bei der Desktop-WAV-Aufnahme oder bis zu 120 Sekunden im Rahmen des Browser-Größenlimits) und werden automatisch transkribiert.
 
-### Desktop-Engine auswählen {#desktop-dictation}
+### Engine auf diesem Gerät auswählen {#desktop-dictation}
 
-Wählen Sie in der Desktop-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine auf diesem Gerät**. Die Auswahl gilt für alle Projekte auf diesem Gerät. **API-Anbieter** nutzt die Einstellungen des verbundenen Projektservers.
+Wählen Sie in der Desktop- oder Android-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine auf diesem Gerät**. Die Auswahl gilt für alle Projekte auf diesem Gerät. **API-Anbieter** nutzt die Einstellungen des verbundenen Projektservers. Solange Sie nichts gewählt haben, nutzt das Diktat den Transkriptionsdienst des Servers oder, wenn es keinen gibt, **System**.
+
+**System** ist die Spracheingabe des Geräts. Sie wird unter Windows und auf Telefonen ab Android 12 mit Spracherkennung auf dem Gerät angeboten.
+
+- **Windows:** Klicken Sie auf das Mikrofon im Eingabefeld. CodeNomad setzt den Cursor in das Eingabefeld und öffnet die Windows-Spracheingabe (Windows + H), die ihre eigene Leiste zeigt, den Text dort eingibt und Stopp und Sprache selbst verwaltet. Sie verwendet die [Online-Spracherkennung](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): Ihre Stimme wird an Microsoft gesendet.
+- **Android:** Halten Sie das Mikrofon gedrückt und lassen Sie es los, um den Text zu erhalten. Es ist kein API-Schlüssel nötig und der Ton bleibt auf dem Telefon. Erkannt wird in der Sprache der App, sonst in der des Systems. Fehlt diese Sprache auf dem Telefon, schlägt das Diktat fehl und ab Android 13 wird das Telefon zum Herunterladen aufgefordert; versuchen Sie es nach der Installation erneut.
 
 - Ist die gespeicherte Engine nicht verfügbar, wählen Sie hier **Hex (lokal)**, sofern angeboten, oder **API-Anbieter**. Auf Intel-Macs und Macs mit macOS vor Version 15 verwenden Sie **API-Anbieter**.
 - Unter Sprache sehen Sie vorab, was Hex noch benötigt und wie groß der Download je Komponente und insgesamt ist. Ein Klick auf **Hex aktivieren** prüft kompatible Dateien, verwendet sie wieder, lädt Fehlendes und wählt das fertige Hex aus. Verfolgen Sie den Fortschritt dort; nutzen Sie **Hex-Aktivierung abbrechen** oder, wenn angeboten, **Hex-Aktivierung fortsetzen**. Bei Fehler oder Abbruch bleibt die bisherige Engine ausgewählt. Das Öffnen der Einstellungen, die Auswahl von bereits einsatzbereitem **Hex (lokal)** und das Diktieren lösen keinen Download aus.
@@ -88,7 +93,7 @@ Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache z
 
 ## Datenfluss und Datenschutz {#privacy}
 
-Beim lokalen Diktieren bleibt Audio auf dem Gerät, ohne Wechsel zur API. Mit dem **API-Anbieter** geht es über das CodeNomad-Backend zum konfigurierten STT-Endpunkt. Zur Synthese ausgewählter Text geht durch dieses Backend zum TTS-Endpunkt; zurückgegebenes Audio spielt auf dem Client. API-Schlüssel bleiben serverseitig und werden nicht als gespeicherte Werte an das Einstellungsformular zurückgegeben.
+Mit **Hex (local)** bleibt Audio auf dem Gerät, ohne Wechsel zur API. Mit **System** sendet die Windows-Spracheingabe Ihre Stimme an den Online-Dienst von Microsoft und CodeNomad zeichnet nichts auf; unter Android bleibt der Ton auf dem Telefon. Mit dem **API-Anbieter** geht es über das CodeNomad-Backend zum konfigurierten STT-Endpunkt. Zur Synthese ausgewählter Text geht durch dieses Backend zum TTS-Endpunkt; zurückgegebenes Audio spielt auf dem Client. API-Schlüssel bleiben serverseitig und werden nicht als gespeicherte Werte an das Einstellungsformular zurückgegeben.
 
 Bei **Gemini Live** oder **OpenAI Realtime** erhält Google bzw. OpenAI Mikrofon-Audio, Projektname, Branch, Worktree, Sitzungstitel und Sitzungsstatus. Der Anbieter kann auch den Text der letzten sichtbaren Agentenantwort und aktuelle Fehler erhalten. Die Nutzung kann über Ihr Konto beim ausgewählten Anbieter abgerechnet werden.
 
