@@ -21,6 +21,7 @@ pub(crate) use cache::{
 pub(super) use cache::{
     LastKnownLookup, ReadProof, authority_revision, event_revision, git_unusable, history_catalogue, http_list,
     last_known_catalogue, media_http_read, receipt_catalogue, revision, trigger_background_sse_refresh,
+    workspace_revision,
 };
 pub(super) use config::config_keeps_worktree;
 use discovery::{catalogue_in_at_timed, catalogue_in_at_timed_with_prefetch};

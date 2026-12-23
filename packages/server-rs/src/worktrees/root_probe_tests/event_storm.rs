@@ -22,7 +22,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -57,9 +57,8 @@ async fn project_scoped_invalidation_keeps_other_projects_warm_and_unscanned() {
         id: Uuid::new_v4(),
         path: repo_b_canon.clone(),
         proxy_path: "/api/workspaces/b/instance".into(),
-        status: "ready",
-        created_at: "2026-01-01T00:00:00.000Z".into(),
         location: json!({"directory": repo_b_canon}),
+        ..h.ws.clone()
     };
     h.app.inner.lock().unwrap().workspaces.push(ws_b.clone());
 
@@ -90,7 +89,7 @@ async fn project_scoped_invalidation_keeps_other_projects_warm_and_unscanned() {
                 }
                 (Method::POST, "/api/worktree/refresh") => StatusCode::NO_CONTENT.into_response(),
                 (Method::GET, "/api/worktree") => {
-                    if query.contains("project-b") {
+                    if query.contains("projectID=project_b") {
                         calls_b.fetch_add(1, Ordering::SeqCst);
                         Json(json!([{"directory": repo_b}])).into_response()
                     } else {
@@ -113,6 +112,7 @@ async fn project_scoped_invalidation_keeps_other_projects_warm_and_unscanned() {
     assert!(linked::event_catalogue_at(&h.app, &ws_b, &endpoint).await.is_some());
 
     let rev_a_before = event_inventory_revision(&h.app, h.id);
+    let rev_b_before = event_inventory_revision(&h.app, ws_b.id);
     let calls_b_before = worktree_calls_b.load(Ordering::SeqCst);
 
     // Project-scoped invalidation for project_a leaves project_b warm and untouched.
@@ -121,6 +121,7 @@ async fn project_scoped_invalidation_keeps_other_projects_warm_and_unscanned() {
     assert!(!linked::is_http_inventory_warm(&h.app, h.id), "project_a must be invalidated");
     assert!(linked::is_http_inventory_warm(&h.app, ws_b.id), "project_b must stay warm");
     assert_ne!(event_inventory_revision(&h.app, h.id), rev_a_before);
+    assert_eq!(event_inventory_revision(&h.app, ws_b.id), rev_b_before, "project_b is not checked again");
     assert!(linked::event_catalogue_at(&h.app, &ws_b, &endpoint).await.is_some());
     assert_eq!(worktree_calls_b.load(Ordering::SeqCst), calls_b_before, "project_b must not rescan");
 
@@ -241,26 +242,21 @@ async fn bridge_worktree_updated_with_project_id_rescans_only_matching_workspace
         id: Uuid::new_v4(),
         path: repo_b.clone(),
         proxy_path: "/api/workspaces/b/instance".into(),
-        status: "ready",
-        created_at: "2026-01-01T00:00:00.000Z".into(),
         location: json!({"directory": repo_b}),
+        ..h.ws.clone()
     };
     h.app.inner.lock().unwrap().workspaces.push(ws_b);
 
     let (send, _) = broadcast::channel::<serde_json::Value>(16);
     let a_scans = Arc::new(AtomicUsize::new(0));
     let b_scans = Arc::new(AtomicUsize::new(0));
-    let a_notified = Arc::new(Notify::new());
-    let b_notified = Arc::new(Notify::new());
 
     let (ra, rb) = (repo_a.to_string_lossy().into_owned(), repo_b.to_string_lossy().into_owned());
     let router = Router::new().fallback(any({
-        let (send, a_scans, b_scans, a_notified, b_notified) =
-            (send.clone(), a_scans.clone(), b_scans.clone(), a_notified.clone(), b_notified.clone());
+        let (send, a_scans, b_scans) = (send.clone(), a_scans.clone(), b_scans.clone());
         move |req: Request<Body>| {
             let (ra, rb, send) = (ra.clone(), rb.clone(), send.clone());
-            let (a_scans, b_scans, a_notified, b_notified) =
-                (a_scans.clone(), b_scans.clone(), a_notified.clone(), b_notified.clone());
+            let (a_scans, b_scans) = (a_scans.clone(), b_scans.clone());
             async move {
                 let path = req.uri().path().to_owned();
                 let query: HashMap<String, String> =
@@ -277,7 +273,7 @@ async fn bridge_worktree_updated_with_project_id_rescans_only_matching_workspace
                         };
                         axum::response::sse::Sse::new(stream).into_response()
                     }
-                    (Method::GET, "/api/config/directories") => {
+                    (Method::GET, "/api/config") => {
                         Json(json!([{"type": "directory", "path": ra}])).into_response()
                     }
                     (Method::GET, "/api/debug/location") => {
@@ -289,7 +285,7 @@ async fn bridge_worktree_updated_with_project_id_rescans_only_matching_workspace
                             .into_response()
                     }
                     (Method::GET, "/api/worktree") => {
-                        if dir == rb {
+                        if query.get("projectID").is_some_and(|id| id == "proj_b") {
                             Json(json!([{"directory": rb}])).into_response()
                         } else {
                             Json(json!([{"directory": ra}])).into_response()
@@ -298,10 +294,8 @@ async fn bridge_worktree_updated_with_project_id_rescans_only_matching_workspace
                     (Method::GET, "/api/permission/request") => {
                         if dir == rb {
                             b_scans.fetch_add(1, Ordering::SeqCst);
-                            b_notified.notify_one();
                         } else if dir == ra {
                             a_scans.fetch_add(1, Ordering::SeqCst);
-                            a_notified.notify_one();
                         }
                         Json(json!({"location": {"directory": dir}, "data": []})).into_response()
                     }

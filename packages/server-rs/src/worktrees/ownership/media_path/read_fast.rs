@@ -43,7 +43,7 @@ fn build_same_repo(
     if !target.root.starts_with(scope) {
         return FsGitCheck::Indeterminate;
     }
-    if !config_keeps_worktree(&ws.common, &ws.admin) || !config_keeps_worktree(&target.common, &target.admin) {
+    if !config_keeps_worktree(&target.common, &target.admin) {
         return FsGitCheck::Indeterminate;
     }
     let Ok(ws_physical) = physical_checkout(opened, ws.root, ws.admin, ws.common, None) else {
@@ -87,6 +87,10 @@ pub(in crate::worktrees) fn fs_git_pair_proof(scope: &Path, opened: &Path, path:
         Ok(None) => return FsGitCheck::CleanNonGit,
         Err(()) => return FsGitCheck::Indeterminate,
     };
+    // A moved worktree has no marker: without this it would pass for a foreign folder.
+    if !config_keeps_worktree(&ws.common, &ws.admin) {
+        return FsGitCheck::Indeterminate;
+    }
     let target = match strict_discover_checkout(anchor) {
         Ok(Some(target)) => target,
         Ok(None) if external => return FsGitCheck::ForeignExternal,

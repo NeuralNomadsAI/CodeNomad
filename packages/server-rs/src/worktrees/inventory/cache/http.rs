@@ -124,6 +124,8 @@ fn finish_http_scan(
                     // registration the newer native list no longer contains.
                     entry.expired = true;
                 }
+                // A non-Git answer overtaken by a project event may predate the `git init` behind it.
+                let overtaken = snapshot.project().is_none() && cache.changed.values().any(|&at| at > effective_epoch);
                 cache.next_generation = cache.next_generation.wrapping_add(1).max(1);
                 let generation = cache.next_generation;
                 let revision = if authority_changed { generation } else { revision };
@@ -137,7 +139,7 @@ fn finish_http_scan(
                     entry.pending_refreshed_on_miss = false;
                     entry.generation = generation;
                     entry.at = Instant::now();
-                    entry.expired = false;
+                    entry.expired = overtaken;
                     entry.retry_at = None;
                     entry.require_validation = false;
                     entry.refreshed_on_miss = refreshed_on_miss;
@@ -166,10 +168,16 @@ fn finish_http_scan(
             let effective_epoch = observed_epoch.max(epoch);
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
             let valid = endpoint_current && cache.valid_since(epoch, effective_epoch, None);
+            // No backoff for a failure that raced with its own project's invalidation.
+            let raced = cache
+                .http_entries
+                .get(&key)
+                .and_then(|e| e.value.as_ref()?.project())
+                .is_some_and(|project| !cache.valid(effective_epoch, Some(project)));
             if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                 entry.loading = None;
                 entry.pending_refreshed_on_miss = false;
-                if valid {
+                if valid && !raced {
                     entry.retry_at = Some(Instant::now() + MAX_AGE);
                 }
                 if entry.value.is_none() {

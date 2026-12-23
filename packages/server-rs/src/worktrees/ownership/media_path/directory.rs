@@ -150,7 +150,7 @@ async fn resolve_strict_media_directory(
     // TS `session-media` forces `location -> refresh -> list` under the 30 s media budget.
     let timeout = std::time::Duration::from_secs(30);
     for _ in 0..4 {
-        let revision = inventory::revision(req.app);
+        let revision = inventory::workspace_revision(req.app, req.workspace.id);
         let catalogue = inventory::catalogue_at(req.app, req.workspace, true, Some(req.endpoint), timeout).await?;
         if !req.is_current() {
             return Err(native_error());
@@ -161,7 +161,7 @@ async fn resolve_strict_media_directory(
         if !req.is_current() {
             return Err(native_error());
         }
-        if inventory::revision(req.app) != revision {
+        if inventory::workspace_revision(req.app, req.workspace.id) != revision {
             continue;
         }
         return Ok(proof);

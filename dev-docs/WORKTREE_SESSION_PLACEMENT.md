@@ -123,9 +123,12 @@ generation. Event routing does not wait for Git when the filesystem can answer: 
 checks the last known catalogue on disk, then owns a checkout of the opened
 repository or refuses an unrelated folder from the filesystem alone, while its
 registered-only catalogue refreshes on its own flight. While the inventory finds no
-usable Git, the filesystem only refuses. `worktree.updated` invalidates the
-inventory and permission-receipt scan of its `data.projectID`, or all of them when
-it carries none.
+usable Git, the filesystem only refuses. When the opened repository's config may
+move its worktree (`core.worktree`, `include`), events and reads leave the verdict
+to Git. `worktree.updated` invalidates the inventory and permission-receipt scan of
+its `data.projectID`, or all of them when it carries none; authority checks repeat
+only for workspaces of that project or of an unknown one, and a non-Git answer
+expires with it.
 Physical checkout/Git identity and workspace generation fence late results
 (`packages/server-rs/src/worktrees/ownership/mod.rs`,
 `packages/server-rs/src/worktrees/inventory/cache.rs`).

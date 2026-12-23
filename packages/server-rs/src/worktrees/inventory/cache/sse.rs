@@ -174,13 +174,17 @@ fn spawn_sse_flight(
                     SseEntry { at: Instant::now(), retry_at: None, value: Some(res), endpoint, loading: None },
                 );
             }
-        } else if let Some(entry) = cache.sse_entries.get_mut(&w.id) {
-            let failed_at = Instant::now();
-            entry.loading = None;
-            entry.retry_at = Some(failed_at + MAX_AGE);
-            if entry.value.is_none() || failed_at.saturating_duration_since(entry.at) >= MAX_AGE {
-                entry.value = None;
-                entry.at = failed_at;
+        } else {
+            // No backoff for a failure that raced with its own project's invalidation.
+            let raced = cache.last_known.get(&w.id).is_some_and(|(_, c)| !cache.valid(epoch, Some(&c.project)));
+            if let Some(entry) = cache.sse_entries.get_mut(&w.id) {
+                let failed_at = Instant::now();
+                entry.loading = None;
+                entry.retry_at = (!raced).then(|| failed_at + MAX_AGE);
+                if entry.value.is_none() || failed_at.saturating_duration_since(entry.at) >= MAX_AGE {
+                    entry.value = None;
+                    entry.at = failed_at;
+                }
             }
         }
         let _ = done.send(Some(result));

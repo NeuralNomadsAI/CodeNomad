@@ -486,10 +486,6 @@ impl LoadedOwnership {
         self.inventory.as_ref().map(|c| c.project.as_str())
     }
 
-    pub(crate) fn is_non_git(&self) -> bool {
-        self.inventory.is_none() && self.directory_only
-    }
-
     pub(crate) fn valid(&self, app: &App) -> bool {
         app.linked_events.lock().unwrap().valid(self.revision, self.inventory.as_ref().map(|c| c.project.as_str()))
     }

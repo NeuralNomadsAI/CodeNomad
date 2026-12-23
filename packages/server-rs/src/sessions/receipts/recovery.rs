@@ -19,13 +19,6 @@ use crate::{
     worktrees::ownership::LoadedOwnership,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum SeenProject {
-    Git(String),
-    NonGit,
-    Unknown,
-}
-
 #[derive(Default)]
 pub(crate) struct Recovery {
     wake: tokio::sync::Notify,
@@ -68,7 +61,8 @@ impl Recovery {
     }
 
     pub(crate) async fn run(self: Arc<Self>, app: Shared, endpoint: Arc<Endpoint>, cancel: CancellationToken) {
-        let mut seen: HashMap<uuid::Uuid, SeenProject> = HashMap::new();
+        // Per covered workspace, its Git project; `None` for a folder without Git.
+        let mut seen: HashMap<uuid::Uuid, Option<String>> = HashMap::new();
         let mut applied_generation = self.generation.load(Ordering::Acquire);
         loop {
             let current_generation = self.generation.load(Ordering::Acquire);
@@ -87,11 +81,7 @@ impl Recovery {
             } else {
                 let drained: HashSet<String> = std::mem::take(&mut *self.pending_projects.lock().unwrap());
                 if !drained.is_empty() {
-                    seen.retain(|_, proj| match proj {
-                        SeenProject::Git(p) => !drained.contains(p.as_str()),
-                        SeenProject::NonGit => true,
-                        SeenProject::Unknown => false,
-                    });
+                    seen.retain(|_, project| project.as_ref().is_none_or(|p| !drained.contains(p)));
                 }
             }
             let mut workspaces = app.inner.lock().unwrap().workspaces.clone();
@@ -100,7 +90,7 @@ impl Recovery {
             if !workspaces.is_empty() {
                 let scan = Arc::new(Scan::default());
                 *self.active.lock().unwrap() = Some(scan.clone());
-                let mut completed: HashMap<uuid::Uuid, SeenProject> = HashMap::new();
+                let mut completed: HashMap<uuid::Uuid, Option<String>> = HashMap::new();
                 let result = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => None,
@@ -114,14 +104,9 @@ impl Recovery {
                 }
                 if self.generation.load(Ordering::Acquire) == scan_generation {
                     let pending = self.pending_projects.lock().unwrap();
-                    for (id, proj) in completed {
-                        let invalidated_during_scan = match &proj {
-                            SeenProject::Git(p) => pending.contains(p),
-                            SeenProject::NonGit => false,
-                            SeenProject::Unknown => !pending.is_empty(),
-                        };
-                        if !invalidated_during_scan {
-                            seen.insert(id, proj);
+                    for (id, project) in completed {
+                        if !project.as_ref().is_some_and(|p| pending.contains(p)) {
+                            seen.insert(id, project);
                         }
                     }
                 }
@@ -161,7 +146,7 @@ impl Scan {
         app: &Shared,
         endpoint: &Arc<Endpoint>,
         workspaces: Vec<Workspace>,
-        seen: &mut HashMap<uuid::Uuid, SeenProject>,
+        seen: &mut HashMap<uuid::Uuid, Option<String>>,
     ) {
         let source = self.source(app, endpoint).await;
         let Ok((scope, locations)) = source else {
@@ -174,20 +159,20 @@ impl Scan {
                 let locations = &locations;
                 async move {
                     let id = workspace.id;
-                    let (mut covered, mut seen_proj) =
+                    let (mut covered, mut project) =
                         self.project(app, endpoint, workspace.clone(), scope, locations).await;
                     if !covered && current(app, endpoint, &workspace) {
                         // Retry only this project; no completed peer waits for it.
                         tokio::time::sleep(Duration::from_secs(1)).await;
-                        (covered, seen_proj) = self.project(app, endpoint, workspace, scope, locations).await;
+                        (covered, project) = self.project(app, endpoint, workspace, scope, locations).await;
                     }
-                    (id, covered, seen_proj)
+                    (id, covered, project)
                 }
             })
             .buffer_unordered(4);
-        while let Some((id, covered, seen_proj)) = projects.next().await {
+        while let Some((id, covered, project)) = projects.next().await {
             if covered {
-                seen.insert(id, seen_proj);
+                seen.insert(id, project);
                 if crate::bench::fixture_route_tracing() {
                     crate::bench::route_trace(format_args!("permission receipt recovery complete {id}"));
                 }
@@ -222,29 +207,23 @@ impl Scan {
         workspace: Workspace,
         scope: &str,
         locations: &[String],
-    ) -> (bool, SeenProject) {
+    ) -> (bool, Option<String>) {
         let inventory = tokio::time::timeout(Duration::from_secs(6), LoadedOwnership::load(app, &workspace, endpoint))
             .await
             .unwrap_or_else(|_| LoadedOwnership::opened_only(app));
-        let seen_proj = if let Some(project) = inventory.project() {
-            SeenProject::Git(project.to_owned())
-        } else if inventory.is_non_git() {
-            SeenProject::NonGit
-        } else {
-            SeenProject::Unknown
-        };
+        let project = inventory.project().map(str::to_owned);
         let mut complete = inventory.complete();
         let inventory = Arc::new(inventory);
         let valid = || current(app, endpoint, &workspace) && inventory.valid(app);
         for directory in locations.iter().map(String::as_str) {
             if !valid() {
-                return (false, seen_proj);
+                return (false, project);
             }
             if !inventory.owns(app, &workspace, directory) {
                 continue;
             }
             if !valid() {
-                return (false, seen_proj);
+                return (false, project);
             }
             let Ok(body) = get(app, endpoint, "/api/permission/request", Some(directory), 2 * 1024 * 1024).await else {
                 complete = false;
@@ -260,7 +239,7 @@ impl Scan {
                 let limit = tokio::time::Instant::now() + Duration::from_secs(20);
                 let Some(request) = super::snapshot(row) else { continue };
                 if !valid() {
-                    return (false, seen_proj);
+                    return (false, project);
                 }
                 let session = match crate::opencode::session_record_at(app, endpoint, &request.session_id).await {
                     Ok(session) => session,
@@ -313,7 +292,7 @@ impl Scan {
                 }
             }
         }
-        (complete && valid(), seen_proj)
+        (complete && valid(), project)
     }
 }
 
