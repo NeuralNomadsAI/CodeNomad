@@ -130,14 +130,22 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
             if !crate::opencode::valid_id(id) || id.len() > limit {
                 return invalid();
             }
-            match probe_owner(&app, id).await {
-                Some(true) => result(json!({"available":true})),
-                Some(false) if memory => (
+            // Only a plugin that sends `folders` ranks an open project above a folder; an older one would report a
+            // conflict between the two.
+            let claim = probe_owner(&app, id).await.map(|claim| match claim {
+                Claim::Folder if body["folders"] != true => Claim::Nobody,
+                claim => claim,
+            });
+            match claim {
+                Some(Claim::Project) => result(json!({"available":true})),
+                // The plugin prefers a backend that has the project open over this one.
+                Some(Claim::Folder) => result(json!({"available":true,"open":false})),
+                Some(Claim::Nobody) if memory => (
                     Status::BAD_REQUEST,
                     Json(json!({"code":"invalid","error":"Memory operation failed: invalid","owned":false})),
                 )
                     .into_response(),
-                Some(false) => (
+                Some(Claim::Nobody) => (
                     Status::NOT_FOUND,
                     Json(json!({"error":"Session is not owned by this CodeNomad instance","owned":false})),
                 )
@@ -161,18 +169,37 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
     }
 }
 
+/// What this backend can answer for a session.
+enum Claim {
+    /// One of its open projects owns it.
+    Project,
+    /// No open project does, but its folder is within the server's authorized root.
+    Folder,
+    Nobody,
+}
+
 /// Only a verified absence can exclude this backend when another backend claims the session.
-async fn probe_owner(app: &Shared, id: &str) -> Option<bool> {
-    let endpoint = app.native.endpoint()?;
+async fn probe_owner(app: &Shared, id: &str) -> Option<Claim> {
+    // Attach and location read end before the plugin's shortest probe timeout (5 s).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    // A probe never starts OpenCode: with none running, no conversation is at work here.
+    let Some(endpoint) = app.native.attach_running(deadline).await.ok()? else { return Some(Claim::Nobody) };
     let revision = app.session_placement_snapshot();
-    let verdict = match crate::opencode::session_location_at(app, &endpoint, id).await {
-        Ok(Some(directory)) => owned(app, &directory, true).await?,
+    let location = crate::opencode::session_location_at(app, &endpoint, id);
+    let claim = match tokio::time::timeout_at(deadline, location).await.ok()? {
+        Ok(Some(directory)) => {
+            if owned(app, &directory, true).await? {
+                Claim::Project
+            } else {
+                let folder = crate::worktrees::ownership::resolve_standalone_checked(app, &directory, true).await;
+                if folder.ok()?.is_some() { Claim::Folder } else { Claim::Nobody }
+            }
+        }
         // session_location_at verifies the native SessionNotFoundError and its session ID.
-        Ok(None) | Err((Status::NOT_FOUND, _)) => false,
+        Ok(None) | Err((Status::NOT_FOUND, _)) => Claim::Nobody,
         Err(_) => return None,
     };
-    (app.native.current(&endpoint) && !app.session_placement_changed_since(revision, &[id.to_owned()]))
-        .then_some(verdict)
+    (app.native.current(&endpoint) && !app.session_placement_changed_since(revision, &[id.to_owned()])).then_some(claim)
 }
 
 /// Modes of one OpenCode session owned by an open workspace.
@@ -242,9 +269,12 @@ async fn session(app: Shared, body: Value) -> Response {
     } else {
         ownership.await
     };
-    match ownership {
-        Some(true) => {}
-        Some(false) | None => return not_owner("Session is not owned by this CodeNomad instance"),
+    // A quota pause is settled without an open project too.
+    let folder_only = mode == "quota-retry"
+        && ownership == Some(false)
+        && crate::worktrees::ownership::resolve_session_directory(&app, directory).await.is_some();
+    if ownership != Some(true) && !folder_only {
+        return not_owner("Session is not owned by this CodeNomad instance");
     }
     if mode == "quota-retry" {
         return crate::provider_usage::quota_recovery::handle_retry(&app, id, &record, &body).await;

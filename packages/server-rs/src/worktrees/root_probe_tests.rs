@@ -340,7 +340,7 @@ async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order
 }
 
 #[tokio::test]
-async fn memory_context_rejects_closed_workspace_before_capability_or_storage() {
+async fn memory_context_allows_closed_workspace_and_rejects_missing_folder_before_capability_or_storage() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("memory-context-closed", false, false).await;
     std::fs::write(h._dir.0.join("config.yaml"), "server:\n  memoryEnabled: true\n").unwrap();
@@ -365,6 +365,12 @@ async fn memory_context_rejects_closed_workspace_before_capability_or_storage() 
     std::fs::write(&journal, &pending).unwrap();
     h.app.inner.lock().unwrap().workspaces.clear();
 
+    // Closing the workspace must not break an in-scope live session's memory probe.
+    let probe = crate::memory::bridge(&h.app, "memory-probe", "ses_linked", None).await.unwrap().0;
+    assert_eq!(probe["result"]["available"], true);
+
+    // Removing the session's folder rejects memory-context before capability discovery or journal recovery.
+    std::fs::remove_dir_all(&h.ws.path).unwrap();
     let (status, Json(body)) = crate::memory::bridge(&h.app, "memory-context", "ses_linked", None).await.unwrap_err();
     assert_eq!(status, Status::BAD_REQUEST);
     assert_eq!(body["code"], "invalid");

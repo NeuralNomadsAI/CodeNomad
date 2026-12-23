@@ -380,6 +380,11 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     strict_discover_checkout(dir).map(|found| found.map(|layout| layout.common))
 }
 
+pub(super) async fn strict_checkout(dir: &Path) -> Result<Option<StrictCheckout>, ()> {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || strict_discover_checkout(&dir)).await.map_err(|_| ())?
+}
+
 pub(in crate::worktrees) async fn strict_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     let dir = dir.to_path_buf();
     tokio::task::spawn_blocking(move || strict_discover_common_directory(&dir)).await.map_err(|_| ())?

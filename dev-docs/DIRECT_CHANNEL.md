@@ -8,11 +8,11 @@ Direct threads provide a short, human-facing messaging layer above raw session t
 - `target.sessionId` fixes the destination. A new agent publication updates
   `target.directory` in the [store](../packages/server-rs/src/direct/store.rs).
   Delivery reads the session's current location and uses
-  [`resolve_session_ownership`](../packages/server-rs/src/worktrees/ownership/mod.rs)
-  to find the owning workspace, canonical directory and checkout root. `missionId`, `title`
+  [`resolve_session_target`](../packages/server-rs/src/worktrees/ownership/session.rs)
+  to find the canonical directory, checkout root and owning workspace when that project is open; when no open project owns the folder, ownership resolves directly from the existing folder and its checkout root within the server's authorized root (`App::scope`) without registering a workspace. A conversation on a network share still needs its project open when the authorized root is unrestricted. `missionId`, `title`
   and `label` are display metadata.
 - Schedule carrier sessions (`opencode_wire::is_carrier_session`) and unowned locations are refused.
-- Agents act only through the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
+- Agents act only through the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. A probe attaches to a running OpenCode and never starts one. A plugin that sends `folders: true` may be answered from the session's folder alone, marked `open: false`: it picks a backend that has the project open over it, and reports a conflict when several answer from the folder. Without the flag, such a backend answers that it does not own the session. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.
 
 ## Why is a conversation missing from Direct?
 
@@ -92,17 +92,29 @@ An already delivered reply returns immediately. After a recorded attempt,
 | 404 with `MessageNotFoundError` matching both IDs | Run the send checks again and reuse the OpenCode ID. |
 | Generic 404, malformed success or transport failure | Keep delivery failed and skip the POST. |
 
+Before the send, delivery waits for the bundled `codenomad` plugin in the
+session's Location, through the
+[history readiness check](OPENCODE_COMPATIBILITY.md), so the turn starts with
+`tools.codenomad.*`. The wait is skipped once that Location is proven ready and
+is bounded to five seconds: a plugin that stays absent or not ready never holds
+the reply, which is then sent and marked `delivered`. That turn may run without
+`tools.codenomad.direct`, so no answer comes back to the thread. Telegram,
+Discord and Slack each handle their inbound messages in order, so the next
+message of the same bridge waits behind this one.
+
 For a fresh attempt, [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs)
 acquires the same session-cleanup (`app.session_cleanup.enter_mutation`) and
 worktree/session mutation (`worktrees::fence::admit`) guards as the OpenCode
-proxy, re-verifying the caller, endpoint, workspace, checkout identity and
+proxy, re-verifying the caller, endpoint, directory, checkout identity and
 session target under those guards before writing the
 [session environment](SESSION_ENVIRONMENT.md) and refreshing Supervised
 permissions if needed, and again before recording the attempt and sending
 `POST /api/session/{sessionId}/prompt`. Both guards stay held through the
 upstream prompt POST so concurrent blank-session cleanup, worktree deletion
-or session moves cannot race with delivery. In the fixture, moving the
-session outside the owned project after the environment PUT stops that POST.
+or session moves cannot race with delivery; opening or closing the project's
+workspace record mid-delivery keeps delivery alive and sends once. In the
+fixture, moving the session outside the authorized root after the environment
+PUT stops that POST.
 
 ## Answering a native question
 

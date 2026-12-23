@@ -695,3 +695,89 @@ async fn unmatched_reply_to_rebound_root_and_other_bot_commands_fail_closed() {
     stop.cancel();
     assert!(worker.await.unwrap());
 }
+
+#[tokio::test]
+async fn telegram_round_trip_delivers_and_mirrors_answer_with_no_open_projects() {
+    let h = setup("tg-closed-windows").await;
+    let principal = Principal(CancellationToken::new());
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run(h.app.clone(), stop.clone()));
+
+    let (st, _, _) = call_tg_route(
+        &h.app,
+        Method::PUT,
+        "/api/telegram/config",
+        principal.clone(),
+        false,
+        Some(json!({ "botToken": VALID_TOKEN, "enabled": true, "autoMirrorNewThreads": true })),
+    )
+    .await;
+    assert_eq!(st, Status::OK);
+
+    let (challenge, _) = h.app.telegram.issue_pairing_code(model::now_ms()).unwrap();
+    let normalized = model::normalize_pairing_code(&challenge.code).unwrap();
+    h.app
+        .telegram
+        .try_complete_pairing_at_epoch(
+            None,
+            &normalized,
+            model::PairedChat {
+                chat_id: 9191,
+                chat_type: "private".into(),
+                title: None,
+                username: Some("owner".into()),
+                paired_by_user_id: 9191,
+                paired_at: model::now_ms(),
+            },
+            model::now_ms(),
+        )
+        .unwrap();
+
+    // Close all open projects (simulating all desktop windows closed or server login start).
+    h.app.inner.lock().unwrap().workspaces.clear();
+
+    // 1. Agent publishes a question while no project is open -> mirrored to Telegram.
+    let q1 = direct::bridge(
+        &h.app,
+        "direct-publish",
+        "ses_tg_closed",
+        Some(json!({ "title": "Headless", "kind": "question", "text": "Proceed?" })),
+    )
+    .await
+    .unwrap()
+    .0;
+    let tid = q1["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let sent1 = h.tg.wait_sent_count(1).await;
+    assert!(sent1[0].text.contains("Proceed?"));
+
+    // 2. Human replies from Telegram -> reaches OpenCode once without opening a workspace.
+    h.tg.push_update(json!({
+        "update_id": 90,
+        "message": {
+            "message_id": 901,
+            "from": { "id": 9191, "is_bot": false },
+            "chat": { "id": 9191, "type": "private" },
+            "reply_to_message": { "message_id": sent1[0].message_id },
+            "text": "Yes, go ahead"
+        }
+    }));
+    let prompts = h.oc.wait_prompt_count(1).await;
+    assert_eq!(prompts[0].session_id, "ses_tg_closed");
+    assert!(prompts[0].body["text"].as_str().unwrap().contains("Yes, go ahead"));
+
+    // 3. Agent publishes its follow-up answer -> mirrored back to Telegram.
+    let _ = direct::bridge(
+        &h.app,
+        "direct-publish",
+        "ses_tg_closed",
+        Some(json!({ "threadId": tid, "kind": "update", "text": "Done!" })),
+    )
+    .await
+    .unwrap();
+    let sent2 = h.tg.wait_sent_count(2).await;
+    assert!(sent2[1].text.contains("Done!"));
+    assert!(h.app.inner.lock().unwrap().workspaces.is_empty());
+
+    stop.cancel();
+    assert!(worker.await.unwrap());
+}
