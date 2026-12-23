@@ -379,6 +379,9 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     } else {
         println!("{local_url}");
     }
+    if launch.desktop_daemon {
+        opencode::login_start::refresh(&state);
+    }
     if launch.remote_control {
         tokio::spawn(remote_control::cli_pair::start(state.clone(), shutdown.clone()));
     } else {

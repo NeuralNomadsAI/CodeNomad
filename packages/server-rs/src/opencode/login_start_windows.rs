@@ -1,9 +1,7 @@
-use super::{DESCRIPTION, Failure, Launch, command, install_file};
+use super::{Failure, Launch, Spec, command, install_file};
 use base64::Engine;
 use std::path::{Path, PathBuf};
 
-const TASK: &str = "CodeNomad-OpenCode-Login";
-const LAUNCHER: &str = "opencode-login-launcher.exe";
 #[cfg(windows)]
 const LAUNCHER_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/opencode-login-launcher.exe"));
 
@@ -35,6 +33,7 @@ pub(super) fn wsl_launch(selection: &str) -> Result<Launch, Failure> {
 }
 
 pub(super) struct Owner {
+    spec: Spec,
     interpreter: PathBuf,
     modules: PathBuf,
     home: PathBuf,
@@ -42,7 +41,7 @@ pub(super) struct Owner {
 }
 
 impl Owner {
-    pub fn host() -> Option<Self> {
+    pub fn host_for(spec: Spec) -> Option<Self> {
         let system = PathBuf::from(std::env::var_os("SystemRoot")?);
         let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
         let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
@@ -51,10 +50,11 @@ impl Owner {
         }
         let root = system.join(r"System32\WindowsPowerShell\v1.0");
         Some(Self {
+            spec,
             interpreter: root.join("powershell.exe"),
             modules: root.join("Modules"),
             home,
-            launcher: local.join("CodeNomadOpenCodeLogin").join(LAUNCHER),
+            launcher: local.join(spec.launcher_dir).join(spec.launcher_name),
         })
     }
 
@@ -79,11 +79,13 @@ impl Owner {
     }
 
     async fn state(&self, effect: &str) -> Result<&'static str, Failure> {
+        let task_name = self.spec.task_name;
+        let description = self.spec.description;
         let script = format!(
             "function State {{
-                try {{ $t=Get-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -ErrorAction Stop }}
+                try {{ $t=Get-ScheduledTask -TaskPath '\\' -TaskName '{task_name}' -ErrorAction Stop }}
                 catch {{ if ($_.CategoryInfo.Category -ne 'ObjectNotFound') {{ throw }}; return 'absent' }}
-                if ($t.Description -cne '{DESCRIPTION}') {{ return 'foreign' }}
+                if ($t.Description -cne '{description}') {{ return 'foreign' }}
                 if (!$t.Settings.Enabled -or [string]$t.State -eq 'Disabled') {{ return 'disabled' }}
                 'owned'
             }};{effect}State"
@@ -106,12 +108,13 @@ impl Owner {
             return Err(Failure::Failed);
         }
         let sid = self.powershell("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value").await?;
-        let xml = task(&sid, &self.launcher, &self.home, launch)?;
+        let xml = task_for(self.spec, &sid, &self.launcher, &self.home, launch)?;
         if !std::fs::read(&self.launcher).is_ok_and(|old| old == LAUNCHER_BYTES) {
-            install_file(&self.launcher, LAUNCHER_BYTES)?;
+            replace_launcher(&self.launcher, LAUNCHER_BYTES)?;
         }
+        let task_name = self.spec.task_name;
         let effect = format!(
-            "if ((State) -eq 'foreign') {{ 'foreign'; exit 0 }};Register-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -Xml {} -Force | Out-Null;",
+            "if ((State) -eq 'foreign') {{ 'foreign'; exit 0 }};Register-ScheduledTask -TaskPath '\\' -TaskName '{task_name}' -Xml {} -Force | Out-Null;",
             literal(&xml)
         );
         if self.state(&effect).await? != "owned" {
@@ -121,8 +124,9 @@ impl Owner {
     }
 
     pub async fn remove(&self) -> Result<(), Failure> {
+        let task_name = self.spec.task_name;
         let effect = format!(
-            "if ((State) -in 'owned','disabled') {{ Unregister-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -Confirm:$false }};"
+            "if ((State) -in 'owned','disabled') {{ Unregister-ScheduledTask -TaskPath '\\' -TaskName '{task_name}' -Confirm:$false }};"
         );
         match self.state(&effect).await? {
             "owned" | "disabled" => Err(Failure::Failed),
@@ -132,6 +136,20 @@ impl Owner {
             }
             _ => Ok(()),
         }
+    }
+}
+
+impl super::LoginOwner for Owner {
+    async fn is_installed(&self) -> Result<bool, Failure> {
+        self.installed().await
+    }
+
+    async fn install_launch(&self, launch: &Launch) -> Result<(), Failure> {
+        self.install(launch).await
+    }
+
+    async fn remove_owned(&self) -> Result<(), Failure> {
+        self.remove().await
     }
 }
 
@@ -167,13 +185,16 @@ fn argument(value: &str) -> String {
     output
 }
 
-fn task(sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<String, Failure> {
+fn task_for(spec: Spec, sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<String, Failure> {
     let sid_pattern = regex::Regex::new(r"^S-1-\d+(?:-\d+)+$").unwrap();
     if !sid_pattern.is_match(sid) || !sid.is_ascii() {
         return Err(Failure::Failed);
     }
     let xml = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let args = std::iter::once("--")
+    let prefix: &[&str] = if spec.supervise { &["--supervise", "--"] } else { &["--"] };
+    let args = prefix
+        .iter()
+        .copied()
         .chain(std::iter::once(launch.command.as_str()))
         .chain(launch.args.iter().map(String::as_str))
         .map(argument)
@@ -182,10 +203,11 @@ fn task(sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<Stri
     let launcher = xml(&launcher.to_string_lossy());
     let home = xml(&home.to_string_lossy());
     let args = xml(&args);
+    let description = spec.description;
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>{DESCRIPTION}</Description></RegistrationInfo>
+  <RegistrationInfo><Description>{description}</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
@@ -199,14 +221,16 @@ fn task(sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<Stri
 #[tokio::test]
 async fn regression_daemon_disabled_task_is_not_on() {
     let Some(root) = crate::opencode::regression_daemon::sandbox().await else { return };
-    let mut owner = Owner::host().unwrap();
+    let mut owner = Owner::host_for(super::OPENCODE_SPEC).unwrap();
     owner.modules = root.join("Modules");
     let module = owner.modules.join("ScheduledTasks");
     std::fs::create_dir_all(&module).unwrap();
     std::fs::write(module.join("ScheduledTasks.psd1"), "@{RootModule='fake.psm1'; ModuleVersion='1.0'}").unwrap();
-    for (description, state, expected) in
-        [("foreign", "Ready", false), (DESCRIPTION, "Ready", true), (DESCRIPTION, "Disabled", false)]
-    {
+    for (description, state, expected) in [
+        ("foreign", "Ready", false),
+        (super::OPENCODE_SPEC.description, "Ready", true),
+        (super::OPENCODE_SPEC.description, "Disabled", false),
+    ] {
         std::fs::write(
             module.join("fake.psm1"),
             format!(
@@ -225,17 +249,37 @@ async fn regression_daemon_disabled_task_is_not_on() {
 fn task_is_user_scoped_and_does_not_interpret_the_command() {
     let launch =
         Launch { command: r"C:\Code & Files\opencode.exe".into(), args: vec!["serve".into(), "--service".into()] };
-    let artifact =
-        task("S-1-5-21-1234", Path::new(r"C:\Users\fixture\launcher.exe"), Path::new(r"C:\Users\fixture"), &launch)
-            .unwrap();
+    let artifact = task_for(
+        super::OPENCODE_SPEC,
+        "S-1-5-21-1234",
+        Path::new(r"C:\Users\fixture\launcher.exe"),
+        Path::new(r"C:\Users\fixture"),
+        &launch,
+    )
+    .unwrap();
     let expected: serde_json::Value =
         serde_json::from_str(include_str!("../../tests/fixtures/login-start.json")).unwrap();
     assert_eq!(
         regex::Regex::new(r">\s+<").unwrap().replace_all(artifact.trim(), "><"),
         expected["windows"].as_str().unwrap()
     );
-    assert!(task("not-a-sid", Path::new("x"), Path::new("y"), &launch).is_err());
+    assert!(task_for(super::OPENCODE_SPEC, "not-a-sid", Path::new("x"), Path::new("y"), &launch,).is_err());
     assert_eq!(literal("a'’b"), "'a''’’b'");
+}
+
+#[test]
+fn server_task_uses_supervised_launcher_and_desktop_daemon_flags() {
+    let launch = super::server_launch_for(r"C:\Program Files\CodeNomad\codenomad-rs.exe");
+    let artifact = task_for(
+        super::SERVER_SPEC,
+        "S-1-5-21-1234",
+        Path::new(r"C:\Users\fixture\server-login-launcher.exe"),
+        Path::new(r"C:\Users\fixture"),
+        &launch,
+    )
+    .unwrap();
+    assert!(artifact.contains("<Description>CodeNomad: start CodeNomad server at login</Description>"));
+    assert!(artifact.contains(r#"--supervise -- &quot;C:\Program Files\CodeNomad\codenomad-rs.exe&quot; serve --desktop-daemon --host-from-config --start-opencode-on-boot"#));
 }
 
 #[test]
@@ -254,4 +298,36 @@ fn embedded_launcher_uses_the_gui_subsystem() {
     let pe = u32::from_le_bytes(LAUNCHER_BYTES[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(&LAUNCHER_BYTES[pe..pe + 4], b"PE\0\0");
     assert_eq!(&LAUNCHER_BYTES[pe + 0x5c..pe + 0x5e], &2u16.to_le_bytes());
+}
+
+fn replace_launcher(target: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    if let Some(dir) = target.parent()
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().contains(".old.") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    if install_file(target, bytes).is_ok() {
+        return Ok(());
+    }
+    // Supervised launchers stay resident while the server runs; NTFS allows renaming
+    // a running executable aside before placing the updated copy, with rollback on failure.
+    let dir = target.parent().ok_or(Failure::Failed)?;
+    let stem = target.file_name().and_then(|n| n.to_str()).unwrap_or("launcher.exe");
+    let backup = dir.join(format!("{stem}.old.{}", uuid::Uuid::new_v4()));
+    std::fs::rename(target, &backup).map_err(|_| Failure::Failed)?;
+    match install_file(target, bytes) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::rename(&backup, target);
+            Err(err)
+        }
+    }
 }
