@@ -1,0 +1,492 @@
+//! SQLite record of Missions. Every method is one transaction: after a crash, a change is either whole or absent.
+use crate::model::*;
+use crate::turn::message_id;
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Type,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{path::Path, time::Duration};
+
+const VERSION: i64 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0} not found")]
+    NotFound(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("Missions were saved by a newer CodeNomad (format {0})")]
+    Newer(i64),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub struct Store {
+    db: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::prepare(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(db: Connection) -> Result<Self> {
+        db.busy_timeout(Duration::from_secs(5))?;
+        // Checked first: opening a newer record must not touch its file.
+        version(&db)?;
+        // FULL: a turn must not be sent before its record can survive a power cut.
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+        )?;
+        let mut store = Self { db };
+        let tx = store.write()?;
+        // Read again under the lock: another server may have just created or upgraded the record.
+        if version(&tx)? == 0 {
+            tx.execute_batch(include_str!("schema.sql"))?;
+        }
+        tx.commit()?;
+        Ok(store)
+    }
+
+    fn write(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+
+    pub fn create(&mut self, new: &NewMission, now: i64) -> Result<Mission> {
+        let tx = self.write()?;
+        let id = new_id(&tx, "msn")?;
+        tx.execute(
+            "INSERT INTO mission (id, project, parent, title, objective, notes, playbook, session, status, created, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+            params![
+                id, new.project, new.parent, new.title, new.objective, new.notes, new.playbook, new.session,
+                tag(&Status::Draft)?, now
+            ],
+        )?;
+        let mission = read_mission(&tx, &id)?;
+        tx.commit()?;
+        Ok(mission)
+    }
+
+    pub fn mission(&self, id: &str) -> Result<Mission> {
+        read_mission(&self.db, id)
+    }
+
+    /// Adds or changes a step, which opens a new plan revision. A retired key never comes back.
+    pub fn set_step(&mut self, mission: &str, step: &Step, now: i64) -> Result<i64> {
+        self.revise(mission, &step.key, Some(serde_json::to_string(step)?), now)
+    }
+
+    /// Retires a step from the plan. Its attempts and earlier plan revisions keep it.
+    pub fn retire_step(&mut self, mission: &str, key: &str, now: i64) -> Result<i64> {
+        self.revise(mission, key, None, now)
+    }
+
+    fn revise(&mut self, mission: &str, key: &str, spec: Option<String>, now: i64) -> Result<i64> {
+        let tx = self.write()?;
+        let plan = read_mission(&tx, mission)?.plan + 1;
+        let current: Option<Option<String>> = tx
+            .query_row(
+                "SELECT spec FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
+                [mission, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match (&current, &spec) {
+            (Some(None), _) => {
+                return Err(Error::Conflict(format!(
+                    "Step {key} was retired; add a new one"
+                )));
+            }
+            (None, None) => return Err(Error::NotFound(format!("Step {key}"))),
+            _ => {}
+        }
+        tx.execute(
+            "INSERT INTO step (mission, key, plan, spec) VALUES (?1, ?2, ?3, ?4)",
+            params![mission, key, plan, spec],
+        )?;
+        tx.execute(
+            "UPDATE mission SET plan = ?2, updated = ?3 WHERE id = ?1",
+            params![mission, plan, now],
+        )?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// The plan as it stood at `revision`, in the order its steps were added.
+    pub fn plan(&self, mission: &str, revision: i64) -> Result<Vec<Step>> {
+        let mut statement = self.db.prepare(
+            "SELECT spec FROM (
+               SELECT spec, min(plan) OVER (PARTITION BY key) AS added,
+                 row_number() OVER (PARTITION BY key ORDER BY plan DESC) AS age
+               FROM step WHERE mission = ?1 AND plan <= ?2
+             ) WHERE age = 1 AND spec IS NOT NULL ORDER BY added",
+        )?;
+        let steps = statement.query_map(params![mission, revision], |r| json(r, 0))?;
+        Ok(steps.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Starts a pass. `None` when this exact cause already launched one.
+    pub fn open_pass(
+        &mut self,
+        mission: &str,
+        trigger: &Trigger,
+        now: i64,
+    ) -> Result<Option<Pass>> {
+        let tx = self.write()?;
+        read_mission(&tx, mission)?;
+        let known = "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND trigger_kind = ?2 AND cause = ?3)";
+        if tx.query_row(known, params![mission, trigger.kind, trigger.cause], |r| {
+            r.get(0)
+        })? {
+            return Ok(None);
+        }
+        if tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND ended IS NULL)",
+            [mission],
+            |r| r.get(0),
+        )? {
+            return Err(Error::Conflict(format!(
+                "Mission {mission} is already running"
+            )));
+        }
+        let id = new_id(&tx, "run")?;
+        tx.execute(
+            "INSERT INTO pass (id, mission, number, trigger_kind, cause, started)
+             SELECT ?1, ?2, coalesce(max(number), 0) + 1, ?3, ?4, ?5 FROM pass WHERE mission = ?2",
+            params![id, mission, trigger.kind, trigger.cause, now],
+        )?;
+        set_status(&tx, mission, Status::Running, now)?;
+        let pass = read_pass(&tx, &id)?;
+        tx.commit()?;
+        Ok(Some(pass))
+    }
+
+    /// Ends the open pass and leaves the Mission in `status`. Open work is cancelled, unsent turns are dropped.
+    pub fn close_pass(
+        &mut self,
+        pass: &str,
+        outcome: PassOutcome,
+        summary: &str,
+        status: Status,
+        now: i64,
+    ) -> Result<Pass> {
+        if matches!(status, Status::Draft | Status::Running | Status::Paused) {
+            return Err(Error::Conflict(format!(
+                "A Mission without an open pass cannot be {status:?}"
+            )));
+        }
+        let tx = self.write()?;
+        let open = read_open_pass(&tx, pass)?;
+        tx.execute(
+            "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4 WHERE id = ?1",
+            params![pass, now, tag(&outcome)?, summary],
+        )?;
+        // Ending the pass does not tell whether an external effect happened: it stays open, to be checked.
+        tx.execute(
+            "UPDATE attempt SET state = iif(effect IS NULL, 'cancelled', 'unconfirmed'), ended = iif(effect IS NULL, ?2, NULL)
+             WHERE pass = ?1 AND state = 'running'",
+            params![pass, now],
+        )?;
+        tx.execute("DELETE FROM turn WHERE pass = ?1 AND sent IS NULL", [pass])?;
+        set_status(&tx, &open.mission, status, now)?;
+        let closed = read_pass(&tx, pass)?;
+        tx.commit()?;
+        Ok(closed)
+    }
+
+    /// Pauses an open pass. `interrupted` is the stop where the user interrupted the agent: once they resumed from it,
+    /// a server that saw it earlier must not pause again.
+    pub fn pause(&mut self, pass: &str, interrupted: Option<&str>, now: i64) -> Result<Mission> {
+        let tx = self.write()?;
+        let open = read_open_pass(&tx, pass)?;
+        let resumed = match interrupted {
+            Some(stop) => find_turn(&tx, pass, stop)?.is_some(),
+            None => false,
+        };
+        if !resumed {
+            set_status(&tx, &open.mission, Status::Paused, now)?;
+        }
+        let mission = read_mission(&tx, &open.mission)?;
+        tx.commit()?;
+        Ok(mission)
+    }
+
+    /// Resumes an open pass. `owed` answers the stop where the user interrupted the agent, in the same change:
+    /// without it, that stop would pause the Mission again.
+    pub fn resume(&mut self, pass: &str, owed: Option<&Owed>, now: i64) -> Result<Mission> {
+        let tx = self.write()?;
+        let open = read_open_pass(&tx, pass)?;
+        set_status(&tx, &open.mission, Status::Running, now)?;
+        if let Some(owed) = owed {
+            save_turn(&tx, pass, owed, now)?;
+        }
+        let mission = read_mission(&tx, &open.mission)?;
+        tx.commit()?;
+        Ok(mission)
+    }
+    /// Starts an attempt at a step of the current plan, unless the Mission still has one open for this step or its
+    /// effect may already have happened, in any pass.
+    pub fn start_attempt(
+        &mut self,
+        pass: &str,
+        step: &str,
+        session: Option<&str>,
+        effect: Option<&str>,
+        now: i64,
+    ) -> Result<Attempt> {
+        let tx = self.write()?;
+        let open = running_pass(&tx, pass)?;
+        let planned: Option<Option<String>> = tx
+            .query_row(
+                "SELECT spec FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
+                [open.mission.as_str(), step],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if planned.flatten().is_none() {
+            return Err(Error::NotFound(format!("Step {step}")));
+        }
+        let blocked = "SELECT EXISTS (
+            SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass WHERE pass.mission = ?1 AND (
+              (attempt.step = ?2 AND attempt.ended IS NULL)
+              OR (attempt.effect = ?3 AND attempt.state NOT IN ('failed', 'cancelled'))))";
+        if tx.query_row(blocked, params![open.mission, step, effect], |r| r.get(0))? {
+            return Err(Error::Conflict(format!(
+                "Step {step} is still open, or its effect may already have happened"
+            )));
+        }
+        tx.execute(
+            "INSERT INTO attempt (pass, step, number, plan, session, effect, state, started)
+             SELECT ?1, ?2, coalesce(max(number), 0) + 1, (SELECT plan FROM mission WHERE id = ?3), ?4, ?5, ?6, ?7
+             FROM attempt WHERE pass = ?1 AND step = ?2",
+            params![pass, step, open.mission, session, effect, tag(&AttemptState::Running)?, now],
+        )?;
+        let attempt = read_attempt(&tx, tx.last_insert_rowid())?;
+        tx.commit()?;
+        Ok(attempt)
+    }
+
+    /// Records how an open attempt ended, or that its effect must be checked. A final attempt never changes.
+    pub fn settle(&mut self, attempt: i64, settlement: &Settlement, now: i64) -> Result<Attempt> {
+        if settlement.state == AttemptState::Running {
+            return Err(Error::Conflict(
+                "An attempt cannot return to running".into(),
+            ));
+        }
+        let tx = self.write()?;
+        if read_attempt(&tx, attempt)?.state.is_final() {
+            return Err(Error::Conflict(format!(
+                "Attempt {attempt} is already settled"
+            )));
+        }
+        tx.execute(
+            "UPDATE attempt SET state = ?2, verdict = ?3, summary = ?4, evidence = ?5, ended = ?6 WHERE id = ?1",
+            params![
+                attempt, tag(&settlement.state)?, settlement.verdict, settlement.summary,
+                settlement.evidence.to_string(), settlement.state.is_final().then_some(now)
+            ],
+        )?;
+        let settled = read_attempt(&tx, attempt)?;
+        tx.commit()?;
+        Ok(settled)
+    }
+
+    /// Everything a pass attempted, in order, whatever the plan became since.
+    pub fn attempts(&self, pass: &str) -> Result<Vec<Attempt>> {
+        let mut statement = self
+            .db
+            .prepare(&format!("{ATTEMPT} WHERE pass = ?1 ORDER BY id"))?;
+        let attempts = statement.query_map([pass], attempt)?;
+        Ok(attempts.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Saves a turn before it is sent. Preparing the same stop again returns the saved turn.
+    pub fn prepare_turn(&mut self, pass: &str, owed: &Owed, now: i64) -> Result<Turn> {
+        let tx = self.write()?;
+        running_pass(&tx, pass)?;
+        let saved = save_turn(&tx, pass, owed, now)?;
+        tx.commit()?;
+        Ok(saved)
+    }
+
+    /// The turn already prepared for `stop`, sent or not.
+    pub fn turn(&self, pass: &str, stop: &str) -> Result<Option<Turn>> {
+        find_turn(&self.db, pass, stop)
+    }
+    pub fn confirm_turn(&mut self, message: &str, now: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE turn SET sent = ?2 WHERE message = ?1 AND sent IS NULL",
+            params![message, now],
+        )?;
+        Ok(())
+    }
+}
+
+const ATTEMPT: &str = "SELECT id, pass, step, number, plan, session, effect, state, verdict, summary, evidence, started, ended FROM attempt";
+const TURN: &str = "SELECT message, pass, session, text, sent FROM turn";
+
+fn version(db: &Connection) -> Result<i64> {
+    let version = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > VERSION {
+        return Err(Error::Newer(version));
+    }
+    Ok(version)
+}
+
+fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
+    db.query_row(
+        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated
+         FROM mission WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(Mission {
+                id: r.get(0)?,
+                project: r.get(1)?,
+                parent: r.get(2)?,
+                title: r.get(3)?,
+                objective: r.get(4)?,
+                notes: r.get(5)?,
+                playbook: r.get(6)?,
+                session: r.get(7)?,
+                status: untag(r, 8)?,
+                plan: r.get(9)?,
+                created: r.get(10)?,
+                updated: r.get(11)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| Error::NotFound(format!("Mission {id}")))
+}
+
+fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
+    db.query_row(
+        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary FROM pass WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(Pass {
+                id: r.get(0)?,
+                mission: r.get(1)?,
+                number: r.get(2)?,
+                trigger: Trigger { kind: r.get(3)?, cause: r.get(4)? },
+                started: r.get(5)?,
+                ended: r.get(6)?,
+                outcome: if r.get::<_, Option<String>>(7)?.is_some() { Some(untag(r, 7)?) } else { None },
+                summary: r.get(8)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| Error::NotFound(format!("Pass {id}")))
+}
+
+fn read_open_pass(db: &Connection, id: &str) -> Result<Pass> {
+    let pass = read_pass(db, id)?;
+    if pass.ended.is_some() {
+        return Err(Error::Conflict(format!("Pass {id} already ended")));
+    }
+    Ok(pass)
+}
+
+/// New work needs an open pass of a Mission that is not paused.
+fn running_pass(db: &Connection, id: &str) -> Result<Pass> {
+    let pass = read_open_pass(db, id)?;
+    if read_mission(db, &pass.mission)?.status != Status::Running {
+        return Err(Error::Conflict(format!("Pass {id} is not running")));
+    }
+    Ok(pass)
+}
+
+fn save_turn(db: &Connection, pass: &str, owed: &Owed, now: i64) -> Result<Turn> {
+    db.execute(
+        "INSERT INTO turn (message, pass, session, text, prepared) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+        params![message_id(pass, owed.stop), pass, owed.session, owed.text, now],
+    )?;
+    find_turn(db, pass, owed.stop)?
+        .ok_or_else(|| Error::NotFound(format!("Turn for {}", owed.stop)))
+}
+
+fn find_turn(db: &Connection, pass: &str, stop: &str) -> Result<Option<Turn>> {
+    let find = format!("{TURN} WHERE message = ?1");
+    Ok(db
+        .query_row(&find, [message_id(pass, stop)], turn)
+        .optional()?)
+}
+fn set_status(db: &Connection, mission: &str, status: Status, now: i64) -> Result<()> {
+    db.execute(
+        "UPDATE mission SET status = ?2, updated = ?3 WHERE id = ?1",
+        params![mission, tag(&status)?, now],
+    )?;
+    Ok(())
+}
+
+fn read_attempt(db: &Connection, id: i64) -> Result<Attempt> {
+    db.query_row(&format!("{ATTEMPT} WHERE id = ?1"), [id], attempt)
+        .optional()?
+        .ok_or_else(|| Error::NotFound(format!("Attempt {id}")))
+}
+
+fn attempt(r: &Row<'_>) -> rusqlite::Result<Attempt> {
+    Ok(Attempt {
+        id: r.get(0)?,
+        pass: r.get(1)?,
+        step: r.get(2)?,
+        number: r.get(3)?,
+        plan: r.get(4)?,
+        session: r.get(5)?,
+        effect: r.get(6)?,
+        state: untag(r, 7)?,
+        verdict: r.get(8)?,
+        summary: r.get(9)?,
+        evidence: json(r, 10)?,
+        started: r.get(11)?,
+        ended: r.get(12)?,
+    })
+}
+
+fn turn(r: &Row<'_>) -> rusqlite::Result<Turn> {
+    Ok(Turn {
+        message: r.get(0)?,
+        pass: r.get(1)?,
+        session: r.get(2)?,
+        text: r.get(3)?,
+        sent: r.get(4)?,
+    })
+}
+
+fn new_id(db: &Connection, prefix: &str) -> Result<String> {
+    Ok(db.query_row(
+        "SELECT ?1 || '_' || lower(hex(randomblob(12)))",
+        [prefix],
+        |r| r.get(0),
+    )?)
+}
+
+/// Unit enum variants are stored as their bare serde name, readable in SQL.
+fn tag<T: Serialize>(value: &T) -> Result<String> {
+    Ok(serde_json::to_string(value)?.trim_matches('"').to_owned())
+}
+
+fn untag<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {
+    serde_json::from_value(Value::String(r.get(column)?)).map_err(|e| invalid(column, e))
+}
+
+fn json<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {
+    serde_json::from_str(&r.get::<_, String>(column)?).map_err(|e| invalid(column, e))
+}
+
+fn invalid(column: usize, error: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))
+}

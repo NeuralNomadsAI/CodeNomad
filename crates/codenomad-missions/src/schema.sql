@@ -1,0 +1,69 @@
+CREATE TABLE mission (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  parent TEXT REFERENCES mission(id),
+  title TEXT NOT NULL,
+  objective TEXT NOT NULL,
+  notes TEXT NOT NULL,
+  playbook TEXT NOT NULL,
+  session TEXT,
+  status TEXT NOT NULL,
+  plan INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+) STRICT;
+CREATE INDEX mission_project ON mission(project, created);
+CREATE INDEX mission_parent ON mission(parent);
+
+-- A plan revision is the latest version of each step at or before it. A NULL spec retires the step.
+CREATE TABLE step (
+  mission TEXT NOT NULL REFERENCES mission(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  plan INTEGER NOT NULL,
+  spec TEXT,
+  PRIMARY KEY (mission, key, plan)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE pass (
+  id TEXT PRIMARY KEY,
+  mission TEXT NOT NULL REFERENCES mission(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,
+  trigger_kind TEXT NOT NULL,
+  cause TEXT,
+  started INTEGER NOT NULL,
+  ended INTEGER,
+  outcome TEXT,
+  summary TEXT,
+  UNIQUE (mission, number),
+  UNIQUE (mission, trigger_kind, cause)
+) STRICT;
+CREATE UNIQUE INDEX pass_open ON pass(mission) WHERE ended IS NULL;
+
+CREATE TABLE attempt (
+  id INTEGER PRIMARY KEY,
+  pass TEXT NOT NULL REFERENCES pass(id) ON DELETE CASCADE,
+  step TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  plan INTEGER NOT NULL,
+  session TEXT,
+  effect TEXT,
+  state TEXT NOT NULL,
+  verdict TEXT,
+  summary TEXT,
+  evidence TEXT NOT NULL DEFAULT 'null',
+  started INTEGER NOT NULL,
+  ended INTEGER,
+  UNIQUE (pass, step, number)
+) STRICT;
+CREATE UNIQUE INDEX attempt_open ON attempt(pass, step) WHERE ended IS NULL;
+
+CREATE TABLE turn (
+  message TEXT PRIMARY KEY,
+  pass TEXT NOT NULL REFERENCES pass(id) ON DELETE CASCADE,
+  session TEXT NOT NULL,
+  text TEXT NOT NULL,
+  prepared INTEGER NOT NULL,
+  sent INTEGER
+) STRICT;
+
+PRAGMA user_version = 1;

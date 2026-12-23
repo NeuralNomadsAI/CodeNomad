@@ -1,0 +1,380 @@
+use crate::*;
+use serde_json::json;
+
+fn task(key: &str, blocked_by: &[&str]) -> Step {
+    Step {
+        key: key.into(),
+        title: key.to_uppercase(),
+        blocked_by: blocked_by.iter().map(|k| k.to_string()).collect(),
+        kind: StepKind::Task {
+            role: "implementer".into(),
+            brief: format!("Do {key}"),
+        },
+    }
+}
+
+fn manual() -> Trigger {
+    Trigger {
+        kind: "manual".into(),
+        cause: None,
+    }
+}
+
+fn ended(state: AttemptState, verdict: Option<&str>) -> Settlement {
+    Settlement {
+        state,
+        verdict: verdict.map(Into::into),
+        summary: "done".into(),
+        evidence: json!(["log"]),
+    }
+}
+
+fn running(store: &mut Store) -> (Mission, Pass) {
+    let mission = store
+        .create(
+            &NewMission {
+                title: "M".into(),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    (mission, pass)
+}
+
+fn keys(steps: &[Step]) -> Vec<&str> {
+    steps.iter().map(|s| s.key.as_str()).collect()
+}
+
+/// B fails, C repairs, B succeeds, then C leaves the plan: the pass must still tell the whole story.
+#[test]
+fn history_survives_later_plan_changes() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    store.set_step(&mission.id, &task("a", &[]), 3).unwrap();
+    let first = store.set_step(&mission.id, &task("b", &["a"]), 4).unwrap();
+
+    let b1 = store
+        .start_attempt(&pass.id, "b", Some("ses_1"), None, 5)
+        .unwrap();
+    // The check worked; what it concluded is another matter.
+    store
+        .settle(
+            b1.id,
+            &ended(AttemptState::Succeeded, Some("changes-required")),
+            6,
+        )
+        .unwrap();
+    store.set_step(&mission.id, &task("c", &["b"]), 7).unwrap();
+    let c = store.start_attempt(&pass.id, "c", None, None, 8).unwrap();
+    store
+        .settle(c.id, &ended(AttemptState::Succeeded, None), 9)
+        .unwrap();
+    let b2 = store
+        .start_attempt(&pass.id, "b", Some("ses_2"), None, 10)
+        .unwrap();
+    store
+        .settle(b2.id, &ended(AttemptState::Succeeded, Some("pass")), 11)
+        .unwrap();
+    let last = store.retire_step(&mission.id, "c", 12).unwrap();
+
+    assert_eq!(keys(&store.plan(&mission.id, first).unwrap()), ["a", "b"]);
+    assert_eq!(
+        keys(&store.plan(&mission.id, last - 1).unwrap()),
+        ["a", "b", "c"]
+    );
+    assert_eq!(
+        store.plan(&mission.id, last).unwrap(),
+        [task("a", &[]), task("b", &["a"])]
+    );
+    let story: Vec<_> = store.attempts(&pass.id).unwrap();
+    let story: Vec<_> = story
+        .iter()
+        .map(|t| (t.step.as_str(), t.number, t.plan, t.verdict.as_deref()))
+        .collect();
+    assert_eq!(
+        story,
+        [
+            ("b", 1, 2, Some("changes-required")),
+            ("c", 1, 3, None),
+            ("b", 2, 3, Some("pass"))
+        ]
+    );
+    assert!(matches!(
+        store.set_step(&mission.id, &task("c", &[]), 13),
+        Err(Error::Conflict(_))
+    ));
+}
+
+#[test]
+fn a_cause_launches_once_and_passes_never_overlap() {
+    let mut store = Store::in_memory().unwrap();
+    let mission = store.create(&NewMission::default(), 1).unwrap();
+    let tick = Trigger {
+        kind: "schedule".into(),
+        cause: Some("daily@2026-12-24T04:15".into()),
+    };
+    let pass = store.open_pass(&mission.id, &tick, 2).unwrap().unwrap();
+    assert!(store.open_pass(&mission.id, &tick, 3).unwrap().is_none());
+    assert!(matches!(
+        store.open_pass(&mission.id, &manual(), 3),
+        Err(Error::Conflict(_))
+    ));
+
+    store
+        .close_pass(&pass.id, PassOutcome::Completed, "ok", Status::Idle, 4)
+        .unwrap();
+    assert!(store.open_pass(&mission.id, &tick, 5).unwrap().is_none());
+    // Manual launches have no cause and can repeat.
+    for number in 2..4 {
+        let next = store.open_pass(&mission.id, &manual(), 6).unwrap().unwrap();
+        assert_eq!(next.number, number);
+        store
+            .close_pass(&next.id, PassOutcome::Failed, "", Status::Idle, 7)
+            .unwrap();
+    }
+}
+
+/// The pass ends while a delivery is under way: whatever comes next must check it first.
+#[test]
+fn an_uncertain_effect_is_never_retried_blindly() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    for step in ["publish", "publish-again"] {
+        store.set_step(&mission.id, &task(step, &[]), 3).unwrap();
+    }
+    let effect = Some("delivery-1");
+    let sent = store
+        .start_attempt(&pass.id, "publish", None, effect, 4)
+        .unwrap();
+    store
+        .close_pass(&pass.id, PassOutcome::Stopped, "", Status::Stopped, 5)
+        .unwrap();
+    assert_eq!(
+        store.attempts(&pass.id).unwrap()[0].state,
+        AttemptState::Unconfirmed
+    );
+
+    let next = store.open_pass(&mission.id, &manual(), 6).unwrap().unwrap();
+    let refused = |store: &mut Store, step, effect| {
+        matches!(
+            store.start_attempt(&next.id, step, None, effect, 7),
+            Err(Error::Conflict(_))
+        )
+    };
+    assert!(refused(&mut store, "publish", None));
+    assert!(refused(&mut store, "publish-again", effect));
+    assert!(matches!(
+        store.settle(sent.id, &ended(AttemptState::Running, None), 8),
+        Err(Error::Conflict(_))
+    ));
+
+    let checked = store
+        .settle(sent.id, &ended(AttemptState::Succeeded, None), 9)
+        .unwrap();
+    assert_eq!(
+        (checked.effect.as_deref(), checked.ended),
+        (effect, Some(9))
+    );
+    assert!(refused(&mut store, "publish-again", effect));
+    assert!(matches!(
+        store.settle(sent.id, &ended(AttemptState::Failed, None), 10),
+        Err(Error::Conflict(_))
+    ));
+}
+
+#[test]
+fn an_effect_that_did_not_happen_can_be_tried_again() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    store
+        .set_step(&mission.id, &task("publish", &[]), 3)
+        .unwrap();
+    for number in 1..3 {
+        let attempt = store
+            .start_attempt(&pass.id, "publish", None, Some("delivery-1"), 4)
+            .unwrap();
+        assert_eq!(attempt.number, number);
+        store
+            .settle(attempt.id, &ended(AttemptState::Failed, None), 5)
+            .unwrap();
+    }
+}
+
+/// The store is reopened at each point where the server can die around a delivery.
+#[test]
+fn a_restart_finds_the_same_turn_until_it_is_confirmed() {
+    let dir = std::env::temp_dir().join(format!("codenomad-missions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("missions.db");
+    let (pass, turn) = {
+        let mut store = Store::open(&path).unwrap();
+        let (_, pass) = running(&mut store);
+        assert_eq!(store.turn(&pass.id, "s1").unwrap(), None);
+        let turn = store
+            .prepare_turn(&pass.id, &owed("s1", "Continue"), 3)
+            .unwrap();
+        (pass, turn)
+    };
+    {
+        let mut store = Store::open(&path).unwrap();
+        let found = store.turn(&pass.id, "s1").unwrap();
+        assert_eq!(found, Some(turn.clone()));
+        assert_eq!(
+            next_move(found.as_ref(), &idle("s1", false)),
+            Move::Continue
+        );
+        let again = store.prepare_turn(&pass.id, &owed("s1", "Other text"), 4);
+        assert_eq!(again.unwrap(), turn);
+        // The user interrupted the agent while the server was down: the old turn must not wake it.
+        let latest = store.turn(&pass.id, "s2").unwrap();
+        assert_eq!(next_move(latest.as_ref(), &idle("s2", true)), Move::Pause);
+        store.confirm_turn(&turn.message, 5).unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let sent = store.turn(&pass.id, "s1").unwrap();
+    assert_eq!(next_move(sent.as_ref(), &idle("s1", false)), Move::Wait);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_new_pass_owes_its_own_turn_for_the_same_stop() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, first) = running(&mut store);
+    let old = store
+        .prepare_turn(&first.id, &owed("s1", "First"), 3)
+        .unwrap();
+    store.confirm_turn(&old.message, 4).unwrap();
+    store
+        .close_pass(&first.id, PassOutcome::Completed, "", Status::Idle, 5)
+        .unwrap();
+    let second = store.open_pass(&mission.id, &manual(), 6).unwrap().unwrap();
+    let new = store
+        .prepare_turn(&second.id, &owed("s1", "Second"), 7)
+        .unwrap();
+    assert_eq!((new.text.as_str(), new.sent), ("Second", None));
+    assert_ne!(new.message, old.message);
+}
+
+#[test]
+fn a_paused_mission_starts_nothing() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    store.set_step(&mission.id, &task("a", &[]), 3).unwrap();
+    store.pause(&pass.id, None, 4).unwrap();
+    assert!(matches!(
+        store.prepare_turn(&pass.id, &owed("s1", "Continue"), 5),
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        store.start_attempt(&pass.id, "a", None, None, 5),
+        Err(Error::Conflict(_))
+    ));
+
+    store.resume(&pass.id, None, 6).unwrap();
+    store
+        .prepare_turn(&pass.id, &owed("s1", "Continue"), 7)
+        .unwrap();
+}
+
+/// Another server saw the same interruption and reacts only after the user resumed.
+#[test]
+fn a_resumed_agent_is_not_paused_again_by_the_same_interruption() {
+    let mut store = Store::in_memory().unwrap();
+    let (_, pass) = running(&mut store);
+    let seen = idle("s1", true);
+    assert_eq!(next_move(None, &seen), Move::Pause);
+    let paused = store.pause(&pass.id, Some("s1"), 3).unwrap();
+    assert_eq!(paused.status, Status::Paused);
+
+    store
+        .resume(&pass.id, Some(&owed("s1", "Continue")), 4)
+        .unwrap();
+    let late = store.pause(&pass.id, Some("s1"), 5).unwrap();
+    assert_eq!(late.status, Status::Running);
+    let turn = store.turn(&pass.id, "s1").unwrap();
+    assert_eq!(next_move(turn.as_ref(), &seen), Move::Continue);
+
+    let again = store.pause(&pass.id, Some("s2"), 6).unwrap();
+    assert_eq!(again.status, Status::Paused);
+
+    // Later still, the pass has ended: its interruption says nothing about the next one.
+    store
+        .close_pass(&pass.id, PassOutcome::Stopped, "", Status::Idle, 7)
+        .unwrap();
+    store.open_pass(&again.id, &manual(), 8).unwrap().unwrap();
+    assert!(store.pause(&pass.id, Some("s2"), 9).is_err());
+    assert_eq!(store.mission(&again.id).unwrap().status, Status::Running);
+}
+
+fn owed<'a>(stop: &'a str, text: &'a str) -> Owed<'a> {
+    Owed {
+        session: "ses_1",
+        stop,
+        text,
+    }
+}
+fn idle(stop: &str, interrupted: bool) -> Observed {
+    let stop = Some(Stop {
+        id: stop.into(),
+        interrupted,
+    });
+    Observed {
+        stop: stop.clone(),
+        stop_again: stop,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_agent_continues_only_once_it_is_really_done() {
+    let done = idle("s1", false);
+    assert_eq!(next_move(None, &Observed::default()), Move::Wait);
+    assert_eq!(next_move(None, &done), Move::Continue);
+    let working = [
+        Observed {
+            jobs: 1,
+            ..done.clone()
+        },
+        Observed {
+            inbox: 1,
+            ..done.clone()
+        },
+        Observed {
+            active: true,
+            ..done.clone()
+        },
+        // The user already wrote again after interrupting.
+        Observed {
+            active: true,
+            ..idle("s1", true)
+        },
+        // Another turn ended while the server was reading.
+        Observed {
+            stop_again: idle("s2", true).stop,
+            ..done
+        },
+    ];
+    for seen in working {
+        assert_eq!(next_move(None, &seen), Move::Wait, "{seen:?}");
+    }
+    let interrupted = Observed {
+        jobs: 1,
+        ..idle("s1", true)
+    };
+    assert_eq!(next_move(None, &interrupted), Move::Pause);
+}
+#[test]
+fn a_newer_format_is_refused() {
+    let dir = std::env::temp_dir().join(format!("codenomad-missions-newer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("missions.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("PRAGMA user_version = 99")
+        .unwrap();
+    assert!(matches!(Store::open(&path), Err(Error::Newer(99))));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
