@@ -76,7 +76,7 @@ pub(crate) struct ChatHooks {
 fn enforce_recall_budget(s: &mut State, protected_recall_id: i64) {
     let _ = super::memory_budget::enforce_with_recall(
         s,
-        super::memory_budget::Limits::DEFAULT,
+        super::memory_budget::Limits::default_for_platform(),
         Some(protected_recall_id),
     );
 }
@@ -105,7 +105,7 @@ impl ShellHooks {
 
     pub(crate) fn composer(&self) -> ComposerHooks {
         ComposerHooks {
-            default_budget_bytes: super::memory_budget::Limits::DEFAULT.global_bytes,
+            default_budget_bytes: super::memory_budget::Limits::default_for_platform().global_bytes,
             capture: super::state::capture,
             draft_changed: super::state::draft_changed,
             finish_saved_command: super::state::finish_saved_command,

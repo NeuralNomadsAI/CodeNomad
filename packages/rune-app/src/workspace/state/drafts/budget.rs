@@ -163,7 +163,7 @@ fn draft_admissible(s: &State, paste: bool) -> bool {
     if paste {
         // Leave room under the window's memory ceiling to expand and serialize a prompt.
         return retained_draft_bytes(s, ui)
-            <= crate::workspace::memory_budget::Limits::DEFAULT.global_bytes / 2;
+            <= crate::workspace::memory_budget::Limits::default_for_platform().global_bytes / 2;
     }
     let mut snapshot = ui.snapshot();
     let Some(Tab::Workspace(saved)) = snapshot.tabs.get_mut(ui.active) else {

@@ -405,7 +405,7 @@ pub(crate) fn preserve_anchor_on_displacement(
                 || previous[..prev_pos]
                     .iter()
                     .zip(&next[..next_pos])
-                    .any(|(a, b)| a.id != b.id)
+                    .any(|(a, b)| a.id != b.id || (!std::sync::Arc::ptr_eq(a, b) && **a != **b))
         }
         None => true,
     };

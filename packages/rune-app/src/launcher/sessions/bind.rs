@@ -410,7 +410,11 @@ fn hydrate_cold_preview(
         && cold.is_some()
         && let Some(scope) = &cache_scope
     {
-        s.session_snapshots.get_for_filter(scope, filter_header)
+        let hit = s.session_snapshots.get_for_filter(scope, filter_header);
+        if hit.is_none() {
+            s.session_snapshots.invalidate_mismatched_placement(scope);
+        }
+        hit
     } else {
         None
     };
@@ -461,7 +465,8 @@ fn hydrate_cold_preview(
         let mut reader = s.reader.take();
         if let Some(reader_mut) = reader.as_mut() {
             if let (Some(stamp), Some(window)) = (cold.stamp, cold.window) {
-                reader_mut.prefetch(stamp, window.display, window.fence);
+                let (display, fence) = window.into_display_parts();
+                reader_mut.prefetch(stamp, display, fence);
             }
             if should_try_fast_tail(
                 s.messages.is_empty(),
@@ -469,11 +474,8 @@ fn hydrate_cold_preview(
                 reader_mut.has_empty_preview(),
             ) && let Some(fast_tail) = cold.fast_tail
             {
-                reader_mut.prefetch_fast_tail(
-                    fast_tail.response,
-                    fast_tail.fence,
-                    cold.revert_boundary,
-                );
+                let (response, fence) = fast_tail.into_parts();
+                reader_mut.prefetch_fast_tail(response, fence, cold.revert_boundary);
                 if let Some((rows, has_older)) = reader_mut.take_fast_tail(bound_for_tail, |rows| {
                     rows.iter()
                         .any(|row| (hooks.row_has_visible_content)(s, row))

@@ -159,6 +159,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .then(|| l.result.as_ref().and_then(|rx| rx.try_recv().ok()))
         .flatten()
     else {
+        changed |= selection::poll_pending_prefetch(s, tx);
         if changed {
             tx.instant();
         }

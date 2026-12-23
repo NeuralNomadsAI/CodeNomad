@@ -19,6 +19,7 @@ mod date;
 #[path = "date/unix.rs"]
 mod date;
 pub mod file_stamp;
+mod memory;
 #[cfg(any(unix, test))]
 #[path = "date/posix.rs"]
 mod posix_date;
@@ -33,6 +34,7 @@ mod windows;
 #[cfg(windows)]
 pub use date::{local_clock, local_clock_seconds, local_month_day};
 pub use date::{local_date_medium, local_date_time, local_date_time_medium, local_time_zone};
+pub use memory::total_physical_memory_bytes;
 pub use second_launch::{AttachProbe, AttachState, AttachTarget, LaunchCoordinator, SecondLaunch};
 #[cfg(unix)]
 use unix::Family;

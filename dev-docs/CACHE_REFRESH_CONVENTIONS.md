@@ -26,7 +26,7 @@ and [document settlement](../packages/rune-app/src/settings/preferences/document
 | Area | Behavior | Implementation |
 | --- | --- | --- |
 | Secondary client reads | Two shared slots on WebAssembly, eight on native. Visible requests advance ahead of queued background work, yielding after four consecutive overtakes. One independent preview slot; waiting and loaded reads observe cancellation. | `packages/rune-app/src/platform/reads.rs` |
-| Recent transcript | The warm cache retains up to 12 sessions and 120 rows each, with 4 MiB/session and 24 MiB overall on native, 2 MiB/session and 8 MiB overall on web. A current history fence qualifies reuse. Native startup's separate prose-only display cache admits up to 12 sessions, 32 rows and 48 KiB per session; a fresh point read verifies the saved identity. The live window settles send authority. | `packages/rune-app/src/chat/session_cache.rs`, `packages/rune-app/src/chat/reader/` |
+| Recent transcript | On native desktop, the warm cache retains settled sessions up to 120 rows and 4 MiB per session within a byte budget sized to ~1.5% of physical memory (clamped to 32–512 MiB) with no fixed session-count cap. Mobile keeps 12 sessions, 4 MiB/session and 24 MiB overall; WebAssembly keeps 12 sessions, 2 MiB/session and 8 MiB overall. A current history fence qualifies reuse of live entries. Native startup's separate prose-only display cache admits up to 12 sessions, 32 rows and 48 KiB per session; scoped disk entries and evicted disk stubs paint on click while a fresh point read verifies the saved identity and placement. The live window settles send authority. | `packages/rune-app/src/chat/session_cache.rs`, `packages/rune-app/src/chat/reader/` |
 | Timeline | One outline scan lane, separate from transcript and previews. [First draw and reader state](SESSION_HISTORY_NAVIGATION.md#markers-appear-before-the-outline-request) govern when checkpoint revalidation can start. The excerpt cache revalidates on demand. | `packages/rune-app/src/timeline/`; [navigation](SESSION_HISTORY_NAVIGATION.md) |
 | Files and Git | Physical checkout snapshots and scoped invalidations; one in-flight request plus coalesced demand per read lane. Hiding or changing scope cancels obsolete reads. Local readers can stay demanded even with the panel hidden. | `packages/rune-app/src/files/`, `packages/rune-app/src/git/`; [Files panel](FILES_PANEL.md) |
 | Worktree display and authority | Display freshness is ten seconds; lazy revalidation can serve the last good snapshot while scanning. Initial display reads and blocking invalidations await a current scan. [Placement, Git and Files](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery) try native registrations when discovery is cold. Validated reads wait for current discovery data; explicit fresh callers join a fresh scan. Event reads run separately. | `packages/server-rs/src/worktrees/inventory/cache.rs`, `packages/server-rs/src/worktrees/ownership/` |
@@ -224,10 +224,14 @@ In the [warm preview fixture](../packages/rune-app/src/launcher/session_switch_u
 leave a conversation mid-history and return. Compare three moments:
 
 1. **Before placement:** the [cache lookup](../packages/rune-app/src/chat/session_cache/store.rs)
-   checks server, project, workspace, history fence and filter. A readable
-   hit skips the [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
-   but can still [prefetch the history window](../packages/rune-app/src/launcher/sessions/select.rs).
-   The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
+   checks server, project, workspace, history fence and filter, serving scoped
+   disk stubs after restart or pressure eviction when no live hydrated entry
+   exists. A readable hydrated hit skips the
+   [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+   but can still [prefetch the history window](../packages/rune-app/src/launcher/sessions/select.rs);
+   an unhydrated disk stub or an uncached selection also runs the fast tail and
+   promotes arrived prefetch rows into the pending preview while placement is in
+   flight. The [first frame](../packages/rune-app/src/chat/view.rs) shows the incoming
    bookmark and usage. Keep the preview inert: static file chips, suspended
    observers, timeline and image reads, and no departing permissions.
 2. **After binding:** the [reader](../packages/rune-app/src/launcher/sessions/bind.rs)

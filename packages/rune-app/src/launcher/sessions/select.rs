@@ -106,6 +106,8 @@ pub(in crate::launcher) fn retry_cold_selection(
             window: None,
             fast_tail: None,
             warm: None,
+            warm_from_cache: false,
+            preview_suppressed: false,
             fence: candidate.history_fence(),
             candidate,
             retried: true,
@@ -369,12 +371,14 @@ fn spawn_cold_prefetch(
         });
         FastTailPrefetch {
             response: tail_in,
+            received: None,
             fence: window_fence.clone(),
         }
     });
     (
         Some(WindowPrefetch {
             display,
+            received_display: None,
             reader,
             fence: window_fence,
         }),
@@ -532,11 +536,12 @@ fn choose_from_inner(
                 &candidate,
                 &fence,
                 &wake,
-                warm_preview.is_some(),
+                warm_preview.as_ref().is_some_and(|snap| snap.hydrated),
                 goal_drain.clone(),
                 prefetch_done,
             );
             (l.wake)();
+            let warm_from_cache = warm_preview.is_some();
             (
                 Some(stamp_out),
                 Some(ColdSelection {
@@ -546,6 +551,8 @@ fn choose_from_inner(
                     window,
                     fast_tail,
                     warm: warm_preview,
+                    warm_from_cache,
+                    preview_suppressed: false,
                     candidate,
                     fence,
                     retried: false,

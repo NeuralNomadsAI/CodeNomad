@@ -1,6 +1,9 @@
+use super::{
+    Cache, DESKTOP_WARM_MAX_BYTES, DESKTOP_WARM_MIN_BYTES, MAX_SESSIONS,
+    MAX_WARM_BYTES_PER_SESSION, MAX_WARM_ROWS, Scope, warm_bytes_for_desktop_ram, warm_weight,
+};
 #[cfg(not(target_arch = "wasm32"))]
-use super::disk;
-use super::{Cache, MAX_SESSIONS, MAX_WARM_BYTES_PER_SESSION, MAX_WARM_ROWS, Scope, warm_weight};
+use super::{MAX_DISK_SESSIONS, disk};
 use crate::{Message, backend::Backend, history::Row};
 
 fn scope(root: &str, session: &str) -> Scope {
@@ -56,8 +59,18 @@ fn bounded_cache_needs_the_attested_server_project_session_and_undo_boundary() {
             .is_none()
     );
     assert_eq!(cache.get(&target).unwrap().messages[0].body, "current");
+    let mut counted = Cache::with_limits(Some(MAX_SESSIONS), 24 * 1024 * 1024);
+    counted.save(
+        target.clone(),
+        "owned",
+        None,
+        &[row("message", "current".into())],
+        false,
+        None,
+        crate::chat::reading::Bookmark::Latest,
+    );
     for id in 1..=MAX_SESSIONS {
-        cache.save(
+        counted.save(
             scope("/repo", &format!("ses-{id}")),
             "owned",
             None,
@@ -67,7 +80,16 @@ fn bounded_cache_needs_the_attested_server_project_session_and_undo_boundary() {
             crate::chat::reading::Bookmark::Latest,
         );
     }
-    assert!(cache.get(&target).is_none());
+    assert!(counted.get(&target).is_none());
+    cache.save(
+        scope("/repo", "ses-1"),
+        "owned",
+        None,
+        &[row("m", "ok".into())],
+        false,
+        None,
+        crate::chat::reading::Bookmark::Latest,
+    );
     cache.remove_session("owned", "ses-1");
     assert!(cache.get(&scope("/repo", "ses-1")).is_none());
     let large: Vec<_> = (0..(MAX_WARM_ROWS + 20))
@@ -358,6 +380,136 @@ fn retained_bytes_and_pressure_eviction_drop_oldest_warm_snapshots() {
     assert!(!s1.hydrated, "oldest warm snapshot should be evicted first");
     let s3 = cache.get(&scope("/repo", "ses-3")).unwrap();
     assert!(s3.hydrated, "newest warm snapshot should remain hydrated");
+}
+
+#[test]
+fn desktop_warm_budget_scales_with_ram_and_drops_fixed_session_count() {
+    let gib = 1024u64 * 1024 * 1024;
+    assert_eq!(warm_bytes_for_desktop_ram(None), DESKTOP_WARM_MIN_BYTES);
+    assert_eq!(warm_bytes_for_desktop_ram(Some(0)), DESKTOP_WARM_MIN_BYTES);
+    assert_eq!(
+        warm_bytes_for_desktop_ram(Some(2 * gib)),
+        DESKTOP_WARM_MIN_BYTES
+    );
+    assert_eq!(
+        warm_bytes_for_desktop_ram(Some(16 * gib)),
+        ((16 * gib as u128) * 3 / 200) as usize
+    );
+    assert_eq!(
+        warm_bytes_for_desktop_ram(Some(64 * gib)),
+        DESKTOP_WARM_MAX_BYTES
+    );
+
+    let mut cache = Cache::with_limits(None, 2 * 1024 * 1024);
+    for id in 0..24 {
+        cache.save(
+            scope("/repo", &format!("ses-{id}")),
+            "owned",
+            None,
+            &[row("m", "x".repeat(4096))],
+            false,
+            None,
+            crate::chat::reading::Bookmark::Latest,
+        );
+    }
+    assert_eq!(
+        cache.entry_count(),
+        24,
+        "desktop byte-bounded cache must hold more than 12 conversations while under budget"
+    );
+    assert!(cache.get(&scope("/repo", "ses-0")).is_some());
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let encoded = cache.encode_disk_bytes_for_test();
+        let decoded = disk::decode(&encoded);
+        assert_eq!(
+            decoded.len(),
+            MAX_DISK_SESSIONS,
+            "disk persistence remains capped to the 12 newest conversations"
+        );
+        assert_eq!(decoded.first().unwrap().scope.session, "ses-12");
+        assert_eq!(decoded.last().unwrap().scope.session, "ses-23");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn peek_warm_session_serves_disk_entries_after_restart_and_after_pressure_eviction() {
+    let mut b1 = Backend::unauthenticated("http://127.0.0.1:4101").unwrap();
+    b1.workspace = "ws-1".into();
+    b1.session = "ses-disk".into();
+    let mut cache = Cache::default();
+    let target = scope("/repo", "ses-disk");
+    let rich_row: Row = crate::history::decode_message(&serde_json::json!({
+        "id": "a1",
+        "type": "assistant",
+        "time": { "completed": 1 },
+        "content": [
+            { "type": "reasoning", "text": "r".repeat(64 * 1024) },
+            { "type": "text", "text": "Settled prose answer." }
+        ]
+    }))
+    .unwrap()
+    .into();
+    cache.save(
+        target.clone(),
+        "ws-1",
+        Some(b1.history_fence()),
+        &[rich_row],
+        false,
+        Some(1500),
+        crate::chat::reading::Bookmark::Latest,
+    );
+
+    // 1. After warm eviction under memory pressure, peek falls back to the fenced disk stub.
+    assert!(cache.evict_warm_under_pressure(usize::MAX) > 0);
+    let after_evict = cache
+        .peek_warm_session(&b1, "server", "/repo", "ses-disk")
+        .expect("evicted entry must still paint its prose disk stub on Frame 0");
+    assert!(!after_evict.hydrated);
+    assert_eq!(after_evict.messages[0].body, "Settled prose answer.");
+
+    let mut other_ws = b1.clone();
+    other_ws.workspace = "ws-2".into();
+    assert!(
+        cache
+            .peek_warm_session(&other_ws, "server", "/repo", "ses-disk")
+            .is_none(),
+        "live evicted stub must still fence workspace"
+    );
+
+    // 2. After restart (decoded from disk with workspace=None, fence=None), peek serves the stub
+    //    for matching (server, root, session) and rejects other servers or roots.
+    let encoded = cache.encode_disk_bytes_for_test();
+    let mut restarted = Cache::default();
+    restarted.load_disk_bytes_for_test(&encoded);
+    let from_disk = restarted
+        .peek_warm_session(&other_ws, "server", "/repo", "ses-disk")
+        .expect("disk-loaded entry must paint on Frame 0 across ephemeral workspace IDs");
+    assert!(!from_disk.hydrated);
+    assert_eq!(from_disk.messages[0].body, "Settled prose answer.");
+    assert!(
+        restarted
+            .peek_warm_session(&other_ws, "other-server", "/repo", "ses-disk")
+            .is_none()
+    );
+    assert!(
+        restarted
+            .peek_warm_session(&other_ws, "server", "/other-repo", "ses-disk")
+            .is_none()
+    );
+
+    // 3. Mismatched placement invalidation drops stale disk entries after move/revert.
+    restarted.invalidate_mismatched_placement(&Scope {
+        placement: "b".repeat(64),
+        ..target
+    });
+    assert!(
+        restarted
+            .peek_warm_session(&other_ws, "server", "/repo", "ses-disk")
+            .is_none()
+    );
 }
 
 impl Cache {

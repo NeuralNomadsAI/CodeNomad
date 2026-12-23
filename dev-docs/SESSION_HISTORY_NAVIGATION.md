@@ -321,22 +321,33 @@ the jump before acceptance and the original error survives.
 ### Cold session selection and fast tail
 
 Choose a known session with no warm snapshot. The
-[pending view](../packages/rune-app/src/chat/view.rs) can paint a loading
-skeleton and an inert composer on the first frame. When
+[pending view](../packages/rune-app/src/chat/view.rs) paints a loading
+skeleton and an inert composer on the first frame (or the scoped prose-only
+disk stub when present). When
 [`can_prefetch_cold_selection`](../packages/rune-app/src/launcher/sessions/select.rs)
 admits prefetch, two reads can overlap the placement check:
 
 - The fast tail requests the last 12 messages (`limit=12&order=desc`).
 - The [latest window](../crates/codenomad-client/src/backend/window.rs)
-  supplies the larger history page. A [warm selection](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation)
+  supplies the larger history page. A hydrated [warm selection](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation)
   can still prefetch this window while skipping the fast tail.
+
+While placement is still in flight,
+[`poll_pending_prefetch`](../packages/rune-app/src/launcher/selection.rs)
+promotes arrived `window` or visible `fast_tail` rows into the inert pending
+preview so messages paint immediately while keeping the original payloads for
+authoritative verification when `GET /api/session/:id` completes. A cached
+snapshot (live or disk copy) stays as painted until bind. If placement
+disagrees (404/403, changed placement or staged revert), the pending preview is
+cleared or trimmed on bind.
 
 After [`bind_selected`](../packages/rune-app/src/launcher/sessions/bind.rs),
 [`take_fast_tail`](../packages/rune-app/src/chat/reader/preview.rs) (also polled
 in [`drain.rs`](../packages/rune-app/src/chat/events/drain.rs)) trims at any
 staged revert boundary, declining if outside the tail or if older history remains
 with no visible row, and paints up to 12 rows pinned to bottom or upgrades an
-unhydrated disk stub. The [history boundary](../crates/codenomad-client/src/backend/fence.rs)
+unhydrated disk stub. A disk stub the reader has scrolled up in waits for the
+full window. The [history boundary](../crates/codenomad-client/src/backend/fence.rs)
 lets the preview survive live SSE deltas while the reader stays provisional
 (`blocks_send`).
 
