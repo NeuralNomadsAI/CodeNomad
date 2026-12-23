@@ -197,7 +197,7 @@ pub fn start_capture(
 #[cfg(all(target_os = "windows", not(test)))]
 fn platform_microphone_available() -> bool {
     static LAST: super::DeviceCheck = super::DeviceCheck::new();
-    LAST.get(|| codenomad_host_process::audio::input_available())
+    LAST.get(codenomad_host_process::audio::input_available)
 }
 
 #[cfg(all(target_os = "windows", not(test)))]

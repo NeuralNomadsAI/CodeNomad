@@ -159,7 +159,7 @@ pub(crate) fn play_audio(
 #[cfg(target_os = "windows")]
 fn platform_playback_available() -> bool {
     static LAST: super::DeviceCheck = super::DeviceCheck::new();
-    LAST.get(|| codenomad_host_process::audio::output_available())
+    LAST.get(codenomad_host_process::audio::output_available)
 }
 
 #[cfg(target_os = "windows")]
