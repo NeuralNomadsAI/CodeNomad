@@ -97,6 +97,10 @@ pub(crate) fn run_app() {
         workspace::on_rest,
         workspace::on_memory_warning,
     );
+    // On Android this point is the launch: Rune returns at once and the activity runs the app.
+    if cfg!(target_os = "android") {
+        return;
+    }
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     platform::window_restore::finish();
     #[cfg(not(target_arch = "wasm32"))]
