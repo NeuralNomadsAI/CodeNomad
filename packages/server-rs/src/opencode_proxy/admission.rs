@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
-use super::guards::{directory_identity, foreign, resolve_media_path_async, same_directory, same_directory_off_thread};
+use super::guards::{directory_identity, foreign, same_directory, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{
     Endpoint, SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
@@ -118,45 +118,14 @@ pub(super) async fn admit_location_and_session(
     let list_admission_slot = Box::pin(location::list_slot(cx)).await?;
     let admission_work = Box::pin(async {
         let mut checked = Box::pin(location::requested_directories(cx, requested_dirs, &list_admission_slot)).await?;
-        if message_list && let Some(ctx_dir) = parsed_location_context.as_ref().and_then(|v| v["directory"].as_str()) {
-            let ctx_resolved =
-                if let Some((_, resolved, _)) = checked.verified_media_dirs.iter().find(|(raw, _, _)| raw == ctx_dir) {
-                    resolved.clone()
-                } else {
-                    let Some((resolved, anchor)) = resolve_media_path_async(
-                        app.scope.clone(),
-                        workspace.path.clone(),
-                        ctx_dir.to_owned(),
-                        list_admission_slot.clone(),
-                    )
-                    .await
-                    else {
-                        return Err(foreign());
-                    };
-                    let proof = Box::pin(crate::worktrees::ownership::media_directory_with_slot(
-                        app,
-                        workspace,
-                        endpoint,
-                        &resolved,
-                        &anchor,
-                        false,
-                        list_admission_slot.clone(),
-                    ))
-                    .await?
-                    .ok_or_else(foreign)?;
-                    checked.verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
-                    resolved
-                };
-            if requested_dirs.iter().any(|req_dir| {
-                checked
-                    .verified_media_dirs
-                    .iter()
-                    .find(|(raw, _, _)| raw == req_dir)
-                    .is_none_or(|(_, resolved, _)| *resolved != ctx_resolved)
-            }) {
-                return Err(error(Status::BAD_REQUEST, "Conflicting location context"));
-            }
-        }
+        Box::pin(location::list_location_context(
+            cx,
+            parsed_location_context.as_ref(),
+            requested_dirs,
+            &list_admission_slot,
+            &mut checked.verified_media_dirs,
+        ))
+        .await?;
         let (actual, pending_env) = if let Some(session) = session {
             if message_list {
                 // Drop the full up-to-16 MiB session record before releasing the admission slot;

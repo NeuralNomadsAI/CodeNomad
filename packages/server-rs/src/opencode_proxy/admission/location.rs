@@ -2,13 +2,15 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use axum::http::StatusCode as Status;
+use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::super::guards::{directory_identity, foreign, resolve_media_path_async};
 use super::{Admission, ListSlot, input_proof_error};
 use crate::opencode::upstream_error;
 use crate::worktrees::ownership::{DirectoryAuthority, DirectoryProof};
-use crate::{Error, not_found};
+use crate::{Error, error, not_found};
 
 // Hold the admission slot across the entire `message.list` admission phase (query/header
 // checks, `session.get`, session location identity, and `media_directory`/placement inventory),
@@ -130,4 +132,54 @@ pub(super) async fn requested_directories(
         }
     }
     Ok(Requested { requested_checkout, requested_identity, verified_media_dirs, extra_mutation_dirs })
+}
+
+/// `message.list` only: the ambient location must be the one the query selects.
+pub(super) async fn list_location_context(
+    cx: Admission<'_>,
+    parsed_location_context: Option<&Value>,
+    requested_dirs: &[String],
+    list_admission_slot: &ListSlot,
+    verified_media_dirs: &mut Vec<(String, PathBuf, Option<DirectoryAuthority>)>,
+) -> Result<(), Error> {
+    let Admission { app, workspace, endpoint, message_list, .. } = cx;
+    if message_list && let Some(ctx_dir) = parsed_location_context.and_then(|v| v["directory"].as_str()) {
+        let ctx_resolved = if let Some((_, resolved, _)) = verified_media_dirs.iter().find(|(raw, _, _)| raw == ctx_dir)
+        {
+            resolved.clone()
+        } else {
+            let Some((resolved, anchor)) = resolve_media_path_async(
+                app.scope.clone(),
+                workspace.path.clone(),
+                ctx_dir.to_owned(),
+                list_admission_slot.clone(),
+            )
+            .await
+            else {
+                return Err(foreign());
+            };
+            let proof = Box::pin(crate::worktrees::ownership::media_directory_with_slot(
+                app,
+                workspace,
+                endpoint,
+                &resolved,
+                &anchor,
+                false,
+                list_admission_slot.clone(),
+            ))
+            .await?
+            .ok_or_else(foreign)?;
+            verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
+            resolved
+        };
+        if requested_dirs.iter().any(|req_dir| {
+            verified_media_dirs
+                .iter()
+                .find(|(raw, _, _)| raw == req_dir)
+                .is_none_or(|(_, resolved, _)| *resolved != ctx_resolved)
+        }) {
+            return Err(error(Status::BAD_REQUEST, "Conflicting location context"));
+        }
+    }
+    Ok(())
 }
