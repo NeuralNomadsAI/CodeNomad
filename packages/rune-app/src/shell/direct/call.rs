@@ -53,7 +53,7 @@ fn toggle(s: &mut State, _: &mut Tx) {
     // Only one call at a time: the user is leaving the other one for this one.
     live_voice::dismiss(s);
     hang_up(s);
-    s.shell.direct.talk = None;
+    super::stop_talking(s);
     s.shell.direct.call.setup = Some(rx);
     let wake = s.wake.clone();
     platform::spawn(async move {

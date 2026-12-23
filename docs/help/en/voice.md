@@ -89,7 +89,7 @@ With OpenAI Realtime, **Interrupt reply** stops playback and requests cancellati
 
 ### Talk in a Direct thread {#direct-talk}
 
-Open a thread in **Direct**, tap the microphone in the reply field and speak. After a short silence your words are sent to the agent exactly as you said them, and each new message of the thread is read aloud; speak to stop the reading. Tap the microphone again to end. Leaving the thread or starting another voice feature, including a call, also ends it. `Escape` first drops words not yet sent, then stops the reading. With Windows voice typing, see below.
+Open a thread in **Direct**, tap the microphone in the reply field and speak. After a short silence your words are sent to the agent exactly as you said them, and each new message of the thread is read aloud; speaking pauses the reading. After a mere noise it resumes; your words skip the rest of the message being read, and the following ones wait until yours are sent. Tap the microphone again to end. Leaving the thread or starting another voice feature, including a call, also ends it; words not yet sent stay in the thread’s reply field. `Escape` first drops words not yet sent, then stops the reading. With Windows voice typing, see below.
 
 No conversation engine is involved. Your [dictation engine](#desktop-dictation) takes your words, as in the composer; with **System** dictation, a phone needs Android 13 or later. Messages are read with the server's [playback](#playback) voice, or with the device's voice on Windows and Android when the server has none. If nothing can take your words, the Voice settings open.
 

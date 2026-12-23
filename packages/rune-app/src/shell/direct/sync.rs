@@ -11,7 +11,7 @@ use codenomad_client::{
     },
     push,
 };
-use rune::{Tx, edit::TextEdit};
+use rune::Tx;
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = super::window::sync(s, tx);
@@ -135,10 +135,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         });
                     if matched_draft {
                         s.shell.direct.pending_retry_client_id.remove(&tid);
-                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
-                            && draft.text.trim() == sent_text.as_str()
-                        {
-                            *draft = TextEdit::new("");
+                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid) {
+                            super::clear_sent(draft, sent_text);
                         }
                     }
                 }

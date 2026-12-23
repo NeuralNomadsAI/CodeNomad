@@ -39,6 +39,14 @@ struct Synthesis {
     replies: playback::Replies,
 }
 
+/// A synthesized piece, kept until it was heard to its end so that it can start again.
+pub(super) struct Piece {
+    pub(super) message: String,
+    pub(super) pcm: Vec<u8>,
+    /// Bytes handed to the live stream: none before it is heard, nor once paused.
+    pub(super) sent: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Reading {
     /// `None` when nothing can read.
@@ -46,14 +54,16 @@ pub(super) struct Reading {
     /// Pieces still to synthesize, each with its message.
     pub(super) queue: VecDeque<(String, String)>,
     synthesis: Option<Synthesis>,
-    /// The piece synthesized while `pcm` plays.
-    next: Vec<u8>,
-    /// Audio not handed to the device yet.
-    pub(super) pcm: Vec<u8>,
+    /// The piece synthesized ahead.
+    pub(super) next: Option<Piece>,
+    /// The piece being heard, or waiting to start.
+    pub(super) current: Option<Piece>,
     /// When the audio handed to the device has been played.
     pub(super) ends: Option<Instant>,
-    /// The piece the player holds, without a live stream.
+    /// The current piece in the player, without a live stream.
     pub(super) playing: Option<PlaybackHandle>,
+    /// The last message some of which was heard.
+    heard: Option<String>,
 }
 
 impl Source {
@@ -152,8 +162,31 @@ impl Reading {
             && (self.audible()
                 || self.synthesis.is_some()
                 || !self.queue.is_empty()
-                || !self.pcm.is_empty()
-                || !self.next.is_empty())
+                || self.current.is_some()
+                || self.next.is_some())
+    }
+
+    /// Silences the live stream at once. The piece being heard starts again at the next
+    /// [`Self::advance`] that is not held.
+    pub(super) fn pause(&mut self, audio: &LiveAudioHandle) {
+        self.retire();
+        audio.flush_playback();
+        self.ends = None;
+        if let Some(piece) = &mut self.current {
+            piece.sent = 0;
+        }
+    }
+
+    /// Words were said: what is left of the message being heard is not read.
+    pub(super) fn skip(&mut self) {
+        let Some(heard) = self.heard.take() else {
+            return;
+        };
+        self.queue.retain(|(id, _)| *id != heard);
+        self.current.take_if(|piece| piece.message == heard);
+        self.next.take_if(|piece| piece.message == heard);
+        self.synthesis
+            .take_if(|synthesis| synthesis.message == heard);
     }
 
     /// Stops playing and drops everything left to read.
@@ -167,8 +200,8 @@ impl Reading {
         };
     }
 
-    /// Synthesizes one piece ahead of the playing one and feeds `audio`, or the player without a
-    /// live stream, which starts nothing while `hold` is set.
+    /// Synthesizes one piece ahead of the current one and feeds `audio`, or the player without a
+    /// live stream. While `hold` is set no piece starts; one being heard goes on.
     pub(super) fn advance(
         &mut self,
         audio: Option<&LiveAudioHandle>,
@@ -180,56 +213,88 @@ impl Reading {
             let result = synthesis.replies.try_recv();
             if !matches!(result, Err(TryRecvError::Empty)) {
                 match result.ok().and_then(Result::ok).and_then(output_pcm) {
-                    Some(pcm) => self.next = pcm,
+                    Some(pcm) => {
+                        let message = synthesis.message.clone();
+                        self.next = Some(Piece {
+                            message,
+                            pcm,
+                            sent: 0,
+                        });
+                    }
                     // Never changes voice within a message: its text is on screen.
                     None => self.queue.retain(|(id, _)| *id != synthesis.message),
                 }
                 self.synthesis = None;
             }
         }
-        if self.pcm.is_empty() {
-            std::mem::swap(&mut self.pcm, &mut self.next);
+        self.retire();
+        if self.current.is_none() {
+            self.current = self.next.take();
         }
         if self.synthesis.is_none()
-            && self.next.is_empty()
+            && self.next.is_none()
             && let Some(voice) = &self.voice
             && let Some((message, text)) = self.queue.pop_front()
         {
             self.synthesis = Some(voice.synthesize(message, text, language, wake));
         }
+        let begun = self.playing.is_some() || self.current.as_ref().is_some_and(|p| p.sent > 0);
+        if hold && !begun {
+            return;
+        }
         match audio {
             Some(audio) => self.stream(audio),
-            None => self.play(hold, wake),
+            None => self.play(wake),
+        }
+    }
+
+    /// Forgets the current piece once it was heard to its end.
+    fn retire(&mut self) {
+        let finished = match &self.playing {
+            Some(playing) => !matches!(playing.done.try_recv(), Err(TryRecvError::Empty)),
+            None => {
+                self.current.as_ref().is_some_and(|p| p.sent == p.pcm.len())
+                    && self.ends.is_none_or(|ends| Instant::now() >= ends)
+            }
+        };
+        if finished {
+            self.playing = None;
+            self.current = None;
         }
     }
 
     fn stream(&mut self, audio: &LiveAudioHandle) {
+        let Some(piece) = &mut self.current else {
+            return;
+        };
         let now = Instant::now();
-        while !self.pcm.is_empty() {
+        while piece.sent < piece.pcm.len() {
             let ends = self.ends.map_or(now, |ends| ends.max(now));
             if ends + CHUNK_TIME > now + AHEAD {
                 break;
             }
-            let len = self.pcm.len().min(CHUNK);
-            if !audio.play_pcm(self.pcm[..len].to_vec()) {
+            let end = piece.pcm.len().min(piece.sent + CHUNK);
+            if !audio.play_pcm(piece.pcm[piece.sent..end].to_vec()) {
                 break;
             }
-            self.pcm.drain(..len);
-            self.ends = Some(ends + CHUNK_TIME);
+            // Exact, so that a piece heard to its end is never started again.
+            let time = Duration::from_secs((end - piece.sent) as u64) / (2 * OUTPUT_RATE);
+            piece.sent = end;
+            self.ends = Some(ends + time);
+            self.heard = Some(piece.message.clone());
         }
     }
 
-    fn play(&mut self, hold: bool, wake: &Wake) {
-        if let Some(playing) = &self.playing
-            && matches!(playing.done.try_recv(), Err(TryRecvError::Empty))
-        {
+    fn play(&mut self, wake: &Wake) {
+        let (None, Some(piece)) = (&self.playing, &self.current) else {
             return;
-        }
-        self.playing = None;
-        if hold || self.pcm.is_empty() {
-            return;
-        }
-        let audio = playback::wav_audio(&std::mem::take(&mut self.pcm), OUTPUT_RATE);
+        };
+        let audio = playback::wav_audio(&piece.pcm, OUTPUT_RATE);
         self.playing = platform::speech::play_audio(audio, wake.clone()).ok();
+        if self.playing.is_some() {
+            self.heard = Some(piece.message.clone());
+        } else {
+            self.current = None;
+        }
     }
 }

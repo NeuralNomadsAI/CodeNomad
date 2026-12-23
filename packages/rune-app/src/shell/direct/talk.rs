@@ -23,22 +23,17 @@ use super::{
     listen::{Detector, Heard},
     read::{OUTPUT_RATE, Reading, Source},
     submit_draft_reply,
-    talk_engine::{can_listen, known_server, listener, open_voice_typing, transcriber},
+    talk_engine::{can_listen, known_server, listener, open_voice_typing},
 };
 use crate::{
     State,
-    composer::{
-        live_voice,
-        speech::{Transcriber, transcribes},
-    },
+    composer::{live_voice, speech::transcribes},
     platform::{
         self,
         speech::{
-            API_MAX_PCM_BYTES, API_PCM_RATE, CaptureError, HEX_PCM_RATE, RecordedAudio,
-            SystemDictation,
+            CaptureError, HEX_PCM_RATE, SystemDictation,
             choice::{self, Listener, Voice},
             live_audio::{LiveAudioEvent, LiveAudioHandle, start_live_audio},
-            wav,
         },
     },
     screen,
@@ -60,9 +55,9 @@ pub(crate) struct Talk {
     window: Option<isize>,
     /// Whether voice typing's shortcut was sent, until that is known.
     pub(super) win_h: Option<Receiver<bool>>,
-    detector: Detector,
-    utterances: VecDeque<Vec<u8>>,
-    transcription: Option<(Sender<()>, Receiver<Result<String, &'static str>>)>,
+    pub(super) detector: Detector,
+    pub(super) utterances: VecDeque<Vec<u8>>,
+    pub(super) transcription: Option<(Sender<()>, Receiver<Result<String, &'static str>>)>,
     /// Transcribed and not sent yet.
     pub(super) words: String,
     /// The messages not to read: those there at the tap and those queued since. `None` until
@@ -72,7 +67,7 @@ pub(crate) struct Talk {
     /// Whether the last poll saw the reading audible.
     audible: bool,
     /// Why the last utterance was lost.
-    error: Option<&'static str>,
+    pub(super) error: Option<&'static str>,
 }
 
 /// The thread was left, or another voice feature started.
@@ -110,9 +105,28 @@ pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
     ))
 }
 
+/// `words` after what the field of `thread` holds.
+fn joined(s: &State, thread: &str, words: &str) -> TextEdit {
+    let draft = s.shell.direct.drafts.get(thread);
+    let text = draft.map_or("", |draft| draft.text.trim_end());
+    TextEdit::new(&if text.is_empty() {
+        words.to_owned()
+    } else {
+        format!("{text} {words}")
+    })
+}
+
+/// Ends the talk. Words not sent yet stay in their thread's field.
+pub(super) fn end(s: &mut State) {
+    if let Some(talk) = s.shell.direct.talk.take() {
+        talk.keep(s);
+    }
+}
+
 fn toggle(s: &mut State, tx: &mut Tx) {
     tx.instant();
-    if s.shell.direct.talk.take().is_some() {
+    if s.shell.direct.talk.is_some() {
+        end(s);
         return;
     }
     let View::Thread(thread) = &s.shell.direct.view else {
@@ -161,6 +175,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     if over(s, &talk.thread) {
+        talk.keep(s);
         return true;
     }
     let mut changed = false;
@@ -175,6 +190,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let Some(heard) = talk.listen(s) else {
+        talk.keep(s);
         return true;
     };
     changed |= heard;
@@ -193,27 +209,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     {
         talk.take_messages(detail);
     }
-    if !talk.detector.speaking() {
-        changed |= talk.read(s, tx);
-    }
+    changed |= talk.read(s, tx);
     // Words wait for the end of speech, of its transcription and of the reply on its way.
-    let send = !talk.words.is_empty()
-        && !talk.detector.speaking()
-        && talk.utterances.is_empty()
-        && talk.transcription.is_none()
-        && !s.shell.direct.is_sending(&talk.thread);
+    let send =
+        !talk.words.is_empty() && !talk.hearing() && !s.shell.direct.is_sending(&talk.thread);
+    // Through the field, which keeps the words if the send fails.
     let words = send.then(|| std::mem::take(&mut talk.words));
+    let field = words.map(|words| joined(s, &talk.thread, &words));
     let error = talk.error.take().map(|key| (talk.thread.clone(), key));
     s.shell.direct.talk = Some(talk);
-    if let Some(words) = words {
-        // Through the field, which keeps the words if the send fails.
-        let draft = s.shell.direct.active_draft_mut();
-        let text = if draft.text.trim().is_empty() {
-            words
-        } else {
-            format!("{} {words}", draft.text.trim_end())
-        };
-        *draft = TextEdit::new(&text);
+    if let Some(field) = field {
+        *s.shell.direct.active_draft_mut() = field;
         submit_draft_reply(s, tx);
         changed = true;
     }
@@ -229,11 +235,7 @@ pub(super) fn escape(s: &mut State) -> bool {
     let Some(talk) = &mut s.shell.direct.talk else {
         return false;
     };
-    if talk.detector.speaking()
-        || !talk.utterances.is_empty()
-        || talk.transcription.is_some()
-        || !talk.words.is_empty()
-    {
+    if talk.hearing() || !talk.words.is_empty() {
         talk.detector.discard();
         talk.utterances.clear();
         talk.transcription = None;
@@ -265,6 +267,18 @@ impl Talk {
             audible: false,
             error: None,
         }
+    }
+
+    fn keep(&self, s: &mut State) {
+        if !self.words.is_empty() {
+            let field = joined(s, &self.thread, &self.words);
+            s.shell.direct.drafts.insert(self.thread.clone(), field);
+        }
+    }
+
+    /// Speech is going on or being written down.
+    fn hearing(&self) -> bool {
+        self.detector.speaking() || !self.utterances.is_empty() || self.transcription.is_some()
     }
 
     /// Windows voice typing writes into the reply field, and the user sends.
@@ -367,8 +381,12 @@ impl Talk {
             return false;
         }
         let draft = s.shell.direct.drafts.get(&self.thread);
-        let hold = typing
-            && draft.is_some_and(|draft| !draft.text.trim().is_empty() || draft.is_composing());
+        // Nothing starts over the user, nor before their words are sent and delivered.
+        let hold = self.hearing()
+            || !self.words.is_empty()
+            || s.shell.direct.is_sending(&self.thread)
+            || typing
+                && draft.is_some_and(|draft| !draft.text.trim().is_empty() || draft.is_composing());
         let language = crate::settings::selected_locale(s);
         self.reading
             .advance(self.audio.as_ref(), hold, language, &s.wake);
@@ -398,8 +416,8 @@ impl Talk {
                         continue;
                     };
                     match self.detector.hear(&pcm, rms, self.reading.audible()) {
-                        // Speaking over the reading stops it.
-                        Some(Heard::Started) => self.reading.stop(Some(audio)),
+                        // A sound pauses the reading; only words drop the message.
+                        Some(Heard::Started) => self.reading.pause(audio),
                         Some(Heard::Speech(speech)) => self.utterances.push_back(speech),
                         None => {}
                     }
@@ -412,69 +430,6 @@ impl Talk {
             }
         }
         Some(changed)
-    }
-
-    /// Transcribes the utterances in order, one at a time.
-    fn transcribe(&mut self, s: &mut State) -> bool {
-        let mut changed = false;
-        if let Some((_, replies)) = &self.transcription {
-            let result = replies.try_recv();
-            if matches!(result, Err(TryRecvError::Empty)) {
-                return false;
-            }
-            self.transcription = None;
-            changed = true;
-            match result {
-                Ok(Ok(text)) if text.chars().any(char::is_alphanumeric) => {
-                    if !self.words.is_empty() {
-                        self.words.push(' ');
-                    }
-                    self.words.push_str(text.trim());
-                }
-                Ok(Err(key)) => self.error = Some(key),
-                _ => {}
-            }
-        }
-        let Some(mut pcm) = self.utterances.pop_front() else {
-            return changed;
-        };
-        let language = crate::settings::selected_locale(s);
-        let Some(transcriber) = self
-            .listener
-            .zip(active_backend(s))
-            .and_then(|(listener, backend)| transcriber(listener, &backend, language))
-        else {
-            self.error = Some("voice.command.setupDictation");
-            return true;
-        };
-        let mut rate = HEX_PCM_RATE;
-        // A long utterance fits the server's body limit at half the rate.
-        if matches!(transcriber, Transcriber::Server(_)) && pcm.len() > API_MAX_PCM_BYTES {
-            pcm = wav::resample_mono(&pcm, 1, rate, API_PCM_RATE);
-            rate = API_PCM_RATE;
-        }
-        let Some(bytes) = wav::encode_mono_s16le_wav_at(&pcm, rate) else {
-            return true;
-        };
-        let audio = RecordedAudio {
-            bytes,
-            mime_type: "audio/wav".into(),
-            filename: "direct.wav".into(),
-            canonical_wav: rate == HEX_PCM_RATE,
-        };
-        let (cancel, cancelled) = bounded(1);
-        let (done, replies) = bounded(1);
-        self.transcription = Some((cancel, replies));
-        let wake = s.wake.clone();
-        platform::spawn(async move {
-            let Some(result) = transcriber.transcribe(audio, &cancelled).await else {
-                return;
-            };
-            if done.send(result).await.is_ok() {
-                wake();
-            }
-        });
-        true
     }
 
     /// Queues the agent messages that arrived since the tap.
