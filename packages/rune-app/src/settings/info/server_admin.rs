@@ -61,7 +61,6 @@ pub(super) struct ServerAdmin {
 }
 
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
-#[path = "server_admin_tests.rs"]
 mod tests;
 
 impl ServerAdmin {

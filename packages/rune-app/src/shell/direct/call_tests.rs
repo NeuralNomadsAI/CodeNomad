@@ -56,13 +56,17 @@ impl Call {
     fn receive(&mut self, event: LiveVoiceEvent) {
         self.events.try_send(event).unwrap();
         self.rt.update_if(crate::shell::direct::poll);
-        for _ in 0..8 {
-            self.rt.frame(1.0 / 60.0);
-        }
+        self.settle();
     }
 
     fn phase(&self) -> LivePhase {
         self.rt.state.direct_call.phase()
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..8 {
+            self.rt.frame(1.0 / 60.0);
+        }
     }
 
     fn click(&mut self, key: &str) {
@@ -72,9 +76,7 @@ impl Call {
             .unwrap_or_else(|| panic!("missing `{key}`"));
         self.rt.pointer_down(x, y);
         self.rt.pointer_up(x, y);
-        for _ in 0..8 {
-            self.rt.frame(1.0 / 60.0);
-        }
+        self.settle();
     }
 }
 
@@ -97,6 +99,7 @@ fn a_call_outlives_the_session_it_was_started_from_and_ends_with_its_server() {
     // Closed or open, Direct shows the running call and can end it.
     assert!(call.rt.find("live-voice-status").is_some());
     call.rt.update(open_inbox);
+    call.settle();
     call.click("direct-call-mute");
     assert!(call.sent.try_recv().unwrap().contains("audio-end"));
     call.click("direct-call-hang-up");

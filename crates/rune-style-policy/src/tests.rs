@@ -292,6 +292,7 @@ fn cfg_attr_validates_nested_attributes_and_blocks_rune_app() {
     for allowed in [
         "#[cfg_attr(target_os = \"macos\", allow(unused_variables))] fn f(x: i32) {}",
         "#[cfg_attr(test, derive(Clone, Debug))] struct S;",
+        "#[unsafe(no_mangle)] pub extern \"system\" fn f() {}",
         "#[cfg_attr(not(target_os = \"linux\"), cfg_attr(test, allow(dead_code)))] fn g() {}",
         "fn q() { let _ = (rune::quit_reason(), rune::quitting()); }",
         "use rune::rune_json::Value; fn j(v: &Value) { let _ = v.as_str(); }",

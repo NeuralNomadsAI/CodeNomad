@@ -20,9 +20,16 @@ fn tap(directory: &str) -> PushRouteTarget {
     }
 }
 
+/// The tabs are restored: until then an alert waits.
+fn restored_runtime() -> rune::Runtime<crate::State> {
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.state.workspace.as_mut().unwrap().mark_ready();
+    rt
+}
+
 #[test]
 fn an_alert_waits_thirty_seconds_at_most_for_its_project() {
-    let mut rt = desktop_runtime((1100.0, 800.0));
+    let mut rt = restored_runtime();
     rt.update(|s, tx| {
         let project = s.screen.launcher().unwrap().project.clone().unwrap();
         // The tab is there, its project is not restored yet.
@@ -37,7 +44,7 @@ fn an_alert_waits_thirty_seconds_at_most_for_its_project() {
         assert!(s.shell.direct.push_conversation.is_none());
     });
     // Too late: nothing moves, and nothing is shown.
-    let mut rt = desktop_runtime((1100.0, 800.0));
+    let mut rt = restored_runtime();
     rt.update(|s, tx| {
         let path = s.screen.launcher().unwrap().project.clone().unwrap().path;
         open_from_push(s, tap(&path), tx);
@@ -52,7 +59,7 @@ fn an_alert_waits_thirty_seconds_at_most_for_its_project() {
 #[test]
 fn an_alert_without_a_thread_goes_to_its_conversation() {
     // The project has a tab: the conversation gets selected.
-    let mut rt = desktop_runtime((1100.0, 800.0));
+    let mut rt = restored_runtime();
     rt.update(|s, tx| {
         let path = s.screen.launcher().unwrap().project.clone().unwrap().path;
         open_from_push(s, tap(&path), tx);
@@ -60,7 +67,7 @@ fn an_alert_without_a_thread_goes_to_its_conversation() {
         assert!(s.screen.launcher().unwrap().pending);
     });
     // No tab has it: its folder gets opened.
-    let mut rt = desktop_runtime((1100.0, 800.0));
+    let mut rt = restored_runtime();
     rt.update(|s, tx| {
         open_from_push(s, tap("/elsewhere/project"), tx);
         poll(s, tx);
