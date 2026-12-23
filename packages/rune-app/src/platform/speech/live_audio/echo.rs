@@ -40,8 +40,8 @@ struct State {
 impl Echo {
     pub(super) fn new(input_rate: u32, output_rate: u32) -> Self {
         let config = Config {
-            // Notices a headset, which returns no echo, within four seconds of the assistant's
-            // voice. The default mode never did over a user who speaks early.
+            // Notices a headset, which returns no echo, after two seconds of sound from the
+            // assistant; the default mode takes six and erases the user meanwhile.
             echo_canceller: Some(EchoCanceller {
                 transparent_mode: TransparentModeType::Hmm,
                 ..Default::default()
