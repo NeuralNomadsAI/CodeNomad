@@ -1,37 +1,177 @@
-//! Loopback HTTP long-poll bridge for `developer.*` automation when `codenomad-rs` runs as a
-//! detached desktop daemon (`GET/DELETE /api/native-developer/channel`, `POST .../reply`).
+//! Long-poll bridge for `developer.*` automation (`/api/native-developer/channel`): this PC's
+//! detached desktop server, and every other computer's server the window is connected to.
 
 use std::{
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use reqwest::header::{COOKIE, ORIGIN};
-use serde_json::{Value, json};
+use codenomad_client::{
+    http::{is_loopback_http_url, random_uuid_v4},
+    native_developer::{answer_developer_request, detach_developer_window, next_developer_request},
+    pairing::computer_name,
+};
+use serde_json::Value;
 use tokio::sync::watch;
 
-use super::{HostIdentity, handle_native_request};
+use super::{HostIdentity, global, handle_native_request, lock_recover};
+use crate::{State, backend::Backend, platform};
 
-const CHANNEL_PATH: &str = "/api/native-developer/channel";
 const MAX_CONCURRENT_REQUESTS: usize = 8;
-const POLL_HTTP_TIMEOUT: Duration = Duration::from_secs(20);
-const REPLY_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
-const DETACH_HTTP_TIMEOUT: Duration = Duration::from_millis(500);
+const RETRY: Duration = Duration::from_millis(250);
+const LOCAL_RETRY_MAX: Duration = Duration::from_secs(2);
+/// Also the pace at which a server without this route is asked again.
+const REMOTE_RETRY_MAX: Duration = Duration::from_secs(10);
+const DETACH_TIMEOUT: Duration = Duration::from_millis(500);
+const REFUSAL_TIMEOUT: Duration = Duration::from_secs(10);
+const UNSENT: &str = "The window answered, but its reply was too large or could not be sent; inspect the window before retrying";
 
-struct ActiveChannel {
-    url: String,
-    cookie: String,
-    cancelled: Arc<AtomicBool>,
-    stop_tx: watch::Sender<bool>,
+struct Attachment {
+    backend: Backend,
+    remote: bool,
+    identity: Arc<HostIdentity>,
+    /// `true` cancels the commands in progress; dropping it ends the polling after the current poll.
+    stop: watch::Sender<bool>,
 }
 
-fn slot() -> &'static Mutex<Option<ActiveChannel>> {
-    static ACTIVE: OnceLock<Mutex<Option<ActiveChannel>>> = OnceLock::new();
-    ACTIVE.get_or_init(|| Mutex::new(None))
+impl Attachment {
+    fn start(backend: Backend, remote: bool, identity: Arc<HostIdentity>) -> Self {
+        let (stop, stopped) = watch::channel(false);
+        platform::spawn(run_loop(backend.clone(), remote, identity.clone(), stopped));
+        Self {
+            backend,
+            remote,
+            identity,
+            stop,
+        }
+    }
+
+    async fn detach(self) {
+        let computer = self.remote.then(this_computer);
+        let _ = detach_developer_window(&self.backend, &self.identity.run_id, computer).await;
+    }
+}
+
+static ATTACHMENTS: Mutex<Vec<Attachment>> = Mutex::new(Vec::new());
+
+/// This window as other computers' servers know it. The scope survives a relaunch; the run does not.
+fn remote_identity() -> Arc<HostIdentity> {
+    static IDENTITY: OnceLock<Arc<HostIdentity>> = OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            Arc::new(HostIdentity {
+                native_identity: "rune:remote".into(),
+                run_id: random_uuid_v4().unwrap_or_else(|_| format!("run-{}", std::process::id())),
+            })
+        })
+        .clone()
+}
+
+fn this_computer() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| computer_name().unwrap_or_else(|| "unnamed computer".into()))
+}
+
+fn same_server(a: &Backend, b: &Backend) -> bool {
+    a.base == b.base
+        && (a.client.same_connection(&b.client) || a.client.same_relay_generation(&b.client))
+}
+
+/// Attaches the desktop windows' automation to this PC's detached `codenomad-rs` server. Replaces
+/// the previous session without a `DELETE`, so proactive renewal stays seamlessly attached.
+pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity: HostIdentity) {
+    let Ok(backend) = Backend::connect_with_session_cookie(&url, cookie_name, session_id) else {
+        return;
+    };
+    let mut attached = lock_recover(&ATTACHMENTS);
+    if let Some(index) = attached.iter().position(|window| !window.remote) {
+        drop(attached.remove(index));
+    }
+    attached.push(Attachment::start(backend, false, Arc::new(identity)));
+}
+
+/// Follows the window's connections to other computers' servers: the selected one, its home one and
+/// those of its project tabs. An unreachable server stays attached; one that needs a sign-in does not.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn sync(s: &State) {
+    if global().active_window().is_none() {
+        return;
+    }
+    let launcher = s.screen.launcher();
+    let selected = launcher.and_then(|launcher| launcher.connection.as_ref());
+    let home = launcher.and_then(|launcher| launcher.host());
+    let signed_out = [
+        selected.filter(|_| launcher.is_some_and(|launcher| launcher.authentication_required)),
+        home.filter(|_| s.direct_authentication.active()),
+    ];
+    let projects = s.workspace.iter().flat_map(|ui| ui.project_connections());
+    let mut servers: Vec<Backend> = Vec::new();
+    for backend in selected.into_iter().chain(home).chain(projects) {
+        if (backend.client.relayed() || !is_loopback_http_url(&backend.base))
+            && !signed_out
+                .iter()
+                .flatten()
+                .any(|expired| expired.client.same_connection(&backend.client))
+            && servers.iter().all(|known| known.base != backend.base)
+        {
+            servers.push(backend.clone());
+        }
+    }
+    let mut attached = lock_recover(&ATTACHMENTS);
+    let (kept, left): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut *attached)
+            .into_iter()
+            .partition(|window| {
+                !window.remote
+                    || servers
+                        .iter()
+                        .any(|server| same_server(server, &window.backend))
+            });
+    *attached = kept;
+    for window in left {
+        // Otherwise a renewed connection to the same server takes over below, along with the
+        // replies of the commands in progress.
+        if servers
+            .iter()
+            .all(|server| server.base != window.backend.base)
+        {
+            let _ = window.stop.send(true);
+            platform::spawn(window.detach());
+        }
+    }
+    for server in servers {
+        if !attached
+            .iter()
+            .any(|window| same_server(&server, &window.backend))
+        {
+            attached.push(Attachment::start(server, true, remote_identity()));
+        }
+    }
+}
+
+/// Detaches from every server before the process exits or relaunches.
+pub(crate) fn detach() {
+    let attached = std::mem::take(&mut *lock_recover(&ATTACHMENTS));
+    if attached.is_empty() {
+        return;
+    }
+    platform::block_on(async {
+        let _ = tokio::time::timeout(DETACH_TIMEOUT, async {
+            let mut detaching = Vec::new();
+            for window in attached {
+                let _ = window.stop.send(true);
+                detaching.push(tokio::spawn(window.detach()));
+            }
+            for task in detaching {
+                let _ = task.await;
+            }
+        })
+        .await;
+    });
 }
 
 struct ConcurrencyPermit(Arc<AtomicUsize>);
@@ -71,92 +211,17 @@ fn deadline_instant(deadline_ms: u64) -> Instant {
     Instant::now() + Duration::from_millis(remaining_ms)
 }
 
-/// Attaches the main desktop window's automation bridge to a loopback detached `codenomad-rs`
-/// daemon over `/api/native-developer/channel`. Replaces any previous active channel without
-/// issuing `DELETE` so proactive session renewal stays seamlessly attached.
-pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity: HostIdentity) {
-    if !crate::host::loopback_url(&url)
-        || cookie_name.is_empty()
-        || session_id.is_empty()
-        || cookie_name.chars().any(char::is_control)
-        || session_id.chars().any(char::is_control)
-    {
-        return;
-    }
-    let cookie = format!("{cookie_name}={session_id}");
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let (stop_tx, stop_rx) = watch::channel(false);
-    let handle = ActiveChannel {
-        url: url.clone(),
-        cookie: cookie.clone(),
-        cancelled: cancelled.clone(),
-        stop_tx,
-    };
-    let previous = slot()
-        .lock()
-        .ok()
-        .and_then(|mut guard| guard.replace(handle));
-    if let Some(previous) = previous {
-        previous.cancelled.store(true, Ordering::SeqCst);
-        let _ = previous.stop_tx.send(true);
-    }
-    crate::platform::spawn(run_loop(
-        url,
-        cookie,
-        Arc::new(identity),
-        cancelled,
-        stop_rx,
-    ));
-}
-
-/// Detaches the active HTTP developer channel (if any) and notifies `codenomad-rs` via a short
-/// best-effort synchronous loopback `DELETE /api/native-developer/channel` so shutdown/relaunch
-/// flushes the detach before process exit.
-pub(crate) fn detach() {
-    let previous = slot().lock().ok().and_then(|mut guard| guard.take());
-    let Some(active) = previous else {
-        return;
-    };
-    active.cancelled.store(true, Ordering::SeqCst);
-    let _ = active.stop_tx.send(true);
-    if active.cookie.is_empty() || active.cookie.chars().any(char::is_control) {
-        return;
-    }
-    let origin = active.url.trim_end_matches('/');
-    let Some(port) = origin
-        .strip_prefix("http://127.0.0.1:")
-        .and_then(|p| p.parse::<u16>().ok())
-        .filter(|&p| p != 0)
-    else {
-        return;
-    };
-    let req = format!(
-        "DELETE {CHANNEL_PATH} HTTP/1.1\r\n\
-         Host: 127.0.0.1:{port}\r\n\
-         Origin: http://127.0.0.1:{port}\r\n\
-         Cookie: {}\r\n\
-         Content-Length: 0\r\n\
-         Connection: close\r\n\r\n",
-        active.cookie
-    );
-    let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
-    if let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, DETACH_HTTP_TIMEOUT) {
-        let _ = stream.set_write_timeout(Some(DETACH_HTTP_TIMEOUT));
-        let _ = stream.set_read_timeout(Some(DETACH_HTTP_TIMEOUT));
-        let _ = std::io::Write::write_all(&mut stream, req.as_bytes());
-        let mut drain = [0u8; 64];
-        let _ = std::io::Read::read(&mut stream, &mut drain);
-    }
-}
-
+/// `None` once the commands in progress are cancelled; a dropped sender lets `fut` finish.
 async fn race_stop<F: std::future::Future>(
     stop_rx: &mut watch::Receiver<bool>,
     fut: F,
 ) -> Option<F::Output> {
-    if *stop_rx.borrow() {
-        return None;
-    }
-    let mut stop_fut = std::pin::pin!(stop_rx.changed());
+    let mut stop_fut = std::pin::pin!(async {
+        let replaced = stop_rx.wait_for(|stop| *stop).await.is_err();
+        if replaced {
+            std::future::pending::<()>().await;
+        }
+    });
     let mut work_fut = std::pin::pin!(fut);
     std::future::poll_fn(|cx| {
         if stop_fut.as_mut().poll(cx).is_ready() {
@@ -171,148 +236,141 @@ async fn race_stop<F: std::future::Future>(
 }
 
 async fn run_loop(
-    base_url: String,
-    cookie: String,
+    backend: Backend,
+    remote: bool,
     identity: Arc<HostIdentity>,
-    cancelled: Arc<AtomicBool>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
-    let Ok(poll_client) = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(POLL_HTTP_TIMEOUT)
-        .build()
-    else {
-        return;
-    };
-    let Ok(reply_client) = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(REPLY_HTTP_TIMEOUT)
-        .build()
-    else {
-        return;
-    };
-    let origin = base_url.trim_end_matches('/').to_owned();
-    let channel_url = format!("{origin}{CHANNEL_PATH}");
     let runtime_handle = tokio::runtime::Handle::current();
     let active = Arc::new(AtomicUsize::new(0));
-    let mut backoff = Duration::from_millis(250);
-
-    while !cancelled.load(Ordering::SeqCst) {
-        let Some(response) = race_stop(
-            &mut stop_rx,
-            poll_client.get(&channel_url).header(COOKIE, &cookie).send(),
-        )
-        .await
-        else {
-            break;
-        };
-        match response {
-            Ok(res) if res.status() == reqwest::StatusCode::NO_CONTENT => {
-                backoff = Duration::from_millis(250);
-            }
-            Ok(res)
-                if matches!(
-                    res.status(),
-                    reqwest::StatusCode::UNAUTHORIZED
-                        | reqwest::StatusCode::FORBIDDEN
-                        | reqwest::StatusCode::GONE
-                        | reqwest::StatusCode::NOT_FOUND
-                ) =>
-            {
-                break;
-            }
-            Ok(res) if res.status() == reqwest::StatusCode::OK => {
-                backoff = Duration::from_millis(250);
-                let Ok(payload) = res.json::<Value>().await else {
-                    continue;
-                };
-                let Some(id) = payload["id"].as_str().map(str::to_owned) else {
-                    continue;
-                };
-                let Some(method) = payload["method"].as_str().map(str::to_owned) else {
-                    continue;
-                };
-                let params = payload["params"].clone();
-                let expires = deadline_instant(payload["deadline"].as_u64().unwrap_or(0));
-                let reply_url = format!("{channel_url}/{id}/reply");
-                let Some(permit) = ConcurrencyPermit::try_acquire(&active, MAX_CONCURRENT_REQUESTS)
-                else {
-                    crate::platform::spawn(send_reply(
-                        reply_client.clone(),
-                        reply_url,
-                        origin.clone(),
-                        cookie.clone(),
-                        json!({"type": "error", "message": "Too many concurrent native automation requests"}),
-                    ));
-                    continue;
-                };
-                let worker_identity = identity.clone();
-                let worker_cancelled = cancelled.clone();
-                let worker_client = reply_client.clone();
-                let worker_origin = origin.clone();
-                let worker_cookie = cookie.clone();
-                let worker_handle = runtime_handle.clone();
-                let fallback_reply_url = reply_url.clone();
-                let spawned = thread::Builder::new()
-                    .name("codenomad-http-developer".into())
-                    .spawn(move || {
-                        let _permit = permit;
-                        let is_cancelled = || worker_cancelled.load(Ordering::SeqCst);
-                        let body = match handle_native_request(
-                            &method,
-                            &params,
-                            &worker_identity,
-                            expires,
-                            &is_cancelled,
-                        ) {
-                            Ok(value) => json!({"type": "ok", "value": value}),
-                            Err(message) => json!({"type": "error", "message": message}),
-                        };
-                        if !is_cancelled() {
-                            worker_handle.block_on(send_reply(
-                                worker_client,
-                                reply_url,
-                                worker_origin,
-                                worker_cookie,
-                                body,
-                            ));
-                        }
-                    });
-                if spawned.is_err() {
-                    crate::platform::spawn(send_reply(
-                        reply_client.clone(),
-                        fallback_reply_url,
-                        origin.clone(),
-                        cookie.clone(),
-                        json!({"type": "error", "message": "Unable to spawn native automation worker"}),
-                    ));
-                }
-            }
-            _ => {
+    let mut backoff = RETRY;
+    let computer = remote.then(this_computer);
+    loop {
+        // Replaced: the last poll's command has started and the successor receives the next ones.
+        if stop_rx.has_changed().is_err() {
+            return;
+        }
+        let poll = next_developer_request(&backend, &identity.run_id, computer);
+        let payload = match race_stop(&mut stop_rx, poll).await {
+            None => return,
+            Some(Ok(payload)) => payload,
+            // A renewed local session attaches again.
+            Some(Err(error)) if !remote && refused(&error) => return,
+            Some(Err(_)) => {
                 if race_stop(&mut stop_rx, tokio::time::sleep(backoff))
                     .await
                     .is_none()
                 {
-                    break;
+                    return;
                 }
-                backoff = (backoff * 2).min(Duration::from_secs(2));
+                backoff = (backoff * 2).min(if remote {
+                    REMOTE_RETRY_MAX
+                } else {
+                    LOCAL_RETRY_MAX
+                });
+                continue;
             }
+        };
+        backoff = RETRY;
+        let Some(payload) = payload else {
+            continue;
+        };
+        let (Some(id), Some(method)) = (payload["id"].as_str(), payload["method"].as_str()) else {
+            continue;
+        };
+        let (id, method) = (id.to_owned(), method.to_owned());
+        let expires = payload["timeoutMs"].as_u64().map_or_else(
+            || deadline_instant(payload["deadline"].as_u64().unwrap_or(0)),
+            |remaining| Instant::now() + Duration::from_millis(remaining),
+        );
+        let Some(permit) = ConcurrencyPermit::try_acquire(&active, MAX_CONCURRENT_REQUESTS) else {
+            platform::spawn(refuse(
+                backend.clone(),
+                id,
+                "Too many concurrent native automation requests",
+            ));
+            continue;
+        };
+        let params = payload["params"].clone();
+        let worker_backend = backend.clone();
+        let worker_identity = identity.clone();
+        let worker_handle = runtime_handle.clone();
+        let worker_stop = stop_rx.clone();
+        let worker_id = id.clone();
+        let spawned = thread::Builder::new()
+            .name("codenomad-http-developer".into())
+            .spawn(move || {
+                let _permit = permit;
+                let is_cancelled = || *worker_stop.borrow();
+                let result = handle_native_request(
+                    &method,
+                    &params,
+                    &worker_identity,
+                    expires,
+                    &is_cancelled,
+                );
+                if !is_cancelled() {
+                    worker_handle.block_on(answer(worker_backend, &worker_id, result, expires));
+                }
+            });
+        if spawned.is_err() {
+            platform::spawn(refuse(
+                backend.clone(),
+                id,
+                "Unable to spawn native automation worker",
+            ));
         }
     }
 }
 
-async fn send_reply(
-    client: reqwest::Client,
-    url: String,
-    origin: String,
-    cookie: String,
-    body: Value,
-) {
-    let _ = client
-        .post(&url)
-        .header(ORIGIN, origin)
-        .header(COOKIE, cookie)
-        .json(&body)
-        .send()
-        .await;
+fn refused(error: &codenomad_client::history::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .is_some_and(|status| matches!(status.as_u16(), 401 | 403 | 404 | 410))
+}
+
+async fn refuse(backend: Backend, id: String, message: &'static str) {
+    let _ = answer_developer_request(&backend, &id, Err(message.into()), REFUSAL_TIMEOUT).await;
+}
+
+/// Replies over the server's current connection, which may have replaced the command's own.
+async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expires: Instant) {
+    let current = lock_recover(&ATTACHMENTS)
+        .iter()
+        .find(|window| window.backend.base == backend.base)
+        .map(|window| window.backend.clone());
+    let backend = current.unwrap_or(backend);
+    let remaining = expires.saturating_duration_since(Instant::now());
+    if answer_developer_request(&backend, id, result, remaining)
+        .await
+        .is_err()
+    {
+        refuse(backend, id.to_owned(), UNSENT).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_attachment_finishes_its_poll_and_a_stopped_one_does_not() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let poll = |cancel: bool| {
+            let (stop, mut stopped) = watch::channel(false);
+            runtime.block_on(race_stop(&mut stopped, async move {
+                if cancel {
+                    stop.send(true).unwrap();
+                }
+                drop(stop);
+                tokio::task::yield_now().await;
+                "command"
+            }))
+        };
+        assert_eq!(poll(false), Some("command"));
+        assert_eq!(poll(true), None);
+    }
 }

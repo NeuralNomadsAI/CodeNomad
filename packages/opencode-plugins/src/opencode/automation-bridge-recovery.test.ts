@@ -185,6 +185,36 @@ test("a restart refused before admission keeps the inspected Settings window", a
   assert.deepEqual(selected, ["settings", "settings"])
 })
 
+test("remote windows need a choice between computers, and a window of this one comes first", async t => {
+  const row = (run: string, session: string, computer?: string) => ({ windowId: "main", focused: false, session,
+    target: `rune:fixture/${run}/main`, ...(computer && { remote: true, computer }) })
+  let windows = [row("studio", "visible", "Studio"), row("laptop", "visible", "Laptop")]
+  await bridges(t, 1, async (_, body) => {
+    if (body.mode === "developer-probe") {
+      const chosen = windows.find(window => window.target === body.target)
+      return Response.json({ result: { available: true, nativeIdentity: "rune:fixture", windowId: "main",
+        runId: String((chosen ?? windows[0]).target).split("/")[1], windows } })
+    }
+    const chosen = windows.find(window => window.target === body.target)!
+    return Response.json({ result: { context: { windowId: "main", instanceId: null, sessionId: null }, pin: "pin",
+      ...(chosen.computer && { computer: chosen.computer }),
+      target: { title: String(chosen.target), url: "about:blank" }, snapshot: "", collapsed: 0, diagnostics: [] } })
+  })
+  const { inspect } = await desktopTools()
+  await assert.rejects(inspect({}, { sessionID }), { code: "ambiguous-target" })
+  const listed = JSON.parse(String((await inspect({ targets: true }, { sessionID }) as { content: unknown }).content))
+  assert.deepEqual(listed.targets.map((window: { computer: string }) => window.computer), ["Studio", "Laptop"])
+  const remote = await inspect({ target: listed.targets[1].target }, { sessionID }) as { content: unknown }
+  assert.match(String(remote.content), /on another computer \(Laptop\)/)
+  windows = [...windows, row("own", "elsewhere")]
+  const own = await inspect({}, { sessionID: "ses_other" }) as { content: unknown }
+  assert.match(String(own.content), /rune:fixture\/own\/main/)
+  assert.doesNotMatch(String(own.content), /another computer/)
+  windows = Array.from({ length: 20 }, (_, index) => row(`pc-${index}`, "elsewhere", `PC ${index}`))
+  const many = await inspect({ targets: true }, { sessionID }) as { content: unknown }
+  assert.equal(JSON.parse(String(many.content)).targets.length, 20)
+})
+
 test("an uncertain restart only reconnects and cannot reuse the old pin", async t => {
   const target = { nativeIdentity: "rune:fixture", runId: "old", windowId: "main", windowInstance: "m1" }
   const calls: unknown[] = []
@@ -203,7 +233,7 @@ test("an uncertain restart only reconnects and cannot reuse the old pin", async 
   await inspect({ target: "rune:fixture/old/main/m1" }, { sessionID })
   await act({ action: "restart" }, { sessionID })
   await assert.rejects(act({ action: "restart" }, { sessionID }), { code: "inspect-required" })
-  assert.deepEqual(calls, ["developer-probe", "developer-execute", "developer-restart", "developer-reconnect"])
+  assert.deepEqual(calls, ["developer-probe", "developer-execute", "developer-restart", "developer-reconnect", "developer-reconnect"])
 })
 
 test("ordinary WSL inspection retries a transient discovery failure after its cache deadline", async t => {

@@ -248,6 +248,13 @@ fn manages_remote_opencode_runtime_service_update_legacy_and_login_start_on_sele
                                 }),
                             )
                         }
+                        ("GET", "/api/backends/a/api/opencode/logs") => {
+                            assert_eq!(req.authority.as_deref(), Some(proof.as_str()));
+                            MockReply::json(
+                                200,
+                                json!({"path": "/logs/opencode.log", "text": "remote log line\n", "truncated": false}),
+                            )
+                        }
                         ("GET", "/api/backends/a/api/opencode/login-start") => {
                             assert_eq!(req.authority.as_deref(), Some(proof.as_str()));
                             let st = state.lock().unwrap();
@@ -318,8 +325,7 @@ fn manages_remote_opencode_runtime_service_update_legacy_and_login_start_on_sele
         })
         .await;
 
-        // Host-only controls must be hidden on remote!
-        assert!(rt.find("opencode-logs-open").is_none());
+        // The log level and the executable belong to the local target.
         assert!(rt.find("opencode-log-level-trigger").is_none());
         assert!(rt.find("opencode-binary-path").is_none());
         // Remote updates must NEVER trigger local desktop update announcement!
@@ -356,6 +362,17 @@ fn manages_remote_opencode_runtime_service_update_legacy_and_login_start_on_sele
         pump_until(&mut rt, |h, _| h.status.login_start.has_status_on()).await;
         click(&mut rt, "opencode-login-start-switch");
         pump_until(&mut rt, |h, _| h.status.login_start.has_status_off()).await;
+
+        // 5. Read the remote server's own logs.
+        click(&mut rt, "opencode-logs-open");
+        pump_until(&mut rt, |_, a11y| {
+            a11y.to_string().contains("remote log line")
+        })
+        .await;
+        rt.update(|h, _| {
+            h.status.dismiss_logs();
+        });
+        rt.frame(0.02);
 
         let after_actions: Vec<_> = requests.lock().unwrap()[before_actions..].to_vec();
         assert!(after_actions.iter().any(|r| {

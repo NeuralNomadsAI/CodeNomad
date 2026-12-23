@@ -13,7 +13,7 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("static forge HTTP client")
 });
 
-pub(super) struct Reply {
+pub(in crate::git) struct Reply {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
@@ -95,7 +95,7 @@ async fn authenticated(repo: &Repository, route: &str) -> Option<Reply> {
     Some(Reply { status, headers, body, access: "cli" })
 }
 
-pub(super) async fn read(repo: &Repository, route: &str) -> Result<Reply, &'static str> {
+pub(in crate::git) async fn read(repo: &Repository, route: &str) -> Result<Reply, &'static str> {
     if let Some(reply) = authenticated(repo, route).await {
         if !repo.public()
             || !matches!(reply.status, 401 | 403)

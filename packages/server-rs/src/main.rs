@@ -292,8 +292,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     tokio::spawn(sidecars::probe(state.clone()));
     let local = routes
         .merge(auth::local_routes())
-        .merge(service::shutdown_routes(shutdown.clone(), launch.allow_local_shutdown))
-        .merge(automation::developer_routes())
         .merge(sidecars::proxy::routes(ui.clone()))
         .fallback({
             let ui = ui.clone();
@@ -532,8 +530,10 @@ fn shared_routes(shutdown: &CancellationToken) -> Router<Shared> {
         .merge(previews::routes())
         .merge(push::routes())
         .merge(native_browser::routes())
+        .merge(automation::developer_routes())
         .merge(opencode::routes())
         .merge(opencode_proxy::routes())
         .merge(opencode::install::routes())
         .merge(host::upgrade::routes(shutdown.clone()))
+        .merge(service::shutdown_routes(shutdown.clone()))
 }

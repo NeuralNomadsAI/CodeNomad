@@ -65,7 +65,9 @@ a candidate and no such listed baseline, discovery looks up the installed
 version by exact tag. That release can omit the manifest, but a missing or
 invalid publication timestamp yields `InvalidManifest`. The candidate must
 have been published later than the installed release. If no installed release
-is found, the candidate must be strictly newer by SemVer.
+is found, the candidate must be strictly newer by SemVer, and must not predate
+the commit time in the installed `-dev-` version: a preview moved back to draft
+is not listed, and SemVer alone would offer the older stable release.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 Its monitor tries the same free sources first, and its API retries are

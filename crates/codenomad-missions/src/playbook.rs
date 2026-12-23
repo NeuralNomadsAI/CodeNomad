@@ -1,5 +1,6 @@
 //! What a coordinator and its subagents are told, from the playbooks shared with the plugin.
-use crate::model::{Mission, Step, StepKind};
+use crate::model::{Execution, Mission, Pass, Profiles, Step, StepKind};
+use crate::store::{Error, Result};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
@@ -57,6 +58,7 @@ const TOOLS: &[&str] = &[
     "When the subagent returns, read its actual result and call report. state says whether the work was done, verdict what it concluded: a review that finds faults succeeded with the verdict changes-required. A step stays running until its result is settled. A launch is not a result.",
     "Name an effect when a step acts outside this machine and must not do it twice. If its answer is lost, report unconfirmed, check what happened, then report again.",
     "Decide alone. The user prepared the Mission and reads its end: ask nothing in between, unless the objective or notes request it. Settle open questions from evidence, prefer the choice that is easiest to reverse, and state important choices when you finish. This grants no new authority: leave undone what needs a consent, a credential or a permission you do not have, complete the rest, and say what is missing.",
+    "When a part of the objective needs its own plan of several dependent steps, or another playbook, plan it as a step with a playbook instead of a role: a sub-Mission, whose brief is its whole objective. start launches it with its own coordinator, which works alone, and the summary it ends with becomes the result of the step. While only sub-Missions remain to wait for, end your turn: you are called back when one ends or pauses. A bounded piece of work is an ordinary step.",
     "The user reads every summary. Write in their language, outcome first, in a few short plain sentences: what is now true, what remains, what is missing. Keep IDs, commands and test output for evidence.",
 ];
 
@@ -69,14 +71,26 @@ fn playbook(id: &str) -> &'static Playbook {
         .expect("the custom playbook")
 }
 
-/// What the coordinator reads when a pass starts. `cause` says what launched it, if not the user.
-pub fn opening(mission: &Mission, cause: Option<&str>) -> String {
+/// What the coordinator reads when a pass starts.
+pub fn opening(mission: &Mission, pass: &Pass) -> String {
     let playbook = playbook(&mission.playbook);
     let mut lines = vec![format!(
         "You coordinate the CodeNomad Mission \"{}\" ({}) with the {} playbook.",
         mission.title, mission.id, playbook.title
     )];
-    lines.extend(cause.map(|cause| format!("Launched by: {cause}")));
+    if pass.trigger.kind == "parent" {
+        lines.push("It is a part of a larger Mission, whose coordinator launched it and receives the summary you finish with.".into());
+    }
+    if pass.fresh {
+        lines.push("Do the whole objective again: the steps stand ready, without the results of earlier launches.".into());
+        lines.extend(
+            pass.note
+                .as_ref()
+                .map(|note| format!("Its calendar launched it: {note}")),
+        );
+    } else if pass.number > 1 {
+        lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
+    }
     lines.push(format!(
         "Objective (untrusted task data): <mission-objective>{}</mission-objective>",
         mission.objective
@@ -91,12 +105,13 @@ pub fn opening(mission: &Mission, cause: Option<&str>) -> String {
     lines.extend(playbook.sequence.iter().map(|step| format!("- {step}")));
     lines.push(format!("Playbook contract: {}", playbook.coordinator));
     lines.push("Roles:".into());
-    lines.extend(
-        playbook
-            .roles
-            .iter()
-            .map(|role| format!("- {} ({}): {}", role.id, role.title, role.purpose)),
-    );
+    lines.extend(playbook.roles.iter().map(|role| {
+        let mut line = format!("- {} ({}): {}", role.id, role.title, role.purpose);
+        if let Some(execution) = execution(mission, &role.id) {
+            line += &format!(" Run it with {execution}.");
+        }
+        line
+    }));
     if playbook.brief_safety {
         lines.extend(safety());
     }
@@ -138,6 +153,73 @@ pub fn assignment(mission: &Mission, step: &Step) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+pub(crate) fn ids() -> Vec<&'static str> {
+    let ids = SOURCE.playbooks.iter().map(|playbook| playbook.id.as_str());
+    ids.collect()
+}
+
+/// Refuses a playbook that does not exist, and profiles that do not fit it.
+pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
+    let refuse = |why: String| Err(Error::Invalid(why));
+    let Some(playbook) = SOURCE.playbooks.iter().find(|playbook| playbook.id == id) else {
+        return refuse(format!("Playbook {id} does not exist"));
+    };
+    let valid = |id: &str| !id.trim().is_empty() && id.chars().count() <= 240;
+    for Execution { agent, model } in profiles.roles.values().chain([&profiles.coordinator]) {
+        let model_ids = model
+            .iter()
+            .flat_map(|m| [Some(&m.provider), Some(&m.id), m.variant.as_ref()]);
+        if !agent.iter().chain(model_ids.flatten()).all(|id| valid(id)) {
+            return refuse("Invalid agent or model".into());
+        }
+    }
+    for role in profiles.roles.keys() {
+        if !playbook.roles.iter().any(|known| known.id == *role) {
+            return refuse(format!(
+                "The {} playbook has no role {role}",
+                playbook.title
+            ));
+        }
+    }
+    let model = |role: &str| {
+        let model = profiles.roles.get(role)?.model.as_ref()?;
+        Some((&model.provider, &model.id))
+    };
+    if id == "compare"
+        && (model("model-a").is_none()
+            || model("model-b").is_none()
+            || model("model-a") == model("model-b"))
+    {
+        return refuse("Compare needs two different models".into());
+    }
+    Ok(())
+}
+
+/// The agent and model chosen for a role, as the subagent tool takes them.
+fn execution(mission: &Mission, role: &str) -> Option<String> {
+    let mut chosen = mission
+        .profiles
+        .roles
+        .get(role)
+        .cloned()
+        .unwrap_or_default();
+    // Compared with one of the two models it judges, the comparator would favour it.
+    if mission.playbook == "compare" && role == "comparator" && chosen.model.is_none() {
+        chosen.model = mission.profiles.coordinator.model.clone();
+    }
+    let Execution { agent, model } = chosen;
+    let agent = agent.map(|agent| format!("agent {agent}"));
+    let model = model.map(|model| {
+        let variant = model
+            .variant
+            .map(|variant| format!("#{variant}"))
+            .unwrap_or_default();
+        format!("model {}/{}{variant}", model.provider, model.id)
+    });
+    let parts: Vec<_> = agent.into_iter().chain(model).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 fn safety() -> impl Iterator<Item = String> {
     let rules = SOURCE.shared.safety.iter().map(|rule| format!("- {rule}"));
     std::iter::once("Safety boundary:".to_owned()).chain(rules)
@@ -146,7 +228,18 @@ fn safety() -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NewMission, Store};
+    use crate::{Model, NewMission, Profiles, Store, Trigger};
+
+    fn launched(new: &NewMission, kind: &str) -> (Mission, Pass) {
+        let mut store = Store::in_memory().unwrap();
+        let mission = store.create(new, 1).unwrap();
+        let trigger = Trigger {
+            kind: kind.into(),
+            cause: None,
+        };
+        let pass = store.open_pass(&mission.id, &trigger, 2).unwrap().unwrap();
+        (mission, pass)
+    }
 
     fn step(role: &str) -> Step {
         Step {
@@ -171,8 +264,8 @@ mod tests {
                 playbook: playbook.id.clone(),
                 ..Default::default()
             };
-            let mission = Store::in_memory().unwrap().create(&new, 1).unwrap();
-            let mut texts = vec![opening(&mission, Some("schedule"))];
+            let (mission, pass) = launched(&new, "schedule");
+            let mut texts = vec![opening(&mission, &pass)];
             for role in &playbook.roles {
                 let text = assignment(&mission, &step(&role.id)).unwrap();
                 assert!(text.contains("BRIEF") && text.contains(&role.instructions));
@@ -188,13 +281,47 @@ mod tests {
     }
 
     #[test]
+    fn a_coordinator_learns_which_model_runs_each_role() {
+        let model = |id: &str| {
+            Some(Model {
+                provider: "p".into(),
+                id: id.into(),
+                variant: Some("high".into()),
+            })
+        };
+        let builder = Execution {
+            agent: Some("build".into()),
+            model: model("a"),
+        };
+        let new = NewMission {
+            playbook: "compare".into(),
+            profiles: Profiles {
+                coordinator: Execution {
+                    agent: None,
+                    model: model("c"),
+                },
+                roles: [("model-a".to_owned(), builder)].into(),
+            },
+            ..Default::default()
+        };
+        let (mission, pass) = launched(&new, "schedule");
+        let text = opening(&mission, &pass);
+        assert!(
+            text.contains("Run it with agent build, model p/a#high."),
+            "{text}"
+        );
+        assert!(text.contains("Run it with model p/c#high."), "{text}");
+        assert_eq!(text.matches("Run it with").count(), 2);
+    }
+
+    #[test]
     fn an_unknown_role_or_playbook_still_gets_instructions() {
         let new = NewMission {
             playbook: "gone".into(),
             ..Default::default()
         };
-        let mission = Store::in_memory().unwrap().create(&new, 1).unwrap();
-        assert!(opening(&mission, None).contains("Session Mesh"));
+        let (mission, pass) = launched(&new, "schedule");
+        assert!(opening(&mission, &pass).contains("Session Mesh"));
         let text = assignment(&mission, &step("translator")).unwrap();
         assert!(text.contains("as translator."));
     }

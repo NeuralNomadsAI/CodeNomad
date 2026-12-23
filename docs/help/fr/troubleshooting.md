@@ -89,7 +89,7 @@ Pour un nettoyage annulé ou partiel, lisez sa progression/ses reçus avant une 
 
 ## Journaux et diagnostics sûrs {#diagnostics}
 
-1. Sur l’hôte, ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. La fenêtre affiche la fin du journal global de l’hôte d’exécution sélectionné (128 Kio au maximum). Choisissez **Actualiser** pour le relire.
+1. Ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. La fenêtre affiche la fin du journal global de l’hôte d’exécution sélectionné (128 Kio au maximum). Choisissez **Actualiser** pour le relire.
 2. Pour plus de détails, ouvrez **Niveau de logs OpenCode** dans **Paramètres → OpenCode**. Pour les journaux du serveur CodeNomad, voir les [options de ligne de commande](server.md#cli-reference).
 3. Ouvrez **Paramètres → Info → Diagnostics** et utilisez **Signaler un bug**, **Copier dans le presse-papiers** ou **Télécharger .txt**.
 

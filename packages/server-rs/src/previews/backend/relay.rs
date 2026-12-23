@@ -486,6 +486,9 @@ pub(super) async fn business(
     };
     let relay_timeout = if method == Method::POST && path == "/api/server/update" {
         Duration::from_secs(180)
+    } else if method == Method::POST && path.starts_with("/api/native-developer/") {
+        // A screenshot's upload can use its command's whole time; the window gives up at its end.
+        crate::host::native_parent::DEFAULT_DEADLINE
     } else {
         Duration::from_secs(30)
     };

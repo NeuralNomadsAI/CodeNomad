@@ -1,4 +1,4 @@
-use crate::model::{PauseReason, Turn};
+use crate::model::{PauseReason, Running, Turn};
 use sha2::{Digest, Sha256};
 
 /// Turns in a row without a started or settled attempt before the Mission pauses.
@@ -38,9 +38,9 @@ pub enum Move {
     Continue,
 }
 
-/// Decides the next move of a running Mission. `turn` is what the store holds for the observed stop, `stalled` the
-/// turns already sent without progress. A turn prepared for this stop overrides both: the user resumed from it.
-pub fn next_move(turn: Option<&Turn>, stalled: i64, seen: &Observed) -> Move {
+/// Decides the next move of a running Mission. `turn` is what the store holds for the observed stop. One prepared for
+/// this stop overrides the rest: the user resumed from it.
+pub fn next_move(turn: Option<&Turn>, run: &Running, seen: &Observed) -> Move {
     let Some(stop) = &seen.stop else {
         return Move::Wait;
     };
@@ -55,7 +55,9 @@ pub fn next_move(turn: Option<&Turn>, stalled: i64, seen: &Observed) -> Move {
         Move::Continue
     } else if stop.ending == Ending::Failed {
         Move::Pause(PauseReason::Failed)
-    } else if stalled >= STALLED {
+    } else if run.waits {
+        Move::Wait
+    } else if run.stalled >= STALLED {
         Move::Pause(PauseReason::Stalled)
     } else {
         Move::Continue
@@ -67,17 +69,25 @@ pub fn continue_text(stalled: i64) -> &'static str {
     if stalled >= 2 {
         "No step advanced. Change strategy, record concrete results, or end the Mission as failed, naming what is missing."
     } else {
-        "Continue the Mission from its current plan. Record the result of each step, and end the Mission when it is done."
+        "Read the Mission, then continue from its current plan. Record the result of each step, and end the Mission when it is done."
     }
 }
 
 /// Derived from the observed stop: whoever sees the same stop, before or after a crash, sends the same message.
 pub(crate) fn message_id(pass: &str, stop: &str) -> String {
-    let digest = Sha256::digest(format!("{pass}:{stop}"));
-    let hex: String = digest
+    format!("msg_{}", digest(&format!("{pass}:{stop}")))
+}
+
+/// The conversation created for a pass. OpenCode returns the existing one when asked for the same ID again.
+pub fn session_id(pass: &str) -> String {
+    format!("ses_{}", digest(pass))
+}
+
+fn digest(text: &str) -> String {
+    let digest = Sha256::digest(text);
+    digest
         .iter()
         .take(13)
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("msg_{hex}")
+        .collect()
 }

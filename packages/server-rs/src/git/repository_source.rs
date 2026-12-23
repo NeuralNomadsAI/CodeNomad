@@ -60,7 +60,7 @@ async fn discover(directory: &DiskPath) -> Value {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Provider {
     GitHub,

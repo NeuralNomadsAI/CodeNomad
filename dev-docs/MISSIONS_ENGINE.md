@@ -11,11 +11,16 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 | Notion | Meaning |
 |---|---|
 | Plan revision | Every step change opens one. An earlier revision stays readable. |
-| Step | Stable key, dependencies and a kind: a delegated task or a child Mission. A retired key never comes back. |
+| Step | Stable key, dependencies and a kind: a task for a subagent, or a sub-Mission. A retired key never comes back. |
 | Stage and round | The part of the work a step belongs to, and which time around the loop it is. Each round adds its own steps, with their own brief and result; parallel steps share a round. |
-| Pass | One execution. Its `cause` names the exact tick or event, which launches once. One pass per Mission can be open. |
+| Pass | One execution. Its `cause` names the exact tick, or the attempt of the parent, which launches once. One pass per Mission can be open. |
 | Attempt | One execution of one step, with the plan revision it followed. Once final, it never changes. |
 | Turn | A message owed to a coordinator, saved before it is sent. |
+| Rule | One line of the calendar: its dates, its conditions, its next launch and what the last one did. |
+
+`revision` moves with every visible change of a Mission, whatever table it touches (triggers in `schema.sql`). The application sends the one it read, and a decision taken from an older state is refused.
+
+A launch carries on from what the Mission already did. A launch by its calendar is `fresh`: it starts the whole plan again, except for work an earlier pass left open.
 
 Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
 
@@ -31,13 +36,39 @@ A Mission is its own workflow: steps and their dependencies are the nodes and li
 |---|---|
 | `read` | The Mission and the state of each step: `waiting`, `ready`, or the state of its latest attempt. With `step`, all its attempts in this pass. |
 | `plan` | Adds steps, changes the given fields of others, retires steps. One transaction: a refused change leaves nothing. |
-| `start` | Opens an attempt, once every step it waits for has succeeded, and returns the assignment of its subagent. Called again while it runs, it returns the same attempt and can name its conversation. |
+| `start` | Opens an attempt, once every step it waits for has succeeded, and returns the assignment of its subagent or launches its sub-Mission. Called again while it runs, it returns the same attempt and can name its conversation. |
 | `report` | Settles the open attempt. A repeated report is refused, so a lost answer never records twice. |
 | `finish` | Ends the pass. `completed` requires a final result for every step. |
 
 A paused agent can read, and report what it already did.
 
 `playbook.rs` writes the assignment, and the opening text of a coordinator, from the plugin's `playbooks.json`. Its own rules name only the tools above.
+
+## Sub-Missions
+
+A step with a playbook instead of a role is a sub-Mission: a Mission of its own, with its coordinator, its plan and its views. `plan` creates it from the title and the brief, with the agents and models of the parent unless the step names others. A Mission the user creates under a parent, or attaches to one, gets a step there too.
+
+`start` opens the attempt of the parent and the pass of the sub-Mission in one transaction. When that pass ends, its outcome and summary settle the attempt in the same transaction. In a fresh pass, the first attempt is fresh as well, all the way down.
+
+The parent gets no turn while a sub-Mission runs and nothing else is left to do. It is continued when one ends, or pauses because its agent was interrupted, failed or stalled. It can give one up by reporting its step `cancelled`, which stops it. A sub-Mission with its own calendar launches by itself: its parent neither starts nor waits for it.
+
+Pausing, stopping or ending a Mission does the same to the sub-Missions it launched, and resuming it resumes those that paused with it (`parent`), not those with a reason of their own. The conversations to interrupt are marked in that same change (`halt`), and the engine interrupts them at its next check, even after a restart.
+
+## Launching a pass
+
+The first turn of a pass is its opening: the objective, the playbook and its roles, with the agent and model chosen for each. It leaves before any other turn, whatever the state in which earlier work left the conversation.
+
+A Mission without a conversation gets one on its first launch. Its OpenCode ID derives from the pass, so a creation whose answer was lost returns the same conversation. The opening is saved before it is sent, like any turn, and an opening that was not confirmed is sent again under the same ID even if the conversation moved on.
+
+## The calendar
+
+`calendar.rs` in the crate computes dates in the shape the application uses: `cron` with a time zone, `every`, or `at` for a single launch. Launches missed while the server was stopped count once. When clocks go back, a `cron` time that happens twice counts once.
+
+`engine/calendar.rs` looks at the due rules every three seconds, apart from the turns of the agents. `store.tick` consumes a rule and opens the pass in one transaction, and its cause names the rule and its date, so a launch neither repeats nor disappears in a crash. A rule due while the Mission runs is skipped.
+
+`git/signals.rs` reads the conditions of a rule: files, a local or remote branch, the activity of a repository. The first look only sets the starting point. For a forge, the starting point is the forge's own clock; when more happened than four pages show, the Mission launches rather than lose an event. A condition that cannot be read leaves its starting point unchanged for the next look.
+
+Between two launches the Mission is `idle`. Suspending its calendar makes it `paused` without an open pass; resuming skips the dates missed since, except a single launch, which happens late. Once no launch remains, the Mission takes the result of its last pass.
 
 ## Continuing an agent
 
@@ -55,8 +86,18 @@ A paused agent can read, and report what it already did.
 
 `link.rs` gives the agent its tools. For the current directory of each conversation that coordinates an open pass, paused or not, the server opens a WebSocket to `GET /api/experimental/client-mcp` and answers MCP requests over it, under the name `missions`; OpenCode names the calling conversation in `_meta["ai.opencode/sessionID"]`. The tools appear for every conversation of the directory, and the server refuses the others. They disappear while the link is down: a turn waits until OpenCode has listed them, and the server links again before anything else after a restart or a move, for an agent in the middle of a turn. A directory whose worktree is being deleted is not linked.
 
+`open.rs` creates the conversation of a coordinator in the Mission's directory, or for a sub-Mission where the conversation of its parent is now, with the coordinator's agent and model, and allows Code Mode and the Mission tools in it.
+
 `direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. A Mission whose project is closed therefore waits. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
 
-A deleted coordinator conversation pauses the Mission.
+When the coordinator conversation was deleted, the pass fails and the next launch gets a new conversation.
+
+## For the application
+
+`engine/rpc.rs` answers the routes of the application with the methods and shapes of the plugin's RPC contract, so the same views show Missions of both engines. `document.rs` in the crate writes that shape. One server uses one engine: its own as soon as `missions.sqlite` exists, the plugin otherwise. While that file exists but is not open, Mission requests fail rather than reach the plugin.
+
+A pause is recorded before the conversation is interrupted and its background jobs are cancelled, so the engine sends nothing in between. A graceful pause only stops the next turns. Resume saves the turn owed for the interruption it caused. Deletion removes the record first; with `deleteManagedSessions`, only conversations created for the Mission are deleted.
+
+`changes.rs` publishes `rpc.codenomad.missions.changed` to every open window after each request and each check of the engine.
 
 `scripts/test-missions-engine-native.mjs` (`test:native:missions-engine`) exercises the server loop against a private OpenCode daemon while killing and restarting `codenomad-rs`.

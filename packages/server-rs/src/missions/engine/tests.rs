@@ -10,7 +10,9 @@ use axum::{
     http::{Method, StatusCode as Status},
     response::{IntoResponse, Response},
 };
-use codenomad_missions::{NewMission, PauseReason, Status as MissionStatus, Store, Trigger};
+use codenomad_missions::{
+    Execution, Model, NewMission, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id,
+};
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
@@ -20,8 +22,8 @@ use tokio_tungstenite::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::Engine;
-use crate::{App, Shared, Workspace, auth, opencode::Native};
+use super::{Engine, Record};
+use crate::{App, Shared, Workspace, auth, opencode::Native, shared::panic_guard::Lock};
 
 const SESSION: &str = "ses_coordinator";
 
@@ -30,6 +32,9 @@ struct Fake {
     directory: PathBuf,
     /// Where the conversation is now.
     place: Mutex<PathBuf>,
+    session: Mutex<String>,
+    /// Conversations asked for, in order.
+    created: Mutex<Vec<Value>>,
     /// ID and outcome of the latest `idle` message; `None` once the conversation is deleted.
     stop: Mutex<Option<(String, &'static str)>>,
     jobs: Mutex<Vec<Value>>,
@@ -40,6 +45,8 @@ struct Fake {
     lose_answer: Mutex<bool>,
     /// Held to keep OpenCode from listing the tools.
     unlisted: tokio::sync::Mutex<()>,
+    /// Requests to stop or delete a conversation or a job.
+    ended: Mutex<Vec<String>>,
     /// The tools socket, once OpenCode has listed the tools.
     tools: tokio::sync::Mutex<Option<ToolsSocket>>,
 }
@@ -83,15 +90,39 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     if path == "/api/experimental/client-mcp" {
         return attach(fake, request).await;
     }
+    if (&method, path.as_str()) == (&Method::POST, "/api/session") {
+        let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        *fake.session.lock().unwrap() = body["id"].as_str().unwrap().into();
+        fake.created.lock().unwrap().push(body.clone());
+        if std::mem::take(&mut *fake.lose_answer.lock().unwrap()) {
+            return Status::BAD_GATEWAY.into_response();
+        }
+        return ok(body);
+    }
+    if path == "/api/location" {
+        let project = json!({ "id": "prj", "canonical": fake.directory });
+        return Json(json!({ "directory": fake.directory, "project": project })).into_response();
+    }
+    if method == Method::DELETE || path.ends_with("/interrupt") || path.ends_with("/cancel") {
+        fake.ended.lock().unwrap().push(format!("{method} {path}"));
+        if path.ends_with("/interrupt") {
+            *fake.stop.lock().unwrap() = Some(("msg_user".into(), "interrupted"));
+        }
+        return ok(json!({}));
+    }
+    let session = fake.session.lock().unwrap().clone();
     let Some((stop, outcome)) = fake.stop.lock().unwrap().clone() else {
-        return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": SESSION })))
+        return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": session })))
             .into_response();
     };
-    let own = path.strip_prefix(&format!("/api/session/{SESSION}")).unwrap_or(&path).to_owned();
+    let own = path.strip_prefix(&format!("/api/session/{session}")).unwrap_or(&path).to_owned();
     match (method, own.as_str()) {
         (Method::GET, "") => {
-            ok(json!({ "id": SESSION, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() } }))
+            ok(json!({ "id": session, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
+                "tokens": { "input": 10, "output": 5 } }))
         }
+        (Method::GET, "/message") if stop.is_empty() => ok(json!([])),
         (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome }])),
         (Method::GET, "/inbox") => ok(json!([])),
         (Method::GET, "/api/session/active") => ok(json!({})),
@@ -131,19 +162,38 @@ struct Fixture {
     file: PathBuf,
 }
 
+fn reopen(file: &Path) -> Record {
+    Arc::new(Lock::new(Store::open(file).unwrap()))
+}
+
+/// A Mission whose coordinator already received its opening.
 async fn fixture(name: &str) -> Fixture {
+    let f = launched(name, NewMission { session: Some(SESSION.into()), ..Default::default() }).await;
+    let mut store = f.engine.store.lock().unwrap();
+    let pass = store.current_pass(&f.mission).unwrap().unwrap().id;
+    let opening = store.prepare_opening(&pass, SESSION, "start", 2).unwrap();
+    store.confirm_turn(&opening.message, 2).unwrap();
+    drop(store);
+    f
+}
+
+/// A Mission that was just launched.
+async fn launched(name: &str, new: NewMission) -> Fixture {
     let root = crate::shared::test_dir(name);
     let directory = root.join("workspace");
     std::fs::create_dir_all(&directory).unwrap();
     let fake = Arc::new(Fake {
         directory: directory.clone(),
         place: Mutex::new(directory.clone()),
+        session: Mutex::new(SESSION.into()),
+        created: Default::default(),
         stop: Mutex::new(Some(("msg_stop0".into(), "succeeded"))),
         jobs: Default::default(),
         accepted: Default::default(),
         sends: Default::default(),
         lose_answer: Default::default(),
         unlisted: Default::default(),
+        ended: Default::default(),
         tools: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -153,11 +203,14 @@ async fn fixture(name: &str) -> Fixture {
 
     let file = root.join(super::FILE);
     let mut store = Store::open(&file).unwrap();
-    let new = NewMission { session: Some(SESSION.into()), ..Default::default() };
+    let new = NewMission { directory: directory.to_str().unwrap().into(), ..new };
     let mission = store.create(&new, 1).unwrap().id;
     store.open_pass(&mission, &Trigger { kind: "manual".into(), cause: None }, 2).unwrap();
-    let engine = Engine::new(store, CancellationToken::new());
-    Fixture { app: app(&root, &directory, native), fake, engine, mission, file }
+    let record = Arc::new(Lock::new(store));
+    let app = app(&root, &directory, native);
+    assert!(app.missions.set(record.clone()).is_ok());
+    let engine = Engine::new(record, CancellationToken::new());
+    Fixture { app, fake, engine, mission, file }
 }
 
 fn app(root: &Path, directory: &Path, native: Native) -> Shared {
@@ -177,7 +230,7 @@ fn app(root: &Path, directory: &Path, native: Native) -> Shared {
     let settings =
         crate::settings::Settings::new(crate::settings::document::Location::resolve(config.to_str().unwrap()));
     let watches = crate::files::watch::Watches::new(tokio::sync::mpsc::channel(1).0);
-    let app = Arc::new(App::new(
+    let mut app = App::new(
         auth,
         0,
         root.into(),
@@ -189,7 +242,8 @@ fn app(root: &Path, directory: &Path, native: Native) -> Shared {
         Default::default(),
         None,
         watches,
-    ));
+    );
+    app.mission_reads = true;
     app.inner.lock().unwrap().workspaces.push(Workspace {
         id: uuid::Uuid::new_v4(),
         request_id: None,
@@ -204,7 +258,7 @@ fn app(root: &Path, directory: &Path, native: Native) -> Shared {
         updated_at: String::new(),
         temporary: None,
     });
-    app
+    Arc::new(app)
 }
 
 impl Fixture {
@@ -248,7 +302,7 @@ async fn each_stop_gets_one_turn_even_when_the_answer_is_lost_and_the_server_res
     assert_eq!(f.sends(), 1);
 
     // The agent already moved on: the restarted server must answer the new stop, never the old one again.
-    f.engine = Engine::new(Store::open(&f.file).unwrap(), CancellationToken::new());
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
     f.tick().await;
     f.stop("msg_stop1", "succeeded");
     f.tick().await;
@@ -277,7 +331,7 @@ async fn a_send_that_never_arrived_is_repeated_with_the_same_id() {
         store.turn(&pass, "msg_stop0").unwrap().unwrap()
     };
     assert_eq!(saved.sent, None);
-    f.engine = Engine::new(Store::open(&f.file).unwrap(), CancellationToken::new());
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
     f.tick().await;
     assert_eq!(f.fake.accepted.lock().unwrap().as_slice(), [saved.message]);
 }
@@ -301,12 +355,11 @@ async fn background_work_holds_the_turn() {
 #[tokio::test]
 async fn an_agent_that_cannot_go_on_pauses_the_mission() {
     for (name, outcome, reason) in [
-        ("interrupted", Some("interrupted"), PauseReason::Interrupted),
-        ("failed", Some("failed"), PauseReason::Failed),
-        ("gone", None, PauseReason::Gone),
+        ("interrupted", "interrupted", PauseReason::Interrupted),
+        ("failed", "failed", PauseReason::Failed),
     ] {
         let mut f = fixture(&format!("missions-engine-{name}")).await;
-        *f.fake.stop.lock().unwrap() = outcome.map(|outcome| ("msg_stop0".into(), outcome));
+        f.stop("msg_stop0", outcome);
         f.tick().await;
         f.tick().await;
         assert_eq!((f.sends(), f.state()), (0, (MissionStatus::Paused, Some(reason))), "{name}");
@@ -373,7 +426,7 @@ async fn a_paused_agent_keeps_its_tools_wherever_it_is() {
         let pass = store.current_pass(&f.mission).unwrap().unwrap().id;
         store.pause(&pass, PauseReason::User, None, 9).unwrap();
     }
-    f.engine = Engine::new(Store::open(&f.file).unwrap(), CancellationToken::new());
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
     let moved = f.fake.directory.with_file_name("moved");
     for place in [f.fake.directory.clone(), moved] {
         std::fs::create_dir_all(&place).unwrap();
@@ -385,4 +438,156 @@ async fn a_paused_agent_keeps_its_tools_wherever_it_is() {
         assert_eq!(read["structuredContent"]["id"], f.mission);
     }
     assert_eq!((f.engine.links.live.len(), f.sends()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_launch_creates_one_conversation_and_opens_it_once() {
+    let model = Model { provider: "p".into(), id: "m".into(), variant: None };
+    let coordinator = Execution { agent: None, model: Some(model) };
+    let new = NewMission {
+        title: "Title".into(),
+        objective: "OBJECTIVE".into(),
+        profiles: Profiles { coordinator, ..Default::default() },
+        ..Default::default()
+    };
+    let mut f = launched("missions-engine-launch", new).await;
+    // A new conversation has not stopped yet.
+    f.stop("", "");
+    *f.fake.lose_answer.lock().unwrap() = true;
+    f.tick().await;
+    assert_eq!((f.sends(), f.engine.held.len()), (0, 1));
+    // The server restarts, creates the same conversation, then loses the answer to the opening.
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
+    *f.fake.lose_answer.lock().unwrap() = false;
+    f.tick().await;
+    // Its tools come before its opening.
+    assert_eq!(f.sends(), 0);
+    f.tick().await;
+    f.tick().await;
+
+    let created = f.fake.created.lock().unwrap().clone();
+    let pass = f.engine.store.lock().unwrap().current_pass(&f.mission).unwrap().unwrap().id;
+    let session = session_id(&pass);
+    assert!(created.len() == 2 && created[0] == created[1], "{created:?}");
+    assert_eq!(created[0]["id"], session);
+    assert_eq!(created[0]["model"], json!({ "providerID": "p", "id": "m" }));
+    assert_eq!(created[0]["permissions"][1]["action"], "missions_read");
+    let sends = f.fake.sends.lock().unwrap().clone();
+    assert!(sends[0]["text"].as_str().unwrap().contains("OBJECTIVE"));
+    assert!(!sends[1]["text"].as_str().unwrap().contains("OBJECTIVE"));
+    let read = f.call(&session, "read", Value::Null).await;
+    assert_eq!(read["structuredContent"]["id"], f.mission);
+}
+
+/// The user launches a Mission from a conversation they just interrupted: that is not a reason to pause it.
+#[tokio::test]
+async fn an_earlier_interruption_does_not_stop_a_launch() {
+    let new = NewMission { session: Some(SESSION.into()), ..Default::default() };
+    let mut f = launched("missions-engine-reused", new).await;
+    f.stop("msg_stop0", "interrupted");
+    *f.fake.lose_answer.lock().unwrap() = true;
+    f.tick().await;
+    f.stop("msg_other", "interrupted");
+    f.tick().await;
+    assert!(f.fake.created.lock().unwrap().is_empty());
+    let accepted = f.fake.accepted.lock().unwrap().clone();
+    assert_eq!((f.sends(), accepted.len(), f.state().0), (2, 1, MissionStatus::Running));
+}
+
+#[tokio::test]
+async fn a_deleted_conversation_ends_the_pass_and_the_next_one_gets_a_new_one() {
+    let mut f = fixture("missions-engine-gone").await;
+    *f.fake.stop.lock().unwrap() = None;
+    f.tick().await;
+    let mut store = f.engine.store.lock().unwrap();
+    let mission = store.mission(&f.mission).unwrap();
+    assert_eq!((mission.status, mission.session), (MissionStatus::Failed, None));
+    store.open_pass(&f.mission, &Trigger { kind: "manual".into(), cause: None }, 9).unwrap();
+    drop(store);
+    f.stop("", "");
+    f.tick().await;
+    assert_eq!((f.fake.created.lock().unwrap().len(), f.sends()), (1, 1));
+}
+
+/// The routes of the application, over a Mission the server runs itself.
+#[tokio::test]
+async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() {
+    let mut f = fixture("missions-engine-application").await;
+    let window = f.app.inner.lock().unwrap().workspaces[0].id;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api/workspaces/{window}/missions", listener.local_addr().unwrap());
+    let routes = crate::missions::routes().with_state(f.app.clone());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let http = async |method: Method, path: String, body: Value| {
+        let reply = client.request(method, format!("{base}{path}")).json(&body).send().await.unwrap();
+        (reply.status(), reply.json::<Value>().await.unwrap())
+    };
+
+    let body = json!({ "objective": "OBJECTIVE", "start": true, "requestId": "req-1" });
+    let (status, created) = http(Method::POST, String::new(), body.clone()).await;
+    assert_eq!(status, Status::OK, "{created}");
+    let id = created["missionID"].as_str().unwrap().to_owned();
+    let session = created["coordinatorSessionId"].as_str().unwrap().to_owned();
+    // The window asks again after a lost answer: still one Mission.
+    let (_, again) = http(Method::POST, String::new(), body).await;
+    assert_eq!(again["missionID"], id);
+
+    // The Mission of the fixture is another project's: it is not shown, and cannot be read.
+    let (_, list) = http(Method::GET, "/v3".into(), json!({})).await;
+    assert_eq!(list["missions"].as_array().unwrap().len(), 1);
+    assert_eq!(http(Method::GET, format!("/v3/{}", f.mission), json!({})).await.0, Status::NOT_FOUND);
+
+    // Stopped before its conversation exists.
+    let body = json!({ "objective": "O", "start": true, "requestId": "req-early" });
+    let early = http(Method::POST, String::new(), body).await.1;
+    let read = http(Method::GET, format!("/v3/{}", early["missionID"].as_str().unwrap()), json!({})).await.1;
+    let body = json!({ "requestId": "req-early-stop", "action": "stop", "expectedRevision": read["mission"]["revision"] });
+    let (status, stopped) = http(Method::POST, format!("/{}/control", early["missionID"].as_str().unwrap()), body).await;
+    assert_eq!((status, &stopped["mission"]["coordinatorSessionId"]), (Status::OK, &early["coordinatorSessionId"]), "{stopped}");
+
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
+    f.stop("", "");
+    f.tick().await;
+    assert_eq!((f.fake.created.lock().unwrap()[0]["id"].as_str(), f.sends()), (Some(session.as_str()), 1));
+    let step = json!({ "key": "a", "title": "A", "role": "r", "brief": "BRIEF" });
+    f.call(&session, "plan", json!({ "set": [step] })).await;
+    f.call(&session, "start", json!({ "step": "a" })).await;
+
+    let read = async || http(Method::GET, format!("/v3/{id}"), json!({})).await.1["mission"].clone();
+    let mission = read().await;
+    let node = &mission["nodes"][0];
+    assert_eq!((&node["status"], &node["brief"], &mission["sessionID"]), (&json!("running"), &json!("BRIEF"), &json!(session)));
+    let control = async |action: &str, revision: &Value| {
+        let body = json!({ "requestId": format!("req-{action}"), "action": action, "expectedRevision": revision });
+        http(Method::POST, format!("/{id}/control"), body).await
+    };
+    let (status, stale) = control("pause", &json!(1)).await;
+    assert_eq!((status, &stale["code"]), (Status::CONFLICT, &json!("revision-conflict")));
+
+    f.fake.jobs.lock().unwrap().push(json!({ "id": "job_1", "status": "running" }));
+    let (status, paused) = control("pause", &mission["revision"]).await;
+    assert_eq!((status, &paused["mission"]["runState"]), (Status::OK, &json!("paused")), "{paused}");
+    let ended = f.fake.ended.lock().unwrap().clone();
+    let expected = [format!("POST /api/session/{session}/interrupt"), "POST /api/experimental/job/job_1/cancel".into()];
+    assert_eq!(ended, expected);
+    f.fake.jobs.lock().unwrap().clear();
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+
+    // The interruption came from the pause: resuming must not stop on it.
+    let (status, resumed) = control("resume", &paused["mission"]["revision"]).await;
+    assert_eq!((status, &resumed["mission"]["runState"]), (Status::OK, &json!("running")), "{resumed}");
+    f.tick().await;
+    assert_eq!(f.sends(), 2);
+
+    let (status, edited) = http(Method::PATCH, format!("/{id}"), json!({ "title": "New" })).await;
+    assert_eq!((status, &edited["mission"]["title"]), (Status::OK, &json!("New")), "{edited}");
+    let (status, stopped) = control("stop", &edited["mission"]["revision"]).await;
+    assert_eq!((status, &stopped["mission"]["status"]), (Status::OK, &json!("stopped")), "{stopped}");
+    let body = json!({ "requestId": "req-delete", "expectedRevision": stopped["mission"]["revision"], "deleteManagedSessions": true });
+    let (status, deleted) = http(Method::DELETE, format!("/{id}"), body).await;
+    assert_eq!((status, &deleted["affectedIDs"]), (Status::OK, &json!([id])), "{deleted}");
+    assert_eq!(f.fake.ended.lock().unwrap().last().unwrap(), &format!("DELETE /api/session/{session}"));
+    assert_eq!(http(Method::GET, format!("/v3/{id}"), json!({})).await.0, Status::NOT_FOUND);
 }

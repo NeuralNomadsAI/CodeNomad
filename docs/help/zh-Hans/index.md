@@ -43,7 +43,7 @@ codenomad-rs serve --generate-token
 | 项目、对话、文件和历史记录 | 后端的文件夹和原生会话 | 所连接服务器的文件夹和会话 | 主机授权的工作区界面（Android 使用系统文件选择器处理附件和保存文件） |
 | 设置与窗口 | 原生设置窗口及多个桌面窗口 | 内嵌设置 | 移动端和网页端使用内嵌设置；桌面应用使用原生窗口 |
 | 会话浏览器预览 | Windows、macOS 和 Linux 上的原生 WebView（WebView2、WKWebView、WebKitGTK） | 支持时使用 iframe | Android 应用中使用 Android WebView；主机允许网页预览时在浏览器中使用 iframe |
-| 原生桌面/浏览器自动化 | 所拥有的本地窗口和预览 | 不能代替原生桌面自动化 | 主机专用自动化端点不可用 |
+| 原生桌面/浏览器自动化 | 已打开的窗口和预览，包括连接到服务器的其他电脑上的窗口 | 不能代替原生桌面自动化 | 已配对电脑上的桌面应用窗口；手机和浏览器无法自动化 |
 | 认证 | 本地初始化或密码会话 | 通过主机回环连接使用密码；其他设备使用[直接 HTTPS 配对](remote-control.md#direct-https) | 通过远程控制或直接 HTTPS [使用链接或二维码配对](mobile.md#connect) |
 | 安装和更新 | 支持签名应用内更新的原生应用 | 由 `codenomad-rs` 提供的网页应用 | 支持应用内更新的 Android `arm64` APK、侧载的 iPhone/iPad 应用或移动浏览器 |
 

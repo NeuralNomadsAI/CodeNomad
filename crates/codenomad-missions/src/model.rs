@@ -1,5 +1,7 @@
+use crate::calendar::Rule;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,13 +25,32 @@ pub struct Mission {
     pub objective: String,
     pub notes: String,
     pub playbook: String,
-    /// The coordinator conversation.
+    pub profiles: Profiles,
+    /// Where a new coordinator conversation starts. The conversation can move later.
+    pub directory: String,
+    /// The coordinator conversation. The first launch creates it when the Mission has none.
     pub session: Option<String>,
     pub status: Status,
     /// Current plan revision; 0 before the first step.
     pub plan: i64,
+    pub revision: i64,
     pub created: i64,
     pub updated: i64,
+}
+
+/// What the user changes in a Mission. What is absent stays.
+#[derive(Clone, Debug, Default)]
+pub struct Edit {
+    pub title: Option<String>,
+    pub objective: Option<String>,
+    pub notes: Option<String>,
+    pub playbook: Option<String>,
+    pub profiles: Option<Profiles>,
+    pub calendar: Option<Vec<Rule>>,
+    /// Suspends the calendar, or resumes it.
+    pub suspended: Option<bool>,
+    /// Makes it a part of another Mission, or of none.
+    pub parent: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -40,7 +61,37 @@ pub struct NewMission {
     pub objective: String,
     pub notes: String,
     pub playbook: String,
+    pub profiles: Profiles,
+    pub directory: String,
     pub session: Option<String>,
+    pub calendar: Vec<Rule>,
+}
+
+/// The agent and model of the coordinator and of each role. What is absent keeps OpenCode's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profiles {
+    #[serde(default)]
+    pub coordinator: Execution,
+    #[serde(default)]
+    pub roles: BTreeMap<String, Execution>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Execution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Model>,
+}
+
+/// In OpenCode's own shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    #[serde(rename = "providerID")]
+    pub provider: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +148,10 @@ pub struct Pass {
     pub ended: Option<i64>,
     pub outcome: Option<PassOutcome>,
     pub summary: Option<String>,
+    /// What the calendar adds to the opening.
+    pub note: Option<String>,
+    /// Does the whole plan again, whatever earlier passes did.
+    pub fresh: bool,
     /// Why the pass is paused.
     pub paused: Option<PauseReason>,
 }
@@ -106,24 +161,30 @@ pub struct Pass {
 pub enum PauseReason {
     /// The user paused the Mission.
     User,
+    /// The user paused it and let the work under way finish.
+    Graceful,
+    /// The Mission it is a part of was paused, and resumes it.
+    Parent,
     /// The agent was interrupted: only the user resumes it.
     Interrupted,
     /// The agent's last turn failed.
     Failed,
     /// Several turns in a row started and settled nothing.
     Stalled,
-    /// The coordinator conversation no longer exists.
-    Gone,
 }
 
-/// A running Mission and the conversation that drives it.
+/// A running Mission and the conversation that drives it, once it has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
     pub mission: String,
     pub pass: String,
-    pub session: String,
+    pub session: Option<String>,
+    /// The coordinator received the opening of this pass.
+    pub opened: bool,
     /// Turns sent since the pass last started or settled an attempt, or was resumed.
     pub stalled: i64,
+    /// Only its sub-Missions can move it on.
+    pub waits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

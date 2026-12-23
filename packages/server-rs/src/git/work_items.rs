@@ -1,6 +1,6 @@
 //! Read-only views of issues and pull requests in the checkout's forge repository.
 mod branches;
-mod transport;
+pub(super) mod transport;
 
 use super::repository_source::{self, Provider, Repository};
 use serde::{Deserialize, Serialize};

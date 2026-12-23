@@ -14,8 +14,6 @@ use subtle::ConstantTimeEq;
 use super::{Auth, Principal, TOKEN_TTL, found, random_id};
 use crate::{Error, Shared, error};
 
-pub const SHUTDOWN_PATH: &str = "/api/host/shutdown";
-
 pub(super) struct AttachToken {
     secret: String,
     runtime_path: PathBuf,

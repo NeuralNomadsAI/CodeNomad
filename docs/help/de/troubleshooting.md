@@ -89,7 +89,7 @@ Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiter
 
 ## Logs und sichere Diagnosen {#diagnostics}
 
-1. Öffnen Sie auf dem Host **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
+1. Öffnen Sie **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
 2. Für mehr Details öffnen Sie **OpenCode Log-Level** unter **Einstellungen → OpenCode**. Zur Serverprotokollierung siehe [CLI-Referenz](server.md#cli-reference).
 3. Öffnen Sie **Einstellungen → Info → Diagnose** und verwenden Sie **Fehler melden**, **In Zwischenablage kopieren** oder **.txt herunterladen**.
 

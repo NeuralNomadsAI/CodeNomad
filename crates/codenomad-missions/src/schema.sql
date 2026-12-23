@@ -6,9 +6,13 @@ CREATE TABLE mission (
   objective TEXT NOT NULL,
   notes TEXT NOT NULL,
   playbook TEXT NOT NULL,
+  profiles TEXT NOT NULL,
+  directory TEXT NOT NULL,
   session TEXT,
   status TEXT NOT NULL,
   plan INTEGER NOT NULL DEFAULT 0,
+  -- Moves with every visible change, whatever table it touches.
+  revision INTEGER NOT NULL DEFAULT 1,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 ) STRICT;
@@ -21,6 +25,7 @@ CREATE TABLE step (
   key TEXT NOT NULL,
   plan INTEGER NOT NULL,
   spec TEXT,
+  at INTEGER NOT NULL,
   PRIMARY KEY (mission, key, plan)
 ) STRICT, WITHOUT ROWID;
 
@@ -34,8 +39,14 @@ CREATE TABLE pass (
   ended INTEGER,
   outcome TEXT,
   summary TEXT,
+  -- What the calendar adds to the opening.
+  note TEXT,
+  -- Does the whole plan again, whatever earlier passes did.
+  fresh INTEGER NOT NULL DEFAULT 0,
   paused TEXT,
   resumed INTEGER,
+  -- It stopped with another Mission: its conversation still has to be interrupted.
+  halt INTEGER NOT NULL DEFAULT 0,
   UNIQUE (mission, number),
   UNIQUE (mission, trigger_kind, cause)
 ) STRICT;
@@ -69,5 +80,39 @@ CREATE TABLE turn (
   sent INTEGER
 ) STRICT;
 CREATE INDEX turn_pass ON turn(pass, prepared);
+
+CREATE TABLE rule (
+  id INTEGER PRIMARY KEY,
+  mission TEXT NOT NULL REFERENCES mission(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  spec TEXT NOT NULL,
+  -- The next launch. NULL once none remains.
+  due INTEGER,
+  -- What the conditions showed at the last look.
+  seen TEXT NOT NULL,
+  ticks INTEGER NOT NULL DEFAULT 0,
+  last INTEGER,
+  outcome TEXT,
+  pass TEXT,
+  UNIQUE (mission, key)
+) STRICT;
+CREATE INDEX rule_due ON rule(due) WHERE due IS NOT NULL;
+
+CREATE TRIGGER mission_changed AFTER UPDATE OF parent, title, objective, notes, playbook, profiles, session, status, plan ON mission
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.id; END;
+CREATE TRIGGER pass_changed AFTER UPDATE OF ended, paused, resumed ON pass
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.mission; END;
+CREATE TRIGGER attempt_opened AFTER INSERT ON attempt
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = (SELECT mission FROM pass WHERE id = NEW.pass); END;
+CREATE TRIGGER attempt_changed AFTER UPDATE ON attempt
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = (SELECT mission FROM pass WHERE id = NEW.pass); END;
+
+CREATE TRIGGER rule_added AFTER INSERT ON rule
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.mission; END;
+CREATE TRIGGER rule_changed AFTER UPDATE ON rule
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.mission; END;
+CREATE TRIGGER rule_removed AFTER DELETE ON rule
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = OLD.mission; END;
 
 PRAGMA user_version = 1;

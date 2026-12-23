@@ -161,6 +161,7 @@ fn same_or_materialized_target(intent: &LifecycleTarget, source: &LifecycleTarge
             && intent.project == source.project
             && intent.canonical == source.canonical
             && intent.coordinator_location == source.coordinator_location
+            // Its conversation was created since, or is gone.
             && intent.coordinator.starts_with("pending:")
-            && !source.coordinator.starts_with("pending:"))
+                != source.coordinator.starts_with("pending:"))
 }

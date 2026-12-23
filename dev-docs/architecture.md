@@ -61,7 +61,8 @@ stops the server. OpenCode runs as a separate service and survives both.
    can read the token. If the server refuses it, the window attaches without a
    session and asks for the password. Version changes, updates and **Quit
    Completely** use the same token to stop the server through
-   `POST /api/host/shutdown`.
+   `POST /api/host/shutdown`. Any signed-in client can call that route, paired
+   devices and servers included.
 5. The `(Backend, LocalHost)` pair reaches
    [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
    The launcher sets up the connection and requests metadata and projects. If
@@ -83,7 +84,7 @@ that stops with its owner.
 
 - **CodeNomad `/api/*`** owns project/worktree lifecycle, filesystem and Git operations, configuration/state, permission mode, pending-request recovery, previews, SideCars, speech and Remote Control. Route families are registered in `packages/server-rs/src/main.rs`; each domain validates its own requests.
 - **Native `/workspaces/:id/instance/api/*`** is an explicit method/path allowlist (`packages/server-rs/src/opencode/allowlist.txt`). The [proxy](../packages/server-rs/src/opencode_proxy/) supplies shared-service authentication, validates prompt files and selectors, and checks session location against the selected workspace and live linked checkouts. Admission and forwarding retain the same daemon connection. Review every upstream addition before exposing it.
-- **Desktop automation** uses the token-authenticated local bridge in `packages/server-rs/src/automation/`, with project/session ownership checks and a channel to the desktop process for host operations: an authenticated loopback long poll (`automation/developer/channel.rs`) for the desktop server, or `host/native_parent.rs` for a child backend.
+- **Desktop automation** uses the token-authenticated local bridge in `packages/server-rs/src/automation/`, with project/session ownership checks and a channel to the desktop process for host operations: an authenticated long poll per attached window (`automation/developer/{windows,channel}.rs`), from the server's PC or a connected computer, or `host/native_parent.rs` for a child backend.
 - **Remote ingress** pairs devices on an admissible direct HTTPS origin or through OpenTunnel (`packages/server-rs/src/auth/remote.rs`, `remote_control/`). The gate uses `route_path` to validate and interpret the target before applying its origin, device and method/path policy. Keep the route decision on the validated path. A revoked device loses its bound sockets; the reviewed server-device catalogue and host-only paths remain separate. Headless `serve --remote-control` starts or resumes the tunnel under the owner lease. The `pair` CLI uses the private loopback route in `packages/server-rs/src/remote_control/cli_pair.rs`.
 - **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_UX.md#conversation-permissions).
 

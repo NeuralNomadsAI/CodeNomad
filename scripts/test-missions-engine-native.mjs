@@ -1,6 +1,6 @@
 // The Rust Missions engine against a real OpenCode: the server is killed again and again, around deliveries and at
-// random moments. Each stop of the agent must still get exactly one turn, and an agent that works with the Mission tools
-// must still do each step once.
+// random moments. Missions start and are controlled through the routes of the application. Each stop of the agent must
+// still get exactly one turn, and an agent that works with the Mission tools must still do each step once.
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
 import { mkdirSync, readFileSync } from "node:fs"
@@ -35,11 +35,23 @@ const at = state => m.steps.find(step => step.state === state)?.key
 if (at("running")) return "OK " + (await tools.missions.report({ step: at("running"), state: "succeeded", summary: "Done" })).state
 if (at("ready")) return "OK " + (await tools.missions.start({ step: at("ready") })).state
 return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "Done" })).status`
+// A parent that leaves its only step to a sub-Mission, and ends its turn while that one runs.
+const parent = `const m = await tools.missions.read({})
+const step = m.steps[0]
+if (!step) {
+  await tools.missions.plan({ set: [{ key: "part", title: "PART", brief: "MODE_PART_END", playbook: "custom" }] })
+  await tools.missions.start({ step: "part" })
+  return "OK started"
+}
+if (step.state === "running") return "OK waiting"
+return "OK " + (await tools.missions.finish({ outcome: "completed", summary: step.attempt.summary })).status`
+const codes = { WORK: work, PARENT: parent, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
 let toolCalls = 0, toolErrors = 0, lastToolError = ""
 
 await withCodenomadRs({
   cli: process.argv[2],
   deferBackend: true,
+  missions: true,
   prepare: () => ({ update: "disable", snapshots: false }),
   observeNativeRequest(method, route) {
     if (method !== "POST" || !route.endsWith("/synthetic")) return
@@ -55,21 +67,24 @@ await withCodenomadRs({
       response.end('{"error":{"message":"fixture failure","type":"fixture_error"}}')
       return
     }
-    if (mode === "WORK") {
+    if (mode === "PART" && calls.get(mode) === 1) {
+      await new Promise(resolve => response.once("close", resolve))
+      return { role: "assistant", content: "" }
+    }
+    if (codes[mode]) {
       const last = request.messages.at(-1)
       const result = last.role === "tool" ? JSON.stringify(last.content) : ""
       if (result.includes("OK ")) return { role: "assistant", content: "Turn done" }
       // The server is down or its tools are not back yet: try again.
       if (result) { toolErrors++; lastToolError = result; await delay(500) }
       return { role: "assistant", tool_calls: [{ index: 0, id: `call_${++toolCalls}`, type: "function",
-        function: { name: "execute", arguments: JSON.stringify({ code: work }) } }] }
+        function: { name: "execute", arguments: JSON.stringify({ code: codes[mode] }) } }] }
     }
     if (mode === "STOP") await new Promise(resolve => response.once("close", resolve))
     else await delay(400)
     return { role: "assistant", content: `Turn ${calls.get(mode)}` }
   },
 }, async fixture => {
-  const location = { directory: fixture.root }
   const data = path.join(fixture.root, "identity.data")
   mkdirSync(data, { recursive: true })
   const db = new Database(path.join(data, "missions.sqlite"), { create: true })
@@ -78,25 +93,35 @@ await withCodenomadRs({
   db.exec("BEGIN IMMEDIATE"); db.exec(schema); db.exec("COMMIT")
   backend = await fixture.startBackend()
   assert.equal(backend.data, data)
-  await backend.openWorkspace()
-  const start = async mode => {
-    const session = await fixture.client.session.create({ location, model })
-    await fixture.client.session.prompt({ sessionID: session.id, text: `MODE_${mode}_END` })
-    const now = Date.now()
-    db.query(`INSERT INTO mission (id, project, title, objective, notes, playbook, session, status, created, updated)
-      VALUES (?1, 'p', ?1, '', '', '', ?2, 'running', ?3, ?3)`).run(`msn_${mode}`, session.id, now)
-    db.query("INSERT INTO pass (id, mission, number, trigger_kind, started) VALUES (?1, ?2, 1, 'manual', ?3)")
-      .run(`run_${mode}`, `msn_${mode}`, now)
-    return session.id
+  let workspace = (await backend.openWorkspace()).id
+  const ids = {}
+  const call = async (method, route, body) => {
+    const reply = await backend.fetch(`/api/workspaces/${workspace}/missions${route}`, {
+      method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    const answer = await reply.text()
+    assert(reply.ok, `${method} ${route}: ${reply.status} ${answer}`)
+    return JSON.parse(answer)
   }
-  const paused = mode => db.query("SELECT paused FROM pass WHERE id = ?1").get(`run_${mode}`).paused
+  const start = async mode => {
+    const body = { title: mode, objective: `MODE_${mode}_END`, profiles: { coordinator: { model } }, start: true, requestId: `req-${mode}` }
+    const created = await call("POST", "", body)
+    ids[mode] = created.missionID
+    return created.coordinatorSessionId
+  }
+  const read = async mode => (await call("GET", `/v3/${ids[mode]}`)).mission
+  const control = async (mode, action) => {
+    const { revision } = await read(mode)
+    return call("POST", `/${ids[mode]}/control`, { requestId: `${action}-${mode}`, action, expectedRevision: revision })
+  }
+  const paused = mode => db.query("SELECT paused FROM pass WHERE mission = ?1").get(ids[mode]).paused
   const turns = async sessionID => (await (await fixture.fetchNative(
     `/api/session/${sessionID}/message?type=synthetic&limit=100&order=asc`)).json()).data
   const restart = async () => {
     await killTask
     killTask = undefined
     backend = await backend.restart()
-    await backend.openWorkspace()
+    workspace = (await backend.openWorkspace()).id
     dead = false
   }
 
@@ -113,19 +138,22 @@ await withCodenomadRs({
   if (dead) await restart()
   killOnSend = 0
   const delivered = await turns(killed)
-  const unconfirmed = db.query("SELECT count(*) AS n FROM turn WHERE pass = 'run_KILL' AND sent IS NULL").get().n
+  const sessions = (await (await fixture.fetchNative("/api/session?limit=100")).json()).data
+  assert.equal(sessions.filter(session => session.title === "KILL").length, 1, "One conversation per launch")
+  const unconfirmed = db.query("SELECT count(*) AS n FROM turn WHERE sent IS NULL").get().n
   assert.equal(paused("KILL"), "stalled")
   assert.equal(sendKills, 2, "Expected both in-flight send kills to fire")
   assert.equal(new Set(delivered.map(turn => turn.id)).size, delivered.length)
   // A turn whose answer was lost stays unconfirmed and does not count as stalled.
   assert(unconfirmed <= sendKills + kills, `${unconfirmed} unconfirmed after ${sendKills + kills} kills`)
   assert(delivered.length >= 5 && delivered.length <= 5 + unconfirmed, `${delivered.length} turns (${unconfirmed} unconfirmed)`)
-  assert.equal(calls.get("KILL"), delivered.length + 1, "One model call per turn, plus the first prompt")
-  assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => "msn_KILL"))
+  assert.equal(calls.get("KILL"), delivered.length, "One model call per turn")
+  assert.equal(delivered.filter(turn => turn.text.includes("MODE_KILL_END")).length, 1, "One opening")
+  assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => ids.KILL))
   console.log(`PASS ${kills} random kills and ${sendKills} during a send: ${sends} sends, ${delivered.length} turns, none lost or repeated`)
 
   await start("WORK")
-  const status = () => db.query("SELECT status FROM mission WHERE id = 'msn_WORK'").get().status
+  const status = () => db.query("SELECT status FROM mission WHERE id = ?1").get(ids.WORK).status
   kills = 0
   const workEnd = Date.now() + 240_000
   while (status() === "running") {
@@ -140,6 +168,9 @@ await withCodenomadRs({
   const ended = calls.get("WORK")
   await delay(7_000, undefined, { signal: fixture.signal })
   assert.equal(calls.get("WORK"), ended, "A finished Mission gets no turn")
+  const done = await read("WORK")
+  assert.deepEqual([done.status, done.nodes.map(node => [node.key, node.status, node.stage])],
+    ["completed", [["review", "completed", "review"], ["fix", "completed", "fix"]]])
   console.log(`PASS a Mission planned, done and ended with its tools across ${kills} kills: ${toolCalls} calls, ${toolErrors} retried`)
 
   const interrupted = await start("STOP")
@@ -148,8 +179,46 @@ await withCodenomadRs({
   const failed = await start("FAIL")
   await until(() => paused("STOP") && paused("FAIL"), "both pauses", 30_000, fixture.signal)
   assert.deepEqual([paused("STOP"), paused("FAIL")], ["interrupted", "failed"])
-  assert.deepEqual([await turns(interrupted), await turns(failed)], [[], []])
-  console.log("PASS an interrupted or failed agent pauses its Mission and gets no turn")
+  assert.deepEqual([(await turns(interrupted)).length, (await turns(failed)).length], [1, 1])
+  console.log("PASS an interrupted or failed agent pauses its Mission and gets no other turn")
+
+  await control("STOP", "resume")
+  await until(() => calls.get("STOP") === 2, "the turn after the resume", 30_000, fixture.signal)
+  const { mission } = await control("STOP", "pause")
+  assert.equal(mission.runState, "paused")
+  const active = async () => (await (await fixture.fetchNative("/api/session/active")).json()).data
+  await until(async () => !(interrupted in await active()), "the interruption", 15_000, fixture.signal)
+  await delay(7_000, undefined, { signal: fixture.signal })
+  assert.deepEqual([paused("STOP"), calls.get("STOP")], ["user", 2])
+  await call("DELETE", `/${ids.STOP}`, { requestId: "delete-STOP", expectedRevision: (await read("STOP")).revision, deleteManagedSessions: true })
+  assert.equal((await fixture.fetchNative(`/api/session/${interrupted}`)).status, 404)
+  const { missions } = await call("GET", "/v3")
+  assert.deepEqual(missions.map(item => item.mission.title).sort(), ["FAIL", "KILL", "WORK"])
+  console.log("PASS the application resumes, pauses and deletes a Mission with its conversation")
+
+  // The server dies between the pause of the parent and the interruption of its part.
+  const above = await start("PARENT")
+  await until(() => calls.get("PART"), "the sub-Mission", 60_000, fixture.signal)
+  const part = db.query("SELECT id, session FROM mission WHERE parent = ?1").get(ids.PARENT)
+  await until(async () => !(above in await active()), "the end of the parent's turn", 30_000, fixture.signal)
+  await delay(7_000, undefined, { signal: fixture.signal })
+  assert.equal((await turns(above)).length, 1, "A parent that waits gets no turn")
+  await control("PARENT", "pause")
+  kill()
+  await restart()
+  await until(async () => !(part.session in await active()), "the interruption of the part", 30_000, fixture.signal)
+  assert.equal(db.query("SELECT paused FROM pass WHERE mission = ?1").get(part.id).paused, "parent")
+  await control("PARENT", "resume")
+  const statusOf = id => db.query("SELECT status FROM mission WHERE id = ?1").get(id).status
+  await until(() => statusOf(ids.PARENT) === "completed", "the result of the parent", 90_000, fixture.signal)
+  assert.equal(statusOf(part.id), "completed")
+  const told = await read("PARENT")
+  assert.deepEqual([told.summary, told.nodes[0].status, told.nodes[0].childMissionID, told.nodes[0].sessionID],
+    ["RESULT", "completed", part.id, part.session])
+  const parentTurns = (await turns(above)).length
+  assert(parentTurns <= 3, `${parentTurns} turns for the parent`)
+  assert.equal((await turns(part.session)).length, 2)
+  console.log("PASS a sub-Mission pauses and resumes with its parent, then gives it its result")
   } finally {
     killOnSend = 0
     try {

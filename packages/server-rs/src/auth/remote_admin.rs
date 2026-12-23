@@ -15,6 +15,9 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     {
         return false;
     }
+    if path == crate::service::SHUTDOWN_PATH && *method == Method::POST {
+        return false;
+    }
     // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
     if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
         return false;
@@ -26,7 +29,6 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
             | "/api/auth/token"
             | "/api/auth/password"
             | "/api/auth/logout"
-            | "/api/opencode/logs"
             | "/api/server/update"
             | "/api/server/restart"
     ) || (path.starts_with("/api/auth/") && path != "/api/auth/status")
@@ -37,7 +39,6 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
         "/auth/",
         "/api/backends/",
         "/api/host/",
-        "/api/native-developer/",
         "/api/remote-control/",
         "/api/remote-proxy/",
         "/api/remote-servers/",
@@ -73,7 +74,6 @@ mod tests {
     fn server_admin_routes_stay_host_only_for_browsers_and_exclude_tunnel_controls() {
         let valid_device = "/api/remote-control/devices/00000000-0000-0000-0000-000000000001";
         for (method, path) in [
-            (Method::GET, "/api/opencode/logs"),
             (Method::GET, "/api/remote-control/devices"),
             (Method::DELETE, valid_device),
             (Method::PATCH, valid_device),
@@ -94,15 +94,18 @@ mod tests {
             (Method::DELETE, "/api/remote-control/devices/not-a-uuid"),
             (Method::GET, "/api/servers"),
             (Method::GET, "/api/server/restart"),
-            (Method::POST, "/api/host/shutdown"),
             (Method::GET, "/api/native-developer/channel"),
             (Method::DELETE, "/api/native-developer/channel"),
         ] {
             assert!(!is_server_admin_route(&method, path), "{method} {path} must not be server-admin");
         }
-        assert!(is_host_only_path("/api/host/shutdown", &Method::POST));
-        assert!(is_host_only_path("/api/native-developer/channel", &Method::GET));
-        assert!(is_host_only_path("/api/native-developer/channel", &Method::DELETE));
+        for method in [Method::GET, Method::DELETE] {
+            assert!(!is_host_only_path("/api/native-developer/channel", &method));
+            assert!(remote::in_catalog(&method, "/api/native-developer/channel"));
+        }
+        // Any signed-in device or server can stop this one.
+        assert!(!is_host_only_path("/api/host/shutdown", &Method::POST));
+        assert!(remote::in_catalog(&Method::POST, "/api/host/shutdown"));
     }
 
     #[tokio::test]
@@ -267,7 +270,6 @@ mod tests {
             (Method::GET, "/api/server/update"),
             (Method::POST, "/api/server/update"),
             (Method::POST, "/api/server/restart"),
-            (Method::GET, "/api/opencode/logs"),
         ] {
             let denied = client
                 .request(method.clone(), format!("{brw_base}{path}"))

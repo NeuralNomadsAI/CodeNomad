@@ -1,5 +1,9 @@
 //! What a coordinator can do to the Mission its conversation drives, and the tools that describe it.
-use crate::{model::*, playbook::assignment, store::*};
+use crate::{
+    model::*,
+    playbook::{assignment, ids},
+    store::*,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -60,24 +64,43 @@ pub struct StepChange {
     round: Option<u32>,
     role: Option<String>,
     brief: Option<String>,
+    playbook: Option<String>,
+    profiles: Option<Profiles>,
 }
 
 impl StepChange {
-    fn apply(self, current: Option<&Step>) -> Result<Step> {
+    /// The step, and what changes in the sub-Mission that does it.
+    fn apply(self, current: Option<&Step>) -> Result<(Step, Option<Edit>)> {
+        let sub_mission = match current {
+            Some(step) => matches!(step.kind, StepKind::Mission { .. }),
+            None => self.playbook.is_some(),
+        };
+        if sub_mission && self.role.is_some()
+            || !sub_mission && (self.playbook.is_some() || self.profiles.is_some())
+        {
+            return Err(Error::Conflict(format!(
+                "Step {} has either a role, or a playbook when a sub-Mission does it. To switch, retire it and add another one",
+                self.key
+            )));
+        }
+        let part = sub_mission.then(|| Edit {
+            title: self.title.clone(),
+            objective: self.brief.clone(),
+            playbook: self.playbook.clone(),
+            profiles: self.profiles.clone(),
+            ..Default::default()
+        });
         let missing = |field| {
             Error::Conflict(format!(
-                "New step {} needs a title, a role and a brief: {field} is missing",
+                "New step {} needs a title, a brief, and a role or a playbook: {field} is missing",
                 self.key
             ))
         };
         let kind = match current.map(|step| &step.kind) {
-            Some(StepKind::Mission { .. }) if self.role.is_some() || self.brief.is_some() => {
-                return Err(Error::Conflict(format!(
-                    "Step {} is a child Mission: it has no role or brief",
-                    self.key
-                )));
-            }
             Some(child @ StepKind::Mission { .. }) => child.clone(),
+            None if sub_mission && self.brief.is_none() => return Err(missing("brief")),
+            // Creating it gives the ID.
+            None if sub_mission => StepKind::Mission { id: String::new() },
             Some(StepKind::Task { role, brief }) => StepKind::Task {
                 role: self.role.unwrap_or_else(|| role.clone()),
                 brief: self.brief.unwrap_or_else(|| brief.clone()),
@@ -87,7 +110,7 @@ impl StepChange {
                 brief: self.brief.ok_or_else(|| missing("brief"))?,
             },
         };
-        Ok(Step {
+        let step = Step {
             title: match (self.title, current) {
                 (Some(title), _) => title,
                 (None, Some(step)) => step.title.clone(),
@@ -106,7 +129,8 @@ impl StepChange {
                 .unwrap_or(1),
             key: self.key,
             kind,
-        })
+        };
+        Ok((step, part))
     }
 }
 
@@ -144,7 +168,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                     change.apply(current)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            store.change_plan(&mission.id, &set, &retire, now)?;
+            store.change_parts(&mission.id, set, &retire, now)?;
             view(store, &mission.id, &pass)
         }
         Action::Start {
@@ -159,19 +183,17 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                 .iter()
                 .find(|planned| planned.key == step)
                 .ok_or_else(|| Error::NotFound(format!("Step {step}")))?;
-            if matches!(planned.kind, StepKind::Mission { .. }) {
-                return Err(Error::Conflict(format!(
-                    "Step {step} is a child Mission: it records its own result"
-                )));
-            }
-            let attempts = store.live_attempts(&mission.id, &pass.id)?;
+            let attempts = store.live_attempts(&mission.id, &pass)?;
             let latest = latest(&attempts);
             // The agent lost the answer, or now knows the conversation: it is the same attempt.
             let running = latest.get(step.as_str()).filter(|a| {
                 a.state == AttemptState::Running && (effect.is_none() || a.effect == effect)
             });
             let attempt = if let Some(attempt) = running {
-                match &session {
+                match session
+                    .as_ref()
+                    .filter(|_| !matches!(planned.kind, StepKind::Mission { .. }))
+                {
                     Some(session) => store.link_session(attempt.id, session)?,
                     None => (*attempt).clone(),
                 }
@@ -183,7 +205,16 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                         waiting.join(", ")
                     )));
                 }
-                store.start_attempt(&pass.id, &step, session.as_deref(), effect.as_deref(), now)?
+                match &planned.kind {
+                    StepKind::Mission { id } => store.start_child(&pass.id, &step, id, now)?,
+                    StepKind::Task { .. } => store.start_attempt(
+                        &pass.id,
+                        &step,
+                        session.as_deref(),
+                        effect.as_deref(),
+                        now,
+                    )?,
+                }
             };
             let mut answer = told(&attempt);
             answer["already_started"] = json!(running.is_some());
@@ -198,7 +229,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
             evidence,
             artifact,
         } => {
-            let attempts = store.live_attempts(&mission.id, &pass.id)?;
+            let attempts = store.live_attempts(&mission.id, &pass)?;
             let attempt = match latest(&attempts).get(step.as_str()) {
                 Some(attempt) if !attempt.state.is_final() => attempt.id,
                 Some(attempt) => {
@@ -234,6 +265,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                 Ended::Failed => (PassOutcome::Failed, Status::Failed),
             };
             store.close_pass(&pass.id, outcome, &summary, status, now)?;
+            let status = store.mission(&mission.id)?.status;
             Ok(json!({ "mission": mission.id, "status": name(&status) }))
         }
     }
@@ -241,14 +273,15 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
 
 /// Steps without a final result in this pass, and open attempts, including at retired steps.
 fn unresolved(store: &Store, mission: &Mission, pass: &Pass) -> Result<Vec<String>> {
-    let attempts = store.live_attempts(&mission.id, &pass.id)?;
+    let attempts = store.live_attempts(&mission.id, pass)?;
     let latest = latest(&attempts);
     let plan = store.plan(&mission.id, mission.plan)?;
-    let mut open: Vec<_> = plan
-        .into_iter()
-        .map(|step| step.key)
-        .filter(|key| !latest.contains_key(key.as_str()))
-        .collect();
+    let mut open = Vec::new();
+    for step in plan {
+        if !latest.contains_key(step.key.as_str()) && !store.on_its_own(&step)? {
+            open.push(step.key);
+        }
+    }
     open.extend(
         attempts
             .iter()
@@ -260,7 +293,7 @@ fn unresolved(store: &Store, mission: &Mission, pass: &Pass) -> Result<Vec<Strin
 
 fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
     let mission = store.mission(mission)?;
-    let attempts = store.live_attempts(&mission.id, &pass.id)?;
+    let attempts = store.live_attempts(&mission.id, pass)?;
     let latest = latest(&attempts);
     let mut steps = Vec::new();
     for step in store.plan(&mission.id, mission.plan)? {
@@ -268,11 +301,23 @@ fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
         let attempt = latest.get(step.key.as_str());
         let state = match attempt {
             Some(attempt) => name(&attempt.state),
+            None if store.on_its_own(&step)? => json!("scheduled"),
             None if waiting.is_empty() => json!("ready"),
             None => json!("waiting"),
         };
         let mut told_step = serde_json::to_value(&step)?;
         told_step["state"] = state;
+        if let StepKind::Mission { id } = &step.kind
+            && let Ok(child) = store.mission(id)
+        {
+            let paused = store.current_pass(id)?.and_then(|pass| pass.paused);
+            told_step["sub_mission"] = json!({
+                "status": name(&child.status),
+                "paused": paused.map(|reason| name(&reason)),
+                "objective": child.objective,
+                "playbook": child.playbook,
+            });
+        }
         if let Some(attempt) = attempt {
             told_step["attempt"] = told(attempt);
         }
@@ -290,14 +335,14 @@ fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
 }
 
 /// The attempt that tells where each step stands. `attempts` are in order.
-fn latest(attempts: &[Attempt]) -> HashMap<&str, &Attempt> {
+pub(crate) fn latest(attempts: &[Attempt]) -> HashMap<&str, &Attempt> {
     attempts
         .iter()
         .map(|attempt| (attempt.step.as_str(), attempt))
         .collect()
 }
 
-fn waiting<'a>(step: &'a Step, latest: &HashMap<&str, &Attempt>) -> Vec<&'a str> {
+pub(crate) fn waiting<'a>(step: &'a Step, latest: &HashMap<&str, &Attempt>) -> Vec<&'a str> {
     let done = |key: &str| {
         latest
             .get(key)
@@ -345,8 +390,10 @@ pub fn tools() -> Value {
                 "set": { "type": "array", "items": { "type": "object", "required": ["key"], "properties": {
                     "key": text("Short stable name. A retired key cannot be used again."),
                     "title": text("Required for a new step"),
-                    "role": text("Who does it. Required for a new step"),
+                    "role": text("Who does it. A new step needs a role, or a playbook"),
                     "brief": text("What to do and what result is expected. Required for a new step"),
+                    "playbook": { "type": "string", "enum": ids(), "description": "Makes the step a sub-Mission with this playbook and its own coordinator" },
+                    "profiles": { "type": "object", "description": "Agents and models of a sub-Mission, when they differ from yours: { coordinator, roles: { <role>: … } }, each { agent, model: { providerID, id, variant } }" },
                     "blocked_by": list("Keys of the steps that must succeed first"),
                     "stage": text("Part of the work this step belongs to, such as review"),
                     "round": { "type": "integer", "minimum": 1, "description": "Which time around the loop, from 1" }
@@ -356,7 +403,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "start",
-            "description": "Record that work on a step starts, before it does. Returns the assignment to give its subagent. Call it again with session once the subagent has a conversation: the attempt stays the same.",
+            "description": "Record that work on a step starts, before it does. Returns the assignment to give its subagent, or launches its sub-Mission. Call it again with session once the subagent has a conversation: the attempt stays the same.",
             "inputSchema": { "type": "object", "required": ["step"], "properties": {
                 "step": text("Key of the step"),
                 "session": text("Conversation of the subagent that does it"),
@@ -365,7 +412,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "report",
-            "description": "Record how the started attempt at a step ended.",
+            "description": "Record how the started attempt at a step ended. A sub-Mission records its own result: report its step only to give it up, as cancelled, which stops it.",
             "inputSchema": { "type": "object", "required": ["step", "state", "summary"], "properties": {
                 "step": text("Key of the step"),
                 "state": { "type": "string", "enum": ["succeeded", "failed", "cancelled", "unconfirmed"],

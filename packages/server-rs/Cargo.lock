@@ -380,6 +380,7 @@ dependencies = [
 name = "codenomad-missions"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "rusqlite",
  "serde",
  "serde_json",
