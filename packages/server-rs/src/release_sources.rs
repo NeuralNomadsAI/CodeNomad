@@ -24,11 +24,8 @@ const MAX_REDIRECTS: usize = 5;
 pub(crate) fn preview_commit_time(version: &str) -> Option<jiff::Timestamp> {
     let mut parts = version.split_once("-dev-")?.1.split('-');
     let (day, time) = (parts.next()?, parts.next()?);
-    jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", format!("{day}{time}"))
-        .ok()?
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .ok()
-        .map(|at| at.timestamp())
+    let built = jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", format!("{day}{time}")).ok()?;
+    jiff::tz::Offset::UTC.to_timestamp(built).ok()
 }
 
 /// Cumulative deadline for an atom walk's probe spend: consult before an entry's probes.
