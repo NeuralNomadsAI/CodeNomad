@@ -282,7 +282,7 @@ fn create_model_picker_searches_stars_and_chooses_by_keyboard() {
                 provider_name: "OpenAI".into(),
                 id: "gpt".into(),
                 name: "GPT".into(),
-                variants: Vec::new(),
+                variants: vec!["high".into()],
             },
             ProfileModel {
                 provider_id: "openai".into(),
@@ -358,6 +358,8 @@ fn create_model_picker_searches_stars_and_chooses_by_keyboard() {
         vec![("anthropic".to_owned(), "claude".to_owned())]
     );
 
+    rt.update(|_, tx| tx.focus("mission-form-model-search", true));
+    rt.frame(0.02);
     rt.key(rune::Key::Text("gpt".into()).into());
     rt.frame(0.02);
     rt.key(rune::Key::Enter.into());
