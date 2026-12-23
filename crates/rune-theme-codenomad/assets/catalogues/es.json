@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "Envío sin confirmar",
   "missionsPanel.action.resume": "Reanudar",
   "missionsPanel.action.start": "Iniciar",
+  "missionsPanel.nodeView": "Vista de nodos",
+  "missionsPanel.nodeView.empty": "Aún no hay tareas",
   "missionsPanel.overview": "Resumen",
   "missionsPanel.pages.changed": "Esta lista cambió.",
   "missionsPanel.pages.controlPending": "Acciones pendientes",

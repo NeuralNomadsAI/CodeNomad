@@ -1,6 +1,7 @@
 mod body_cache;
 mod compare_view;
 mod coordinator_goal;
+mod graph_view;
 mod overview_view;
 mod playbook_view;
 mod reports;
@@ -69,6 +70,8 @@ pub(crate) struct Reader {
     playbook_failed: bool,
     playbook_flight: Option<(CancelToken, Receiver<Option<PlaybookDetails>>)>,
     coordinator_goal: coordinator_goal::CoordinatorGoal,
+    /// The overview shows the node view; kept while reading other targets.
+    graph: bool,
 }
 
 impl Reader {
@@ -81,6 +84,15 @@ impl Reader {
             self.target,
             Some(ReaderTarget::Overview { .. } | ReaderTarget::Task { .. })
         )
+    }
+
+    pub(super) fn show_graph(&mut self, graph: bool) {
+        self.graph = graph;
+        self.cancel_pending_lookup();
+    }
+
+    pub(super) fn is_graph_open(&self) -> bool {
+        self.graph && matches!(self.target, Some(ReaderTarget::Overview { .. }))
     }
 
     pub(crate) fn target(&self) -> Option<&ReaderTarget> {
@@ -580,6 +592,7 @@ impl Reader {
         };
 
         match target {
+            ReaderTarget::Overview { .. } if self.graph => {}
             ReaderTarget::Overview { .. } => {
                 let root = &snapshot.header.root;
                 let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);

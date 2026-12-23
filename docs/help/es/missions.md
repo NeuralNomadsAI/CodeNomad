@@ -119,6 +119,8 @@ El chevrón despliega o contrae las tareas de una misión. Haz clic en una fila 
 
 El icono del ojo muestra u oculta **Resumen** en el lector central y sigue tu selección mientras está activo. Selecciona la misión y elige **Abrir conversación** para ir al coordinador, o selecciona una tarea y elige **Abrir la conversación de la tarea** si está disponible. El modo conversación también sigue la selección. Cada modo desactiva el otro. Vuelve a pulsar el botón activo para dejar de seguir la selección. **Más acciones** (⋯) contiene los comandos disponibles de interrupción, guardado de configuración y edición.
 
+En la parte superior del lector, **Vista de nodos** muestra la misión como un grafo: un nodo por tarea, con una flecha de cada tarea a las que dependen de ella. Las tareas sin relación con ninguna otra aparecen al final. Los nodos aparecen y cambian de estado mientras avanza la misión. Haz clic en un nodo para leer su tarea, o en el de una submisión para ver su propio grafo. Desde una tarea, **Vista de nodos** te devuelve al grafo. Esta vista no modifica nada en la misión.
+
 La selección, las secciones expandidas y el lector pertenecen a cada pestaña de proyecto y se restauran con ella. Las pestañas duplicadas pueden leer informes distintos o mantener un informe en una y la conversación, un archivo o una vista previa web en otra. Abrir o cerrar un lector cambia solo esa pestaña; el trabajo de las Misiones y las confirmaciones de lectura de resultados terminados siguen compartidos dentro de la ventana.
 
 Las misiones y las tareas de la misión seleccionada se cargan automáticamente. Si falla la actualización, la última lista sigue visible. Elige **Reintentar** para actualizarla.

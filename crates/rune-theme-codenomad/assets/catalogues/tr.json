@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "Gönderim doğrulanmadı",
   "missionsPanel.action.resume": "Sürdür",
   "missionsPanel.action.start": "Başlat",
+  "missionsPanel.nodeView": "Düğüm görünümü",
+  "missionsPanel.nodeView.empty": "Henüz görev yok",
   "missionsPanel.overview": "Özet",
   "missionsPanel.pages.changed": "Bu liste değişti.",
   "missionsPanel.pages.controlPending": "Bekleyen işlemler",

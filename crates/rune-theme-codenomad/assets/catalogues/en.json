@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "Delivery unconfirmed",
   "missionsPanel.action.resume": "Resume",
   "missionsPanel.action.start": "Start",
+  "missionsPanel.nodeView": "Node view",
+  "missionsPanel.nodeView.empty": "No tasks yet",
   "missionsPanel.overview": "Summary",
   "missionsPanel.pages.changed": "This list changed.",
   "missionsPanel.pages.controlPending": "Pending actions",

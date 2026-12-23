@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "Zustellung unbestätigt",
   "missionsPanel.action.resume": "Fortsetzen",
   "missionsPanel.action.start": "Starten",
+  "missionsPanel.nodeView": "Knotenansicht",
+  "missionsPanel.nodeView.empty": "Noch keine Aufgaben",
   "missionsPanel.overview": "Zusammenfassung",
   "missionsPanel.pages.changed": "Diese Liste wurde geändert.",
   "missionsPanel.pages.controlPending": "Ausstehende Aktionen",

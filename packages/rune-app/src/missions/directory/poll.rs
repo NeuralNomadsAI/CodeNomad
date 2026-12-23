@@ -438,7 +438,8 @@ impl Panel {
             }
         }
         // A direct reader link takes precedence over filling the rest of the panel.
-        if (started_lookup || self.visible && self.detail.continue_tasks())
+        if (started_lookup
+            || (self.visible || self.reader.is_graph_open()) && self.detail.continue_tasks())
             && let Some(snapshot) = &self.detail.snapshot
             && let Some(project) = self
                 .project

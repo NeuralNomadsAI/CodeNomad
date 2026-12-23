@@ -119,6 +119,8 @@ Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denet
 
 Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. Konuşma modu da seçiminizi izler. Her mod diğerini kapatır. İzlemeyi durdurmak için etkin düğmeye tekrar basın. **Diğer eylemler** (⋯) menüsünde kullanılabilir kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
 
+Okuyucunun üstündeki **Düğüm görünümü**, görevi bir grafik olarak gösterir: her alt iş için bir düğüm ve her alt işten ona bağlı olanlara bir ok. Başka hiçbir alt işle bağlantısı olmayanlar en sonda yer alır. Görev ilerledikçe düğümler belirir ve durumları değişir. Bir alt işi okumak için düğümüne, bir alt görevin kendi grafiğini görmek için onun düğümüne tıklayın. Bir alt işten **Düğüm görünümü** sizi grafiğe geri götürür. Bu görünüm görevde hiçbir şeyi değiştirmez.
+
 Seçim, genişletilmiş bölümler ve okuyucu her proje sekmesine aittir ve onunla birlikte geri yüklenir. Aynı projeye ait sekmeler farklı raporları okuyabilir veya birinde raporu, diğerinde konuşmayı, dosyayı ya da web önizlemesini tutabilir. Okuyucuyu açmak veya kapatmak yalnızca o sekmeyi değiştirir; Görev çalışmaları ve tamamlanan sonuçların okundu onayları pencere içinde ortak kalır.
 
 Görevler ve seçili görevin alt işleri otomatik yüklenir. Yenileme başarısız olursa önceki liste görünür kalır. Yenilemek için **Yeniden dene** seçeneğini kullanın.

@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "送信未確認",
   "missionsPanel.action.resume": "再開",
   "missionsPanel.action.start": "開始",
+  "missionsPanel.nodeView": "ノード表示",
+  "missionsPanel.nodeView.empty": "タスクはまだありません",
   "missionsPanel.overview": "概要",
   "missionsPanel.pages.changed": "リストが変更されました。",
   "missionsPanel.pages.controlPending": "保留中の操作",
