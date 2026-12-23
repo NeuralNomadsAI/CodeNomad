@@ -2,6 +2,7 @@
 pub(super) mod channel;
 mod pins;
 pub(super) mod restart;
+mod windows;
 
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use axum::{
     http::StatusCode as Status,
     response::{IntoResponse, Response},
 };
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, future::join_all, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -88,7 +89,7 @@ impl Target {
     async fn still_available(&self, pins: &Pins) -> bool {
         self.window.window_instance.is_none()
             || pins
-                .channel
+                .windows
                 .request("developer.status", self.native_params(), PROBE)
                 .await
                 .ok()
@@ -111,7 +112,7 @@ impl Target {
         if let Some(document) = document {
             params["document"] = json!(document);
         }
-        let done = pins.channel.request("developer.execute", params, deadline).await.map_err(Failure::Action)?;
+        let done = pins.windows.request("developer.execute", params, deadline).await.map_err(Failure::Action)?;
         match done["error"].as_str() {
             Some(error) if done["stage"] == "target" => Err(Failure::Target(error.into())),
             Some(error) if done["stage"] == "document" => Err(Failure::Document(error.into())),
@@ -155,7 +156,7 @@ fn unavailable(exact: bool, error: Option<&str>) -> Response {
     if exact {
         coded(Status::NOT_FOUND, "target-gone", TARGET_GONE)
     } else {
-        coded(Status::NOT_FOUND, "no-window", error.unwrap_or("No ready local CodeNomad window for this backend"))
+        coded(Status::NOT_FOUND, "no-window", error.unwrap_or("No ready CodeNomad window for this backend"))
     }
 }
 
@@ -201,6 +202,9 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
         },
         None => None,
     };
+    if inventory {
+        return list_windows(pins, session).await;
+    }
     let pin = (!probe).then(|| pins.get(session, &body["pin"])).flatten();
     if !probe && pin.is_none() && explicit.is_none() {
         if body.get("pin").is_some() {
@@ -216,9 +220,8 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
     }
     let exact = explicit.as_ref().or_else(|| pin.as_ref().map(|pin| &pin.target));
     let is_exact = exact.is_some();
-    let method = if inventory { "developer.targets" } else { "developer.status" };
-    let native = match pins.channel.request(method, exact.map_or_else(|| json!({}), Target::native_params), PROBE).await
-    {
+    let params = exact.map_or_else(|| json!({}), Target::native_params);
+    let native = match pins.windows.request("developer.status", params, PROBE).await {
         Ok(native) => native,
         Err(error) => return unavailable(is_exact, Some(&error)),
     };
@@ -227,19 +230,11 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
     };
     let run = &target.run_id;
     if probe {
-        let mut selected = json!({ "available": true, "nativeIdentity": target.native_identity, "runId": run });
-        if inventory {
-            selected["windows"] = json!(inventory_windows(pins, &native, &target, session).await);
-        } else {
-            if explicit.is_none() && (pins.access(run, false).is_none() || target.context(pins, session).await.is_err())
-            {
-                return unavailable(false, None);
-            }
-            if let Some(instance) = &target.window.window_instance {
-                selected["windowInstance"] = json!(instance);
-            }
-            selected["windowId"] = json!(target.window.window_id);
+        if explicit.is_none() && (pins.access(run, false).is_none() || target.context(pins, session).await.is_err()) {
+            return unavailable(false, None);
         }
+        let mut selected = json!(target);
+        selected["available"] = json!(true);
         return result(selected);
     }
 
@@ -299,7 +294,28 @@ fn inspection_document(target: &Target, done: &mut Value, document: Option<&str>
     Ok(captured)
 }
 
+async fn list_windows(pins: &Pins, session: &str) -> Response {
+    let answers = pins.windows.request_all("developer.targets", &json!({}), PROBE).await;
+    let ready: Vec<_> = answers
+        .iter()
+        .filter_map(|native| {
+            let native = native.as_ref().ok()?;
+            Some((native, Target::ready(native)?))
+        })
+        .collect();
+    let Some((_, first)) = ready.first() else {
+        let error = answers.iter().find_map(|native| native.as_ref().err());
+        return unavailable(false, error.map(String::as_str));
+    };
+    let windows =
+        join_all(ready.iter().map(|(native, target)| inventory_windows(pins, native, target, session))).await.concat();
+    result(json!({
+        "available": true, "nativeIdentity": first.native_identity, "runId": first.run_id, "windows": windows,
+    }))
+}
+
 async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session: &str) -> Vec<Value> {
+    let computer = native["computer"].as_str();
     let windows: Vec<_> = native["windows"]
         .as_array()
         .into_iter()
@@ -318,8 +334,8 @@ async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session
                 Err(Failure::Target(_)) if open => return None,
                 Err(_) => None,
             };
-            let mut row =
-                inventory_row(&target.window, focused, session, context.as_ref().map(|done| &done["context"]));
+            let context = context.as_ref().map(|done| &done["context"]);
+            let mut row = inventory_row(&target.window, focused, session, context, computer);
             if let Some(title) = title {
                 row["title"] = json!(title);
             }
@@ -335,11 +351,23 @@ async fn inventory_windows(pins: &Pins, native: &Value, target: &Target, session
         .await
 }
 
-fn inventory_row(window: &Window, focused: bool, session: &str, context: Option<&Value>) -> Value {
+fn inventory_row(
+    window: &Window,
+    focused: bool,
+    session: &str,
+    context: Option<&Value>,
+    computer: Option<&str>,
+) -> Value {
     let mut row = json!(window);
+    if let Some(computer) = computer {
+        row["remote"] = json!(true);
+        row["computer"] = json!(computer);
+    }
+    // `~` marks another server's conversation; for a remote window, that server is this one.
+    let ours = |c: &Value| computer.is_some() || c["instanceId"].as_str().is_none_or(|id| !id.contains('~'));
     row["focused"] = json!(focused);
     row["session"] = json!(match context {
-        Some(c) if c["sessionId"] == session && c["instanceId"].as_str().is_none_or(|id| !id.contains('~')) => {
+        Some(c) if c["sessionId"] == session && ours(c) => {
             if let Some(tab) = c["tabId"].as_str().filter(|tab| !tab.is_empty()) {
                 row["tabId"] = json!(tab);
             }
@@ -389,7 +417,7 @@ mod tests {
     #[test]
     fn inventory_distinguishes_presence_of_the_invoking_session() {
         let window = Target::parse(&json!("tauri:test/r/w/i")).unwrap().window;
-        let row = |context: Option<Value>| inventory_row(&window, true, "caller", context.as_ref());
+        let row = |context: Option<Value>| inventory_row(&window, true, "caller", context.as_ref(), None);
         assert_eq!(
             row(Some(json!({"instanceId": "local", "sessionId": "caller", "tabId": "tab"}))),
             json!({"windowId":"w", "windowInstance":"i", "focused":true, "session":"visible", "tabId":"tab"})

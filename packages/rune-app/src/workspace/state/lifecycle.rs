@@ -63,6 +63,16 @@ impl Ui {
             })
     }
 
+    /// Each open project tab's connection, reachable or not, unless it waits for a new sign-in.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn project_connections(&self) -> impl Iterator<Item = &Backend> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.saved, Tab::Workspace(_)))
+            .filter_map(|entry| entry.binding.as_ref())
+            .filter(move |binding| !self.background_watches.auth_expired(binding))
+    }
+
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) fn browser_sessions<'a>(
         &'a self,

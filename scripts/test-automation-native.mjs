@@ -98,7 +98,7 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
   try {
     const response = await bridge.send({ mode: "developer-execute", sessionID: session.id, command: { action: "inspect" } })
     assert.deepEqual(await jsonResponse(response, 404), {
-      code: "no-window", error: "No ready local CodeNomad window for this backend",
+      code: "no-window", error: "No ready CodeNomad window for this backend",
     })
   } finally { await bridge.close() }
 

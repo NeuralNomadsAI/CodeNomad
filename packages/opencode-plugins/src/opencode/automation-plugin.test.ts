@@ -305,6 +305,7 @@ for (const restored of [true, false]) test(`restart correlates the next run and 
           context: { windowId: target.windowId, windowInstance: target.windowInstance, instanceId: null, sessionId: null },
           snapshot: "", collapsed: 0, diagnostics: [] } }
       }
+      if (body.mode === "developer-reconnect") return {}
       assert.equal(body.mode, "developer-restart")
       assert.equal(body.pin, "pin-old")
       restartCommand = body.command as Record<string, unknown>

@@ -4,8 +4,8 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 // Intersection of the reviewed TS server-device catalog (`SERVER_DEVICE_ROUTES`)
-// and Rust's implemented endpoints, with the browser hold routes a relayed Rune window
-// serves. Enforced for server-device requests; paired
+// and Rust's implemented endpoints, with the browser hold and desktop automation routes a
+// relayed Rune window serves. Enforced for server-device requests; paired
 // browsers are filtered by `is_host_only_path` to match `gate.ts`.
 pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
@@ -73,6 +73,8 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("PUT DELETE",r"^/api/sidecars/[^/]+$"),
     ("PUT DELETE",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}$"),
     ("GET POST",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}/channel$"),
+    ("GET DELETE",r"^/api/native-developer/channel$"),
+    ("POST",r"^/api/native-developer/channel/[0-9a-fA-F-]{36}/reply$"),
     ("GET",r"^/api/workspaces/[^/]+/service-usage(?:/(?:owner|cache))?$"),
     ("GET",r"^/api/direct/threads(?:/dth_[A-Za-z0-9_-]{1,60})?$"),
     ("POST",r"^/api/direct/threads/dth_[A-Za-z0-9_-]{1,60}/(?:replies|read)$"),

@@ -362,6 +362,25 @@ fn read_linux_hostname() -> Option<String> {
         .and_then(|host| sanitize_host_label(&host))
 }
 
+/// This computer's name, as its paired-device label shows it.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub fn computer_name() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        read_linux_hostname()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        read_macos_name()
+    }
+    #[cfg(windows)]
+    {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .and_then(|host| sanitize_host_label(&host))
+    }
+}
+
 /// Human-readable device name sent during native Remote Control pairing and access requests so
 /// paired phones and computers appear by their real name instead of a generic User-Agent label.
 pub fn native_device_name() -> Option<String> {
@@ -369,20 +388,9 @@ pub fn native_device_name() -> Option<String> {
     {
         read_android_prop("ro.product.marketname").or_else(|| read_android_prop("ro.product.model"))
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
-        read_linux_hostname().and_then(|host| format_host_device_name(&host))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        read_macos_name().and_then(|host| format_host_device_name(&host))
-    }
-    #[cfg(windows)]
-    {
-        std::env::var("COMPUTERNAME")
-            .ok()
-            .and_then(|host| sanitize_host_label(&host))
-            .and_then(|host| format_host_device_name(&host))
+        computer_name().and_then(|host| format_host_device_name(&host))
     }
     #[cfg(not(any(
         windows,

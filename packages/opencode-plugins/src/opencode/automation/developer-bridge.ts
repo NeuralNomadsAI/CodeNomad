@@ -37,9 +37,16 @@ export interface DeveloperWindowCandidate {
   focused: boolean
   session: "visible" | "open" | "elsewhere" | "unknown"
   tabId?: string
+  /** The exact window when the backend serves several. */
+  target?: string
+  /** On another computer connected to this server. */
+  remote?: boolean
+  computer?: string
 }
 
 export interface InspectionResult {
+  /** The window's computer, when it is not the server's own. */
+  computer?: string
   target: { title: string; url: string }
   context: { windowId: string; windowInstance?: string; instanceId: string | null; sessionId: string | null; tabId?: string | null }
   snapshot: string
@@ -78,7 +85,7 @@ function inspectionScope(value: Record<string, unknown>, action: string): { ref?
 export function formatInspection(result: InspectionResult): string {
   const { target, context } = result
   const lines = [
-    `CodeNomad window ${context.windowId}${context.tabId ? ` · tab ${context.tabId}` : ""} · workspace ${context.instanceId ?? "none"} · conversation ${context.sessionId ?? "none"}`,
+    `CodeNomad window ${context.windowId}${result.computer ? ` on another computer (${result.computer})` : ""}${context.tabId ? ` · tab ${context.tabId}` : ""} · workspace ${context.instanceId ?? "none"} · conversation ${context.sessionId ?? "none"}`,
     `${target.title} — ${target.url}`,
     "",
     result.snapshot,
@@ -113,7 +120,7 @@ async function probeBridge(registration: DiscoveredBridgeRegistration, sessionID
       ...(selector ? { purpose: "target", target: selector } : inventory ? { purpose: "targets" } : {}) },
     inventory ? INSPECTION_TIMEOUT_MS : PROBE_TIMEOUT_MS)
     const result = response.body.result as { available?: unknown; nativeIdentity?: unknown; runId?: unknown; windows?: unknown; windowId?: unknown; windowInstance?: unknown } | undefined
-    const windows = Array.isArray(result?.windows) ? result.windows.slice(0, 16).filter((item): item is DeveloperWindowCandidate =>
+    const windows = Array.isArray(result?.windows) ? result.windows.filter((item): item is DeveloperWindowCandidate =>
       item && typeof item.windowId === "string" && ["visible", "open", "elsewhere", "unknown"].includes(item.session)) : undefined
     return response.status === 200 && result?.available === true && typeof result.nativeIdentity === "string" && typeof result.runId === "string"
       ? { registration, nativeIdentity: result.nativeIdentity, runId: result.runId, windows,
@@ -150,7 +157,11 @@ function windowSelector(bridge: ProbedBridge, windowId: string, windowInstance?:
   return formatDeveloperTarget({ nativeIdentity: bridge.nativeIdentity, runId: bridge.runId, windowId, windowInstance })
 }
 
-const windowRank = (window: DeveloperWindowCandidate) => ["visible", "open", "elsewhere", "unknown"].indexOf(window.session)
+const runOf = (target: string) => parseDeveloperTarget(target).runId
+
+/** Any window of this computer comes before a remote one. */
+const windowRank = (window: DeveloperWindowCandidate) =>
+  ["visible", "open", "elsewhere", "unknown"].indexOf(window.session) + (window.remote ? 4 : 0)
 
 export async function executeDeveloperTool(inspectedTargets: Map<string, ProbedBridge>,
   sessionID: string, command: DeveloperAction,
@@ -168,25 +179,23 @@ export async function executeDeveloperTool(inspectedTargets: Map<string, ProbedB
   } else if (command.action === "inspect" && (options.inventory || !target && !command.ref)) {
     const bridges = await probeBridges(await registrations(), sessionID, { inventory: true, limit: MAX_REGISTRATIONS })
     const windows = bridges.flatMap(bridge => (bridge.windows ?? []).map(window => ({
-      bridge, window, target: windowSelector(bridge, window.windowId, window.windowInstance),
+      bridge, rank: windowRank(window), window,
+      target: window.target ?? windowSelector(bridge, window.windowId, window.windowInstance),
     })))
     if (options.inventory) return formatBridgeResult({ targets: windows.map(({ target, window }) => ({ target, ...window })) })
-    const candidates = bridges.flatMap<{ bridge: ProbedBridge; rank: number; selector?: string }>(bridge => {
-      const best = (bridge.windows ?? []).reduce<DeveloperWindowCandidate | undefined>((chosen, window) =>
-        !chosen || windowRank(window) < windowRank(chosen) ? window : chosen, undefined)
-      return best ? [{ bridge, rank: windowRank(best), selector: windowSelector(bridge, best.windowId, best.windowInstance) }] : []
-    }).sort((left, right) => left.rank - right.rank)
-    if (!candidates[0]) {
+    const best = windows.reduce<typeof windows[number] | undefined>((chosen, item) => !chosen || item.rank < chosen.rank ? item : chosen, undefined)
+    if (!best) {
       if (bridges.some(bridge => bridge.windows === undefined)) {
         throw targetError("unsupported-target", "Update CodeNomad to select a window")
       }
-      throw targetError("no-window", "No ready local CodeNomad window for this session")
+      throw targetError("no-window", "No ready CodeNomad window for this session")
     }
-    if (candidates[1]?.rank === candidates[0].rank) {
-      throw targetError("ambiguous-target", "Several CodeNomad profiles match; choose a window in inspect({targets:true})")
+    // Windows of one application share its run; the first is the main one.
+    if (windows.some(item => item.rank === best.rank && (item.bridge !== best.bridge || runOf(item.target) !== runOf(best.target)))) {
+      throw targetError("ambiguous-target", "Several CodeNomad windows match; choose one in inspect({targets:true})")
     }
-    target = candidates[0].bridge
-    select = candidates[0].selector
+    target = best.bridge
+    select = best.target
   }
   if (!target || !freshInspection && !target.pin) {
     throw targetError("inspect-required", target
@@ -234,7 +243,8 @@ async function restartDesktop(inspectedTargets: Map<string, ProbedBridge>, sessi
   const target = readDeveloperTarget(pinned)
   if (!target || !pinned.pin) throw new Error("Restart requires a fresh inspection and matching desktop automation version")
   const existingTokens = new Set((await registrations()).map(({ token }) => token))
-  existingTokens.add(pinned.registration.token)
+  // A remote window restarts without its server, which then confirms the successor itself.
+  existingTokens.delete(pinned.registration.token)
   if (!isCurrent()) throw targetError("stale-inspection", "A newer inspection selected the window")
   inspectedTargets.delete(sessionID)
   const expected = { ...target, restartId: randomUUID() }
