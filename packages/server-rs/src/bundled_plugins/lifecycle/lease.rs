@@ -24,6 +24,7 @@ pub fn refresh_agents(lease: String) {
         *agents = Some(lease);
     }
     crate::shared::plugin_lease_sync().notify_one();
+    super::AGENTS_CHANGED.notify_one();
 }
 
 /// Builds the combined JSON lease for the unified `codenomad` plugin, merging

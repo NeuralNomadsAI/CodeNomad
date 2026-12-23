@@ -327,6 +327,10 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     let plugins_stop = CancellationToken::new();
     bundled_plugins::lifecycle::init_agents(extensions::scripts::agents_lease(&state));
     let plugins = bundled_plugins::lifecycle::start(&state, plugins_stop.clone())?;
+    // The extensions' files follow the plugin: a server that provisions none writes none.
+    if plugins.is_some() {
+        tokio::spawn(extensions::opencode_files::follow(state.clone(), plugins_stop.clone()));
+    }
     let previews = tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
     let telegram = tokio::spawn(telegram::run(state.clone(), shutdown.clone()));
     let discord = tokio::spawn(discord::run(state.clone(), shutdown.clone()));
