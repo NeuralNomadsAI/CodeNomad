@@ -72,12 +72,10 @@ stops the server. OpenCode runs as a separate service and survives both.
 
 The server reads its listening mode, HTTPS port, certificates and environment
 when it starts. Reopening a window does not apply a change to them; restarting
-the server or quitting completely and reopening does. A desktop server
-restarting through `POST /api/server/restart` relaunches itself after releasing
-its listeners, lock, `runtime.json` and plugin leases, carrying over its bound
-HTTP and HTTPS ports whenever the requested port is unchanged
-(`packages/server-rs/src/host/relaunch.rs`). While
-`ui.settings.keepComputerAwake` is enabled or a session works, the desktop server
+the server or quitting completely and reopening does. After
+`POST /api/server/restart`, the
+[replacement server](SETTINGS.md#did-the-server-restart) keeps the bound ports.
+While `ui.settings.keepComputerAwake` is enabled or a session works, the desktop server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs) (display
 sleep still permitted), even with no window open, observing config changes live
 on a dedicated wake-lock thread and releasing the lock on stop. On Linux it uses
