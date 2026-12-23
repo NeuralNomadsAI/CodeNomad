@@ -67,7 +67,7 @@ pub(super) struct Panel {
     stats: super::stats::Dashboard,
     opencode: opencode::Status,
     logging: opencode::logging::Logging,
-    remote: remote::Remote,
+    pub(super) remote: remote::Remote,
     #[cfg(test)]
     pub(super) browser_host_gate: bool,
     info: info::Info,
