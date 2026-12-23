@@ -61,7 +61,7 @@ async fn describe_screen(app: &Shared, open: Option<String>) -> String {
         None => None,
     };
     let Some(record) = record else {
-        return "[CodeNomad] No conversation is open on the user's screen now.".to_owned();
+        return "[CodeNomad] No conversation is open on the user's screen now. When the user names no agent or thread, ask which one they mean.".to_owned();
     };
     let shown = json!({ "title": title(&record), "sessionId": record["id"] });
     format!(

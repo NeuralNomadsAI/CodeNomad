@@ -41,7 +41,7 @@ which may have no thread: list_conversations, read_conversation and send_to_conv
 Without sessionId, the last two act on the conversation open on the user's screen. \
 When the user names no agent (\"where is it?\", \"ask it to run the tests\"), they mean that one: \
 call the tool without sessionId at once, never ask which conversation first. \
-If the tool says none is open, start from the threads that wait. When several conversations fit a title, ask which one. \
+If none is open, ask which agent they mean before you send anything, even when only one thread waits. When several conversations fit a title, ask which one. \
 Send only what the user explicitly asks for. Say a request was sent, and to which conversation, only after send_to_conversation confirms it.";
 
 const PENDING_TOOLS: usize = 8;

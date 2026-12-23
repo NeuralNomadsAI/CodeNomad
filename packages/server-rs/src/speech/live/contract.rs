@@ -296,10 +296,10 @@ fn argument(obj: &Map<String, Value>, key: &str) -> String {
     obj.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
 }
 
-/// Empty, the open conversation, only when the model named none. Anything but a string becomes an
+/// Empty, the open conversation, only when the model named none. Anything but a string or null becomes an
 /// ID no session has, so the call is refused as a tool error.
 fn session_argument(obj: &Map<String, Value>) -> String {
-    if obj.get("sessionId").is_some_and(|id| !id.is_string()) {
+    if obj.get("sessionId").is_some_and(|id| !id.is_string() && !id.is_null()) {
         return "?".to_owned();
     }
     argument(obj, "sessionId")
