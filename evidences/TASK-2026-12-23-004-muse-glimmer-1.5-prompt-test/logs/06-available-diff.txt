@@ -1,0 +1,10 @@
+before ollama count 27
+after ollama count 28
+added ['muse-glimmer-1.5:30b-mlx-bf16']
+removed []
+before has muse-glimmer-1.5 False
+after has muse-glimmer-1.5 True
+other muse-glimmer still present:
+  muse-glimmer-1.5:30b-mlx-bf16
+  muse-glimmer:30b-q4_K_M-pinned
+  muse-glimmer:latest

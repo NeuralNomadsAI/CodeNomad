@@ -1,0 +1,3 @@
+=== preflight from CodeNomad cwd ===
+error: Module not found "scripts/nomadworks-delegation-preflight.ts"
+EXIT:1

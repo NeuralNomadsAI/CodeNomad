@@ -1,0 +1,12 @@
+=== CodeNomad physical cwd ===
+ABSENT  src/lib/nomadworks/capability-router.ts
+ABSENT  scripts/nomadworks-delegation-preflight.ts
+ABSENT  tasks/todo
+ABSENT  tasks/blocked
+ABSENT  tasks/done
+ABSENT  tasks/current.md
+ABSENT  task-template.md
+ABSENT  tasks/task-template.md
+ABSENT  tasks/template.md
+PRESENT .nomadworks/agents/product_manager.md
+flat TASK files: 21

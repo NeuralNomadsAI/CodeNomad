@@ -1,0 +1,13 @@
+CodeNomad is symlink from starworld/CodeNomad: True
+samefile True
+---
+config /Users/alexshapiro/tokenizin/CodeNomad/.opencode/opencode.jsonc
+lexical ../../ = /Users/alexshapiro/tokenizin/.nomadworks/agents/product_manager.md MISSING
+realpath ../../ = /Users/alexshapiro/tokenizin/.nomadworks/agents/product_manager.md MISSING
+---
+config /Users/alexshapiro/starworld/CodeNomad/.opencode/opencode.jsonc
+lexical ../../ = /Users/alexshapiro/starworld/.nomadworks/agents/product_manager.md EXISTS
+realpath ../../ = /Users/alexshapiro/tokenizin/.nomadworks/agents/product_manager.md MISSING
+StarWORLD PMA exists True
+CodeNomad local PMA exists True
+shared ~/.config/opencode/.nomadworks -> /Users/alexshapiro/starworld/.nomadworks

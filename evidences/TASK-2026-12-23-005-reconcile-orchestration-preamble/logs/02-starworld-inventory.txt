@@ -1,0 +1,12 @@
+=== StarWORLD cwd ===
+PRESENT src/lib/nomadworks/capability-router.ts
+PRESENT scripts/nomadworks-delegation-preflight.ts
+PRESENT tasks/todo
+PRESENT tasks/blocked
+PRESENT tasks/done
+PRESENT tasks/current.md
+ABSENT  task-template.md
+ABSENT  tasks/task-template.md
+PRESENT tasks/template.md
+PRESENT .nomadworks/agents/product_manager.md
+todo: 696 done: 462 blocked: 8

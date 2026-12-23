@@ -1,0 +1,16 @@
+=== StarWORLD PMA capability-router block present? ===
+24:1. **Before EVERY `subagent` / Task spawn**, run `bun scripts/nomadworks-delegation-preflight.ts <agent-id>` and follow its output verbatim. Never spawn without this preflight. It reads the SSOT `src/lib/nomadworks/capability-router.ts` (`AGENT_CAPABILITY_PINS`) at call time; any static model table in a prompt or doc is NOT authoritative.
+25:2. **Dynamic primary = your live model, passed EXPLICITLY.** For agents with `spawnOverride: false` (developer, qa_engineer, business_analyst, technical_architect, tech_lead, product_manager, workflow_runner, …) pass `model="<your live orchestrator model id>"` (e.g. `opencode/hy4-flash-free`) in EVERY spawn. Do NOT omit `model`: the `subagent` tool then falls back to the agent's own pin (`ollama/qwen3.8:27b`), which is NOT dynamic forwarding and was the 2026-11-23 failure. Never substitute a local model proactively "to be safe": that is a policy breach, regardless of prior rate-limit incidents.
+26:3. **SSOT pin override.** Only when the preflight reports `spawnOverride: true`, pass exactly the pinned model it prints instead of your live model. Vision / UI / 3D (`ui_ux_designer`) pin `ollama/gemma4:26b`; video frames pin `ollama/gemma4:26b` (same vision stack).
+28:   - **F1** = `FALLBACK 1` printed by preflight — evaluated matching free + available + tools + context + matching-parent across ALL providers (NVIDIA + others + Ollama); NOT `ollama/gemma4:26b`, NOT `ollama/qwen3.8:27b`.
+31:   - F1/F2/F3 are fallback tiers only — never the primary for a `spawnOverride: false` agent. No silently substituting local "to be safe."
+34:7. SSOT: `src/lib/nomadworks/capability-router.ts` (`planWorkRunner`, `AGENT_CAPABILITY_PINS`).
+=== CodeNomad local PMA capability-router block present? ===
+0 hits
+=== CodeNomad local PMA task-folder refs ===
+34:        2. **Scaffolding:** Create task folders under `tasks/todo/` and update `tasks/current.md`, including `Active Discussions` when the task is primarily a handoff/discussion artifact.
+135:*   **Discussion Tasks:** When a discussion between PMA, BA, and Tech Lead becomes workflow-relevant, it should be captured in a normal task file, assigned to the next responsible agent, and tracked under `Active Discussions` in `tasks/current.md` until it resolves into execution, SCR work, clarification, or closure.
+435:- ensure the task appears under `Active Discussions` in `tasks/current.md` until it resolves
+469:    *   `tasks/current.md`: The active dashboard. Tracks **Active Discussions**, **Active**, **Todo**, and **Blocked** tasks.
+472:- **Working Task Files:** Active working task files normally live in `tasks/todo/` and are marked as active through `tasks/current.md` rather than being moved into the root of `tasks/`.
+473:- **Task Template:** All tasks must follow the standard `task-template.md`.

@@ -1,0 +1,38 @@
+=== CodeNomad model registration surfaces ===
+-- .opencode/opencode.jsonc top model --
+1:{
+2:  "$schema": "https://opencode.ai/config.json",
+3:  "model": "ollama/qwen3.8:27b",
+4:  "instructions": [
+5:    "../AGENTS.md",
+6:    "agent/codenomad_agent_runner.md"
+7:  ],
+8:  "plugin": [],
+-- shared config --
+-rw-rw----@ 1 alexshapiro  staff  519051 Dec 23 12:43 /Users/Shared/opencode/config/opencode.json
+lrwxr-xr-x@ 1 root         staff      43 Dec 13 15:27 /Users/alexshapiro/.config/opencode/opencode.json -> /Users/Shared/opencode/config/opencode.json
+-- model-sync --
+availability-config.ts
+availability.test.ts
+availability.ts
+available-models.ts
+free-tier.test.ts
+free-tier.ts
+index.ts
+key-rejections.ts
+model-removal.ts
+opencode-config.ts
+-- local-llm --
+service.test.ts
+service.ts
+service.ts.bak.pre-qwen-gemma-20261114-012135
+-- fallback env --
+/Users/alexshapiro/tokenizin/CodeNomad/packages/opencode-plugin/README.md:19:- Fallback model defaults to `qwen3.6:latest` (36B MoE, 262k context, tool calling + reasoning + vision — the most capable all-rounder in the local Ollama library, able to cover the same tools/instructions as any cloud-backed agent). Override with `CODENOMAD_OLLAMA_FALLBACK_MODEL`; the Ollama host defaults to `OLLAMA_BASE_URL` (`http://127.0.0.1:11434`).
+/Users/alexshapiro/tokenizin/CodeNomad/packages/opencode-plugin/plugin/lib/ollama-fallback.ts:30:const OLLAMA_FALLBACK_MODEL_ID = process.env.CODENOMAD_OLLAMA_FALLBACK_MODEL?.trim() || "qwen3.6:latest"
+/Users/alexshapiro/tokenizin/CodeNomad/packages/opencode-plugin/plugin/lib/ollama-fallback.ts:140:      `Falling back to local Ollama (${OLLAMA_FALLBACK_MODEL_ID}) so the "${parentEntry.info.agent}" agent can keep going.`,
+/Users/alexshapiro/tokenizin/CodeNomad/packages/opencode-plugin/plugin/lib/ollama-fallback.ts:146:      model: { providerID: OLLAMA_PROVIDER_ID, modelID: OLLAMA_FALLBACK_MODEL_ID },
+/Users/alexshapiro/tokenizin/CodeNomad/packages/server/src/plugins/tokidapp/concierge/deepgram-realtime-config.ts:5:export const OLLAMA_FALLBACK_MODEL = process.env.OLLAMA_FALLBACK_MODEL?.trim() || "qwen3:8b"
+/Users/alexshapiro/tokenizin/CodeNomad/packages/server/src/plugins/tokidapp/concierge/voice-speech-orchestrator-llm.ts:13:const OLLAMA_FALLBACK_MODEL = process.env.OLLAMA_FALLBACK_MODEL?.trim() || "qwen3:8b"
+/Users/alexshapiro/tokenizin/CodeNomad/packages/server/src/plugins/tokidapp/concierge/voice-speech-orchestrator-llm.ts:54:      model: OLLAMA_FALLBACK_MODEL,
+/Users/alexshapiro/tokenizin/CodeNomad/packages/server/src/plugins/tokidapp/concierge/deepgram-realtime-llm.ts:1:import { CLOUD_FALLBACK_TIMEOUT, CLOUD_MODEL, FAST_FALLBACK_TIMEOUT, OLLAMA_BASE_URL, OLLAMA_FALLBACK_MODEL, OLLAMA_PRIMARY_MODEL, OPENAI_API_KEY, PRIMARY_MODEL_TIMEOUT } from "./deepgram-realtime-config"
+/Users/alexshapiro/tokenizin/CodeNomad/packages/server/src/plugins/tokidapp/concierge/deepgram-realtime-llm.ts:50:      model: OLLAMA_FALLBACK_MODEL,

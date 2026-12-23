@@ -1,0 +1,23 @@
+=== preflight from StarWORLD cwd ===
+
+────────────────────────────────────────────────────────────────
+Delegation preflight — technical_architect
+────────────────────────────────────────────────────────────────
+Capabilities : code, tools, docs
+spawnOverride : false
+PRIMARY       : (your live orchestrator model id — read from your own session context)  (EXPLICIT live-model override — dynamic forwarding)
+SPAWN         : subagent(agent="technical_architect", model="(your live orchestrator model id — read from your own session context)", prompt=<task file>)
+NEVER omit `model` here: the tool would fall back to the agent pin ollama/qwen3.8:27b.
+MATCHING      : Roster: 1179 models across 20 providers (sources: codenomad-cache, ollama-tags)
+MATCHING      : PROVIDERS: anthropic, cloudflare-ai-gateway, cloudflare-workers-ai, deepinfra, google, groq, longcat, mlx-deepseek, nous, nvidia, ollama, ollama-cloud, openai, opencode, opencode-go, openrouter, openrouter-fallback, ornith, vercel, xai
+MATCHING      : weights (D-4): tools=40 image=20 thinking=15 context=25 family=5
+MATCHING F1   : opencode-go/subq-savant-1.4-free — source=opencode-go ctx=4194304 tools=true image=true thinking=true status=unknown cost=0/0
+MATCHING F2   : opencode/subq-savant-1.4-free — source=opencode ctx=4194304 tools=true image=true thinking=true status=unknown cost=0/0
+FALLBACK 1    : opencode-go/subq-savant-1.4-free   (re-spawn on rate-limit / model error)
+FALLBACK 2    : opencode/subq-savant-1.4-free   (re-spawn on rate-limit / model error)
+FALLBACK 3    : ollama/qwen4:latest   (always; final fallback for all strategies)
+SPAWN F3      : subagent(agent="technical_architect", model="ollama/qwen4:latest", prompt=<task file>)   (only after PRIMARY + FALLBACK 1 + FALLBACK 2 all fail on rate-limit / model error)
+SSOT          : src/lib/nomadworks/capability-router.ts#AGENT_CAPABILITY_PINS
+────────────────────────────────────────────────────────────────
+
+EXIT:0

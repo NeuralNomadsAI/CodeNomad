@@ -1,0 +1,13 @@
+=== session/process check before test (2026-12-23 13:21–13:23 WITA) ===
+CodeNomad user instance: pid 1682, bun packages/server/src/index.ts, HTTP 127.0.0.1:9940
+OpenCode serve processes alive:
+  - alexshapiro pid 22997  opencode serve --port 0
+  - alexshapiro pid 1725   opencode serve --port 4188
+  - iliashapiro pid 780    opencode serve --port 0
+  - iliashapiro pid 556    opencode serve --port 9899
+Other CodeNomad instances on the same Mac Studio:
+  - iliashapiro :9910
+  - stas :9905
+OpenCode GET /session on 4188/55003/49374/9899 returned non-JSON (auth or HTML); process list used instead.
+qwen3.8:27b keep_alive was refreshed during the window (expires 13:25 then 13:28), so a qwen session was active.
+muse-glimmer-1.5 keep_alive was also refreshed before the test (expires 13:26), so the 65 GB weight was already resident.

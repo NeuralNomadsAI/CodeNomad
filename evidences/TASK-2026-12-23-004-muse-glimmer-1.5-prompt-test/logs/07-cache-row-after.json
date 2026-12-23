@@ -1,0 +1,36 @@
+{
+  "id": "muse-glimmer-1.5:30b-mlx-bf16",
+  "name": "muse-glimmer-1.5:30b-mlx-bf16",
+  "providerId": "ollama",
+  "limit": {
+    "context": 1048576,
+    "input": 1048576,
+    "output": 262144
+  },
+  "cost": {
+    "input": 0,
+    "output": 0
+  },
+  "capabilities": {
+    "tools": true,
+    "image": true,
+    "video": false,
+    "reasoning": true,
+    "audio": false,
+    "cloud": false
+  },
+  "status": "available",
+  "lastTested": 1798003399167,
+  "source": "live",
+  "verifiedAt": 1798003399167,
+  "availability": {
+    "status": "available",
+    "reason": null,
+    "availableAt": null,
+    "retryAfterMs": null,
+    "remainingCredits": null,
+    "checkedAt": 1798003399167,
+    "source": null
+  },
+  "freeTier": false
+}
