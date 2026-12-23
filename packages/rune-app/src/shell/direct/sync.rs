@@ -174,6 +174,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Ok(Err(err)) if flight.generation == generation => {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
                 if err == Error::Unauthorized
                     && let Some(backend) = current.as_ref()
                 {
@@ -204,6 +207,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.shell.direct.send_in_flight.insert(tid, flight);
             }
             Err(TryRecvError::Closed) => {
+                if let Some(sent) = flight.spoken {
+                    super::talk::keep_unsent(s, &tid, sent);
+                }
                 s.shell.direct.send_error = Some((tid.clone(), "direct.error.send"));
                 s.shell.direct.reconcile_pending_with_cached_thread(&tid);
                 changed = true;

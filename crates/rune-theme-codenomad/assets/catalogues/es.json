@@ -356,6 +356,7 @@
   "direct.reply.send": "Enviar",
   "direct.retry": "Reintentar",
   "direct.source.missionRun": "Ejecución",
+  "direct.talk": "Hablar con el agente",
   "direct.title": "Directo",
   "direct.unread": "{count} sin leer",
   "directoryBrowser.close": "Cerrar",

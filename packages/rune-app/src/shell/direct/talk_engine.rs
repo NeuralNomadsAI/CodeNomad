@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use codenomad_client::{Receiver, Sender, TryRecvError, Wake, bounded};
+use codenomad_client::{TryRecvError, bounded};
+use rune::Tx;
 
 use super::{active_backend, talk::Talk};
 use crate::{
@@ -46,43 +47,51 @@ pub(super) fn can_listen(s: &State, backend: &Backend) -> bool {
         || live_audio_available()
 }
 
-/// Time for the focus asked at the tap to be applied, and between two tries.
-const FOCUS_DELAY: Duration = Duration::from_millis(100);
+/// How long the reply field's focus and a held modifier are waited for, and between two tries.
+const WAIT_SECONDS: f64 = 2.0;
+const RETRY: Duration = Duration::from_millis(30);
 
-/// Opens voice typing in the background; the answer tells whether the shortcut was sent.
-/// Dropping the receiver calls it off.
-pub(super) fn open_voice_typing(window: Option<isize>, wake: Wake) -> Receiver<bool> {
-    let (done, sent) = bounded(1);
-    platform::spawn(async move {
-        let front = platform::speech::front_window;
-        let result = send_win_h(&done, window, front, platform::speech::open_voice_typing).await;
-        let _ = done.send(result).await;
-        wake();
-    });
-    sent
-}
-
-/// Sends the shortcut once, while the talk still waits on `done` and `window`, in front at the
-/// tap, still is. `send` gives `None` while a modifier is held: tried for two seconds.
-pub(super) async fn send_win_h(
-    done: &Sender<bool>,
-    window: Option<isize>,
-    front: impl Fn() -> Option<isize>,
-    send: impl Fn() -> Option<bool>,
-) -> bool {
-    for _ in 0..20 {
-        platform::sleep(FOCUS_DELAY).await;
-        if done.is_closed() || window.is_none() || front() != window {
-            return false;
+/// One try at sending voice typing's shortcut, once the focus asked at the tap, applied after
+/// that frame, is on the reply field. `None` to try again, `Some(false)` when it cannot be sent.
+/// `send` gives `None` while a modifier is held.
+pub(super) fn send_win_h(
+    seen: &mut Option<(u64, f64)>,
+    (frame, now): (u64, f64),
+    focused: bool,
+    in_front: bool,
+    send: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
+    let (first, since) = *seen.get_or_insert((frame, now));
+    if frame > first && focused {
+        if !in_front {
+            return Some(false);
         }
         if let Some(sent) = send() {
-            return sent;
+            return Some(sent);
         }
     }
-    false
+    (now - since > WAIT_SECONDS).then_some(false)
 }
 
 impl Talk {
+    /// Opens Windows voice typing when it is due, only in the window in front at the tap.
+    /// `false` when it cannot be opened.
+    pub(super) fn open_typing(&mut self, s: &State, tx: &mut Tx) -> bool {
+        let Some(seen) = &mut self.win_h else {
+            return true;
+        };
+        let draft = s.shell.direct.drafts.get(&self.thread);
+        let focused = draft.is_some_and(|draft| draft.focused);
+        let in_front = self.window.is_some() && platform::speech::front_window() == self.window;
+        let send = platform::speech::open_voice_typing;
+        match send_win_h(seen, (tx.frame_id(), tx.clock()), focused, in_front, send) {
+            None => tx.wake_after(RETRY),
+            Some(true) => self.win_h = None,
+            Some(false) => return false,
+        }
+        true
+    }
+
     /// Transcribes the utterances in order, one at a time.
     pub(super) fn transcribe(&mut self, s: &mut State) -> bool {
         let mut changed = false;

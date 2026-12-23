@@ -73,7 +73,7 @@ pub(super) struct PendingDraftRetry {
     pub(super) in_reply_to: Option<String>,
     pub(super) source_ref: Option<SourceRef>,
     pub(super) client_message_id: String,
-    /// The talk added its words after this text in the field.
+    /// The talk wrote words beside this text in the field.
     pub(super) followed: bool,
 }
 
@@ -81,6 +81,8 @@ pub(super) struct InFlightSend {
     pub(super) generation: u64,
     pub(super) client_message_id: String,
     pub(super) draft_text: Option<String>,
+    /// A spoken reply, for the field if its request fails.
+    pub(super) spoken: Option<PendingDraftRetry>,
     pub(super) choice_key: Option<(String, String, String)>,
     pub(super) rx: Receiver<Result<ReplyResponse, Error>>,
 }
@@ -203,16 +205,26 @@ pub(crate) fn stop_talking(s: &mut State) {
 }
 
 /// Takes the delivered text out of the field in place: its caret, composition and undo history
-/// stay. A longer text is a new reply, unless the talk added its words after the delivered one.
+/// stay. A longer text is a new reply, unless the talk wrote words beside the delivered one.
 fn clear_sent(draft: &mut TextEdit, pending: &PendingDraftRetry) {
-    let Some(rest) = draft.text.trim().strip_prefix(&pending.text) else {
+    let (field, sent) = (draft.text.trim(), pending.text.as_str());
+    let end = draft.text.trim_end().len();
+    // What is left, and how far the caret moves back.
+    let (rest, cut) = if field == sent {
+        (String::new(), end)
+    } else if !pending.followed {
+        return;
+    } else if let Some(rest) = field
+        .strip_prefix(sent)
+        .filter(|rest| rest.starts_with(' '))
+    {
+        let rest = rest.trim_start();
+        (rest.to_owned(), end - rest.len())
+    } else if let Some(rest) = field.strip_suffix(sent).filter(|rest| rest.ends_with(' ')) {
+        (rest.trim_end().to_owned(), 0)
+    } else {
         return;
     };
-    if !rest.is_empty() && !(pending.followed && rest.starts_with(' ')) {
-        return;
-    }
-    let rest = rest.trim_start().to_owned();
-    let cut = draft.text.trim_end().len() - rest.len();
     let (anchor, focus) = (draft.anchor, draft.focus);
     draft.amend_text(rest);
     draft.set_selection(anchor.saturating_sub(cut), focus.saturating_sub(cut));
@@ -585,6 +597,20 @@ pub(super) fn request_reload(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
+/// The agent message a reply sent now answers, and its source.
+fn reply_target(s: &State, thread_id: &str) -> (Option<String>, Option<SourceRef>) {
+    let target = s
+        .shell
+        .direct
+        .details
+        .get(thread_id)
+        .and_then(latest_unanswered_agent_message);
+    (
+        target.map(|m| m.id.clone()),
+        target.and_then(|m| m.source_ref.clone()),
+    )
+}
+
 pub(super) fn submit_draft_reply(s: &mut State, tx: &mut Tx) {
     let View::Thread(thread_id) = s.shell.direct.view.clone() else {
         return;
@@ -602,15 +628,7 @@ pub(super) fn submit_draft_reply(s: &mut State, tx: &mut Tx) {
     if text.is_empty() {
         return;
     }
-    let target_msg = s
-        .shell
-        .direct
-        .details
-        .get(&thread_id)
-        .and_then(latest_unanswered_agent_message)
-        .cloned();
-    let in_reply_to = target_msg.as_ref().map(|m| m.id.clone());
-    let source_ref = target_msg.and_then(|m| m.source_ref);
+    let (in_reply_to, source_ref) = reply_target(s, &thread_id);
     let reused_id = s
         .shell
         .direct
@@ -763,6 +781,7 @@ fn dispatch_reply(
             generation,
             client_message_id,
             draft_text,
+            spoken: None,
             choice_key,
             rx,
         },

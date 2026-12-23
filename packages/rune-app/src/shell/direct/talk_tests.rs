@@ -70,19 +70,63 @@ fn say(rt: &mut Runtime<State>, words: &str) {
     rt.update(|s, _| s.shell.direct.talk.as_mut().unwrap().words = words.into());
 }
 
+fn type_in(rt: &mut Runtime<State>, text: &str) {
+    rt.update(|s, _| *s.shell.direct.active_draft_mut() = TextEdit::new(text));
+}
+
+/// The server takes the reply on its way.
+fn answer(rt: &mut Runtime<State>) {
+    let (done, replies) = bounded(1);
+    done.try_send(Ok(ReplyResponse {
+        thread: thread(&["before"]),
+        message: agent_msg(THREAD, "done", MessageKind::Reply, "ok", vec![], None),
+        deduplicated: false,
+    }))
+    .unwrap();
+    rt.update(|s, _| s.shell.direct.send_in_flight.get_mut(THREAD).unwrap().rx = replies);
+}
+
 #[test]
-fn words_are_sent_as_said_and_stay_in_the_field_until_delivered() {
+fn a_failed_spoken_send_puts_the_words_in_the_field() {
+    for (typed, field) in [("", "ship it"), ("typed", "typed ship it")] {
+        let (mut rt, _guard, _mock) = talking();
+        type_in(&mut rt, typed);
+        say(&mut rt, "ship it");
+        rt.update_if(poll);
+        // The talk ends before the request does.
+        let (_, replies) = bounded(1);
+        rt.update(|s, _| {
+            stop_talking(s);
+            s.shell.direct.send_in_flight.get_mut(THREAD).unwrap().rx = replies;
+        });
+        rt.update_if(poll);
+        assert_eq!(rt.state.shell.direct.drafts[THREAD].text, field);
+        if typed.is_empty() {
+            rt.update(submit_draft_reply);
+            let sent = &rt.state.shell.direct.test_reply_requests;
+            assert_eq!(sent[1].1.client_message_id, sent[0].1.client_message_id);
+        }
+    }
+}
+
+#[test]
+fn words_are_sent_as_said_and_leave_the_typed_draft_alone() {
     let (mut rt, _guard, _mock) = talking();
+    type_in(&mut rt, "typed");
     say(&mut rt, "ship it");
     rt.update_if(poll);
     let (_, request) = &rt.state.shell.direct.test_reply_requests[0];
     assert_eq!((request.text.as_str(), request.spoken), ("ship it", true));
-    assert_eq!(rt.state.shell.direct.drafts[THREAD].text, "ship it");
+    answer(&mut rt);
+    rt.update_if(poll);
+    assert_eq!(rt.state.shell.direct.drafts[THREAD].text, "typed");
 
-    // Held while that reply is on its way.
+    // Held while a reply is on its way.
+    say(&mut rt, "ship it");
+    rt.update_if(poll);
     say(&mut rt, "and test it");
     rt.update_if(poll);
-    assert_eq!(rt.state.shell.direct.test_reply_requests.len(), 1);
+    assert_eq!(rt.state.shell.direct.test_reply_requests.len(), 2);
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
     assert_eq!(talk.words, "and test it");
 }
@@ -207,76 +251,62 @@ fn delivery_takes_out_the_sent_text_under_the_caret_and_composition() {
     clear_sent(&mut draft, &pending(true));
     assert_eq!((draft.text.as_str(), draft.focus), ("tomorrow", 3));
     assert!(draft.focused && draft.is_composing());
+
+    // Words a failed spoken send put after typed ones, delivered after all.
+    let mut draft = TextEdit::new("typed ship it");
+    clear_sent(&mut draft, &pending(true));
+    assert_eq!(draft.text, "typed");
 }
 
 #[test]
 fn words_kept_behind_a_reply_on_its_way_outlive_its_delivery() {
     let (mut rt, _guard, _mock) = talking();
-    say(&mut rt, "ship it");
-    rt.update_if(poll);
+    type_in(&mut rt, "ship it");
+    rt.update(submit_draft_reply);
     say(&mut rt, "test it");
-    let (answer, replies) = bounded(1);
-    answer
-        .try_send(Ok(ReplyResponse {
-            thread: thread(&["before"]),
-            message: agent_msg(THREAD, "done", MessageKind::Reply, "ok", vec![], None),
-            deduplicated: false,
-        }))
-        .unwrap();
+    answer(&mut rt);
     rt.update(|s, tx| {
         stop_talking(s);
         assert_eq!(s.shell.direct.drafts[THREAD].text, "ship it test it");
-        s.shell.direct.send_in_flight.get_mut(THREAD).unwrap().rx = replies;
         poll(s, tx);
     });
     assert_eq!(rt.state.shell.direct.drafts[THREAD].text, "test it");
 }
 
 #[test]
-fn voice_typing_is_opened_once_and_only_in_the_window_of_the_tap() {
-    for (front, sends) in [(Some(7), 1), (Some(8), 0), (None, 0)] {
-        let (done, _sent) = bounded(1);
-        // A modifier is held at the first two tries.
-        let tries = std::cell::Cell::new(0);
+fn voice_typing_waits_for_the_field_and_stays_in_the_window_of_the_tap() {
+    let (mut seen, sent) = (None, std::cell::Cell::new(0));
+    let mut attempt = |frame: u64, focused, in_front, held: bool| {
         let send = || {
-            tries.set(tries.get() + 1);
-            (tries.get() > 2).then_some(true)
+            (!held).then(|| {
+                sent.set(sent.get() + 1);
+                true
+            })
         };
-        let opened = platform::block_on(send_win_h(&done, Some(7), || front, send));
-        assert_eq!((opened, tries.get()), (sends == 1, 3 * sends), "{front:?}");
-    }
-}
-
-#[test]
-fn voice_typing_is_not_opened_for_a_talk_that_ended() {
-    let mut rt = desktop_runtime((1100.0, 800.0));
-    let (done, sent) = bounded(1);
-    rt.update(|s, _| {
-        let mut talk = Talk::new(THREAD.into());
-        talk.win_h = Some(sent);
-        s.shell.direct.talk = Some(Box::new(talk));
-        stop_talking(s);
-    });
-    let send = || -> Option<bool> { panic!("sent after the talk ended") };
-    assert!(!platform::block_on(send_win_h(
-        &done,
-        Some(7),
-        || Some(7),
-        send
-    )));
+        let now = (frame, frame as f64 * 0.1);
+        send_win_h(&mut seen, now, focused, in_front, send)
+    };
+    // Not on the tap's frame, nor before the focus, nor over a held modifier.
+    assert_eq!(attempt(1, true, true, false), None);
+    assert_eq!(attempt(2, false, true, false), None);
+    assert_eq!(attempt(3, true, true, true), None);
+    assert_eq!(attempt(4, true, true, false), Some(true));
+    assert_eq!(attempt(5, true, false, false), Some(false));
+    // Given up after two seconds.
+    assert_eq!(attempt(40, false, true, false), Some(false));
+    assert_eq!(sent.get(), 1);
 }
 
 #[test]
 fn the_talk_ends_with_an_error_when_voice_typing_cannot_be_opened() {
     let mut rt = desktop_runtime((1100.0, 800.0));
-    let (done, sent) = bounded(1);
-    done.try_send(false).unwrap();
     rt.update(|s, _| {
         s.shell.direct.opened = true;
         s.shell.direct.view = View::Thread(THREAD.into());
         let mut talk = Talk::new(THREAD.into());
         talk.listener = Some(Listener::System(SystemDictation::VoiceTyping));
-        talk.win_h = Some(sent);
+        // Waited for longer than it would be.
+        talk.win_h = Some(Some((0, -10.0)));
         s.shell.direct.talk = Some(Box::new(talk));
     });
     rt.update_if(poll);
