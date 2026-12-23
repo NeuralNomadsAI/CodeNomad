@@ -16,8 +16,6 @@ fn main() {
         println!("cargo::rustc-link-arg=-zstack-size=2097152");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ios/QrScanner.m");
-        println!("cargo::rerun-if-changed={}", src.display());
         println!("cargo::rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
         let out_dir = std::path::PathBuf::from(
             std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR for build scripts"),
@@ -57,45 +55,52 @@ fn main() {
             .expect("non-UTF-8 iOS SDK path")
             .trim()
             .to_owned();
-        let obj = out_dir.join("QrScanner.o");
-        let lib = out_dir.join("libcodenomad_ios_qr.a");
-        let status = std::process::Command::new("xcrun")
-            .args([
-                "--sdk",
-                sdk,
-                "clang",
-                "-isysroot",
-                &sdk_path,
-                "-c",
-                "-fobjc-arc",
-                "-arch",
-                clang_arch,
-                &format!("{min_flag}={min_ver}"),
-                "-O2",
-                "-Wall",
-                "-Wextra",
-            ])
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj)
-            .status()
-            .expect("failed to invoke xcrun clang for ios/QrScanner.m");
-        assert!(
-            status.success(),
-            "xcrun clang failed compiling ios/QrScanner.m"
-        );
+        let lib = out_dir.join("libcodenomad_ios.a");
+        let mut objects = Vec::new();
+        for name in ["QrScanner", "VoiceSession"] {
+            let src =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("ios/{name}.m"));
+            println!("cargo::rerun-if-changed={}", src.display());
+            let obj = out_dir.join(format!("{name}.o"));
+            let status = std::process::Command::new("xcrun")
+                .args([
+                    "--sdk",
+                    sdk,
+                    "clang",
+                    "-isysroot",
+                    &sdk_path,
+                    "-c",
+                    "-fobjc-arc",
+                    "-arch",
+                    clang_arch,
+                    &format!("{min_flag}={min_ver}"),
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                ])
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj)
+                .status()
+                .expect("failed to invoke xcrun clang for the iOS sources");
+            assert!(
+                status.success(),
+                "xcrun clang failed compiling ios/{name}.m"
+            );
+            objects.push(obj);
+        }
         let ar_status = std::process::Command::new("xcrun")
             .args(["ar", "rcs"])
             .arg(&lib)
-            .arg(&obj)
+            .args(&objects)
             .status()
-            .expect("failed to invoke xcrun ar for libcodenomad_ios_qr.a");
+            .expect("failed to invoke xcrun ar for libcodenomad_ios.a");
         assert!(
             ar_status.success(),
-            "xcrun ar failed archiving libcodenomad_ios_qr.a"
+            "xcrun ar failed archiving libcodenomad_ios.a"
         );
         println!("cargo::rustc-link-search=native={}", out_dir.display());
-        println!("cargo::rustc-link-lib=static=codenomad_ios_qr");
+        println!("cargo::rustc-link-lib=static=codenomad_ios");
         println!("cargo::rustc-link-lib=dylib=objc");
         for framework in ["AVFoundation", "UIKit", "Foundation", "QuartzCore"] {
             println!("cargo::rustc-link-lib=framework={framework}");

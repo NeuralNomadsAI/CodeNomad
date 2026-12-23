@@ -24,9 +24,9 @@ unsafe extern "C" {
     static _NSConcreteGlobalBlock: u8;
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 type ObjcBool = bool;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 type ObjcBool = i8;
 
 #[repr(C)]

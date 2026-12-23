@@ -1,13 +1,16 @@
-//! macOS microphone and speaker streams through AudioToolbox queues.
+//! macOS and iOS microphone and speaker streams through AudioToolbox queues.
 //!
 //! Each queue belongs to the thread that created it: its callbacks only run while that thread
 //! waits in `read` or `wait`.
 mod permission;
+mod session;
 
 pub(super) use permission::ensure_permission;
 
-use super::CaptureError;
+use super::{CaptureError, live_audio::OutputStreamCmd};
+use session::Session;
 use std::{
+    cell::RefCell,
     ffi::c_void,
     ptr::{self, NonNull},
     time::{Duration, Instant},
@@ -95,6 +98,7 @@ unsafe extern "C" {
     fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
 }
 
+#[cfg(target_os = "macos")]
 #[repr(C)]
 struct PropertyAddress {
     selector: u32,
@@ -102,6 +106,7 @@ struct PropertyAddress {
     element: u32,
 }
 
+#[cfg(target_os = "macos")]
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
     fn AudioObjectGetPropertyData(
@@ -114,13 +119,16 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-pub(super) fn input_available() -> bool {
-    default_device(*b"dIn ") // kAudioHardwarePropertyDefaultInputDevice
+#[cfg(target_os = "ios")]
+pub(super) fn available() -> bool {
+    true
 }
 
-fn default_device(selector: [u8; 4]) -> bool {
+/// Whether the Mac has a microphone.
+#[cfg(target_os = "macos")]
+pub(super) fn available() -> bool {
     let address = PropertyAddress {
-        selector: u32::from_be_bytes(selector),
+        selector: u32::from_be_bytes(*b"dIn "), // kAudioHardwarePropertyDefaultInputDevice
         scope: u32::from_be_bytes(*b"glob"),
         element: 0,
     };
@@ -227,11 +235,12 @@ struct Heard {
     closing: bool,
 }
 
-/// The default microphone, as mono signed 16-bit PCM.
-pub(super) struct Input(Queue<Heard>);
+/// The default microphone, as mono signed 16-bit PCM. The session outlives its queue.
+pub(super) struct Input(Queue<Heard>, #[allow(dead_code)] Session);
 
 impl Input {
     pub(super) fn new(rate: u32) -> Result<Self, CaptureError> {
+        let session = Session::begin(true)?;
         let heard = Heard {
             pcm: Vec::new(),
             error: None,
@@ -264,7 +273,7 @@ impl Input {
             // SAFETY: buffer belongs to this queue, and PCM has no packet descriptions.
             check(unsafe { AudioQueueEnqueueBuffer(queue.raw, buffer, 0, ptr::null()) })?;
         }
-        Ok(Self(queue))
+        Ok(Self(queue, session))
     }
 
     pub(super) fn start(&mut self) -> Result<(), CaptureError> {
@@ -281,7 +290,7 @@ impl Input {
         if let Some(error) = heard.error {
             return Err(error);
         }
-        if heard.last_buffer.elapsed() >= Duration::from_secs(3) {
+        if heard.last_buffer.elapsed() >= Duration::from_secs(3) || Session::interrupted() {
             return Err(CaptureError::Failed);
         }
         Ok(std::mem::take(&mut heard.pcm))
@@ -358,11 +367,12 @@ struct Spoken {
     played: usize,
 }
 
-/// The default speaker, for mono signed 16-bit PCM.
-pub(super) struct Output(Queue<Spoken>);
+/// The default speaker, for mono signed 16-bit PCM. The session outlives its queue.
+struct Output(Queue<Spoken>, #[allow(dead_code)] Session);
 
 impl Output {
-    pub(super) fn new(rate: u32) -> Result<Self, CaptureError> {
+    fn new(rate: u32, call: bool) -> Result<Self, CaptureError> {
+        let session = Session::begin(call)?;
         let format = pcm16_mono(rate);
         let queue = Queue::new(Spoken::default(), |state, raw| {
             // SAFETY: the format is consumed during creation; `Queue` owns the state.
@@ -380,10 +390,10 @@ impl Output {
         })?;
         // SAFETY: the queue is live; it stays silent until a buffer arrives.
         check(unsafe { AudioQueueStart(queue.raw, ptr::null()) })?;
-        Ok(Self(queue))
+        Ok(Self(queue, session))
     }
 
-    pub(super) fn play(&mut self, pcm: &[u8]) -> Result<(), CaptureError> {
+    fn play(&mut self, pcm: &[u8]) -> Result<(), CaptureError> {
         let pcm = &pcm[..pcm.len() & !1];
         if pcm.is_empty() {
             return Ok(());
@@ -409,7 +419,7 @@ impl Output {
     }
 
     /// Drops the audio not played yet.
-    pub(super) fn flush(&mut self) -> Result<(), CaptureError> {
+    fn flush(&mut self) -> Result<(), CaptureError> {
         let spoken = self.0.state();
         spoken.generation = spoken.generation.wrapping_add(1);
         spoken.pending = 0;
@@ -417,12 +427,12 @@ impl Output {
         check(unsafe { AudioQueueReset(self.0.raw) })
     }
 
-    pub(super) fn playing(&mut self) -> bool {
+    fn playing(&mut self) -> bool {
         self.0.state().pending != 0
     }
 
     /// Waits for `span` at most and returns how many bytes finished playing.
-    pub(super) fn wait(&mut self, span: Duration) -> Result<usize, CaptureError> {
+    fn wait(&mut self, span: Duration) -> Result<usize, CaptureError> {
         run_callbacks(span)?;
         Ok(std::mem::take(&mut self.0.state().played))
     }
@@ -443,4 +453,64 @@ unsafe extern "C" fn output_buffer(
         }
         AudioQueueFreeBuffer(queue, buffer);
     }
+}
+
+/// Streams the microphone until `on_chunk` returns `false`. An empty chunk only asks whether to
+/// go on.
+pub(super) fn stream_input(
+    rate: u32,
+    _call: bool,
+    on_chunk: impl FnMut(&[u8]) -> bool,
+) -> Result<(), CaptureError> {
+    let on_chunk = RefCell::new(on_chunk);
+    let wanted = || (on_chunk.borrow_mut())(&[]);
+    if let Err(error) = ensure_permission(&wanted) {
+        return if wanted() { Err(error) } else { Ok(()) };
+    }
+    let mut input = Input::new(rate)?;
+    input.start()?;
+    loop {
+        let pcm = input.read(Duration::from_millis(20))?;
+        if !(on_chunk.borrow_mut())(&pcm) {
+            return Ok(());
+        }
+    }
+}
+
+/// Plays what `next_cmd` hands over until it closes or something else takes the sound over.
+/// `on_played` counts the audio that finished playing, never what a flush dropped.
+pub(super) fn stream_output(
+    rate: u32,
+    call: bool,
+    mut next_cmd: impl FnMut() -> OutputStreamCmd,
+    mut on_playing: impl FnMut(bool),
+    mut on_played: impl FnMut(usize),
+) -> Result<(), CaptureError> {
+    let mut output = Output::new(rate, call)?;
+    let mut playing = false;
+    let result = (|| loop {
+        let closing = loop {
+            match next_cmd() {
+                OutputStreamCmd::Chunk(pcm) => output.play(&pcm)?,
+                OutputStreamCmd::Flush => {
+                    on_played(output.wait(Duration::ZERO)?);
+                    output.flush()?;
+                }
+                OutputStreamCmd::Idle => break Session::interrupted(),
+                OutputStreamCmd::Close => break true,
+            }
+        };
+        if output.playing() != playing {
+            playing = !playing;
+            on_playing(playing);
+        }
+        on_played(output.wait(Duration::from_millis(if closing { 0 } else { 15 }))?);
+        if closing {
+            return Ok(());
+        }
+    })();
+    if playing {
+        on_playing(false);
+    }
+    result
 }

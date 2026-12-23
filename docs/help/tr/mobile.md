@@ -16,7 +16,7 @@ Android veya iPhone/iPad uygulamasıyla ya da mobil tarayıcıyla devam edin. Pr
 2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
 3. Eşleştirmek için ana makinenin eşleştirme bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırıp **Bağlan** düğmesine dokunun veya yanındaki düğmeyle QR kodunu tarayın. QR düğmesi yeniden eşleştirirken de çalışır.
 
-Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Web önizlemeleri veya ses özellikleri için desteklenen bir tarayıcı kullanın.
+Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Dikte, sesli okuma, canlı sesli sohbet ve [sesli aramalar](voice.md) uygulamada çalışır. Web önizlemeleri için desteklenen bir tarayıcı kullanın.
 
 ## Bir telefon veya tabletten bağlanın {#connect}
 

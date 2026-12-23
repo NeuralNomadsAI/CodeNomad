@@ -16,7 +16,7 @@ Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichte
 2. Installieren Sie sie mit einem Sideloading-Werkzeug wie Sideloadly, das sie mit Ihrem Apple-Konto signiert. Mit einem kostenlosen Konto signieren und installieren Sie sie alle 7 Tage erneut; neuere Versionen installieren Sie auf dieselbe Weise. Aktivieren Sie unter iOS 16 und neuer vor dem ersten Öffnen den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 3. Fügen Sie zur Kopplung den Kopplungslink des Hosts in **Serveradresse oder -link** ein und tippen Sie auf **Verbinden**, oder scannen Sie seinen QR-Code mit der Schaltfläche daneben. Die QR-Schaltfläche funktioniert auch beim erneuten Koppeln.
 
-Beim Anhängen einer Datei oder Speichern eines Downloads oder Berichts öffnet sich die Systemdateiauswahl. Installieren Sie zur Aktualisierung eine neuere IPA und lesen Sie Benachrichtigungen in der App. Nutzen Sie einen unterstützten Browser für Webvorschauen und Sprachfunktionen.
+Beim Anhängen einer Datei oder Speichern eines Downloads oder Berichts öffnet sich die Systemdateiauswahl. Installieren Sie zur Aktualisierung eine neuere IPA und lesen Sie Benachrichtigungen in der App. Diktat, Sprachwiedergabe, Live-Sprachgespräche und [Sprachanrufe](voice.md) funktionieren in der App. Nutzen Sie einen unterstützten Browser für Webvorschauen.
 
 ## Mit Telefon oder Tablet verbinden {#connect}
 

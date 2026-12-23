@@ -52,9 +52,6 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
     if !crate::settings::show_prompt_voice_input(s) {
         return Some("voice.command.off");
     }
-    if platform::VOICE_UNAVAILABLE.is_some() {
-        return platform::VOICE_UNAVAILABLE;
-    }
     if super::recovered_transcript(s).is_some() {
         return Some("voice.command.pendingTranscription");
     }

@@ -3,7 +3,7 @@
 #[allow(unsafe_code)]
 mod android;
 pub(crate) mod capture;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[allow(unsafe_code)]
 #[cfg_attr(test, allow(dead_code))]
 mod core_audio;
@@ -13,6 +13,11 @@ pub(crate) mod live_audio;
 pub(crate) mod playback;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod wav;
+
+#[cfg(target_os = "android")]
+use android as device;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use core_audio as device;
 
 pub(crate) use capture::{
     API_MAX_PCM_BYTES, API_PCM_RATE, CaptureError, CaptureEvent, CaptureHandle, HEX_MAX_PCM_BYTES,

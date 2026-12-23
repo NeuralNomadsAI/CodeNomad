@@ -16,7 +16,7 @@ Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargemen
 2. Installez-le avec un outil d'installation externe comme Sideloadly, qui le signe avec votre compte Apple. Avec un compte gratuit, signez-le et installez-le à nouveau tous les 7 jours ; installez les versions plus récentes de la même façon. Sous iOS 16 et ultérieur, activez le [mode développeur](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) avant de l'ouvrir la première fois.
 3. Pour appairer l’appareil, collez le lien de jumelage de l’hôte dans **Adresse ou lien du serveur** et touchez **Se connecter**, ou scannez son code QR avec le bouton à côté du champ. Ce bouton sert aussi pour le réappairage.
 
-Le sélecteur système s’ouvre pour joindre un fichier ou enregistrer un téléchargement ou un rapport. Installez un IPA plus récent pour mettre à jour l’application et consultez les notifications dans l’application. Utilisez un navigateur compatible pour les aperçus web et les fonctions vocales.
+Le sélecteur système s’ouvre pour joindre un fichier ou enregistrer un téléchargement ou un rapport. Installez un IPA plus récent pour mettre à jour l’application et consultez les notifications dans l’application. La dictée, la lecture à voix haute, les conversations vocales en direct et les [appels vocaux](voice.md) fonctionnent dans l’application. Utilisez un navigateur compatible pour les aperçus web.
 
 ## Se connecter depuis un téléphone ou une tablette {#connect}
 

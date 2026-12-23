@@ -61,6 +61,8 @@ cat > "$app/Info.plist" <<PLIST
   </dict>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
   <key>NSCameraUsageDescription</key><string>CodeNomad uses the camera to scan server pairing QR codes.</string>
+  <key>NSMicrophoneUsageDescription</key><string>CodeNomad uses the microphone for dictation and voice calls.</string>
+  <key>UIBackgroundModes</key><array><string>audio</string></array>
   <key>NSLocalNetworkUsageDescription</key><string>CodeNomad connects to your CodeNomad server on this network.</string>
 </dict></plist>
 PLIST

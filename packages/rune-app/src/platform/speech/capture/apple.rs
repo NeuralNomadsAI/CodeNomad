@@ -9,7 +9,7 @@ use crate::platform::speech::{
 use codenomad_client::Wake;
 use std::time::{Duration, Instant};
 
-pub(super) use core_audio::input_available as available;
+pub(super) use core_audio::available;
 
 pub(super) fn start(
     rate: u32,
