@@ -64,7 +64,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.9.2"
-          cache-read-only: true
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
