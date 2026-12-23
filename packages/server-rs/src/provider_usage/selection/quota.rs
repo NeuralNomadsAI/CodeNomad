@@ -16,7 +16,10 @@ use super::{
 use crate::shared::now_ms;
 
 /// The margin: at a step end, an account with a window this full is left for one that is under it.
-const SPARE_AT: f64 = 95.0;
+/// From three conversations at work on the provider, more is spent between two checks: it is lower.
+pub(super) fn margin(at_work: usize) -> u8 {
+    if at_work < 3 { 95 } else { 90 }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::provider_usage) enum ReadState {
@@ -30,10 +33,10 @@ pub(in crate::provider_usage) enum ReadState {
 pub(in crate::provider_usage) struct ReadOutcome {
     pub state: ReadState,
     pub reset_at: Option<u64>,
-    /// A window applying to this request is past the margin.
-    pub near: bool,
-    /// Some window of the account is, whatever model it applies to.
-    pub tight: bool,
+    /// Percent used, rounded down, of the fullest window applying to this request.
+    pub used: u8,
+    /// The same over every window of the account, whatever model it applies to.
+    pub peak: u8,
 }
 
 /// What one provider call returned for an account; the model is applied afterwards.
@@ -66,9 +69,9 @@ impl QuotaRead {
         if reading.state == ReadState::Unknown {
             return;
         }
-        self.outcome.tight |= reading.tight;
+        self.outcome.peak = self.outcome.peak.max(reading.peak);
         if applies {
-            self.outcome.near |= reading.near;
+            self.outcome.used = self.outcome.used.max(reading.used);
             if reading.state == ReadState::Exhausted {
                 self.outcome.state = ReadState::Exhausted;
                 self.outcome.reset_at = self.outcome.reset_at.max(reading.reset_at);
@@ -156,7 +159,7 @@ pub(in crate::provider_usage) fn definite_rejection(status: u16) -> bool {
     (400..500).contains(&status) && status != 408 && status != 429
 }
 
-const UNKNOWN: ReadOutcome = ReadOutcome { state: ReadState::Unknown, reset_at: None, near: false, tight: false };
+const UNKNOWN: ReadOutcome = ReadOutcome { state: ReadState::Unknown, reset_at: None, used: 0, peak: 0 };
 
 /// Past reset snapshots and empty/non-numeric usage are not availability evidence.
 fn window_outcome(window: &Value, now: u64) -> ReadOutcome {
@@ -165,11 +168,12 @@ fn window_outcome(window: &Value, now: u64) -> ReadOutcome {
     if reset.is_some_and(|r| !r.is_finite() || r <= now as f64) {
         return UNKNOWN;
     }
-    let near = used >= SPARE_AT;
+    let percent = used.clamp(0.0, 100.0) as u8;
     if used >= 100.0 {
-        ReadOutcome { state: ReadState::Exhausted, reset_at: reset.map(|r| r.round() as u64), near, tight: near }
+        let reset_at = reset.map(|r| r.round() as u64);
+        ReadOutcome { state: ReadState::Exhausted, reset_at, used: percent, peak: percent }
     } else {
-        ReadOutcome { state: ReadState::Available, reset_at: None, near, tight: near }
+        ReadOutcome { state: ReadState::Available, reset_at: None, used: percent, peak: percent }
     }
 }
 
@@ -189,8 +193,8 @@ pub(in crate::provider_usage) fn quota_outcome(windows: &Fields, now: u64) -> Re
             outcome.state = reading.state;
             outcome.reset_at = outcome.reset_at.max(reading.reset_at);
         }
-        outcome.near |= reading.near;
-        outcome.tight |= reading.tight;
+        outcome.used = outcome.used.max(reading.used);
+        outcome.peak = outcome.peak.max(reading.peak);
     }
     outcome
 }
@@ -344,11 +348,12 @@ fn interpret(cred: &SelectionCredential, fetched: &Fetched, model_id: Option<&st
         CredentialKind::Google { method_id, .. } => {
             let mut outcome = quota_outcome(&google::select_windows(usage, Some(method_id.as_str()), model_id), now);
             // Another family's full window disqualifies the account as a target too.
-            outcome.tight |= usage
+            outcome.peak = usage
                 .windows
                 .values()
                 .chain(usage.models.iter().flat_map(|(_, windows)| windows.values()))
-                .any(|window| window_outcome(window, now).tight);
+                .map(|window| window_outcome(window, now).peak)
+                .fold(outcome.peak, u8::max);
             outcome
         }
         CredentialKind::Usage { integration_id, .. } => return interpret_usage(integration_id, usage, model_id, now),

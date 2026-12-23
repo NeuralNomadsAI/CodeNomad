@@ -479,6 +479,7 @@ pub(super) async fn decide_retry(
                         active_id: selected_id,
                         active_identity: &current.identity,
                         active_scope: &current_scope,
+                        margin: state.margin(provider_id),
                         dispatched: &dispatched,
                     };
                     let skipped = |reset| earliest_reset = earliest(started, earliest_reset, reset);
