@@ -6,7 +6,7 @@ use super::{
         LIVE_VOICE_MAX_CALLS, LIVE_VOICE_OUTPUT_RATE as OUTPUT_RATE, LiveVoiceEndReason, pcm_bytes_str,
         valid_identifier,
     },
-    protocol::{OutputPart, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters},
+    protocol::{Floor, OutputPart, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters},
 };
 
 impl VoiceProviderProtocol {
@@ -136,12 +136,15 @@ impl VoiceProviderProtocol {
         let response_id = event.get("response_id");
         match kind {
             "input_audio_buffer.speech_started" => {
+                self.user_speaking = true;
                 actions.push(ProtocolAction::SpeechActivity);
                 let target = self.active_response.clone().or_else(|| self.playing_response.clone());
                 self.interrupt_openai(target.as_deref(), actions);
                 actions.push(ProtocolAction::EmitClient(json!({ "type": "interrupted" })));
             }
             "input_audio_buffer.speech_stopped" => {
+                self.user_speaking = false;
+                self.floor = Floor::Awaited;
                 actions.push(ProtocolAction::SpeechActivity);
             }
             "input_audio_buffer.committed" => {
@@ -170,6 +173,7 @@ impl VoiceProviderProtocol {
                 if let Some(id) =
                     event.get("response").and_then(Value::as_object).and_then(|r| valid_identifier(r.get("id")))
                 {
+                    self.floor = Floor::Assistant;
                     self.active_response = Some(id.to_owned());
                     self.playing_response = Some(id.to_owned());
                     actions.push(ProtocolAction::EmitClient(json!({ "type": "thinking", "responseId": id })));
@@ -225,6 +229,7 @@ impl VoiceProviderProtocol {
                 };
                 if self.active_response.as_deref() == Some(rid.as_str()) {
                     self.active_response = None;
+                    self.floor = Floor::Free;
                 }
                 self.completed_responses.insert(rid.clone());
                 let status = response.get("status").and_then(Value::as_str);

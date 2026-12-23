@@ -1,12 +1,14 @@
 //! Direct threads read and answered during a voice call.
+use axum::http::StatusCode as Status;
 use serde_json::{Value, json};
 
 use super::{
     bridge_common::truncate_utf16,
+    forms,
     model::{DeliveryStatus, DirectMessage, DirectThread, MAX_TEXT_CHARS, Sender, new_id, now_ms, sanitize_text},
     routes::emit_thread_updated,
     store::ReplyInput,
-    submit_user_reply,
+    submit_user_reply, voice_form,
 };
 use crate::{Shared, auth::Principal};
 
@@ -20,6 +22,7 @@ pub enum DirectTool {
     List,
     Read { thread_id: String },
     Reply { thread_id: String, text: String },
+    AnswerForm { thread_id: String, form_id: String, answers: Value },
 }
 
 /// Runs one tool and returns the JSON the voice model reads, errors included.
@@ -31,6 +34,9 @@ pub(crate) async fn run(app: &Shared, principal: &Principal, device: Option<Stri
         DirectTool::List => list(app),
         DirectTool::Read { thread_id } => read(app, &thread_id),
         DirectTool::Reply { thread_id, text } => reply(app, principal, device, thread_id, &text).await,
+        DirectTool::AnswerForm { thread_id, form_id, answers } => {
+            answer_form(app, principal, &thread_id, &form_id, &answers).await
+        }
     }
 }
 
@@ -58,9 +64,30 @@ fn list(app: &Shared) -> String {
     json!({ "threads": rows, "total": total }).to_string()
 }
 
+/// The threads the user has not dealt with yet.
+pub(crate) fn waiting_threads(app: &Shared) -> Vec<String> {
+    let threads = app.direct.list_summaries().unwrap_or_default();
+    let waiting = threads.into_iter().filter(|thread| thread.unread_count > 0 || thread.needs_reply);
+    waiting.map(|thread| thread.id).collect()
+}
+
+/// Tells the voice model which of these threads still wait. The agents' own words only reach it
+/// through its tools, whose results it never takes as instructions.
+pub(crate) fn news(app: &Shared, thread_ids: &[String]) -> Option<String> {
+    let mut waiting = waiting_threads(app);
+    waiting.retain(|id| thread_ids.contains(id));
+    (!waiting.is_empty()).then(|| format!("[CodeNomad] New messages wait in these threads: {}.", waiting.join(", ")))
+}
+
 fn read(app: &Shared, thread_id: &str) -> String {
     let Ok(thread) = app.direct.get_thread(thread_id) else { return unknown_thread() };
-    let mut messages = fitting(thread.messages.iter().rev().map(|message| describe(message, MESSAGE_CHARS)));
+    let mut messages = fitting(thread.messages.iter().rev().map(|message| {
+        let mut row = describe(message, MESSAGE_CHARS);
+        if let Some(questions) = voice_form::questions(message) {
+            row["questionForm"] = questions;
+        }
+        row
+    }));
     messages.reverse();
     if !messages.is_empty()
         && let Some(last) = thread.messages.last()
@@ -92,6 +119,21 @@ async fn reply(app: &Shared, principal: &Principal, device: Option<String>, thre
     if sent { json!({ "sent": true }).to_string() } else { failure("The agent did not receive the reply.") }
 }
 
+async fn answer_form(app: &Shared, principal: &Principal, thread: &str, form: &str, spoken: &Value) -> String {
+    let Ok(card) = app.direct.form_card(thread, form) else {
+        return failure("Unknown form. Use the formId from read_direct_thread.");
+    };
+    let answer = match voice_form::answer(&card, spoken) {
+        Ok(answer) => answer,
+        Err(reason) => return failure(&reason),
+    };
+    match forms::respond(app, principal, thread, form, Some(answer)).await {
+        Ok(_) => json!({ "sent": true }).to_string(),
+        Err((Status::CONFLICT, _)) => failure("This question is already closed."),
+        Err((_, body)) => failure(body.0["error"].as_str().unwrap_or("The answer was not sent.")),
+    }
+}
+
 /// The latest question or decision, forms aside, that no reply has followed.
 fn open_question(thread: &DirectThread) -> Option<String> {
     let last =
@@ -111,7 +153,7 @@ fn describe(message: &DirectMessage, chars: usize) -> Value {
         out["choices"] = message.choices.iter().map(|choice| choice.label.as_str()).collect();
     }
     if message.has_pending_form() {
-        out["questionForm"] = json!("waiting for an answer in CodeNomad");
+        out["questionForm"] = json!("waiting for an answer");
     }
     out
 }

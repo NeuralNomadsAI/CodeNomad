@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use super::model::{
     Choice, DeliveryState, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, FormCard, FormStatus,
@@ -30,6 +30,8 @@ pub struct DirectState {
     /// serialize and execute at most one OpenCode session delivery.
     reply_locks: Lock<HashMap<(String, String), Arc<AsyncMutex<()>>>>,
     pub(super) form_drafts: super::form_drafts::Drafts,
+    /// Threads that just received an agent message, for voice calls in progress.
+    arrivals: broadcast::Sender<String>,
 }
 
 #[derive(Default)]
@@ -92,6 +94,7 @@ impl DirectState {
             store: Lock::new(None),
             reply_locks: Lock::new(HashMap::new()),
             form_drafts: super::form_drafts::Drafts::new(data_dir),
+            arrivals: broadcast::channel(MAX_THREADS).0,
         }
     }
 
@@ -104,7 +107,16 @@ impl DirectState {
             store: Lock::new(None),
             reply_locks: Lock::new(HashMap::new()),
             form_drafts: super::form_drafts::Drafts::new(data_dir),
+            arrivals: broadcast::channel(MAX_THREADS).0,
         }
+    }
+
+    pub fn arrivals(&self) -> broadcast::Receiver<String> {
+        self.arrivals.subscribe()
+    }
+
+    pub fn arrived(&self, thread_id: &str) {
+        let _ = self.arrivals.send(thread_id.to_owned());
     }
 
     pub fn reply_lock(&self, thread_id: &str, client_message_id: &str) -> Arc<AsyncMutex<()>> {

@@ -84,7 +84,7 @@ Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert d
 
 ### Anruf aus Direkt {#direct-call}
 
-Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent liest vor, was wartet, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Das Frageformular eines Agenten liest der Assistent vor; ausgefüllt wird es auf dem Bildschirm. Google oder OpenAI erhält statt der Sitzungsdaten die Titel und Nachrichten Ihrer Direkt-Threads. Die Android-App bietet keine Anrufe.
+Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent sagt Ihnen, was wartet, kündigt neue Nachrichten an, ohne Sie zu unterbrechen, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Er kann auch das Frageformular eines Agenten ausfüllen: Er stellt die Fragen einzeln und sendet Ihre Auswahl, sobald Sie sie bestätigt haben. Google oder OpenAI erhält statt der Sitzungsdaten die Titel und Nachrichten Ihrer Direkt-Threads. Die Android-App bietet keine Anrufe.
 
 ## Datenfluss und Datenschutz {#privacy}
 

@@ -84,7 +84,7 @@ With OpenAI Realtime, **Interrupt reply** stops playback and requests cancellati
 
 ### Call from Direct {#direct-call}
 
-In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant reads what is waiting and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Classic** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. The assistant reads an agent's question form aloud, but you fill it in on screen. Google or OpenAI receives the titles and messages of your Direct threads instead of the session details. The Android app does not offer calls.
+In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant tells you what is waiting, announces new messages as they arrive without cutting you off, and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Classic** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. It can also fill in an agent's question form: it asks the questions one by one, then sends your choices once you confirm them. Google or OpenAI receives the titles and messages of your Direct threads instead of the session details. The Android app does not offer calls.
 
 ## Data flow and privacy {#privacy}
 

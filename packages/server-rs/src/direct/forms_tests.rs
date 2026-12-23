@@ -3,7 +3,7 @@ use super::{
     model::{DirectThread, FormStatus, MAX_STORE_BYTES},
     tests::{FakeOpenCodeState, call_route, fixture},
 };
-use crate::{Shared, auth::Principal};
+use crate::{Shared, auth::Principal, direct::voice::DirectTool};
 use axum::http::{Method, StatusCode as Status};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -86,6 +86,31 @@ async fn an_oversized_answer_still_closes_the_card() {
     observe(&app, &json!({ "type": "form.replied", "data": { "id": "form_big", "answer": answer } }));
     let thread = thread_where(&app, |t| status(t, "form_big") == Some(FormStatus::Answered)).await;
     assert!(!thread.needs_reply);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_call_answers_a_question_form_under_its_own_id() {
+    let (app, fake, _dir, server) = fixture().await;
+    observe(&app, &ask(&fake, "form_voice"));
+    let thread_id = thread_where(&app, |t| status(t, "form_voice") == Some(FormStatus::Pending)).await.id;
+    let principal = Principal(CancellationToken::new());
+    let run =
+        async |tool| -> Value { serde_json::from_str(&super::voice::run(&app, &principal, None, tool).await).unwrap() };
+    let read = run(DirectTool::Read { thread_id: thread_id.clone() }).await;
+    let asked = &read["messages"][0]["questionForm"];
+    assert_eq!((&asked["formId"], &asked["questions"][0]["key"]), (&json!("form_voice"), &json!("q1")));
+    assert_eq!(asked["questions"][0]["options"][1], json!({ "label": "Postgres" }));
+
+    let answer = async |value: &str| {
+        let answers = json!([{ "key": "q1", "values": [value] }]);
+        run(DirectTool::AnswerForm { thread_id: thread_id.clone(), form_id: "form_voice".into(), answers }).await
+    };
+    assert!(answer("Oracle").await["error"].is_string());
+    assert_eq!(answer("Postgres").await, json!({ "sent": true }));
+    assert!(answer("SQLite").await["error"].is_string());
+    let sent = json!({ "answer": { "q1": "pg" } });
+    assert_eq!(fake.form_calls.lock().unwrap().as_slice(), &[(Method::POST, "form_voice".to_owned(), sent)]);
     server.abort();
 }
 
