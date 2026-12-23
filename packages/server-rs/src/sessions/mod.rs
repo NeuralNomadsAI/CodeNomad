@@ -56,6 +56,7 @@ pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
         .route("/api/workspaces/{id}/sessions/{session}/context/usage", get(context_usage::read))
         .route("/api/workspaces/{id}/sessions/{session}/export", get(export::export))
         .route("/api/workspaces/{id}/sessions/{session}/jobs", get(jobs::list))
+        .route("/api/workspaces/{id}/sessions/{session}/jobs/cancel", post(jobs::cancel))
         .route("/api/workspaces/{id}/sessions/{session}/automations", get(automations::list))
         .route("/api/workspaces/{id}/sessions/{session}/automations/done", delete(automations::delete_done))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/pause", post(automations::pause))

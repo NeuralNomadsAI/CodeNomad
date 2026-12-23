@@ -126,7 +126,12 @@ fn session_jobs_parses_projected_jobs_without_query_and_preserves_optional_progr
         let mut backend = Backend::unauthenticated(&server.base()).unwrap();
         backend.workspace = "ws-1".into();
         backend.session = "ses_1".into();
-        let jobs = backend.session_jobs().await.unwrap();
+        let listed = backend.session_jobs().await.unwrap();
+        assert!(
+            !listed.can_cancel,
+            "a server without the flag offers no cancellation"
+        );
+        let jobs = listed.jobs;
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].id, "job_1");
         assert_eq!(jobs[0].session_id, "ses_1");

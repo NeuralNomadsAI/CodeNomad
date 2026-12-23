@@ -1,6 +1,6 @@
-//! Read-only on-demand non-shell session background jobs client
-//! (`GET /api/workspaces/{id}/sessions/{session}/jobs`) and lightweight
-//! per-session invalidation helper for native `experimental.job.updated` events.
+//! On-demand non-shell session background jobs client
+//! (`GET /api/workspaces/{id}/sessions/{session}/jobs`, `POST .../jobs/cancel`) and
+//! lightweight per-session invalidation helper for native `experimental.job.updated` events.
 use std::{fmt, time::Duration};
 
 use serde::Deserialize;
@@ -119,9 +119,13 @@ impl fmt::Display for SessionJobsError {
 
 impl std::error::Error for SessionJobsError {}
 
-#[derive(Deserialize)]
-struct SessionJobsEnvelope {
-    jobs: Vec<SessionJob>,
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionJobs {
+    pub jobs: Vec<SessionJob>,
+    /// The server and OpenCode offer `Backend::cancel_session_job`.
+    #[serde(default)]
+    pub can_cancel: bool,
 }
 
 /// Extracts the owning session ID from a native `experimental.job.updated` event for
@@ -187,23 +191,10 @@ fn validate_jobs(
 impl Backend {
     /// Reads bounded non-shell background jobs for the active session
     /// (`GET /api/workspaces/{id}/sessions/{session}/jobs`).
-    pub async fn session_jobs(&self) -> Result<Vec<SessionJob>> {
-        if !valid_id(&self.workspace) || !valid_id(&self.session) {
-            return Err(
-                SessionJobsError::InvalidRequest("invalid workspace or session id".into()).into(),
-            );
-        }
-        if self.session.starts_with("ses_cn_schedule_") {
-            return Err(
-                SessionJobsError::Forbidden("Session does not belong to workspace".into()).into(),
-            );
-        }
+    pub async fn session_jobs(&self) -> Result<SessionJobs> {
         let request = self
             .client
-            .get(format!(
-                "{}api/workspaces/{}/sessions/{}/jobs",
-                self.base, self.workspace, self.session
-            ))
+            .get(self.session_jobs_url("")?)
             .timeout(READ_TIMEOUT);
         #[cfg(target_arch = "wasm32")]
         let request = request.fetch_cache_no_store();
@@ -212,13 +203,7 @@ impl Backend {
             .await
             .map_err(|_| SessionJobsError::Transport("Session jobs request failed".into()))?;
         if !response.status().is_success() {
-            let status = response.status();
-            let message = if status == reqwest::StatusCode::NOT_FOUND {
-                read_error_message(response).await
-            } else {
-                None
-            };
-            return Err(classify_status(status, message.as_deref()).into());
+            return Err(refusal(response).await.into());
         }
         let value = read_json_limited(response, MAX_SESSION_JOBS_BYTES + 4096)
             .await
@@ -231,10 +216,58 @@ impl Backend {
                     SessionJobsError::UnexpectedResponse
                 }
             })?;
-        let envelope: SessionJobsEnvelope =
+        let mut listed: SessionJobs =
             serde_json::from_value(value).map_err(|_| SessionJobsError::UnexpectedResponse)?;
-        Ok(validate_jobs(envelope.jobs, &self.session)?)
+        listed.jobs = validate_jobs(listed.jobs, &self.session)?;
+        Ok(listed)
     }
+
+    /// Stops a running job of the active session. One that ended meanwhile succeeds too:
+    /// read the jobs again for its state.
+    pub async fn cancel_session_job(&self, job: &str) -> Result<()> {
+        if !valid_id_field(job) {
+            return Err(SessionJobsError::InvalidRequest("invalid job id".into()).into());
+        }
+        let response = self
+            .client
+            .post(self.session_jobs_url("/cancel")?)
+            .timeout(READ_TIMEOUT)
+            .json(&serde_json::json!({ "id": job }))
+            .send()
+            .await
+            .map_err(|_| SessionJobsError::Transport("Session jobs request failed".into()))?;
+        if !response.status().is_success() {
+            return Err(refusal(response).await.into());
+        }
+        Ok(())
+    }
+
+    fn session_jobs_url(&self, action: &str) -> std::result::Result<String, SessionJobsError> {
+        if !valid_id(&self.workspace) || !valid_id(&self.session) {
+            return Err(SessionJobsError::InvalidRequest(
+                "invalid workspace or session id".into(),
+            ));
+        }
+        if self.session.starts_with("ses_cn_schedule_") {
+            return Err(SessionJobsError::Forbidden(
+                "Session does not belong to workspace".into(),
+            ));
+        }
+        Ok(format!(
+            "{}api/workspaces/{}/sessions/{}/jobs{action}",
+            self.base, self.workspace, self.session
+        ))
+    }
+}
+
+async fn refusal(response: reqwest::Response) -> SessionJobsError {
+    let status = response.status();
+    let message = if status == reqwest::StatusCode::NOT_FOUND {
+        read_error_message(response).await
+    } else {
+        None
+    };
+    classify_status(status, message.as_deref())
 }
 
 async fn read_error_message(response: reqwest::Response) -> Option<String> {
