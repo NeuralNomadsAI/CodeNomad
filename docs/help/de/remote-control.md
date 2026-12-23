@@ -87,10 +87,10 @@ Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt
 | Fernsteuerung starten | Verbindet dieses Backend und merkt die Auswahl für künftige Starts. |
 | Remote-Browser schließen | Stoppt weder Host-Backend noch widerruft es das Gerät. |
 | Fernsteuerung beenden | Trennt den Tunnelzugriff und löscht automatisches Fortsetzen beim Start; behält Gerätedatensätze. |
-| Backend-Ende / letztes Desktop-Fenster schließt und App endet | Fernsteuerung geht offline. OpenCodes gemeinsamer Dienst kann weiterlaufen, kann diese Oberfläche aber nicht durch ein gestopptes Backend bereitstellen. |
+| Backend-Ende oder **Datei → Vollständig beenden** auf dem Desktop | Fernsteuerung geht offline. OpenCodes gemeinsamer Dienst kann weiterlaufen, kann diese Oberfläche aber nicht durch ein gestopptes Backend bereitstellen. |
 | Start nach aktivierter Fernsteuerung | Verbindet sich im Hintergrund erneut. Verwenden Sie auf einem Server ohne Oberfläche die [Kopplungsbefehle im Terminal](#headless-server). |
 
-Verwenden Sie für die automatische Wiederaufnahme einen Server je Konfigurationsverzeichnis. Damit die Fernsteuerung nach dem Beenden der Desktop-App erreichbar bleibt, starten Sie einen [eigenständigen Server](server.md) und lassen Sie ihn laufen.
+Verwenden Sie für die automatische Wiederaufnahme einen Server je Konfigurationsverzeichnis. Beim Schließen der Desktop-Fenster bleibt die Fernsteuerung verfügbar. Ohne Desktop-App nutzen Sie dafür einen separat verwalteten [eigenständigen Server](server.md).
 
 ## Verfügbare und nicht verfügbare Oberflächen {#remote-surface}
 
@@ -120,7 +120,7 @@ TLS endet im CodeNomad-Backend. Das Relay leitet Chiffretext weiter und kann Anw
 
 ## Administratorrichtlinie {#administrator-policy}
 
-Setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu, um den Tunnel sowie Kopplung und Zugriff gekoppelter Geräte über Tunnel und direktes HTTPS zu deaktivieren. Die Einstellungen zeigen **Vom Administrator deaktiviert**. Bereits gekoppelte Geräte bleiben zum Widerrufen aufgeführt. Eine nicht gesetzte oder leere Variable wendet keine Richtlinie an. Bei einem nicht leeren Wert entfernt das Backend führenden und nachgestellten Leerraum und vergleicht ohne Beachtung der Groß- und Kleinschreibung mit `disabled`. Jeder Wert, der dabei nicht übereinstimmt, auch reiner Leerraum, verhindert den Start des Backends.
+Setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu, um den Tunnel sowie Kopplung und Zugriff gekoppelter Geräte über Tunnel und direktes HTTPS zu deaktivieren. Die Einstellungen zeigen **Vom Administrator deaktiviert**. Bereits gekoppelte Geräte bleiben zum Widerrufen aufgeführt. Eine nicht gesetzte oder leere Variable wendet keine Richtlinie an. Bei einem nicht leeren Wert entfernt das Backend führenden und nachgestellten Leerraum und vergleicht ohne Beachtung der Groß- und Kleinschreibung mit `disabled`. Jeder Wert, der dabei nicht übereinstimmt, auch reiner Leerraum, verhindert den Start des Backends. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
 
 ## Telegram-Brücke {#telegram-bridge}
 

@@ -151,7 +151,7 @@ fn audit_prefs_reopening_after_failed_config_read_keeps_confirmed_listening_mode
         }
         assert!(find_text(
             &rt.accessibility_json(),
-            "Restart the app to apply the change."
+            "Choose Quit Completely, then reopen the app to apply the change."
         ));
         assert!(rt.a11y_json().contains("\"alert\""));
         assert!(find_text(&rt.accessibility_json(), "Retry"));
@@ -332,7 +332,7 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
         .await;
         assert!(find_text(
             &rt.accessibility_json(),
-            "Restart the app to apply the change."
+            "Choose Quit Completely, then reopen the app to apply the change."
         ));
 
         // Password form: local validation catches too-short and mismatch before hitting server.

@@ -2273,7 +2273,7 @@
   "remoteAccess.port.label": "פורט",
   "remoteAccess.port.save": "שמירה",
   "remoteAccess.refresh": "רענן",
-  "remoteAccess.restart.errorManual": "הפעל מחדש את האפליקציה כדי להחיל את השינוי.",
+  "remoteAccess.restart.errorManual": "בחר „יציאה מלאה” ופתח מחדש את האפליקציה כדי להחיל את השינוי.",
   "remoteAccess.sections.addresses.label": "כתובות נגישות",
   "remoteAccess.sections.listeningMode.label": "מצב האזנה",
   "remoteAccess.sections.serverPassword.label": "סיסמת שרת (במחשב הזה בלבד)",

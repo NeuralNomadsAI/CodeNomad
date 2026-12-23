@@ -71,7 +71,7 @@ Les mots de passe d’exécution doivent être fournis à chaque démarrage back
 1. Sur l’hôte, créez un nouveau lien pour la connexion d’origine ([Contrôle à distance](remote-control.md#start-and-pair) ou [HTTPS direct](remote-control.md#direct-https)). Scannez le QR ou ouvrez le lien sur l’appareil voulu avant son expiration.
 2. Si le client affiche **Appairer à nouveau cet appareil**, appairez depuis l’hôte puis sélectionnez **Vérifier la connexion** sur le client.
 
-Les identifiants d’appareil révoqués ou expirés par inactivité nécessitent un réappairage. Fermer la dernière fenêtre de bureau arrête son backend et donc le Contrôle à distance ; un service activé reprend au prochain lancement de l’application. Voir [Contrôle à distance](remote-control.md) pour les surfaces réservées à l’hôte indisponibles et la révocation.
+Les identifiants d’appareil révoqués ou expirés par inactivité nécessitent un réappairage. Fermer les fenêtres de bureau laisse le serveur et le Contrôle à distance actifs ; **Fichier → Quitter complètement** arrête les deux, et un service activé reprend au prochain lancement de l’application. Voir [Contrôle à distance](remote-control.md) pour les surfaces réservées à l’hôte indisponibles et la révocation.
 
 ## État des fournisseurs, plugins et extensions {#providers-and-addons}
 

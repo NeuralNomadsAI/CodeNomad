@@ -2273,7 +2273,7 @@
   "remoteAccess.port.label": "Port",
   "remoteAccess.port.save": "Speichern",
   "remoteAccess.refresh": "Aktualisieren",
-  "remoteAccess.restart.errorManual": "Starten Sie die App neu, um die Änderung anzuwenden.",
+  "remoteAccess.restart.errorManual": "Wählen Sie „Vollständig beenden“ und öffnen Sie die App erneut, um die Änderung anzuwenden.",
   "remoteAccess.sections.addresses.label": "Erreichbare Adressen",
   "remoteAccess.sections.listeningMode.label": "Abhörmodus (Listening mode)",
   "remoteAccess.sections.serverPassword.label": "Serverpasswort (nur auf diesem Computer)",

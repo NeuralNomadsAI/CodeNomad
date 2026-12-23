@@ -71,7 +71,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 1. Ana bilgisayarda ilk bağlantı için yeni bir bağlantı oluşturun ([Uzaktan Kontrol](remote-control.md#start-and-pair) veya [doğrudan HTTPS](remote-control.md#direct-https)). Süre dolmadan QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
 2. İstemci **Bu cihazı yeniden eşleştirin** gösteriyorsa, ana bilgisayardan eşleştirin ve ardından istemcide **Bağlantıyı kontrol et** öğesini seçin.
 
-İptal edilen veya etkinliğin sona erdiği cihaz kimlik bilgilerinin yeniden eşleştirilmesi gerekir. Son masaüstü penceresinin kapatılması, arka ucunu ve dolayısıyla Uzaktan Kontrolü durdurur; Etkinleştirilmiş bir hizmet, bir sonraki uygulama açılışında devam eder. Kullanılamayan yalnızca ana bilgisayar yüzeyleri ve iptal için [Uzaktan Kontrol](remote-control.md) bölümüne bakın.
+İptal edilen veya etkinliğin sona erdiği cihaz kimlik bilgilerinin yeniden eşleştirilmesi gerekir. Masaüstü pencerelerini kapatmak sunucuyu ve Uzaktan Kontrolü çalışır durumda bırakır; **Dosya → Tamamen çık** ikisini de durdurur, etkinleştirilmiş bir hizmet bir sonraki uygulama açılışında devam eder. Kullanılamayan yalnızca ana bilgisayar yüzeyleri ve iptal için [Uzaktan Kontrol](remote-control.md) bölümüne bakın.
 
 ## Sağlayıcı, eklenti ve uzantı durumu {#providers-and-addons}
 

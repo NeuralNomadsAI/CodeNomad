@@ -71,7 +71,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 1. 在主机上为原连接创建新链接（[远程控制](remote-control.md#start-and-pair)或[直接 HTTPS](remote-control.md#direct-https)）。请在链接过期前扫描二维码，或在目标设备上打开链接。
 2. 如果客户端显示**重新配对此设备**，从主机配对，然后在客户端选择**检查连接**。
 
-已撤销或因不活动过期的设备凭据需要重新配对。关闭最后一个桌面窗口会停止其后端，因此也停止远程控制；启用的服务会在下次应用启动时恢复。主机专用不可用界面和撤销参阅[远程控制](remote-control.md)。
+已撤销或因不活动过期的设备凭据需要重新配对。关闭桌面窗口后，服务器和远程控制仍会继续运行；**文件 → 完全退出** 会停止两者，启用的服务会在下次应用启动时恢复。主机专用不可用界面和撤销参阅[远程控制](remote-control.md)。
 
 ## 提供商、插件和扩展状态 {#providers-and-addons}
 
