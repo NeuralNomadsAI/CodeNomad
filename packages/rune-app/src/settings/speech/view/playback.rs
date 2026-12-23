@@ -5,8 +5,7 @@ use crate::{platform, settings::preferences::Preferences, strings::t};
 use codenomad_client::settings::{
     Owner,
     speech::{
-        SYSTEM_PROVIDER, SoundProvider, SpeechPlaybackSupport, normalize_speech_settings,
-        speech_playback_support,
+        SoundProvider, SpeechPlaybackSupport, normalize_speech_settings, speech_playback_support,
     },
 };
 use rune::{El, col, text};
@@ -18,10 +17,18 @@ use rune_theme_codenomad::{
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
+/// The picker's entry for the device's own voices; no provider takes this id.
+const SYSTEM: &str = "system";
+
 impl Speech {
+    /// Whether the device's voices are the ones shown: chosen here, or no provider can read.
     pub(in crate::settings::speech) fn reads_with_system(&self) -> bool {
-        self.loaded_capabilities()
-            .is_some_and(|caps| caps.tts_provider.as_deref() == Some(SYSTEM_PROVIDER))
+        platform::speech::system_voice::chosen()
+            || self.loaded_capabilities().is_some_and(|caps| {
+                !caps.tts_configured
+                    && !caps.sound_providers.iter().any(SoundProvider::reads_aloud)
+                    && platform::speech::system_voice::available()
+            })
     }
 
     fn playback_status(&self, prefs: &Preferences) -> &'static str {
@@ -81,13 +88,16 @@ impl Speech {
         let system = self.reads_with_system()
             || caps.is_some() && platform::speech::system_voice::available();
         if system {
-            choices.push((SYSTEM_PROVIDER.to_owned(), system_label.to_owned(), false));
+            choices.push((SYSTEM.to_owned(), system_label.to_owned(), false));
         }
         let labels: Vec<&str> = choices.iter().map(|choice| choice.1.as_str()).collect();
         let flags: Vec<bool> = choices.iter().map(|choice| choice.2).collect();
-        let current = choices
-            .iter()
-            .position(|choice| Some(&choice.0) == chosen.as_ref().or(Some(&String::new())));
+        let shown = if self.reads_with_system() {
+            SYSTEM
+        } else {
+            chosen.as_deref().unwrap_or_default()
+        };
+        let current = choices.iter().position(|choice| choice.0 == shown);
         let disabled = !ready || choices.is_empty();
         let open = self.open_picker == Some(Picker::PlaybackProvider) && !disabled;
         let owner = shared.clone();
@@ -109,10 +119,19 @@ impl Speech {
             .on_choose_index(move |s: &mut S, index, _, _| {
                 let sp = access(s);
                 sp.open_picker = None;
-                let picked = options.get(index);
-                if let Some((id, ..)) = picked.filter(|option| Some(&option.0) != chosen.as_ref()) {
+                let Some((id, ..)) = options.get(index) else {
+                    return;
+                };
+                // The device's own voices are this device's choice; the server keeps its provider.
+                sp.device_follows_save = false;
+                if id == SYSTEM {
+                    platform::speech::system_voice::choose(true);
+                } else if chosen.as_ref() == Some(id) {
+                    platform::speech::system_voice::choose(false);
+                } else {
                     let patch = json!({"speech": {"ttsProvider": id}});
-                    sp.save(&mut owner.borrow_mut(), Card::Playback, patch);
+                    let started = sp.save(&mut owner.borrow_mut(), Card::Playback, patch);
+                    sp.device_follows_save = started;
                 }
             }),
             layers,
@@ -123,12 +142,13 @@ impl Speech {
             None,
             provider_picker,
         )];
-        let named = caps.is_some_and(|caps| {
-            caps.tts_provider
-                .as_deref()
-                .and_then(|id| caps.sound_provider(id))
-                .is_some()
-        });
+        let named = !self.reads_with_system()
+            && caps.is_some_and(|caps| {
+                caps.tts_provider
+                    .as_deref()
+                    .and_then(|id| caps.sound_provider(id))
+                    .is_some()
+            });
         if named {
             let field = form_controls::build_text_input(
                 layout::literal_field(&self.voice.edit)

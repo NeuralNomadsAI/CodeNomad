@@ -69,7 +69,7 @@ pub struct SpeechCapabilities {
     pub sound_providers: Vec<SoundProvider>,
     /// Who transcribes: a provider id.
     pub stt_provider: Option<String>,
-    /// Who reads aloud: a provider id, or [`super::SYSTEM_PROVIDER`].
+    /// Who reads aloud: a provider id.
     pub tts_provider: Option<String>,
     pub voice_conversation: Option<VoiceConversationCapabilities>,
     pub desktop_voice_conversation_engine: bool,

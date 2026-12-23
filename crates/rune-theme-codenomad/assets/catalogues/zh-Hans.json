@@ -3304,7 +3304,7 @@
   "settings.speech.device.component.vad": "Silero 语音活动检测模型",
   "settings.speech.device.download": "下载大小：{size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "此设备的听写引擎",
+  "settings.speech.device.engine": "听写引擎",
   "settings.speech.device.failed": "无法切换听写引擎。请重试。",
   "settings.speech.device.hex": "Hex（本地）",
   "settings.speech.device.hexNeedsPreparation": "Hex — 需要启用",

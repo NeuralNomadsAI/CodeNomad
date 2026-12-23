@@ -35,7 +35,7 @@ pub fn sound_provider_row(
     layout::action_row()
         .justify_between()
         .child(title)
-        .child(layout::action_row().justify_end().children(actions))
+        .child(row().center_y().separate(Space::Sm).children(actions))
         .key(row_key)
 }
 

@@ -7,10 +7,10 @@ Les fonctions vocales sont disponibles sur ordinateur, dans les navigateurs comp
 Enregistrez un fournisseur vocal dans **Paramètres → Fournisseurs → Voix**, puis choisissez-le dans **Paramètres → Voix**. Sur ordinateur, la fenêtre de paramètres native s’ouvre aussi pour un projet distant enregistré. Dans le navigateur, les paramètres sont dans la vue principale et le microphone exige un contexte sécurisé.
 
 1. Dans **Fournisseurs**, dépliez **Voix**. Modifiez **OpenAI** (transcrit, lit à voix haute, converse) ou **Gemini** (converse), ou choisissez **Ajouter un service compatible** pour un autre service doté d’une API vocale compatible OpenAI (**Nom**, **URL de base**, **Clé API**). Réglez ses modèles et cliquez sur **Enregistrer**. Ce groupe ne demande aucun projet ouvert.
-2. Dans **Voix**, sous **Dictée**, réglez **Moteur de dictée sur cet appareil** : un fournisseur qui transcrit, ou [Hex, Dictée Windows ou Système](#desktop-dictation) quand ils sont proposés.
-3. Sous **Lecture**, choisissez le **Fournisseur**, ou **Système** pour les voix de l’appareil sous Windows et Android. Réglez au besoin **Voix par défaut** et cliquez sur **Enregistrer**. **Avancé** contient **Mode de lecture** et **Format de sortie**.
+2. Dans **Voix**, sous **Dictée**, réglez **Moteur de dictée** : un fournisseur qui transcrit, ou [Hex, Dictée Windows ou Système](#desktop-dictation) quand ils sont proposés.
+3. Sous **Lecture**, choisissez le **Fournisseur**, ou **Système** pour les voix de l’appareil sous Windows et Android, un choix propre à cet appareil. Réglez au besoin **Voix par défaut** et cliquez sur **Enregistrer**. **Avancé** contient **Mode de lecture** et **Format de sortie**.
 
-Les listes s’enregistrent dès le choix. Tant qu’aucun fournisseur n’a de clé, **Voix** affiche **Ajouter un fournisseur vocal**, qui ouvre ce groupe.
+Les listes s’enregistrent dès le choix. Tant que la dictée, la lecture ou la conversation n’a aucun fournisseur avec une clé et un modèle, **Voix** affiche **Ajouter un fournisseur vocal**, qui ouvre ce groupe.
 
 Les fournisseurs, les clés et les choix appartiennent à la configuration du serveur CodeNomad connecté, pas au projet sélectionné ni à la connexion fournisseur OpenCode. Les autres clients qui la partagent les utilisent. Chaque fournisseur affiche **Clé enregistrée**, **Configuré depuis les variables d'environnement** ou **Clé API manquante**, et sa clé n’est jamais renvoyée : un champ vide conserve la valeur, **Effacer la clé enregistrée** la supprime. Une clé ne sert qu’avec l’**URL de base** avec laquelle elle a été enregistrée : changer l’URL sans ressaisir la clé l’efface. **Supprimer** retire un service compatible.
 
@@ -21,7 +21,7 @@ Le backend peut aussi utiliser `OPENAI_API_KEY`, uniquement avec `OPENAI_BASE_UR
 | URL de base | Racine de l’API d’un service compatible, par exemple `https://api.openai.com/v1`. L’entrée utilise `audio/transcriptions` ; la sortie utilise `realtime` (WebSocket, WAV) pour les modèles `gpt-realtime-*` et `audio/speech` pour les autres modèles TTS. |
 | Modèle de transcription | `gpt-transcribe` par défaut pour OpenAI. Laissez vide sur un service compatible qui ne transcrit pas. |
 | Modèle vocal | `gpt-realtime-2.1-mini` par défaut pour OpenAI. Laissez vide sur un service compatible qui ne lit pas à voix haute. |
-| Modèle de conversation | Obligatoire pour Gemini Live (**Gemini**) et OpenAI Realtime (**OpenAI**). |
+| Modèle de conversation | Obligatoire pour Gemini Live (**Gemini**) et OpenAI Realtime (**OpenAI**). Prérempli tant que le fournisseur n’a pas de clé enregistrée. |
 | Voix par défaut | Identifiant de voix du fournisseur ; `alloy` par défaut. Chaque fournisseur garde la sienne. |
 | Flux continu | Valeur par défaut. Commence la lecture à l’arrivée de l’audio, si le fournisseur et le navigateur prennent en charge le format sélectionné. |
 | Mis en mémoire tampon | Attend la réponse audio complète avant lecture. |
@@ -47,7 +47,7 @@ Les enregistrements locaux Hex s’arrêtent à 120 secondes. Les enregistrement
 
 ### Choisir un moteur sur cet appareil {#desktop-dictation}
 
-Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Android, réglez **Moteur de dictée sur cet appareil**. La liste propose les fournisseurs enregistrés qui transcrivent, **Hex (local)** et la dictée de l’appareil : **Dictée Windows** sous Windows, **Système** sous Android. Celle-ci et **Hex (local)** s’appliquent à tous les projets de cet appareil ; le fournisseur choisi est aussi enregistré sur le serveur, pour ses autres clients. Tant que vous n’avez rien choisi, la dictée utilise le service de transcription du serveur, ou la dictée de l’appareil s’il n’y en a pas.
+Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Android, réglez **Moteur de dictée**. La liste propose les fournisseurs enregistrés qui transcrivent, **Hex (local)** et la dictée de l’appareil : **Dictée Windows** sous Windows, **Système** sous Android. Celle-ci et **Hex (local)** s’appliquent à tous les projets de cet appareil ; le fournisseur choisi est aussi enregistré sur le serveur, pour ses autres clients. Tant que vous n’avez rien choisi, la dictée utilise le service de transcription du serveur, ou la dictée de l’appareil s’il n’y en a pas.
 
 **Dictée Windows**, sous Windows, et **Système**, sur les téléphones sous Android 12 ou plus récent dotés d’une reconnaissance vocale sur l’appareil, sont la saisie vocale de l’appareil.
 

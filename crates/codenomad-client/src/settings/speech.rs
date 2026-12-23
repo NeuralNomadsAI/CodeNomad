@@ -11,8 +11,9 @@ pub use capabilities::{
     set_desktop_voice_conversation_engine, speech_playback_support,
 };
 pub use providers::{
-    DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER, SYSTEM_PROVIDER,
-    SoundKey, SoundProvider, same_base_url,
+    DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER,
+    SUGGESTED_GEMINI_LIVE_MODEL, SUGGESTED_OPENAI_LIVE_MODEL, SoundKey, SoundProvider,
+    same_base_url, valid_base_url,
 };
 pub use voice_conversation::{
     VoiceConversationCapabilities, VoiceConversationEngine, VoiceConversationProvider,

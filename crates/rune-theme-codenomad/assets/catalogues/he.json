@@ -3308,7 +3308,7 @@
   "settings.speech.device.component.vad": "מודל זיהוי פעילות קולית Silero",
   "settings.speech.device.download": "הורדה: {size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "מנוע הכתבה במכשיר זה",
+  "settings.speech.device.engine": "מנוע הכתבה",
   "settings.speech.device.failed": "לא ניתן להחליף את מנוע ההכתבה. יש לנסות שוב.",
   "settings.speech.device.hex": "Hex (מקומי)",
   "settings.speech.device.hexNeedsPreparation": "Hex — נדרשת הפעלה",

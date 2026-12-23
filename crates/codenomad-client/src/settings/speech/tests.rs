@@ -19,7 +19,7 @@ fn speech_patch_confirmed_verifies_values_and_clears_but_never_key_writes() {
     }
     for unconfirmed in [
         json!({}),
-        json!({"speech": {"ttsProvider": "system"}}),
+        json!({"speech": {"ttsProvider": "local"}}),
         json!({"soundProviders": {"local": null}}),
         json!({"soundProviders": {"local": {"apiKey": null}}}),
         json!({"soundProviders": {"local": {"apiKey": "sk-new"}}}),
@@ -37,7 +37,7 @@ fn capabilities_name_the_providers_that_serve_each_direction() {
         "available": true,
         "configured": true,
         "sttProvider": "openai",
-        "ttsProvider": "system",
+        "ttsProvider": "local",
         "soundProviders": [
             {"id": "openai", "name": "OpenAI", "key": "environment", "sttModel": "gpt-transcribe"},
             {"id": "gemini", "name": "Gemini", "key": "missing", "liveModel": "live"}
@@ -45,7 +45,7 @@ fn capabilities_name_the_providers_that_serve_each_direction() {
     }))
     .unwrap();
     assert_eq!(caps.stt_provider.as_deref(), Some("openai"));
-    assert_eq!(caps.tts_provider.as_deref(), Some(SYSTEM_PROVIDER));
+    assert_eq!(caps.tts_provider.as_deref(), Some("local"));
     let openai = caps.sound_provider(OPENAI_PROVIDER).unwrap();
     assert!(openai.transcribes() && !openai.reads_aloud());
     let gemini = caps.sound_provider(GEMINI_PROVIDER).unwrap();

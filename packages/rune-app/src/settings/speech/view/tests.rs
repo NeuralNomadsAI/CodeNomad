@@ -61,7 +61,7 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
                 "sttProvider": "openai",
                 "ttsProvider": "openai",
                 "soundProviders": [{"id": "openai", "name": "OpenAI", "key": "saved",
-                    "sttModel": "whisper-1", "ttsModel": "tts-1"}]
+                    "sttModel": "whisper-1", "ttsModel": "tts-1", "liveModel": "live"}]
             }));
         speech.device.loaded = true;
         {
@@ -148,10 +148,7 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             "must not render extra inline microphone warning banner (dark={dark})"
         );
         let tree = rt.accessibility_json().to_string();
-        assert!(
-            tree.contains("Dictation engine on this device"),
-            "dark={dark}"
-        );
+        assert!(tree.contains("Dictation engine"), "dark={dark}");
         assert!(tree.contains("OpenAI"), "dark={dark}");
         assert!(rt.find("speech-open-providers").is_none(), "dark={dark}");
         assert!(!tree.contains("API key"), "dark={dark}");

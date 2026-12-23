@@ -7,10 +7,10 @@ Sprachfunktionen stehen auf dem Desktop, in unterstützten Browsern und in den m
 Registrieren Sie unter **Einstellungen → Anbieter → Sprache** einen Sprachanbieter und wählen Sie ihn dann unter **Einstellungen → Sprache** aus. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext.
 
 1. Klappen Sie unter **Anbieter** die Gruppe **Sprache** auf. Bearbeiten Sie **OpenAI** (transkribiert, liest vor, führt Gespräche) oder **Gemini** (führt Gespräche), oder wählen Sie **Kompatiblen Dienst hinzufügen** für einen anderen Dienst mit OpenAI-kompatibler Sprach-API (**Name**, **Basis-URL**, **API-Schlüssel**). Stellen Sie die Modelle ein und wählen Sie **Speichern**. Die Gruppe benötigt kein geöffnetes Projekt.
-2. Stellen Sie unter **Sprache** bei **Diktat** die **Diktier-Engine auf diesem Gerät** ein: einen Anbieter, der transkribiert, oder [Hex, Windows-Diktat oder System](#desktop-dictation), sofern angeboten.
-3. Wählen Sie bei **Wiedergabe** den **Anbieter** oder **System** für die Stimmen des Geräts unter Windows und Android. Legen Sie bei Bedarf die **Standardstimme** fest und wählen Sie **Speichern**. **Erweitert** enthält **Wiedergabemodus** und **Ausgabeformat**.
+2. Stellen Sie unter **Sprache** bei **Diktat** die **Diktier-Engine** ein: einen Anbieter, der transkribiert, oder [Hex, Windows-Diktat oder System](#desktop-dictation), sofern angeboten.
+3. Wählen Sie bei **Wiedergabe** den **Anbieter** oder **System** für die Stimmen des Geräts unter Windows und Android; diese Wahl bleibt auf diesem Gerät. Legen Sie bei Bedarf die **Standardstimme** fest und wählen Sie **Speichern**. **Erweitert** enthält **Wiedergabemodus** und **Ausgabeformat**.
 
-Auswahllisten speichern sofort. Solange kein Anbieter einen Schlüssel hat, zeigt **Sprache** die Schaltfläche **Sprachanbieter hinzufügen**, die die Gruppe öffnet.
+Auswahllisten speichern sofort. Solange Diktat, Vorlesen oder Gespräch keinen Anbieter mit Schlüssel und Modell hat, zeigt **Sprache** die Schaltfläche **Sprachanbieter hinzufügen**, die die Gruppe öffnet.
 
 Anbieter, Schlüssel und Auswahl gehören zur Konfiguration des verbundenen CodeNomad-Servers, nicht zum ausgewählten Projekt oder zur OpenCode-Anbieterverbindung. Andere Clients desselben Servers verwenden sie ebenfalls. Jeder Anbieter zeigt **Schlüssel gespeichert**, **Konfiguriert über Umgebungsvariablen** oder **API-Schlüssel fehlt**, und sein Schlüssel wird nie zurückgesendet: Ein leeres Feld behält den gespeicherten Wert, **Gespeicherten Schlüssel löschen** entfernt ihn. Ein Schlüssel wird nur mit der **Basis-URL** verwendet, mit der er gespeichert wurde; wird die URL ohne erneute Schlüsseleingabe geändert, wird er gelöscht. **Entfernen** löscht einen kompatiblen Dienst.
 
@@ -21,7 +21,7 @@ Das Backend kann außerdem `OPENAI_API_KEY` verwenden, nur mit `OPENAI_BASE_URL`
 | Basis-URL | API-Wurzel eines kompatiblen Dienstes, etwa `https://api.openai.com/v1`. Die Eingabe verwendet `audio/transcriptions`, die Ausgabe `realtime` (WebSocket, WAV) für `gpt-realtime-*`-Modelle und `audio/speech` für andere TTS-Modelle. |
 | Transkriptionsmodell | Standard `gpt-transcribe` bei OpenAI. Bei einem kompatiblen Dienst, der nicht transkribiert, leer lassen. |
 | Sprachmodell (TTS) | Standard `gpt-realtime-2.1-mini` bei OpenAI. Bei einem kompatiblen Dienst, der nicht vorliest, leer lassen. |
-| Gesprächsmodell | Erforderlich für Gemini Live (**Gemini**) und OpenAI Realtime (**OpenAI**). |
+| Gesprächsmodell | Erforderlich für Gemini Live (**Gemini**) und OpenAI Realtime (**OpenAI**). Vorausgefüllt, solange der Anbieter keinen gespeicherten Schlüssel hat. |
 | Standardstimme | Stimmenkennung des Anbieters; Standard `alloy`. Jeder Anbieter behält seine eigene. |
 | Streaming | Standard. Beginnt Wiedergabe beim Eintreffen von Audio, sofern Anbieter/Browser das gewählte Format unterstützen. |
 | Gepuffert | Wartet vor Wiedergabe auf die vollständige Audioantwort. |
@@ -47,7 +47,7 @@ Lokale Hex-Aufnahmen enden bei 120 Sekunden. API-Aufnahmen enden automatisch am 
 
 ### Engine auf diesem Gerät auswählen {#desktop-dictation}
 
-Wählen Sie in der Desktop- oder Android-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine auf diesem Gerät**. Sie listet die registrierten Anbieter, die transkribieren, **Hex (lokal)** und das Diktat des Geräts: **Windows-Diktat** unter Windows, **System** unter Android. Dieses und **Hex (lokal)** gelten für alle Projekte auf diesem Gerät; der gewählte Anbieter wird zusätzlich auf dem Server für dessen andere Clients gespeichert. Solange Sie nichts gewählt haben, nutzt das Diktat den Transkriptionsdienst des Servers oder, wenn es keinen gibt, das Diktat des Geräts.
+Wählen Sie in der Desktop- oder Android-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine**. Sie listet die registrierten Anbieter, die transkribieren, **Hex (lokal)** und das Diktat des Geräts: **Windows-Diktat** unter Windows, **System** unter Android. Dieses und **Hex (lokal)** gelten für alle Projekte auf diesem Gerät; der gewählte Anbieter wird zusätzlich auf dem Server für dessen andere Clients gespeichert. Solange Sie nichts gewählt haben, nutzt das Diktat den Transkriptionsdienst des Servers oder, wenn es keinen gibt, das Diktat des Geräts.
 
 **Windows-Diktat** unter Windows und **System** auf Telefonen ab Android 12 mit Spracherkennung auf dem Gerät sind die Spracheingabe des Geräts.
 

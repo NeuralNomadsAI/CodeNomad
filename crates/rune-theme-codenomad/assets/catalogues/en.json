@@ -3306,7 +3306,7 @@
   "settings.speech.device.component.vad": "Silero voice activity model",
   "settings.speech.device.download": "Download: {size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "Dictation engine on this device",
+  "settings.speech.device.engine": "Dictation engine",
   "settings.speech.device.failed": "Could not change the dictation engine. Try again.",
   "settings.speech.device.hex": "Hex (local)",
   "settings.speech.device.hexNeedsPreparation": "Hex — activation required",

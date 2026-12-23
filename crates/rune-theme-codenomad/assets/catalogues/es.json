@@ -3308,7 +3308,7 @@
   "settings.speech.device.component.vad": "Modelo de detección de voz Silero",
   "settings.speech.device.download": "Descarga: {size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "Motor de dictado en este dispositivo",
+  "settings.speech.device.engine": "Motor de dictado",
   "settings.speech.device.failed": "No se pudo cambiar el motor de dictado. Vuelve a intentarlo.",
   "settings.speech.device.hex": "Hex (local)",
   "settings.speech.device.hexNeedsPreparation": "Hex: requiere activación",

@@ -3310,7 +3310,7 @@
   "settings.speech.device.component.vad": "Модель обнаружения речи Silero",
   "settings.speech.device.download": "Загрузка: {size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "Движок диктовки на этом устройстве",
+  "settings.speech.device.engine": "Движок диктовки",
   "settings.speech.device.failed": "Не удалось сменить движок диктовки. Повторите попытку.",
   "settings.speech.device.hex": "Hex (локальный)",
   "settings.speech.device.hexNeedsPreparation": "Hex — требуется активация",

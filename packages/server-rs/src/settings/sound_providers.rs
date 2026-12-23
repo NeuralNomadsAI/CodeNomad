@@ -1,10 +1,7 @@
 //! Sound providers: `server.soundProviders`, chosen by `speech.sttProvider` and `ttsProvider`.
 //! The older `speech` and `voiceConversation` provider fields are converted into them: on each read while
-//! `soundProviders` is absent, then once and for all by the first speech or sound save.
+//! `soundProviders` is absent, then once and for all by the first save of a provider or a selection.
 //! A key only goes to the base URL it was saved with; the environment key only to the host-configured URL.
-mod older;
-
-use older::{apply_older, split};
 use serde_json::{Value, json};
 
 use super::{
@@ -16,7 +13,6 @@ use crate::shared::js_trim;
 
 pub(crate) const OPENAI: &str = "openai";
 pub(crate) const GEMINI: &str = "gemini";
-pub(crate) const SYSTEM: &str = "system";
 pub(crate) const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub(crate) const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
 pub(crate) const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
@@ -31,6 +27,7 @@ const NONE: &str = "none";
 /// The `speech` fields that described a provider.
 const OLDER: [&str; 8] = ["apiKey", "baseUrl", "sttModel", "ttsModel", "ttsVoice", "stt", "tts", "separateProviders"];
 const INVALID: &str = "Invalid sound provider settings patch";
+const OUTDATED: &str = "These voice settings come from an older CodeNomad version. Update this app to change them.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyState {
@@ -56,7 +53,7 @@ pub(crate) struct Provider {
 
 pub(crate) struct Registry {
     pub providers: Vec<Provider>,
-    /// The selected ids; `tts` may also be [`SYSTEM`].
+    /// The selected ids.
     pub stt: String,
     pub tts: String,
 }
@@ -216,19 +213,24 @@ fn from_older(server: &Doc, host_url: Option<&str>) -> (Doc, [String; 2]) {
     (entries, selected)
 }
 
-/// `server` after `patch`, in the current form. While the stored fields are not converted, older ones
-/// in the patch are merged with them and converted together.
+/// `server` after `patch`. Unconverted settings take older fields as they are stored; the first
+/// provider or selection converts them for good, and older fields are then refused.
 fn patched(current: &Doc, patch: &Value, host_url: Option<&str>) -> Result<Doc, &'static str> {
-    let (older, new) = split(patch);
-    let mut doc = if current.contains_key("soundProviders") {
-        let mut doc = converted(current, host_url);
-        apply_older(&mut doc, &older)?;
-        doc
-    } else {
-        let paired = speech_pairing(&older.into(), current);
-        converted(&owner(Some(&merge(&Value::Object(current.clone()), &paired))), host_url)
-    };
-    apply(&mut doc, &new)?;
+    let speech = patch.get("speech");
+    let older = patch.get("voiceConversation").is_some()
+        || speech.is_some_and(|speech| speech.is_null() || OLDER.iter().any(|field| speech.get(field).is_some()));
+    let new = patch.get("soundProviders").is_some()
+        || speech.is_some_and(|speech| SELECTIONS.iter().any(|field| speech.get(field).is_some()));
+    let done = current.contains_key("soundProviders");
+    if older && (new || done) {
+        return Err(OUTDATED);
+    }
+    if !new && !done {
+        let paired = speech_pairing(patch, current);
+        return Ok(owner(Some(&merge(&Value::Object(current.clone()), &paired))));
+    }
+    let mut doc = converted(current, host_url);
+    apply(&mut doc, patch)?;
     Ok(doc)
 }
 
@@ -277,8 +279,7 @@ fn apply(doc: &mut Doc, change: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// For a speech or sound `patch`: converts the whole document, applies the patch and replaces those
-/// parts of `merged`.
+/// For a speech or sound `patch`: replaces those parts of `merged`.
 pub(super) fn settle(settings: &Settings, merged: &mut Doc, current: &Doc, patch: &Value) -> Result<(), &'static str> {
     if !PARTS.iter().any(|part| patch.get(part).is_some()) {
         return Ok(());
@@ -305,7 +306,7 @@ pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        && id != SYSTEM
+        && id != "system"
         && id != "hex"
         && id != NONE
 }
@@ -386,12 +387,13 @@ fn valid_patch(patch: &Value) -> bool {
             .is_some_and(|all| all.iter().all(|(id, entry)| valid_id(id) && valid_entry_patch(id, entry)))
     });
     let speech = patch.get("speech").is_none_or(|speech| speech.is_null() || speech.is_object());
-    let selection = |field: &str, system: bool| {
-        patch.get("speech").and_then(|speech| speech.get(field)).is_none_or(|value| {
-            value.is_null() || value.as_str().is_some_and(|id| valid_id(id) || system && id == SYSTEM)
-        })
-    };
-    providers && speech && selection("sttProvider", false) && selection("ttsProvider", true)
+    let selections = SELECTIONS.iter().all(|field| {
+        patch
+            .get("speech")
+            .and_then(|speech| speech.get(field))
+            .is_none_or(|value| value.is_null() || value.as_str().is_some_and(valid_id))
+    });
+    providers && speech && selections
 }
 
 fn object<'a>(map: &'a mut Doc, key: &str) -> &'a mut Doc {

@@ -3304,7 +3304,7 @@
   "settings.speech.device.component.vad": "Silero 音声区間検出モデル",
   "settings.speech.device.download": "ダウンロード容量：{size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "このデバイスの音声入力エンジン",
+  "settings.speech.device.engine": "音声入力エンジン",
   "settings.speech.device.failed": "音声入力エンジンを変更できませんでした。再試行してください。",
   "settings.speech.device.hex": "Hex（ローカル）",
   "settings.speech.device.hexNeedsPreparation": "Hex — 有効化が必要",

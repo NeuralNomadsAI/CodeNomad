@@ -3306,7 +3306,7 @@
   "settings.speech.device.component.vad": "Silero-Modell zur Spracherkennung",
   "settings.speech.device.download": "Download: {size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "Diktier-Engine auf diesem Gerät",
+  "settings.speech.device.engine": "Diktier-Engine",
   "settings.speech.device.failed": "Diktier-Engine konnte nicht gewechselt werden. Versuche es erneut.",
   "settings.speech.device.hex": "Hex (lokal)",
   "settings.speech.device.hexNeedsPreparation": "Hex – Aktivierung erforderlich",

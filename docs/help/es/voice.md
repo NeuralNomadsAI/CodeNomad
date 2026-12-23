@@ -7,10 +7,10 @@ Usa las funciones de voz en escritorio, en navegadores compatibles o en las apli
 Registra un proveedor de voz en **Configuración → Proveedores → Voz** y elígelo después en **Configuración → Voz**. En escritorio es la ventana de configuración nativa, también para proyectos remotos guardados. En un navegador, la configuración está dentro de la vista principal y la captura de micrófono requiere un contexto seguro.
 
 1. En **Proveedores**, expande **Voz**. Edita **OpenAI** (transcribe, lee en voz alta, conversa) o **Gemini** (conversa), o elige **Añadir servicio compatible** para otro servicio con una API de voz compatible con OpenAI (**Nombre**, **URL base**, **Clave API**). Define sus modelos y pulsa **Guardar**. El grupo no necesita ningún proyecto abierto.
-2. En **Voz**, en **Dictado**, define **Motor de dictado en este dispositivo**: un proveedor que transcriba, o [Hex, Dictado de Windows o Sistema](#desktop-dictation) donde se ofrezcan.
-3. En **Reproducción**, elige el **Proveedor**, o **Sistema** para las voces del propio dispositivo en Windows y Android. Opcionalmente define **Voz predeterminada** y pulsa **Guardar**. **Avanzado** contiene **Modo de reproducción** y **Formato de salida**.
+2. En **Voz**, en **Dictado**, define **Motor de dictado**: un proveedor que transcriba, o [Hex, Dictado de Windows o Sistema](#desktop-dictation) donde se ofrezcan.
+3. En **Reproducción**, elige el **Proveedor**, o **Sistema** para las voces del propio dispositivo en Windows y Android, una elección que se queda en este dispositivo. Opcionalmente define **Voz predeterminada** y pulsa **Guardar**. **Avanzado** contiene **Modo de reproducción** y **Formato de salida**.
 
-Los selectores se guardan al elegir. Mientras ningún proveedor tenga clave, **Voz** muestra **Añadir un proveedor de voz**, que abre el grupo.
+Los selectores se guardan al elegir. Mientras el dictado, la lectura o la conversación no tengan un proveedor con clave y modelo, **Voz** muestra **Añadir un proveedor de voz**, que abre el grupo.
 
 Los proveedores, las claves y las elecciones pertenecen a la configuración del servidor CodeNomad conectado, no al proyecto seleccionado ni a la conexión de proveedor de OpenCode. Los demás clientes que la comparten los usan. Cada proveedor muestra **Clave guardada**, **Configurado desde variables de entorno** o **Falta la clave API**, y su clave nunca se devuelve: un campo vacío conserva el valor guardado y **Borrar clave guardada** la elimina. Una clave solo se usa con la **URL base** con la que se guardó, así que cambiar la URL sin volver a introducirla la borra. **Eliminar** quita un servicio compatible.
 
@@ -21,7 +21,7 @@ El backend también puede usar `OPENAI_API_KEY`, solo con `OPENAI_BASE_URL` (la 
 | URL base | Raíz de la API de un servicio compatible, como `https://api.openai.com/v1`. La entrada usa `audio/transcriptions`; la salida usa `realtime` (WebSocket, WAV) con los modelos `gpt-realtime-*` y `audio/speech` con otros modelos TTS. |
 | Modelo de transcripción | `gpt-transcribe` por defecto en OpenAI. Déjalo vacío en un servicio compatible que no transcriba. |
 | Modelo de voz | `gpt-realtime-2.1-mini` por defecto en OpenAI. Déjalo vacío en un servicio compatible que no lea en voz alta. |
-| Modelo de conversación | Obligatorio para Gemini Live (**Gemini**) y OpenAI Realtime (**OpenAI**). |
+| Modelo de conversación | Obligatorio para Gemini Live (**Gemini**) y OpenAI Realtime (**OpenAI**). Se rellena mientras el proveedor no tenga una clave guardada. |
 | Voz predeterminada | Identificador de voz del proveedor; por defecto `alloy`. Cada proveedor conserva la suya. |
 | Streaming | Predeterminado. Empieza a reproducir conforme llega el audio, cuando proveedor y navegador admiten el formato seleccionado. |
 | Con búfer | Espera la respuesta de audio completa antes de reproducir. |
@@ -47,7 +47,7 @@ Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones p
 
 ### Elegir un motor en este dispositivo {#desktop-dictation}
 
-En **Configuración → Voz → Dictado** de la aplicación de escritorio o Android, configura **Motor de dictado en este dispositivo**. Muestra los proveedores registrados que transcriben, **Hex (local)** y el dictado del dispositivo: **Dictado de Windows** en Windows, **Sistema** en Android. Este y **Hex (local)** se aplican a todos los proyectos de este dispositivo; el proveedor elegido se guarda además en el servidor, para sus otros clientes. Mientras no elijas, el dictado usa el servicio de transcripción del servidor, o el dictado del dispositivo si no lo hay.
+En **Configuración → Voz → Dictado** de la aplicación de escritorio o Android, configura **Motor de dictado**. Muestra los proveedores registrados que transcriben, **Hex (local)** y el dictado del dispositivo: **Dictado de Windows** en Windows, **Sistema** en Android. Este y **Hex (local)** se aplican a todos los proyectos de este dispositivo; el proveedor elegido se guarda además en el servidor, para sus otros clientes. Mientras no elijas, el dictado usa el servicio de transcripción del servidor, o el dictado del dispositivo si no lo hay.
 
 **Dictado de Windows**, en Windows, y **Sistema**, en teléfonos con Android 12 o posterior y reconocimiento de voz en el dispositivo, son la entrada de voz del propio dispositivo.
 

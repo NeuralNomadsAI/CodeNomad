@@ -5,13 +5,12 @@ use super::{
     storage::{current_origin, has_local_live_voice_consent},
 };
 use crate::{
-    platform,
+    platform::{self, speech::choice},
     settings::preferences::{Owner, Preferences},
     strings::t,
 };
 use codenomad_client::settings::speech::{
-    SoundKey, SpeechPlaybackSupport, VoiceConversationEngine, normalize_speech_settings,
-    speech_playback_support,
+    SoundKey, VoiceConversationEngine, normalize_speech_settings,
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
@@ -86,22 +85,14 @@ impl VoiceConversation {
         } else {
             match caps {
                 None => t("settings.speech.status.loading"),
-                Some(c)
-                    if !c.available
-                        || !c.tts_configured
-                        || !c.supports_tts
-                        || !platform::speech::playback_available() =>
-                {
-                    t("voice.command.setupPlayback")
-                }
                 Some(c) => {
-                    if speech_playback_support(
-                        speech_saved.playback_mode,
-                        speech_saved.tts_format,
-                        c,
-                    ) == SpeechPlaybackSupport::Available
-                    {
+                    let playing = platform::speech::playback_available();
+                    let mode = speech_saved.playback_mode;
+                    let voice = choice::voice(Some(c), mode, speech_saved.tts_format);
+                    if playing && voice.is_some() {
                         t("settings.voice.ready")
+                    } else if !playing || !c.available || !c.tts_configured || !c.supports_tts {
+                        t("voice.command.setupPlayback")
                     } else {
                         t("voice.command.unsupportedFormat")
                     }

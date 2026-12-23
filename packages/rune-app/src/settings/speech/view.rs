@@ -61,14 +61,17 @@ impl Speech {
     ) -> El {
         let prefs = shared.borrow();
         let config_unavailable = !active || !prefs.locale_ready() || !prefs.can_retry();
-        let unregistered = self.loaded_capabilities().is_some_and(|caps| {
-            !caps.sound_providers.is_empty()
-                && caps
-                    .sound_providers
-                    .iter()
-                    .all(|provider| provider.key == SoundKey::Missing)
+        // While one of the three cards has no provider with a key and a model.
+        let incomplete = self.loaded_capabilities().is_some_and(|caps| {
+            let providers = &caps.sound_providers;
+            let converses =
+                |p: &SoundProvider| p.key != SoundKey::Missing && p.live_model.is_some();
+            !providers.is_empty()
+                && !(providers.iter().any(SoundProvider::transcribes)
+                    && providers.iter().any(SoundProvider::reads_aloud)
+                    && providers.iter().any(converses))
         });
-        let link = unregistered.then(|| {
+        let link = incomplete.then(|| {
             chrome::trailing_action_row().child(
                 chrome::text_link_button(
                     t("settings.sound.addProvider"),

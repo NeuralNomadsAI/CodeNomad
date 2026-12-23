@@ -3306,7 +3306,7 @@
   "settings.speech.device.component.vad": "Silero वाणी गतिविधि मोडेल",
   "settings.speech.device.download": "डाउनलोड: {size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "यो उपकरणको श्रुतलेखन इन्जिन",
+  "settings.speech.device.engine": "श्रुतलेखन इन्जिन",
   "settings.speech.device.failed": "श्रुतलेखन इन्जिन परिवर्तन गर्न सकिएन। फेरि प्रयास गर्नुहोस्।",
   "settings.speech.device.hex": "Hex (स्थानीय)",
   "settings.speech.device.hexNeedsPreparation": "Hex — सक्रिय गर्नुपर्छ",

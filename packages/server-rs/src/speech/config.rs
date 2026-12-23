@@ -13,7 +13,7 @@ use crate::settings::{
     Kind, Settings,
     document::{self, Doc},
     profile,
-    sound_providers::{GEMINI, KeyState, OPENAI, Registry, SYSTEM, canonical_base_url},
+    sound_providers::{GEMINI, KeyState, OPENAI, Registry, canonical_base_url},
 };
 
 pub(super) const DEFAULT_PROVIDER: &str = "openai-compatible";
@@ -144,7 +144,7 @@ fn parse_server_speech(server: &Doc) -> Result<ParsedSpeech, InvalidSpeechConfig
 /// The chosen provider's key, URL, model and voice.
 fn resolve(settings: &Settings, server: &Doc, speech: &ParsedSpeech, direction: Direction) -> NormalizedSpeechSettings {
     let registry = Registry::load(settings, server);
-    // An unknown id, `system` included, gets no key.
+    // An unknown id gets no key.
     let provider = registry.get(match direction {
         Direction::Stt => &registry.stt,
         Direction::Tts => &registry.tts,
@@ -369,7 +369,7 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     if registry.get(&registry.stt).is_some() {
         out.insert("sttProvider".into(), json!(registry.stt));
     }
-    if registry.tts == SYSTEM || registry.get(&registry.tts).is_some() {
+    if registry.get(&registry.tts).is_some() {
         out.insert("ttsProvider".into(), json!(registry.tts));
     }
     out.insert("desktopVoiceConversationEngine".into(), json!(desktop_engine));

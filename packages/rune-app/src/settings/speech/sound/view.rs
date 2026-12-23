@@ -52,7 +52,8 @@ impl Speech {
         let prefs = shared.borrow();
         let failed = self.cap_failed() || prefs.speech_server_failed();
         let disabled = !active || !prefs.speech_server_ready();
-        if failed || self.save_failed(&prefs, Card::Sound) {
+        // While the dialog is open, it shows its own save's failure.
+        if failed || self.sound.form.is_none() && self.save_failed(&prefs, Card::Sound) {
             let retry = shared.clone();
             body = body.child(rune_theme_codenomad::feedback::retry_row(
                 t(if failed {
@@ -237,7 +238,11 @@ impl Speech {
         let mut body = col().full_width().separate(Space::Sm);
         if self.save_failed(&prefs, Card::Sound) {
             body = body.child(rune_theme_codenomad::feedback::inline_error(t(
-                "settings.speech.save.error",
+                if form.refused_url() {
+                    "sessionPreview.open.invalidUrl"
+                } else {
+                    "settings.speech.save.error"
+                },
             )));
         }
         for field in Field::ALL.into_iter().filter(|field| form.shows(*field)) {

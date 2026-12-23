@@ -4,11 +4,12 @@ use serde_json::Value;
 
 pub const OPENAI_PROVIDER: &str = "openai";
 pub const GEMINI_PROVIDER: &str = "gemini";
-/// `ttsProvider` value for the device's own voices.
-pub const SYSTEM_PROVIDER: &str = "system";
 /// What the server uses for OpenAI while its model is blank.
 pub const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
 pub const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
+/// Conversation models offered in the form; the server assumes none.
+pub const SUGGESTED_OPENAI_LIVE_MODEL: &str = "gpt-realtime-2.1";
+pub const SUGGESTED_GEMINI_LIVE_MODEL: &str = "gemini-live-1";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SoundKey {
@@ -40,6 +41,17 @@ impl SoundProvider {
     pub fn reads_aloud(&self) -> bool {
         self.key != SoundKey::Missing && self.tts_model.is_some()
     }
+}
+
+/// Whether the server accepts `url` as a provider's base URL.
+pub fn valid_base_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
 }
 
 /// Whether two base URLs name the same endpoint, as the server compares them.

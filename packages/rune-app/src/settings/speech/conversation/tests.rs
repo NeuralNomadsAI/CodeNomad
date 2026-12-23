@@ -6,6 +6,56 @@ use crate::settings::preferences::Preferences;
 use codenomad_client::{bounded, settings::speech::VoiceConversationEngine};
 use rune::Waker;
 
+#[cfg(not(mobile))]
+#[test]
+fn reading_and_conversation_follow_the_voice_in_use() {
+    use crate::{platform, settings::speech::CapState, settings::speech::Speech, strings::t};
+    let _voice = platform::speech::system_voice::mock_system_voice(true);
+    let _playback = platform::speech::playback::mock_playback(true);
+    // No key at all, then a configured provider this device has chosen against.
+    for chosen in [false, true] {
+        platform::speech::system_voice::choose(chosen);
+        let mut prefs = Preferences::default();
+        prefs.fixture_server(serde_json::json!({}));
+        let mut speech = Speech {
+            cap_state: CapState::Loaded,
+            ..Default::default()
+        };
+        speech.cached_caps =
+            codenomad_client::settings::speech::parse_speech_capabilities(&serde_json::json!({
+                "available": true, "configured": chosen, "supportsTts": true,
+                "ttsConfigured": chosen, "ttsFormats": ["mp3", "wav"], "ttsProvider": "openai",
+                "soundProviders": [{"id": "openai", "name": "OpenAI",
+                    "key": if chosen { "saved" } else { "missing" }, "ttsModel": "tts-1"}]
+            }));
+        speech.conversation.engine_loaded = true;
+        assert!(speech.reads_with_system(), "chosen={chosen}");
+        let mut rt = rune::Runtime::new(
+            (speech, std::rc::Rc::new(std::cell::RefCell::new(prefs))),
+            |s, cx| {
+                rune_theme_codenomad::settings::render(cx, false, None, |_| {
+                    crate::strings::with_locale("en", || {
+                        type Harness = (Speech, std::rc::Rc<std::cell::RefCell<Preferences>>);
+                        let speech: fn(&mut Harness) -> &mut Speech = |s| &mut s.0;
+                        s.0.view(&s.1, true, &mut Vec::new(), speech, |_, _| {})
+                    })
+                })
+            },
+            (760.0, 900.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        let tree = rt.accessibility_json().to_string();
+        let setup = crate::strings::with_locale("en", || t("voice.command.setupPlayback"));
+        assert!(!tree.contains(setup), "chosen={chosen}");
+        let unready = crate::strings::with_locale("en", || t("settings.voice.notConfigured"));
+        assert!(
+            !tree.contains(&format!("OpenAI ({unready})")),
+            "chosen={chosen}"
+        );
+    }
+}
+
 #[test]
 fn audit_prefs_voice_local_engine_follows_completed_background_read() {
     let origin = "https://voice-cache.test";

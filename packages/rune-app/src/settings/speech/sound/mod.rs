@@ -6,8 +6,9 @@ mod view;
 use codenomad_client::{
     runtime::{SystemTime, UNIX_EPOCH},
     settings::speech::{
-        DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER, SoundKey,
-        SoundProvider, js_trim, same_base_url,
+        DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER,
+        SUGGESTED_GEMINI_LIVE_MODEL, SUGGESTED_OPENAI_LIVE_MODEL, SoundKey, SoundProvider, js_trim,
+        same_base_url, valid_base_url,
     },
 };
 use rune::TextEdit;
@@ -98,7 +99,17 @@ impl Form {
                 .unwrap_or_default()
             });
         let has_key = provider.key == SoundKey::Saved;
-        Self::new(provider.id.clone(), false, has_key, opened)
+        let mut form = Self::new(provider.id.clone(), false, has_key, opened);
+        // A provider being set up gets a conversation model, saved with its key.
+        if !form.compatible() && !has_key && provider.live_model.is_none() {
+            let model = if form.id == GEMINI_PROVIDER {
+                SUGGESTED_GEMINI_LIVE_MODEL
+            } else {
+                SUGGESTED_OPENAI_LIVE_MODEL
+            };
+            form.fields[Field::LiveModel as usize] = TextEdit::new(model);
+        }
+        form
     }
 
     fn compatible(&self) -> bool {
@@ -127,6 +138,11 @@ impl Form {
 
     fn value(&self, field: Field) -> &str {
         js_trim(&self.fields[field as usize].text)
+    }
+
+    /// The server takes only an `http` or `https` URL.
+    fn refused_url(&self) -> bool {
+        self.compatible() && !valid_base_url(self.value(Field::BaseUrl))
     }
 
     /// The saved key stays with the URL it was saved for.

@@ -76,8 +76,8 @@ pub(super) struct Speech {
     cap_reload_epoch: u64,
     seen_saved_generation: u64,
     saved_from: Option<Card>,
-    /// The device switches to the server's engine once the provider chosen with it is saved.
-    api_when_saved: bool,
+    /// Once the provider chosen on the saving card is saved, this device switches to it.
+    device_follows_save: bool,
     advanced_open: bool,
     pub(super) open_picker: Option<Picker>,
     pub(super) info_open: Option<InfoTip>,
@@ -108,7 +108,7 @@ impl Speech {
         self.stop_test_input();
         self.stop_test_playback();
         self.sound.leave();
-        self.api_when_saved = false;
+        self.device_follows_save = false;
     }
 
     #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -149,6 +149,8 @@ impl Speech {
         else {
             return false;
         };
+        // An earlier save left unconfirmed must not be completed by this one.
+        self.device_follows_save = false;
         let started = prefs.start_speech_save(patch, &wake);
         if started {
             self.saved_from = Some(from);
@@ -217,7 +219,7 @@ impl Speech {
                     self.stop_test_input();
                     self.stop_test_playback();
                     self.sound.leave();
-                    self.api_when_saved = false;
+                    self.device_follows_save = false;
                     changed = true;
                 }
                 Some(new_owner) if self.binding_epoch == Some(epoch) => {
@@ -226,7 +228,7 @@ impl Speech {
                     self.cancel_cap_flight();
                     self.cap_seen_key = None;
                     self.sound.leave();
-                    self.api_when_saved = false;
+                    self.device_follows_save = false;
                     changed = true;
                 }
                 Some(new_owner) => {
@@ -268,9 +270,13 @@ impl Speech {
             if std::mem::take(&mut self.sound.submitted) {
                 self.sound.form = None;
             }
-            if std::mem::take(&mut self.api_when_saved) {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.select_device_engine(device::DeviceEngine::Api, wake);
+            if std::mem::take(&mut self.device_follows_save) {
+                if self.saved_from == Some(Card::Playback) {
+                    crate::platform::speech::system_voice::choose(false);
+                } else {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.select_device_engine(device::DeviceEngine::Api, wake);
+                }
             }
             if self.cap_state != CapState::Unsupported {
                 self.cap_reload_epoch = self.cap_reload_epoch.wrapping_add(1);
@@ -282,7 +288,7 @@ impl Speech {
             && !prefs.speech.needs_reconciliation()
         {
             self.sound.submitted = false;
-            self.api_when_saved = false;
+            self.device_follows_save = false;
         }
 
         let caps_snapshot = self.cached_caps.clone();

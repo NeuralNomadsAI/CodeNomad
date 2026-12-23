@@ -237,13 +237,14 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     if panel.section == Section::Remote && panel.remote.dismiss_picker() {
         return true;
     }
+    // A dialog closes before the key entry it hides.
+    if panel.section == Section::Providers && panel.speech.sound.dismiss_modal() {
+        return true;
+    }
     if let Some(tx) = tx
         && panel.section == Section::Providers
         && (panel.catalog.dismiss_modal(tx) || panel.catalog.cancel_websearch_key())
     {
-        return true;
-    }
-    if panel.section == Section::Providers && panel.speech.sound.dismiss_modal() {
         return true;
     }
     if panel.memory_editor.shown() {

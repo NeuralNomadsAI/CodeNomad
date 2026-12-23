@@ -7,10 +7,10 @@ Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya mobil uygulamala
 **Ayarlar → Provider'lar → Ses** altında bir ses sağlayıcısı kaydedin, ardından **Ayarlar → Ses** içinde onu seçin. Masaüstünde bu, kayıtlı uzak projeler için de yerel Ayarlar penceresidir. Tarayıcıda Ayarlar ana görünümün içindedir ve mikrofon kaydı güvenli bağlam gerektirir.
 
 1. **Provider'lar** altında **Ses** bölümünü genişletin. **OpenAI** (yazıya döker, sesli okur, sohbet eder) veya **Gemini** (sohbet eder) sağlayıcısını düzenleyin ya da OpenAI uyumlu konuşma API'si olan başka bir hizmet için **Uyumlu hizmet ekle** seçeneğini kullanın (**Ad**, **Temel URL**, **API anahtarı**). Modellerini ayarlayıp **Kaydet** düğmesine basın. Bu bölüm açık proje gerektirmez.
-2. **Ses** içinde **Dikte** altında **Bu cihazdaki dikte motoru** ayarını yapın: yazıya döken bir sağlayıcı ya da sunulduğu yerde [Hex, Windows dikte veya Sistem](#desktop-dictation).
-3. **Oynatma** altında **Sağlayıcı** seçin ya da Windows ve Android'de cihazın kendi sesleri için **Sistem** seçeneğini kullanın. İsterseniz **Varsayılan ses** ayarlayıp **Kaydet** düğmesine basın. **Oynatma modu** ve **Çıktı formatı** **Gelişmiş** bölümündedir.
+2. **Ses** içinde **Dikte** altında **Dikte motoru** ayarını yapın: yazıya döken bir sağlayıcı ya da sunulduğu yerde [Hex, Windows dikte veya Sistem](#desktop-dictation).
+3. **Oynatma** altında **Sağlayıcı** seçin ya da Windows ve Android'de cihazın kendi sesleri için **Sistem** seçeneğini kullanın; bu seçim bu cihazda kalır. İsterseniz **Varsayılan ses** ayarlayıp **Kaydet** düğmesine basın. **Oynatma modu** ve **Çıktı formatı** **Gelişmiş** bölümündedir.
 
-Seçim listeleri seçer seçmez kaydedilir. Hiçbir sağlayıcıda anahtar yokken **Ses**, bu bölümü açan **Ses sağlayıcısı ekle** düğmesini gösterir.
+Seçim listeleri seçer seçmez kaydedilir. Dikte, sesli okuma veya sohbet için anahtarı ve modeli olan bir sağlayıcı yokken **Ses**, bu bölümü açan **Ses sağlayıcısı ekle** düğmesini gösterir.
 
 Sağlayıcılar, anahtarlar ve seçimler bağlı CodeNomad sunucusunun yapılandırmasına aittir; seçili projeye veya OpenCode sağlayıcı bağlantısına değil. Aynı sunucuyu kullanan diğer istemciler de bunları kullanır. Her sağlayıcı **Anahtar kaydedildi**, **Ortam değişkenlerinden yapılandırıldı** veya **API anahtarı eksik** gösterir ve anahtarı hiçbir zaman geri gönderilmez: boş alan kayıtlı değeri korur, **Kayıtlı anahtarı temizle** onu kaldırır. Bir anahtar yalnızca kaydedildiği **Temel URL** ile kullanılır; anahtarı yeniden girmeden URL'yi değiştirmek anahtarı siler. **Kaldır** uyumlu bir hizmeti siler.
 
@@ -21,7 +21,7 @@ Arka uç `OPENAI_API_KEY` değerini de kullanabilir; yalnızca `OPENAI_BASE_URL`
 | Temel URL | Uyumlu bir hizmetin API kökü, örneğin `https://api.openai.com/v1`. Giriş `audio/transcriptions` kullanır; çıkış `gpt-realtime-*` modellerinde `realtime` (WebSocket, WAV), diğer TTS modellerinde `audio/speech` kullanır. |
 | Transkripsiyon modeli | OpenAI için varsayılan `gpt-transcribe`. Yazıya dökmeyen uyumlu bir hizmette boş bırakın. |
 | Konuşma modeli | OpenAI için varsayılan `gpt-realtime-2.1-mini`. Sesli okumayan uyumlu bir hizmette boş bırakın. |
-| Sohbet modeli | Gemini Live (**Gemini**) ve OpenAI Realtime (**OpenAI**) için zorunlu. |
+| Sohbet modeli | Gemini Live (**Gemini**) ve OpenAI Realtime (**OpenAI**) için zorunlu. Sağlayıcının kayıtlı anahtarı yokken önceden doldurulur. |
 | Varsayılan ses | Sağlayıcının ses kimliği; varsayılan `alloy`. Her sağlayıcı kendi sesini tutar. |
 | Akış | Varsayılan. Sağlayıcı ve tarayıcı seçilen formatı desteklediğinde, ses geldiğinde oynatmayı başlatır. |
 | Tamponlanmış | Oynatmadan önce sesli yanıtın tamamını bekler. |
@@ -47,7 +47,7 @@ Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırı
 
 ### Bu cihazda motor seçin {#desktop-dictation}
 
-Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Listede yazıya döken kayıtlı sağlayıcılar, **Hex (yerel)** ve cihazın kendi diktesi (Windows’ta **Windows dikte**, Android’de **Sistem**) bulunur. **Hex (yerel)** ve cihazın kendi diktesi bu cihazdaki tüm projelere uygulanır; seçilen sağlayıcı, sunucunun diğer istemcileri için sunucuya da kaydedilir. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa cihazın kendi diktesini kullanır.
+Masaüstü veya Android uygulamasında **Ayarlar → Ses → Dikte** altında **Dikte motoru** seçin. Listede yazıya döken kayıtlı sağlayıcılar, **Hex (yerel)** ve cihazın kendi diktesi (Windows’ta **Windows dikte**, Android’de **Sistem**) bulunur. **Hex (yerel)** ve cihazın kendi diktesi bu cihazdaki tüm projelere uygulanır; seçilen sağlayıcı, sunucunun diğer istemcileri için sunucuya da kaydedilir. Siz seçim yapana kadar dikte sunucunun transkripsiyon hizmetini, böyle bir hizmet yoksa cihazın kendi diktesini kullanır.
 
 Windows’ta **Windows dikte** ve cihaz üzerinde konuşma tanıma bulunan Android 12 veya üzeri telefonlarda **Sistem**, cihazın kendi sesle girişidir.
 

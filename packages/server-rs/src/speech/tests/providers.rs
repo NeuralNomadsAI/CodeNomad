@@ -168,16 +168,6 @@ fn a_new_key_or_base_url_leaves_no_older_key() {
     assert!(!written(&h).contains("sk-new"));
     // The fixed services take no URL at all.
     assert!(!patch(&h, json!({"soundProviders": {"openai": {"baseUrl": "https://b.example/v1"}}})));
-
-    // Both forms in the first save.
-    let h = harness("sound-mixed", SHARED_CUSTOM);
-    assert!(patch(
-        &h,
-        json!({"speech": {"baseUrl": "https://b.example/v1"},
-            "soundProviders": {"openai": {"liveModel": "gpt-realtime"}}}),
-    ));
-    assert_eq!(keys(&h), [None, None]);
-    assert!(!written(&h).contains("sk-old"));
 }
 
 #[test]
@@ -188,42 +178,26 @@ fn an_added_base_url_takes_no_stored_key() {
 }
 
 #[test]
-fn an_older_client_never_moves_a_key_to_another_service() {
-    let h = harness("sound-older-own", SHARED_CUSTOM);
-    assert!(patch(&h, json!({"soundProviders": {}})));
-    assert!(patch(&h, json!({"speech": {"tts": {"apiKey": "sk-out", "baseUrl": "https://b.example/v1"}}})));
-    let split = [sent("sk-old", "https://a.example/v1"), sent("sk-out", "https://b.example/v1")];
-    assert_eq!(used(&h), split);
-    // Two providers: a shared key names neither.
-    assert!(patch(&h, json!({"speech": {"apiKey": "sk-which"}})));
-    assert_eq!(used(&h), split);
-
-    let h =
-        harness("sound-older-gemini", "  speech: {sttProvider: gemini, ttsProvider: gemini}\n  soundProviders: {}\n");
-    assert!(patch(&h, json!({"speech": {"apiKey": "sk-speech"}})));
-    assert!(!written(&h).contains("sk-speech"));
-}
-
-#[test]
-fn an_older_client_still_reaches_the_providers_in_use() {
+fn an_older_client_keeps_working_until_the_settings_are_converted() {
     let h = harness("sound-older", SHARED_CUSTOM);
-    assert!(patch(&h, json!({"soundProviders": {}})));
-    assert!(patch(&h, json!({"speech": {"apiKey": "sk-next"}})));
-    assert_eq!(used(&h)[1], sent("sk-next", "https://a.example/v1"));
-    assert!(!written(&h).contains("sk-old"));
-    assert!(patch(&h, json!({"speech": {"apiKey": null}})));
-    assert_eq!(keys(&h), [None, None]);
-    assert!(!written(&h).contains("sk-next"));
-
-    assert!(patch(&h, json!({"speech": {"apiKey": "sk-a"}})));
     assert!(patch(&h, json!({"speech": {"baseUrl": "https://b.example/v1"}})));
-    assert_eq!(keys(&h), [None, None]);
-    assert!(!written(&h).contains("sk-a"));
+    assert!(patch(&h, json!({"speech": {"apiKey": "sk-next"}})));
+    assert_eq!(used(&h)[0], sent("sk-next", "https://b.example/v1"));
+    assert!(!written(&h).contains("sk-old") && !written(&h).contains("soundProviders"));
+    // Both forms at once are refused, converted or not.
+    assert!(!patch(&h, json!({"speech": {"apiKey": "sk-both"}, "soundProviders": {}})));
 
-    assert!(patch(&h, json!({"voiceConversation": {"geminiLive": {"apiKey": "sk-gem"}}})));
-    assert!(written(&h).contains("sk-gem"));
-    assert!(patch(&h, json!({"voiceConversation": null})));
-    assert!(!written(&h).contains("sk-gem"));
+    assert!(patch(&h, json!({"soundProviders": {}})));
+    let before = written(&h);
+    for older in [
+        json!({"speech": {"apiKey": null, "playbackMode": "buffered"}}),
+        json!({"speech": null}),
+        json!({"voiceConversation": {"geminiLive": {"apiKey": "sk-gem"}}}),
+    ] {
+        assert!(!patch(&h, older));
+    }
+    assert_eq!(written(&h), before);
+    assert!(patch(&h, json!({"speech": {"playbackMode": "buffered"}})));
 }
 
 #[test]

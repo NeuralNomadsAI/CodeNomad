@@ -7,10 +7,10 @@ Use voice features in a desktop client, a supported browser or the mobile apps.
 Register a voice provider in **Settings → Providers → Voice**, then choose it in **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context.
 
 1. In **Providers**, expand **Voice**. Edit **OpenAI** (transcribes, reads aloud, converses) or **Gemini** (converses), or choose **Add compatible service** for another service with an OpenAI-compatible speech API (**Name**, **Base URL**, **API key**). Set its models and **Save**. The group needs no open project.
-2. In **Voice**, under **Dictation**, set **Dictation engine on this device**: a provider that transcribes, or [Hex, Windows dictation or System](#desktop-dictation) where offered.
-3. Under **Playback**, choose the **Provider**, or **System** for the device's own voices on Windows and Android. Optionally set **Default voice** and **Save**. **Advanced** holds **Playback mode** and **Output format**.
+2. In **Voice**, under **Dictation**, set **Dictation engine**: a provider that transcribes, or [Hex, Windows dictation or System](#desktop-dictation) where offered.
+3. Under **Playback**, choose the **Provider**, or **System** for the device's own voices on Windows and Android, a choice kept on this device. Optionally set **Default voice** and **Save**. **Advanced** holds **Playback mode** and **Output format**.
 
-Selectors save as soon as you choose. While no provider has a key, **Voice** shows **Add a voice provider**, which opens the group.
+Selectors save as soon as you choose. While dictation, reading aloud or conversation has no provider with a key and a model, **Voice** shows **Add a voice provider**, which opens the group.
 
 Providers, keys and choices belong to the connected CodeNomad server configuration, not the selected project or OpenCode provider connection. Other clients sharing it use them. Each provider shows **Key saved**, **Configured from environment variables** or **API key missing**, and its key is never sent back: a blank key field keeps the saved value, and **Clear saved key** removes it. A key is used only with the **Base URL** it was saved with, so changing the URL without entering the key again clears it. **Remove** deletes a compatible service.
 
@@ -21,7 +21,7 @@ The backend can also use `OPENAI_API_KEY`, only with `OPENAI_BASE_URL` (OpenAI's
 | Base URL | API root of a compatible service, such as `https://api.openai.com/v1`. Input uses `audio/transcriptions`; output uses `realtime` (WebSocket, WAV) for `gpt-realtime-*` models and `audio/speech` for other TTS models. |
 | Transcription model | Default `gpt-transcribe` for OpenAI. Leave blank on a compatible service that does not transcribe. |
 | Speech model | Default `gpt-realtime-2.1-mini` for OpenAI. Leave blank on a compatible service that does not read aloud. |
-| Conversation model | Required for Gemini Live (**Gemini**) and OpenAI Realtime (**OpenAI**). |
+| Conversation model | Required for Gemini Live (**Gemini**) and OpenAI Realtime (**OpenAI**). Filled in while the provider has no saved key. |
 | Default voice | Provider voice identifier; default `alloy`. Each provider keeps its own. |
 | Streaming | Default. Begins playback as audio arrives, when provider and browser support the selected format. |
 | Buffered | Waits for the complete audio response before playing. |
@@ -47,7 +47,7 @@ Local Hex recordings stop at 120 seconds. API recordings stop automatically at t
 
 ### Choose an engine on this device {#desktop-dictation}
 
-In **Settings → Voice → Dictation** of the desktop app or the Android app, set **Dictation engine on this device**. It lists the registered providers that transcribe, **Hex (local)** and the device’s own dictation: **Windows dictation** on Windows, **System** on Android. These and **Hex (local)** apply across projects on this device; the chosen provider is also saved on the server, for its other clients. Until you choose, dictation uses the server's transcription service, or the device’s own dictation when there is none.
+In **Settings → Voice → Dictation** of the desktop app or the Android app, set **Dictation engine**. It lists the registered providers that transcribe, **Hex (local)** and the device’s own dictation: **Windows dictation** on Windows, **System** on Android. These and **Hex (local)** apply across projects on this device; the chosen provider is also saved on the server, for its other clients. Until you choose, dictation uses the server's transcription service, or the device’s own dictation when there is none.
 
 **Windows dictation**, on Windows, and **System**, on phones with Android 12 or newer and on-device speech recognition, are the device’s own speech input.
 

@@ -3306,7 +3306,7 @@
   "settings.speech.device.component.vad": "Silero konuşma etkinliği modeli",
   "settings.speech.device.download": "İndirme: {size}",
   "settings.speech.device.downloading": "{done} / {total}",
-  "settings.speech.device.engine": "Bu cihazdaki dikte motoru",
+  "settings.speech.device.engine": "Dikte motoru",
   "settings.speech.device.failed": "Dikte motoru değiştirilemedi. Yeniden deneyin.",
   "settings.speech.device.hex": "Hex (yerel)",
   "settings.speech.device.hexNeedsPreparation": "Hex — etkinleştirme gerekiyor",
