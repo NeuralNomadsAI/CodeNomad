@@ -396,11 +396,14 @@ fn decode_http_body(response: &str) -> Option<String> {
         if size == 0 {
             return String::from_utf8(out).ok();
         }
-        if rest.len() < size + 2 || &rest[size..size + 2] != b"\r\n" {
+        let Some(end) = size.checked_add(2) else {
+            return None;
+        };
+        if rest.len() < end || &rest[size..end] != b"\r\n" {
             return None;
         }
         out.extend_from_slice(&rest[..size]);
-        rest = &rest[size + 2..];
+        rest = &rest[end..];
     }
 }
 
@@ -622,5 +625,11 @@ mod tests {
         );
         assert_eq!(probe_meta_server_id(port, "codenomad_session=bad"), None);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn decode_http_body_rejects_overflow_chunk_size() {
+        let malformed = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n";
+        assert!(decode_http_body(malformed).is_none());
     }
 }

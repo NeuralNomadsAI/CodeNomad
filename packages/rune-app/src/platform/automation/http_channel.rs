@@ -72,7 +72,8 @@ fn deadline_instant(deadline_ms: u64) -> Instant {
 }
 
 /// Attaches the main desktop window's automation bridge to a loopback detached `codenomad-rs`
-/// daemon over `/api/native-developer/channel`. Replaces any previous active channel.
+/// daemon over `/api/native-developer/channel`. Replaces any previous active channel without
+/// issuing `DELETE` so proactive session renewal stays seamlessly attached.
 pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity: HostIdentity) {
     if !crate::host::loopback_url(&url)
         || cookie_name.is_empty()
@@ -82,7 +83,6 @@ pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity:
     {
         return;
     }
-    detach();
     let cookie = format!("{cookie_name}={session_id}");
     let cancelled = Arc::new(AtomicBool::new(false));
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -92,8 +92,13 @@ pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity:
         cancelled: cancelled.clone(),
         stop_tx,
     };
-    if let Ok(mut guard) = slot().lock() {
-        *guard = Some(handle);
+    let previous = slot()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.replace(handle));
+    if let Some(previous) = previous {
+        previous.cancelled.store(true, Ordering::SeqCst);
+        let _ = previous.stop_tx.send(true);
     }
     crate::platform::spawn(run_loop(
         url,
@@ -144,6 +149,27 @@ pub(crate) fn detach() {
     }
 }
 
+async fn race_stop<F: std::future::Future>(
+    stop_rx: &mut watch::Receiver<bool>,
+    fut: F,
+) -> Option<F::Output> {
+    if *stop_rx.borrow() {
+        return None;
+    }
+    let mut stop_fut = std::pin::pin!(stop_rx.changed());
+    let mut work_fut = std::pin::pin!(fut);
+    std::future::poll_fn(|cx| {
+        if stop_fut.as_mut().poll(cx).is_ready() {
+            return std::task::Poll::Ready(None);
+        }
+        match work_fut.as_mut().poll(cx) {
+            std::task::Poll::Ready(output) => std::task::Poll::Ready(Some(output)),
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    })
+    .await
+}
+
 async fn run_loop(
     base_url: String,
     cookie: String,
@@ -172,13 +198,13 @@ async fn run_loop(
     let mut backoff = Duration::from_millis(250);
 
     while !cancelled.load(Ordering::SeqCst) {
-        let response = tokio::select! {
-            biased;
-            _ = stop_rx.changed() => break,
-            res = poll_client
-                .get(&channel_url)
-                .header(COOKIE, &cookie)
-                .send() => res,
+        let Some(response) = race_stop(
+            &mut stop_rx,
+            poll_client.get(&channel_url).header(COOKIE, &cookie).send(),
+        )
+        .await
+        else {
+            break;
         };
         match response {
             Ok(res) if res.status() == reqwest::StatusCode::NO_CONTENT => {
@@ -226,7 +252,8 @@ async fn run_loop(
                 let worker_origin = origin.clone();
                 let worker_cookie = cookie.clone();
                 let worker_handle = runtime_handle.clone();
-                let _ = thread::Builder::new()
+                let fallback_reply_url = reply_url.clone();
+                let spawned = thread::Builder::new()
                     .name("codenomad-http-developer".into())
                     .spawn(move || {
                         let _permit = permit;
@@ -251,12 +278,22 @@ async fn run_loop(
                             ));
                         }
                     });
+                if spawned.is_err() {
+                    crate::platform::spawn(send_reply(
+                        reply_client.clone(),
+                        fallback_reply_url,
+                        origin.clone(),
+                        cookie.clone(),
+                        json!({"type": "error", "message": "Unable to spawn native automation worker"}),
+                    ));
+                }
             }
             _ => {
-                tokio::select! {
-                    biased;
-                    _ = stop_rx.changed() => break,
-                    _ = tokio::time::sleep(backoff) => {}
+                if race_stop(&mut stop_rx, tokio::time::sleep(backoff))
+                    .await
+                    .is_none()
+                {
+                    break;
                 }
                 backoff = (backoff * 2).min(Duration::from_secs(2));
             }
