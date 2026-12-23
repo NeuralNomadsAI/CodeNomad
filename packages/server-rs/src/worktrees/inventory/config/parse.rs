@@ -6,6 +6,16 @@
 /// `[extensions]` section, and no nested `[include]` / `[includeIf]` sections. Any unrecognized
 /// syntax, non-UTF-8 content, or ambiguous escape fails closed (`false`).
 pub(super) fn include_if_file_is_topology_safe(bytes: &[u8]) -> bool {
+    topology_safe(bytes, false)
+}
+
+/// The same for a repository's own `config`, where `repositoryformatversion` and
+/// `[extensions]` are ordinary.
+pub(super) fn repository_file_is_topology_safe(bytes: &[u8]) -> bool {
+    topology_safe(bytes, true)
+}
+
+fn topology_safe(bytes: &[u8], repository: bool) -> bool {
     if bytes.contains(&0)
         || bytes.iter().enumerate().any(|(idx, &ch)| ch == b'\r' && bytes.get(idx + 1) != Some(&b'\n'))
     {
@@ -37,7 +47,7 @@ pub(super) fn include_if_file_is_topology_safe(bytes: &[u8]) -> bool {
             let Some((section, has_subsection)) = parse_section_header(text, b, &mut i) else {
                 return false;
             };
-            if matches!(section.as_str(), "include" | "includeif" | "extensions") {
+            if matches!(section.as_str(), "include" | "includeif") || (!repository && section == "extensions") {
                 return false;
             }
             current_section = Some((section, has_subsection));
@@ -77,7 +87,7 @@ pub(super) fn include_if_file_is_topology_safe(bytes: &[u8]) -> bool {
         };
 
         if section == "core" && !has_subsection {
-            if key == "worktree" || key == "repositoryformatversion" {
+            if key == "worktree" || (!repository && key == "repositoryformatversion") {
                 return false;
             }
             if key == "bare" && !value.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("false")) {
@@ -261,7 +271,7 @@ fn parse_config_value(b: &[u8], i: &mut usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::include_if_file_is_topology_safe;
+    use super::{include_if_file_is_topology_safe, repository_file_is_topology_safe};
 
     #[test]
     fn include_if_parser_accepts_typical_user_profiles_and_rejects_topology_or_ambiguity() {
@@ -296,5 +306,15 @@ mod tests {
         assert!(!include_if_file_is_topology_safe(b"orphan = value\n"));
         assert!(!include_if_file_is_topology_safe(b"[user]\n\tbad = \\x\n"));
         assert!(!include_if_file_is_topology_safe(&[0xff, 0xfe]));
+    }
+
+    #[test]
+    fn repository_config_accepts_ordinary_layouts_and_rejects_a_moved_worktree() {
+        assert!(repository_file_is_topology_safe(
+            b"[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tworktreeConfig = true\n\
+              [branch \"fix/worktree\"]\n\tmerge = refs/heads/fix/worktree\n"
+        ));
+        assert!(!repository_file_is_topology_safe(b"[core]\n\tworktree = /elsewhere\n"));
+        assert!(!repository_file_is_topology_safe(b"[include]\n\tpath = nested.gitconfig\n"));
     }
 }

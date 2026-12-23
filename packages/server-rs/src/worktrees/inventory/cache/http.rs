@@ -79,6 +79,7 @@ fn finish_http_scan(
     if !alive {
         cache.http_entries.remove(&key);
         cache.http_authority.remove(&w.id);
+        cache.last_known.remove(&w.id);
         return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None, epoch)));
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
@@ -147,6 +148,11 @@ fn finish_http_scan(
                     entry.value = Some(snapshot.clone());
                     entry.endpoint = endpoint.clone();
                     entry.loading = None;
+                }
+                if let HttpSnapshot::Git(cat) = &snapshot {
+                    cache.record_last_known(w.id, endpoint.clone(), Arc::clone(cat));
+                } else {
+                    cache.last_known.remove(&w.id);
                 }
                 cache.evict_http_if_full(key);
                 (

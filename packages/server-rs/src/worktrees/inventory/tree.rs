@@ -58,6 +58,31 @@ impl Tree {
         }
     }
 
+    pub(in crate::worktrees) fn from_physical_projection(
+        path: PathBuf,
+        layout: Physical,
+        slug: String,
+    ) -> Option<Self> {
+        let nested_missing = std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let identity = if nested_missing { None } else { Some(crate::fs_util::directory_identity(&path).ok()?) };
+        let service = path.to_string_lossy().into_owned();
+        let service_root = layout.root.to_string_lossy().into_owned();
+        let removable = slug != "root" && layout.admin != layout.common;
+        Some(Self {
+            path,
+            service,
+            slug,
+            branch: None,
+            head: None,
+            service_root,
+            nested_missing,
+            removable,
+            layout,
+            identity,
+            projected_link: None,
+        })
+    }
+
     pub fn registered(&self) -> &Path {
         &self.layout.root
     }
@@ -356,9 +381,13 @@ impl Catalogue {
 
     pub fn by_directory(&self, dir: &str) -> Option<&Tree> {
         let path = physical_git(Path::new(""), &self.main, dir)?;
-        let &idx = self.by_path.get(&path)?;
+        self.by_canonical_directory(&path)
+    }
+
+    pub(in crate::worktrees) fn by_canonical_directory(&self, canonical_path: &Path) -> Option<&Tree> {
+        let &idx = self.by_path.get(canonical_path)?;
         let tree = &self.trees[idx];
-        tree.owns_path(&path).then_some(tree)
+        tree.owns_path(canonical_path).then_some(tree)
     }
 
     /// Classifies an already-canonicalized directory path against this catalogue, optionally

@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use super::admission::{self, AdmittedSession, input_proof_error};
 use super::guards::{
-    check_ordinary_session, directory_identity, foreign, same_directory, verify_ordinary_session_before,
+    check_ordinary_session, directory_identity, foreign, same_directory, same_directory_off_thread,
+    verify_ordinary_session_before,
 };
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
 #[cfg(test)]
@@ -103,6 +104,7 @@ pub(super) async fn prepare_relay(
     } = admitted;
 
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
+    let is_read = matches!(head.method, Method::GET | Method::HEAD);
     target.path_segments_mut().map_err(|_| invalid_path())?.clear().extend(route_segments.iter().map(String::as_str));
     if message_list && !verified_media_dirs.is_empty() {
         let pairs: Vec<(String, String)> = target
@@ -196,17 +198,21 @@ pub(super) async fn prepare_relay(
             // explicit query selector, NOT with the target session's own linked worktree.
             let ctx_dir = context["directory"].as_str().ok_or_else(invalid_path)?;
             let check = async {
-                let ctx_verified =
-                    if let Some(verified) = verified_placement.as_ref().filter(|_| native_directory == Some(ctx_dir)) {
-                        let verified = verified.clone();
-                        let scope = app.scope.clone();
-                        let ws = workspace.clone();
-                        let dir = ctx_dir.to_owned();
-                        tokio::task::spawn_blocking(move || verified.owns_now(&scope, &ws, &dir)).await.unwrap_or(false)
-                    } else {
-                        false
-                    };
-                ctx_verified || Box::pin(crate::worktrees::owns(&app, &workspace, ctx_dir)).await
+                let ctx_verified = if let Some(verified) = verified_placement.as_ref()
+                    && let Some(native) = native_directory
+                    && (native == ctx_dir
+                        || (is_read && same_directory_off_thread(&app.scope, &workspace.path, native, ctx_dir).await))
+                {
+                    let verified = verified.clone();
+                    let scope = app.scope.clone();
+                    let ws = workspace.clone();
+                    let dir = ctx_dir.to_owned();
+                    tokio::task::spawn_blocking(move || verified.owns_now(&scope, &ws, &dir)).await.unwrap_or(false)
+                } else {
+                    false
+                };
+                ctx_verified
+                    || crate::worktrees::owns_location(&app, &workspace, ctx_dir, is_read && session.is_some()).await
             };
             let owned = if enforce_proof_budget {
                 tokio::time::timeout_at(proof_budget.deadline, check).await.map_err(|_| upstream_error())?
@@ -237,11 +243,14 @@ pub(super) async fn prepare_relay(
                 if instruction_entry && !same_directory(&app.scope, &workspace.path, &directory, &value) {
                     return Err(foreign());
                 }
+                let other_directory = !instruction_entry
+                    && prompt_query.is_none()
+                    && value.as_ref() != directory.as_str()
+                    && !(is_read && same_directory_off_thread(&app.scope, &workspace.path, &directory, &value).await);
                 if !message_list
                     && !resolved_location_route
                     && !inbox_or_background
-                    && (seen_directory
-                        || (!instruction_entry && prompt_query.is_none() && value.as_ref() != directory.as_str()))
+                    && (seen_directory || other_directory)
                 {
                     return Err(foreign());
                 }
@@ -322,9 +331,13 @@ pub(super) async fn prepare_relay(
     let mut session_cleanup_guard = None;
     if let Some(session_id) = session.as_deref() {
         let record = actual.as_ref().ok_or_else(|| upstream_error())?;
-        if (!message_list && record["location"]["directory"] != directory.as_str())
-            || record["location"].get("workspaceID").is_some()
-        {
+        let dir_matches = record["location"]["directory"] == directory.as_str()
+            || (is_read
+                && match record["location"]["directory"].as_str() {
+                    Some(native) => same_directory_off_thread(&app.scope, &workspace.path, native, &directory).await,
+                    None => false,
+                });
+        if (!message_list && !dir_matches) || record["location"].get("workspaceID").is_some() {
             return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
         }
         if head.method != Method::GET {

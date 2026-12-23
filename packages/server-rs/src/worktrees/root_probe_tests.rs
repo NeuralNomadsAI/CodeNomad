@@ -656,6 +656,13 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
         payload["data"]["listWorktreeSlug"].as_str().is_some_and(|slug| slug.starts_with("worktree-")),
         "expected linked worktree slug, got: {payload}"
     );
+    // The inventory read runs after the response: wait for that flight to publish.
+    for _ in 0..200 {
+        if crate::worktrees::linked::is_http_inventory_warm(&h.app, h.id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     assert_eq!(
         h.native_calls("native GET /api/location"),
         1,
@@ -803,3 +810,4 @@ mod active_sessions_paged;
 mod active_sessions_paged_bounds;
 mod active_sessions_perf;
 mod registered_fast_path;
+mod slow_git_reads;

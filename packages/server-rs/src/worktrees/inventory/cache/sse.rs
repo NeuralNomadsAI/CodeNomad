@@ -200,6 +200,7 @@ async fn sse_catalogue(
                         return;
                     }
                     if let Some(res) = result.clone() {
+                        cache.record_last_known(w.id, Some(endpoint.clone()), Arc::clone(&res));
                         if cache.sse_entries.len() > MAX_ENTRIES {
                             cache.sse_entries.remove(&w.id);
                         } else {
