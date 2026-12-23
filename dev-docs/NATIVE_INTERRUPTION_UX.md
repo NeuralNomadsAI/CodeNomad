@@ -421,8 +421,7 @@ and [the final Form check](#the-same-form-id-now-describes-a-different-request).
 ## Pending recovery
 
 `GET /api/workspaces/:id/pending-requests` uses
-`packages/server-rs/src/sessions/pending.rs` and the bundled plugin's
-`packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts`.
+`packages/server-rs/src/sessions/pending.rs`.
 The query requires at least one `directories` value; each
 `optionalDirectories` value must also appear in `directories`.
 Pending requests live in OpenCode's memory only, so
@@ -431,9 +430,11 @@ OpenCode's routes: `GET /api/debug/location` names the loaded Locations, then
 `GET /api/form` and `GET /api/permission/request` list each loaded Location
 whose directory was requested. A directory that is not loaded has empty queues
 and is not asked, which would load it. A Location that closes between the two
-steps is loaded again by its list reads.
+steps is loaded again by its list reads. The loaded list omits `workspaceID`:
+requests of an OpenCode workspace, whose conversations CodeNomad does not show,
+are not listed.
 
-All reads of an answer share a two-second deadline, four Locations at a time.
+All reads of an answer share a two-second deadline, 16 Locations at a time.
 A directory is `error` with reason `unavailable` when one of its reads fails,
 misses the deadline, answers for another Location, breaks the
 `contracts/pending.json` shape or exceeds 1,024 Forms or permissions; other
@@ -455,7 +456,8 @@ uses the service directory where supplied and skips worktrees marked
 
 `crates/codenomad-client/src/agent_api/pending_scan.rs` batches and rotates
 worktree coverage, subdividing failed batches within time and concurrency
-bounds. When the route is unsupported (404, 405, 501 or `supported: false`),
+bounds; a 503 with code `timeout` ends the sweep instead of splitting. When
+the route is unsupported (404, 405, 501 or `supported: false`),
 the client's Form path tries ordinary scoped lists for up to 16 directories per
 sweep; failed snapshots retain incomplete coverage. With no candidate inventory
 it can make a best-effort default-scope Form read. These fallback reads supply

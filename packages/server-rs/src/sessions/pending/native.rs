@@ -19,7 +19,8 @@ use crate::{App, opencode::Endpoint};
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// The largest answer the client reads; refused beyond, it splits its batch.
 const MAX_BYTES: usize = 4 * 1024 * 1024;
-const LOCATIONS_AT_ONCE: usize = 4;
+/// A client batch has at most 16 folders, and these are reads of memory.
+const LOCATIONS_AT_ONCE: usize = 16;
 
 /// A requested folder with the queues of its loaded Locations, or why it is not covered.
 pub(super) type Folder = (String, Result<Vec<Value>, &'static str>);
@@ -90,6 +91,9 @@ pub(super) async fn read(
     folders: &[String],
     deadline: Instant,
 ) -> Result<Vec<Folder>, Refusal> {
+    if folders.is_empty() {
+        return Ok(Vec::new());
+    }
     let deadline = deadline.min(Instant::now() + READ_TIMEOUT);
     let loaded = get(app, endpoint, "/api/debug/location", None, deadline).await?;
     // Every row must read: an unknown shape must not pass for a closed folder.

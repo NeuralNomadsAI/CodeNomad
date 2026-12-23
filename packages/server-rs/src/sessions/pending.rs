@@ -191,27 +191,14 @@ async fn read(
         out.extend(failed.iter().map(|(d, reason)| json!({"directory": d, "status": "error", "reason": reason})));
         out
     };
-    let select_expected = |failed: &[(String, &str)]| -> Result<Vec<String>, Result<Response, Refusal>> {
-        let admitted: Vec<&String> = resolved
-            .iter()
-            .filter(|(d, _)| !failed.iter().any(|(f, _)| f == d))
-            .map(|(_, c)| match c {
-                Candidate::Owned { directory, .. } => directory,
-                _ => unreachable!(),
-            })
-            .collect();
-        if admitted.is_empty() && !failed.is_empty() {
-            return Err(forbidden_response(with_failures(&reported, failed)));
+    let mut expected: Vec<String> = Vec::new();
+    for (_, candidate) in &resolved {
+        if let Candidate::Owned { directory, .. } = candidate
+            && !expected.contains(directory)
+        {
+            expected.push(directory.clone());
         }
-        let mut expected: Vec<String> = Vec::new();
-        for directory in if admitted.is_empty() { vec![&root.directory] } else { admitted } {
-            if !expected.contains(directory) {
-                expected.push(directory.clone());
-            }
-        }
-        Ok(expected)
-    };
-    let expected = select_expected(&[])?;
+    }
     let folders = native::read(app, &endpoint, &expected, deadline).await.map_err(Err::<Response, Refusal>)?;
     if !current() {
         return Err(Err(Refusal::Unavailable));
