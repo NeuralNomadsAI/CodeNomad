@@ -3,7 +3,10 @@ use std::{future::pending, time::Duration};
 
 use serde_json::Value;
 use tokio::{
-    sync::broadcast::{self, error::RecvError},
+    sync::broadcast::{
+        self,
+        error::{RecvError, TryRecvError},
+    },
     time::{Instant, sleep_until},
 };
 
@@ -82,9 +85,15 @@ impl News {
 
     /// The model reads this with a tool, so announcing it again would only make it repeat itself.
     pub(super) fn told(&mut self, tool: &DirectTool) {
-        while let Some(Ok(thread)) = self.arrivals.as_mut().map(broadcast::Receiver::try_recv) {
-            self.waiting.retain(|known| *known != thread);
-            self.waiting.push(thread);
+        while let Some(arrivals) = &mut self.arrivals {
+            match arrivals.try_recv() {
+                Ok(thread) => {
+                    self.waiting.retain(|known| *known != thread);
+                    self.waiting.push(thread);
+                }
+                Err(TryRecvError::Lagged(_)) => {}
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
         }
         match tool {
             DirectTool::List => self.waiting.clear(),

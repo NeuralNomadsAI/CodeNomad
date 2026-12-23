@@ -517,7 +517,6 @@ async fn a_direct_call_never_repeats_the_news_it_just_gave() {
         establish_ms: None,
         idle_ms: None,
     });
-    let told = agent_says(&h.app, "orion", "Waiting before the call");
     let (addr, server) = h.serve(CancellationToken::new()).await;
     let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
     let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
@@ -526,10 +525,13 @@ async fn a_direct_call_never_repeats_the_news_it_just_gave() {
     let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
     next_json(&mut ws).await;
 
-    // The user asks at once what waits, and the assistant looks it up.
+    // A message arrives while the user asks what waits, and the assistant looks it up.
+    for event in [json!({ "setupComplete": {} }), json!({ "voiceActivity": { "type": "ACTIVITY_START" } })] {
+        ws.send(WsMessage::Text(event.to_string().into())).await.unwrap();
+    }
+    while next_json(&mut client).await["type"] != "activity" {}
+    let told = agent_says(&h.app, "orion", "Waiting");
     for event in [
-        json!({ "setupComplete": {} }),
-        json!({ "voiceActivity": { "type": "ACTIVITY_START" } }),
         json!({ "voiceActivity": { "type": "ACTIVITY_END" } }),
         json!({ "toolCall": { "functionCalls": [{ "id": "call-1", "name": "list_direct_threads", "args": {} }] } }),
     ] {
