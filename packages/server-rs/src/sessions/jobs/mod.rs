@@ -1,7 +1,8 @@
-//! Read-only on-demand non-shell session background jobs projection.
-//! Exposed via `GET /api/workspaces/{id}/sessions/{session}/jobs` without
-//! opening the generic native proxy allowlist or job cancellation.
+//! On-demand non-shell session background jobs: the bounded projection behind
+//! `GET /api/workspaces/{id}/sessions/{session}/jobs` and the cancellation of one of
+//! those jobs, without opening the generic native proxy allowlist.
 
+mod cancel;
 mod parse;
 #[cfg(test)]
 mod tests;
@@ -17,7 +18,8 @@ use axum::{
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
-use parse::{coded_error, is_upstream_session_not_found, project_upstream};
+pub(crate) use cancel::cancel;
+use parse::{SessionJobsPayload, coded_error, is_upstream_session_not_found, project_upstream};
 
 use crate::{
     Error, Shared, Workspace,
@@ -188,34 +190,53 @@ async fn list_inner(
     if query.is_some() {
         return Err(error(Status::BAD_REQUEST, "Session jobs does not accept query parameters"));
     }
-    if !valid_session_id(&session_id) {
+    let deadline = Instant::now() + READ_TIMEOUT;
+    let mut read = read_jobs(&app, &wid, &session_id, &principal, deadline).await?;
+    read.payload.can_cancel = app.native.capabilities().job_cancel;
+    Ok(Json(read.payload).into_response())
+}
+
+struct JobsRead {
+    workspace: Workspace,
+    endpoint: Arc<Endpoint>,
+    payload: SessionJobsPayload,
+}
+
+/// Reads the session's own jobs, admitted and revalidated against the workspace that owns the session.
+async fn read_jobs(
+    app: &Shared,
+    wid: &str,
+    session_id: &str,
+    principal: &Principal,
+    deadline: Instant,
+) -> Result<JobsRead, Error> {
+    if !valid_session_id(session_id) {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
     if session_id.starts_with("ses_cn_schedule_") {
         return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
     }
 
-    let workspace = app.workspace(&wid)?;
-    let deadline = Instant::now() + READ_TIMEOUT;
-    let endpoint = run_guarded(&app, &workspace, None, &principal, deadline, app.native.acquire(deadline))
+    let workspace = app.workspace(wid)?;
+    let endpoint = run_guarded(app, &workspace, None, principal, deadline, app.native.acquire(deadline))
         .await?
         .map_err(|_| error(Status::SERVICE_UNAVAILABLE, "Session jobs unavailable"))?;
 
     let (admitted_directory, proof) =
-        admit_session(&app, &workspace, &endpoint, &principal, &session_id, deadline).await?;
+        admit_session(app, &workspace, &endpoint, principal, session_id, deadline).await?;
 
     let mut url = endpoint
         .url
         .join("/api/experimental/job")
         .map_err(|_| error(Status::SERVICE_UNAVAILABLE, "Session jobs unavailable"))?;
-    url.query_pairs_mut().append_pair("sessionID", &session_id).append_pair("descendants", "false");
+    url.query_pairs_mut().append_pair("sessionID", session_id).append_pair("descendants", "false");
     let request =
         app.native.client_for(&endpoint).request(Method::GET, url).basic_auth("opencode", Some(&endpoint.password));
     let response = match run_guarded(
-        &app,
+        app,
         &workspace,
         Some(&endpoint),
-        &principal,
+        principal,
         deadline,
         opencode::send_idempotent_with_retry(request),
     )
@@ -231,10 +252,10 @@ async fn list_inner(
     let status = response.status();
     if status == Status::NOT_FOUND {
         let err_bytes = match run_guarded(
-            &app,
+            app,
             &workspace,
             Some(&endpoint),
-            &principal,
+            principal,
             deadline,
             read_body_bounded(response, MAX_ERROR_BYTES),
         )
@@ -246,7 +267,7 @@ async fn list_inner(
                 return Err(error(Status::SERVICE_UNAVAILABLE, "Session jobs unavailable"));
             }
         };
-        if is_upstream_session_not_found(&err_bytes, &session_id) {
+        if is_upstream_session_not_found(&err_bytes, session_id) {
             return Err(error(Status::NOT_FOUND, "Session not found"));
         }
         return Err(coded_error(
@@ -269,9 +290,8 @@ async fn list_inner(
         return Err(error(Status::SERVICE_UNAVAILABLE, "Session jobs unavailable"));
     }
 
-    let bytes =
-        read_native_body(&app, &workspace, &endpoint, &principal, response, MAX_UPSTREAM_BYTES, deadline).await?;
-    let projected = project_upstream(&bytes, &session_id)?;
+    let bytes = read_native_body(app, &workspace, &endpoint, principal, response, MAX_UPSTREAM_BYTES, deadline).await?;
+    let projected = project_upstream(&bytes, session_id)?;
 
     // Post-I/O TOCTOU revalidation: principal, endpoint, workspace record, ordinary session
     // placement, and live directory ownership proof.
@@ -282,14 +302,14 @@ async fn list_inner(
     if !app.workspace_current(&workspace) {
         return Err(crate::not_found());
     }
-    let fresh = fetch_ordinary_session(&app, &workspace, &endpoint, &principal, &session_id, deadline).await?;
-    crate::opencode_wire::check_ordinary_session(&session_id, &admitted_directory, None, &fresh)?;
+    let fresh = fetch_ordinary_session(app, &workspace, &endpoint, principal, session_id, deadline).await?;
+    crate::opencode_wire::check_ordinary_session(session_id, &admitted_directory, None, &fresh)?;
     let app_check = app.clone();
     let still_live = run_guarded(
-        &app,
+        app,
         &workspace,
         Some(&endpoint),
-        &principal,
+        principal,
         deadline,
         tokio::task::spawn_blocking(move || proof.live(&app_check)),
     )
@@ -299,7 +319,7 @@ async fn list_inner(
         return Err(error(Status::FORBIDDEN, "Session does not belong to workspace"));
     }
 
-    Ok(Json(projected).into_response())
+    Ok(JobsRead { workspace, endpoint, payload: projected })
 }
 
 /// `GET /api/workspaces/{id}/sessions/{session}/jobs`

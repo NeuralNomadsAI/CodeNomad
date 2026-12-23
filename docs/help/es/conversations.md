@@ -39,6 +39,10 @@ Abre la conversación y elige **Exportar conversación (JSON)** en la **Paleta d
 
 Elige **Exportar** y selecciona el destino o, en la web, **Descargar JSON**. El archivo incluye los mensajes que OpenCode ha terminado de registrar, incluso fuera del historial visible. Se omiten las respuestas, los comandos de shell y las compactaciones en curso. Se rechazan las exportaciones de más de 32 MiB.
 
+## Importar una conversación {#import-conversation}
+
+Elige **Importar una conversación…** en la **Paleta de comandos** y después un archivo JSON exportado. La conversación se abre en el proyecto actual con tus ajustes para conversaciones nuevas: se ignoran los permisos, el agente y el modelo guardados en el archivo. Una conversación que ya tienes no se modifica. Se rechazan los archivos de más de 32 MiB.
+
 ## Archivar y restaurar {#archive}
 
 Elige **Archivar sesión** en las acciones de una fila para conservar su historial y ocultar su rama inactiva de la navegación normal. La conversación seleccionada y las que tienen trabajo en curso o preguntas pendientes siguen accesibles. Archivar no detiene el trabajo, no elimina mensajes ni cambia el estado de archivo propio de las subsesiones.
@@ -139,6 +143,7 @@ Un objetivo pertenece a su conversación: las subsesiones y las bifurcaciones em
 1. Crea o gestiona automatizaciones programadas o por eventos en una conversación con `/automation` (o mediante las herramientas de automatización del agente).
 2. Mientras la conversación tiene automatizaciones, **Estado** las muestra encima de **Tokens** (debajo de **Objetivo** si hay uno activo): cada fila muestra su estado (**Activa**, **En pausa** o **Finalizada**), el nombre, la próxima ejecución o regla y el número de ejecuciones. Las finalizadas permanecen plegadas bajo **Finalizadas (N)** hasta que las despliegues.
 3. Pasa el puntero por una fila o dale el foco para ver su disparador, programación y última salida, o haz clic para abrir la ventana de detalles. Usa **Ejecutar ahora** (en automatizaciones programadas activas cuando OpenCode lo admite), **Pausar automatización**, **Reanudar automatización** o **Eliminar automatización** en la fila para controlarla directamente. Mientras una ejecución está en curso, la fila muestra **En ejecución** y oculta **Ejecutar ahora**.
+4. **Editar automatización** cambia el nombre, la programación, el prompt y la expiración de una automatización de prompt programada por tiempo, y conserva su historial. Escribe las horas como `2027-01-31T09:00` o `in 8 hours`, y deja **Expira** vacío para quitar la expiración. Las automatizaciones de shell, de código o activadas por eventos se cambian a través del agente. Si la automatización ha cambiado entretanto, no se guarda nada.
 
 Solo se muestran las automatizaciones de la conversación activa. Eliminar una automatización es irreversible y no deshace el trabajo ya realizado. Sin automatizaciones, o con un servicio de OpenCode sin API de automatizaciones, el bloque no aparece.
 
@@ -148,7 +153,7 @@ Solo se muestran las automatizaciones de la conversación activa. Eliminar una a
 2. Cada fila muestra una tarea en segundo plano sin shell (**Subagente**, **Imagen**, **Vídeo** o **Modo Código**) con su estado (**En ejecución**, **Completada**, **Fallida** o **Cancelada**), título, barra de progreso real cuando se informa, fase o mensaje de estado y tiempo restante estimado mientras se ejecuta. Pasa el puntero por una fila, dale el foco, pulsa `Intro` o `Espacio`, o tócala para leer sus detalles completos acotados.
 3. Cuando hay más de 32 tareas, usa **Página anterior** y **Página siguiente** para recorrer toda la lista. Pliega **Tareas en segundo plano**, ocúltala o reordénala desde **Personalizar panel derecho**.
 
-Esta sección es de solo lectura y no incluye controles para detener ni cancelar tareas. Comienza plegada, carga solo al desplegarla para la conversación activa, se vuelve a plegar al cambiar de conversación, se actualiza con los eventos de actualización de tareas mientras está desplegada, muestra **No hay tareas en segundo plano.** cuando no hay ninguna y muestra **Reintentar** si falla una lectura temporal. Si un servicio de OpenCode no expone esta ruta, la sección permanece oculta.
+Cada fila en ejecución tiene un botón **Detener** que detiene esa tarea sin pedir confirmación; la fila muestra después el estado que indica OpenCode. Si OpenCode no puede cancelar tareas, el botón no aparece. La sección comienza plegada, carga solo al desplegarla para la conversación activa, se vuelve a plegar al cambiar de conversación, se actualiza con los eventos de actualización de tareas mientras está desplegada, muestra **No hay tareas en segundo plano.** cuando no hay ninguna y muestra **Reintentar** si falla una lectura temporal. Si un servicio de OpenCode no expone esta ruta, la sección permanece oculta.
 
 ## Bifurcar, deshacer y recuperar una ejecución fallida {#fork-errors}
 

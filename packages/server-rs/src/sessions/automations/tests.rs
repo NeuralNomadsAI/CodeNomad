@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     Extension, Json,
@@ -10,7 +13,7 @@ use serde_json::{Value, json};
 use crate::{App, Workspace, auth::Principal, fs_util::node_path::Style};
 
 use super::{
-    delete_done, list,
+    delete_done, edit, list,
     ownership::{same_directory_for, session_directory},
     projection::project_automation,
     run,
@@ -559,49 +562,7 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
         axum::serve(listener, router).await.unwrap();
     });
 
-    let auth = crate::auth::Auth::new(crate::auth::Settings {
-        username: "opencode".into(),
-        password: None,
-        file: None,
-        cookie: "cn".into(),
-        token: false,
-        skip: true,
-        managed_local: false,
-        idle: Duration::from_secs(60),
-        absolute: Duration::from_secs(60),
-    })
-    .unwrap();
-    let (tx, _rx) = tokio::sync::mpsc::channel(1);
-    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
-        dir.join("config.yaml").to_str().unwrap(),
-    ));
-    let app = Arc::new(App::new(
-        auth,
-        0,
-        dir.clone(),
-        dir.clone(),
-        false,
-        settings,
-        Value::Null,
-        crate::opencode::Native::test_connection(addr),
-        std::path::PathBuf::new(),
-        None,
-        crate::files::watch::Watches::new(tx),
-    ));
-    app.inner.lock().unwrap().workspaces.push(Workspace {
-        id: wid,
-        request_id: None,
-        path: dir.clone(),
-        name: None,
-        status: "ready",
-        proxy_path: format!("/workspaces/{wid}/instance"),
-        binary_id: std::path::PathBuf::new(),
-        binary_label: String::new(),
-        created_at: String::new(),
-        updated_at: String::new(),
-        location: json!({ "directory": dir_str }),
-        temporary: None,
-    });
+    let app = fixture_app(&dir, addr, wid);
 
     let resp_off = list(
         State(app.clone()),
@@ -614,7 +575,11 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
     assert_eq!(body_off["status"], "ok");
     assert!(body_off.get("canRunNow").is_none());
 
-    app.native.set_test_capabilities(crate::opencode::admission::Capabilities { reload: true, automation_run: true });
+    app.native.set_test_capabilities(crate::opencode::admission::Capabilities {
+        reload: true,
+        automation_run: true,
+        ..Default::default()
+    });
     let resp_on = list(
         State(app.clone()),
         Path((wid.to_string(), "ses_a".into())),
@@ -637,4 +602,181 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
     server.abort();
     let _ = std::fs::remove_dir_all(dir);
     (status, body_run, posts.load(Relaxed))
+}
+
+/// A server with one open workspace at `dir`, answered by the OpenCode at `addr`.
+fn fixture_app(dir: &std::path::Path, addr: std::net::SocketAddr, wid: uuid::Uuid) -> Arc<App> {
+    let auth = crate::auth::Auth::new(crate::auth::Settings {
+        username: "opencode".into(),
+        password: None,
+        file: None,
+        cookie: "cn".into(),
+        token: false,
+        skip: true,
+        managed_local: false,
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        dir.join("config.yaml").to_str().unwrap(),
+    ));
+    let app = Arc::new(App::new(
+        auth,
+        0,
+        dir.to_path_buf(),
+        dir.to_path_buf(),
+        false,
+        settings,
+        Value::Null,
+        crate::opencode::Native::test_connection(addr),
+        std::path::PathBuf::new(),
+        None,
+        crate::files::watch::Watches::new(tx),
+    ));
+    app.inner.lock().unwrap().workspaces.push(Workspace {
+        id: wid,
+        request_id: None,
+        path: dir.to_path_buf(),
+        name: None,
+        status: "ready",
+        proxy_path: format!("/workspaces/{wid}/instance"),
+        binary_id: std::path::PathBuf::new(),
+        binary_label: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+        location: json!({ "directory": dir.to_string_lossy() }),
+        temporary: None,
+    });
+    app
+}
+
+/// OpenCode takes no precondition, so an edit started before another change must write nothing, and a saved one
+/// carries only what changed, with the recipient and zone OpenCode already stores.
+#[tokio::test]
+async fn edit_writes_only_the_changes_to_an_unchanged_prompt() {
+    use axum::routing::get;
+
+    let dir = dunce::canonicalize(crate::shared::test_dir("automations-edit")).unwrap();
+    let dir_str = dir.to_string_lossy().into_owned();
+    let wid = uuid::Uuid::new_v4();
+    let stored = Arc::new(Mutex::new(json!({
+        "id": "aut_1", "name": "Watch", "projectID": "proj_1", "directory": dir_str, "sessionID": "ses_a",
+        "status": "active", "trigger": { "type": "every", "every": "5 minutes", "later": 1 }, "tz": "Europe/Paris",
+        "action": { "type": "prompt", "prompt": "Check", "to": { "subagent": "explore", "model": "p/m" }, "later": 2 },
+        "expires": 1_800_000_000_000u64, "runCount": 1, "time": { "created": 1000, "updated": 1000 }
+    })));
+    let patches = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (read, written) = (stored.clone(), patches.clone());
+    let session_dir = dir_str.clone();
+    let router = axum::Router::new()
+        .route(
+            "/api/session/ses_a",
+            get(move || {
+                let d = session_dir.clone();
+                async move {
+                    Json(json!({ "data": { "id": "ses_a", "projectID": "proj_1", "location": { "directory": d } } }))
+                }
+            }),
+        )
+        .route(
+            "/api/experimental/automation/aut_1",
+            get(move || {
+                let data = read.lock().unwrap().clone();
+                async move { Json(json!({ "data": data })) }
+            })
+            .patch(move |Json(body): Json<Value>| {
+                written.lock().unwrap().push(body);
+                async { Status::NO_CONTENT }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let app = fixture_app(&dir, addr, wid);
+    let save = |body: Value| {
+        let app = app.clone();
+        async move {
+            edit(
+                State(app),
+                Path((wid.to_string(), "ses_a".into(), "aut_1".into())),
+                Extension(Principal(tokio_util::sync::CancellationToken::new())),
+                Json(serde_json::from_value(body).unwrap()),
+            )
+            .await
+            .status()
+        }
+    };
+    let base = project_automation(&stored.lock().unwrap()).unwrap().automation["revision"].clone();
+    let change = json!({ "base": base, "name": "Watch CI", "schedule": { "type": "every", "value": "1 hour" },
+        "prompt": "Check CI", "expires": "" });
+
+    assert_eq!(save(change.clone()).await, Status::NOT_IMPLEMENTED);
+    app.native.set_test_capabilities(crate::opencode::admission::Capabilities {
+        automation_update: true,
+        ..Default::default()
+    });
+    assert_eq!(save(json!({ "base": base })).await, Status::BAD_REQUEST);
+    // The agent rewrote the prompt, sent it elsewhere, moved it to another zone or turned it into a command:
+    // nothing is written.
+    for (field, value) in [
+        ("action", json!({ "type": "prompt", "prompt": "Other", "to": { "subagent": "explore", "model": "p/m" } })),
+        ("action", json!({ "type": "prompt", "prompt": "Check", "to": { "session": "ses_b" } })),
+        ("trigger", json!({ "type": "every", "every": "5 minutes", "tz": "Asia/Tokyo" })),
+        ("action", json!({ "type": "shell", "command": "ls" })),
+    ] {
+        let before = stored.lock().unwrap().clone();
+        stored.lock().unwrap()[field] = value;
+        assert_eq!(save(change.clone()).await, Status::CONFLICT);
+        *stored.lock().unwrap() = before;
+    }
+    assert!(patches.lock().unwrap().is_empty());
+
+    assert_eq!(save(change).await, Status::OK);
+    assert_eq!(save(json!({ "base": base, "name": "Renamed" })).await, Status::OK);
+    assert_eq!(
+        *patches.lock().unwrap(),
+        [
+            json!({
+                "name": "Watch CI",
+                "trigger": { "type": "every", "every": "1 hour", "tz": "Europe/Paris", "later": 1 },
+                "action": { "type": "prompt", "prompt": "Check CI", "to": { "subagent": "explore", "model": "p/m" },
+                    "later": 2 },
+                "expires": false
+            }),
+            json!({ "name": "Renamed" }),
+        ]
+    );
+    server.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A shortened text must never be offered for editing: saving it would cut the stored one. Nor an expiry the
+/// form would show as none.
+#[test]
+fn only_a_prompt_on_a_timer_shown_whole_is_editable() {
+    let mut raw = json!({
+        "id": "aut_1", "name": "n", "projectID": "p", "directory": "/d", "status": "active",
+        "trigger": { "type": "cron", "cron": "0 9 * * *" }, "tz": "Europe/Paris",
+        "action": { "type": "prompt", "prompt": "Check" }, "expires": 1_800_000_000_000u64,
+        "runCount": 0, "time": { "created": 1, "updated": 1 }
+    });
+    let shown = |raw: &Value| project_automation(raw).unwrap().automation;
+    assert!(shown(&raw)["revision"].is_string());
+    // 2027-01-15T08:00:00Z, in the automation's own zone.
+    assert_eq!(shown(&raw)["expiresLocal"], "2027-01-15T09:00");
+    // 2026-10-25T01:30:00Z, the second 02:30 of the night the clocks go back: the offset says which.
+    raw["expires"] = json!(1_792_891_800_000u64);
+    assert_eq!(shown(&raw)["expiresLocal"], "2026-10-25T02:30+01:00");
+    raw["expires"] = json!("some day");
+    assert!(shown(&raw).get("revision").is_none());
+    raw["expires"] = json!(1_800_000_000_000u64);
+    raw["action"]["prompt"] = json!("x".repeat(64 * 1024 + 1));
+    assert!(shown(&raw).get("revision").is_none());
+    raw["action"] = json!({ "type": "code", "code": "return" });
+    assert!(shown(&raw).get("revision").is_none());
+    raw["action"] = json!({ "type": "prompt", "prompt": "Check" });
+    raw["trigger"] = json!({ "type": "event", "server": "s", "event": "e" });
+    assert!(shown(&raw).get("revision").is_none());
 }

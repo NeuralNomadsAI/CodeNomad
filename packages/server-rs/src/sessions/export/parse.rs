@@ -40,7 +40,7 @@ struct ExportTransfer<'a> {
     messages: &'a RawValue,
 }
 
-pub(super) fn coded_error(status: Status, message: &str, code: &str) -> Error {
+pub(in crate::sessions) fn coded_error(status: Status, message: &str, code: &str) -> Error {
     (status, Json(json!({ "error": message, "code": code })))
 }
 

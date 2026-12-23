@@ -4,16 +4,17 @@ use super::{
 };
 #[cfg(target_arch = "wasm32")]
 use crate::strings;
-use crate::{State, backend::Backend};
+use crate::{State, backend::Backend, model_picker::ModelPreferences};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 pub(crate) fn state_loaded(s: &State) -> bool {
     s.settings.shared.borrow().state_loaded()
 }
 
-pub(crate) fn model_favorites(s: &State) -> Vec<(String, String)> {
-    s.settings.shared.borrow().model_favorites()
-}
-
+#[cfg(test)]
 pub(crate) fn toggle_favorite_model(s: &mut State, provider_id: &str, model_id: &str) {
     s.settings
         .shared
@@ -21,34 +22,51 @@ pub(crate) fn toggle_favorite_model(s: &mut State, provider_id: &str, model_id: 
         .toggle_favorite_model(provider_id, model_id);
 }
 
-pub(crate) fn model_favorites_only(s: &State) -> bool {
-    s.settings.shared.borrow().model_favorites_only()
-}
+impl ModelPreferences for RefCell<Preferences> {
+    fn favorites(&self) -> Vec<(String, String)> {
+        self.borrow().model_favorites()
+    }
 
-pub(crate) fn hidden_models(
-    s: &State,
-) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
-    let preferences = s.settings.shared.borrow();
-    let Some(vis) = preferences
-        .saved(codenomad_client::settings::Owner::Config)
-        .and_then(|doc| doc["settings"]["modelVisibility"].as_object())
-    else {
-        return std::collections::HashMap::new();
-    };
-    let mut hidden = std::collections::HashMap::new();
-    for (provider_id, entry) in vis {
-        if let Some(ids) = entry["hiddenModelIds"].as_array() {
-            let set: std::collections::HashSet<String> = ids
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            if !set.is_empty() {
-                hidden.insert(provider_id.clone(), set);
+    fn toggle_favorite(&self, provider_id: &str, model_id: &str) {
+        self.borrow_mut()
+            .toggle_favorite_model(provider_id, model_id);
+    }
+
+    fn favorites_only(&self) -> bool {
+        self.borrow().model_favorites_only()
+    }
+
+    fn set_favorites_only(&self, enabled: bool) {
+        self.borrow_mut().set_model_favorites_only(enabled);
+    }
+
+    fn recents(&self) -> Vec<(String, String)> {
+        self.borrow().recent_models()
+    }
+
+    fn hidden(&self) -> HashMap<String, HashSet<String>> {
+        let preferences = self.borrow();
+        let Some(vis) = preferences
+            .saved(codenomad_client::settings::Owner::Config)
+            .and_then(|doc| doc["settings"]["modelVisibility"].as_object())
+        else {
+            return HashMap::new();
+        };
+        let mut hidden = HashMap::new();
+        for (provider_id, entry) in vis {
+            if let Some(ids) = entry["hiddenModelIds"].as_array() {
+                let set: HashSet<String> = ids
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                if !set.is_empty() {
+                    hidden.insert(provider_id.clone(), set);
+                }
             }
         }
+        hidden
     }
-    hidden
 }
 
 pub(crate) fn is_model_visible(s: &State, provider_id: &str, model_id: &str) -> bool {
@@ -61,6 +79,7 @@ pub(crate) fn is_model_visible(s: &State, provider_id: &str, model_id: &str) -> 
         .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(model_id)))
 }
 
+#[cfg(test)]
 pub(crate) fn set_model_favorites_only(s: &mut State, enabled: bool) {
     s.settings
         .shared

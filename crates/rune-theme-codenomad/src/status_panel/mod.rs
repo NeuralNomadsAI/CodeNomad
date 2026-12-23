@@ -36,8 +36,8 @@ pub use extensions::{
 };
 pub use goal::{GoalLine, goal_collapsed_summary, goal_line_with_prefix, goal_section_row};
 pub use jobs::{
-    JobRow, JobRowTone, job_row, jobs_empty, jobs_error_row, jobs_list, jobs_loading,
-    jobs_pagination,
+    JobRow, JobRowTone, job_row, job_stop_button, jobs_empty, jobs_error_row, jobs_list,
+    jobs_loading, jobs_pagination,
 };
 pub use overlays::{Hints, collect_overlays};
 pub use plugins::{

@@ -70,6 +70,9 @@ pub(super) struct SessionJob {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(super) struct SessionJobsPayload {
     pub(super) jobs: Vec<SessionJob>,
+    /// OpenCode declares job cancellation.
+    #[serde(rename = "canCancel", skip_serializing_if = "std::ops::Not::not")]
+    pub(super) can_cancel: bool,
 }
 
 pub(super) fn coded_error(status: Status, message: &str, code: &str) -> Error {
@@ -221,7 +224,7 @@ pub(super) fn project_upstream(bytes: &[u8], expected_session_id: &str) -> Resul
         });
     }
 
-    Ok(SessionJobsPayload { jobs })
+    Ok(SessionJobsPayload { jobs, can_cancel: false })
 }
 
 pub(super) fn is_upstream_session_not_found(bytes: &[u8], expected_session_id: &str) -> bool {

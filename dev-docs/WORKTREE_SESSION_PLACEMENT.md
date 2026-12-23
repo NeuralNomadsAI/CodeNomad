@@ -116,6 +116,9 @@ configuration that may move a worktree (`core.worktree`, `core.bare`, includes),
 Git environment override or a foreign owner waits for a scan.
 Writes, cleanup, pruning and strict media keep their fresh proof
 (`packages/server-rs/src/worktrees/ownership/media_path/read_fast.rs`).
+Session and location reads also admit a folder inside a checkout, under that
+checkout's placement; a folder holding its own repository is refused. The session
+list and addressed writes such as rename or delete do not admit subfolders.
 On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
 `RefreshOnMiss(generation)`, sharing at most one refresh per observed

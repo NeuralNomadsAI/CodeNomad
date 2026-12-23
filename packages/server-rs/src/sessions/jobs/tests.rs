@@ -9,14 +9,14 @@ use axum::{
     extract::{Path as Route, Query, RawQuery, State},
     http::{StatusCode as Status, header},
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{App, Workspace, auth::Principal};
 
-use super::{list, parse::MAX_JOBS};
+use super::{cancel, list, parse::MAX_JOBS};
 
 struct FakeDaemon {
     session_dir: String,
@@ -25,6 +25,7 @@ struct FakeDaemon {
     jobs_body: Value,
     jobs_calls: usize,
     last_jobs_query: HashMap<String, String>,
+    cancelled: Vec<String>,
     move_session_on_jobs: Option<String>,
     remove_workspace_on_jobs: bool,
     wid: Uuid,
@@ -46,6 +47,7 @@ async fn setup_fixture(
         jobs_body,
         jobs_calls: 0,
         last_jobs_query: HashMap::new(),
+        cancelled: Vec::new(),
         move_session_on_jobs: None,
         remove_workspace_on_jobs: false,
         wid,
@@ -88,6 +90,13 @@ async fn setup_fixture(
                     (g.jobs_status, g.jobs_body.clone())
                 };
                 (status, Json(body)).into_response()
+            }),
+        )
+        .route(
+            "/api/experimental/job/{job_id}/cancel",
+            post(|State(st): State<Arc<Mutex<FakeDaemon>>>, Route(job): Route<String>| async move {
+                st.lock().unwrap().cancelled.push(job);
+                Status::NO_CONTENT
             }),
         )
         .with_state(state.clone());
@@ -330,5 +339,52 @@ async fn refuses_query_params_schedule_carriers_mismatched_session_and_maps_unsu
     }
     assert_eq!(call_list(app.clone(), &wid.to_string(), "ses_ok", None).await.0, Status::FORBIDDEN);
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn call_cancel(app: Arc<App>, wid: &str, sid: &str, job: &str) -> Status {
+    cancel(
+        State(app),
+        Route((wid.to_owned(), sid.to_owned())),
+        Extension(Principal(tokio_util::sync::CancellationToken::new())),
+        Json(serde_json::from_value(json!({ "id": job })).unwrap()),
+    )
+    .await
+    .status()
+}
+
+/// OpenCode cancels any job by ID, so only a running job of the admitted session may reach it.
+#[tokio::test]
+async fn cancels_only_a_running_job_of_the_session_when_opencode_offers_it() {
+    let job = |id: &str, status: &str| json!({"id": id, "sessionID": "ses_ok", "kind": "subagent", "status": status, "time": {"started": 1}});
+    let payload = json!({ "data": [job("job_live", "running"), job("job_done", "completed")] });
+    let (app, wid, dir, state) = setup_fixture("session-jobs-cancel", Status::OK, payload).await;
+    let wid = wid.to_string();
+
+    // Without the capability the list offers no cancellation and the route refuses it.
+    assert!(call_list(app.clone(), &wid, "ses_ok", None).await.2.get("canCancel").is_none());
+    assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_live").await, Status::NOT_IMPLEMENTED);
+    assert!(state.lock().unwrap().cancelled.is_empty());
+
+    app.native
+        .set_test_capabilities(crate::opencode::admission::Capabilities { job_cancel: true, ..Default::default() });
+    assert_eq!(call_list(app.clone(), &wid, "ses_ok", None).await.2["canCancel"], true);
+    // Finished, or not in this session's list: nothing to stop, and no error.
+    assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_done").await, Status::OK);
+    assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_elsewhere").await, Status::OK);
+    // A URL path drops these, which would name another route to OpenCode.
+    for job in [".", ".."] {
+        assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", job).await, Status::BAD_REQUEST);
+    }
+    assert!(state.lock().unwrap().cancelled.is_empty());
+    assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_live").await, Status::OK);
+    assert_eq!(state.lock().unwrap().cancelled, ["job_live"]);
+
+    // A conversation this workspace does not own stops nothing.
+    let other = crate::shared::test_dir("session-jobs-cancel-other");
+    state.lock().unwrap().session_dir = other.to_string_lossy().into_owned();
+    assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_live").await, Status::FORBIDDEN);
+    assert_eq!(state.lock().unwrap().cancelled.len(), 1);
+    let _ = std::fs::remove_dir_all(&other);
     let _ = std::fs::remove_dir_all(&dir);
 }

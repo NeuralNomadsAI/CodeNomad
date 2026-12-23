@@ -9,6 +9,7 @@ pub mod favorites;
 mod goal;
 pub mod history;
 mod history_search;
+pub mod import;
 pub mod jobs;
 pub(crate) mod media;
 pub(crate) mod media_stream;
@@ -21,6 +22,7 @@ pub(crate) mod user_files;
 
 use axum::{
     Extension, Json, Router,
+    extract::DefaultBodyLimit,
     http::StatusCode as Status,
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -52,16 +54,24 @@ pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
         .route("/api/workspaces/{id}/session-favorites", get(favorites::list))
         .route("/api/workspaces/{id}/session-favorites/{session}", put(favorites::update))
         .route("/api/workspaces/{id}/session-cleanup/{session}", post(cleanup::route))
+        .route(
+            "/api/workspaces/{id}/sessions/import",
+            post(import::import).layer(DefaultBodyLimit::max(export::MAX_SESSION_EXPORT_BYTES)),
+        )
         .route("/api/workspaces/{id}/sessions/{session}/goal", get(goal::read))
         .route("/api/workspaces/{id}/sessions/{session}/context/usage", get(context_usage::read))
         .route("/api/workspaces/{id}/sessions/{session}/export", get(export::export))
         .route("/api/workspaces/{id}/sessions/{session}/jobs", get(jobs::list))
+        .route("/api/workspaces/{id}/sessions/{session}/jobs/cancel", post(jobs::cancel))
         .route("/api/workspaces/{id}/sessions/{session}/automations", get(automations::list))
         .route("/api/workspaces/{id}/sessions/{session}/automations/done", delete(automations::delete_done))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/pause", post(automations::pause))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/resume", post(automations::resume))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/run", post(automations::run))
-        .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}", delete(automations::delete))
+        .route(
+            "/api/workspaces/{id}/sessions/{session}/automations/{automation}",
+            delete(automations::delete).patch(automations::edit),
+        )
         .route("/api/workspaces/{id}/sessions/{session}/permission-receipts", get(receipts::list))
         .route(
             "/api/workspaces/{id}/sessions/{session}/permission-mode",

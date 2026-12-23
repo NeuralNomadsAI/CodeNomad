@@ -21,6 +21,7 @@ mod lifecycle;
 mod links;
 mod mission_seen;
 mod missions;
+mod model_picker;
 mod panel_layout;
 mod panel_scripts;
 pub(crate) use launcher::view as launcher_view;

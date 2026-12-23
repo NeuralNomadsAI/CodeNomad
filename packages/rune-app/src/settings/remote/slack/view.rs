@@ -1,6 +1,8 @@
 //! View builder for the native Slack bridge disclosure inside Settings -> Remote Access.
 use super::{
-    Action, Confirm, Preferences, Remote, SlackBridge, bridge_state,
+    Action, Confirm, Preferences, Remote, SlackBridge,
+    bridge::{on_backend, with_backend},
+    bridge_state,
     channels_view::channel_picker_label,
 };
 use crate::strings::t;
@@ -69,9 +71,7 @@ impl SlackBridge {
         if self.hidden_unavailable || (self.status.is_none() && self.read_error.is_none()) {
             return None;
         }
-        let open = self
-            .disclosure_override
-            .unwrap_or_else(|| self.is_configured_or_enabled());
+        let open = self.is_open();
         let configured = self.status.as_ref().is_some_and(|s| s.configured);
         let show_pairing = self.status.as_ref().is_some_and(|s| {
             s.configured
@@ -121,21 +121,7 @@ impl SlackBridge {
                 body,
                 move |s: &mut S| {
                     if let Some(state) = access(s) {
-                        let currently_open = state
-                            .slack
-                            .disclosure_override
-                            .unwrap_or_else(|| state.slack.is_configured_or_enabled());
-                        let next_open = !currently_open;
-                        state.slack.disclosure_override = Some(next_open);
-                        if !next_open {
-                            state.slack.info_open = false;
-                            state.slack.token_form_open = false;
-                            state.slack.wipe_token_fields();
-                            state.slack.confirm = None;
-                            state.slack.default_channel_open = false;
-                            state.slack.thread_picker_open = false;
-                            state.slack.advanced_open = false;
-                        }
+                        state.slack.toggle_disclosure();
                     }
                 },
             )
@@ -151,20 +137,13 @@ impl SlackBridge {
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
-        let refresh_shared = shared.clone();
+        let ready = self.ready(available);
         let refresh = chrome::refresh_icon_button(
             t("remoteControl.refresh"),
             !available || busy,
-            move |s: &mut S| {
-                let Some(state) = access(s) else { return };
-                let prefs = refresh_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.slack.explicit_refresh(&prefs, &backend, wake);
-                }
-            },
+            on_backend(shared, access, |state, prefs, backend, wake| {
+                state.slack.explicit_refresh(prefs, backend, wake)
+            }),
         )
         .key("remote-slack-refresh");
 
@@ -229,11 +208,7 @@ impl SlackBridge {
                             !ready,
                             move |s: &mut S| {
                                 if let Some(state) = access(s) {
-                                    state.slack.token_form_open = !state.slack.token_form_open;
-                                    state.slack.confirm = None;
-                                    if !state.slack.token_form_open {
-                                        state.slack.wipe_token_fields();
-                                    }
+                                    state.slack.toggle_token_form();
                                 }
                             },
                         )
@@ -265,7 +240,7 @@ impl SlackBridge {
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let ready = self.ready(available);
         let mut inner = col()
             .full_width()
             .separate(Space::Sm)
@@ -283,11 +258,7 @@ impl SlackBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.slack.token_form_open = !state.slack.token_form_open;
-                            state.slack.confirm = None;
-                            if !state.slack.token_form_open {
-                                state.slack.wipe_token_fields();
-                            }
+                            state.slack.toggle_token_form();
                         }
                     },
                 )
@@ -299,9 +270,7 @@ impl SlackBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.slack.token_form_open = false;
-                            state.slack.wipe_token_fields();
-                            state.slack.confirm = Some(Confirm::DeleteConfig);
+                            state.slack.ask(Confirm::DeleteConfig);
                         }
                     },
                 )
@@ -326,7 +295,6 @@ impl SlackBridge {
         }
 
         if self.confirm == Some(Confirm::DeleteConfig) {
-            let delete_shared = shared.clone();
             inner = inner.child(
                 InlineConfirm::new(
                     "remote-slack-delete-confirm",
@@ -346,17 +314,14 @@ impl SlackBridge {
                     },
                 )
                 .cancel_key("remote-slack-delete-cancel")
-                .confirm_danger(t("remoteControl.slack.app.remove"), move |s: &mut S| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = delete_shared.borrow();
-                    if let Some(backend) = state.active_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
+                .confirm_danger(
+                    t("remoteControl.slack.app.remove"),
+                    on_backend(shared, access, |state, prefs, backend, wake| {
                         state
                             .slack
-                            .start(&prefs, &backend, wake, Action::DeleteConfig);
-                    }
-                })
+                            .start(prefs, backend, wake, Action::DeleteConfig)
+                    }),
+                )
                 .confirm_key("remote-slack-delete-apply")
                 .confirm_disabled(!ready)
                 .build(),
@@ -369,13 +334,7 @@ impl SlackBridge {
             chrome::card(inner),
             move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.slack.advanced_open = !state.slack.advanced_open;
-                    if !state.slack.advanced_open {
-                        state.slack.default_channel_open = false;
-                        state.slack.token_form_open = false;
-                        state.slack.wipe_token_fields();
-                        state.slack.confirm = None;
-                    }
+                    state.slack.toggle_advanced();
                 }
             },
         )
@@ -392,13 +351,17 @@ impl SlackBridge {
         let saving = self.write_flight.is_some();
         let bot_label = t("remoteControl.slack.app.botTokenLabel");
         let app_label = t("remoteControl.slack.app.appTokenLabel");
-        let submit_bot_shared = shared.clone();
-        let submit_app_shared = shared.clone();
-        let save_shared = shared.clone();
+        let submit = || {
+            on_backend(shared, access, |state, prefs, backend, wake| {
+                state.slack.submit_tokens(prefs, backend, wake)
+            })
+        };
+        let submit_bot = submit();
+        let submit_app = submit();
 
         let bot_input = form_controls::build_text_input(
             layout::hinted_literal_field(
-                &self.bot_token,
+                &self.own.bot_token,
                 t("remoteControl.slack.app.botTokenPlaceholder"),
             )
             .label(bot_label)
@@ -406,17 +369,10 @@ impl SlackBridge {
             .autofill(rune::Autofill::NewPassword)
             .invalid(self.token_error.is_some())
             .disabled(saving)
-            .on_edit(move |s: &mut S| &mut edit(s).slack.bot_token)
+            .on_edit(move |s: &mut S| &mut edit(s).slack.own.bot_token)
             .on_submit(move |s: &mut S, _| {
-                if !ready {
-                    return;
-                }
-                let Some(state) = access(s) else { return };
-                let prefs = submit_bot_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.slack.submit_tokens(&prefs, &backend, wake);
+                if ready {
+                    submit_bot(s);
                 }
             }),
         )
@@ -424,7 +380,7 @@ impl SlackBridge {
 
         let app_input = form_controls::build_text_input(
             layout::hinted_literal_field(
-                &self.app_token,
+                &self.own.app_token,
                 t("remoteControl.slack.app.appTokenPlaceholder"),
             )
             .label(app_label)
@@ -432,17 +388,10 @@ impl SlackBridge {
             .autofill(rune::Autofill::NewPassword)
             .invalid(self.token_error.is_some())
             .disabled(saving)
-            .on_edit(move |s: &mut S| &mut edit(s).slack.app_token)
+            .on_edit(move |s: &mut S| &mut edit(s).slack.own.app_token)
             .on_submit(move |s: &mut S, _| {
-                if !ready {
-                    return;
-                }
-                let Some(state) = access(s) else { return };
-                let prefs = submit_app_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.slack.submit_tokens(&prefs, &backend, wake);
+                if ready {
+                    submit_app(s);
                 }
             }),
         )
@@ -463,16 +412,7 @@ impl SlackBridge {
                             "remoteControl.slack.app.saveTokens"
                         }),
                         !ready,
-                        move |s: &mut S| {
-                            let Some(state) = access(s) else { return };
-                            let prefs = save_shared.borrow();
-                            if let Some(backend) = state.active_backend(&prefs).cloned()
-                                && let Some(wake) =
-                                    prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                            {
-                                state.slack.submit_tokens(&prefs, &backend, wake);
-                            }
-                        },
+                        submit(),
                     )
                     .key("remote-slack-token-save"),
                 ),
@@ -488,53 +428,43 @@ impl SlackBridge {
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
         let next_enabled = !status.enabled;
-        let enable_shared = shared.clone();
         let enable_switch = Switch::new(t("remoteControl.slack.enabled.label"), status.enabled)
             .disabled(!ready)
-            .on_toggle(move |s: &mut S| {
-                let Some(state) = access(s) else { return };
-                let prefs = enable_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.slack.start(
-                        &prefs,
-                        &backend,
-                        wake,
-                        Action::UpdateConfig(UpdateConfigRequest {
-                            enabled: Some(next_enabled),
-                            ..UpdateConfigRequest::default()
-                        }),
-                    );
-                }
-            })
+            .on_toggle(on_backend(
+                shared,
+                access,
+                move |state, prefs, backend, wake| {
+                    let request = UpdateConfigRequest {
+                        enabled: Some(next_enabled),
+                        ..UpdateConfigRequest::default()
+                    };
+                    state
+                        .slack
+                        .start(prefs, backend, wake, Action::UpdateConfig(request));
+                },
+            ))
             .build()
             .key("remote-slack-enabled-switch");
 
         let next_auto = !status.auto_mirror_new_threads;
-        let auto_shared = shared.clone();
         let auto_switch = Switch::new(
             t("remoteControl.slack.autoMirror.label"),
             status.auto_mirror_new_threads,
         )
         .disabled(!ready)
-        .on_toggle(move |s: &mut S| {
-            let Some(state) = access(s) else { return };
-            let prefs = auto_shared.borrow();
-            if let Some(backend) = state.active_backend(&prefs).cloned()
-                && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-            {
-                state.slack.start(
-                    &prefs,
-                    &backend,
-                    wake,
-                    Action::UpdateConfig(UpdateConfigRequest {
-                        auto_mirror_new_threads: Some(next_auto),
-                        ..UpdateConfigRequest::default()
-                    }),
-                );
-            }
-        })
+        .on_toggle(on_backend(
+            shared,
+            access,
+            move |state, prefs, backend, wake| {
+                let request = UpdateConfigRequest {
+                    auto_mirror_new_threads: Some(next_auto),
+                    ..UpdateConfigRequest::default()
+                };
+                state
+                    .slack
+                    .start(prefs, backend, wake, Action::UpdateConfig(request));
+            },
+        ))
         .build()
         .key("remote-slack-automirror-switch");
 
@@ -576,39 +506,30 @@ impl SlackBridge {
             .step_closed(true)
             .selected_index(Some(current_idx))
             .disabled(!ready)
-            .open(self.default_channel_open && ready)
+            .open(self.default_picker_open && ready)
             .on_toggle(move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.slack.default_channel_open = !state.slack.default_channel_open;
+                    state.slack.default_picker_open = !state.slack.default_picker_open;
                 }
             })
             .on_close(move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.slack.default_channel_open = false;
+                    state.slack.default_picker_open = false;
                 }
             })
             .on_choose(move |s: &mut S, chosen_id, _| {
                 let Some(state) = access(s) else { return };
-                state.slack.default_channel_open = false;
-                let target_channel = if chosen_id.is_empty() {
-                    None
-                } else {
-                    Some(chosen_id.to_owned())
-                };
-                let prefs = pick_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.slack.start(
-                        &prefs,
-                        &backend,
-                        wake,
-                        Action::UpdateConfig(UpdateConfigRequest {
-                            default_channel_id: Some(target_channel),
-                            ..UpdateConfigRequest::default()
-                        }),
-                    );
-                }
+                state.slack.default_picker_open = false;
+                let target_channel = (!chosen_id.is_empty()).then(|| chosen_id.to_owned());
+                with_backend(state, &pick_shared, |state, prefs, backend, wake| {
+                    let request = UpdateConfigRequest {
+                        default_channel_id: Some(target_channel),
+                        ..UpdateConfigRequest::default()
+                    };
+                    state
+                        .slack
+                        .start(prefs, backend, wake, Action::UpdateConfig(request));
+                });
             });
             block = block.child(chrome::picker_row(
                 t("remoteControl.slack.defaultChannel.label"),

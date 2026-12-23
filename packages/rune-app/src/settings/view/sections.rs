@@ -161,6 +161,10 @@ pub(super) fn content(
                     (s.section == Section::Missions && !s.closing && s.confirm_close.is_none())
                         .then_some(&mut *s.missions)
                 },
+                |s: &mut Window| s.missions.model_search(),
+                Some(|s: &mut Window, _| {
+                    s.apply_requested_section(Section::Providers);
+                }),
             ),
         ),
         Section::Servers => (

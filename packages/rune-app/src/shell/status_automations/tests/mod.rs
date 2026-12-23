@@ -33,6 +33,8 @@ fn sample_active(due_ms: Option<f64>) -> SessionAutomation {
         timeout: None,
         state_json: None,
         running: false,
+        revision: None,
+        expires_local: None,
         created_at: 1000.0,
         updated_at: 1000.0,
     }
@@ -81,6 +83,8 @@ fn sample_shell(
         timeout: None,
         state_json: None,
         running: false,
+        revision: None,
+        expires_local: None,
         created_at: 1000.0,
         updated_at: 1000.0,
     }

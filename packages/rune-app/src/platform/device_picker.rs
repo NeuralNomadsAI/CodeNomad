@@ -30,6 +30,22 @@ pub fn document_offer(file: rune::file_dialog::FileHandle) -> Offer {
     }
 }
 
+/// The bytes of one file chosen in `pick_file`, refused above `limit`.
+pub async fn read_picked(
+    file: rune::file_dialog::FileHandle,
+    limit: usize,
+) -> Result<Arc<[u8]>, Error> {
+    #[cfg(target_arch = "wasm32")]
+    let source = Source::File(
+        file.js_file()
+            .and_then(|value| value.dyn_into::<web_sys::File>().ok())
+            .ok_or(Error::Unreadable)?,
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let source = Source::Document(file);
+    read(&source, limit, limit).await
+}
+
 pub async fn read(source: &Source, limit: usize, max_file: usize) -> Result<Arc<[u8]>, Error> {
     let limit = limit.min(max_file);
     match source {

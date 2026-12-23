@@ -105,6 +105,9 @@ pub(crate) async fn list(
             if app.native.capabilities().automation_run {
                 payload["canRunNow"] = json!(true);
             }
+            if app.native.capabilities().automation_update {
+                payload["canEdit"] = json!(true);
+            }
             no_store(Json(payload).into_response())
         }
         RevalidateOutcome::Forbidden => {

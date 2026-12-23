@@ -1,7 +1,7 @@
 //! Centered modal dialogs with dark translucent backdrop.
 use crate::{
     Space, TextRole,
-    button::{Button, confirm_footer},
+    button::{Button, confirm_footer, modal_footer},
     layout::{self, Layout},
     tokens,
     window_frame::{
@@ -109,6 +109,51 @@ pub fn rename_dialog<S: 'static>(
     let dismiss =
         (!submitting).then(|| rune::TxHandler::new(move |s: &mut S, tx| on_cancel(s, tx)));
     centered_dialog(RENAME_DIALOG, "dialog", elevated.on_key(on_key), dismiss)
+}
+
+/// A modal form: labelled fields that scroll under a fixed title and footer. An outside click stays inert, so
+/// that typed text is never lost to it.
+#[allow(clippy::too_many_arguments)]
+pub fn form_dialog<S: 'static>(
+    key: &str,
+    title: &str,
+    close_control: El,
+    fields: impl IntoIterator<Item = El>,
+    footer: [El; 2],
+    viewport: (f32, f32),
+    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let width = clamped_modal_width(viewport.0, 520.0, 1400.0);
+    let inset = t.space(Space::Md).px();
+    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .title_role(TextRole::Label)
+        .pad_uniform(Space::Sm)
+        .close_control(close_control)
+        .build_for(dark);
+    let body = col()
+        .full_width()
+        .min_h(0.0)
+        .shrink()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .pad(Space::Md)
+        .separate(Space::Sm)
+        .children(fields);
+    let dialog = WindowFrame::new(title)
+        .key(key)
+        .width_px(width)
+        .max_height_px(vh * 0.9)
+        .header(header)
+        .child(body)
+        .footer(modal_footer(footer).px(inset).pb(inset))
+        .elevation(WindowElevation::Overlay)
+        .build_for(dark);
+    centered_dialog(key, "dialog", dialog.on_key_preview(on_key), None)
 }
 
 #[allow(clippy::too_many_arguments)]

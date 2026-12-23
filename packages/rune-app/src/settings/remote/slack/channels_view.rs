@@ -1,6 +1,6 @@
 //! Pairing challenge (`pair <CODE>`) and paired Slack DMs management inside
 //! Settings -> Remote Access -> Slack.
-use super::{Action, Confirm, Preferences, Remote, SlackBridge};
+use super::{Action, Confirm, Preferences, Remote, SlackBridge, bridge::on_backend};
 use crate::strings::t;
 use codenomad_client::slack::{PairedChannel, SlackStatus};
 use rune::{El, col};
@@ -47,8 +47,7 @@ impl SlackBridge {
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let ready = self.ready(available);
         let card = col()
             .full_width()
             .separate(Space::Sm)
@@ -68,24 +67,15 @@ impl SlackBridge {
         ready: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let pair_shared = shared.clone();
-        let cancel_shared = shared.clone();
-
         let mut pair_actions = layout::action_row().child(
             chrome::primary_action(
                 t("remoteControl.slack.pairing.create"),
                 !ready || !status.enabled,
-                move |s: &mut S| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = pair_shared.borrow();
-                    if let Some(backend) = state.active_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
-                        state
-                            .slack
-                            .start(&prefs, &backend, wake, Action::CreatePairing);
-                    }
-                },
+                on_backend(shared, access, |state, prefs, backend, wake| {
+                    state
+                        .slack
+                        .start(prefs, backend, wake, Action::CreatePairing)
+                }),
             )
             .key("remote-slack-pair-create"),
         );
@@ -95,18 +85,11 @@ impl SlackBridge {
                 chrome::secondary_action(
                     t("remoteControl.slack.pairing.cancel"),
                     !ready,
-                    move |s: &mut S| {
-                        let Some(state) = access(s) else { return };
-                        let prefs = cancel_shared.borrow();
-                        if let Some(backend) = state.active_backend(&prefs).cloned()
-                            && let Some(wake) =
-                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                        {
-                            state
-                                .slack
-                                .start(&prefs, &backend, wake, Action::CancelPairing);
-                        }
-                    },
+                    on_backend(shared, access, |state, prefs, backend, wake| {
+                        state
+                            .slack
+                            .start(prefs, backend, wake, Action::CancelPairing)
+                    }),
                 )
                 .key("remote-slack-pair-cancel"),
             );
@@ -202,9 +185,7 @@ impl SlackBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.slack.token_form_open = false;
-                            state.slack.wipe_token_fields();
-                            state.slack.confirm = Some(Confirm::UnpairChannel(unpair_id.clone()));
+                            state.slack.ask(Confirm::Unpair(unpair_id.clone()));
                         }
                     },
                 )
@@ -223,8 +204,7 @@ impl SlackBridge {
                     false,
                     unpair_btn,
                 ));
-                if self.confirm.as_ref() == Some(&Confirm::UnpairChannel(channel_id.clone())) {
-                    let unpair_shared = shared.clone();
+                if self.confirm.as_ref() == Some(&Confirm::Unpair(channel_id.clone())) {
                     let confirm_id = channel_id.clone();
                     block = block.child(
                         InlineConfirm::new(
@@ -248,21 +228,10 @@ impl SlackBridge {
                         .cancel_key(format!("remote-slack-unpair-cancel-{channel_id}"))
                         .confirm_danger(
                             t("remoteControl.slack.channels.unpair"),
-                            move |s: &mut S| {
-                                let Some(state) = access(s) else { return };
-                                let prefs = unpair_shared.borrow();
-                                if let Some(backend) = state.active_backend(&prefs).cloned()
-                                    && let Some(wake) =
-                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                                {
-                                    state.slack.start(
-                                        &prefs,
-                                        &backend,
-                                        wake,
-                                        Action::UnpairChannel(confirm_id.clone()),
-                                    );
-                                }
-                            },
+                            on_backend(shared, access, move |state, prefs, backend, wake| {
+                                let action = Action::Unpair(confirm_id.clone());
+                                state.slack.start(prefs, backend, wake, action);
+                            }),
                         )
                         .confirm_key(format!("remote-slack-unpair-apply-{channel_id}"))
                         .confirm_disabled(!ready)

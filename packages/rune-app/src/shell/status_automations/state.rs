@@ -1,6 +1,7 @@
 //! State machine and polling reconciliation for the session automations panel.
 
 use super::{
+    edit::EditForm,
     model::{
         self, SHELL_EXIT_SETTLE_MS, ShellOutputs, TimerDecision, due_refresh_decision,
         earliest_active_due, is_valid_session_scope, resolve_error_message,
@@ -20,7 +21,7 @@ use codenomad_client::{
 use rune::Tx;
 
 pub(crate) struct AutomationsPanel {
-    backend: Option<Backend>,
+    pub(super) backend: Option<Backend>,
     pub(super) online: bool,
     pub(super) visible: bool,
     pub(crate) expanded: bool,
@@ -40,6 +41,8 @@ pub(crate) struct AutomationsPanel {
     pub(super) clearing_done: Option<Receiver<DeleteDoneOutcome>>,
     pub(crate) items: Vec<SessionAutomation>,
     pub(crate) can_run_now: bool,
+    pub(crate) can_edit: bool,
+    pub(super) edit: Option<Box<EditForm>>,
     pub(crate) show_done: bool,
     pub(crate) detail_id: Option<String>,
     pub(crate) confirm_delete_id: Option<String>,
@@ -70,6 +73,8 @@ impl Default for AutomationsPanel {
             clearing_done: None,
             items: Vec::new(),
             can_run_now: false,
+            can_edit: false,
+            edit: None,
             show_done: false,
             detail_id: None,
             confirm_delete_id: None,
@@ -237,11 +242,14 @@ impl AutomationsPanel {
     }
 
     pub(crate) fn confirm_open(&self) -> bool {
-        self.confirm_delete_id.is_some() || self.confirm_delete_done || self.detail_id.is_some()
+        self.edit.is_some()
+            || self.confirm_delete_id.is_some()
+            || self.confirm_delete_done
+            || self.detail_id.is_some()
     }
 
     pub(crate) fn dismiss_confirm(&mut self, tx: &mut Tx) -> bool {
-        if self.cancel_clear_done_confirm(tx) {
+        if self.close_edit(tx) || self.cancel_clear_done_confirm(tx) {
             return true;
         }
         if self.confirm_delete_id.take().is_some() || self.detail_id.take().is_some() {
@@ -258,7 +266,7 @@ impl AutomationsPanel {
         self.unsupported || self.load_failed || self.clearing_done.is_some()
     }
 
-    fn refresh_after_mutation(&mut self) {
+    pub(super) fn refresh_after_mutation(&mut self) {
         if let Some((_, _, Some(before))) = self.read.take() {
             self.shell_exit_pending = Some(before);
         }
@@ -332,6 +340,8 @@ impl AutomationsPanel {
             changed = true;
         }
 
+        changed |= self.poll_edit(tx);
+
         let mut i = 0;
         while i < self.mutations.len() {
             if let Ok(outcome) = self.mutations[i].2.try_recv() {
@@ -384,10 +394,15 @@ impl AutomationsPanel {
         wall_ms: f64,
     ) {
         match outcome {
-            ListOutcome::Ok { items, can_run_now } => {
+            ListOutcome::Ok {
+                items,
+                can_run_now,
+                can_edit,
+            } => {
                 let prev_earliest = earliest_active_due(&self.items);
                 self.items = items;
                 self.can_run_now = can_run_now;
+                self.can_edit = can_edit;
                 self.loaded = true;
                 self.load_failed = false;
                 let next_earliest = earliest_active_due(&self.items);
@@ -416,6 +431,7 @@ impl AutomationsPanel {
                 self.loaded = false;
                 self.load_failed = false;
                 self.detail_id = None;
+                self.edit = None;
                 self.revoke_confirmations();
                 self.items.clear();
                 self.due_refresh_watermark_ms = None;

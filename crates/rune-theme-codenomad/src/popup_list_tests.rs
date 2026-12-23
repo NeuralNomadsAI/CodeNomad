@@ -1,6 +1,6 @@
 use super::*;
 use crate::composer::{
-    model_picker::{model_picker_popover, model_picker_row},
+    model_picker::{ModelPickerFrame, model_picker_popover, model_picker_row},
     prompt_picker::{
         RowKind, empty_row as prompt_empty_row, picker_row, popover as prompt_popover, scroll_list,
     },
@@ -347,6 +347,7 @@ fn model_picker_popover_wires_active_descendant_disabled_options_and_scrim_dismi
                             |_, _, _| {},
                         ));
                     model_picker_popover(
+                        &ModelPickerFrame::COMPOSER,
                         "model-anchor",
                         "Models",
                         &s.search,

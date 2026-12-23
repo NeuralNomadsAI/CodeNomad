@@ -1,5 +1,5 @@
 //! Defaults card view for Preferences → Missions (scope, task mode, folded profiles, deleteSessions).
-use super::{Confirm, InfoTip, Missions, Picker, defaults};
+use super::{Confirm, InfoTip, Missions, Picker, defaults, pickers::ModelLists};
 use crate::{
     settings::preferences::{Owner, Preferences},
     strings::t,
@@ -24,10 +24,11 @@ impl Missions {
         prefs: &Preferences,
         active: bool,
         layers: &mut Vec<El>,
-        access: fn(&mut S) -> Option<&mut Self>,
+        model_lists: &ModelLists<S>,
         toggle_info: impl Fn(&mut S, InfoTip) + Copy + 'static,
         set_picker: impl Fn(&mut S, Option<Picker>) + Copy + 'static,
     ) -> El {
+        let access = model_lists.access;
         let loaded = prefs.config_loaded();
         let read_failed = prefs.config_read_failed();
         let snapshot = prefs.saved(Owner::Config);
@@ -201,13 +202,14 @@ impl Missions {
         let shared_role = shared.clone();
         let shared_reset_profiles = shared.clone();
         let profiles_body = self.catalog.view_profiles(
-            prefs,
             scope,
             own_profiles,
             inherited_profiles.as_ref(),
             disabled || !has_target,
             disabled,
             self.open_picker,
+            &self.model_picker,
+            model_lists,
             layers,
             set_picker,
             move |s: &mut S, role, execution: Option<MissionExecution>| {

@@ -1,4 +1,4 @@
-use crate::{Phase, State, screen, strings::t};
+use crate::{Phase, State, model_picker::picker_step, screen, strings::t};
 use rune::{El, Key, KeyEvent, Tx, col, edit::TextEdit};
 use rune_theme_codenomad::{
     Space, catalogue,
@@ -151,19 +151,6 @@ fn reset_agent_search(s: &mut State) {
     highlight_agent(s, index, items.get(index).map(|item| item.id.as_str()));
 }
 
-pub(super) fn picker_step(key: &Key, index: usize, len: usize, in_search: bool) -> Option<usize> {
-    if len == 0 {
-        return None;
-    }
-    match key {
-        Key::Down => Some((index + 1) % len),
-        Key::Up => Some((index + len - 1) % len),
-        Key::Home if !in_search => Some(0),
-        Key::End if !in_search => Some(len - 1),
-        _ => None,
-    }
-}
-
 fn has_selectable_agent(s: &State, agent: &crate::agent::Ui) -> bool {
     if agent
         .current_agent
@@ -224,7 +211,7 @@ fn is_catalog_model_available(agent: &crate::agent::Ui, provider_id: &str, model
         && !model_id.is_empty()
         && (agent.models.is_empty()
             || agent.models.iter().any(|m| {
-                super::model_picker::ref_pair(&m.reference) == Some((provider_id, model_id))
+                crate::model_picker::ref_pair(&m.reference) == Some((provider_id, model_id))
             }))
 }
 

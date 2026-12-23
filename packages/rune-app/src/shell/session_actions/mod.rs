@@ -267,7 +267,7 @@ pub(crate) struct Host {
     auto_page_seen_cursors: HashSet<u64>,
     auto_page_count: usize,
     auto_page_halted: bool,
-    viewport: (f32, f32),
+    pub(in crate::shell) viewport: (f32, f32),
 }
 
 impl Host {

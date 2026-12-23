@@ -1,5 +1,5 @@
-//! Read-only session JSON export client (`GET /api/workspaces/{id}/sessions/{session}/export`).
-//! Returns CLI-compatible `{ "info", "messages" }` UTF-8 JSON bytes preserving all unknown fields,
+//! Session JSON export and import client (`GET /api/workspaces/{id}/sessions/{session}/export`,
+//! `POST /api/workspaces/{id}/sessions/import`). Export returns CLI-compatible `{ "info", "messages" }` UTF-8 JSON bytes preserving all unknown fields,
 //! enforces the shared 32 MiB cap while streaming, never caches, never reconstructs from
 //! displayed transcript history, and never retries a failed sanitized export in plaintext.
 use std::{fmt, time::Duration};
@@ -14,6 +14,8 @@ use crate::{
 
 pub const MAX_SESSION_EXPORT_BYTES: usize = 32 * 1024 * 1024;
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(35);
+/// Above the server's own reads and its 60 s write.
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(100);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionTransferError {
@@ -27,7 +29,7 @@ pub enum SessionTransferError {
     SessionUnavailable,
     /// Scope or carrier refusal (403).
     Forbidden(String),
-    /// Export exceeded the 32 MiB server or client byte ceiling; never partial.
+    /// The transfer exceeded the 32 MiB server or client byte ceiling; never partial.
     TooLarge,
     /// Invalid workspace/session ID or rejected query (400 / 422).
     InvalidRequest(String),
@@ -37,6 +39,12 @@ pub enum SessionTransferError {
     UnexpectedResponse,
     /// Network or transport failure.
     Transport(String),
+    /// Import of a conversation OpenCode already has; `openable` when this project may show it.
+    AlreadyPresent { session: String, openable: bool },
+    /// Import of messages another conversation already holds.
+    MessagesPresent,
+    /// Imported, but the server could not record the rules it gave the conversation.
+    Unrecorded { session: String },
 }
 
 impl fmt::Display for SessionTransferError {
@@ -54,6 +62,9 @@ impl fmt::Display for SessionTransferError {
             }
             Self::UnexpectedResponse => f.write_str("session_transfer_unexpected_response"),
             Self::Transport(msg) => write!(f, "session_transfer_transport: {msg}"),
+            Self::AlreadyPresent { .. } => f.write_str("session_transfer_already_present"),
+            Self::MessagesPresent => f.write_str("session_transfer_messages_present"),
+            Self::Unrecorded { .. } => f.write_str("session_transfer_unrecorded"),
         }
     }
 }
@@ -129,6 +140,56 @@ impl Backend {
             .map_err(map_body_error)?;
         validate_export_bytes(&bytes, &self.session)?;
         Ok(bytes)
+    }
+
+    /// Imports an exported conversation into the project (`self.workspace`) and returns its ID.
+    /// The server decides which of the file's settings survive. Never retried.
+    pub async fn import_session(&self, file: Vec<u8>) -> Result<String> {
+        if !valid_id(&self.workspace) {
+            return Err(SessionTransferError::InvalidRequest("invalid workspace id".into()).into());
+        }
+        if file.len() > MAX_SESSION_EXPORT_BYTES {
+            return Err(SessionTransferError::TooLarge.into());
+        }
+        let response = self
+            .client
+            .post(format!(
+                "{}api/workspaces/{}/sessions/import",
+                self.base, self.workspace
+            ))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(file)
+            .timeout(IMPORT_TIMEOUT)
+            .send()
+            .await
+            .map_err(|_| SessionTransferError::Transport("Session import request failed".into()))?;
+        let status = response.status();
+        let body = read_json_limited(response, 4096).await.unwrap_or_default();
+        let id = body["sessionID"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .map(str::to_owned);
+        if status.is_success() {
+            let session = id.ok_or(SessionTransferError::UnexpectedResponse)?;
+            return if body["recorded"] == false {
+                Err(SessionTransferError::Unrecorded { session }.into())
+            } else {
+                Ok(session)
+            };
+        }
+        Err(match (status, body["code"].as_str(), id) {
+            (reqwest::StatusCode::CONFLICT, Some("exists"), Some(session)) => {
+                SessionTransferError::AlreadyPresent {
+                    session,
+                    openable: body["openable"] == true,
+                }
+            }
+            (reqwest::StatusCode::CONFLICT, Some("conflict"), _) => {
+                SessionTransferError::MessagesPresent
+            }
+            _ => classify_status(status, body["error"].as_str()),
+        }
+        .into())
     }
 }
 

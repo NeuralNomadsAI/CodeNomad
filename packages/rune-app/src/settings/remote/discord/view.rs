@@ -1,6 +1,8 @@
 //! View builder for the native Discord bridge disclosure inside Settings -> Remote Access.
 use super::{
-    Action, Confirm, DiscordBridge, Preferences, Remote, bridge_state,
+    Action, Confirm, DiscordBridge, Preferences, Remote,
+    bridge::{on_backend, with_backend},
+    bridge_state,
     channels_view::channel_picker_label,
 };
 use crate::strings::t;
@@ -63,9 +65,7 @@ impl DiscordBridge {
         if self.hidden_unavailable || (self.status.is_none() && self.read_error.is_none()) {
             return None;
         }
-        let open = self
-            .disclosure_override
-            .unwrap_or_else(|| self.is_configured_or_enabled());
+        let open = self.is_open();
         let configured = self.status.as_ref().is_some_and(|s| s.configured);
         let show_pairing = self.status.as_ref().is_some_and(|s| {
             s.configured
@@ -115,21 +115,7 @@ impl DiscordBridge {
                 body,
                 move |s: &mut S| {
                     if let Some(state) = access(s) {
-                        let currently_open = state
-                            .discord
-                            .disclosure_override
-                            .unwrap_or_else(|| state.discord.is_configured_or_enabled());
-                        let next_open = !currently_open;
-                        state.discord.disclosure_override = Some(next_open);
-                        if !next_open {
-                            state.discord.info_open = false;
-                            state.discord.token_form_open = false;
-                            state.discord.wipe_token_field();
-                            state.discord.confirm = None;
-                            state.discord.default_channel_open = false;
-                            state.discord.thread_picker_open = false;
-                            state.discord.advanced_open = false;
-                        }
+                        state.discord.toggle_disclosure();
                     }
                 },
             )
@@ -145,20 +131,13 @@ impl DiscordBridge {
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
-        let refresh_shared = shared.clone();
+        let ready = self.ready(available);
         let refresh = chrome::refresh_icon_button(
             t("remoteControl.refresh"),
             !available || busy,
-            move |s: &mut S| {
-                let Some(state) = access(s) else { return };
-                let prefs = refresh_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.discord.explicit_refresh(&prefs, &backend, wake);
-                }
-            },
+            on_backend(shared, access, |state, prefs, backend, wake| {
+                state.discord.explicit_refresh(prefs, backend, wake)
+            }),
         )
         .key("remote-discord-refresh");
 
@@ -223,11 +202,7 @@ impl DiscordBridge {
                             !ready,
                             move |s: &mut S| {
                                 if let Some(state) = access(s) {
-                                    state.discord.token_form_open = !state.discord.token_form_open;
-                                    state.discord.confirm = None;
-                                    if !state.discord.token_form_open {
-                                        state.discord.wipe_token_field();
-                                    }
+                                    state.discord.toggle_token_form();
                                 }
                             },
                         )
@@ -259,7 +234,7 @@ impl DiscordBridge {
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let ready = self.ready(available);
         let mut inner = col()
             .full_width()
             .separate(Space::Sm)
@@ -277,11 +252,7 @@ impl DiscordBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.discord.token_form_open = !state.discord.token_form_open;
-                            state.discord.confirm = None;
-                            if !state.discord.token_form_open {
-                                state.discord.wipe_token_field();
-                            }
+                            state.discord.toggle_token_form();
                         }
                     },
                 )
@@ -293,9 +264,7 @@ impl DiscordBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.discord.token_form_open = false;
-                            state.discord.wipe_token_field();
-                            state.discord.confirm = Some(Confirm::DeleteConfig);
+                            state.discord.ask(Confirm::DeleteConfig);
                         }
                     },
                 )
@@ -320,7 +289,6 @@ impl DiscordBridge {
         }
 
         if self.confirm == Some(Confirm::DeleteConfig) {
-            let delete_shared = shared.clone();
             inner = inner.child(
                 InlineConfirm::new(
                     "remote-discord-delete-confirm",
@@ -340,17 +308,14 @@ impl DiscordBridge {
                     },
                 )
                 .cancel_key("remote-discord-delete-cancel")
-                .confirm_danger(t("remoteControl.discord.bot.remove"), move |s: &mut S| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = delete_shared.borrow();
-                    if let Some(backend) = state.active_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
+                .confirm_danger(
+                    t("remoteControl.discord.bot.remove"),
+                    on_backend(shared, access, |state, prefs, backend, wake| {
                         state
                             .discord
-                            .start(&prefs, &backend, wake, Action::DeleteConfig);
-                    }
-                })
+                            .start(prefs, backend, wake, Action::DeleteConfig)
+                    }),
+                )
                 .confirm_key("remote-discord-delete-apply")
                 .confirm_disabled(!ready)
                 .build(),
@@ -363,13 +328,7 @@ impl DiscordBridge {
             chrome::card(inner),
             move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.discord.advanced_open = !state.discord.advanced_open;
-                    if !state.discord.advanced_open {
-                        state.discord.default_channel_open = false;
-                        state.discord.token_form_open = false;
-                        state.discord.wipe_token_field();
-                        state.discord.confirm = None;
-                    }
+                    state.discord.toggle_advanced();
                 }
             },
         )
@@ -385,11 +344,12 @@ impl DiscordBridge {
     ) -> El {
         let saving = self.write_flight.is_some();
         let label = t("remoteControl.discord.bot.tokenLabel");
-        let submit_shared = shared.clone();
-        let save_shared = shared.clone();
+        let submit = on_backend(shared, access, |state, prefs, backend, wake| {
+            state.discord.submit_token(prefs, backend, wake)
+        });
         let token_input = form_controls::build_text_input(
             layout::hinted_literal_field(
-                &self.token,
+                &self.own.token,
                 t("remoteControl.discord.bot.tokenPlaceholder"),
             )
             .label(label)
@@ -397,17 +357,10 @@ impl DiscordBridge {
             .autofill(rune::Autofill::NewPassword)
             .invalid(self.token_error.is_some())
             .disabled(saving)
-            .on_edit(move |s: &mut S| &mut edit(s).discord.token)
+            .on_edit(move |s: &mut S| &mut edit(s).discord.own.token)
             .on_submit(move |s: &mut S, _| {
-                if !ready {
-                    return;
-                }
-                let Some(state) = access(s) else { return };
-                let prefs = submit_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.discord.submit_token(&prefs, &backend, wake);
+                if ready {
+                    submit(s);
                 }
             }),
         )
@@ -427,16 +380,9 @@ impl DiscordBridge {
                             "remoteControl.discord.bot.saveToken"
                         }),
                         !ready,
-                        move |s: &mut S| {
-                            let Some(state) = access(s) else { return };
-                            let prefs = save_shared.borrow();
-                            if let Some(backend) = state.active_backend(&prefs).cloned()
-                                && let Some(wake) =
-                                    prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                            {
-                                state.discord.submit_token(&prefs, &backend, wake);
-                            }
-                        },
+                        on_backend(shared, access, |state, prefs, backend, wake| {
+                            state.discord.submit_token(prefs, backend, wake)
+                        }),
                     )
                     .key("remote-discord-token-save"),
                 ),
@@ -452,53 +398,43 @@ impl DiscordBridge {
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
         let next_enabled = !status.enabled;
-        let enable_shared = shared.clone();
         let enable_switch = Switch::new(t("remoteControl.discord.enabled.label"), status.enabled)
             .disabled(!ready)
-            .on_toggle(move |s: &mut S| {
-                let Some(state) = access(s) else { return };
-                let prefs = enable_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.discord.start(
-                        &prefs,
-                        &backend,
-                        wake,
-                        Action::UpdateConfig(UpdateConfigRequest {
-                            enabled: Some(next_enabled),
-                            ..UpdateConfigRequest::default()
-                        }),
-                    );
-                }
-            })
+            .on_toggle(on_backend(
+                shared,
+                access,
+                move |state, prefs, backend, wake| {
+                    let request = UpdateConfigRequest {
+                        enabled: Some(next_enabled),
+                        ..UpdateConfigRequest::default()
+                    };
+                    state
+                        .discord
+                        .start(prefs, backend, wake, Action::UpdateConfig(request));
+                },
+            ))
             .build()
             .key("remote-discord-enabled-switch");
 
         let next_auto = !status.auto_mirror_new_threads;
-        let auto_shared = shared.clone();
         let auto_switch = Switch::new(
             t("remoteControl.discord.autoMirror.label"),
             status.auto_mirror_new_threads,
         )
         .disabled(!ready)
-        .on_toggle(move |s: &mut S| {
-            let Some(state) = access(s) else { return };
-            let prefs = auto_shared.borrow();
-            if let Some(backend) = state.active_backend(&prefs).cloned()
-                && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-            {
-                state.discord.start(
-                    &prefs,
-                    &backend,
-                    wake,
-                    Action::UpdateConfig(UpdateConfigRequest {
-                        auto_mirror_new_threads: Some(next_auto),
-                        ..UpdateConfigRequest::default()
-                    }),
-                );
-            }
-        })
+        .on_toggle(on_backend(
+            shared,
+            access,
+            move |state, prefs, backend, wake| {
+                let request = UpdateConfigRequest {
+                    auto_mirror_new_threads: Some(next_auto),
+                    ..UpdateConfigRequest::default()
+                };
+                state
+                    .discord
+                    .start(prefs, backend, wake, Action::UpdateConfig(request));
+            },
+        ))
         .build()
         .key("remote-discord-automirror-switch");
 
@@ -540,39 +476,30 @@ impl DiscordBridge {
             .step_closed(true)
             .selected_index(Some(current_idx))
             .disabled(!ready)
-            .open(self.default_channel_open && ready)
+            .open(self.default_picker_open && ready)
             .on_toggle(move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.discord.default_channel_open = !state.discord.default_channel_open;
+                    state.discord.default_picker_open = !state.discord.default_picker_open;
                 }
             })
             .on_close(move |s: &mut S| {
                 if let Some(state) = access(s) {
-                    state.discord.default_channel_open = false;
+                    state.discord.default_picker_open = false;
                 }
             })
             .on_choose(move |s: &mut S, chosen_id, _| {
                 let Some(state) = access(s) else { return };
-                state.discord.default_channel_open = false;
-                let target_channel = if chosen_id.is_empty() {
-                    None
-                } else {
-                    Some(chosen_id.to_owned())
-                };
-                let prefs = pick_shared.borrow();
-                if let Some(backend) = state.active_backend(&prefs).cloned()
-                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                {
-                    state.discord.start(
-                        &prefs,
-                        &backend,
-                        wake,
-                        Action::UpdateConfig(UpdateConfigRequest {
-                            default_channel_id: Some(target_channel),
-                            ..UpdateConfigRequest::default()
-                        }),
-                    );
-                }
+                state.discord.default_picker_open = false;
+                let target_channel = (!chosen_id.is_empty()).then(|| chosen_id.to_owned());
+                with_backend(state, &pick_shared, |state, prefs, backend, wake| {
+                    let request = UpdateConfigRequest {
+                        default_channel_id: Some(target_channel),
+                        ..UpdateConfigRequest::default()
+                    };
+                    state
+                        .discord
+                        .start(prefs, backend, wake, Action::UpdateConfig(request));
+                });
             });
             block = block.child(chrome::picker_row(
                 t("remoteControl.discord.defaultChannel.label"),

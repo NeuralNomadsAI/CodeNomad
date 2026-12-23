@@ -39,6 +39,10 @@ Konuşmayı açın ve **Komut Paleti** içinde **Konuşmayı dışa aktar (JSON)
 
 **Dışa aktar** seçeneğini ve ardından kayıt konumunu seçin. Web’de **JSON indir** seçeneğini kullanın. Dosya, görünür geçmişin dışındakiler de dahil olmak üzere OpenCode’un kaydetmeyi tamamladığı mesajları içerir. Devam eden yanıtlar, kabuk komutları ve sıkıştırmalar dışarıda bırakılır. 32 MiB üzerindeki dışa aktarma işlemleri reddedilir.
 
+## Konuşmayı içe aktarma {#import-conversation}
+
+**Komut Paleti** içinde **Konuşmayı içe aktar…** seçeneğini ve ardından dışa aktarılmış bir JSON dosyası seçin. Konuşma, yeni konuşmalar için kendi ayarlarınızla geçerli projede açılır: dosyada kayıtlı izinler, aracı ve model yok sayılır. Zaten sahip olduğunuz bir konuşma değiştirilmez. 32 MiB üzerindeki dosyalar reddedilir.
+
 ## Arşivleme ve geri yükleme {#archive}
 
 Geçmişi koruyup etkin olmayan dalı normal listeden gizlemek için satır eylemlerinden **Oturumu arşivle** seçeneğini kullanın. Seçili konuşma, çalışan işler ve yanıt bekleyen soruları olan konuşmalar erişilebilir kalır. Arşivleme işi durdurmaz, mesajları silmez ve alt oturumların kendi arşiv durumlarını değiştirmez.
@@ -139,6 +143,7 @@ Bir hedef kendi görüşmesine aittir: alt oturumlar ve çatallar hedefsiz başl
 1. Bir konuşmada `/automation` ile (veya ajanın otomasyon araçlarıyla) zamanlanmış ya da olay tabanlı otomasyonlar oluşturun veya yönetin.
 2. Konuşmanın otomasyonları olduğu sürece **Durum**, bunları **Tokenlar** üzerinde (etkin bir hedef varsa **Hedef** altında) listeler: her satır durumu (**Etkin**, **Duraklatıldı** veya **Tamamlandı**), adı, sonraki çalıştırmayı ya da kuralı ve çalıştırma sayısını gösterir. Tamamlananlar açılana kadar **Tamamlananlar (N)** altında katlı kalır.
 3. Tetikleyiciyi, zamanlamayı ve son çıktıyı görmek için satırın üzerine gelin veya odaklanın ya da ayrıntı penceresini açmak için tıklayın. Satırdaki **Şimdi çalıştır** (OpenCode desteklediğinde etkin zamanlanmış otomasyonlar için), **Otomasyonu duraklat**, **Otomasyonu sürdür** veya **Otomasyonu sil** düğmeleriyle doğrudan yönetin. Bir çalıştırma sürerken satır **Çalışıyor** gösterir ve **Şimdi çalıştır** düğmesini gizler.
+4. **Otomasyonu düzenle**, zamanlanmış bir istem otomasyonunun adını, zamanlamasını, istemini ve bitişini değiştirir; geçmişi korunur. Zamanları `2027-01-31T09:00` veya `in 8 hours` biçiminde yazın; bitişi kaldırmak için **Bitiş** alanını boşaltın. Kabuk, kod ve olayla tetiklenen otomasyonlar aracı üzerinden değiştirilir. Otomasyon bu sırada değiştiyse hiçbir şey kaydedilmez.
 
 Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek geri alınamaz ve yapılmış işi geri çevirmez. Otomasyon yoksa veya otomasyon API'sini sunmayan bir OpenCode hizmetinde blok görünmez.
 
@@ -148,7 +153,7 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 2. Her satır shell dışı bir arka plan görevini (**Alt ajan**, **Görsel**, **Video** veya **Kod Modu**), durumunu (**Çalışıyor**, **Tamamlandı**, **Başarısız** veya **İptal edildi**), başlığını, bildirildiğinde gerçek ilerleme çubuğunu, aşama veya durum iletisini ve çalışırken kalan süre tahminini gösterir. Sınırlı tam ayrıntıları görmek için satırın üzerine gelin, odaklanın, `Enter` veya `Space` tuşuna basın ya da satıra dokunun.
 3. 32'den fazla iş listelendiğinde tüm girdiler arasında gezinmek için **Önceki sayfa** ve **Sonraki sayfa** düğmelerini kullanın. **Arka Plan İşleri** bölümünü daraltın, gizleyin veya **Sağ paneli özelleştir** üzerinden sırasını değiştirin.
 
-Bu bölüm salt okunurdur ve durdurma ya da iptal denetimi içermez. Başlangıçta daraltılmış olarak açılır, yalnızca etkin konuşma için genişletildiğinde yüklenir, konuşma değiştirildiğinde yeniden daralır, açıkken iş güncelleme olaylarıyla yenilenir, iş olmadığında **Arka plan işi yok.** durumunu gösterir ve geçici bir okuma hatasında **Yeniden dene** sunar. OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır.
+Çalışan satırda, o işi onay istemeden durduran bir **Durdur** düğmesi bulunur; satır ardından OpenCode'un bildirdiği durumu gösterir. OpenCode işleri iptal edemiyorsa düğme görünmez. Bölüm başlangıçta daraltılmış olarak açılır, yalnızca etkin konuşma için genişletildiğinde yüklenir, konuşma değiştirildiğinde yeniden daralır, açıkken iş güncelleme olaylarıyla yenilenir, iş olmadığında **Arka plan işi yok.** durumunu gösterir ve geçici bir okuma hatasında **Yeniden dene** sunar. OpenCode hizmeti bu rotayı sunmuyorsa bölüm gizli kalır.
 
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 
