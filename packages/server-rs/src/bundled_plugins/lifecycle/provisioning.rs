@@ -120,7 +120,7 @@ pub(super) async fn connection_at(
                     {
                         Err("OpenCode connection replaced before plugin installation".into())
                     } else {
-                        let (target, chosen) = (paths.clone(), STATE.lock().unwrap().features.clone());
+                        let (target, mut chosen) = (paths.clone(), STATE.lock().unwrap().features.clone());
                         let app_check = app.clone();
                         let ep_check = endpoint.cloned();
                         let stop_check = stop.cloned();
@@ -133,6 +133,7 @@ pub(super) async fn connection_at(
                             // An older CodeNomad can have installed it again.
                             if crate::missions::engine::present(&app_check) {
                                 provision::retire_shims(&target, &[retire::MISSIONS]).map_err(|e| e.to_string())?;
+                                chosen.retain(|feature| *feature != retire::MISSIONS);
                             }
                             let written: Vec<String> = chosen.iter().map(|f| lease::content(&app_check, f)).collect();
                             let _io = LEASE_IO.read().unwrap();

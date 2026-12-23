@@ -204,6 +204,9 @@ async fn respond(app: &Shared, store: &Record, method: &str, params: &Value) -> 
 }
 
 async fn call(app: &Shared, store: &Record, params: &Value) -> Result<Value, String> {
+    if !super::switched_on(app) {
+        return Err("Missions are switched off".to_owned());
+    }
     let session = params["_meta"]["ai.opencode/sessionID"]
         .as_str()
         .ok_or_else(|| "OpenCode did not say which conversation calls".to_owned())?

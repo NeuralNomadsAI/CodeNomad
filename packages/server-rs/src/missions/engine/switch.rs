@@ -2,7 +2,7 @@
 //! Missions before it leaves, so its copies stay still even if an older CodeNomad installs it again.
 use std::{
     collections::{BTreeSet, HashSet},
-    io::ErrorKind,
+    io::{ErrorKind, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -15,16 +15,21 @@ use tokio::time::Instant;
 
 use super::{FILE, now};
 use crate::{
-    App, Shared, bundled_plugins::lifecycle, fs_util::private_io::write_private, missions::v3_rpc,
+    App, Shared,
+    bundled_plugins::lifecycle,
+    fs_util::{node_path::Style, private_io::write_private},
+    missions::v3_rpc,
+    opencode_wire::{Endpoint, read_json},
     plugin_controls::matches_selector,
-    opencode_wire::{Endpoint, read_json}, sessions::history,
+    sessions::history,
 };
 
 const PLUGIN: &str = "codenomad.missions";
 /// What its calendars run in OpenCode (`MISSION_TICK_CODE`).
 const TICK_CODE: &str = "return { state: { last: await tools.codenomad.mission_tick(args) } }";
-/// Held by the server that moves them: another can share its data folder.
-const LOCK: &str = "missions.lock";
+/// Next to OpenCode's database: names the data folder of the CodeNomad that took them, and is held while it does.
+/// Another CodeNomad can use the same OpenCode with its own data folder.
+const OWNER: &str = "codenomad-missions";
 /// The Missions to set going again. Written before the plugin pauses them, for a server that stops halfway.
 const LIVE: &str = "missions-live.json";
 const PAUSE: Duration = Duration::from_secs(45);
@@ -34,23 +39,40 @@ const LEAVES: Duration = Duration::from_secs(30);
 const LOADS: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
-pub(super) async fn run(app: &Shared) -> Result<(), String> {
-    // Without a window, nothing connected this server to OpenCode yet.
-    let endpoint = app.native.acquire(Instant::now() + READ).await.map_err(|_| "OpenCode is not available")?;
-    let lock = std::fs::File::create(app.data.join(LOCK)).map_err(|err| err.to_string())?;
-    lock.try_lock().map_err(|_| "another CodeNomad server is moving them")?;
-    if app.data.join(FILE).exists() {
-        return Ok(());
-    }
+pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     // A change asked by the application waits, then reaches the record.
     let _slot = v3_rpc::acquire_slot(&app.mission_control_slot).await.map_err(|_| "Missions are closing")?;
     let database = match crate::bench::fixture_root() {
         Some(root) => root.join("fixture.db"),
-        None => history::database(app, &endpoint)
+        None => history::database(app, endpoint)
             .await
             .map_err(|cause| format!("the Missions of the plugin cannot be read ({cause})"))?,
     };
-    lifecycle::prepare(app, &endpoint).await;
+    let mut options = std::fs::File::options();
+    let owner = options.read(true).write(true).create(true).truncate(false).open(database.with_extension(OWNER));
+    let mut owner = owner.map_err(|err| err.to_string())?;
+    owner.try_lock().map_err(|_| "another CodeNomad server is moving them")?;
+    if app.data.join(FILE).exists() {
+        return Ok(());
+    }
+    let (own, mut taken) = (app.data.to_string_lossy().into_owned(), String::new());
+    owner.read_to_string(&mut taken).map_err(|err| err.to_string())?;
+    let other = !taken.is_empty() && !same_file::is_same_file(&taken, &app.data).unwrap_or(false);
+    if other && Path::new(&taken).join(FILE).exists() {
+        // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
+        lifecycle::retire_missions(app, endpoint).await?;
+        super::switch(app, false).map_err(|err| err.to_string())?;
+        let data = app.data.clone();
+        blocking(move || save(&data, &[], &HashSet::new())).await?;
+        crate::host::log_file::info("missions", &format!("The Missions of this OpenCode run in {taken}"));
+        return Ok(());
+    }
+    if other && Path::new(&taken).join(LIVE).exists() {
+        return Err(format!("the CodeNomad server of {taken} has not finished moving them"));
+    }
+    let mark = owner.set_len(0).and_then(|()| owner.rewind()).and_then(|()| owner.write_all(own.as_bytes()));
+    mark.map_err(|err| err.to_string())?;
+    lifecycle::prepare(app, endpoint).await;
     let mut documents = read(&database).await?;
     let file = app.data.join(LIVE);
     let mut live: BTreeSet<String> = match tokio::fs::read(&file).await {
@@ -78,7 +100,7 @@ pub(super) async fn run(app: &Shared) -> Result<(), String> {
         }
         moving.sort_by_key(|doc| doc["parentID"].is_string());
         for doc in moving {
-            pause(app, &endpoint, doc).await;
+            pause(app, endpoint, doc).await;
         }
         documents = read(&database).await?;
     }
@@ -92,16 +114,20 @@ pub(super) async fn run(app: &Shared) -> Result<(), String> {
         .filter(|home| Path::new(home).is_dir())
         .collect();
     // Where the user switched the plugin off, nothing runs, before or after.
-    let mut off = HashSet::new();
+    let global = switched_off(app, endpoint, &app.data.to_string_lossy()).await?.elsewhere;
+    let mut found = Vec::new();
     for home in &homes {
-        if switched_off(app, &endpoint, home).await? {
-            off.insert(home.clone());
-        }
+        found.push((home.clone(), switched_off(app, endpoint, home).await?));
     }
+    let on = !global || found.iter().any(|(_, off)| !off.here);
+    super::switch(app, on).map_err(|err| err.to_string())?;
+    // Off everywhere, so is this engine: only a project with its own rule keeps its Missions paused after that.
+    let off = found.into_iter().filter(|(_, off)| if on { off.here } else { off.project }).map(|(home, _)| home);
+    let off: HashSet<String> = off.collect();
     let stays = |doc: &&Value| moves(doc) && homes.contains(text(doc, "projectCanonical"));
     for doc in documents.iter().filter(stays) {
         // Without the plugin, nothing drives it: it goes on here as it is.
-        if loaded(app, &endpoint, text(doc, "projectCanonical")).await != Some(false) {
+        if loaded(app, endpoint, text(doc, "projectCanonical")).await != Some(false) {
             return Err(format!("the plugin did not pause Mission {}", text(doc, "id")));
         }
     }
@@ -110,11 +136,11 @@ pub(super) async fn run(app: &Shared) -> Result<(), String> {
         homes.extend(inner.workspaces.iter().filter_map(|open| open.location["directory"].as_str().map(str::to_owned)));
     }
 
-    lifecycle::retire_missions(app, &endpoint).await?;
+    lifecycle::retire_missions(app, endpoint).await?;
     for home in &homes {
-        left(app, &endpoint, home).await?;
+        left(app, endpoint, home).await?;
     }
-    drop_rules(app, &endpoint).await?;
+    drop_rules(app, endpoint).await?;
     documents = read(&database).await?;
     // An agent may have launched one meanwhile.
     live.extend(moving(&documents));
@@ -124,7 +150,7 @@ pub(super) async fn run(app: &Shared) -> Result<(), String> {
     let data = app.data.clone();
     let count = blocking(move || {
         // Held until the record is there, even when this server stops first.
-        let _lock = lock;
+        let _owner = owner;
         save(&data, &documents, &live.into_iter().collect())
     })
     .await?;
@@ -161,6 +187,9 @@ async fn read(database: &Path) -> Result<Vec<Value>, String> {
     blocking(move || {
         let read = || -> rusqlite::Result<Vec<String>> {
             let db = history::open_readonly(&database)?;
+            if !db.table_exists(None::<&str>, "kv")? {
+                return Ok(Vec::new());
+            }
             let encoded: String = PLUGIN.bytes().map(|byte| format!("{byte:04x}")).collect();
             let mut find = db.prepare("SELECT value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'")?;
             let rows = find.query_map([format!("plugin:{encoded}:missions-v3/")], |row| row.get(0))?;
@@ -209,21 +238,43 @@ async fn drop_rules(app: &App, endpoint: &Arc<Endpoint>) -> Result<(), String> {
     Ok(())
 }
 
-/// The last word of the configuration on this plugin.
-async fn switched_off(app: &App, endpoint: &Arc<Endpoint>, home: &str) -> Result<bool, String> {
+/// Whether the configuration switches the plugin off: as a whole, by the files of the project, by the others.
+struct Off {
+    here: bool,
+    project: bool,
+    elsewhere: bool,
+}
+
+async fn switched_off(app: &App, endpoint: &Arc<Endpoint>, home: &str) -> Result<Off, String> {
     let unread = || "the configuration of OpenCode cannot be read".to_owned();
     let read = v3_rpc::native_json(app, endpoint, Method::GET, "/api/config", home, None, READ, MAX_BYTES).await;
     let (_, config) = read.ok().filter(|(status, _)| status.is_success()).ok_or_else(unread)?;
     let entries = config.as_array().or_else(|| config["data"].as_array()).ok_or_else(unread)?;
+    let style = Style::host();
+    let global = entries.iter().find(|entry| entry["type"] == "directory").and_then(|entry| entry["path"].as_str());
+    let global = global.ok_or_else(unread)?;
+    let of_project = |entry: &&Value| {
+        entry["path"].as_str().is_some_and(|path| {
+            let folder = style.dirname(path);
+            let root = if style.basename(&folder) == ".opencode" { style.dirname(&folder) } else { folder.clone() };
+            !style.same(&folder, global) && style.contains(&root, home)
+        })
+    };
+    let (project, elsewhere): (Vec<&Value>, Vec<&Value>) = entries.iter().partition(of_project);
+    Ok(Off { here: removed(entries.iter()), project: removed(project), elsewhere: removed(elsewhere) })
+}
+
+/// The last rule about the plugin decides.
+fn removed<'a>(entries: impl IntoIterator<Item = &'a Value>) -> bool {
     let mut off = false;
-    for plugin in entries.iter().filter_map(|entry| entry["info"]["plugins"].as_array()).flatten() {
-        let named = plugin.as_str().unwrap_or_default();
+    let rules = entries.into_iter().filter_map(|entry| entry["info"]["plugins"].as_array()).flatten();
+    for named in rules.filter_map(Value::as_str) {
         let (removes, selector) = named.strip_prefix('-').map_or((false, named), |selector| (true, selector));
         if matches_selector(selector, PLUGIN) {
             off = removes;
         }
     }
-    Ok(off)
+    off
 }
 
 /// None when OpenCode does not say.

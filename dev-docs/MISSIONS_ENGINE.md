@@ -100,9 +100,11 @@ When the coordinator conversation was deleted, the pass fails and the next launc
 
 A server started with `CODENOMAD_MISSIONS_ENGINE=server` and without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
 
-1. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for a data folder (`missions.lock`). The plugin's copies stay in OpenCode's database, paused.
+1. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
 2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars.
 3. `Store::take_over` reads those copies in one transaction, in a file that takes its name once complete. The listed Missions go on, as does one an agent launched meanwhile, and a coordinator learns in its opening that its tools changed. Those the user had paused stay paused, and so do those of a project where the plugin is switched off.
+
+This starts once something connected the server to OpenCode; the plugin goes on until then. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`.
 
 A server that stops halfway starts the steps again. When one fails, the Missions stay with the plugin or stay paused, the log says why, and the server tries again. Once the file exists, the setting no longer matters and the plugin is not installed again.
 
@@ -115,6 +117,8 @@ To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` fil
 `engine/rpc.rs` answers the routes of the application with the methods and shapes of the plugin's RPC contract, so the same views show Missions of both engines. `document.rs` in the crate writes that shape. One server uses one engine: its own as soon as `missions.sqlite` exists, the plugin otherwise. While that file exists but is not open, Mission requests fail rather than reach the plugin.
 
 A pause is recorded before the conversation is interrupted and its background jobs are cancelled, so the engine sends nothing in between. A graceful pause only stops the next turns. Resume saves the turn owed for the interruption it caused. Deletion removes the record first; with `deleteManagedSessions`, only conversations created for the Mission are deleted.
+
+Unchecking **Missions** in the application (`PATCH /plugin-controls` for `codenomad.missions`) creates `missions.off` next to the record: nothing is sent or launched, agents lose the tools and requests answer 503. Checking it again removes the file, and every Mission goes on from where it was. When OpenCode's global configuration switches the plugin off at the takeover, the engine starts switched off.
 
 `changes.rs` publishes `rpc.codenomad.missions.changed` to every open window after each request and each check of the engine.
 

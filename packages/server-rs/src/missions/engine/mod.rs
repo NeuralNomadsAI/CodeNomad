@@ -36,6 +36,8 @@ use observe::Unread;
 pub type Record = Arc<Lock<Store>>;
 
 const FILE: &str = "missions.sqlite";
+/// Present while the user switched Missions off: nothing is sent or launched, and agents lose the tools.
+const OFF: &str = "missions.off";
 const TICK: Duration = Duration::from_secs(3);
 /// After a failed read or delivery. The saved turn waits.
 const RETRY: Duration = Duration::from_secs(30);
@@ -48,22 +50,44 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let path = app.data.join(FILE);
     let mut engine: Option<Engine> = None;
     let mut open_held: Option<(String, Instant)> = None;
+    let mut move_held: Option<(String, Instant)> = None;
+    let mut retired = false;
+    let mut retire_at = Instant::now();
+    let waits = |held: &Option<(String, Instant)>| held.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
     loop {
-        let tries = engine.is_none() && open_held.as_ref().is_none_or(|(_, until)| Instant::now() >= *until);
-        if tries && !present(&app) && crate::config::server_missions() {
+        // The plugin goes on until something connects this server to OpenCode.
+        if !present(&app)
+            && crate::config::server_missions()
+            && !waits(&move_held)
+            && let Some(endpoint) = app.native.endpoint()
+        {
             let moved = tokio::select! {
                 biased;
                 _ = stop.cancelled() => return true,
-                moved = switch::run(&app) => moved,
+                moved = switch::run(&app, &endpoint) => moved,
             };
             if let Err(message) = moved {
-                if open_held.as_ref().is_none_or(|(last, _)| *last != message) {
+                if move_held.as_ref().is_none_or(|(last, _)| *last != message) {
                     log_file::warn("missions", &format!("The Missions stay with the plugin for now: {message}"));
                 }
-                open_held = Some((message, Instant::now() + RETRY));
+                move_held = Some((message, Instant::now() + RETRY));
             }
         }
-        if tries && present(&app) {
+        // Another server can have moved them: this one must not install the plugin again.
+        if !retired
+            && present(&app)
+            && Instant::now() >= retire_at
+            && let Some(endpoint) = app.native.endpoint()
+        {
+            match crate::bundled_plugins::lifecycle::retire_missions(&app, &endpoint).await {
+                Ok(()) => retired = true,
+                Err(err) => {
+                    log_file::warn("missions", &format!("The Missions plugin stays in OpenCode: {err}"));
+                    retire_at = Instant::now() + RETRY;
+                }
+            }
+        }
+        if engine.is_none() && present(&app) && !waits(&open_held) {
             let path = path.clone();
             match tokio::task::spawn_blocking(move || Store::open(&path)).await {
                 Ok(Ok(store)) => {
@@ -90,7 +114,12 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
             }
         }
         if let Some(engine) = &mut engine {
-            engine.tick(&app).await;
+            if switched_on(&app) {
+                engine.tick(&app).await;
+            } else {
+                engine.links.live.clear();
+                app.mission_callers.lock().unwrap().clear();
+            }
             changes::publish(&app, &engine.store).await;
         }
         tokio::select! {
@@ -106,9 +135,22 @@ pub(crate) fn present(app: &App) -> bool {
     app.data.join(FILE).exists()
 }
 
+pub(crate) fn switched_on(app: &App) -> bool {
+    !app.data.join(OFF).exists()
+}
+
+pub(crate) fn switch(app: &App, on: bool) -> std::io::Result<()> {
+    let off = app.data.join(OFF);
+    if !on {
+        return std::fs::File::create(off).map(drop);
+    }
+    std::fs::remove_file(off).or_else(|err| if err.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(err) })
+}
+
 /// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.
 pub(super) fn record(app: &App) -> Result<Option<&Record>, Error> {
     match app.missions.get() {
+        Some(_) if !switched_on(app) => Err(error(Status::SERVICE_UNAVAILABLE, "Missions are switched off")),
         Some(record) => Ok(Some(record)),
         None if present(app) => {
             Err(error(Status::SERVICE_UNAVAILABLE, "Missions are not open yet"))
@@ -160,7 +202,7 @@ impl Engine {
         }
         self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
         for run in running {
-            if self.principal.live().is_err() {
+            if self.principal.live().is_err() || !switched_on(app) {
                 return;
             }
             if self.held.get(&run.mission).is_some_and(|(_, until)| Instant::now() < *until) {
