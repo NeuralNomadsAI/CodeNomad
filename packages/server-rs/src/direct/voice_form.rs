@@ -19,9 +19,12 @@ pub(super) fn questions(message: &DirectMessage) -> Option<Value> {
                     None => json!({ "label": label }),
                 })
                 .collect();
+            let question = ["description", "title"]
+                .into_iter()
+                .find_map(|name| field[name].as_str().filter(|text| !text.is_empty()));
             let mut row = json!({
                 "key": field["key"],
-                "question": ["description", "title"].iter().find_map(|name| field[*name].as_str().filter(|text| !text.is_empty())),
+                "question": question,
                 "type": field["type"],
                 "required": field["required"],
             });

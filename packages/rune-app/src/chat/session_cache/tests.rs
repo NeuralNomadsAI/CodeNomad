@@ -428,8 +428,9 @@ fn desktop_warm_budget_scales_with_ram_and_drops_fixed_session_count() {
             MAX_DISK_SESSIONS,
             "disk persistence remains capped to the 12 newest conversations"
         );
-        assert_eq!(decoded.first().unwrap().scope.session, "ses-12");
-        assert_eq!(decoded.last().unwrap().scope.session, "ses-23");
+        // Reading "ses-0" above made it the most recent.
+        assert_eq!(decoded.first().unwrap().scope.session, "ses-13");
+        assert_eq!(decoded.last().unwrap().scope.session, "ses-0");
     }
 }
 
