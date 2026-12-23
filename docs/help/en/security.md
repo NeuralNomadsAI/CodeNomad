@@ -29,11 +29,11 @@ Bootstrap is accepted only from the host's own loopback listener, not from a LAN
 
 ## Browser sessions and revocation {#sessions}
 
-When the desktop app launched the local server without a password, it can renew an expired managed session in place. Drafts stay open. Check the outcome of an action before retrying it.
+The desktop app opens and renews its session on its own local server without asking, even when a server password is set. Drafts stay open. Check the outcome of an action before retrying it.
 
 Local sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name) with `HttpOnly`, `SameSite=Lax` and `Path=/`. The separate paired-device cookie also has `Secure`. The local cookie lasts seven days across browser restarts; restarting the backend invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
 
-Deliberately signing out revokes the current local session. For a managed desktop session, it also revokes the app's right to renew it automatically. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
+Deliberately signing out revokes the current local session. A successful password change on the host revokes all that user's local sessions, including the caller: browsers must sign in again, and the desktop window reopens its session by itself. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
 
 Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and browser writes require the matching HTTPS `Origin`. Use host loopback for password changes, Remote Control management and desktop-window proxy tools. SideCar pages and WebSockets also use loopback by default. **Open SideCars over HTTPS** in **Settings → SideCars** on the host grants paired direct HTTPS browsers access to both; enable it only if those users may use your SideCar services. The tunnel blocks SideCar pages and WebSockets. [Connect reverse proxies to the HTTPS listener](remote-access.md#upgrading) to keep the pairing and origin checks. A proxy that reaches the loopback HTTP listener has host privileges and needs its own access controls. For server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
 
@@ -71,7 +71,7 @@ OpenCode owns provider connections and its global conversation storage. CodeNoma
 | Material | Handling |
 | --- | --- |
 | Passwords, bootstrap tokens, pairing links, cookies | Never paste into issues, screenshots, shell transcripts or shared logs. |
-| `auth.json`, TLS private keys, tunnel identity, configuration secrets | Protect with OS permissions and encrypted backups; do not upload complete directories for support. |
+| `auth.json`, `runtime.json`, TLS private keys, tunnel identity, configuration secrets | Protect with OS permissions and encrypted backups; do not upload complete directories for support. |
 | Conversation text, attachments, workspace paths and remote addresses | Review/redact before sharing; they can identify people, projects or infrastructure. |
 | Provider keys and speech credentials | Enter only in the intended settings/credential owner; check which provider receives data. See [Voice](voice.md). |
 | Debug/trace logs and network captures | Collect only what is needed, inspect locally and redact before reporting. Do not assume every downstream tool's output is secret-free. |

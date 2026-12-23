@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn reopening_after_a_password_was_set_attaches_without_a_session() {
+    fn a_refused_attach_token_opens_the_window_without_a_session() {
         use std::io::{Read, Write};
         use std::net::{Ipv4Addr, TcpListener};
 
