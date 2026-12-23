@@ -179,8 +179,9 @@ await withCodenomadRs({
   const elsewhere = (await other.openWorkspace()).id
   const refused = async () => await (await other.fetch(`/api/workspaces/${elsewhere}/missions/v3`)).text()
   await until(() => existsSync(path.join(other.data, "missions.sqlite")), "the other server", 60_000, fixture.signal)
-  await until(async () => (await other.fetch(`/api/workspaces/${elsewhere}/missions/v3`)).status === 503, "no Missions there", 30_000, fixture.signal)
-  assert((await refused()).includes("The Missions of this OpenCode run in "))
+  // It first says that its record is not open yet.
+  await until(async () => (await refused()).includes("The Missions of this OpenCode run in "), "the reason there", 30_000, fixture.signal)
+    .catch(async cause => { throw Error(await refused(), { cause }) })
   await other.stopServer()
   assert.equal((await call("GET", "/v3")).missions.length, 4)
   assert(!(await plugins()).includes("codenomad.missions"))
