@@ -76,14 +76,21 @@ impl Backend {
             return Ok(others.chain(first).collect());
         };
         // One project-wide read reaches every checkout and its subfolders. It holds the
-        // rest of the first folder, but for what OpenCode files under no project.
-        let unfiled = first.map(|_| (Source::Unfiled(folder.into()), None));
+        // rest of the first folder, but for what OpenCode files under no project, which
+        // it does not hold for any other checkout either: those are read last.
+        let elsewhere: Vec<_> = checkouts
+            .iter()
+            .filter(|other| directory.is_none() && !crate::server_path::same(other, folder))
+            .map(|other| Source::Unfiled(other.clone()))
+            .collect();
+        let unfiled = first.map(|_| Source::Unfiled(folder.into()));
         let project_wide = Source::Project {
             id,
             checkouts: checkouts.into(),
             selected: directory.map(str::to_owned),
         };
-        Ok(unfiled.into_iter().chain([(project_wide, None)]).collect())
+        let streams = unfiled.into_iter().chain([project_wide]).chain(elsewhere);
+        Ok(streams.map(|source| (source, None)).collect())
     }
 
     /// One read of a search: the selected folder, or the project's own, comes first so
@@ -111,12 +118,14 @@ impl Backend {
             let rest = next.streams.pop_front();
             next.streams = self.other_streams(project, directory, rest).await?;
         }
-        // Folders read one by one go a wave at a time.
-        let wave = if next.streams.len() > 2 {
-            FILTER_DIRECTORY_CONCURRENCY.min(next.streams.len())
-        } else {
-            next.streams.len().min(1)
-        };
+        // Folders read one by one go a wave at a time; the project-wide read goes alone.
+        let folders = next
+            .streams
+            .iter()
+            .take(FILTER_DIRECTORY_CONCURRENCY)
+            .take_while(|(source, _)| !matches!(source, Source::Project { .. }))
+            .count();
+        let wave = folders.max(next.streams.len().min(1));
         let batch: Vec<_> = next.streams.drain(..wave).collect();
         let reads = batch.iter().map(|(source, cursor)| {
             self.read_session_page(project, source, query, cursor.as_deref(), false, archived)
@@ -128,6 +137,12 @@ impl Backend {
         for ((source, _), result) in batch.into_iter().zip(pages) {
             let page = match result {
                 Ok(page) => page,
+                // An extra look for unfiled conversations: refused, the rest still stands.
+                Err(err)
+                    if matches!(source, Source::Unfiled(_)) && err.is::<LocationUnavailable>() =>
+                {
+                    continue;
+                }
                 Err(err)
                     if directory.is_none()
                         && err.is::<LocationUnavailable>()

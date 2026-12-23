@@ -422,6 +422,12 @@ fn a_git_project_search_shows_the_first_folder_then_the_whole_project() {
                 vec![row("later", "/repo/.wt/a/pkg")],
                 None,
             ),
+            // Filed under no project in the linked checkout, so read after the project.
+            page(
+                "project=global&directory=%2Frepo%2F.wt%2Fa&limit=200&order=desc&search=x",
+                vec![row("unfiled", "/repo/.wt/a")],
+                None,
+            ),
             page(
                 "directory=%2Frepo%2F.wt%2Fa&limit=200&order=desc&search=x",
                 vec![row("own", "/repo/.wt/a")],
@@ -463,11 +469,66 @@ fn a_git_project_search_shows_the_first_folder_then_the_whole_project() {
             rows.extend(page.rows);
             next = page.next;
         }
-        assert_eq!(ids(&rows), ["root", "sub", "later"]);
+        assert_eq!(ids(&rows), ["root", "sub", "later", "unfiled"]);
         // A nested worktree holds its own folders, not the checkout around it.
         let worktree = search(&backend, &project, Some("x"), Some("/repo/.wt/a"), None)
             .await
             .unwrap();
         assert_eq!(ids(&worktree), ["own", "later"]);
+    });
+}
+
+#[test]
+fn a_refused_unfiled_read_does_not_fail_the_project_search() {
+    run(async {
+        let get = |request: &str, status: u16, body: serde_json::Value| {
+            reply(
+                &format!("GET /workspaces/workspace/instance/api/{request}"),
+                None,
+                status,
+                body,
+            )
+        };
+        let row = json!({"id": "root", "title": "x", "location": {"directory": "/repo"}, "time": {"updated": 1}});
+        let empty = json!({"data": [], "cursor": {}});
+        let server = Server::start(vec![
+            get(
+                "session?directory=%2Frepo&limit=200&order=desc&search=x",
+                200,
+                json!({"data": [row], "cursor": {}}),
+            ),
+            reply(
+                "GET /api/workspaces/workspace/worktrees",
+                None,
+                200,
+                json!({"isGitRepo": true, "worktrees": [{"directory": "/repo/.wt/a"}]}),
+            ),
+            get(
+                "location?location%5Bdirectory%5D=%2Frepo",
+                200,
+                json!({"directory": "/repo", "project": {"id": "prj"}}),
+            ),
+            get(
+                "session?project=prj&limit=200&order=desc&search=x",
+                200,
+                empty,
+            ),
+            get(
+                "session?project=global&directory=%2Frepo%2F.wt%2Fa&limit=200&order=desc&search=x",
+                403,
+                json!({"error": "Location unavailable"}),
+            ),
+        ]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let rows = search(&backend, &project, Some("x"), None, None)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].session.id, "root");
     });
 }

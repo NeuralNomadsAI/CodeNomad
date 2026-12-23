@@ -932,6 +932,22 @@ fn a_running_search_keeps_its_rows_until_complete_and_a_new_filter_restarts_it()
         assert!(search::poll_fixture(&mut s));
         search::finish_pending_fixture_page(&mut s, vec![], None);
         assert_eq!(ids(&s), ["ses_new"]);
+        // The full scan asked after a title search prunes what was deleted in between.
+        s.screen.launcher_mut().unwrap().search_results.advance();
+        assert!(search::poll_fixture(&mut s));
+        search::finish_pending_fixture_page(&mut s, vec![], None);
+        assert!(ids(&s).is_empty());
+        // A new filter whose search fails keeps nothing of the previous one.
+        search::receive_fixture_page(&mut s, vec![member("ses_old")], None, true);
+        session_actions::set_archive_filter(
+            &mut s,
+            ArchiveFilter::Archived,
+            &mut rune::Tx::default(),
+        );
+        assert!(search::poll_fixture(&mut s));
+        search::fail_pending_fixture_page(&mut s);
+        assert!(ids(&s).is_empty());
+        search::receive_fixture_page(&mut s, vec![member("ses_old")], next(), true);
         // Another text drops them at once.
         s.screen.launcher_mut().unwrap().search = TextEdit::new("Bravo");
         assert!(search::poll_fixture(&mut s));
