@@ -163,7 +163,7 @@ pub(in crate::settings) struct Sound {
     pub(in crate::settings) open: bool,
     pub(in crate::settings) form: Option<Form>,
     /// A removal awaiting its second press.
-    confirm: Option<(String, Removal)>,
+    pub(super) confirm: Option<(String, Removal)>,
     /// The open form closes once its save is confirmed.
     pub(super) submitted: bool,
 }
