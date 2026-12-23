@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     super::config::js_trim,
-    contract::{LIVE_VOICE_TRACKED_IDS, LiveVoiceEndReason, transcript_text},
+    contract::{LIVE_VOICE_TRACKED_IDS, transcript_text},
     protocol::{
         Floor, GeminiUtterance, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters,
     },
@@ -157,7 +157,7 @@ impl VoiceProviderProtocol {
 
     pub(super) fn from_gemini(&mut self, event: &Map<String, Value>, actions: &mut Vec<ProtocolAction>) {
         if event.contains_key("goAway") {
-            self.stop(LiveVoiceEndReason::ProviderDisconnected, actions);
+            self.leaving = true;
             return;
         }
         if event.get("setupComplete").and_then(Value::as_object).is_some() {

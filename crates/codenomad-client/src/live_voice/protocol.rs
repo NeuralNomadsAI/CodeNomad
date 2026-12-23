@@ -6,7 +6,6 @@ pub const LIVE_VOICE_PATH: &str = "api/speech/conversation/live";
 pub const LIVE_VOICE_OUTPUT_RATE: u32 = 24_000;
 pub const LIVE_VOICE_PROVIDER_BYTES: usize = 256 * 1024;
 pub const LIVE_VOICE_IDLE_MS: u64 = 2 * 60_000;
-pub const LIVE_VOICE_ABSOLUTE_MS: u64 = 8 * 60_000;
 pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
 pub const LIVE_VOICE_MAX_CALLS: usize = 256;
 
@@ -99,6 +98,11 @@ pub enum LiveVoiceClientMessage {
     },
     /// A call about the Direct threads, which the server reads and answers itself.
     StartDirect,
+    /// `start` again after a cut, with what was said before it.
+    Resume {
+        start: Box<LiveVoiceClientMessage>,
+        history: String,
+    },
     Audio {
         pcm: String,
     },
@@ -120,9 +124,18 @@ pub enum LiveVoiceClientMessage {
 
 impl LiveVoiceClientMessage {
     pub fn to_json_string(&self) -> String {
-        let value = match self {
+        self.to_json().to_string()
+    }
+
+    fn to_json(&self) -> Value {
+        match self {
             Self::Start { context } => json!({ "type": "start", "context": context.to_json() }),
             Self::StartDirect => json!({ "type": "start", "scope": "direct" }),
+            Self::Resume { start, history } => {
+                let mut value = start.to_json();
+                value["history"] = json!(history);
+                value
+            }
             Self::Audio { pcm } => json!({ "type": "audio", "pcm": pcm }),
             Self::AudioEnd => json!({ "type": "audio-end" }),
             Self::Interrupt { response_id } => {
@@ -142,8 +155,7 @@ impl LiveVoiceClientMessage {
                 json!({ "type": "tool-result", "id": id, "output": output })
             }
             Self::Stop => json!({ "type": "stop" }),
-        };
-        value.to_string()
+        }
     }
 }
 

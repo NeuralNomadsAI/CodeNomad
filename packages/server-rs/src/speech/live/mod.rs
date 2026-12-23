@@ -7,7 +7,7 @@ mod openai;
 pub(super) mod protocol;
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     future::Future,
     pin::Pin,
     sync::{
@@ -35,7 +35,7 @@ use tokio::{
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
     tungstenite::{
-        Message as WsMessage,
+        Error as WsError, Message as WsMessage,
         client::IntoClientRequest,
         handshake::derive_accept_key,
         protocol::{CloseFrame, Role, WebSocketConfig, frame::coding::CloseCode},
@@ -52,9 +52,9 @@ use super::config::{
     VoiceConversationProvider, VoiceConversationProviderSettings, resolve_voice_conversation_provider,
 };
 use contract::{
-    LIVE_VOICE_ABSOLUTE_MS, LIVE_VOICE_CLIENT_BYTES, LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS,
-    LIVE_VOICE_PROVIDER_BYTES, LiveVoiceClientMessage, LiveVoiceEndReason, LiveVoiceEngine, LiveVoiceScope,
-    pcm_bytes_str, read_client_message, read_object,
+    LIVE_VOICE_CLIENT_BYTES, LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS, LIVE_VOICE_PROVIDER_BYTES,
+    LiveVoiceClientMessage, LiveVoiceEndReason, LiveVoiceEngine, LiveVoiceScope, pcm_bytes_str, read_client_message,
+    read_object,
 };
 use news::News;
 use protocol::{ProtocolAction, VoiceProviderProtocol, voice_provider_connection};
@@ -62,6 +62,8 @@ use protocol::{ProtocolAction, VoiceProviderProtocol, voice_provider_connection}
 const MAX_SESSIONS: usize = 4;
 const MAX_QUEUE_BYTES: usize = 2 * LIVE_VOICE_PROVIDER_BYTES;
 const WRITER_CHANNEL_CAPACITY: usize = 256;
+/// Lets the application notice that a network change silently cut the call.
+const PING_EVERY: Duration = Duration::from_secs(5);
 
 /// A direct HTTPS connection remains owned by its listener through the WebSocket handoff.
 #[derive(Clone, Default)]
@@ -75,12 +77,14 @@ pub(crate) struct TestOverrides {
     pub upstream_url: Option<String>,
     pub establish_ms: Option<u64>,
     pub idle_ms: Option<u64>,
-    pub absolute_ms: Option<u64>,
 }
+
+/// The running call of each user or device, cancelled when they start another.
+type Calls = Arc<Mutex<HashMap<String, Arc<CancellationToken>>>>;
 
 #[derive(Default)]
 pub struct LiveVoiceGateway {
-    identities: Arc<Mutex<HashSet<String>>>,
+    calls: Calls,
     #[cfg(test)]
     test_overrides: Mutex<Option<TestOverrides>>,
 }
@@ -107,14 +111,6 @@ impl LiveVoiceGateway {
         Duration::from_millis(LIVE_VOICE_IDLE_MS)
     }
 
-    fn absolute_duration(&self) -> Duration {
-        #[cfg(test)]
-        if let Some(ms) = self.test_overrides.lock().unwrap().as_ref().and_then(|o| o.absolute_ms) {
-            return Duration::from_millis(ms);
-        }
-        Duration::from_millis(LIVE_VOICE_ABSOLUTE_MS)
-    }
-
     fn upstream_url_override(&self) -> Option<String> {
         #[cfg(test)]
         if let Some(url) = self.test_overrides.lock().unwrap().as_ref().and_then(|o| o.upstream_url.clone()) {
@@ -124,14 +120,33 @@ impl LiveVoiceGateway {
     }
 }
 
-struct IdentityGuard {
-    identities: Arc<Mutex<HashSet<String>>>,
+struct CallGuard {
+    calls: Calls,
     identity: String,
+    replaced: Arc<CancellationToken>,
 }
 
-impl Drop for IdentityGuard {
+impl CallGuard {
+    /// Takes over from this user's previous call, which a network change may have left behind.
+    fn acquire(calls: &Calls, identity: String) -> Option<Self> {
+        let replaced = Arc::new(CancellationToken::new());
+        let mut running = calls.lock().unwrap();
+        if running.len() >= MAX_SESSIONS && !running.contains_key(&identity) {
+            return None;
+        }
+        if let Some(previous) = running.insert(identity.clone(), replaced.clone()) {
+            previous.cancel();
+        }
+        Some(Self { calls: calls.clone(), identity, replaced })
+    }
+}
+
+impl Drop for CallGuard {
     fn drop(&mut self) {
-        self.identities.lock().unwrap().remove(&self.identity);
+        let mut running = self.calls.lock().unwrap();
+        if running.get(&self.identity).is_some_and(|call| Arc::ptr_eq(call, &self.replaced)) {
+            running.remove(&self.identity);
+        }
     }
 }
 
@@ -322,6 +337,7 @@ type PendingConnect = Pin<Box<dyn Future<Output = Result<UpstreamWs, LiveVoiceEn
 
 enum WriterCmd {
     Text(String),
+    Ping,
     Close(CloseFrame),
 }
 
@@ -350,6 +366,12 @@ impl WsWriter {
                         let res = sink.send(WsMessage::Text(text.into())).await;
                         bytes_bg.fetch_sub(len, Ordering::AcqRel);
                         if res.is_err() {
+                            failed_bg.cancel();
+                            break;
+                        }
+                    }
+                    WriterCmd::Ping => {
+                        if sink.send(WsMessage::Ping(Default::default())).await.is_err() {
                             failed_bg.cancel();
                             break;
                         }
@@ -466,7 +488,11 @@ async fn connect_upstream(
     let connected = tokio::time::timeout(establish, connect_async_with_config(req, Some(provider_ws_config()), false))
         .await
         .map_err(|_| LiveVoiceEndReason::SetupTimeout)?
-        .map_err(|_| LiveVoiceEndReason::ProviderError)?;
+        .map_err(|error| match error {
+            // The provider answered and refused, so trying again would not help.
+            WsError::Http(_) => LiveVoiceEndReason::ProviderError,
+            _ => LiveVoiceEndReason::ProviderDisconnected,
+        })?;
     Ok(connected.0)
 }
 
@@ -478,21 +504,6 @@ async fn run_session(
     principal: Principal,
     socket_cancel: Option<CancellationToken>,
 ) {
-    let acquired = {
-        let mut set = app.live_voice.identities.lock().unwrap();
-        if set.contains(&identity) || set.len() >= MAX_SESSIONS {
-            false
-        } else {
-            set.insert(identity.clone());
-            true
-        }
-    };
-    if !acquired {
-        close_client(&mut client, LiveVoiceEndReason::Busy).await;
-        return;
-    }
-    let _guard = IdentityGuard { identities: app.live_voice.identities.clone(), identity };
-
     let Some(settings) = resolve_voice_conversation_provider(&app.settings, engine.provider()) else {
         close_client(&mut client, LiveVoiceEndReason::Unconfigured).await;
         return;
@@ -501,18 +512,20 @@ async fn run_session(
         close_client(&mut client, LiveVoiceEndReason::Unconfigured).await;
         return;
     }
+    let Some(call) = CallGuard::acquire(&app.live_voice.calls, identity) else {
+        close_client(&mut client, LiveVoiceEndReason::Busy).await;
+        return;
+    };
 
     let (encoded_key, uri_key) = secret_needles(&settings.api_key);
     let establish = app.live_voice.establish_duration();
     let idle_duration = app.live_voice.idle_duration();
-    let absolute_duration = app.live_voice.absolute_duration();
 
     let setup_sleep = tokio::time::sleep(establish);
     tokio::pin!(setup_sleep);
     let mut setup_active = true;
 
-    let absolute_sleep = tokio::time::sleep(absolute_duration);
-    tokio::pin!(absolute_sleep);
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
 
     let idle_sleep = tokio::time::sleep(Duration::from_secs(3600));
     tokio::pin!(idle_sleep);
@@ -569,8 +582,12 @@ async fn run_session(
             _ = client_write_failed.cancelled() => Err((LiveVoiceEndReason::Connection, true)),
             _ = upstream_write_failed.cancelled() => Err((LiveVoiceEndReason::Connection, true)),
             _ = &mut setup_sleep, if setup_active => Err((LiveVoiceEndReason::SetupTimeout, false)),
-            _ = &mut absolute_sleep => Err((LiveVoiceEndReason::Duration, false)),
+            _ = call.replaced.cancelled() => Err((LiveVoiceEndReason::Busy, false)),
             _ = &mut idle_sleep, if idle_active => Err((LiveVoiceEndReason::Idle, false)),
+            _ = ping.tick() => {
+                let _ = client_writer.tx.try_send(WriterCmd::Ping);
+                Ok(())
+            }
             connected = next_connect => {
                 pending_connect = None;
                 match connected {
@@ -624,14 +641,18 @@ async fn run_session(
                             match parsed {
                                 None => Err((LiveVoiceEndReason::InvalidMessage, false)),
                                 Some(LiveVoiceClientMessage::Stop) => Err((LiveVoiceEndReason::Stopped, false)),
-                                Some(LiveVoiceClientMessage::Start { scope }) => {
+                                Some(LiveVoiceClientMessage::Start { scope, history }) => {
                                     if protocol.is_some() {
                                         Err((LiveVoiceEndReason::InvalidMessage, false))
                                     } else {
                                         if scope == LiveVoiceScope::Direct {
-                                            news = News::follow(&app);
+                                            news = News::follow(&app, history.is_some());
                                         }
-                                        protocol = Some(VoiceProviderProtocol::new(&settings, &scope));
+                                        let mut started = VoiceProviderProtocol::new(&settings, &scope);
+                                        if let Some(history) = history {
+                                            started.resume(&history);
+                                        }
+                                        protocol = Some(started);
                                         pending_connect = Some(Box::pin(connect_upstream(
                                             app.clone(),
                                             settings.clone(),
@@ -663,7 +684,7 @@ async fn run_session(
             msg = next_upstream => {
                 match msg {
                     None => Err((LiveVoiceEndReason::ProviderDisconnected, false)),
-                    Some(Err(_)) => Err((LiveVoiceEndReason::ProviderError, false)),
+                    Some(Err(_)) => Err((LiveVoiceEndReason::ProviderDisconnected, false)),
                     Some(Ok(WsMessage::Close(_))) => Err((LiveVoiceEndReason::ProviderDisconnected, false)),
                     Some(Ok(WsMessage::Ping(_) | WsMessage::Pong(_) | WsMessage::Frame(_))) => Ok(()),
                     Some(Ok(WsMessage::Text(text))) => {

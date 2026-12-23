@@ -230,7 +230,7 @@ fn audit_prefs_gemini_transcript_ids(events: impl IntoIterator<Item = Value>) ->
         },
     };
 
-    let LiveVoiceClientMessage::Start { scope } = read_client_message(sample_start().as_object().unwrap()).unwrap()
+    let LiveVoiceClientMessage::Start { scope, .. } = read_client_message(sample_start().as_object().unwrap()).unwrap()
     else {
         unreachable!()
     };
@@ -319,7 +319,6 @@ async fn a_direct_call_runs_its_tools_on_the_server() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: None,
         idle_ms: None,
-        absolute_ms: None,
     });
     let (addr, server) = h.serve(CancellationToken::new()).await;
     let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
@@ -374,7 +373,6 @@ async fn a_direct_call_announces_agent_messages_only_in_a_silence() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: None,
         idle_ms: None,
-        absolute_ms: None,
     });
     let before = agent_says(&h.app, "orion", "Waiting before the call");
     let (addr, server) = h.serve(CancellationToken::new()).await;
@@ -500,7 +498,6 @@ async fn live_voice_gemini_handshake_turn_tool_and_secret_redaction() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: Some(4000),
         idle_ms: Some(4000),
-        absolute_ms: Some(10_000),
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel).await;
@@ -635,7 +632,6 @@ async fn live_voice_openai_handshake_tool_truncate_and_cancel_race() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: Some(4000),
         idle_ms: Some(4000),
-        absolute_ms: Some(10_000),
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel).await;
@@ -689,7 +685,6 @@ async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
         upstream_url: None,
         establish_ms: Some(500),
         idle_ms: Some(500),
-        absolute_ms: Some(2000),
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel.clone()).await;
@@ -736,7 +731,7 @@ async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
     .unwrap();
     assert_eq!(next_close(&mut unconf).await, (4000, "unconfigured".into()));
 
-    // First connection holds identity; second concurrent connection gets (4000, "busy").
+    // The same user's next call ends the first with (4000, "busy").
     let (mut first, _) = connect_async(ws_request(
         &format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live"),
         Some(&format!("http://{addr}")),
@@ -751,11 +746,11 @@ async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
     ))
     .await
     .unwrap();
-    assert_eq!(next_close(&mut second).await, (4000, "busy".into()));
+    assert_eq!(next_close(&mut first).await, (4000, "busy".into()));
 
     // Revoking principal closes active session with (4000, "revoked").
     cancel.cancel();
-    assert_eq!(next_close(&mut first).await, (4000, "revoked".into()));
+    assert_eq!(next_close(&mut second).await, (4000, "revoked".into()));
     server.abort();
 
     // Remote Control HTTPS admission accepts paired browser device upgrade on `/api/speech/conversation/live`.

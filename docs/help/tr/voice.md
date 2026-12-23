@@ -78,7 +78,7 @@ Onay penceresi açıkken sağlayıcı kullanılamaz hâle gelirse **Ses ayarlar�
 
 Ses modeli başta sabitlenen oturumun durumunu, görünür son yanıtı ve yakın tarihli hataları okuyabilir. Dosyalara erişemez. Ajana bir istek göndermesini istediğinizde, ekranda onay almadan doğrudan sizin mesajınız olarak gönderir. [Konuşmanın izin modu](permissions.md#conversation-mode) ve ajanın soruları geçerliliğini korur.
 
-Sunucu, oturum açmış kullanıcı başına veya Uzaktan Kontrol’de eşleştirilmiş cihaz başına aynı anda bir canlı sohbete izin verir. **Durdur**, sesi kapatır ve sohbet dökümünü açık bırakır. Döküm, pencere kapanana kadar bellekte kalır; ajana gönderilen istekler oturum mesajı olarak kalır. İki dakika konuşulmadığında, toplam sekiz dakika dolduğunda, hedef değiştiğinde, pencere kapandığında veya bağlantı kesildiğinde sohbet sona erer. Otomatik yeniden bağlantı veya sağlayıcı değişimi yapılmaz.
+Sunucu, oturum açmış kullanıcı başına veya Uzaktan Kontrol’de eşleştirilmiş cihaz başına aynı anda bir canlı sohbete izin verir. **Durdur**, sesi kapatır ve sohbet dökümünü açık bırakır. Döküm, pencere kapanana kadar bellekte kalır; ajana gönderilen istekler oturum mesajı olarak kalır. Yeni bir sohbet başlatmak öncekini bitirir. İki dakika konuşulmadığında, hedef değiştiğinde veya pencere kapandığında da sohbet sona erer. Wi-Fi’den 4G’ye geçiş gibi bir ağ kesintisinden sonra kendiliğinden yeniden bağlanır ve sürer. Otomatik sağlayıcı değişimi yapılmaz.
 
 OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın iptal edilmesini ister. Gemini Live’da **Oynatmayı durdur** yalnızca bu cihazdaki sesi keser; Gemini yanıt üretmeye ve ajana istek göndermeye devam edebilir.
 

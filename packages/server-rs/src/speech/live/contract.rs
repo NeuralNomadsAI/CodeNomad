@@ -11,7 +11,8 @@ pub const LIVE_VOICE_PROVIDER_BYTES: usize = 256 * 1024;
 pub const LIVE_VOICE_OUTPUT_RATE: u32 = 24_000;
 pub const LIVE_VOICE_TRACKED_IDS: usize = 32;
 pub const LIVE_VOICE_IDLE_MS: u64 = 2 * 60_000;
-pub const LIVE_VOICE_ABSOLUTE_MS: u64 = 8 * 60_000;
+/// What a resumed call may repeat of its transcript.
+const HISTORY_BYTES: usize = 16 * 1024;
 pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
 pub const LIVE_VOICE_MAX_CALLS: usize = 256;
 const SESSION_TOOLS: [&str; 4] = ["send_to_agent", "get_session_status", "get_last_reply", "get_recent_errors"];
@@ -56,7 +57,6 @@ pub enum LiveVoiceEndReason {
     Busy,
     SetupTimeout,
     Idle,
-    Duration,
     Limit,
     InvalidMessage,
     ProviderError,
@@ -73,7 +73,6 @@ impl LiveVoiceEndReason {
             Self::Busy => "busy",
             Self::SetupTimeout => "setup-timeout",
             Self::Idle => "idle",
-            Self::Duration => "duration",
             Self::Limit => "limit",
             Self::InvalidMessage => "invalid-message",
             Self::ProviderError => "provider-error",
@@ -158,12 +157,27 @@ impl LiveVoiceTool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveVoiceClientMessage {
-    Start { scope: LiveVoiceScope },
-    Audio { pcm: String },
+    /// `history` is what was said before the connection was cut, when the call resumes.
+    Start {
+        scope: LiveVoiceScope,
+        history: Option<String>,
+    },
+    Audio {
+        pcm: String,
+    },
     AudioEnd,
-    Interrupt { response_id: String },
-    Truncate { item_id: String, content_index: u32, audio_end_ms: u64 },
-    ToolResult { id: String, output: String },
+    Interrupt {
+        response_id: String,
+    },
+    Truncate {
+        item_id: String,
+        content_index: u32,
+        audio_end_ms: u64,
+    },
+    ToolResult {
+        id: String,
+        output: String,
+    },
     Stop,
 }
 
@@ -267,38 +281,47 @@ fn json_u64_int(value: Option<&Value>) -> Option<u64> {
     if f.is_finite() && f >= 0.0 && f.fract() == 0.0 && f <= (u64::MAX as f64) { Some(f as u64) } else { None }
 }
 
+fn read_start(mut obj: Map<String, Value>) -> Option<LiveVoiceClientMessage> {
+    let history = match obj.remove("history") {
+        None => None,
+        Some(Value::String(text)) if text.len() <= HISTORY_BYTES => Some(text),
+        Some(_) => return None,
+    };
+    if obj.contains_key("scope") {
+        return (keys_match(&obj, &["type", "scope"]) && obj["scope"] == "direct")
+            .then_some(LiveVoiceClientMessage::Start { scope: LiveVoiceScope::Direct, history });
+    }
+    if !keys_match(&obj, &["type", "context"]) {
+        return None;
+    }
+    let ctx = obj.get("context")?.as_object()?;
+    if !keys_match(ctx, &["project", "branch", "worktree", "title", "status"]) {
+        return None;
+    }
+    let label =
+        |key: &str| ctx.get(key).and_then(Value::as_str).filter(|s| s.encode_utf16().count() <= 256).map(str::to_owned);
+    let status = match ctx.get("status")?.as_str()? {
+        "running" => "running",
+        "idle" => "idle",
+        "waiting_permission" => "waiting_permission",
+        "waiting_question" => "waiting_question",
+        _ => return None,
+    };
+    Some(LiveVoiceClientMessage::Start {
+        scope: LiveVoiceScope::Session(LiveVoiceContext {
+            project: label("project")?,
+            branch: label("branch")?,
+            worktree: label("worktree")?,
+            title: label("title")?,
+            status,
+        }),
+        history,
+    })
+}
+
 pub fn read_client_message(obj: &Map<String, Value>) -> Option<LiveVoiceClientMessage> {
     match obj.get("type")?.as_str()? {
-        "start" if obj.contains_key("scope") => (keys_match(obj, &["type", "scope"]) && obj["scope"] == "direct")
-            .then_some(LiveVoiceClientMessage::Start { scope: LiveVoiceScope::Direct }),
-        "start" => {
-            if !keys_match(obj, &["type", "context"]) {
-                return None;
-            }
-            let ctx = obj.get("context")?.as_object()?;
-            if !keys_match(ctx, &["project", "branch", "worktree", "title", "status"]) {
-                return None;
-            }
-            let label = |key: &str| {
-                ctx.get(key).and_then(Value::as_str).filter(|s| s.encode_utf16().count() <= 256).map(str::to_owned)
-            };
-            let status = match ctx.get("status")?.as_str()? {
-                "running" => "running",
-                "idle" => "idle",
-                "waiting_permission" => "waiting_permission",
-                "waiting_question" => "waiting_question",
-                _ => return None,
-            };
-            Some(LiveVoiceClientMessage::Start {
-                scope: LiveVoiceScope::Session(LiveVoiceContext {
-                    project: label("project")?,
-                    branch: label("branch")?,
-                    worktree: label("worktree")?,
-                    title: label("title")?,
-                    status,
-                }),
-            })
-        }
+        "start" => read_start(obj.clone()),
         "stop" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::Stop),
         "audio-end" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::AudioEnd),
         "audio" => {
@@ -319,7 +342,7 @@ pub fn read_client_message(obj: &Map<String, Value>) -> Option<LiveVoiceClientMe
             }
             let item_id = valid_identifier(obj.get("itemId"))?.to_owned();
             let content_index = json_u64_int(obj.get("contentIndex")).filter(|v| *v <= 32)? as u32;
-            let audio_end_ms = json_u64_int(obj.get("audioEndMs")).filter(|v| *v <= LIVE_VOICE_ABSOLUTE_MS)?;
+            let audio_end_ms = json_u64_int(obj.get("audioEndMs"))?;
             Some(LiveVoiceClientMessage::Truncate { item_id, content_index, audio_end_ms })
         }
         "tool-result" => {

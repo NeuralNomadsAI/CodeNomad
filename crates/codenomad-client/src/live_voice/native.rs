@@ -1,7 +1,10 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+/// A server that pings, every five seconds, is gone after this long without a frame.
+const SILENCE: Duration = Duration::from_secs(12);
 const WS_GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /// Minimal RFC 3174 SHA-1 used exclusively for the RFC 6455 `Sec-WebSocket-Accept` digest.
@@ -273,16 +276,14 @@ async fn run_socket(
     } else {
         request.header(reqwest::header::ORIGIN, origin)
     };
-    let response = match request
+    let request = request
         .header(reqwest::header::CONNECTION, "Upgrade")
         .header(reqwest::header::UPGRADE, "websocket")
         .header("Sec-WebSocket-Version", "13")
-        .header("Sec-WebSocket-Key", &ws_key)
-        .send()
-        .await
-    {
-        Ok(resp) => resp,
-        Err(_) => return LiveVoiceCloseReason::Connection,
+        .header("Sec-WebSocket-Key", &ws_key);
+    let establish = Duration::from_millis(LIVE_VOICE_ESTABLISH_MS);
+    let Ok(Ok(response)) = tokio::time::timeout(establish, request.send()).await else {
+        return LiveVoiceCloseReason::Connection;
     };
 
     if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
@@ -370,8 +371,18 @@ async fn run_socket(
 
     let mut fragment_buf = Vec::new();
     let mut in_fragment = false;
+    let mut pinged = false;
     let close_reason = loop {
-        match read_next_frame(&mut reader, &mut fragment_buf, &mut in_fragment).await {
+        let next = read_next_frame(&mut reader, &mut fragment_buf, &mut in_fragment);
+        let frame = if pinged {
+            match tokio::time::timeout(SILENCE, next).await {
+                Ok(frame) => frame,
+                Err(_) => break LiveVoiceCloseReason::Connection,
+            }
+        } else {
+            next.await
+        };
+        match frame {
             Ok(RawFrame::Text(text)) => {
                 let Some(parsed) = parse_server_message(engine, &text) else {
                     break LiveVoiceCloseReason::InvalidMessage;
@@ -386,6 +397,7 @@ async fn run_socket(
                 wake();
             }
             Ok(RawFrame::Ping(payload)) => {
+                pinged = true;
                 let _ = ctrl_tx.try_send(ControlOut::Pong(payload));
             }
             Ok(RawFrame::Pong) => {}
@@ -398,6 +410,6 @@ async fn run_socket(
         }
     };
     ctrl_tx.close();
-    let _ = tokio::time::timeout(std::time::Duration::from_millis(150), write_task).await;
+    let _ = tokio::time::timeout(Duration::from_millis(150), write_task).await;
     close_reason
 }
