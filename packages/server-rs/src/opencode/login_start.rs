@@ -52,7 +52,20 @@ const SERVER_SPEC: Spec = Spec {
     condition_path_exists: true,
 };
 
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static SERIAL: std::sync::LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
+
+async fn run_serialized<T: Send + 'static>(
+    lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    work: impl std::future::Future<Output = Result<T, Error>> + Send + 'static,
+) -> Result<T, Error> {
+    tokio::spawn(async move {
+        let _guard = lock.lock_owned().await;
+        work.await
+    })
+    .await
+    .map_err(|_| Error::from(Failure::Failed))?
+}
 
 #[derive(Clone)]
 struct Launch {
@@ -175,21 +188,15 @@ fn server_launch_locked(versions_dir: Option<&std::path::Path>) -> Result<Launch
     Ok(server_launch_for(command))
 }
 
-async fn acquire_stage_guard_async(include_existing_root: bool) -> Result<Option<appimage_stage::StageGuard>, Failure> {
+async fn acquire_stage_guard_async() -> Result<Option<appimage_stage::StageGuard>, Failure> {
     #[cfg(target_os = "linux")]
     {
-        tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(|| {
             let Ok(exe) = std::env::current_exe() else { return Ok(None) };
             let appdir = std::env::var_os("APPDIR");
             let xdg = std::env::var_os("XDG_DATA_HOME");
             let home = std::env::var_os("HOME");
-            if !appimage_stage::needs_stage_lock(
-                &exe,
-                appdir.as_deref(),
-                xdg.as_deref(),
-                home.as_deref(),
-                include_existing_root,
-            ) {
+            if !appimage_stage::needs_stage_lock(&exe, appdir.as_deref(), xdg.as_deref(), home.as_deref()) {
                 return Ok(None);
             }
             appimage_stage::StageGuard::acquire_default().map(Some).map_err(|err| {
@@ -202,16 +209,19 @@ async fn acquire_stage_guard_async(include_existing_root: bool) -> Result<Option
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = include_existing_root;
         Ok(None)
     }
 }
 
-async fn server_launch_locked_async(guard: Option<&appimage_stage::StageGuard>) -> Result<Launch, Failure> {
+fn server_launch_locked_async(
+    guard: Option<&appimage_stage::StageGuard>,
+) -> impl std::future::Future<Output = Result<Launch, Failure>> + Send + use<> {
     let versions_dir = guard.map(|g| g.versions_dir.clone());
-    tokio::task::spawn_blocking(move || server_launch_locked(versions_dir.as_deref()))
-        .await
-        .map_err(|_| Failure::Failed)?
+    async move {
+        tokio::task::spawn_blocking(move || server_launch_locked(versions_dir.as_deref()))
+            .await
+            .map_err(|_| Failure::Failed)?
+    }
 }
 
 async fn cleanup_locked_async(guard: Option<&appimage_stage::StageGuard>, active_command: Option<&str>) {
@@ -236,27 +246,42 @@ trait LoginOwner {
     async fn remove_owned(&self) -> Result<(), Failure>;
 }
 
-/// Returns `(server_installed, freshly_installed_launch)` so callers avoid redundant host probes/writes.
-async fn migrate_owners_async<O: LoginOwner, F: std::future::Future<Output = Result<Launch, Failure>>>(
+/// Migrates a legacy OpenCode entry to the server entry, releasing `guard` (after running
+/// `cleanup` on a fresh server install) before touching the unrelated legacy entry.
+async fn migrate_owners_async<
+    O: LoginOwner,
+    G,
+    F: std::future::Future<Output = Result<Launch, Failure>>,
+    C: std::future::Future<Output = ()>,
+>(
     legacy: &O,
     server: &O,
-    build_launch: impl FnOnce() -> F,
-) -> Result<(bool, Option<Launch>), Failure> {
+    guard: G,
+    build_launch: impl FnOnce(&G) -> F,
+    cleanup: impl FnOnce(G, String) -> C,
+) -> Result<(bool, bool), Failure> {
     if server.is_installed().await? {
+        drop(guard);
         if legacy.is_installed().await == Ok(true) {
             let _ = legacy.remove_owned().await;
         }
-        return Ok((true, None));
+        return Ok((true, false));
     }
     if legacy.is_installed().await != Ok(true) {
-        return Ok((false, None));
+        drop(guard);
+        return Ok((false, false));
     }
-    let Ok(launch) = build_launch().await else { return Ok((false, None)) };
+    let Ok(launch) = build_launch(&guard).await else {
+        drop(guard);
+        return Ok((false, false));
+    };
     if server.install_launch(&launch).await.is_ok() {
+        cleanup(guard, launch.command).await;
         let _ = legacy.remove_owned().await;
-        return Ok((true, Some(launch)));
+        return Ok((true, true));
     }
-    Ok((false, None))
+    drop(guard);
+    Ok((false, false))
 }
 
 #[cfg(test)]
@@ -265,39 +290,46 @@ async fn migrate_owners<O: LoginOwner>(
     server: &O,
     build_launch: impl FnOnce() -> Result<Launch, Failure>,
 ) -> Result<(bool, bool), Failure> {
-    let (installed, fresh) = migrate_owners_async(legacy, server, || std::future::ready(build_launch())).await?;
-    Ok((installed, fresh.is_some()))
+    migrate_owners_async(legacy, server, (), |()| std::future::ready(build_launch()), |(), _| std::future::ready(()))
+        .await
 }
 
 pub(super) async fn read() -> Result<Json<Value>, Error> {
     if crate::config::desktop_daemon() {
         let Some(server) = host_owner(SERVER_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
-        let _guard = SERIAL.lock().await;
-        let on = if let Some(legacy) = host_owner(OPENCODE_SPEC) {
-            if server.installed().await? {
-                if legacy.installed().await == Ok(true) {
-                    let _ = legacy.remove().await;
+        return run_serialized(SERIAL.clone(), async move {
+            let on = if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                if server.installed().await? {
+                    if legacy.installed().await == Ok(true) {
+                        let _ = legacy.remove().await;
+                    }
+                    true
+                } else if legacy.installed().await == Ok(true) {
+                    let stage_guard = acquire_stage_guard_async().await?;
+                    let (installed, _) = migrate_owners_async(
+                        &legacy,
+                        &server,
+                        stage_guard,
+                        |g| server_launch_locked_async(g.as_ref()),
+                        |g, cmd| async move {
+                            cleanup_locked_async(g.as_ref(), Some(&cmd)).await;
+                            drop(g);
+                        },
+                    )
+                    .await?;
+                    installed
+                } else {
+                    false
                 }
-                true
-            } else if legacy.installed().await == Ok(true) {
-                let stage_guard = acquire_stage_guard_async(false).await.ok().flatten();
-                let (installed, fresh) =
-                    migrate_owners_async(&legacy, &server, || server_launch_locked_async(stage_guard.as_ref())).await?;
-                if let Some(launch) = fresh {
-                    cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
-                }
-                installed
             } else {
-                false
-            }
-        } else {
-            server.installed().await?
-        };
-        return Ok(status(on));
+                server.installed().await?
+            };
+            Ok(status(on))
+        })
+        .await;
     }
     let Some(owner) = host_owner(OPENCODE_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
-    let _guard = SERIAL.lock().await;
-    Ok(status(owner.installed().await?))
+    run_serialized(SERIAL.clone(), async move { Ok(status(owner.installed().await?)) }).await
 }
 
 #[derive(Deserialize)]
@@ -315,45 +347,52 @@ pub(super) async fn set(
     if !app.auth.human(&principal) {
         return Err(error(Status::UNAUTHORIZED, "login-start-human-required"));
     }
+    let enabled = input.enabled;
     if crate::config::desktop_daemon() {
         let server = host_owner(SERVER_SPEC).ok_or(Failure::Unavailable)?;
-        let _guard = SERIAL.lock().await;
-        principal.live()?;
-        if input.enabled {
-            let stage_guard = acquire_stage_guard_async(false).await?;
-            let launch = server_launch_locked_async(stage_guard.as_ref()).await?;
-            server.install(&launch).await?;
-            cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
-            if let Some(legacy) = host_owner(OPENCODE_SPEC) {
-                let _ = legacy.remove().await;
+        return run_serialized(SERIAL.clone(), async move {
+            principal.live()?;
+            if enabled {
+                let stage_guard = acquire_stage_guard_async().await?;
+                let launch = server_launch_locked_async(stage_guard.as_ref()).await?;
+                server.install(&launch).await?;
+                cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
+                drop(stage_guard);
+                if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                    let _ = legacy.remove().await;
+                }
+            } else {
+                let stage_guard = acquire_stage_guard_async().await?;
+                server.remove().await?;
+                cleanup_locked_async(stage_guard.as_ref(), None).await;
+                drop(stage_guard);
+                if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                    legacy.remove().await?;
+                }
             }
-        } else {
-            let stage_guard = acquire_stage_guard_async(true).await?;
-            server.remove().await?;
-            cleanup_locked_async(stage_guard.as_ref(), None).await;
-            if let Some(legacy) = host_owner(OPENCODE_SPEC) {
-                legacy.remove().await?;
-            }
-        }
-        return Ok(status(server.installed().await?));
+            Ok(status(server.installed().await?))
+        })
+        .await;
     }
     let owner = host_owner(OPENCODE_SPEC).ok_or(Failure::Unavailable)?;
-    let _guard = SERIAL.lock().await;
-    principal.live()?;
-    if input.enabled {
-        let selected = selection(&app).await;
-        owner.install(&executable(&selected)?).await?;
-    } else {
-        owner.remove().await?;
-    }
-    Ok(status(owner.installed().await?))
+    run_serialized(SERIAL.clone(), async move {
+        principal.live()?;
+        if enabled {
+            let selected = selection(&app).await;
+            owner.install(&executable(&selected)?).await?;
+        } else {
+            owner.remove().await?;
+        }
+        Ok(status(owner.installed().await?))
+    })
+    .await
 }
 
 pub(crate) fn refresh(app: &Shared) {
     if crate::config::desktop_daemon() {
         let Some(server) = host_owner(SERVER_SPEC) else { return };
         tokio::spawn(async move {
-            let _guard = SERIAL.lock().await;
+            let _guard = SERIAL.clone().lock_owned().await;
             let legacy = host_owner(OPENCODE_SPEC);
             let server_on = server.installed().await == Ok(true);
             let legacy_on =
@@ -361,21 +400,31 @@ pub(crate) fn refresh(app: &Shared) {
             if !server_on && !legacy_on {
                 return;
             }
-            let Ok(stage_guard) = acquire_stage_guard_async(false).await else { return };
-            let (installed, fresh) = if let Some(legacy) = legacy {
-                migrate_owners_async(&legacy, &server, || server_launch_locked_async(stage_guard.as_ref()))
-                    .await
-                    .unwrap_or((false, None))
-            } else {
-                (server.installed().await == Ok(true), None)
-            };
-            if let Some(launch) = fresh {
-                cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
-            } else if installed
-                && let Ok(launch) = server_launch_locked_async(stage_guard.as_ref()).await
-                && server.install(&launch).await.is_ok()
-            {
-                cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
+            let Ok(stage_guard) = acquire_stage_guard_async().await else { return };
+            if server_on {
+                if let Ok(launch) = server_launch_locked_async(stage_guard.as_ref()).await
+                    && server.install(&launch).await.is_ok()
+                {
+                    cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
+                }
+                drop(stage_guard);
+                if let Some(legacy) = legacy
+                    && legacy.installed().await == Ok(true)
+                {
+                    let _ = legacy.remove().await;
+                }
+            } else if let Some(legacy) = legacy {
+                let _ = migrate_owners_async(
+                    &legacy,
+                    &server,
+                    stage_guard,
+                    |g| server_launch_locked_async(g.as_ref()),
+                    |g, cmd| async move {
+                        cleanup_locked_async(g.as_ref(), Some(&cmd)).await;
+                        drop(g);
+                    },
+                )
+                .await;
             }
         });
         return;
@@ -383,7 +432,7 @@ pub(crate) fn refresh(app: &Shared) {
     let Some(owner) = host_owner(OPENCODE_SPEC) else { return };
     let app = app.clone();
     tokio::spawn(async move {
-        let _guard = SERIAL.lock().await;
+        let _guard = SERIAL.clone().lock_owned().await;
         if owner.installed().await == Ok(true) {
             if let Ok(launch) = executable(&selection(&app).await) {
                 let _ = owner.install(&launch).await;
@@ -489,5 +538,107 @@ mod host_owner_tests {
         assert!(host_owner(SERVER_SPEC).is_none());
         let Json(state) = read().await.unwrap();
         assert_eq!(state, json!({"state":"unavailable"}));
+    }
+
+    #[tokio::test]
+    async fn client_disconnect_keeps_locks_held_until_detached_work_completes() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let root = crate::shared::test_dir("login-start-disconnect");
+        let xdg = root.join("xdg data");
+        let unit_file = root.join("codenomad-server-login.service");
+        let src1 = root.join("app1");
+        let src2 = root.join("app2");
+        for (dir, tag) in [(&src1, "v1"), (&src2, "v2")] {
+            std::fs::create_dir_all(dir.join("public")).unwrap();
+            std::fs::create_dir_all(dir.join("plugins").join("codenomad")).unwrap();
+            std::fs::write(dir.join("codenomad-rs"), format!("bin-{tag}")).unwrap();
+            std::fs::write(dir.join("public").join("index.html"), format!("<html>{tag}</html>")).unwrap();
+            std::fs::write(
+                dir.join("plugins").join("codenomad").join("plugin.mjs"),
+                format!("export default '{tag}';"),
+            )
+            .unwrap();
+        }
+
+        let serial = Arc::new(tokio::sync::Mutex::new(()));
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+
+        // Start a serialized request that holds SERIAL + StageGuard, then drop its future mid-flight.
+        let req = run_serialized(Arc::clone(&serial), {
+            let xdg = xdg.clone();
+            let src1_exe = src1.join("codenomad-rs");
+            let unit_file = unit_file.clone();
+            async move {
+                let guard = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5))
+                    .map_err(|_| Failure::Failed)?;
+                let staged1 =
+                    appimage_stage::stage_payload_in(&src1_exe, &guard.versions_dir).map_err(|_| Failure::Failed)?;
+                let _ = entered_tx.send(staged1.clone());
+                let _ = release_rx.await;
+                let s = staged1.to_string_lossy();
+                let cond = s.replace('%', "%%");
+                let exec = s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
+                std::fs::write(
+                    &unit_file,
+                    format!(
+                        "[Unit]\nDescription=CodeNomad: start CodeNomad server at login\nConditionPathExists={cond}\n\n[Service]\nExecStart=\"{exec}\" \"serve\"\n"
+                    ),
+                )
+                .map_err(|_| Failure::Failed)?;
+                let _ = appimage_stage::cleanup_unused_in(&guard.base, Some(&unit_file), Some(&staged1));
+                drop(guard);
+                let _ = done_tx.send(());
+                Ok(())
+            }
+        });
+        let mut req = Box::pin(req);
+        // Poll the request until the detached task has acquired both locks and reached the pause gate.
+        let staged1 = tokio::select! {
+            res = &mut req => panic!("request finished before pause: {res:?}"),
+            staged = entered_rx => staged.unwrap(),
+        };
+        // Simulate client disconnect: drop the request future while the detached task is mid-operation.
+        drop(req);
+
+        // Both SERIAL and the cross-process .stage.lock must stay held until the detached task completes.
+        assert!(serial.try_lock().is_err(), "SERIAL must remain held after request drop");
+        let lock_err = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_millis(80))
+            .err()
+            .expect(".stage.lock must remain held after request drop");
+        assert_eq!(lock_err.kind(), std::io::ErrorKind::TimedOut);
+
+        // A second concurrent operation waits on SERIAL + .stage.lock and then preserves v1 named by the unit.
+        let second = tokio::spawn({
+            let serial = Arc::clone(&serial);
+            let xdg = xdg.clone();
+            let src2_exe = src2.join("codenomad-rs");
+            let unit_file = unit_file.clone();
+            async move {
+                run_serialized(serial, async move {
+                    let guard =
+                        appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5))
+                            .map_err(|_| Failure::Failed)?;
+                    let staged2 = appimage_stage::stage_payload_in(&src2_exe, &guard.versions_dir)
+                        .map_err(|_| Failure::Failed)?;
+                    let _ = appimage_stage::cleanup_unused_in(&guard.base, Some(&unit_file), Some(&staged2));
+                    Ok(())
+                })
+                .await
+            }
+        });
+
+        // Release the first task and verify both complete cleanly with the unit's version intact.
+        let _ = release_tx.send(());
+        done_rx.await.unwrap();
+        second.await.unwrap().unwrap();
+        assert!(staged1.is_file(), "version named by the unit must survive");
+        assert!(staged1.parent().unwrap().join("public").join("index.html").is_file());
+        assert!(serial.try_lock().is_ok(), "SERIAL must be released once work finishes");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

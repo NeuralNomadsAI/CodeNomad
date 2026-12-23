@@ -311,3 +311,12 @@ fn old_appimage_bin_systemd_unit_file_rewrites_on_disk_and_rejects_foreign_units
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn systemd_unit_round_trips_special_characters_and_spaces() {
+    let command = "/home/my user/Code & $files%\"\\dir/CodeNomad/server/versions/v-1234/codenomad-rs";
+    let launch = super::server_launch_for(command);
+    let unit = unit_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
+    let parsed = super::appimage_stage::parse_owned_unit_exe(&unit);
+    assert_eq!(parsed.as_deref(), Some(std::path::Path::new(command)));
+}

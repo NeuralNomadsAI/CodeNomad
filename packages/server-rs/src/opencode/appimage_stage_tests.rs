@@ -170,6 +170,42 @@ fn repairs_corruption_in_binary_public_or_plugins_unless_in_use() {
     stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
     assert_eq!(fs::read_to_string(&plugin).unwrap(), "export default 1;");
 
+    // 4. Re-check is_in_use right before rename away: becomes busy after staging temp copy.
+    fs::write(&plugin, b"corrupt-again").unwrap();
+    let checks = std::cell::Cell::new(0u32);
+    let err = stage_payload_locked_with(&exe, &guard.versions_dir, |p| {
+        if p == version_dir {
+            let n = checks.get();
+            checks.set(n + 1);
+            return n >= 1;
+        }
+        false
+    });
+    assert!(err.is_err());
+    assert_eq!(fs::read_to_string(&plugin).unwrap(), "corrupt-again");
+
+    // 5. Re-check is_in_use before deleting renamed .broken-* folder: keep .broken-* while in use.
+    stage_payload_locked_with(&exe, &guard.versions_dir, |p| {
+        p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BROKEN_DIR_PREFIX))
+    })
+    .unwrap();
+    assert_eq!(fs::read_to_string(&plugin).unwrap(), "export default 1;");
+    assert!(
+        fs::read_dir(&guard.versions_dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(BROKEN_DIR_PREFIX)),
+        "busy .broken-* directory must not be deleted while in use"
+    );
+    // Once idle, a subsequent staging pass cleans the leftover .broken-* directory.
+    stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    assert!(
+        !fs::read_dir(&guard.versions_dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(BROKEN_DIR_PREFIX))
+    );
+
     drop(guard);
     let _ = fs::remove_dir_all(&root);
 }
@@ -233,7 +269,57 @@ fn cleanup_respects_unit_referenced_version_running_servers_and_foreign_files() 
     assert!(foreign_dir.is_dir());
     assert!(foreign_bin.is_file());
 
+    // Running version and running legacy binary both survive cleanup even when not named by the unit.
+    let staged1_running = stage_payload_locked_with(&exe1, &guard.versions_dir, |_| false).unwrap();
+    let v1_running_dir = staged1_running.parent().unwrap().to_path_buf();
+    fs::write(&legacy_bin, b"old-bin-running").unwrap();
+    cleanup_unused_locked_with(&guard.base, Some(&unit_file), Some(&staged2), |p| {
+        p == v1_running_dir || p == legacy_bin
+    })
+    .unwrap();
+    assert!(v1_running_dir.is_dir(), "running version must survive cleanup");
+    assert!(legacy_bin.is_file(), "running legacy binary must survive cleanup");
+
+    // Cleanup with no unit file removes all idle versions and legacy binary, keeping foreign files.
+    let missing_unit = root.join("missing.service");
+    cleanup_unused_locked_with(&guard.base, Some(&missing_unit), None, |_| false).unwrap();
+    assert!(!v1_running_dir.exists());
+    assert!(!v2_dir.exists());
+    assert!(!legacy_bin.exists());
+    assert!(foreign_dir.is_dir());
+    assert!(foreign_bin.is_file());
+
     drop(guard);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn lock_selection_covers_staged_exe_without_appdir_and_existing_server_root() {
+    let root = crate::shared::test_dir("appimage-stage-lock-select");
+    let src = root.join("app");
+    let xdg = root.join("xdg with spaces");
+    let fresh_xdg = root.join("fresh-xdg");
+    let pkg_exe = root.join("usr").join("bin").join(SERVER_BIN_NAME);
+    fs::create_dir_all(pkg_exe.parent().unwrap()).unwrap();
+    fs::write(&pkg_exe, b"pkg-bin").unwrap();
+    fs::create_dir_all(&fresh_xdg).unwrap();
+
+    // Pure non-AppImage install without CodeNomad/server does NOT take the lock or create anything.
+    assert!(!needs_stage_lock(&pkg_exe, None, Some(fresh_xdg.as_os_str()), None));
+    assert!(!fresh_xdg.join("CodeNomad").exists());
+
+    // Stage a payload into an XDG path containing spaces.
+    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
+    let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
+    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+    drop(guard);
+
+    // Staged server running without APPDIR takes the lock.
+    assert!(is_staged_exe(&staged, Some(xdg.as_os_str()), None));
+    assert!(needs_stage_lock(&staged, None, Some(xdg.as_os_str()), None));
+    // Package install moving away from AppImage takes the lock because CodeNomad/server exists.
+    assert!(needs_stage_lock(&pkg_exe, None, Some(xdg.as_os_str()), None));
+
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -270,13 +356,13 @@ fn concurrent_staging_and_lock_timeout_behave_safely() {
 }
 
 #[test]
-fn refuses_symlinked_targets_and_canonicalizes_symlinked_home() {
+fn linked_container_folders_work_and_nothing_behind_a_link_is_deleted() {
     let root = crate::shared::test_dir("appimage-stage-symlinks");
     let src = root.join("app");
     #[cfg_attr(not(unix), allow(unused_variables))]
     let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
 
-    // Regular file at CodeNomad/server is refused.
+    // Regular file at CodeNomad/server cannot hold a directory.
     let blocked_file = root.join("xdg-file");
     fs::create_dir_all(blocked_file.join("CodeNomad")).unwrap();
     fs::write(blocked_file.join("CodeNomad").join("server"), b"not-a-dir").unwrap();
@@ -285,10 +371,8 @@ fn refuses_symlinked_targets_and_canonicalizes_symlinked_home() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
-        let decoy = root.join("decoy");
-        fs::create_dir_all(&decoy).unwrap();
 
-        // Symlinked HOME (e.g. /home -> /var/home) canonicalizes cleanly while staging succeeds.
+        // 1. Symlinked HOME (e.g. /home -> /var/home) canonicalizes cleanly while staging succeeds.
         let real_home = root.join("var-home").join("u");
         let link_home = root.join("home-link");
         fs::create_dir_all(&real_home).unwrap();
@@ -301,28 +385,66 @@ fn refuses_symlinked_targets_and_canonicalizes_symlinked_home() {
         assert!(proc_exe_matches_target(&staged, staged.parent().unwrap()));
         drop(guard);
 
-        // Symlinked CodeNomad/server directory is refused.
-        let sym_server = root.join("xdg-sym-server");
-        fs::create_dir_all(sym_server.join("CodeNomad")).unwrap();
-        symlink(&decoy, sym_server.join("CodeNomad").join("server")).unwrap();
-        assert!(StageGuard::acquire(Some(sym_server.as_os_str()), None, LOCK_TIMEOUT).is_err());
+        // 2. Symlinked CodeNomad, CodeNomad/server, and CodeNomad/server/versions folders all work
+        //    (e.g. user moved data onto another disk via a symlink) and resolve to canonical paths.
+        for (label, level) in [("app", 0usize), ("server", 1), ("versions", 2)] {
+            let xdg = root.join(format!("xdg-link-{label}"));
+            let target_disk = root.join(format!("other-disk-{label}"));
+            fs::create_dir_all(&target_disk).unwrap();
+            match level {
+                0 => {
+                    fs::create_dir_all(&xdg).unwrap();
+                    symlink(&target_disk, xdg.join("CodeNomad")).unwrap();
+                }
+                1 => {
+                    fs::create_dir_all(xdg.join("CodeNomad")).unwrap();
+                    symlink(&target_disk, xdg.join("CodeNomad").join("server")).unwrap();
+                }
+                _ => {
+                    fs::create_dir_all(xdg.join("CodeNomad").join("server")).unwrap();
+                    symlink(&target_disk, xdg.join("CodeNomad").join("server").join("versions")).unwrap();
+                }
+            }
+            let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
+            let staged = stage_payload_locked_with(&exe, &guard.versions_dir, |_| false).unwrap();
+            let canonical_disk = dunce::canonicalize(&target_disk).unwrap();
+            assert!(staged.starts_with(&canonical_disk), "{label} symlink must resolve to real disk");
+            assert!(is_staged_exe(&staged, Some(xdg.as_os_str()), None));
+            assert!(needs_stage_lock(Path::new("/usr/bin/codenomad-rs"), None, Some(xdg.as_os_str()), None));
+            // Cleanup through the linked container deletes unused real versions on the real disk.
+            cleanup_unused_locked_with(&guard.base, None, None, |_| false).unwrap();
+            assert!(!staged.exists());
+            drop(guard);
+        }
 
-        // Symlinked versions/<key> target is refused.
+        // 3. Symlink where v-<hash> is expected: replace the link itself, never what it points to.
         let payload = PayloadManifest::inspect(&exe).unwrap();
-        let sym_version = root.join("xdg-sym-version");
-        let guard_v = StageGuard::acquire(Some(sym_version.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-        symlink(&decoy, guard_v.versions_dir.join(&payload.version_key)).unwrap();
-        assert!(stage_payload_locked_with(&exe, &guard_v.versions_dir, |_| false).is_err());
-        drop(guard_v);
+        let xdg_v = root.join("xdg-link-version");
+        let decoy = root.join("decoy-keep");
+        let decoy_file = decoy.join("important.txt");
+        fs::create_dir_all(&decoy).unwrap();
+        fs::write(&decoy_file, b"keep-my-data").unwrap();
 
-        // Symlinked .stage.lock is refused.
-        let sym_lock = root.join("xdg-sym-lock");
-        let s_dir = sym_lock.join("CodeNomad").join("server");
-        fs::create_dir_all(&s_dir).unwrap();
-        let decoy_file = root.join("decoy-lock");
-        fs::write(&decoy_file, b"").unwrap();
-        symlink(&decoy_file, s_dir.join(STAGE_LOCK)).unwrap();
-        assert!(StageGuard::acquire(Some(sym_lock.as_os_str()), None, LOCK_TIMEOUT).is_err());
+        let guard_v = StageGuard::acquire(Some(xdg_v.as_os_str()), None, LOCK_TIMEOUT).unwrap();
+        let target_slot = guard_v.versions_dir.join(&payload.version_key);
+        symlink(&decoy, &target_slot).unwrap();
+        let staged_v = stage_payload_locked_with(&exe, &guard_v.versions_dir, |_| false).unwrap();
+        assert_eq!(staged_v, target_slot.join(SERVER_BIN_NAME));
+        assert!(!fs::symlink_metadata(&target_slot).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&decoy_file).unwrap(), b"keep-my-data");
+
+        // 4. Cleanup never deletes through symlinks placed inside versions/ or bin/.
+        symlink(&decoy, guard_v.versions_dir.join("v-linked-old")).unwrap();
+        symlink(&decoy, guard_v.versions_dir.join(".tmp-linked")).unwrap();
+        symlink(&decoy, guard_v.versions_dir.join(".broken-linked")).unwrap();
+        let bin_dir = guard_v.base.join("CodeNomad").join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        symlink(&decoy_file, bin_dir.join(SERVER_BIN_NAME)).unwrap();
+        cleanup_unused_locked_with(&guard_v.base, None, Some(&staged_v), |_| false).unwrap();
+        assert_eq!(fs::read(&decoy_file).unwrap(), b"keep-my-data");
+        assert!(fs::symlink_metadata(guard_v.versions_dir.join("v-linked-old")).is_ok());
+        assert!(fs::symlink_metadata(bin_dir.join(SERVER_BIN_NAME)).is_ok());
+        drop(guard_v);
     }
 
     let _ = fs::remove_dir_all(&root);

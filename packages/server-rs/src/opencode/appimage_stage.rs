@@ -23,7 +23,7 @@ const STAGE_LOCK: &str = ".stage.lock";
 const VERSION_DIR_PREFIX: &str = "v-";
 const TEMP_DIR_PREFIX: &str = ".tmp-";
 const BROKEN_DIR_PREFIX: &str = ".broken-";
-const LOCK_TIMEOUT: Duration = Duration::from_secs(15);
+const LOCK_TIMEOUT: Duration = Duration::from_secs(45);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const SERVER_UNIT_DESCRIPTION: &str = "Description=CodeNomad: start CodeNomad server at login\n";
 
@@ -43,12 +43,9 @@ impl StageGuard {
 
     pub(super) fn acquire(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>, timeout: Duration) -> io::Result<Self> {
         let base = xdg_data_root(xdg_data_home, home, true)?;
-        let app_dir = base.join("CodeNomad");
-        ensure_dir(&app_dir, false)?;
-        let server_dir = app_dir.join("server");
-        ensure_dir(&server_dir, true)?;
-        let versions_dir = server_dir.join("versions");
-        ensure_dir(&versions_dir, true)?;
+        let app_dir = ensure_container_dir(&base.join("CodeNomad"), false)?;
+        let server_dir = ensure_container_dir(&app_dir.join("server"), true)?;
+        let versions_dir = ensure_container_dir(&server_dir.join("versions"), true)?;
         let file = acquire_stage_lock(&server_dir, timeout)?;
         Ok(Self { _file: file, base, versions_dir })
     }
@@ -85,30 +82,28 @@ pub(super) fn is_appimage_exe(exe: &Path, appdir_env: Option<&OsStr>) -> bool {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn is_staged_exe(exe: &Path, xdg_data_home: Option<&OsStr>, home: Option<&OsStr>) -> bool {
     let Ok(base) = xdg_data_root(xdg_data_home, home, false) else { return false };
+    let Ok(versions_dir) = dunce::canonicalize(base.join("CodeNomad").join("server").join("versions")) else {
+        return false;
+    };
     let canonical_exe = dunce::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
-    let versions_dir = base.join("CodeNomad").join("server").join("versions");
     canonical_exe.file_name() == Some(OsStr::new(SERVER_BIN_NAME))
         && canonical_exe.parent().and_then(Path::parent) == Some(versions_dir.as_path())
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn needs_stage_lock(
-    exe: &Path,
-    appdir: Option<&OsStr>,
-    xdg: Option<&OsStr>,
-    home: Option<&OsStr>,
-    include_existing_root: bool,
-) -> bool {
+pub(super) fn needs_stage_lock(exe: &Path, appdir: Option<&OsStr>, xdg: Option<&OsStr>, home: Option<&OsStr>) -> bool {
     is_appimage_exe(exe, appdir)
         || is_staged_exe(exe, xdg, home)
-        || (include_existing_root
-            && xdg_data_root(xdg, home, false).is_ok_and(|b| is_plain_dir(&b.join("CodeNomad").join("server"))))
+        || xdg_data_root(xdg, home, false).is_ok_and(|b| b.join("CodeNomad").join("server").is_dir())
+}
+
+fn abs_env_path(value: Option<&OsStr>) -> Option<PathBuf> {
+    value.filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn default_systemd_unit_file(home: Option<&OsStr>, unit_name: &str) -> Option<PathBuf> {
-    let home = home.filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute())?;
-    Some(home.join(".config").join("systemd").join("user").join(unit_name))
+    Some(abs_env_path(home)?.join(".config").join("systemd").join("user").join(unit_name))
 }
 
 fn is_plain_dir(path: &Path) -> bool {
@@ -120,16 +115,8 @@ fn is_plain_file(path: &Path) -> bool {
 }
 
 fn xdg_data_root(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>, create: bool) -> io::Result<PathBuf> {
-    let raw = xdg_data_home
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            home.filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|h| h.join(".local").join("share"))
-        })
+    let raw = abs_env_path(xdg_data_home)
+        .or_else(|| abs_env_path(home).map(|h| h.join(".local").join("share")))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG data directory unavailable"))?;
     if create {
         fs::create_dir_all(&raw)?;
@@ -252,6 +239,15 @@ fn set_mode(path: &Path, mode: u32) {
     let _ = (path, mode);
 }
 
+fn ensure_container_dir(path: &Path, enforce_private: bool) -> io::Result<PathBuf> {
+    fs::create_dir_all(path)?;
+    let canonical = dunce::canonicalize(path)?;
+    if enforce_private {
+        set_mode(&canonical, 0o700);
+    }
+    Ok(canonical)
+}
+
 fn ensure_dir(path: &Path, enforce_private: bool) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {
@@ -299,17 +295,6 @@ fn acquire_stage_lock(server_dir: &Path, timeout: Duration) -> io::Result<File> 
             Err(TryLockError::Error(err)) => return Err(err),
         }
     }
-}
-
-fn contains_any_symlink(dir: &Path) -> io::Result<bool> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let meta = fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() || (meta.is_dir() && contains_any_symlink(&path)?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn is_complete_staged_payload(dir: &Path, expected_fingerprint: &str) -> bool {
@@ -372,7 +357,7 @@ fn populate_temp_dir(tmp_dir: &Path, payload: &PayloadManifest) -> io::Result<()
     sync_dir(tmp_dir)
 }
 
-fn remove_stale_temp_entries(versions_dir: &Path) {
+fn remove_stale_temp_entries(versions_dir: &Path, is_in_use: &impl Fn(&Path) -> bool) {
     let Ok(entries) = fs::read_dir(versions_dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -383,6 +368,7 @@ fn remove_stale_temp_entries(versions_dir: &Path) {
         let path = entry.path();
         if let Ok(meta) = fs::symlink_metadata(&path)
             && !meta.file_type().is_symlink()
+            && !is_in_use(&path)
         {
             let _ = if meta.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
         }
@@ -395,15 +381,12 @@ fn stage_payload_locked_with(
     is_in_use: impl Fn(&Path) -> bool,
 ) -> io::Result<PathBuf> {
     let payload = PayloadManifest::inspect(exe)?;
-    ensure_dir(versions_dir, true)?;
-    remove_stale_temp_entries(versions_dir);
+    let versions_dir = ensure_container_dir(versions_dir, true)?;
+    remove_stale_temp_entries(&versions_dir, &is_in_use);
 
     let target_dir = versions_dir.join(&payload.version_key);
-    let mut replace_incomplete = false;
-    match fs::symlink_metadata(&target_dir) {
-        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() || contains_any_symlink(&target_dir)? => {
-            return Err(io::Error::other("Refusing symlink or invalid staged version target"));
-        }
+    let replace_existing = match fs::symlink_metadata(&target_dir) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => Some(false),
         Ok(_) if is_complete_staged_payload(&target_dir, &payload.fingerprint) => {
             set_mode(&target_dir, 0o700);
             let staged_bin = target_dir.join(SERVER_BIN_NAME);
@@ -413,21 +396,28 @@ fn stage_payload_locked_with(
         Ok(_) if is_in_use(&target_dir) => {
             return Err(io::Error::other("Incomplete staged version is currently in use"));
         }
-        Ok(_) => replace_incomplete = true,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
-    }
+    };
 
     let tmp_dir = versions_dir.join(format!("{TEMP_DIR_PREFIX}{}", uuid::Uuid::new_v4()));
     let published = populate_temp_dir(&tmp_dir, &payload).and_then(|()| {
-        if !replace_incomplete {
+        let Some(is_dir) = replace_existing else {
             return fs::rename(&tmp_dir, &target_dir);
+        };
+        if is_dir && is_in_use(&target_dir) {
+            return Err(io::Error::other("Incomplete staged version is currently in use"));
         }
         let broken = versions_dir.join(format!("{BROKEN_DIR_PREFIX}{}", uuid::Uuid::new_v4()));
         fs::rename(&target_dir, &broken)?;
         match fs::rename(&tmp_dir, &target_dir) {
             Ok(()) => {
-                let _ = fs::remove_dir_all(&broken);
+                if !is_dir {
+                    let _ = fs::remove_file(&broken).or_else(|_| fs::remove_dir(&broken));
+                } else if !is_in_use(&broken) {
+                    let _ = fs::remove_dir_all(&broken);
+                }
                 Ok(())
             }
             Err(err) => {
@@ -441,17 +431,18 @@ fn stage_payload_locked_with(
         return Err(err);
     }
 
-    let _ = sync_dir(versions_dir);
+    let _ = sync_dir(&versions_dir);
     Ok(target_dir.join(SERVER_BIN_NAME))
 }
 
-fn parse_systemd_first_word(value: &str, allow_quotes: bool, unescape_dollar: bool) -> Option<PathBuf> {
+fn is_systemd_abs_path(raw: &str) -> bool {
+    Path::new(raw).is_absolute() || (cfg!(windows) && raw.starts_with('/'))
+}
+
+fn parse_systemd_exec_start(value: &str) -> Option<PathBuf> {
     let trimmed = value.trim_start();
-    let (quoted, mut chars) = match trimmed.strip_prefix('"') {
-        Some(rest) if allow_quotes => (true, rest.chars()),
-        _ => (false, trimmed.chars()),
-    };
-    let (mut out, mut closed) = (String::new(), !quoted);
+    let (quoted, rest) = trimmed.strip_prefix('"').map_or((false, trimmed), |r| (true, r));
+    let (mut out, mut chars, mut closed) = (String::with_capacity(rest.len()), rest.chars(), !quoted);
     while let Some(ch) = chars.next() {
         match ch {
             '"' if quoted => {
@@ -461,28 +452,38 @@ fn parse_systemd_first_word(value: &str, allow_quotes: bool, unescape_dollar: bo
             c if !quoted && c.is_whitespace() => break,
             '\\' if quoted => out.push(chars.next()?),
             '%' if chars.next() == Some('%') => out.push('%'),
-            '%' => return None,
-            '$' if unescape_dollar && chars.next() == Some('$') => out.push('$'),
-            '$' if unescape_dollar => return None,
+            '$' if chars.next() == Some('$') => out.push('$'),
+            '%' | '$' => return None,
             other => out.push(other),
         }
     }
-    let path = PathBuf::from(out);
-    (closed && path.is_absolute()).then_some(path)
+    (closed && is_systemd_abs_path(&out)).then(|| PathBuf::from(out))
 }
 
-fn parse_owned_unit_exe(text: &str) -> Option<PathBuf> {
+fn parse_systemd_condition_path(value: &str) -> Option<PathBuf> {
+    let (mut out, mut chars) = (String::with_capacity(value.len()), value.chars());
+    while let Some(ch) = chars.next() {
+        match ch {
+            '%' if chars.next() == Some('%') => out.push('%'),
+            '%' => return None,
+            other => out.push(other),
+        }
+    }
+    is_systemd_abs_path(&out).then(|| PathBuf::from(out))
+}
+
+pub(super) fn parse_owned_unit_exe(text: &str) -> Option<PathBuf> {
     if !text.contains(SERVER_UNIT_DESCRIPTION) {
         return None;
     }
     let (mut exec_path, mut cond_path) = (None, None);
     for line in text.lines() {
         if let Some(val) = line.strip_prefix("ExecStart=") {
-            if exec_path.replace(parse_systemd_first_word(val, true, true)?).is_some() {
+            if exec_path.replace(parse_systemd_exec_start(val)?).is_some() {
                 return None;
             }
         } else if let Some(val) = line.strip_prefix("ConditionPathExists=")
-            && cond_path.replace(parse_systemd_first_word(val.trim(), false, false)?).is_some()
+            && cond_path.replace(parse_systemd_condition_path(val)?).is_some()
         {
             return None;
         }
@@ -531,14 +532,17 @@ fn cleanup_unused_locked_with(
     if let Some(active) = active_exe {
         keep_exes.extend(canonical_path_variants(active));
     }
-    let app_dir = base.join("CodeNomad");
-    if !is_plain_dir(&app_dir) {
+    let Ok(app_dir) = dunce::canonicalize(base.join("CodeNomad")) else {
+        return Ok(());
+    };
+    if !app_dir.is_dir() {
         return Ok(());
     }
 
-    let versions_dir = app_dir.join("server").join("versions");
-    if is_plain_dir(&versions_dir) {
-        remove_stale_temp_entries(&versions_dir);
+    if let Ok(versions_dir) = dunce::canonicalize(app_dir.join("server").join("versions"))
+        && versions_dir.is_dir()
+    {
+        remove_stale_temp_entries(&versions_dir, &is_in_use);
         for entry in fs::read_dir(&versions_dir)?.flatten() {
             if !entry.file_name().to_string_lossy().starts_with(VERSION_DIR_PREFIX) {
                 continue;
