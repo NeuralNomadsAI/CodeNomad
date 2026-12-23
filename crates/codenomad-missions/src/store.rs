@@ -2,6 +2,7 @@
 mod plan;
 
 use crate::model::*;
+use crate::playbook::opening;
 use crate::turn::message_id;
 use plan::{check_links, read_plan, revise};
 use rusqlite::{
@@ -70,10 +71,11 @@ impl Store {
         let tx = self.write()?;
         let id = new_id(&tx, "msn")?;
         tx.execute(
-            "INSERT INTO mission (id, project, parent, title, objective, notes, playbook, session, status, created, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+            "INSERT INTO mission (id, project, parent, title, objective, notes, playbook, profiles, directory, session, status, created, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
             params![
-                id, new.project, new.parent, new.title, new.objective, new.notes, new.playbook, new.session,
+                id, new.project, new.parent, new.title, new.objective, new.notes, new.playbook,
+                serde_json::to_string(&new.profiles)?, new.directory, new.session,
                 tag(&Status::Draft)?, now
             ],
         )?;
@@ -151,9 +153,10 @@ impl Store {
             "SELECT mission.id, pass.id, mission.session, (
                SELECT count(*) FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL AND prepared > max(
                  coalesce(resumed, pass.started),
-                 (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt WHERE attempt.pass = pass.id)))
+                 (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt WHERE attempt.pass = pass.id))),
+               EXISTS (SELECT 1 FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL)
              FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
-             WHERE mission.status = ?1 AND mission.session IS NOT NULL ORDER BY pass.started, pass.id",
+             WHERE mission.status = ?1 ORDER BY pass.started, pass.id",
         )?;
         let running = statement.query_map([tag(&Status::Running)?], |r| {
             Ok(Running {
@@ -161,6 +164,7 @@ impl Store {
                 pass: r.get(1)?,
                 session: r.get(2)?,
                 stalled: r.get(3)?,
+                opened: r.get(4)?,
             })
         })?;
         Ok(running.collect::<rusqlite::Result<_>>()?)
@@ -306,13 +310,61 @@ impl Store {
             "UPDATE pass SET paused = NULL, resumed = ?2 WHERE id = ?1",
             params![pass, now],
         )?;
-        if let Some(owed) = owed {
+        // A coordinator that never received its opening still gets that first.
+        let opened = "SELECT EXISTS (SELECT 1 FROM turn WHERE pass = ?1 AND sent IS NOT NULL)";
+        if let Some(owed) = owed
+            && tx.query_row(opened, [pass], |r| r.get(0))?
+        {
             save_turn(&tx, pass, owed, now)?;
         }
         let mission = read_mission(&tx, &open.mission)?;
         tx.commit()?;
         Ok(mission)
     }
+
+    /// Gives the Mission the conversation created for this pass, unless it already has one.
+    pub fn give_session(&mut self, pass: &str, session: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE mission SET session = ?2 WHERE session IS NULL AND id = (SELECT mission FROM pass WHERE id = ?1)",
+            [pass, session],
+        )?;
+        Ok(())
+    }
+
+    /// Saves the first turn of a pass, or returns the one already saved: its answer may have been lost, and the
+    /// conversation may have moved on since.
+    pub fn prepare_opening(
+        &mut self,
+        pass: &str,
+        session: &str,
+        stop: &str,
+        now: i64,
+    ) -> Result<Turn> {
+        let tx = self.write()?;
+        let open = running_pass(&tx, pass)?;
+        let saved = tx
+            .query_row(&format!("{TURN} WHERE pass = ?1"), [pass], turn)
+            .optional()?;
+        let saved = match saved {
+            Some(saved) => saved,
+            None => {
+                let mission = read_mission(&tx, &open.mission)?;
+                let text = opening(
+                    &mission,
+                    (open.trigger.kind != "manual").then_some(&open.trigger.kind),
+                );
+                let owed = Owed {
+                    session,
+                    stop,
+                    text: &text,
+                };
+                save_turn(&tx, pass, &owed, now)?
+            }
+        };
+        tx.commit()?;
+        Ok(saved)
+    }
+
     /// Starts an attempt at a step of the current plan, unless the Mission still has one open for this step or its
     /// effect may already have happened, in any pass.
     pub fn start_attempt(
@@ -444,7 +496,7 @@ fn version(db: &Connection) -> Result<i64> {
 
 fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
     db.query_row(
-        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated
+        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated, profiles, directory
          FROM mission WHERE id = ?1",
         [id],
         |r| {
@@ -461,6 +513,8 @@ fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
                 plan: r.get(9)?,
                 created: r.get(10)?,
                 updated: r.get(11)?,
+                profiles: json(r, 12)?,
+                directory: r.get(13)?,
             })
         },
     )

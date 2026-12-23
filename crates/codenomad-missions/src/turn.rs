@@ -73,11 +73,19 @@ pub fn continue_text(stalled: i64) -> &'static str {
 
 /// Derived from the observed stop: whoever sees the same stop, before or after a crash, sends the same message.
 pub(crate) fn message_id(pass: &str, stop: &str) -> String {
-    let digest = Sha256::digest(format!("{pass}:{stop}"));
-    let hex: String = digest
+    format!("msg_{}", digest(&format!("{pass}:{stop}")))
+}
+
+/// The conversation created for a pass. OpenCode returns the existing one when asked for the same ID again.
+pub fn session_id(pass: &str) -> String {
+    format!("ses_{}", digest(pass))
+}
+
+fn digest(text: &str) -> String {
+    let digest = Sha256::digest(text);
+    digest
         .iter()
         .take(13)
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("msg_{hex}")
+        .collect()
 }

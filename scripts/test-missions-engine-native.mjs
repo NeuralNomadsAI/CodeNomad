@@ -69,7 +69,6 @@ await withCodenomadRs({
     return { role: "assistant", content: `Turn ${calls.get(mode)}` }
   },
 }, async fixture => {
-  const location = { directory: fixture.root }
   const data = path.join(fixture.root, "identity.data")
   mkdirSync(data, { recursive: true })
   const db = new Database(path.join(data, "missions.sqlite"), { create: true })
@@ -80,14 +79,14 @@ await withCodenomadRs({
   assert.equal(backend.data, data)
   await backend.openWorkspace()
   const start = async mode => {
-    const session = await fixture.client.session.create({ location, model })
-    await fixture.client.session.prompt({ sessionID: session.id, text: `MODE_${mode}_END` })
     const now = Date.now()
-    db.query(`INSERT INTO mission (id, project, title, objective, notes, playbook, session, status, created, updated)
-      VALUES (?1, 'p', ?1, '', '', '', ?2, 'running', ?3, ?3)`).run(`msn_${mode}`, session.id, now)
+    db.query(`INSERT INTO mission (id, project, title, objective, notes, playbook, profiles, directory, status, created, updated)
+      VALUES (?1, 'p', ?1, ?2, '', '', ?3, ?4, 'running', ?5, ?5)`)
+      .run(`msn_${mode}`, `MODE_${mode}_END`, JSON.stringify({ coordinator: { model } }), fixture.root, now)
     db.query("INSERT INTO pass (id, mission, number, trigger_kind, started) VALUES (?1, ?2, 1, 'manual', ?3)")
       .run(`run_${mode}`, `msn_${mode}`, now)
-    return session.id
+    const session = () => db.query("SELECT session FROM mission WHERE id = ?1").get(`msn_${mode}`).session
+    return mode === "KILL" ? session : await until(session, "the conversation", 30_000, fixture.signal)
   }
   const paused = mode => db.query("SELECT paused FROM pass WHERE id = ?1").get(`run_${mode}`).paused
   const turns = async sessionID => (await (await fixture.fetchNative(
@@ -112,7 +111,9 @@ await withCodenomadRs({
   }
   if (dead) await restart()
   killOnSend = 0
-  const delivered = await turns(killed)
+  const delivered = await turns(killed())
+  const sessions = (await (await fixture.fetchNative("/api/session?limit=100")).json()).data
+  assert.equal(sessions.filter(session => session.title === "msn_KILL").length, 1, "One conversation per launch")
   const unconfirmed = db.query("SELECT count(*) AS n FROM turn WHERE pass = 'run_KILL' AND sent IS NULL").get().n
   assert.equal(paused("KILL"), "stalled")
   assert.equal(sendKills, 2, "Expected both in-flight send kills to fire")
@@ -120,7 +121,8 @@ await withCodenomadRs({
   // A turn whose answer was lost stays unconfirmed and does not count as stalled.
   assert(unconfirmed <= sendKills + kills, `${unconfirmed} unconfirmed after ${sendKills + kills} kills`)
   assert(delivered.length >= 5 && delivered.length <= 5 + unconfirmed, `${delivered.length} turns (${unconfirmed} unconfirmed)`)
-  assert.equal(calls.get("KILL"), delivered.length + 1, "One model call per turn, plus the first prompt")
+  assert.equal(calls.get("KILL"), delivered.length, "One model call per turn")
+  assert.equal(delivered.filter(turn => turn.text.includes("MODE_KILL_END")).length, 1, "One opening")
   assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => "msn_KILL"))
   console.log(`PASS ${kills} random kills and ${sendKills} during a send: ${sends} sends, ${delivered.length} turns, none lost or repeated`)
 
@@ -148,8 +150,8 @@ await withCodenomadRs({
   const failed = await start("FAIL")
   await until(() => paused("STOP") && paused("FAIL"), "both pauses", 30_000, fixture.signal)
   assert.deepEqual([paused("STOP"), paused("FAIL")], ["interrupted", "failed"])
-  assert.deepEqual([await turns(interrupted), await turns(failed)], [[], []])
-  console.log("PASS an interrupted or failed agent pauses its Mission and gets no turn")
+  assert.deepEqual([(await turns(interrupted)).length, (await turns(failed)).length], [1, 1])
+  console.log("PASS an interrupted or failed agent pauses its Mission and gets no other turn")
   } finally {
     killOnSend = 0
     try {

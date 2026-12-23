@@ -1,5 +1,5 @@
 //! What a coordinator and its subagents are told, from the playbooks shared with the plugin.
-use crate::model::{Mission, Step, StepKind};
+use crate::model::{Execution, Mission, Step, StepKind};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
@@ -91,12 +91,13 @@ pub fn opening(mission: &Mission, cause: Option<&str>) -> String {
     lines.extend(playbook.sequence.iter().map(|step| format!("- {step}")));
     lines.push(format!("Playbook contract: {}", playbook.coordinator));
     lines.push("Roles:".into());
-    lines.extend(
-        playbook
-            .roles
-            .iter()
-            .map(|role| format!("- {} ({}): {}", role.id, role.title, role.purpose)),
-    );
+    lines.extend(playbook.roles.iter().map(|role| {
+        let mut line = format!("- {} ({}): {}", role.id, role.title, role.purpose);
+        if let Some(execution) = execution(mission, &role.id) {
+            line += &format!(" Run it with {execution}.");
+        }
+        line
+    }));
     if playbook.brief_safety {
         lines.extend(safety());
     }
@@ -138,6 +139,31 @@ pub fn assignment(mission: &Mission, step: &Step) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// The agent and model chosen for a role, as the subagent tool takes them.
+fn execution(mission: &Mission, role: &str) -> Option<String> {
+    let mut chosen = mission
+        .profiles
+        .roles
+        .get(role)
+        .cloned()
+        .unwrap_or_default();
+    // Compared with one of the two models it judges, the comparator would favour it.
+    if mission.playbook == "compare" && role == "comparator" && chosen.model.is_none() {
+        chosen.model = mission.profiles.coordinator.model.clone();
+    }
+    let Execution { agent, model } = chosen;
+    let agent = agent.map(|agent| format!("agent {agent}"));
+    let model = model.map(|model| {
+        let variant = model
+            .variant
+            .map(|variant| format!("#{variant}"))
+            .unwrap_or_default();
+        format!("model {}/{}{variant}", model.provider, model.id)
+    });
+    let parts: Vec<_> = agent.into_iter().chain(model).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 fn safety() -> impl Iterator<Item = String> {
     let rules = SOURCE.shared.safety.iter().map(|rule| format!("- {rule}"));
     std::iter::once("Safety boundary:".to_owned()).chain(rules)
@@ -146,7 +172,7 @@ fn safety() -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NewMission, Store};
+    use crate::{Model, NewMission, Profiles, Store};
 
     fn step(role: &str) -> Step {
         Step {
@@ -185,6 +211,40 @@ mod tests {
                 assert!(!text.contains("tools.mission."), "{}: {text}", playbook.id);
             }
         }
+    }
+
+    #[test]
+    fn a_coordinator_learns_which_model_runs_each_role() {
+        let model = |id: &str| {
+            Some(Model {
+                provider: "p".into(),
+                id: id.into(),
+                variant: Some("high".into()),
+            })
+        };
+        let builder = Execution {
+            agent: Some("build".into()),
+            model: model("a"),
+        };
+        let new = NewMission {
+            playbook: "compare".into(),
+            profiles: Profiles {
+                coordinator: Execution {
+                    agent: None,
+                    model: model("c"),
+                },
+                roles: [("model-a".to_owned(), builder)].into(),
+            },
+            ..Default::default()
+        };
+        let mission = Store::in_memory().unwrap().create(&new, 1).unwrap();
+        let text = opening(&mission, None);
+        assert!(
+            text.contains("Run it with agent build, model p/a#high."),
+            "{text}"
+        );
+        assert!(text.contains("Run it with model p/c#high."), "{text}");
+        assert_eq!(text.matches("Run it with").count(), 2);
     }
 
     #[test]

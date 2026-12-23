@@ -330,6 +330,8 @@ fn a_paused_mission_starts_nothing() {
 fn a_resumed_agent_is_not_paused_again_by_the_same_interruption() {
     let mut store = Store::in_memory().unwrap();
     let (_, pass) = running(&mut store);
+    let opening = store.prepare_opening(&pass.id, "ses_1", "s0", 2).unwrap();
+    store.confirm_turn(&opening.message, 2).unwrap();
     let seen = idle("s1", true);
     assert_eq!(
         next_move(None, 0, &seen),
@@ -714,4 +716,39 @@ fn a_later_pass_settles_what_an_earlier_one_left_open() {
     call("start", json!({ "step": "notify" })).unwrap();
     call("report", done("notify")).unwrap();
     call("finish", json!({ "outcome": "completed", "summary": "" })).unwrap();
+}
+
+/// The opening is what tells the agent what to do: it must arrive once, whatever happens around the launch.
+#[test]
+fn a_pass_opens_once_before_anything_else() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        objective: "OBJECTIVE".into(),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    let run = store.running().unwrap().remove(0);
+    assert_eq!((run.session, run.opened), (None, false));
+    let session = session_id(&pass.id);
+    store.give_session(&pass.id, &session).unwrap();
+    store.give_session(&pass.id, "ses_late").unwrap();
+
+    let first = store
+        .prepare_opening(&pass.id, &session, "start", 3)
+        .unwrap();
+    assert!(first.text.contains("OBJECTIVE"));
+    // The user paused, resumed and wrote in the conversation before the opening left.
+    store.pause(&pass.id, PauseReason::User, None, 4).unwrap();
+    assert!(store.prepare_opening(&pass.id, &session, "s1", 5).is_err());
+    store
+        .resume(&pass.id, Some(&owed("s1", "Continue")), 6)
+        .unwrap();
+    let again = store.prepare_opening(&pass.id, &session, "s1", 7).unwrap();
+    assert_eq!(again, first);
+    assert!(!store.running().unwrap()[0].opened);
+
+    store.confirm_turn(&first.message, 8).unwrap();
+    let run = store.running().unwrap().remove(0);
+    assert_eq!((run.session, run.opened), (Some(session), true));
 }
