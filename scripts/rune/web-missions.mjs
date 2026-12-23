@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {writeFile} from 'node:fs/promises'
-import {actorWindow,assertActorActivity} from './web-mission-activity.mjs'
+import {actorWindow} from './web-mission-activity.mjs'
 import {checkLifecycle,lifecycleFixture} from './web-mission-lifecycle.mjs'
 
 const digest=rows=>createHash('sha256').update(`[${rows.join(',')}]`,'utf16le').digest('base64url')
@@ -19,8 +19,7 @@ const tasks=Array.from({length:52},(_,order)=>({
 }))
 const taskOrder=digest(tasks.map(task=>JSON.stringify(task.key)))
 const taskMarks=tasks.map(({id,key,status,updatedAt,actorSessionId})=>JSON.stringify({id,key,status,updatedAt,actorSessionId}))
-const attention={counts:{notifications:0,blocked:1,failed:0,recovery:0},omitted:1,sequence:digest(['"task-50"'])}
-const taskPage=(offset,end)=>({order:taskOrder,offset,end,total:tasks.length,counts:{ready:51,'needs-input':1},reports:0,attention})
+const taskPage=(offset,end)=>({order:taskOrder,offset,end,total:tasks.length,counts:{ready:51,'needs-input':1},reports:0,attention:null})
 const descriptor={digest:digest([]),characters:2,total:0,array:true}
 
 export function missionsFixture({page,messages,artifact,project,getMeta}){
@@ -71,7 +70,7 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
         excerpt:'Objectif de la fiche 🦀',template:'custom',status:'active',revision:gammaRevision,createdAt:1,updatedAt:1,
         coordinatorSessionId:'ses_existing',historyTruncated:false,bodies:{},
       },collections:{actors:descriptor,history:descriptor,reports:descriptor},
-       tasks:{page:{...taskPage(0,50),attention:{...attention,keys:['task-50']}},pins:['tsk-51'],reportPins:[],version:taskOrder}}
+       tasks:{page:taskPage(0,50),pins:[],reportPins:[],version:taskOrder}}
       if(missionID!=='gamma'){
         header.tasks={page:{order:digest([]),offset:0,end:0,total:0,reports:0,counts:{}},pins:[],reportPins:[],version:digest([])}
       }else{
@@ -81,8 +80,6 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       }
       const live=request.source==='activity'
       const row=request.header?header:live?actorWindow(missionID,gammaRevision,taskOrder):
-        task.attention===0?{taskPage:{...taskPage(0,0),attention:{...attention,offset:0,end:1}},tasks:[tasks[50]],reports:[]}:
-        task.ids?{taskPage:taskPage(0,0),tasks:[tasks[51]],reports:[]}:
         {taskPage:taskPage(offset,Math.min(offset+50,tasks.length)),tasks:tasks.slice(offset,offset+50),reports:[]}
       if(task)assert.equal(task.order,taskOrder)
       // The first task response races a revision advance; the next header must join that revision.
@@ -196,9 +193,8 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
     await overview.getByRole('button',{name:/^Fiche gamma · /}).waitFor()
     assert.equal(await overview.getByRole('button',{name:/^Fiche beta · /}).count(),0)
     await press(messages['missions.control.reader.close'])
-    await assertActorActivity(page,row(tasks[0].title),messages)
     assert.equal(reads.filter(read=>read.source==='mission'&&read.missionID==='gamma').length,2)
-    const pinned=row('Étape 51'), next=row('Tâche suivante')
+    const last=row('Étape 51'), next=row('Tâche suivante')
     // The tree spans all tasks. The browser also clips rows to the scrollport below the toolbar.
     const visibility=target=>target.evaluateAll(nodes=>new Promise(resolve=>{
       if(!nodes.length)return resolve([])
@@ -209,8 +205,6 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       })
       for(const node of nodes)observer.observe(node)
     }))
-    await pinned.waitFor({state:'attached'})
-    assert.deepEqual(await visibility(pinned),[0],'The pinned task must start wholly outside the scrollport')
     const box=await row(tasks[0].title).boundingBox()
     const scrollTail=async(target,expected)=>{
       await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
@@ -223,18 +217,11 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       }
       assert.deepEqual(await visibility(target),Array(expected).fill(1),'Scrolling must fully reveal the requested tasks')
     }
-    await scrollTail(pinned,1)
     assert.equal(await next.count(),0)
-    const detail=tree.getByRole('region',{name:messages['missions.control.overview'],exact:true})
-    const attentionLabel=messages['missionsPanel.tasks.attention.one'].replace('{count}','1')
-    const attentionAction=detail.getByRole('button',{name:attentionLabel,exact:true})
-    await attentionAction.waitFor()
     await release()
     await next.waitFor({state:'attached'})
-    await scrollTail(pinned.or(next),2)
-    await attentionAction.waitFor({state:'detached'})
+    await scrollTail(next.or(last),2)
     assert.equal(await next.count(),1,'The next task appears once on the numbered page')
-    assert.equal(await pinned.count(),1,'A pinned task is reconciled into its numbered window')
     await checkLifecycle(page,messages,lifecycle.calls)
     await page.waitForFunction(folder=>{
       const raw=sessionStorage.getItem('codenomad.rune.alpha.client-state.v1')

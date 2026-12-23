@@ -126,7 +126,6 @@ fn changed_task_order_keeps_the_unverified_tail_visible_through_failure_and_retr
             tasks: Rc::new(TaskRows::new(rows(105, 104))),
             reports: HashMap::new(),
             end: 105,
-            attention_end: 0,
         });
         detail.staged = Some((
             Demand::Refresh,

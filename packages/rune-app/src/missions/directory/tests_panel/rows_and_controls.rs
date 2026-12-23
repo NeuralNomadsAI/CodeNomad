@@ -2,7 +2,6 @@ use super::super::{
     tests::{find_key, page, panel, summary},
     *,
 };
-use crate::missions::observation::RowActivity;
 use codenomad_client::missions::Status;
 
 #[test]
@@ -102,9 +101,9 @@ fn mission_row_chevron_toggles_expansion() {
 }
 
 #[test]
-fn mission_rows_distinguish_programmed_waiting_and_interrupted() {
+fn mission_rows_distinguish_programmed_waiting_and_paused() {
     use crate::missions::panel as view;
-    use codenomad_client::missions::{ActorState, CalendarView, RunState};
+    use codenomad_client::missions::CalendarView;
     use rune::{Env, Runtime};
     use serde_json::json;
 
@@ -115,10 +114,6 @@ fn mission_rows_distinguish_programmed_waiting_and_interrupted() {
     let mut paused_cal_mission = summary("m-paused", "Security");
     paused_cal_mission.status = Status::Completed;
     paused_cal_mission.task_count = Some(0);
-    let mut interrupted = summary("m-int", "Backlog #10");
-    interrupted.status = Status::Active;
-    interrupted.run_state = Some(RunState::Running);
-    interrupted.task_count = Some(4);
     let running = summary("m-run", "Active work");
     assert!(state.accept(
         Read::Refresh,
@@ -126,13 +121,8 @@ fn mission_rows_distinguish_programmed_waiting_and_interrupted() {
             "project",
             "first",
             0,
-            4,
-            vec![
-                waiting_cal_mission,
-                paused_cal_mission,
-                interrupted,
-                running
-            ]
+            3,
+            vec![waiting_cal_mission, paused_cal_mission, running]
         )
     ));
     let waiting_cal: CalendarView = serde_json::from_value(json!({
@@ -174,15 +164,6 @@ fn mission_rows_distinguish_programmed_waiting_and_interrupted() {
     }))
     .unwrap();
     state.calendars.entries = vec![waiting_cal, paused_cal];
-    state.fixture_row_activity(
-        "m-int",
-        0,
-        RowActivity {
-            has_permission: false,
-            has_working: false,
-            coordinator_state: Some(ActorState::IdleWithoutReport),
-        },
-    );
 
     let mut rt = Runtime::new(
         (state, TextEdit::new("")),
@@ -280,10 +261,6 @@ fn mission_rows_distinguish_programmed_waiting_and_interrupted() {
     assert_eq!(
         find_key(&tree, "mission-row-m-paused").unwrap()["description"],
         "Paused"
-    );
-    assert_eq!(
-        find_key(&tree, "mission-row-m-int").unwrap()["description"],
-        "Interrupted"
     );
     assert_eq!(
         find_key(&tree, "mission-row-m-run").unwrap()["description"],

@@ -3,19 +3,43 @@ use super::{
     directory::{PageRead, Source, Verified, panel_id},
 };
 use crate::{backend::Backend, history::Result};
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 use std::collections::HashSet;
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(from = "Row")]
 pub struct TaskMark {
     pub id: String,
     pub key: String,
     pub status: TaskStatus,
     pub updated_at: f64,
     pub actor_session_id: Option<String>,
-    pub replaced_by_task_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Row {
+    id: String,
+    key: String,
+    status: TaskStatus,
+    updated_at: f64,
+    actor_session_id: Option<String>,
+    // Always answered null, and read by older applications.
+    #[serde(default, rename = "replacedByTaskKey")]
+    _replaced_by_task_key: IgnoredAny,
+}
+
+impl From<Row> for TaskMark {
+    fn from(row: Row) -> Self {
+        Self {
+            id: row.id,
+            key: row.key,
+            status: row.status,
+            updated_at: row.updated_at,
+            actor_session_id: row.actor_session_id,
+        }
+    }
 }
 
 impl TaskMark {
@@ -23,7 +47,7 @@ impl TaskMark {
         !matches!(
             self.status,
             TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Withdrawn
-        ) && self.replaced_by_task_key.is_none()
+        )
     }
 
     fn valid(&self, through: f64) -> bool {
@@ -33,7 +57,6 @@ impl TaskMark {
             && self.updated_at.is_finite()
             && (0.0..=through).contains(&self.updated_at)
             && self.actor_session_id.as_deref().is_none_or(panel_id)
-            && self.replaced_by_task_key.as_deref().is_none_or(task_key)
     }
 }
 

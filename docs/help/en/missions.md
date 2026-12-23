@@ -176,7 +176,7 @@ Between passages, ■ **Stop scheduling permanently** asks for confirmation, the
 
 Keep an unconfirmed action's original request: while a native schedule or editor view is open, CodeNomad rereads it automatically until it settles and automatically retries only an exact recorded partial preparation. Use **Check status** for one-time Mission controls, and **Refresh mission map** for ordinary one-time creation when offered; do not create a replacement to bypass uncertainty.
 
-An interrupted or failed one-time Mission can offer **Recover interrupted mission**. Eligible tasks offer missing-report recovery.
+An interrupted or failed one-time Mission can offer **Recover interrupted mission**.
 
 ## Edit, delete and conversation cleanup {#cleanup}
 

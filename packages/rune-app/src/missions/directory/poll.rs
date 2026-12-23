@@ -214,8 +214,7 @@ impl Panel {
                     &self.reads,
                     &self.wake,
                 );
-                let coord = snapshot.header.root.coordinator_session_id();
-                if let Some(live) = self.observation.row_activity(coord) {
+                if self.observation.has_current_page() {
                     let (revision, freshness, entry) =
                         self.row_activities.entry(id.clone()).or_insert_with(|| {
                             (snapshot.header.root.revision, 0, RowObservation::default())
@@ -225,9 +224,8 @@ impl Panel {
                             *revision = snapshot.header.root.revision;
                             *freshness = 0;
                             *entry = RowObservation::default();
+                            changed = true;
                         }
-                        changed |= entry.display != live;
-                        entry.display = live;
                     }
                 }
             }

@@ -3,7 +3,7 @@ use crate::platform::reads::Reads;
 use codenomad_client::{
     backend::Backend,
     history::Result,
-    missions::{Activity, ActorState, MissionQuestion, NativeChild, Task, TaskMark, TaskStatus},
+    missions::{Activity, ActorState, Task, TaskMark, TaskStatus},
 };
 use rune_theme_codenomad::shell::notices::sidebar::SessionBadgeKind;
 use std::collections::{HashMap, HashSet};
@@ -17,12 +17,7 @@ pub(super) fn needs_native(task: &TaskMark, coordinator: &str) -> bool {
             .is_none_or(|id| id == coordinator)
 }
 
-pub(super) struct ActorEvidence {
-    pub states: HashMap<String, ActorState>,
-    pub children: Vec<NativeChild>,
-    pub questions: Vec<MissionQuestion>,
-}
-
+/// Every actor the Mission lists, before its native session state is read.
 pub(super) async fn actor_evidence(
     backend: &Backend,
     project: &str,
@@ -30,22 +25,18 @@ pub(super) async fn actor_evidence(
     first: Activity,
     reads: &Reads,
     signal: &CancelSignal,
-) -> ActorEvidence {
+) -> HashMap<String, ActorState> {
     let revision = first.revision;
     let total = first.window.total;
     let order = first.window.order.clone();
     let mut actors = HashMap::new();
-    let mut children = Vec::new();
-    let mut questions = Vec::new();
     let mut page = first;
     loop {
         actors.extend(
             page.actors
                 .into_iter()
-                .map(|actor| (actor.session_id, actor.request.unwrap_or(actor.state))),
+                .map(|actor| (actor.session_id, ActorState::Unknown)),
         );
-        children.extend(page.native_children);
-        questions.extend(page.questions);
         let offset = page.window.end;
         if offset == total {
             break;
@@ -61,11 +52,7 @@ pub(super) async fn actor_evidence(
         }
         page = next;
     }
-    ActorEvidence {
-        states: actors,
-        children,
-        questions,
-    }
+    actors
 }
 
 #[derive(Default)]
@@ -113,7 +100,6 @@ impl Marks {
                         .actor_session_id()
                         .or_else(|| task.report().map(|report| report.session_id.as_str()))
                         .map(str::to_owned),
-                    replaced_by_task_key: task.replaced_by_task_key().map(str::to_owned),
                 })
                 .collect(),
             unseen_tail: false,
@@ -222,7 +208,8 @@ pub(super) fn activity<'a>(
     partial: bool,
     coordinator: &str,
     actors: Option<&HashMap<String, ActorState>>,
-    live: Option<&HashMap<String, ActorState>>,
+    // Actors of the open Mission: their cached row state no longer counts for unlisted work.
+    live: Option<&HashSet<String>>,
     native: Option<&HashMap<String, ActorState>>,
     catalogue: &HashMap<String, ActorState>,
     seen: impl Fn(TaskFact<'a>) -> bool,
@@ -230,12 +217,7 @@ pub(super) fn activity<'a>(
     let mut working = false;
     let mut unseen = false;
     let mut covered = HashSet::new();
-    let observed = |id| {
-        live.and_then(|states| states.get(id))
-            .filter(|state| **state != ActorState::Unknown)
-            .or_else(|| actors.and_then(|states| states.get(id)))
-            .copied()
-    };
+    let observed = |id| actors.and_then(|states| states.get(id)).copied();
     for task in tasks {
         let actor = task
             .actor
@@ -254,9 +236,7 @@ pub(super) fn activity<'a>(
             Some(ActorState::Permission | ActorState::Form) => {
                 return Some(SessionBadgeKind::Permission);
             }
-            Some(ActorState::Running | ActorState::Queued | ActorState::Background) => {
-                working = true;
-            }
+            Some(ActorState::Running) => working = true,
             _ => {}
         }
         unseen |= task.status == TaskStatus::Completed && !seen(task);
@@ -265,8 +245,8 @@ pub(super) fn activity<'a>(
         let cached = actors
             .into_iter()
             .flatten()
-            .filter(|(id, _)| live.is_none_or(|live| !live.contains_key(*id)));
-        for (actor, state) in live.into_iter().flatten().chain(cached) {
+            .filter(|(id, _)| live.is_none_or(|live| !live.contains(*id)));
+        for (actor, state) in cached {
             if actor == coordinator || actor == "global" || covered.contains(actor.as_str()) {
                 continue;
             }
@@ -274,8 +254,8 @@ pub(super) fn activity<'a>(
                 ActorState::Permission | ActorState::Form => {
                     return Some(SessionBadgeKind::Permission);
                 }
-                ActorState::Running | ActorState::Queued | ActorState::Background => working = true,
-                _ => {}
+                ActorState::Running => working = true,
+                ActorState::Unknown => {}
             }
         }
     }
@@ -292,11 +272,11 @@ pub(super) fn activity<'a>(
 mod tests {
     use super::*;
     use crate::{files::test_http::Http, missions::detail::CancelToken};
-    use codenomad_client::missions::{Coverage, Window, content_digest};
+    use codenomad_client::missions::{Window, content_digest};
     use serde_json::json;
 
     #[test]
-    fn activity_beyond_the_first_actor_window_is_available_to_the_row() {
+    fn actors_beyond_the_first_window_are_available_to_the_row() {
         crate::platform::block_on(async {
             let http = Http::new().await;
             let backend = http.backend.clone();
@@ -312,9 +292,9 @@ mod tests {
                     "context": {"id":"m","projectID":"project","revision":2,"status":"active","coordinatorSessionId":"ses_coord",
                         "actorPage":{"order":server_order,"offset":160,"end":161,"total":161},"discardedEvents":0,
                         "controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
-                        "actors":[{"sessionId":"ses_worker","title":"Worker","location":{"directory":"/fixture"},"reportOwed":true,"callOpen":false}]},
-                    "coverage":"partial","requests":{"state":"partial","items":[]},"activity":{
-                        "actors":[{"sessionId":"ses_worker","state":"permission"}],"family":{"state":"partial","members":[]}},
+                        "actors":[{"sessionId":"ses_worker","title":"Worker","location":{"directory":"/fixture"},"reportOwed":false,"callOpen":false}]},
+                    "coverage":"unknown","requests":{"state":"unknown","items":[]},"activity":{
+                        "actors":[],"family":{"state":"unknown","members":[]}},
                 }).to_string();
                 request.reply(200, json!({
                     "available":true,"version":1,"projectID":"project","source":"activity","missionID":"m","revision":2,"phase":"observed",
@@ -331,30 +311,12 @@ mod tests {
                     end: 160,
                     total: 161,
                 },
-                coverage: Coverage::Partial,
-                requests: Coverage::Partial,
-                questions: Vec::new(),
                 actors: Vec::new(),
-                family_sessions: None,
-                native_children: Vec::new(),
             };
             let (_cancel, signal) = CancelToken::new();
-            let evidence =
+            let actors =
                 actor_evidence(&backend, "project", "m", first, &Reads::default(), &signal).await;
-            let task: TaskMark = serde_json::from_value(json!({"id":"t","key":"t","status":"ready","updatedAt":1,"actorSessionId":"ses_worker"})).unwrap();
-            assert_eq!(
-                activity(
-                    std::iter::once(TaskFact::from(&task)),
-                    false,
-                    "ses_coord",
-                    Some(&evidence.states),
-                    None,
-                    None,
-                    &HashMap::new(),
-                    |_| true
-                ),
-                Some(SessionBadgeKind::Permission),
-            );
+            assert_eq!(actors.get("ses_worker"), Some(&ActorState::Unknown));
             server.await.unwrap();
         });
     }

@@ -85,7 +85,6 @@ fn detail_snapshot(
         tasks: std::rc::Rc::new(crate::missions::task_rows::TaskRows::new(vec![])),
         reports: Default::default(),
         end: 0,
-        attention_end: 0,
     }
 }
 

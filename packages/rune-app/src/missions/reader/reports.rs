@@ -9,7 +9,7 @@ pub(super) fn current_task_report<'a>(
     task: &'a Task,
 ) -> Option<&'a Report> {
     let nested = task.report()?;
-    if nested.is_late() || nested.task_key != task.key || task.replaced_by_task_key().is_some() {
+    if nested.is_late() || nested.task_key != task.key {
         return None;
     }
     let expected = match nested.outcome {
@@ -21,34 +21,10 @@ pub(super) fn current_task_report<'a>(
     if task.status != expected {
         return None;
     }
-    if let Some(generation) = nested.native_call_generation()
-        && Some(generation) != task.contract_generation()
-    {
-        return None;
-    }
     snapshot
         .report(&nested.id)
         .filter(|top| top.task_key == task.key && top.same_compact_report(nested))
         .or(Some(nested))
-}
-
-/// Non-late coordinator readout for a task completed without its own worker report
-/// (`mission-task-reader.tsx:45-46`).
-pub(super) fn coordinator_readout_report<'a>(
-    snapshot: &'a Snapshot,
-    task: &'a Task,
-) -> Option<&'a Report> {
-    snapshot
-        .task_reports(&task.key)
-        .into_iter()
-        .find(|report| !report.is_late() && report.delivery() == Some("coordinator-readout"))
-        .or_else(|| {
-            task.report().filter(|nested| {
-                nested.task_key == task.key
-                    && !nested.is_late()
-                    && nested.delivery() == Some("coordinator-readout")
-            })
-        })
 }
 
 /// Retained non-current reports for a task (late or superseded attempts), newest first.
@@ -87,7 +63,7 @@ pub(super) fn overview_progress<'a>(
     let mut recorded = Vec::new();
     let mut blockers = Vec::new();
     for task in snapshot.tasks.iter() {
-        if task.status == TaskStatus::Withdrawn || task.replaced_by_task_key().is_some() {
+        if task.status == TaskStatus::Withdrawn {
             continue;
         }
         let Some(report) = current_task_report(snapshot, task) else {
