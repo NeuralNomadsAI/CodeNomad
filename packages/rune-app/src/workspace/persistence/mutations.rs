@@ -89,13 +89,6 @@ impl Persistence {
                 }
             }
             Some(Ok(ProfileUpdate::Reload)) => {
-                // Resume this policy after the load: it may still have open content to rearm.
-                if self.profile_policy.is_none() {
-                    self.profile_policy = self
-                        .unapplied_policy
-                        .as_ref()
-                        .map(|unapplied| unapplied.policy.clone());
-                }
                 // Keep all writers idle until poll_load delivers the saved data.
                 self.mutating = false;
                 self.mutation_baseline = None;

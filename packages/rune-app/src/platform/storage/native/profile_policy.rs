@@ -24,11 +24,12 @@ impl Store {
             gate.restore = match &result {
                 Ok(ProfileUpdate::Superseded) => gate.restore,
                 Ok(ProfileUpdate::Reload) => RestoreMode::Enabled,
-                Ok(ProfileUpdate::Cleared { policy, outcome })
-                    if policy.enabled && outcome.all_ok() =>
-                {
-                    RestoreMode::Enabled
+                // Only the same policy can finish this clear. Disabled would let the Settings
+                // switch purge the rest under a new generation and lose the pending policy.
+                Ok(ProfileUpdate::Cleared { outcome, .. }) if !outcome.all_ok() => {
+                    RestoreMode::Unknown
                 }
+                Ok(ProfileUpdate::Cleared { policy, .. }) if policy.enabled => RestoreMode::Enabled,
                 Ok(ProfileUpdate::Cleared { .. }) => RestoreMode::Disabled,
                 Err(_) => RestoreMode::Unknown,
             };

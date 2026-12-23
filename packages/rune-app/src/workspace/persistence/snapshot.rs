@@ -112,13 +112,6 @@ impl Persistence {
     }
 
     pub fn retry(&mut self) {
-        #[cfg(not(any(target_arch = "wasm32", mobile)))]
-        if self.profile_policy.is_none() {
-            self.profile_policy = self
-                .unapplied_policy
-                .as_ref()
-                .map(|unapplied| unapplied.policy.clone());
-        }
         if self.store.is_none() {
             self.read_error = false;
         }
