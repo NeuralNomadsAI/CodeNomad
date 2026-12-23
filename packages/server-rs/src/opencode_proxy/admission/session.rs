@@ -4,8 +4,10 @@ use std::path::PathBuf;
 use axum::http::StatusCode as Status;
 
 use super::super::guards::{directory_identity, foreign, same_directory};
-use super::{Admission, ListSlot};
+use super::location::Requested;
+use super::{Admission, ListSlot, input_proof_error};
 use crate::opencode::{pre_dispatch_unavailable, upstream_error};
+use crate::worktrees::ownership::DirectoryProof;
 use crate::{Error, error, not_found};
 
 /// The directory a prompt or instruction entry says it was composed for.
@@ -92,5 +94,63 @@ pub(super) async fn session_identity(
         }
     } else {
         (None, None)
+    })
+}
+
+// Always verify the session's own resolved location freshly after `session.get` so an
+// alias retargeted between query validation and `session.get` cannot reuse a stale proof.
+pub(super) async fn input_checkout(
+    cx: Admission<'_>,
+    native_directory: Option<&str>,
+    requested: Option<&str>,
+    checked: &mut Requested,
+    initial_identity: &Option<(PathBuf, PathBuf, String)>,
+    list_admission_slot: &ListSlot,
+) -> Result<Option<DirectoryProof>, Error> {
+    let Admission { app, workspace, endpoint, principal, list_deadline, send_input, message_list, .. } = cx;
+    Ok(if message_list {
+        if let Some((resolved, anchor, _)) = initial_identity {
+            tokio::select! {
+                biased;
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
+                proof = tokio::time::timeout_at(
+                    list_deadline,
+                    Box::pin(crate::worktrees::ownership::media_directory_with_slot(
+                        app,
+                        workspace,
+                        endpoint,
+                        resolved,
+                        anchor,
+                        false,
+                        list_admission_slot.clone(),
+                    )),
+                ) => proof.map_err(|_| upstream_error())??,
+            }
+        } else {
+            None
+        }
+    } else if send_input
+        && requested.is_some_and(|req_dir| Some(req_dir) == native_directory)
+        && checked.requested_identity == *initial_identity
+    {
+        checked.requested_checkout.take()
+    } else if let Some((_, physical, _)) = initial_identity {
+        tokio::select! {
+            biased;
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+            _ = app.native.wait_retired(endpoint) => {
+                return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+            }
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
+            proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                app, workspace, physical, true,
+            )) => {
+                proof.map_err(|err| input_proof_error(send_input, err))?
+            }
+        }
+    } else {
+        None
     })
 }

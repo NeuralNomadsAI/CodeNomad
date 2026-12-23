@@ -167,53 +167,15 @@ pub(super) async fn admit_location_and_session(
     .to_owned();
     let (initial_identity, initial_checkout_root) =
         Box::pin(session::session_identity(cx, allow_subfolder, native_directory, &list_admission_slot)).await?;
-    // Always verify the session's own resolved location freshly after `session.get` so an
-    // alias retargeted between query validation and `session.get` cannot reuse a stale proof.
-    let input_checkout = if message_list {
-        if let Some((resolved, anchor, _)) = &initial_identity {
-            tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-                proof = tokio::time::timeout_at(
-                    list_deadline,
-                    Box::pin(crate::worktrees::ownership::media_directory_with_slot(
-                        app,
-                        workspace,
-                        endpoint,
-                        resolved,
-                        anchor,
-                        false,
-                        list_admission_slot.clone(),
-                    )),
-                ) => proof.map_err(|_| upstream_error())??,
-            }
-        } else {
-            None
-        }
-    } else if send_input
-        && requested.as_deref().is_some_and(|req_dir| Some(req_dir) == native_directory)
-        && checked.requested_identity == initial_identity
-    {
-        checked.requested_checkout.take()
-    } else if let Some((_, physical, _)) = &initial_identity {
-        tokio::select! {
-            biased;
-            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-            _ = app.native.wait_retired(endpoint) => {
-                return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
-            }
-            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-            proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
-                app, workspace, physical, true,
-            )) => {
-                proof.map_err(|err| input_proof_error(send_input, err))?
-            }
-        }
-    } else {
-        None
-    };
+    let input_checkout = Box::pin(session::input_checkout(
+        cx,
+        native_directory,
+        requested.as_deref(),
+        &mut checked,
+        &initial_identity,
+        &list_admission_slot,
+    ))
+    .await?;
     // TS checks the session's own location first and names a proven
     // departure, so the UI can drop a conversation moved out of the project.
     // A verified directory-only subfolder location already proves ownership.
