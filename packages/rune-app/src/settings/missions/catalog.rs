@@ -15,7 +15,7 @@ use codenomad_client::{
     Receiver, Sender, bounded, same_server_path,
     settings::missions::{
         MissionCatalog, MissionDefaultScope, MissionExecution, MissionModelRef, MissionProfiles,
-        MissionTaskMode, MissionTemplate, ProfileModel, execution_label, legal_profile_agents,
+        MissionTaskMode, MissionTemplate, execution_label, legal_profile_agents,
         read_mission_catalog, summary_groups,
     },
 };
