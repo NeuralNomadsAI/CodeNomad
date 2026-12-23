@@ -12,8 +12,7 @@ use tokio::time::Instant;
 use super::guards::{directory_identity, foreign, same_directory, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{
-    Endpoint, SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
-    session_record_list_at, upstream_error,
+    Endpoint, SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, upstream_error,
 };
 use crate::worktrees::VerifiedPlacement;
 use crate::worktrees::ownership::{DirectoryAuthority, DirectoryProof};
@@ -126,47 +125,7 @@ pub(super) async fn admit_location_and_session(
             &mut checked.verified_media_dirs,
         ))
         .await?;
-        let (actual, pending_env) = if let Some(session) = session {
-            if message_list {
-                // Drop the full up-to-16 MiB session record before releasing the admission slot;
-                // `message.list` only inspects `id` and `location.{directory,workspaceID}`.
-                let record = session_record_list_at(app, endpoint, session).await?;
-                let mut location = serde_json::Map::new();
-                if let Some(dir) = record["location"]["directory"].as_str() {
-                    location.insert("directory".into(), Value::String(dir.to_owned()));
-                }
-                if let Some(ws) = record["location"].get("workspaceID") {
-                    // Preserve any present `workspaceID` (including `null`) so TS ownership
-                    // refusal (`"workspaceID" in location`, `manager.ts:337-343`) stays exact
-                    // without retaining oversized non-string values.
-                    let kept = match ws {
-                        Value::String(s) if s.len() <= 514 => Value::String(s.clone()),
-                        _ => Value::Null,
-                    };
-                    location.insert("workspaceID".into(), kept);
-                }
-                (
-                    Some(json!({
-                        "id": record["id"].as_str().unwrap_or_default(),
-                        "location": Value::Object(location),
-                    })),
-                    None,
-                )
-            } else {
-                if trace_fence {
-                    eprintln!("mutation-fence prompt {session}: read native session before admission");
-                }
-                let pending_env = send_input.then(|| {
-                    crate::opencode::session_environment::start_snapshot(app.settings.location.config.clone())
-                });
-                let record = session_record_before(app, endpoint, session, proof_budget).await.map_err(|e| {
-                    if send_input && e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e }
-                })?;
-                (Some(record), pending_env)
-            }
-        } else {
-            (None, None)
-        };
+        let (actual, pending_env) = Box::pin(location::session_record(cx, session, proof_budget, trace_fence)).await?;
         Ok::<_, Error>((checked, actual, pending_env))
     });
     let (mut checked, actual, pending_env) = if message_list {

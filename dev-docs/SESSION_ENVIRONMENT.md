@@ -41,7 +41,7 @@ The per-send filter omits names beginning with `CNRS_` and exactly these other n
 
 [Isolated native fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) use a restricted inherited environment. They skip profile overrides outside the fixture allowlist or named in `server.secureEnvVars` (`packages/server-rs/src/opencode/session_environment.rs`, `packages/server-rs/src/bench/fixture_env.rs`).
 
-[Admission](../packages/server-rs/src/opencode_proxy/admission.rs) can start the
+[Admission](../packages/server-rs/src/opencode_proxy/admission/location.rs) can start the
 blocking profile read while other checks run. `PendingSnapshot::finish` uses
 a two-second deadline measured from `start_snapshot`. A blocking read can
 outlive the wait. If the wait times out, the send fails and the late result

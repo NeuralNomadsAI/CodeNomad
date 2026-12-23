@@ -3,12 +3,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use axum::http::StatusCode as Status;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use super::super::guards::{directory_identity, foreign, resolve_media_path_async};
 use super::{Admission, ListSlot, input_proof_error};
-use crate::opencode::upstream_error;
+use crate::opencode::session_environment::PendingSnapshot;
+use crate::opencode::{
+    pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before, session_record_list_at,
+    upstream_error,
+};
 use crate::worktrees::ownership::{DirectoryAuthority, DirectoryProof};
 use crate::{Error, error, not_found};
 
@@ -182,4 +186,55 @@ pub(super) async fn list_location_context(
         }
     }
     Ok(())
+}
+
+/// The native session record, read after every client-supplied directory was admitted.
+pub(super) async fn session_record(
+    cx: Admission<'_>,
+    session: Option<&str>,
+    proof_budget: &ProofReadBudget,
+    trace_fence: bool,
+) -> Result<(Option<Value>, Option<PendingSnapshot>), Error> {
+    let Admission { app, endpoint, send_input, message_list, .. } = cx;
+    let (actual, pending_env) = if let Some(session) = session {
+        if message_list {
+            // Drop the full up-to-16 MiB session record before releasing the admission slot;
+            // `message.list` only inspects `id` and `location.{directory,workspaceID}`.
+            let record = session_record_list_at(app, endpoint, session).await?;
+            let mut location = serde_json::Map::new();
+            if let Some(dir) = record["location"]["directory"].as_str() {
+                location.insert("directory".into(), Value::String(dir.to_owned()));
+            }
+            if let Some(ws) = record["location"].get("workspaceID") {
+                // Preserve any present `workspaceID` (including `null`) so TS ownership
+                // refusal (`"workspaceID" in location`, `manager.ts:337-343`) stays exact
+                // without retaining oversized non-string values.
+                let kept = match ws {
+                    Value::String(s) if s.len() <= 514 => Value::String(s.clone()),
+                    _ => Value::Null,
+                };
+                location.insert("workspaceID".into(), kept);
+            }
+            (
+                Some(json!({
+                    "id": record["id"].as_str().unwrap_or_default(),
+                    "location": Value::Object(location),
+                })),
+                None,
+            )
+        } else {
+            if trace_fence {
+                eprintln!("mutation-fence prompt {session}: read native session before admission");
+            }
+            let pending_env = send_input
+                .then(|| crate::opencode::session_environment::start_snapshot(app.settings.location.config.clone()));
+            let record = session_record_before(app, endpoint, session, proof_budget)
+                .await
+                .map_err(|e| if send_input && e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e })?;
+            (Some(record), pending_env)
+        }
+    } else {
+        (None, None)
+    };
+    Ok((actual, pending_env))
 }
