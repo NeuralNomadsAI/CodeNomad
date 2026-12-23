@@ -128,48 +128,72 @@ fn connect_bar<S: 'static>(
     let current_name = selected
         .as_ref()
         .and_then(|(sel_id, _)| pairs.iter().find(|(id, _)| id == sel_id))
-        .map(|(_, disp)| disp.as_str());
+        .map(|(_, disp)| disp.clone());
     let stale_or_busy = configurable.is_empty()
         || mgr.modal_open()
         || mgr.location_stale()
         || mgr.any_account_busy();
-    let select = chrome::full_picker(
-        "providers-connect-select",
-        t("settings.providers.selectProvider"),
+    let connect_id = selected.as_ref().map(|(id, _)| id.clone());
+    connect_row(
+        "providers",
         &labels,
+        current_name.as_deref(),
+        stale_or_busy,
+        mgr.open_picker == Some(PickerId::ConnectProvider),
+        layers,
+        move |s: &mut S| access(s).manager.toggle_picker(PickerId::ConnectProvider),
+        move |s: &mut S| access(s).manager.close_picker(),
+        move |s: &mut S, chosen| {
+            let mgr = &mut access(s).manager;
+            if mgr.open_picker == Some(PickerId::ConnectProvider) {
+                mgr.close_picker();
+                if let Some((id, _)) = pairs.iter().find(|(_, disp)| disp == chosen) {
+                    mgr.select_configurable_provider(id.clone());
+                }
+            }
+        },
+        move |s: &mut S, tx| {
+            if let Some(id) = connect_id.clone() {
+                access(s).manager.open_connect_modal(
+                    id,
+                    Some("providers-connect-button".into()),
+                    tx,
+                );
+            }
+        },
+    )
+}
+
+/// The provider picker above a settings group, with its Connect button. `group` prefixes their keys.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::settings) fn connect_row<S: 'static>(
+    group: &str,
+    labels: &[&str],
+    current: Option<&str>,
+    disabled: bool,
+    open: bool,
+    layers: &mut Vec<El>,
+    toggle: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S) + 'static,
+    choose: impl Fn(&mut S, &str) + 'static,
+    connect: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let select = chrome::full_picker(
+        &format!("{group}-connect-select"),
+        t("settings.providers.selectProvider"),
+        labels,
     )
     .hint(t("settings.providers.selectProvider"))
-    .current(current_name)
-    .disabled(stale_or_busy)
-    .open(mgr.open_picker == Some(PickerId::ConnectProvider))
-    .on_toggle(move |s: &mut S| access(s).manager.toggle_picker(PickerId::ConnectProvider))
-    .on_close(move |s: &mut S| access(s).manager.close_picker())
-    .on_choose(move |s: &mut S, chosen, _| {
-        let mgr = &mut access(s).manager;
-        if mgr.open_picker == Some(PickerId::ConnectProvider) {
-            mgr.close_picker();
-            if let Some((id, _)) = pairs.iter().find(|(_, disp)| disp == chosen) {
-                mgr.select_configurable_provider(id.clone());
-            }
-        }
-    });
-    let connect_id = selected.as_ref().map(|(id, _)| id.clone());
+    .current(current)
+    .disabled(disabled)
+    .open(open)
+    .on_toggle(toggle)
+    .on_close(close)
+    .on_choose(move |s: &mut S, chosen, _| choose(s, chosen));
     chrome::input_action_row(
         chrome::build_picker(select, layers),
-        chrome::primary_action_tx(
-            t("settings.providers.actions.connect"),
-            connect_id.is_none() || stale_or_busy,
-            move |s: &mut S, tx| {
-                if let Some(id) = connect_id.clone() {
-                    access(s).manager.open_connect_modal(
-                        id,
-                        Some("providers-connect-button".into()),
-                        tx,
-                    );
-                }
-            },
-        )
-        .key("providers-connect-button"),
+        chrome::primary_action_tx(t("settings.providers.actions.connect"), disabled, connect)
+            .key(format!("{group}-connect-button")),
     )
 }
 

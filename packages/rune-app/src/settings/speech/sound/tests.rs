@@ -62,6 +62,23 @@ fn signing_out_closes_the_dialog_and_disarms_a_removal() {
 }
 
 #[test]
+fn connecting_a_service_saves_nothing_without_a_key_then_the_suggested_model_with_it() {
+    let mut form = Form::connect(&SoundProvider {
+        id: "gemini".into(),
+        name: "Gemini".into(),
+        ..Default::default()
+    });
+    assert_eq!(form.patch(), None);
+    typed(&mut form, Field::Key, "key");
+    assert_eq!(
+        form.patch(),
+        Some(
+            json!({"soundProviders": {"gemini": {"apiKey": "key", "liveModel": "gemini-live-1"}}})
+        )
+    );
+}
+
+#[test]
 fn a_blanked_model_is_removed() {
     let mut form = Form::edit(&local());
     typed(&mut form, Field::TtsModel, "");

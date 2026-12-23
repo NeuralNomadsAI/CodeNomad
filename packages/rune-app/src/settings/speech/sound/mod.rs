@@ -46,20 +46,31 @@ impl Field {
     }
 }
 
-/// The add or edit form, a snapshot of its provider taken when opened.
+/// OpenAI and Gemini are known services: without a name or URL, and connected by their key.
+fn fixed(id: &str) -> bool {
+    id == OPENAI_PROVIDER || id == GEMINI_PROVIDER
+}
+
+/// Whether the group lists this provider; the others are offered by its picker.
+fn connected(provider: &SoundProvider) -> bool {
+    provider.key != SoundKey::Missing || !fixed(&provider.id)
+}
+
+/// The connect or edit form, a snapshot of its provider taken when opened.
 pub(in crate::settings) struct Form {
     pub(in crate::settings) id: String,
-    pub(super) added: bool,
+    /// Opened by Connect rather than by a card's pencil.
+    pub(super) connecting: bool,
     has_key: bool,
     pub(in crate::settings) fields: [TextEdit; 6],
     opened: [String; 6],
 }
 
 impl Form {
-    fn new(id: String, added: bool, has_key: bool, opened: [String; 6]) -> Self {
+    fn new(id: String, connecting: bool, has_key: bool, opened: [String; 6]) -> Self {
         Self {
             id,
-            added,
+            connecting,
             has_key,
             fields: std::array::from_fn(|index| TextEdit::new(&opened[index])),
             opened,
@@ -77,6 +88,13 @@ impl Form {
             false,
             Default::default(),
         )
+    }
+
+    fn connect(provider: &SoundProvider) -> Self {
+        Self {
+            connecting: true,
+            ..Self::edit(provider)
+        }
     }
 
     fn edit(provider: &SoundProvider) -> Self {
@@ -114,7 +132,12 @@ impl Form {
     }
 
     fn compatible(&self) -> bool {
-        self.id != OPENAI_PROVIDER && self.id != GEMINI_PROVIDER
+        !fixed(&self.id)
+    }
+
+    /// The fields on screen: connecting OpenAI or Gemini asks for the key alone.
+    fn asks(&self, field: Field) -> bool {
+        self.shows(field) && (field == Field::Key || !self.connecting || self.compatible())
     }
 
     /// The fields of what this provider can do.
@@ -156,9 +179,12 @@ impl Form {
     }
 
     pub(in crate::settings) fn patch(&self) -> Option<Value> {
-        if self.compatible()
-            && (self.value(Field::Name).is_empty() || self.value(Field::BaseUrl).is_empty())
-        {
+        let incomplete = if self.compatible() {
+            self.value(Field::Name).is_empty() || self.value(Field::BaseUrl).is_empty()
+        } else {
+            self.connecting && self.value(Field::Key).is_empty()
+        };
+        if incomplete {
             return None;
         }
         let mut entry = Map::new();
@@ -205,6 +231,8 @@ pub(in crate::settings) struct Sound {
     /// The Providers section is on screen; each host sets it before polling.
     pub(in crate::settings) shown: bool,
     pub(in crate::settings) open: bool,
+    /// The picker's choice by id, blank for a compatible service; the first offered otherwise.
+    selected: Option<String>,
     pub(in crate::settings) form: Option<Form>,
     /// A removal awaiting its second press.
     pub(super) confirm: Option<(String, Removal)>,

@@ -3,6 +3,8 @@ mod form;
 mod images;
 mod manager;
 mod modal;
+pub(super) use manager::connect_row;
+pub(super) use modal::api_key_field;
 mod polled_section;
 #[cfg(test)]
 mod tests;

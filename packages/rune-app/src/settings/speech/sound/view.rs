@@ -1,11 +1,12 @@
-//! The Voice group under Models, Web search and Images, and its add or edit dialog.
-use super::super::{Card, Speech};
-use super::{Field, Form, Removal};
-use crate::{settings::preferences::Preferences, strings::t};
-use codenomad_client::settings::speech::{
-    GEMINI_PROVIDER, OPENAI_PROVIDER, SoundKey, SoundProvider,
+//! The Voice group under Models, Web search and Images, and its connect or edit dialog.
+use super::super::{Card, Picker, Speech};
+use super::{Field, Form, Removal, connected, fixed};
+use crate::{
+    settings::{preferences::Preferences, providers},
+    strings::t,
 };
-use rune::{El, col, text};
+use codenomad_client::settings::speech::{SoundKey, SoundProvider};
+use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
     Space, form_controls,
     layout::{self, Layout},
@@ -25,7 +26,7 @@ impl Speech {
     ) -> El {
         let mut body = col().full_width().separate(Space::Sm);
         if self.sound.open {
-            body = self.sound_body(body, shared, active, access);
+            body = self.sound_body(body, shared, active, layers, access);
             if let Some(form) = &self.sound.form {
                 layers.push(self.provider_dialog(shared, form, active, access));
             }
@@ -47,6 +48,7 @@ impl Speech {
         mut body: El,
         shared: &Rc<RefCell<Preferences>>,
         active: bool,
+        layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
@@ -81,22 +83,64 @@ impl Speech {
         if caps.sound_providers.is_empty() {
             return body.child(text(t("settings.voice.unavailable")).role("status"));
         }
-        for provider in &caps.sound_providers {
-            body = body.child(self.provider_row(provider, disabled, access));
-            let confirm = self.sound.confirm.as_ref();
-            if let Some(&(_, removal)) = confirm.filter(|(on, _)| *on == provider.id) {
-                body = body.child(self.removal(shared, provider, removal, disabled, access));
-            }
+        let (listed, offered): (Vec<_>, Vec<_>) =
+            caps.sound_providers.iter().partition(|p| connected(p));
+        body = body.child(self.connect_bar(&offered, disabled, layers, access));
+        if listed.is_empty() {
+            body = body.child(rune_theme_codenomad::feedback::empty_box(t(
+                "settings.providers.empty.noConfiguredProviders",
+            )));
         }
-        body.child(
-            chrome::trailing_action_row().child(
-                chrome::secondary_action(
-                    t("settings.sound.addCompatible"),
-                    disabled,
-                    move |s: &mut S| access(s).open_sound_form(Form::add()),
-                )
-                .key("sound-add"),
-            ),
+        for provider in listed {
+            body = body.child(self.provider_card(shared, provider, disabled, access));
+        }
+        body
+    }
+
+    /// The services still without a key, then a compatible one.
+    fn connect_bar<S: 'static>(
+        &self,
+        offered: &[&SoundProvider],
+        disabled: bool,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> &mut Self,
+    ) -> El {
+        let mut choices: Vec<(String, String)> = offered
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        choices.push((String::new(), t("settings.sound.compatible").to_owned()));
+        let chosen = self.sound.selected.as_ref();
+        let index = chosen
+            .and_then(|chosen| choices.iter().position(|(id, _)| id == chosen))
+            .unwrap_or(0);
+        let labels: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
+        let pairs = choices.clone();
+        // Past the offered services lies the compatible one.
+        let target = offered.get(index).map(|p| (*p).clone());
+        let open = self.open_picker == Some(Picker::SoundConnect) && !disabled;
+        providers::connect_row(
+            "sound",
+            &labels,
+            labels.get(index).copied(),
+            disabled,
+            open,
+            layers,
+            move |s: &mut S| {
+                access(s).open_picker = (!open).then_some(Picker::SoundConnect);
+            },
+            move |s: &mut S| access(s).open_picker = None,
+            move |s: &mut S, name| {
+                let sp = access(s);
+                sp.open_picker = None;
+                if let Some((id, _)) = pairs.iter().find(|(_, label)| label == name) {
+                    sp.sound.selected = Some(id.clone());
+                }
+            },
+            move |s: &mut S, _| {
+                let form = target.as_ref().map_or_else(Form::add, Form::connect);
+                access(s).open_sound_form(form);
+            },
         )
     }
 
@@ -107,71 +151,89 @@ impl Speech {
         self.sound.form = Some(form);
     }
 
-    fn provider_row<S: 'static>(
+    fn form_field(&mut self, field: Field) -> &mut TextEdit {
+        let form = self.sound.form.as_mut();
+        &mut form.expect("the edited form is open").fields[field as usize]
+    }
+
+    fn submit_sound_form(&mut self, prefs: &mut Preferences) {
+        if let Some(patch) = self.sound.form.as_ref().and_then(Form::patch)
+            && self.save(prefs, Card::Sound, patch)
+        {
+            self.sound.submitted = true;
+        }
+    }
+
+    /// A connected provider: its name, its actions and what it does, each with its model.
+    fn provider_card<S: 'static>(
         &self,
+        shared: &Rc<RefCell<Preferences>>,
         provider: &SoundProvider,
         disabled: bool,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
         let id = provider.id.clone();
-        // The key's state, then what the provider can do, in the Voice page's words.
-        let key = match provider.key {
-            SoundKey::Saved => "settings.voice.conversation.keySaved",
-            SoundKey::Environment => "settings.providers.source.env",
-            SoundKey::Missing => "settings.voice.conversation.keyMissing",
-        };
-        let abilities = [
-            (&provider.stt_model, "settings.voice.dictation.title"),
-            (&provider.tts_model, "settings.voice.playback.title"),
-            (&provider.live_model, "settings.voice.conversation.title"),
-        ];
-        let state: Vec<&str> = std::iter::once(t(key))
-            .chain(abilities.iter().filter(|a| a.0.is_some()).map(|a| t(a.1)))
-            .collect();
         let edited = provider.clone();
-        let mut actions = vec![
-            chrome::tool_icon_button(
-                "pencil",
-                &format!("{} {}", t("hotkeys.edit"), provider.name),
-                disabled,
-                move |s: &mut S, _| access(s).open_sound_form(Form::edit(&edited)),
-            )
-            .key(format!("sound-edit-{id}")),
-        ];
-        // An environment key is the host's: nothing to clear.
-        if provider.key == SoundKey::Saved {
-            let target = id.clone();
-            actions.push(
-                chrome::text_link_button(
-                    t("settings.speech.apiKey.clearAction"),
-                    disabled,
-                    move |s: &mut S, _| {
-                        access(s).sound.confirm = Some((target.clone(), Removal::Key));
-                    },
-                )
-                .key(format!("sound-clear-{id}")),
-            );
-        }
-        if id != OPENAI_PROVIDER && id != GEMINI_PROVIDER {
-            let target = id.clone();
-            actions.push(
-                chrome::tool_icon_button(
-                    "trash",
-                    &format!("{} {}", t("folderSelection.servers.remove"), provider.name),
-                    disabled,
-                    move |s: &mut S, _| {
-                        access(s).sound.confirm = Some((target.clone(), Removal::Provider));
-                    },
-                )
-                .key(format!("sound-remove-{id}")),
-            );
-        }
-        chrome::sound_provider_row(
-            format!("sound-provider-{id}"),
-            &provider.name,
-            &state.join(" · "),
-            actions,
+        let edit = chrome::tool_icon_button(
+            "pencil",
+            &format!("{} {}", t("hotkeys.edit"), provider.name),
+            disabled,
+            move |s: &mut S, _| access(s).open_sound_form(Form::edit(&edited)),
         )
+        .key(format!("sound-edit-{id}"));
+        // An environment key is the host's: nothing to remove.
+        let remove = if provider.key == SoundKey::Environment {
+            chrome::account_env_badge(t("settings.providers.source.env"))
+                .key(format!("sound-env-{id}"))
+        } else {
+            let removal = if fixed(&id) {
+                Removal::Key
+            } else {
+                Removal::Provider
+            };
+            let target = id.clone();
+            chrome::tool_icon_button(
+                "trash",
+                &format!("{} {}", t("folderSelection.servers.remove"), provider.name),
+                disabled,
+                move |s: &mut S, _| access(s).sound.confirm = Some((target.clone(), removal)),
+            )
+            .key(format!("sound-remove-{id}"))
+        };
+        // OpenAI and Gemini converse whether or not a model is set.
+        let unset = fixed(&id).then(|| t("settings.voice.notConfigured"));
+        let abilities = [
+            (
+                "settings.voice.dictation.title",
+                provider.stt_model.as_deref(),
+            ),
+            (
+                "settings.voice.playback.title",
+                provider.tts_model.as_deref(),
+            ),
+            (
+                "settings.voice.conversation.title",
+                provider.live_model.as_deref().or(unset),
+            ),
+        ];
+        let mut card = col()
+            .full_width()
+            .separate(Space::Xs)
+            .child(chrome::provider_card_header(
+                &provider.name,
+                None,
+                [edit, remove],
+            ))
+            .children(
+                abilities
+                    .into_iter()
+                    .filter_map(|(title, model)| Some(chrome::info_row(t(title), model?, false))),
+            );
+        let confirm = self.sound.confirm.as_ref();
+        if let Some(&(_, removal)) = confirm.filter(|(on, _)| *on == id) {
+            card = card.child(self.removal(shared, provider, removal, disabled, access));
+        }
+        chrome::card(card).key(format!("sound-provider-{id}"))
     }
 
     /// Whether the Voice page has this provider chosen for something.
@@ -245,21 +307,42 @@ impl Speech {
                 },
             )));
         }
-        for field in Field::ALL.into_iter().filter(|field| form.shows(*field)) {
+        for field in Field::ALL.into_iter().filter(|field| form.asks(*field)) {
+            let edit = &form.fields[field as usize];
             let (key, label) = match field {
                 Field::Name => ("sound-name", "sidecars.form.name"),
                 Field::BaseUrl => ("sound-base-url", "settings.speech.baseUrl.title"),
-                Field::Key => ("sound-api-key", "settings.speech.apiKey.title"),
+                Field::Key => {
+                    let hint = if form.keeps_key() {
+                        "settings.voice.conversation.keySaved"
+                    } else {
+                        "settings.providers.apiKey.placeholder"
+                    };
+                    let owner = shared.clone();
+                    // Enter submits where the key is the only field, as under Models.
+                    let alone = form.connecting && !form.compatible();
+                    body = body.child(providers::api_key_field(
+                        edit,
+                        "sound-api-key",
+                        t(hint),
+                        disabled,
+                        move |s: &mut S| access(s).form_field(field),
+                        move |s: &mut S, _| {
+                            if alone {
+                                access(s).submit_sound_form(&mut owner.borrow_mut());
+                            }
+                        },
+                    ));
+                    continue;
+                }
                 Field::SttModel => ("sound-stt-model", "settings.speech.sttModel.title"),
                 Field::TtsModel => ("sound-tts-model", "settings.speech.ttsModel.title"),
                 Field::LiveModel => ("sound-live-model", "settings.sound.liveModel"),
             };
             let hint = match field {
-                Field::Key if form.keeps_key() => Some(t("settings.voice.conversation.keySaved")),
                 Field::BaseUrl => Some(t("settings.speech.baseUrl.placeholder")),
                 _ => form.default_model(field),
             };
-            let edit = &form.fields[field as usize];
             let input = hint.map_or_else(
                 || layout::literal_field(edit),
                 |hint| layout::hinted_field(edit, hint),
@@ -267,32 +350,21 @@ impl Speech {
             let input = input
                 .label(t(label))
                 .disabled(disabled)
-                .on_edit(move |s: &mut S| {
-                    let form = access(s).sound.form.as_mut();
-                    &mut form.expect("the edited form is open").fields[field as usize]
-                });
-            let input = if field == Field::Key {
-                input.secure().revealed(false).autofill(rune::Autofill::Off)
-            } else {
-                input
-            };
+                .on_edit(move |s: &mut S| access(s).form_field(field));
             let input = form_controls::build_text_input(input).key(key);
             body = body.child(form_controls::labeled_field(t(label), input));
         }
         let owner = shared.clone();
+        let action = if form.connecting {
+            "settings.providers.actions.continue"
+        } else {
+            "settings.speech.save.action"
+        };
         body = body.child(rune_theme_codenomad::button::modal_footer([
             chrome::primary_action(
-                t("settings.speech.save.action"),
+                t(action),
                 disabled || saving || form.patch().is_none(),
-                move |s: &mut S| {
-                    let sp = access(s);
-                    let patch = sp.sound.form.as_ref().and_then(Form::patch);
-                    if let Some(patch) = patch
-                        && sp.save(&mut owner.borrow_mut(), Card::Sound, patch)
-                    {
-                        sp.sound.submitted = true;
-                    }
-                },
+                move |s: &mut S| access(s).submit_sound_form(&mut owner.borrow_mut()),
             )
             .busy(saving)
             .key("sound-save"),
@@ -300,11 +372,15 @@ impl Speech {
         let provider = self
             .loaded_capabilities()
             .and_then(|caps| caps.sound_provider(&form.id));
-        let (title, origin) = if form.added {
-            let title = t("settings.sound.addCompatible").to_owned();
-            (title, "sound-add".to_owned())
+        let name = provider.map_or(form.id.as_str(), |p| p.name.as_str());
+        let (title, origin) = if form.connecting {
+            let title = if fixed(&form.id) {
+                t("settings.providers.auth.title").replace("{provider}", name)
+            } else {
+                t("settings.sound.compatible").to_owned()
+            };
+            (title, "sound-connect-button".to_owned())
         } else {
-            let name = provider.map_or(form.id.as_str(), |p| p.name.as_str());
             let title = format!("{} {name}", t("hotkeys.edit"));
             (title, format!("sound-edit-{}", form.id))
         };

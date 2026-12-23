@@ -45,6 +45,7 @@ pub(super) enum Picker {
     PlaybackMode,
     TtsFormat,
     ConversationEngine,
+    SoundConnect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,11 +234,8 @@ impl Speech {
                 }
                 Some(new_owner) => {
                     let device = self.device.clone();
-                    let sound = sound::Sound {
-                        shown: self.sound.shown,
-                        open: self.sound.open,
-                        ..Default::default()
-                    };
+                    let mut sound = sound::Sound::default();
+                    (sound.shown, sound.open) = (self.sound.shown, self.sound.open);
                     *self = Self {
                         owner: Some(new_owner.to_owned()),
                         binding_epoch: Some(epoch),

@@ -442,7 +442,7 @@ fn speech_keeps_the_providers_on_a_failed_refresh_and_retries_dictation_toggle()
 }
 
 #[test]
-fn sound_group_needs_no_project_and_clears_a_key_on_the_second_press() {
+fn sound_group_needs_no_project_and_removes_a_key_on_the_second_press() {
     platform::block_on(async {
         let (listener, shared, mut rt) = voice_fixture().await;
         click(&mut rt, "settings-providers");
@@ -453,11 +453,11 @@ fn sound_group_needs_no_project_and_clears_a_key_on_the_second_press() {
         answer_reads(&listener, &mut rt, server, (200, caps)).await;
         wait_until(|| {
             tick(&mut rt);
-            rt.find("sound-clear-openai").is_some() && shared.borrow().speech_server_ready()
+            rt.find("sound-remove-openai").is_some() && shared.borrow().speech_server_ready()
         })
         .await;
 
-        click(&mut rt, "sound-clear-openai");
+        click(&mut rt, "sound-remove-openai");
         assert!(
             timeout(Duration::from_millis(80), listener.accept())
                 .await
@@ -482,7 +482,7 @@ fn sound_group_needs_no_project_and_clears_a_key_on_the_second_press() {
         refresh.reply(200, capabilities("OpenAI", "missing")).await;
         wait_until(|| {
             tick(&mut rt);
-            rt.find("sound-clear-openai").is_none()
+            rt.find("sound-remove-openai").is_none()
         })
         .await;
     });

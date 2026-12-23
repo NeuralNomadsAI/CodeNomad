@@ -8,35 +8,21 @@ use crate::{
 };
 use rune::{El, ScrollSpec, col, el, row, text};
 
-/// Provider card header row: name + info icon on the left, optional "Manage models" button on the right.
-pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El {
-    SectionHeader::new(title)
-        .scale(HeaderScale::Card)
-        .wrap_anywhere(true)
-        .inline_after_title(info)
-        .maybe_trailing(manage_btn)
-        .build()
-}
-
-/// Sound provider row: name over its key state, actions after it.
-pub fn sound_provider_row(
-    row_key: String,
-    name: &str,
-    state: &str,
+/// Provider card header row: name + optional info icon on the left, optional actions on the right.
+/// Without an info icon the actions are icon buttons, which stay beside a long name.
+pub fn provider_card_header(
+    title: &str,
+    info: Option<El>,
     actions: impl IntoIterator<Item = El>,
 ) -> El {
-    let title = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .separate(Space::Xxs)
-        .child(text(name).content_direction().wrap())
-        .child(text(state).text_role(TextRole::Small).wrap());
-    layout::action_row()
-        .justify_between()
-        .child(title)
-        .child(row().center_y().separate(Space::Sm).children(actions))
-        .key(row_key)
+    let header = SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .wrap_anywhere(true)
+        .wrap_row(info.is_some());
+    info.into_iter()
+        .fold(header, SectionHeader::inline_after_title)
+        .trailing_items(actions)
+        .build()
 }
 
 /// Provider "Active account" row: label on left, dropdown + compact icon buttons inline.

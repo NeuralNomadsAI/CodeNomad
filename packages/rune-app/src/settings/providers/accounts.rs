@@ -51,7 +51,7 @@ pub(super) fn card<S: 'static>(
         .separate(Space::Sm)
         .child(chrome::provider_card_header(
             &provider.name,
-            info_btn,
+            Some(info_btn),
             manage_btn,
         ));
 

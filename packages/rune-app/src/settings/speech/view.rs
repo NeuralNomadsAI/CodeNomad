@@ -79,6 +79,7 @@ impl Speech {
                     move |s: &mut S, tx| {
                         access(s).sound.open = true;
                         open_providers(s, tx);
+                        tx.focus_when_shown("sound-connect-select-trigger", tx.focus_visible());
                     },
                 )
                 .key("speech-open-providers"),
