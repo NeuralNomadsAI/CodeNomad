@@ -233,17 +233,31 @@ fn server_launch_locked_async(
 
 async fn cleanup_locked_async(guard: Option<&appimage_stage::StageGuard>, active_command: Option<&str>) {
     #[cfg(target_os = "linux")]
-    if let Some(guard) = guard
-        && guard.has_lock()
     {
-        let base = guard.base.clone();
         let active = active_command.map(std::path::PathBuf::from);
         let unit_file =
             appimage_stage::default_systemd_unit_file(std::env::var_os("HOME").as_deref(), SERVER_SPEC.systemd_unit);
-        let _ = tokio::task::spawn_blocking(move || {
-            let _ = appimage_stage::cleanup_unused_in(&base, unit_file.as_deref(), active.as_deref());
-        })
-        .await;
+        if let Some(guard) = guard {
+            if guard.has_lock() {
+                let base = guard.base.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = appimage_stage::cleanup_unused_in(&base, unit_file.as_deref(), active.as_deref());
+                })
+                .await;
+            }
+        } else {
+            let xdg = std::env::var_os("XDG_DATA_HOME");
+            let home = std::env::var_os("HOME");
+            let _ = tokio::task::spawn_blocking(move || {
+                appimage_stage::cleanup_legacy_bin_only(
+                    xdg.as_deref(),
+                    home.as_deref(),
+                    unit_file.as_deref(),
+                    active.as_deref(),
+                );
+            })
+            .await;
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (guard, active_command);
@@ -253,6 +267,20 @@ trait LoginOwner {
     async fn is_installed(&self) -> Result<bool, Failure>;
     async fn install_launch(&self, launch: &Launch) -> Result<(), Failure>;
     async fn remove_owned(&self) -> Result<(), Failure>;
+}
+
+async fn refresh_server_locked<O: LoginOwner, F: std::future::Future<Output = Result<Launch, Failure>>>(
+    server: &O,
+    build_launch: impl FnOnce() -> F,
+) -> Option<Launch> {
+    if server.is_installed().await != Ok(true) {
+        return None;
+    }
+    let launch = build_launch().await.ok()?;
+    if server.is_installed().await != Ok(true) {
+        return None;
+    }
+    server.install_launch(&launch).await.ok().map(|()| launch)
 }
 
 /// Migrates a legacy OpenCode entry to the server entry, releasing `guard` (after running
@@ -314,19 +342,26 @@ pub(super) async fn read() -> Result<Json<Value>, Error> {
                     }
                     true
                 } else if legacy.installed().await == Ok(true) {
-                    let stage_guard = acquire_stage_guard_async(true).await?;
-                    let (installed, _) = migrate_owners_async(
-                        &legacy,
-                        &server,
-                        stage_guard,
-                        |g| server_launch_locked_async(g.as_ref()),
-                        |g, cmd| async move {
-                            cleanup_locked_async(g.as_ref(), Some(&cmd)).await;
-                            drop(g);
-                        },
-                    )
-                    .await?;
-                    installed
+                    match acquire_stage_guard_async(true).await {
+                        Ok(stage_guard) => {
+                            let (installed, _) = migrate_owners_async(
+                                &legacy,
+                                &server,
+                                stage_guard,
+                                |g| server_launch_locked_async(g.as_ref()),
+                                |g, cmd| async move {
+                                    cleanup_locked_async(g.as_ref(), Some(&cmd)).await;
+                                    drop(g);
+                                },
+                            )
+                            .await?;
+                            installed
+                        }
+                        Err(_) => {
+                            eprintln!("[login-start] deferring legacy migration because AppImage staging lock failed");
+                            false
+                        }
+                    }
                 } else {
                     false
                 }
@@ -411,13 +446,14 @@ pub(crate) fn refresh(app: &Shared) {
             }
             let Ok(stage_guard) = acquire_stage_guard_async(true).await else { return };
             if server_on {
-                if let Ok(launch) = server_launch_locked_async(stage_guard.as_ref()).await
-                    && server.install(&launch).await.is_ok()
+                if let Some(launch) =
+                    refresh_server_locked(&server, || server_launch_locked_async(stage_guard.as_ref())).await
                 {
                     cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
                 }
                 drop(stage_guard);
                 if let Some(legacy) = legacy
+                    && server.installed().await == Ok(true)
                     && legacy.installed().await == Ok(true)
                 {
                     let _ = legacy.remove().await;
@@ -649,5 +685,52 @@ mod host_owner_tests {
         assert!(serial.try_lock().is_ok(), "SERIAL must be released once work finishes");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn refresh_rechecks_installed_state_under_lock_and_after_staging() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct FakeOwner {
+            installed: AtomicBool,
+            installs: AtomicUsize,
+        }
+        impl LoginOwner for FakeOwner {
+            async fn is_installed(&self) -> Result<bool, Failure> {
+                Ok(self.installed.load(Ordering::SeqCst))
+            }
+            async fn install_launch(&self, _launch: &Launch) -> Result<(), Failure> {
+                self.installs.fetch_add(1, Ordering::SeqCst);
+                self.installed.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            async fn remove_owned(&self) -> Result<(), Failure> {
+                self.installed.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        // 1. Turned off while waiting for lock -> build_launch and install_launch are both skipped.
+        let owner = FakeOwner { installed: AtomicBool::new(false), installs: AtomicUsize::new(0) };
+        let built = AtomicBool::new(false);
+        let res = refresh_server_locked(&owner, || {
+            built.store(true, Ordering::SeqCst);
+            std::future::ready(Ok(server_launch_for("/staged/codenomad-rs")))
+        })
+        .await;
+        assert!(res.is_none());
+        assert!(!built.load(Ordering::SeqCst));
+        assert_eq!(owner.installs.load(Ordering::SeqCst), 0);
+
+        // 2. Turned off by a concurrent disable during staging -> refresh does not reinstall it.
+        let owner = FakeOwner { installed: AtomicBool::new(true), installs: AtomicUsize::new(0) };
+        let res = refresh_server_locked(&owner, || {
+            owner.installed.store(false, Ordering::SeqCst);
+            std::future::ready(Ok(server_launch_for("/staged/codenomad-rs")))
+        })
+        .await;
+        assert!(res.is_none());
+        assert!(!owner.installed.load(Ordering::SeqCst));
+        assert_eq!(owner.installs.load(Ordering::SeqCst), 0);
     }
 }

@@ -25,6 +25,8 @@ const TEMP_DIR_PREFIX: &str = ".tmp-";
 const BROKEN_DIR_PREFIX: &str = ".broken-";
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) const LOCK_TIMEOUT: Duration = Duration::from_secs(45);
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const CLEANUP_LOCK_TIMEOUT: Duration = Duration::from_secs(1);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const SERVER_UNIT_DESCRIPTION: &str = "Description=CodeNomad: start CodeNomad server at login\n";
 static LOGGED_LOCK_UNSUPPORTED: std::sync::Once = std::sync::Once::new();
@@ -66,7 +68,8 @@ pub(super) fn acquire_guard_for(
     if !staging && !needs_stage_lock(exe, appdir, xdg, home) {
         return Ok(None);
     }
-    match StageGuard::acquire(xdg, home, timeout) {
+    let wait = if staging { timeout } else { timeout.min(CLEANUP_LOCK_TIMEOUT) };
+    match StageGuard::acquire(xdg, home, wait) {
         Ok(guard) => Ok(Some(guard)),
         Err(err) if !staging => {
             eprintln!("[login-start] skipping AppImage staging cleanup: {err}");
@@ -84,6 +87,27 @@ pub(super) fn stage_payload_in(exe: &Path, versions_dir: &Path, has_lock: bool) 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn cleanup_unused_in(base: &Path, unit_file: Option<&Path>, active_exe: Option<&Path>) -> io::Result<()> {
     cleanup_unused_locked_with(base, unit_file, active_exe, default_path_in_use)
+}
+
+/// Removes an unused legacy `CodeNomad/bin/codenomad-rs` for pure non-AppImage installs when no
+/// `CodeNomad/server` root exists, without creating `CodeNomad/server`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn cleanup_legacy_bin_only(
+    xdg: Option<&OsStr>,
+    home: Option<&OsStr>,
+    unit_file: Option<&Path>,
+    active_exe: Option<&Path>,
+) {
+    let Ok(base) = xdg_data_root(xdg, home, false) else { return };
+    let Ok(app_dir) = dunce::canonicalize(base.join("CodeNomad")) else { return };
+    if app_dir.join("server").exists() || !app_dir.join("bin").join(SERVER_BIN_NAME).exists() {
+        return;
+    }
+    let Some(mut keep_exes) = read_unit_protected_exes(unit_file) else { return };
+    if let Some(active) = active_exe {
+        keep_exes.extend(canonical_path_variants(active));
+    }
+    cleanup_legacy_bin_in(&app_dir, &keep_exes, &default_path_in_use);
 }
 
 /// True only when `exe` lives inside a canonical, absolute, non-root `APPDIR` or under a known
@@ -264,24 +288,19 @@ fn set_mode(path: &Path, mode: u32) {
 }
 
 fn ensure_container_dir(path: &Path, enforce_private: bool) -> io::Result<PathBuf> {
-    let created = !path.exists();
-    fs::create_dir_all(path)?;
-    let canonical = dunce::canonicalize(path)?;
-    if enforce_private {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if created {
-                set_mode(&canonical, 0o700);
-            } else if let Ok(meta) = fs::metadata(&canonical)
-                && let mode = meta.permissions().mode() & 0o777
-                && mode & 0o077 != 0
-            {
-                set_mode(&canonical, mode & 0o700);
+    if fs::symlink_metadata(path).is_err() {
+        if enforce_private {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
             }
+            create_private_dir(path)?;
+        } else {
+            fs::create_dir_all(path)?;
         }
-        #[cfg(not(unix))]
-        let _ = created;
+    }
+    let canonical = dunce::canonicalize(path)?;
+    if !canonical.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("Not a directory: {}", path.display())));
     }
     Ok(canonical)
 }
@@ -293,7 +312,7 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     match builder.create(path) {
         Ok(()) => Ok(set_mode(path, 0o700)),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && is_plain_dir(path) => Ok(set_mode(path, 0o700)),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && is_plain_dir(path) => Ok(()),
         Err(e) => Err(e),
     }
 }
@@ -345,32 +364,51 @@ fn is_complete_staged_payload(dir: &Path, expected_fingerprint: &str) -> bool {
             .is_some_and(|staged| staged.fingerprint == expected_fingerprint)
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
-fn is_unsupported_dir_sync_error(err: &io::Error) -> bool {
+fn is_unsupported_sync_error(err: &io::Error, is_dir: bool) -> bool {
     #[cfg(unix)]
-    if matches!(err.raw_os_error(), Some(c) if [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&c)) {
+    if let Some(code) = err.raw_os_error()
+        && ([libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&code)
+            || (is_dir && [libc::EBADF, libc::EROFS].contains(&code)))
+    {
         return true;
     }
+    #[cfg(not(unix))]
+    let _ = is_dir;
     matches!(err.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported)
+}
+
+fn sync_file(file: &File) -> io::Result<()> {
+    match file.sync_all() {
+        Ok(()) => Ok(()),
+        Err(err) if is_unsupported_sync_error(&err, false) => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn sync_dir_with(op: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    match op() {
+        Ok(()) => Ok(()),
+        Err(err) if is_unsupported_sync_error(&err, true) => Ok(()),
+        Err(err) => Err(err),
+    }
 }
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    if let Err(err) = File::open(dir).and_then(|f| f.sync_all())
-        && !is_unsupported_dir_sync_error(&err)
-    {
-        return Err(err);
-    }
+    return sync_dir_with(|| File::open(dir).and_then(|f| f.sync_all()));
     #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 fn copy_file_synced(src: &Path, dst: &Path, mode: u32) -> io::Result<()> {
     let mut reader = open_nofollow(src, false, false, false, 0)?;
     let mut writer = open_nofollow(dst, true, false, true, mode)?;
     io::copy(&mut reader, &mut writer)?;
-    writer.sync_all()?;
+    sync_file(&writer)?;
     set_mode(dst, mode);
     Ok(())
 }
@@ -403,7 +441,7 @@ fn populate_temp_dir(tmp_dir: &Path, payload: &PayloadManifest) -> io::Result<()
     let marker = tmp_dir.join(COMPLETE_MARKER);
     let mut file = open_nofollow(&marker, true, false, true, 0o600)?;
     file.write_all(format!("{}\n", payload.fingerprint).as_bytes())?;
-    file.sync_all()?;
+    sync_file(&file)?;
     set_mode(&marker, 0o600);
     sync_dir(tmp_dir)
 }
@@ -424,6 +462,47 @@ fn remove_stale_temp_entries(versions_dir: &Path, is_in_use: &impl Fn(&Path) -> 
             let _ = if meta.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
         }
     }
+}
+
+fn publish_staged_dir(
+    tmp_dir: &Path,
+    target_dir: &Path,
+    versions_dir: &Path,
+    fingerprint: &str,
+    replace_existing: Option<bool>,
+    is_in_use: &impl Fn(&Path) -> bool,
+) -> io::Result<()> {
+    let result = match replace_existing {
+        None => fs::rename(tmp_dir, target_dir),
+        Some(is_dir) => {
+            if is_dir && is_in_use(target_dir) {
+                Err(io::Error::other("Incomplete staged version is currently in use"))
+            } else {
+                let broken = versions_dir.join(format!("{BROKEN_DIR_PREFIX}{}", uuid::Uuid::new_v4()));
+                fs::rename(target_dir, &broken).and_then(|()| match fs::rename(tmp_dir, target_dir) {
+                    Ok(()) => {
+                        if !is_dir {
+                            let _ = fs::remove_file(&broken).or_else(|_| fs::remove_dir(&broken));
+                        } else if !is_in_use(&broken) {
+                            let _ = fs::remove_dir_all(&broken);
+                        }
+                        Ok(())
+                    }
+                    Err(err) => {
+                        let _ = fs::rename(&broken, target_dir);
+                        Err(err)
+                    }
+                })
+            }
+        }
+    };
+    if let Err(err) = result {
+        let _ = fs::remove_dir_all(tmp_dir);
+        if !is_complete_staged_payload(target_dir, fingerprint) {
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 fn stage_payload_locked_with(
@@ -456,34 +535,11 @@ fn stage_payload_locked_with(
     };
 
     let tmp_dir = versions_dir.join(format!("{TEMP_DIR_PREFIX}{}", uuid::Uuid::new_v4()));
-    let published = populate_temp_dir(&tmp_dir, &payload).and_then(|()| {
-        let Some(is_dir) = replace_existing else {
-            return fs::rename(&tmp_dir, &target_dir);
-        };
-        if is_dir && is_in_use(&target_dir) {
-            return Err(io::Error::other("Incomplete staged version is currently in use"));
-        }
-        let broken = versions_dir.join(format!("{BROKEN_DIR_PREFIX}{}", uuid::Uuid::new_v4()));
-        fs::rename(&target_dir, &broken)?;
-        match fs::rename(&tmp_dir, &target_dir) {
-            Ok(()) => {
-                if !is_dir {
-                    let _ = fs::remove_file(&broken).or_else(|_| fs::remove_dir(&broken));
-                } else if !is_in_use(&broken) {
-                    let _ = fs::remove_dir_all(&broken);
-                }
-                Ok(())
-            }
-            Err(err) => {
-                let _ = fs::rename(&broken, &target_dir);
-                Err(err)
-            }
-        }
-    });
-    if let Err(err) = published {
+    if let Err(err) = populate_temp_dir(&tmp_dir, &payload) {
         let _ = fs::remove_dir_all(&tmp_dir);
         return Err(err);
     }
+    publish_staged_dir(&tmp_dir, &target_dir, &versions_dir, &payload.fingerprint, replace_existing, &is_in_use)?;
 
     let _ = sync_dir(&versions_dir);
     Ok(target_dir.join(SERVER_BIN_NAME))
@@ -611,6 +667,11 @@ fn cleanup_unused_locked_with(
         }
     }
 
+    cleanup_legacy_bin_in(&app_dir, &keep_exes, &is_in_use);
+    Ok(())
+}
+
+fn cleanup_legacy_bin_in(app_dir: &Path, keep_exes: &[PathBuf], is_in_use: &impl Fn(&Path) -> bool) {
     let legacy_dir = app_dir.join("bin");
     let legacy_bin = legacy_dir.join(SERVER_BIN_NAME);
     if is_plain_dir(&legacy_dir)
@@ -621,7 +682,6 @@ fn cleanup_unused_locked_with(
     {
         let _ = fs::remove_dir(&legacy_dir);
     }
-    Ok(())
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

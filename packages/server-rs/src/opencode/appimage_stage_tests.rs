@@ -488,24 +488,41 @@ fn unsupported_file_locking_falls_back_without_timeout_masking() {
 }
 
 #[test]
-fn directory_sync_ignores_unsupported_errors_but_propagates_real_io_errors() {
-    assert!(is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::InvalidInput)));
-    assert!(is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::Unsupported)));
+fn sync_dir_and_sync_file_ignore_unsupported_errors_and_fail_on_real_io() {
+    let root = crate::shared::test_dir("appimage-stage-sync");
+    fs::create_dir_all(&root).unwrap();
+
+    // Real directory succeeds; missing path propagates a real error on Unix.
+    sync_dir(&root).unwrap();
     #[cfg(unix)]
-    for code in [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP] {
-        assert!(is_unsupported_dir_sync_error(&io::Error::from_raw_os_error(code)));
+    {
+        let missing = sync_dir(&root.join("does-not-exist")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        // Opening and fsyncing /dev/null returns EINVAL from the kernel; sync_dir treats it as unsupported.
+        sync_dir(Path::new("/dev/null")).unwrap();
+        for code in [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::EBADF, libc::EROFS] {
+            sync_dir_with(|| Err(io::Error::from_raw_os_error(code))).unwrap();
+        }
+        for code in [libc::EIO, libc::ENOSPC] {
+            assert_eq!(
+                sync_dir_with(|| Err(io::Error::from_raw_os_error(code))).unwrap_err().raw_os_error(),
+                Some(code)
+            );
+        }
+        // File fsync ignores EINVAL/EOPNOTSUPP/ENOSYS, but fails on EBADF/EROFS/EIO/ENOSPC.
+        for code in [libc::EINVAL, libc::EOPNOTSUPP, libc::ENOSYS] {
+            assert!(is_unsupported_sync_error(&io::Error::from_raw_os_error(code), false));
+        }
+        for code in [libc::EBADF, libc::EROFS, libc::EIO, libc::ENOSPC] {
+            assert!(!is_unsupported_sync_error(&io::Error::from_raw_os_error(code), false));
+        }
     }
 
-    assert!(!is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::PermissionDenied)));
-    assert!(!is_unsupported_dir_sync_error(&io::Error::from(io::ErrorKind::NotFound)));
-    #[cfg(unix)]
-    for code in [libc::EIO, libc::ENOSPC] {
-        assert!(!is_unsupported_dir_sync_error(&io::Error::from_raw_os_error(code)));
-    }
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
-fn package_install_and_disable_treat_unusable_stage_lock_as_best_effort() {
+fn package_install_and_disable_cap_lock_wait_and_clean_legacy_bin_without_creating_server() {
     let root = crate::shared::test_dir("appimage-stage-best-effort");
     let appdir = root.join("appdir");
     let app_exe = create_fake_bundle(&appdir.join("usr").join("bin"), b"app", "<html>a</html>", "export default 1;");
@@ -513,14 +530,14 @@ fn package_install_and_disable_treat_unusable_stage_lock_as_best_effort() {
     fs::create_dir_all(pkg_exe.parent().unwrap()).unwrap();
     fs::write(&pkg_exe, b"pkg").unwrap();
 
-    // Hold the staging lock so another acquisition times out, simulating an unusable lock.
+    // Hold the staging lock and pass full LOCK_TIMEOUT (45s): non-staging paths cap wait to ~1s.
     let xdg = root.join("xdg");
     let held = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-    let short = Duration::from_millis(80);
+    let started = Instant::now();
+    assert!(acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, true, LOCK_TIMEOUT).unwrap().is_none());
+    assert!(started.elapsed() < Duration::from_secs(4), "non-staging wait must be capped near 1s");
 
-    // Enabling from a package install with leftover CodeNomad/server: best-effort (Ok(None)).
-    assert!(acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, true, short).unwrap().is_none());
-    // Disabling from either a package install or an AppImage: best-effort (Ok(None)).
+    let short = Duration::from_millis(80);
     assert!(acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, false, short).unwrap().is_none());
     assert!(
         acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(xdg.as_os_str()), None, false, short)
@@ -534,16 +551,45 @@ fn package_install_and_disable_treat_unusable_stage_lock_as_best_effort() {
 
     drop(held);
 
-    // On Unix, also verify an unwritable (0500) leftover CodeNomad/server dir does not block
-    // package-install enable or disable.
+    // Pure package install removes legacy CodeNomad/bin/codenomad-rs without creating CodeNomad/server.
+    let legacy_xdg = root.join("legacy-only-xdg");
+    let legacy_bin = legacy_xdg.join("CodeNomad").join("bin").join(SERVER_BIN_NAME);
+    fs::create_dir_all(legacy_bin.parent().unwrap()).unwrap();
+    fs::write(&legacy_bin, b"old").unwrap();
+    cleanup_legacy_bin_only(Some(legacy_xdg.as_os_str()), None, None, Some(&pkg_exe));
+    assert!(!legacy_bin.exists());
+    assert!(!legacy_xdg.join("CodeNomad").join("server").exists());
+
+    // On Unix, verify an existing folder or symlink target keeps its mode untouched, and a
+    // read-only (0500) leftover CodeNomad/server dir does not block package-install enable/disable.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+        let existing_xdg = root.join("existing-mode-xdg");
+        let existing_server = existing_xdg.join("CodeNomad").join("server");
+        fs::create_dir_all(&existing_server).unwrap();
+        fs::set_permissions(&existing_server, fs::Permissions::from_mode(0o755)).unwrap();
+        let guard = StageGuard::acquire(Some(existing_xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
+        assert_eq!(mode(&existing_server), 0o755, "existing folder mode must never be changed");
+        assert_eq!(mode(&guard.versions_dir), 0o700, "newly created versions folder gets 0700");
+        drop(guard);
+
+        let linked_xdg = root.join("linked-mode-xdg");
+        let target_dir = root.join("linked-mode-target");
+        fs::create_dir_all(&target_dir).unwrap();
+        fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(linked_xdg.join("CodeNomad")).unwrap();
+        symlink(&target_dir, linked_xdg.join("CodeNomad").join("server")).unwrap();
+        let guard = StageGuard::acquire(Some(linked_xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
+        assert_eq!(mode(&target_dir), 0o755, "symlink target mode must never be changed");
+        drop(guard);
+
         let ro_xdg = root.join("ro-xdg");
         let ro_server = ro_xdg.join("CodeNomad").join("server");
         fs::create_dir_all(&ro_server).unwrap();
         fs::set_permissions(&ro_server, fs::Permissions::from_mode(0o500)).unwrap();
-
         assert!(acquire_guard_for(&pkg_exe, None, Some(ro_xdg.as_os_str()), None, true, short).unwrap().is_none());
         assert!(acquire_guard_for(&pkg_exe, None, Some(ro_xdg.as_os_str()), None, false, short).unwrap().is_none());
         assert!(
@@ -554,9 +600,33 @@ fn package_install_and_disable_treat_unusable_stage_lock_as_best_effort() {
         assert!(
             acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(ro_xdg.as_os_str()), None, true, short).is_err()
         );
-
+        assert_eq!(mode(&ro_server), 0o500);
         let _ = fs::set_permissions(&ro_server, fs::Permissions::from_mode(0o700));
     }
 
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn publish_reuses_complete_target_and_drops_temp_dir_when_rename_races() {
+    let root = crate::shared::test_dir("appimage-stage-rename-race");
+    let src = root.join("app");
+    let xdg = root.join("xdg");
+    let exe = create_fake_bundle(&src, b"server-v1", "<html>v1</html>", "export default 1;");
+    let payload = PayloadManifest::inspect(&exe).unwrap();
+
+    let guard = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
+    // Pre-populate target_dir as a complete copy of the same version (as if another process won the rename).
+    let staged = stage_payload_locked_with(&exe, &guard.versions_dir, true, |_| false).unwrap();
+    let target_dir = staged.parent().unwrap();
+    let tmp_dir = guard.versions_dir.join(".tmp-racing-peer");
+    populate_temp_dir(&tmp_dir, &payload).unwrap();
+
+    // Final rename into existing complete target fails at OS level -> drops tmp_dir and succeeds using target.
+    publish_staged_dir(&tmp_dir, target_dir, &guard.versions_dir, &payload.fingerprint, None, &|_| false).unwrap();
+    assert!(!tmp_dir.exists(), "temporary folder must be removed");
+    assert!(is_complete_staged_payload(target_dir, &payload.fingerprint));
+
+    drop(guard);
     let _ = fs::remove_dir_all(&root);
 }
