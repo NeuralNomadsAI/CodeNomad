@@ -39,6 +39,10 @@ Fenster am selben CodeNomad-Backend teilen die Favoriten für denselben geöffne
 
 Wähle **Exportieren** und dann einen Speicherort oder im Web **JSON herunterladen**. Die Datei enthält auch Nachrichten, die außerhalb des sichtbaren Verlaufs liegen. OpenCode lässt laufende Antworten, Shell-Befehle und Komprimierungen aus. Exporte über 32 MiB werden abgelehnt.
 
+## Unterhaltung importieren {#import-conversation}
+
+Wähle in der **Befehlspalette** den Befehl **Unterhaltung importieren…** und dann eine exportierte JSON-Datei. Die Unterhaltung wird im aktuellen Projekt mit deinen Einstellungen für neue Unterhaltungen geöffnet: Die in der Datei gespeicherten Berechtigungen, Agent und Modell werden ignoriert. Eine bereits vorhandene Unterhaltung bleibt unverändert. Dateien über 32 MiB werden abgelehnt.
+
 ## Archivieren und wiederherstellen {#archive}
 
 Wählen Sie **Sitzung archivieren** in den Zeilenaktionen, um den Verlauf zu behalten und den inaktiven Zweig aus der normalen Ansicht auszublenden. Die ausgewählte Unterhaltung sowie laufende Arbeit und offene Fragen bleiben erreichbar. Archivieren beendet keine Arbeit, löscht keine Nachrichten und ändert nicht die eigenen Archivkennzeichen der Untersitzungen.

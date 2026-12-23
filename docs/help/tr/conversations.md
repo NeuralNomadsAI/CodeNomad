@@ -39,6 +39,10 @@ Konuşmayı açın ve **Komut Paleti** içinde **Konuşmayı dışa aktar (JSON)
 
 **Dışa aktar** seçeneğini ve ardından kayıt konumunu seçin. Web’de **JSON indir** seçeneğini kullanın. Dosya, görünür geçmişin dışındakiler de dahil olmak üzere OpenCode’un kaydetmeyi tamamladığı mesajları içerir. Devam eden yanıtlar, kabuk komutları ve sıkıştırmalar dışarıda bırakılır. 32 MiB üzerindeki dışa aktarma işlemleri reddedilir.
 
+## Konuşmayı içe aktarma {#import-conversation}
+
+**Komut Paleti** içinde **Konuşmayı içe aktar…** seçeneğini ve ardından dışa aktarılmış bir JSON dosyası seçin. Konuşma, yeni konuşmalar için kendi ayarlarınızla geçerli projede açılır: dosyada kayıtlı izinler, aracı ve model yok sayılır. Zaten sahip olduğunuz bir konuşma değiştirilmez. 32 MiB üzerindeki dosyalar reddedilir.
+
 ## Arşivleme ve geri yükleme {#archive}
 
 Geçmişi koruyup etkin olmayan dalı normal listeden gizlemek için satır eylemlerinden **Oturumu arşivle** seçeneğini kullanın. Seçili konuşma, çalışan işler ve yanıt bekleyen soruları olan konuşmalar erişilebilir kalır. Arşivleme işi durdurmaz, mesajları silmez ve alt oturumların kendi arşiv durumlarını değiştirmez.

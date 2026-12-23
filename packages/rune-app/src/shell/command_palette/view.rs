@@ -32,6 +32,9 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     if let Some(dialog) = s.command_palette.export.as_deref() {
         return Some(dialog.view(s));
     }
+    if let Some(dialog) = s.command_palette.import.as_deref() {
+        return Some(dialog.view(s));
+    }
     if prune_confirm_open(s) {
         return actions::prune_confirm_overlay(s);
     }

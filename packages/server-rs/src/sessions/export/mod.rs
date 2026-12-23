@@ -19,9 +19,8 @@ use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
 pub use parse::MAX_SESSION_EXPORT_BYTES;
-use parse::{
-    MAX_UPSTREAM_EXPORT_BYTES, coded_error, is_upstream_session_not_found, parse_sanitize_query, unwrap_and_validate,
-};
+pub(super) use parse::coded_error;
+use parse::{MAX_UPSTREAM_EXPORT_BYTES, is_upstream_session_not_found, parse_sanitize_query, unwrap_and_validate};
 
 use crate::{
     Error, Shared, Workspace,
@@ -148,7 +147,7 @@ async fn fetch_ordinary_session(
     }
 }
 
-fn ordinary_session_scope(session_id: &str, record: &Value) -> Result<(String, String), Error> {
+pub(super) fn ordinary_session_scope(session_id: &str, record: &Value) -> Result<(String, String), Error> {
     let Some(dir) = record["location"]["directory"]
         .as_str()
         .filter(|s| !s.is_empty() && crate::fs_util::paths::workspace_absolute(s))

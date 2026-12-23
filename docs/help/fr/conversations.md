@@ -39,6 +39,10 @@ Ouvrez la conversation, puis choisissez **Exporter la conversation (JSON)** dans
 
 Choisissez **Exporter**, puis sélectionnez la destination ou, sur le Web, **Télécharger le JSON**. Le fichier contient les messages enregistrés par OpenCode, y compris ceux hors de l’historique visible. Les réponses, commandes shell et compactages en cours sont exclus. Les exports de plus de 32 Mio sont refusés.
 
+## Importer une conversation {#import-conversation}
+
+Choisissez **Importer une conversation…** dans la **Palette de commandes**, puis un fichier JSON exporté. La conversation s’ouvre dans le projet actuel avec vos réglages des nouvelles conversations : les permissions, l’agent et le modèle enregistrés dans le fichier sont ignorés. Une conversation que vous avez déjà reste inchangée. Les fichiers de plus de 32 Mio sont refusés.
+
 ## Archiver et restaurer {#archive}
 
 Choisissez **Archiver la session** dans les actions d’une ligne pour conserver son historique tout en retirant sa branche inactive de la navigation normale. La conversation sélectionnée et les conversations en cours de travail ou attendant une réponse restent accessibles. L’archivage n’arrête pas le travail, ne supprime aucun message et ne change pas l’état d’archivage propre aux sous-sessions.

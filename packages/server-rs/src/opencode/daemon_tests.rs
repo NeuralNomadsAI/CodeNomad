@@ -87,9 +87,16 @@ fn the_declared_contract_is_negotiated_like_the_reference() {
     reloadable["paths"]["/api/experimental/automation/{automationID}/run"] = json!({"post": {}});
     reloadable["paths"]["/api/experimental/job/{id}/cancel"] = json!({"post": {}});
     reloadable["paths"]["/api/experimental/automation/{automationID}"] = json!({"patch": {}});
+    reloadable["paths"]["/api/experimental/session/import"] = json!({"post": {}});
     assert_eq!(
         contract(&reloadable),
-        Ok(Capabilities { reload: true, automation_run: true, job_cancel: true, automation_update: true })
+        Ok(Capabilities {
+            reload: true,
+            automation_run: true,
+            job_cancel: true,
+            automation_update: true,
+            session_import: true,
+        })
     );
     let mut retired = modern.clone();
     retired["components"]["schemas"]["Session.Inbox.User"]["properties"]["timeCreated"] = json!({});

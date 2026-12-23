@@ -266,11 +266,43 @@ when writing the file. The [client fixture](../crates/codenomad-client/src/sessi
 checks both the unknown field `futureRoot` and the spelling `123.450`.
 Re-serializing a parsed object can change that number's representation.
 
-For import, follow the [workspace relay](../packages/server-rs/src/opencode_proxy/request.rs)
-past its reference list. `POST /api/experimental/session/import` matches
-that list. The [control classifier](../packages/server-rs/src/opencode/controls.rs)
-returns `None` and [`guarded`](../packages/server-rs/src/opencode_proxy/guards.rs)
-returns `false`, so the relay stops at `unavailable()` before dispatch.
+## Importing a session from JSON
+
+**Import a conversation…**, beside the export in the Command Palette, sends a
+file to the current project
+([dialog](../packages/rune-app/src/shell/command_palette/import.rs)). It is
+listed while the server advertises `session-import`, which `/api/meta`
+withdraws once the connected OpenCode lacks
+`POST /api/experimental/session/import`.
+
+`POST /api/workspaces/{id}/sessions/import`
+([server](../packages/server-rs/src/sessions/import/mod.rs)) takes the file as
+its body and is admitted for server devices.
+
+- Treat the file as untrusted. [`prepare`](../packages/server-rs/src/sessions/import/prepare.rs)
+  rebuilds `info` from the ID, title, usage, outcome and dates, so its
+  permissions, agent, model, project, folder, parent and metadata stay out.
+  The conversation goes to the project's folder with the user's
+  new-conversation permissions. A creation date CodeNomad cannot read, or a
+  schedule carrier's ID or title, refuses the file.
+- Messages are history. `assistant`, `compaction`, `idle`, `shell`, `skill`,
+  `synthetic` and `user` are accepted; `agent-switched`, `model-switched`,
+  `system` and `location-switched` are dropped; any other type refuses the file.
+  Never pass through what OpenCode acts on:
+  - message `metadata`, beyond a shell's `background` and a compaction's
+    `keepID` and `recent` (system-role reminders, attached server paths);
+  - a user file's source URI, and a tool file that is not a `data:` URI;
+  - an assistant's `snapshot` (revert restores files from it), unfinished tool
+    calls and a completed call's `jobID` (resumed after a restart);
+  - a compaction holding a provider window (replayed verbatim).
+- A conversation with that ID answers `409 exists`, with `openable` when this
+  project may show it; messages another conversation holds answer
+  `409 conflict`. Nothing is overwritten or retried.
+- Once stored, the answer is `201`; `recorded: false` says CodeNomad could not
+  note the permission rules it added, so the conversation keeps them and cannot
+  be switched to Autonomous.
+- Keep the native import route off the workspace relay.
+- 32 MiB, two imports at a time; 60 s server write, 100 s client.
 
 ## Reading a session's background jobs
 

@@ -39,6 +39,10 @@ Abre la conversación y elige **Exportar conversación (JSON)** en la **Paleta d
 
 Elige **Exportar** y selecciona el destino o, en la web, **Descargar JSON**. El archivo incluye los mensajes que OpenCode ha terminado de registrar, incluso fuera del historial visible. Se omiten las respuestas, los comandos de shell y las compactaciones en curso. Se rechazan las exportaciones de más de 32 MiB.
 
+## Importar una conversación {#import-conversation}
+
+Elige **Importar una conversación…** en la **Paleta de comandos** y después un archivo JSON exportado. La conversación se abre en el proyecto actual con tus ajustes para conversaciones nuevas: se ignoran los permisos, el agente y el modelo guardados en el archivo. Una conversación que ya tienes no se modifica. Se rechazan los archivos de más de 32 MiB.
+
 ## Archivar y restaurar {#archive}
 
 Elige **Archivar sesión** en las acciones de una fila para conservar su historial y ocultar su rama inactiva de la navegación normal. La conversación seleccionada y las que tienen trabajo en curso o preguntas pendientes siguen accesibles. Archivar no detiene el trabajo, no elimina mensajes ni cambia el estado de archivo propio de las subsesiones.

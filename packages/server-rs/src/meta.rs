@@ -45,6 +45,13 @@ async fn read(
     {
         caps.push(json!("temporary-workspaces"));
     }
+    // Listed until a connected OpenCode proves it has no import.
+    if app.native.endpoint().is_some()
+        && !app.native.capabilities().session_import
+        && let Some(caps) = meta.get_mut("capabilities").and_then(Value::as_array_mut)
+    {
+        caps.retain(|c| c != "session-import");
+    }
     if let Some(Extension(channel)) = &channel {
         meta["localRequest"] = json!(false);
         meta["sidecarsAllowed"] =
@@ -106,6 +113,7 @@ pub fn document(
         "settings-atomic-patches",
         "conversation-permissions",
         "session-goals",
+        "session-import",
         "speech",
         "server-shutdown",
     ];
@@ -181,6 +189,7 @@ mod tests {
         "missions",
         "conversation-permissions",
         "session-goals",
+        "session-import",
         "history-search",
         "history-prefetch",
         "background-shells",
