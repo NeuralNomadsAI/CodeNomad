@@ -561,7 +561,7 @@ impl From<MediaError> for MediaPlan {
 }
 
 /// The blob storage, inspected once, when references can be read from it.
-fn usable_storage<'a>(
+pub(super) fn usable_storage<'a>(
     conn: &Connection,
     blobs_dir: Option<&Path>,
     blob_storage: &'a mut Option<BlobStorage>,
@@ -584,7 +584,7 @@ fn usable_storage<'a>(
 }
 
 /// Where each referenced blob is and its size: the disk store first, then the legacy table.
-fn media_sources(
+pub(super) fn media_sources(
     conn: &Connection,
     storage: &BlobStorage,
     hashes: &[String],

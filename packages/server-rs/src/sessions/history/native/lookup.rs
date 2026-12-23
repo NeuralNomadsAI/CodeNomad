@@ -1,7 +1,8 @@
-//! Single reads against the proven database: the searches, one attachment and one gallery image.
+//! Single reads against the proven database: the searches, one attachment and the image gallery.
 use super::{
     BlockingError, InterruptGuard,
     binding::{EndpointKey, FileIdentity},
+    gallery::{Gallery, WINDOW_MESSAGES, read_gallery_images},
     gallery_image::read_gallery_image,
     in_snapshot, log_fallback_once,
     project::ReadError,
@@ -83,26 +84,46 @@ pub(crate) async fn attachment(
     .await
 }
 
-/// The plugin's `imageRead` in `session`, the record OpenCode just gave for it. `None` sends the
-/// request to the plugin.
-pub(crate) async fn image_read(
+/// The plugin's `images` or `imageRead` in `session`, the record OpenCode just gave for it. `None`
+/// sends the request to the plugin.
+pub(crate) async fn images(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     session: &Value,
+    method: &str,
     input: &Value,
     deadline: Instant,
 ) -> Option<Value> {
+    let (list, label) = match method {
+        "images" => (true, "gallery"),
+        "imageRead" => (false, "galleryImage"),
+        _ => return None,
+    };
     let witness = SessionWitness::from_placement_source(session)?;
     // An OpenCode workspace is another place than the folder the plugin is asked at.
     if input["sessionID"] != witness.id || witness.workspace_id.is_some() {
         return None;
     }
-    let database = proven(app, endpoint, "galleryImage", deadline).await?;
+    let database = proven(app, endpoint, label, deadline).await?;
     let blobs_dir = database.blobs_dir.clone();
     let input = input.clone();
-    read_proven(app, endpoint, database, "galleryImage", move |conn, split, cancelled| {
+    read_proven(app, endpoint, database, label, move |conn, split, cancelled| {
         let (boundary, _) = verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
-        read_gallery_image(conn, blobs_dir.as_deref(), split, &input, boundary.as_deref(), cancelled)
+        let (blobs_dir, boundary) = (blobs_dir.as_deref(), boundary.as_deref());
+        if !list {
+            return read_gallery_image(conn, blobs_dir, split, &input, boundary, cancelled);
+        }
+        let gallery = Gallery {
+            conn,
+            split,
+            blobs_dir,
+            session_id: &witness.id,
+            project_id: &witness.project_id,
+            directory: &witness.directory,
+            boundary,
+            cancelled,
+        };
+        read_gallery_images(gallery, &input, WINDOW_MESSAGES)
     })
     .await
 }

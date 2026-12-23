@@ -39,10 +39,15 @@ fn read_target(input: &Value) -> Option<Target<'_>> {
     })
 }
 
-fn is_mime(mime: &str) -> bool {
+pub(super) fn is_mime(mime: &str) -> bool {
     let token =
         |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.+-".contains(&b));
     mime.len() <= 128 && mime.split_once('/').is_some_and(|(kind, sub)| token(kind) && token(sub))
+}
+
+/// The images `isGalleryFile` admits from a `read` part.
+pub(super) fn is_gallery_mime(mime: &str) -> bool {
+    matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif")
 }
 
 /// `isEmbeddedAsset`: a non-empty canonical base64 data URI of `mime`, within the limit.
@@ -184,8 +189,7 @@ pub(super) fn read_gallery_image(
     {
         return blocked("unavailable");
     }
-    if tool["name"] != "read" || !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif")
-    {
+    if tool["name"] != "read" || !is_gallery_mime(mime) {
         return blocked("not-gallery");
     }
     let linked = settled_tool_content(tool).is_some() && is_tool_file_ref(file);
