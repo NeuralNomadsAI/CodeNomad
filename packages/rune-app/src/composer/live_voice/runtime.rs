@@ -12,7 +12,7 @@ use codenomad_client::{
 
 use super::{
     ActiveRuntime, LiveActivity, LivePhase, LiveStopReason, LiveVoice, TranscriptRole,
-    guard::InterruptedResponses,
+    guard::InterruptedResponses, resume::Redial,
 };
 use crate::{
     backend::Backend,
@@ -26,6 +26,18 @@ pub(crate) struct ToolRequest {
     id: String,
     response_id: Option<String>,
     pub(super) tool: LiveVoiceTool,
+}
+
+pub(super) fn dial(backend: &Backend, engine: LiveVoiceEngine, wake: &Wake) -> LiveVoiceSocket {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (socket, task) =
+            codenomad_client::live_voice::connect_native(backend, engine, wake.clone());
+        crate::platform::spawn(task);
+        socket
+    }
+    #[cfg(target_arch = "wasm32")]
+    codenomad_client::live_voice::connect(backend, engine, wake.clone())
 }
 
 impl LiveVoice {
@@ -50,16 +62,10 @@ impl LiveVoice {
                 return;
             }
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let socket = {
-            let (socket, task) =
-                codenomad_client::live_voice::connect_native(backend, engine, wake.clone());
-            crate::platform::spawn(task);
-            socket
-        };
-        #[cfg(target_arch = "wasm32")]
-        let socket = codenomad_client::live_voice::connect(backend, engine, wake.clone());
-        self.begin(engine, socket, audio, start);
+        self.begin(engine, dial(backend, engine, wake), audio, start);
+        if let Some(rt) = &mut self.runtime {
+            rt.redial = Some(Redial::new(backend, wake));
+        }
     }
 
     pub(super) fn begin(
@@ -76,6 +82,7 @@ impl LiveVoice {
             socket,
             audio,
             start,
+            redial: None,
             ready: false,
             muted: false,
             playing: false,
@@ -167,7 +174,7 @@ impl LiveVoice {
     /// Moves audio and messages along. The returned tool calls come after every queued
     /// cancellation and interruption, so none can reach the agent too late.
     pub(crate) fn pump(&mut self) -> (bool, Vec<ToolRequest>) {
-        let mut changed = false;
+        let mut changed = self.redial();
         while let Some(event) = self
             .runtime
             .as_ref()
@@ -180,7 +187,11 @@ impl LiveVoice {
         }
 
         let mut calls = Vec::new();
-        while let Some(rt) = &self.runtime {
+        while let Some(rt) = self
+            .runtime
+            .as_ref()
+            .filter(|rt| !rt.redial.as_ref().is_some_and(Redial::waiting))
+        {
             let event = match rt.socket.events.try_recv() {
                 Ok(event) => event,
                 Err(TryRecvError::Empty) => break,
@@ -191,10 +202,12 @@ impl LiveVoice {
             changed = true;
             match event {
                 LiveVoiceEvent::Connected => {
-                    let _ = rt.socket.send(&rt.start);
+                    let _ = rt.socket.send(&self.opening(rt));
                 }
                 LiveVoiceEvent::Closed(reason) => {
-                    self.stop_with_reason(LiveStopReason::from_close(reason));
+                    if !self.resume(reason) {
+                        self.stop_with_reason(LiveStopReason::from_close(reason));
+                    }
                     return (true, Vec::new());
                 }
                 LiveVoiceEvent::Message(LiveVoiceServerMessage::ToolCall {
@@ -317,7 +330,12 @@ impl LiveVoice {
                 finalized,
                 item_id,
                 replace,
-            } => self.apply_transcript(role, text, finalized, item_id, replace),
+            } => {
+                if let Some(redial) = &mut rt.redial {
+                    redial.settled();
+                }
+                self.apply_transcript(role, text, finalized, item_id, replace);
+            }
             LiveVoiceServerMessage::ItemOrder {
                 item_id,
                 previous_item_id,

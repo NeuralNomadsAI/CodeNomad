@@ -78,7 +78,7 @@ If the provider becomes unavailable while the consent dialog is open, choose **V
 
 The live voice model can read the fixed session's status, latest visible reply and recent errors. It has no file access. When you ask it to send a request to the agent, it sends it directly as a user message, without on-screen confirmation. The [conversation's permission mode](permissions.md#conversation-mode) and normal question handling still apply.
 
-The server allows one live conversation at a time per signed-in user, or per paired device with Remote Control. Use **Stop** to end audio and keep the transcript open. CodeNomad keeps the live transcript in memory until its window closes; requests sent to the agent remain ordinary session messages. Live voice also ends after two minutes without speech, after eight minutes total, when the target changes, when you close the window or if the connection drops. There is no automatic reconnection or provider fallback.
+The server allows one live conversation at a time per signed-in user, or per paired device with Remote Control. Use **Stop** to end audio and keep the transcript open. CodeNomad keeps the live transcript in memory until its window closes; requests sent to the agent remain ordinary session messages. Starting another one ends the first. Live voice also ends after two minutes without speech, when the target changes or when you close the window. After a network cut, for instance from Wi-Fi to 4G, it reconnects by itself and continues. There is no provider fallback.
 
 With OpenAI Realtime, **Interrupt reply** stops playback and requests cancellation of the current reply. With Gemini Live, **Stop playback** only silences the reply on this device; Gemini can continue generating it and send requests to the agent.
 

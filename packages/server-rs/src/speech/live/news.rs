@@ -28,10 +28,12 @@ impl News {
         Self { arrivals: None, waiting: Vec::new(), last_voice: Instant::now() }
     }
 
-    /// Starts with what already waits for the user, then follows each new message.
-    pub(super) fn follow(app: &Shared) -> Self {
+    /// Starts with what already waits for the user, unless a resumed call has told them, then
+    /// follows each new message.
+    pub(super) fn follow(app: &Shared, resumed: bool) -> Self {
         let arrivals = app.direct.arrivals();
-        Self { arrivals: Some(arrivals), waiting: voice::waiting_threads(app), last_voice: Instant::now() }
+        let waiting = if resumed { Vec::new() } else { voice::waiting_threads(app) };
+        Self { arrivals: Some(arrivals), waiting, last_voice: Instant::now() }
     }
 
     /// The user was just heard.

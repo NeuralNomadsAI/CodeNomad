@@ -4,6 +4,7 @@
 mod availability;
 mod guard;
 mod poll;
+mod resume;
 mod runtime;
 mod session;
 mod transcript;
@@ -17,6 +18,7 @@ use codenomad_client::{
     settings::speech::VoiceConversationEngine,
 };
 use guard::{InterruptedResponses, OpenContext};
+use resume::Redial;
 use rune_theme_codenomad::floating_window::FloatingWindow;
 
 use crate::platform::speech::live_audio::LiveAudioHandle;
@@ -171,6 +173,8 @@ struct ActiveRuntime {
     socket: LiveVoiceSocket,
     audio: LiveAudioHandle,
     start: LiveVoiceClientMessage,
+    /// How to reconnect; test calls cannot.
+    redial: Option<Redial>,
     ready: bool,
     muted: bool,
     playing: bool,
