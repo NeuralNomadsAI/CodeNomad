@@ -3,12 +3,18 @@ use std::{future::pending, time::Duration};
 
 use serde_json::Value;
 use tokio::{
-    sync::broadcast::{self, error::RecvError},
+    sync::broadcast::{
+        self,
+        error::{RecvError, TryRecvError},
+    },
     time::{Instant, sleep_until},
 };
 
 use super::contract::{LIVE_VOICE_OUTPUT_RATE, pcm_bytes};
-use crate::{Shared, direct::voice};
+use crate::{
+    Shared,
+    direct::voice::{self, DirectTool},
+};
 
 /// Silence kept before the assistant speaks on its own.
 pub(super) const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 3_000 });
@@ -74,6 +80,25 @@ impl News {
                 },
                 () = sleep_until(silence), if pause.is_some() && !self.waiting.is_empty() => return,
             }
+        }
+    }
+
+    /// The model reads this with a tool, so announcing it again would only make it repeat itself.
+    pub(super) fn told(&mut self, tool: &DirectTool) {
+        while let Some(arrivals) = &mut self.arrivals {
+            match arrivals.try_recv() {
+                Ok(thread) => {
+                    self.waiting.retain(|known| *known != thread);
+                    self.waiting.push(thread);
+                }
+                Err(TryRecvError::Lagged(_)) => {}
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
+        }
+        match tool {
+            DirectTool::List => self.waiting.clear(),
+            DirectTool::Read { thread_id } => self.waiting.retain(|known| known != thread_id),
+            _ => {}
         }
     }
 

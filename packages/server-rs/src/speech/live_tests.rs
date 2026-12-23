@@ -505,6 +505,50 @@ async fn a_direct_call_announces_agent_messages_only_in_a_silence() {
 }
 
 #[tokio::test]
+async fn a_direct_call_never_repeats_the_news_it_just_gave() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let h = LiveHarness::new(
+        "live-direct-told",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+    });
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    client.send(WsMessage::Text(json!({ "type": "start", "scope": "direct" }).to_string().into())).await.unwrap();
+    let (stream, _) = upstream_listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+    next_json(&mut ws).await;
+
+    // A message arrives while the user asks what waits, and the assistant looks it up.
+    for event in [json!({ "setupComplete": {} }), json!({ "voiceActivity": { "type": "ACTIVITY_START" } })] {
+        ws.send(WsMessage::Text(event.to_string().into())).await.unwrap();
+    }
+    while next_json(&mut client).await["type"] != "activity" {}
+    let told = agent_says(&h.app, "orion", "Waiting");
+    for event in [
+        json!({ "voiceActivity": { "type": "ACTIVITY_END" } }),
+        json!({ "toolCall": { "functionCalls": [{ "id": "call-1", "name": "list_direct_threads", "args": {} }] } }),
+    ] {
+        ws.send(WsMessage::Text(event.to_string().into())).await.unwrap();
+    }
+    assert!(next_json(&mut ws).await["toolResponse"].to_string().contains(&told));
+    ws.send(WsMessage::Text(json!({ "serverContent": { "turnComplete": true } }).to_string().into())).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(900), ws.next()).await.is_err());
+
+    // A later message is still announced, alone.
+    let new = agent_says(&h.app, "guy", "Arrived since");
+    let text = next_json(&mut ws).await["realtimeInput"]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains(&new) && !text.contains(&told));
+    server.abort();
+}
+
+#[tokio::test]
 async fn live_voice_gemini_handshake_turn_tool_and_secret_redaction() {
     let secret = "gemini-secret-sentinel-key-xyz";
     let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
