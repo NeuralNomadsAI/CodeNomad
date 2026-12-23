@@ -678,6 +678,47 @@ fn deferred_finish_transitions_immediately_to_transcribing_supports_cancel_and_p
 }
 
 #[test]
+fn heard_words_preview_above_the_editor_and_never_outlive_their_dictation() {
+    let (base, _hits) = spawn_transcribe_mock(1, "final words");
+    let (_mic, events, _stop) = mock_deferred_capture();
+    let _route = mock_dictation_route(DictationRoute::Api);
+    let mut rt = ready_dictation_runtime(&base);
+    let record = |rt: &mut Runtime<State>, events: &codenomad_client::Sender<CaptureEvent>| {
+        let (vx, vy) = rt.find("composer-voice").expect("voice button");
+        rt.pointer_down(vx, vy);
+        rt.frame(0.02);
+        events.try_send(CaptureEvent::Started).unwrap();
+        events
+            .try_send(CaptureEvent::Partial("early words".into()))
+            .unwrap();
+        rt.frame(0.02);
+        assert!(rt.find("composer-dictation-heard").is_some());
+        assert!(rt.state.draft.text.is_empty());
+        (vx, vy)
+    };
+
+    let (vx, vy) = record(&mut rt, &events);
+    rt.pointer_up(vx, vy);
+    events
+        .try_send(CaptureEvent::Finished(Ok(sample_audio())))
+        .unwrap();
+    wait_until(&mut rt, |s| s.draft.text == "final words");
+    assert!(rt.find("composer-dictation-heard").is_none());
+
+    drop(_route);
+    drop(_mic);
+    rt.update(|s, _| s.draft.text.clear());
+    rt.frame(0.02);
+    let (_mic, events, _stop) = mock_deferred_capture();
+    let _route = mock_dictation_route(DictationRoute::Api);
+    record(&mut rt, &events);
+    rt.cancel_pointer();
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(rt.find("composer-dictation-heard").is_none());
+}
+
+#[test]
 fn global_escape_cancels_recording_and_transcribing_when_focus_is_outside_composer() {
     let (base, hits) = spawn_transcribe_mock(1, "must not transcribe");
     let _mic = mock_capture(true, Some(Ok(sample_audio())));

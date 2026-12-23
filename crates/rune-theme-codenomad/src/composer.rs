@@ -14,9 +14,9 @@ mod worktree;
 type Action<S> = std::rc::Rc<dyn Fn(&mut S, &mut rune::Tx)>;
 
 pub use container::{
-    attachments_bar, attachments_section, chip_actions, container_base, dictation_recovery_banner,
-    dismissible_notice_slot, editor_slot_focusable, expand_icon_button, notice_action_slot,
-    notice_slot, resize_handle,
+    attachments_bar, attachments_section, chip_actions, container_base, dictation_heard,
+    dictation_recovery_banner, dismissible_notice_slot, editor_slot_focusable, expand_icon_button,
+    notice_action_slot, notice_slot, resize_handle,
 };
 pub(crate) use footer::bar_height;
 pub use footer::{

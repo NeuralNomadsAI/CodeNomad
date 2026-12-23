@@ -1,5 +1,5 @@
 use super::{
-    CaptureHandle,
+    CaptureHandle, Tail,
     pcm::{self, Mode, Pcm},
 };
 use crate::platform::speech::{
@@ -14,11 +14,12 @@ pub(super) use core_audio::available;
 pub(super) fn start(
     rate: u32,
     max_audio_bytes: usize,
+    tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     pcm::spawn(wake, move |control, started| {
         let rate = pcm::capture_rate(rate);
-        let mut pcm = Pcm::new(rate, max_audio_bytes);
+        let mut pcm = Pcm::new(rate, max_audio_bytes).tailed(tail);
         if control() != Mode::Record || pcm.full() {
             return Err(CaptureError::Empty);
         }

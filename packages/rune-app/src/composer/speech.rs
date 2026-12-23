@@ -3,6 +3,7 @@
 mod availability;
 mod dictation;
 mod guard;
+mod partial;
 mod poll;
 mod recovery;
 mod view;
@@ -11,6 +12,7 @@ mod voice_typing;
 pub(super) use availability::capabilities_failed;
 pub(crate) use availability::{dictation_opens_settings, loaded_capabilities, unavailable_reason};
 pub(crate) use dictation::handle_escape;
+pub(crate) use partial::heard_line;
 pub(crate) use poll::poll;
 pub(crate) use recovery::{
     discard_recovered_transcript_for, insert_recovered_transcript_for, recovered_transcript,
@@ -113,6 +115,7 @@ pub(crate) struct Voice {
     /// Settings changed the capabilities: re-read them while the current ones stay usable.
     refresh: bool,
     dictation: DictationState,
+    partial: partial::Partial,
     hold: Option<VoiceHold>,
     typing: Option<voice_typing::Request>,
     recovered: Option<RecoveredTranscript>,
@@ -167,6 +170,7 @@ impl Voice {
     pub(crate) fn cancel_dictation(&mut self) -> bool {
         self.hold = None;
         self.typing = None;
+        self.partial = Default::default();
         match std::mem::replace(&mut self.dictation, DictationState::Idle) {
             DictationState::Idle => false,
             DictationState::Recording { mut handle, .. } => {

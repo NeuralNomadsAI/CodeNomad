@@ -1,0 +1,70 @@
+//! The words heard so far, shown above the editor until the dictation's own text arrives.
+use std::rc::Rc;
+
+use codenomad_client::{Receiver, Wake};
+use rune::El;
+use rune_theme_codenomad::composer as theme_composer;
+
+use crate::{
+    State,
+    platform::speech::{CaptureEvent, Tail},
+};
+
+#[derive(Default)]
+pub(super) struct Partial {
+    /// The dictation the words belong to: no other one shows them.
+    occurrence: Option<Rc<()>>,
+    words: String,
+    /// Words transcribed on this computer while it records; dropping it ends them.
+    local: Option<Receiver<CaptureEvent>>,
+}
+
+impl Partial {
+    /// Starts transcribing on this computer what `tail` reads of the recording.
+    pub(super) fn local(tail: Tail, wake: Wake) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::platform::{self, speech::hex::preview};
+            let (events, local) = codenomad_client::bounded(1);
+            platform::spawn(preview::follow(tail, events, wake));
+            Self {
+                local: Some(local),
+                ..Self::default()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (tail, wake);
+            Self::default()
+        }
+    }
+
+    /// The next words transcribed on this computer.
+    pub(super) fn next_local(&self) -> Option<String> {
+        match self.local.as_ref()?.try_recv() {
+            Ok(CaptureEvent::Partial(words)) => Some(words),
+            _ => None,
+        }
+    }
+
+    /// Replaces the words of the dictation `occurrence`.
+    pub(super) fn hear(&mut self, occurrence: &Rc<()>, words: &str) {
+        self.occurrence = Some(occurrence.clone());
+        self.words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+
+    /// The recording is over: what was heard stays until the dictation ends.
+    pub(super) fn stop_local(&mut self) {
+        self.local = None;
+    }
+}
+
+pub(crate) fn heard_line(s: &State) -> Option<El> {
+    let current = s.composer.voice.dictation_occurrence()?;
+    let partial = &s.composer.voice.partial;
+    let owned = partial
+        .occurrence
+        .as_ref()
+        .is_some_and(|occurrence| Rc::ptr_eq(occurrence, &current));
+    (owned && !partial.words.is_empty()).then(|| theme_composer::dictation_heard(&partial.words))
+}

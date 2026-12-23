@@ -11,13 +11,14 @@ use super::{
     DictationState, Mode, PendingTranscription, VoiceHold,
     availability::system_engine,
     guard::{DictationScope, DraftSnapshot},
+    partial::Partial,
     unavailable_reason, voice_typing,
 };
 use crate::{
     State,
     platform::{
         self,
-        speech::{CaptureError, CaptureEvent, RecordedAudio, SystemDictation},
+        speech::{CaptureError, CaptureEvent, RecordedAudio, SystemDictation, Tail},
     },
 };
 
@@ -150,16 +151,28 @@ fn start_recording(s: &mut State) -> bool {
             platform::speech::API_MAX_PCM_BYTES,
         )
     };
+    let tail = Tail::default();
     let capture = if !use_hex && system_engine(s) == Some(SystemDictation::Recognizer) {
         let language = crate::settings::selected_locale(s);
         platform::speech::start_recognition(language, s.wake.clone())
     } else {
-        platform::speech::start_capture(sample_rate, max_pcm_bytes, s.wake.clone())
+        platform::speech::start_tailed_capture(
+            sample_rate,
+            max_pcm_bytes,
+            tail.clone(),
+            s.wake.clone(),
+        )
     };
     match capture {
         Ok(handle) => {
             let scope = DictationScope::capture(s);
             let draft_snapshot = DraftSnapshot::capture(s);
+            // Only Hex previews its own audio: the API receives nothing before the release.
+            s.composer.voice.partial = if use_hex {
+                Partial::local(tail, s.wake.clone())
+            } else {
+                Partial::default()
+            };
             s.composer.voice.dictation = DictationState::Recording {
                 occurrence: Rc::new(()),
                 scope,
@@ -193,6 +206,7 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
     let mut recording_closed = false;
     let dictation_mode = s.composer.voice.mode == Mode::Dictation;
     if let DictationState::Recording {
+        occurrence,
         scope,
         started,
         handle,
@@ -202,6 +216,10 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
         if !scope.matches(current_scope) || !dictation_mode {
             recording_closed = true;
         } else {
+            if let Some(words) = s.composer.voice.partial.next_local() {
+                s.composer.voice.partial.hear(occurrence, &words);
+                changed = true;
+            }
             loop {
                 match handle.events.try_recv() {
                     Ok(CaptureEvent::Started) => {
@@ -215,6 +233,10 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
                     Ok(CaptureEvent::Heard(text)) => {
                         heard = Some(text);
                         break;
+                    }
+                    Ok(CaptureEvent::Partial(words)) => {
+                        s.composer.voice.partial.hear(occurrence, &words);
+                        changed = true;
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Closed) => {
@@ -237,6 +259,7 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
         } = std::mem::take(&mut s.composer.voice.dictation)
     {
         s.composer.voice.hold = None;
+        s.composer.voice.partial.stop_local();
         match result {
             Ok(audio) => begin_transcription(s, occurrence, scope, draft_snapshot, audio, use_hex),
             Err(CaptureError::PermissionDenied) => {
@@ -279,6 +302,8 @@ fn finish_recording(s: &mut State) {
         } => {
             *finishing = true;
             handle.finish();
+            // No preview may start now and hold up the final transcription.
+            s.composer.voice.partial.stop_local();
             false
         }
         DictationState::Recording { started: false, .. } => true,

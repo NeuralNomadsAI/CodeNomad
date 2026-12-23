@@ -1,6 +1,7 @@
 //! Dictation by the phone's own recognizer: the Kotlin `VoiceRecognizer`, reached through
 //! `VoiceAudio`.
 use std::{
+    ffi::CStr,
     sync::OnceLock,
     thread,
     time::{Duration, Instant},
@@ -32,12 +33,14 @@ pub(in crate::platform::speech) fn available() -> bool {
     })
 }
 
-/// Listens until `released`, then returns what was heard. `language` is empty to follow the system.
+/// Listens until `released`, then returns what was heard. `language` is empty to follow the
+/// system. `on_partial` receives the words so far as they change, until it returns `true`.
 pub(in crate::platform::speech) fn listen(
     language: &str,
     cancelled: &dyn Fn() -> bool,
     released: &dyn Fn() -> bool,
     on_ready: &dyn Fn(),
+    on_partial: &dyn Fn(String) -> bool,
 ) -> Result<String, CaptureError> {
     with_device(|device| {
         if !device.permitted(|| !cancelled())? {
@@ -52,6 +55,7 @@ pub(in crate::platform::speech) fn listen(
         let limit = Instant::now() + Duration::from_secs(wav::MAX_RECORDING_SECONDS as u64);
         let mut ready = false;
         let mut stopped: Option<Instant> = None;
+        let mut shown = String::new();
         while !cancelled() {
             match device.ask(c"recognitionState")? {
                 LISTENING if !ready => {
@@ -62,6 +66,13 @@ pub(in crate::platform::speech) fn listen(
                 FAILED => return Err(CaptureError::Failed),
                 DENIED => return Err(CaptureError::PermissionDenied),
                 _ => {}
+            }
+            // A preview: failing to read it never fails the dictation.
+            if let Ok(words) = device.words(c"heardSoFar")
+                && words != shown
+                && on_partial(words.clone())
+            {
+                shown = words;
             }
             match stopped {
                 None if released() || Instant::now() >= limit => {
@@ -87,16 +98,16 @@ impl Device {
     }
 
     fn recognized_text(&self) -> Result<String, CaptureError> {
-        // SAFETY: `self` never leaves the attached thread, and `recognizedText` takes nothing and
-        // returns a `String`.
+        self.words(c"recognizedText")
+    }
+
+    /// Calls `recognizedText` or `heardSoFar`.
+    fn words(&self, name: &CStr) -> Result<String, CaptureError> {
+        // SAFETY: `self` never leaves the attached thread, and both methods take nothing and
+        // return a `String`.
         unsafe {
-            let method = jni_method(
-                self.env,
-                self.class.raw(),
-                c"recognizedText",
-                c"()Ljava/lang/String;",
-            )
-            .ok_or(CaptureError::Failed)?;
+            let method = jni_method(self.env, self.class.raw(), name, c"()Ljava/lang/String;")
+                .ok_or(CaptureError::Failed)?;
             let call = (**self.env).CallObjectMethodA.ok_or(CaptureError::Failed)?;
             let text = LocalRef::new(self.env, call(self.env, self.obj, method, std::ptr::null()));
             if jni_clear_exception(self.env) {

@@ -8,6 +8,8 @@ mod android;
 mod apple;
 #[cfg(any(test, unix))]
 mod pcm;
+mod tail;
+pub use tail::Tail;
 #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
 #[allow(unsafe_code)]
 pub(crate) mod unix;
@@ -47,6 +49,9 @@ pub enum CaptureEvent {
     Finished(Result<RecordedAudio, CaptureError>),
     /// What the device's own recognizer heard, see [`start_recognition`].
     Heard(String),
+    /// The words heard so far, replacing the previous ones. A preview: the text that reaches
+    /// the draft comes from `Finished` or `Heard`.
+    Partial(String),
 }
 
 pub struct CaptureHandle {
@@ -181,9 +186,19 @@ pub fn start_capture(
     max_audio_bytes: usize,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
+    start_tailed_capture(sample_rate, max_audio_bytes, Tail::default(), wake)
+}
+
+/// [`start_capture`] whose latest audio `tail` reads while it records.
+pub fn start_tailed_capture(
+    sample_rate: u32,
+    max_audio_bytes: usize,
+    tail: Tail,
+    wake: Wake,
+) -> Result<CaptureHandle, CaptureError> {
     #[cfg(test)]
     {
-        let _ = (sample_rate, max_audio_bytes);
+        let _ = (sample_rate, max_audio_bytes, tail);
         let mock = test_override::MOCK
             .lock()
             .unwrap()
@@ -219,7 +234,7 @@ pub fn start_capture(
         })
     }
     #[cfg(not(test))]
-    platform_start_capture(sample_rate, max_audio_bytes, wake)
+    platform_start_capture(sample_rate, max_audio_bytes, tail, wake)
 }
 
 #[cfg(all(target_os = "windows", not(test)))]
@@ -232,6 +247,7 @@ fn platform_microphone_available() -> bool {
 fn platform_start_capture(
     sample_rate: u32,
     max_audio_bytes: usize,
+    tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     use codenomad_host_process::audio::{RecordControl, RecordError, record_pcm16_mono};
@@ -257,10 +273,13 @@ fn platform_start_capture(
     std::thread::Builder::new()
         .name("rune-mic-capture".into())
         .spawn(move || {
+            let mut tailed = 0;
             let outcome = record_pcm16_mono(
                 sample_rate,
                 max_audio_bytes,
-                || {
+                |pcm| {
+                    tail.push(&pcm[tailed..]);
+                    tailed = pcm.len();
                     if super::is_shutting_down() {
                         return RecordControl::Cancel;
                     }
@@ -326,6 +345,7 @@ fn platform_microphone_available() -> bool {
 fn platform_start_capture(
     _sample_rate: u32,
     max_audio_bytes: usize,
+    _tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     use std::{cell::RefCell, rc::Rc};

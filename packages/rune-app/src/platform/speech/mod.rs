@@ -22,8 +22,8 @@ use core_audio as device;
 
 pub(crate) use capture::{
     API_MAX_PCM_BYTES, API_PCM_RATE, CaptureError, CaptureEvent, CaptureHandle, HEX_MAX_PCM_BYTES,
-    HEX_PCM_RATE, RecordedAudio, microphone_available, recognizer_available, start_capture,
-    start_recognition,
+    HEX_PCM_RATE, RecordedAudio, Tail, microphone_available, recognizer_available, start_capture,
+    start_recognition, start_tailed_capture,
 };
 pub(crate) use playback::{PlaybackHandle, PlaybackOutcome, play_audio, playback_available};
 
