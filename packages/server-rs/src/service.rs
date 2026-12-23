@@ -1,6 +1,12 @@
 //! Running as a user service: graceful stop on Ctrl+C, SIGTERM (Unix), Windows
 //! console/logoff/shutdown events, and `POST /api/host/shutdown` from any signed-in client.
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
@@ -11,27 +17,38 @@ use axum::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::Shared;
+use crate::{Shared, host::relaunch::ShutdownIntent};
 
 pub const SHUTDOWN_PATH: &str = "/api/host/shutdown";
 
-/// A signal during a stop already under way, from stdin or a first signal, exits 1 at once
-/// (`createServerShutdownHandler`).
-pub fn stop_on_terminate(stop: CancellationToken) {
-    let trigger = |stop: &CancellationToken| {
-        if stop.is_cancelled() {
+/// First termination signal requests a clean shutdown (overriding any pending restart);
+/// a second signal forces an immediate exit with code 1.
+fn handle_terminate_signal(stop: &CancellationToken, intent: &ShutdownIntent, signal_seen: &AtomicBool) -> bool {
+    intent.request_shutdown();
+    if signal_seen.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    stop.cancel();
+    false
+}
+
+pub fn stop_on_terminate(stop: CancellationToken, intent: ShutdownIntent) {
+    let signal_seen = Arc::new(AtomicBool::new(false));
+    let trigger = |stop: &CancellationToken, intent: &ShutdownIntent, seen: &AtomicBool| {
+        if handle_terminate_signal(stop, intent, seen) {
             std::process::exit(1);
         }
-        stop.cancel();
     };
     #[cfg(unix)]
     tokio::spawn({
         let stop = stop.clone();
+        let intent = intent.clone();
+        let signal_seen = signal_seen.clone();
         async move {
             use tokio::signal::unix::{SignalKind, signal};
             if let Ok(mut term) = signal(SignalKind::terminate()) {
                 while term.recv().await.is_some() {
-                    trigger(&stop);
+                    trigger(&stop, &intent, &signal_seen);
                 }
             }
         }
@@ -41,24 +58,30 @@ pub fn stop_on_terminate(stop: CancellationToken) {
         use tokio::signal::windows::{ctrl_close, ctrl_logoff, ctrl_shutdown};
         if let Ok(mut sig) = ctrl_close() {
             let stop = stop.clone();
+            let intent = intent.clone();
             tokio::spawn(async move {
                 if sig.recv().await.is_some() {
+                    intent.request_shutdown();
                     stop.cancel();
                 }
             });
         }
         if let Ok(mut sig) = ctrl_logoff() {
             let stop = stop.clone();
+            let intent = intent.clone();
             tokio::spawn(async move {
                 if sig.recv().await.is_some() {
+                    intent.request_shutdown();
                     stop.cancel();
                 }
             });
         }
         if let Ok(mut sig) = ctrl_shutdown() {
             let stop = stop.clone();
+            let intent = intent.clone();
             tokio::spawn(async move {
                 if sig.recv().await.is_some() {
+                    intent.request_shutdown();
                     stop.cancel();
                 }
             });
@@ -66,17 +89,18 @@ pub fn stop_on_terminate(stop: CancellationToken) {
     }
     tokio::spawn(async move {
         while tokio::signal::ctrl_c().await.is_ok() {
-            trigger(&stop);
+            trigger(&stop, &intent, &signal_seen);
         }
     });
 }
 
 /// Both listeners mount it behind their sign-in, so every request here comes from a signed-in client.
-pub fn shutdown_routes(shutdown: CancellationToken) -> Router<Shared> {
-    Router::new().route(SHUTDOWN_PATH, post(move || stop_after_reply(shutdown.clone())))
+pub fn shutdown_routes(shutdown: CancellationToken, intent: ShutdownIntent) -> Router<Shared> {
+    Router::new().route(SHUTDOWN_PATH, post(move || stop_after_reply(shutdown.clone(), intent.clone())))
 }
 
-async fn stop_after_reply(shutdown: CancellationToken) -> Response {
+async fn stop_after_reply(shutdown: CancellationToken, intent: ShutdownIntent) -> Response {
+    intent.request_shutdown();
     crate::host::log_file::info("app", "Shutdown requested via API");
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -133,9 +157,10 @@ mod tests {
         let token = app.auth.install_attach_token(runtime_path).unwrap().unwrap();
 
         let stop = CancellationToken::new();
+        let intent = ShutdownIntent::new();
         let router = auth::routes()
             .merge(auth::local_routes())
-            .merge(shutdown_routes(stop.clone()))
+            .merge(shutdown_routes(stop.clone(), intent))
             .layer(from_fn_with_state(app.clone(), auth::admit))
             .with_state(app);
         let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
@@ -163,5 +188,30 @@ mod tests {
         assert_eq!(stopped.status(), Status::OK);
         server.await.unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_stop_signal_during_restart_finishes_cleanly_and_second_forces_exit() {
+        // Restart already cancelled `stop`: first stop signal must finish cleanly and override
+        // restart instead of forcing exit(1); only a second signal forces exit(1).
+        let stop = CancellationToken::new();
+        let intent = ShutdownIntent::new();
+        let seen = AtomicBool::new(false);
+        assert_eq!(intent.request_restart(), crate::host::relaunch::RestartRequest::Started);
+        stop.cancel();
+        assert!(!handle_terminate_signal(&stop, &intent, &seen));
+        assert!(intent.shutdown_requested());
+        assert!(!intent.restart_requested());
+        assert!(stop.is_cancelled());
+        assert!(handle_terminate_signal(&stop, &intent, &seen));
+
+        // Ordinary running server: first signal cancels `stop` cleanly; second forces exit(1).
+        let stop2 = CancellationToken::new();
+        let intent2 = ShutdownIntent::new();
+        let seen2 = AtomicBool::new(false);
+        assert!(!handle_terminate_signal(&stop2, &intent2, &seen2));
+        assert!(stop2.is_cancelled());
+        assert!(intent2.shutdown_requested());
+        assert!(handle_terminate_signal(&stop2, &intent2, &seen2));
     }
 }

@@ -95,6 +95,10 @@ pub fn set_desktop_daemon() {
     DESKTOP_DAEMON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 pub fn desktop_daemon() -> bool {
+    #[cfg(test)]
+    if let Some(desktop) = TEST_DESKTOP_DAEMON.with(std::cell::Cell::get) {
+        return desktop;
+    }
     DESKTOP_DAEMON.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn serve() -> bool {
@@ -108,6 +112,7 @@ pub fn serve() -> bool {
 #[cfg(test)]
 thread_local! {
     static TEST_SERVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static TEST_DESKTOP_DAEMON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -119,6 +124,18 @@ pub(crate) fn with_serve_for_test<R>(build: impl FnOnce() -> R) -> R {
         }
     }
     let _restore = Restore(TEST_SERVE.with(|mode| mode.replace(Some(true))));
+    build()
+}
+
+#[cfg(test)]
+pub(crate) fn with_desktop_daemon_for_test<R>(build: impl FnOnce() -> R) -> R {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_DESKTOP_DAEMON.with(|mode| mode.set(self.0));
+        }
+    }
+    let _restore = Restore(TEST_DESKTOP_DAEMON.with(|mode| mode.replace(Some(true))));
     build()
 }
 

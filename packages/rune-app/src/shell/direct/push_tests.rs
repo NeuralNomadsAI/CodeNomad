@@ -6,7 +6,74 @@ use super::{
 use codenomad_client::{
     direct::MessageKind,
     push::{PushAlertKind, PushRouteTarget},
+    runtime::Instant,
 };
+
+/// The route of a "Needs input" alert.
+fn tap(directory: &str) -> PushRouteTarget {
+    PushRouteTarget {
+        kind: PushAlertKind::NeedsInput,
+        thread_id: None,
+        workspace_id: None,
+        session_id: Some("ses_push".into()),
+        directory: Some(directory.into()),
+    }
+}
+
+#[test]
+fn an_alert_waits_thirty_seconds_at_most_for_its_project() {
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        // The tab is there, its project is not restored yet.
+        s.screen.launcher_mut().unwrap().project = None;
+        open_from_push(s, tap(&project.path), tx);
+        poll(s, tx);
+        assert!(s.shell.direct.push_conversation.is_some());
+        assert!(!s.screen.launcher().unwrap().pending);
+        s.screen.launcher_mut().unwrap().project = Some(project);
+        poll(s, tx);
+        assert!(s.screen.launcher().unwrap().pending);
+        assert!(s.shell.direct.push_conversation.is_none());
+    });
+    // Too late: nothing moves, and nothing is shown.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        let path = s.screen.launcher().unwrap().project.clone().unwrap().path;
+        open_from_push(s, tap(&path), tx);
+        s.shell.direct.push_conversation.as_mut().unwrap().until = Instant::now();
+        poll(s, tx);
+        assert!(s.shell.direct.push_conversation.is_none());
+        assert!(!s.screen.launcher().unwrap().pending);
+        assert!(!crate::shell::notifications::history_open(s));
+    });
+}
+
+#[test]
+fn an_alert_without_a_thread_goes_to_its_conversation() {
+    // The project has a tab: the conversation gets selected.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        let path = s.screen.launcher().unwrap().project.clone().unwrap().path;
+        open_from_push(s, tap(&path), tx);
+        poll(s, tx);
+        assert!(s.screen.launcher().unwrap().pending);
+    });
+    // No tab has it: its folder gets opened.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        open_from_push(s, tap("/elsewhere/project"), tx);
+        poll(s, tx);
+        let launcher = s.screen.launcher().unwrap();
+        assert_eq!(launcher.folder.text, "/elsewhere/project");
+        assert!(launcher.pending);
+        // The opening failed: the alert leads to the history, and the jump is over.
+        s.screen.launcher_mut().unwrap().pending = false;
+        poll(s, tx);
+        assert!(crate::shell::notifications::history_open(s));
+        assert!(s.shell.direct.push_conversation.is_none());
+    });
+}
 
 #[test]
 fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
@@ -35,6 +102,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
             thread_id: Some("dth_push_1".into()),
             workspace_id: None,
             session_id: None,
+            directory: None,
         })))
         .unwrap();
         s.shell.direct.push_route_in_flight = Some((generation, rx));
@@ -72,6 +140,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
                 thread_id: Some("dth_push_1".into()),
                 workspace_id: None,
                 session_id: None,
+                directory: None,
             },
             tx,
         );
@@ -88,6 +157,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
                 thread_id: None,
                 workspace_id: None,
                 session_id: Some("ses_1".into()),
+                directory: None,
             },
             tx,
         );
@@ -107,6 +177,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
             thread_id: Some("dth_uncached".into()),
             workspace_id: None,
             session_id: None,
+            directory: None,
         })))
         .unwrap();
         s.shell.direct.push_route_in_flight = Some((generation, rx));

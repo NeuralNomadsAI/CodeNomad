@@ -6,6 +6,7 @@ pub mod daemon;
 pub mod listen_config;
 pub mod log_file;
 pub mod native_parent;
+pub mod relaunch;
 pub mod ui;
 pub mod upgrade;
 pub mod wake_lock;
@@ -197,11 +198,15 @@ fn parse_close_reason(text: &str) -> Option<&str> {
 /// desktop parent (`CODENOMAD_NATIVE_PARENT=1`), EOF on stdin also cancels `stop` so an orphaned
 /// server exits cleanly if the parent dies abruptly (e.g. SIGKILL on Unix); standalone/detached
 /// launches ignore EOF as before.
-pub fn read_stdin(stop: CancellationToken, mut on_control: impl FnMut(&str) + Send + 'static) {
+pub fn read_stdin(
+    stop: CancellationToken,
+    intent: relaunch::ShutdownIntent,
+    mut on_control: impl FnMut(&str) + Send + 'static,
+) {
     let shutdown_on_eof = native_parent::available();
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
-        read_stdin_loop(&mut input, &stop, shutdown_on_eof, |text| {
+        read_stdin_loop(&mut input, &stop, &intent, shutdown_on_eof, |text| {
             if shutdown_on_eof && let Some(detail) = parse_close_reason(text) {
                 log_file::info("rune", &format!("Main window closed: {detail}"));
                 return;
@@ -216,6 +221,7 @@ pub fn read_stdin(stop: CancellationToken, mut on_control: impl FnMut(&str) + Se
 fn read_stdin_loop<R: BufRead, F: FnMut(&str)>(
     input: &mut R,
     stop: &CancellationToken,
+    intent: &relaunch::ShutdownIntent,
     shutdown_on_eof: bool,
     mut on_other: F,
 ) {
@@ -226,6 +232,7 @@ fn read_stdin_loop<R: BufRead, F: FnMut(&str)>(
             Ok(_) if buffer.last() == Some(&b'\n') => {}
             _ => {
                 if shutdown_on_eof {
+                    intent.request_shutdown();
                     stop.cancel();
                 }
                 return;
@@ -234,6 +241,7 @@ fn read_stdin_loop<R: BufRead, F: FnMut(&str)>(
         let text = String::from_utf8_lossy(&buffer);
         let text = text.trim_end_matches('\n').trim_end_matches('\r');
         if text.trim() == SHUTDOWN_COMMAND {
+            intent.request_shutdown();
             stop.cancel();
         } else {
             on_other(text);
@@ -345,30 +353,36 @@ mod tests {
     #[test]
     fn stdin_eof_cancels_stop_when_native_parent_is_active() {
         let stop = CancellationToken::new();
+        let intent = relaunch::ShutdownIntent::new();
         let mut input = io::Cursor::new(b"");
         let mut seen = Vec::new();
-        read_stdin_loop(&mut input, &stop, true, |line| seen.push(line.to_string()));
+        read_stdin_loop(&mut input, &stop, &intent, true, |line| seen.push(line.to_string()));
         assert!(stop.is_cancelled(), "EOF under native parent must trigger graceful shutdown");
+        assert!(intent.shutdown_requested());
         assert!(seen.is_empty());
     }
 
     #[test]
     fn stdin_eof_does_not_cancel_stop_without_native_parent() {
         let stop = CancellationToken::new();
+        let intent = relaunch::ShutdownIntent::new();
         let mut input = io::Cursor::new(b"unrelated\npartial-without-newline");
         let mut seen = Vec::new();
-        read_stdin_loop(&mut input, &stop, false, |line| seen.push(line.to_string()));
+        read_stdin_loop(&mut input, &stop, &intent, false, |line| seen.push(line.to_string()));
         assert!(!stop.is_cancelled(), "EOF without native parent must leave detached server running");
+        assert!(!intent.shutdown_requested());
         assert_eq!(seen, vec!["unrelated"]);
     }
 
     #[test]
     fn stdin_shutdown_command_cancels_stop_and_forwards_other_lines() {
         let stop = CancellationToken::new();
+        let intent = relaunch::ShutdownIntent::new();
         let mut input = io::Cursor::new(b"hello\r\ncodenomad:shutdown\nworld\n");
         let mut seen = Vec::new();
-        read_stdin_loop(&mut input, &stop, false, |line| seen.push(line.to_string()));
+        read_stdin_loop(&mut input, &stop, &intent, false, |line| seen.push(line.to_string()));
         assert!(stop.is_cancelled());
+        assert!(intent.shutdown_requested());
         assert_eq!(seen, vec!["hello", "world"]);
     }
 

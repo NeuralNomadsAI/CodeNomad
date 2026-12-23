@@ -71,14 +71,27 @@ Examples: `fix/question-queue-ordering`, `feat/retry-tool-call`, `docs/contribut
 
 ### 3. Validate Your Changes
 
-Run the checks matching the area you touched. [Rune CI](.github/workflows/rune-native.yml) runs the matrix for outside-contributor PRs to `dev` or `main` that match its path filters, and on pushes to `dev`. Root documentation and `dev-docs/` changes alone fall outside those PR path filters.
+Run the checks that need no build and match the area you touched: see [Check a change without compiling](dev-docs/QUALITY.md#check-a-change-without-compiling). CI compiles and runs the tests. [Rune CI](.github/workflows/rune-native.yml) runs the matrix for outside-contributor PRs to `dev` or `main` that match its path filters, and on pushes to `dev`. Root documentation and `dev-docs/` changes alone fall outside those PR path filters.
 
 For structural changes, run `bun run check:structure`. Add `--triangles` to list three-domain cycles in the app and server with one source file per dependency. The CI limit applies to reciprocal pairs; the three-domain report is informational. See [quality investigations](dev-docs/QUALITY.md) for scope and interpretation.
 
 ```bash
-# Formatting, lints, and style policy
+# Formatting
 cargo +1.99.1 fmt --all -- --check
 cargo +1.99.1 fmt --manifest-path packages/server-rs/Cargo.toml -- --check
+
+# Public help (install locked packages with pinned OpenCode Bun first)
+bun install --frozen-lockfile --ignore-scripts
+bun run test:help
+
+# Bundled OpenCode plugins
+bun run typecheck
+```
+
+These commands compile the project. CI runs them; use them locally to reproduce a failure.
+
+```bash
+# Lints and style policy
 cargo +1.99.1 clippy --locked --workspace --all-targets --features codenomad-panel-script/preview -- -D clippy::correctness -D clippy::suspicious
 cargo +1.99.1 clippy --locked --manifest-path packages/server-rs/Cargo.toml --bins -- -D clippy::correctness -D clippy::suspicious
 cargo +1.99.1 run --locked -p rune-style-policy
@@ -87,13 +100,6 @@ cargo +1.99.1 run --locked -p rune-style-policy
 cargo +1.99.1 test --locked --workspace --no-fail-fast
 cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
-
-# Public help (install locked packages with pinned OpenCode Bun first)
-bun install --frozen-lockfile --ignore-scripts
-bun run test:help
-
-# Bundled OpenCode plugins
-bun run typecheck
 ```
 
 ### 4. Commit
@@ -120,7 +126,7 @@ Then open a pull request on GitHub targeting `dev`.
 **PR checklist:**
 - [ ] Branch is based on latest `upstream/dev`
 - [ ] One issue per PR (avoid mixing unrelated changes)
-- [ ] Formatting, Clippy, style policy, and relevant tests pass
+- [ ] Formatting and the other checks that need no build pass
 - [ ] User-visible behavior changes update `docs/help/` across all ten locales (see [dev-docs/USER_HELP.md](dev-docs/USER_HELP.md))
 - [ ] PR description explains what changed, why, how it was verified, and links related issues
 
