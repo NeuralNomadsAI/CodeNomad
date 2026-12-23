@@ -251,42 +251,6 @@ pub(crate) fn existing_directory(path: &Path) -> Option<&Path> {
     None
 }
 
-/// Capture the checkout that authorizes an existing folder on the SSE event path using only the
-/// isolated registered-only SSE inventory cache (never triggering HTTP `worktree.refresh` or
-/// acquiring a new daemon connection, matching TS `manager.ts:485-503`).
-pub(crate) async fn capture_event_directory(
-    app: &crate::Shared,
-    workspace: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
-    physical: &Path,
-) -> Option<DirectoryProof> {
-    if !physical.starts_with(&app.scope) || !physical.is_dir() {
-        return None;
-    }
-    let external = !physical.starts_with(&workspace.path);
-    if physical == workspace.path
-        || !external && matches!(crate::diagnostics::suppress(super::root_only(workspace)).await, Ok(Some(true)))
-    {
-        return Some(DirectoryProof { external, ..DirectoryProof::root_direct() });
-    }
-    if external && !shares_common_directory(&workspace.path, physical).await.ok()? {
-        return None;
-    }
-    let catalogue = super::inventory::receipt_catalogue(app, workspace, endpoint).await?;
-    let opened = workspace.path.clone();
-    let physical_owned = physical.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        if !catalogue.root_live_for(&opened) {
-            return None;
-        }
-        let proof = catalogue_proof(&catalogue, &physical_owned, external, ProofMode::Live)?;
-        proof.live(&physical_owned).then_some(proof)
-    })
-    .await
-    .ok()
-    .flatten()
-}
-
 /// Capture the checkout that authorizes an existing folder, for a final
 /// synchronous check alongside the folder's own identity.
 pub(crate) async fn capture_directory(app: &App, workspace: &Workspace, physical: &Path) -> Option<DirectoryProof> {
