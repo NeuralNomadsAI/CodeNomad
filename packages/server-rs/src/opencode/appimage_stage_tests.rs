@@ -491,15 +491,22 @@ fn unsupported_file_locking_falls_back_without_timeout_masking() {
 fn sync_dir_and_sync_file_ignore_unsupported_errors_and_fail_on_real_io() {
     let root = crate::shared::test_dir("appimage-stage-sync");
     fs::create_dir_all(&root).unwrap();
+    let sample = root.join("sample.txt");
+    fs::write(&sample, b"hello").unwrap();
 
-    // Real directory succeeds; missing path propagates a real error on Unix.
+    // Real directory and real regular file succeed.
     sync_dir(&root).unwrap();
+    let sample_file = OpenOptions::new().read(true).write(true).open(&sample).unwrap();
+    sync_file(&sample_file).unwrap();
+
     #[cfg(unix)]
     {
         let missing = sync_dir(&root.join("does-not-exist")).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
-        // Opening and fsyncing /dev/null returns EINVAL from the kernel; sync_dir treats it as unsupported.
+        // Opening and fsyncing /dev/null returns EINVAL from the kernel; both sync_dir and sync_file ignore it.
         sync_dir(Path::new("/dev/null")).unwrap();
+        sync_file(&File::open("/dev/null").unwrap()).unwrap();
+
         for code in [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::EBADF, libc::EROFS] {
             sync_dir_with(|| Err(io::Error::from_raw_os_error(code))).unwrap();
         }
@@ -509,12 +516,23 @@ fn sync_dir_and_sync_file_ignore_unsupported_errors_and_fail_on_real_io() {
                 Some(code)
             );
         }
+
         // File fsync ignores EINVAL/EOPNOTSUPP/ENOSYS, but fails on EBADF/EROFS/EIO/ENOSPC.
         for code in [libc::EINVAL, libc::EOPNOTSUPP, libc::ENOSYS] {
-            assert!(is_unsupported_sync_error(&io::Error::from_raw_os_error(code), false));
+            sync_file_with(|| Err(io::Error::from_raw_os_error(code))).unwrap();
         }
         for code in [libc::EBADF, libc::EROFS, libc::EIO, libc::ENOSPC] {
-            assert!(!is_unsupported_sync_error(&io::Error::from_raw_os_error(code), false));
+            assert_eq!(
+                sync_file_with(|| Err(io::Error::from_raw_os_error(code))).unwrap_err().raw_os_error(),
+                Some(code)
+            );
+        }
+        // On Linux, an O_PATH file descriptor genuinely returns EBADF from sync_file(&file) in the kernel.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let opath = OpenOptions::new().read(true).custom_flags(libc::O_PATH).open(&sample).unwrap();
+            assert_eq!(sync_file(&opath).unwrap_err().raw_os_error(), Some(libc::EBADF));
         }
     }
 
@@ -522,7 +540,7 @@ fn sync_dir_and_sync_file_ignore_unsupported_errors_and_fail_on_real_io() {
 }
 
 #[test]
-fn package_install_and_disable_cap_lock_wait_and_clean_legacy_bin_without_creating_server() {
+fn guard_modes_handle_contention_timeouts_staged_copies_and_legacy_bin_cleanup() {
     let root = crate::shared::test_dir("appimage-stage-best-effort");
     let appdir = root.join("appdir");
     let app_exe = create_fake_bundle(&appdir.join("usr").join("bin"), b"app", "<html>a</html>", "export default 1;");
@@ -530,38 +548,109 @@ fn package_install_and_disable_cap_lock_wait_and_clean_legacy_bin_without_creati
     fs::create_dir_all(pkg_exe.parent().unwrap()).unwrap();
     fs::write(&pkg_exe, b"pkg").unwrap();
 
-    // Hold the staging lock and pass full LOCK_TIMEOUT (45s): non-staging paths cap wait to ~1s.
+    // Stage a version first so we have a real staged_exe (no APPDIR).
     let xdg = root.join("xdg");
     let held = StageGuard::acquire(Some(xdg.as_os_str()), None, LOCK_TIMEOUT).unwrap();
-    let started = Instant::now();
-    assert!(acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, true, LOCK_TIMEOUT).unwrap().is_none());
-    assert!(started.elapsed() < Duration::from_secs(4), "non-staging wait must be capped near 1s");
+    let staged_exe = stage_payload_locked_with(&app_exe, &held.versions_dir, true, |_| false).unwrap();
 
-    let short = Duration::from_millis(80);
-    assert!(acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, false, short).unwrap().is_none());
+    // Hold the staging lock and pass full LOCK_TIMEOUT (45s):
+    // 1. Package-install enable & disable cap wait to ~1s and return Ok(None).
+    let started = Instant::now();
     assert!(
-        acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(xdg.as_os_str()), None, false, short)
+        acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, GuardMode::Enable, LOCK_TIMEOUT)
             .unwrap()
             .is_none()
     );
-    // Enabling from an AppImage still requires the lock and returns TimedOut.
-    let err =
-        acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(xdg.as_os_str()), None, true, short).err().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(4), "non-staging wait must be capped near 1s");
+
+    let short = Duration::from_millis(80);
+    assert!(
+        acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, GuardMode::Disable, short).unwrap().is_none()
+    );
+    assert!(
+        acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(xdg.as_os_str()), None, GuardMode::Disable, short)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        acquire_guard_for(&staged_exe, None, Some(xdg.as_os_str()), None, GuardMode::Disable, short).unwrap().is_none()
+    );
+
+    // 2. Opportunistic (refresh / read migration): contended lock returns TimedOut for EVERY install kind
+    //    (AppImage, staged copy without APPDIR, and package install) and is capped near 3s.
+    let opp_start = Instant::now();
+    let err = acquire_guard_for(&staged_exe, None, Some(xdg.as_os_str()), None, GuardMode::Opportunistic, LOCK_TIMEOUT)
+        .err()
+        .unwrap();
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(opp_start.elapsed() < Duration::from_secs(6), "opportunistic wait must stay well under 30s");
+
+    assert_eq!(
+        acquire_guard_for(&pkg_exe, None, Some(xdg.as_os_str()), None, GuardMode::Opportunistic, short)
+            .err()
+            .unwrap()
+            .kind(),
+        io::ErrorKind::TimedOut
+    );
+    assert_eq!(
+        acquire_guard_for(
+            &app_exe,
+            Some(appdir.as_os_str()),
+            Some(xdg.as_os_str()),
+            None,
+            GuardMode::Opportunistic,
+            short
+        )
+        .err()
+        .unwrap()
+        .kind(),
+        io::ErrorKind::TimedOut
+    );
+
+    // 3. Explicit enable from an AppImage or a staged copy requires the lock and returns TimedOut.
+    assert_eq!(
+        acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(xdg.as_os_str()), None, GuardMode::Enable, short)
+            .err()
+            .unwrap()
+            .kind(),
+        io::ErrorKind::TimedOut
+    );
+    assert_eq!(
+        acquire_guard_for(&staged_exe, None, Some(xdg.as_os_str()), None, GuardMode::Enable, short)
+            .err()
+            .unwrap()
+            .kind(),
+        io::ErrorKind::TimedOut
+    );
 
     drop(held);
 
-    // Pure package install removes legacy CodeNomad/bin/codenomad-rs without creating CodeNomad/server.
+    // 4. cleanup_legacy_bin_only:
+    //    (a) pure package install removes unused legacy CodeNomad/bin/codenomad-rs without creating CodeNomad/server.
     let legacy_xdg = root.join("legacy-only-xdg");
     let legacy_bin = legacy_xdg.join("CodeNomad").join("bin").join(SERVER_BIN_NAME);
     fs::create_dir_all(legacy_bin.parent().unwrap()).unwrap();
     fs::write(&legacy_bin, b"old").unwrap();
-    cleanup_legacy_bin_only(Some(legacy_xdg.as_os_str()), None, None, Some(&pkg_exe));
+    //    (b) unit referencing legacy_bin keeps it intact.
+    let unit_file = root.join("legacy-ref.service");
+    write_owned_unit(&unit_file, &legacy_bin);
+    cleanup_legacy_bin_only(Some(legacy_xdg.as_os_str()), None, Some(&unit_file), Some(&pkg_exe));
+    assert!(legacy_bin.is_file(), "unit-referenced legacy binary must be preserved");
+    assert!(!legacy_xdg.join("CodeNomad").join("server").exists());
+    //    (c) once unit points elsewhere, legacy_bin is removed without creating CodeNomad/server.
+    write_owned_unit(&unit_file, &pkg_exe);
+    cleanup_legacy_bin_only(Some(legacy_xdg.as_os_str()), None, Some(&unit_file), Some(&pkg_exe));
     assert!(!legacy_bin.exists());
     assert!(!legacy_xdg.join("CodeNomad").join("server").exists());
+    //    (d) when CodeNomad/server already exists, cleanup_legacy_bin_only does nothing.
+    fs::create_dir_all(legacy_xdg.join("CodeNomad").join("server")).unwrap();
+    fs::create_dir_all(legacy_bin.parent().unwrap()).unwrap();
+    fs::write(&legacy_bin, b"old-with-server-dir").unwrap();
+    cleanup_legacy_bin_only(Some(legacy_xdg.as_os_str()), None, Some(&unit_file), Some(&pkg_exe));
+    assert!(legacy_bin.is_file(), "cleanup_legacy_bin_only must skip when CodeNomad/server exists");
 
-    // On Unix, verify an existing folder or symlink target keeps its mode untouched, and a
-    // read-only (0500) leftover CodeNomad/server dir does not block package-install enable/disable.
+    // 5. On Unix, verify an existing folder or symlink target keeps its mode untouched, and a
+    //    read-only (0500) leftover CodeNomad/server dir stays best-effort for non-AppImage installs.
     #[cfg(unix)]
     {
         use std::os::unix::fs::{PermissionsExt, symlink};
@@ -590,15 +679,33 @@ fn package_install_and_disable_cap_lock_wait_and_clean_legacy_bin_without_creati
         let ro_server = ro_xdg.join("CodeNomad").join("server");
         fs::create_dir_all(&ro_server).unwrap();
         fs::set_permissions(&ro_server, fs::Permissions::from_mode(0o500)).unwrap();
-        assert!(acquire_guard_for(&pkg_exe, None, Some(ro_xdg.as_os_str()), None, true, short).unwrap().is_none());
-        assert!(acquire_guard_for(&pkg_exe, None, Some(ro_xdg.as_os_str()), None, false, short).unwrap().is_none());
+        for mode_kind in [GuardMode::Enable, GuardMode::Disable, GuardMode::Opportunistic] {
+            assert!(
+                acquire_guard_for(&pkg_exe, None, Some(ro_xdg.as_os_str()), None, mode_kind, short).unwrap().is_none()
+            );
+        }
         assert!(
-            acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(ro_xdg.as_os_str()), None, false, short)
-                .unwrap()
-                .is_none()
+            acquire_guard_for(
+                &app_exe,
+                Some(appdir.as_os_str()),
+                Some(ro_xdg.as_os_str()),
+                None,
+                GuardMode::Disable,
+                short
+            )
+            .unwrap()
+            .is_none()
         );
         assert!(
-            acquire_guard_for(&app_exe, Some(appdir.as_os_str()), Some(ro_xdg.as_os_str()), None, true, short).is_err()
+            acquire_guard_for(
+                &app_exe,
+                Some(appdir.as_os_str()),
+                Some(ro_xdg.as_os_str()),
+                None,
+                GuardMode::Enable,
+                short
+            )
+            .is_err()
         );
         assert_eq!(mode(&ro_server), 0o500);
         let _ = fs::set_permissions(&ro_server, fs::Permissions::from_mode(0o700));

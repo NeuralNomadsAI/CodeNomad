@@ -1,0 +1,364 @@
+use super::*;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+struct CountingOwner {
+    installed: AtomicBool,
+    installed_calls: AtomicUsize,
+    installs: AtomicUsize,
+    removes: AtomicUsize,
+}
+
+impl CountingOwner {
+    fn new(installed: bool) -> Self {
+        Self {
+            installed: AtomicBool::new(installed),
+            installed_calls: AtomicUsize::new(0),
+            installs: AtomicUsize::new(0),
+            removes: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl LoginOwner for CountingOwner {
+    async fn is_installed(&self) -> Result<bool, Failure> {
+        self.installed_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.installed.load(Ordering::SeqCst))
+    }
+
+    async fn install_launch(&self, _launch: &Launch) -> Result<(), Failure> {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+        self.installed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn remove_owned(&self) -> Result<(), Failure> {
+        self.removes.fetch_add(1, Ordering::SeqCst);
+        self.installed.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn selection_honors_pinned_binary_over_settings() {
+    let data = crate::shared::test_dir("login-start-pinned");
+    std::fs::create_dir_all(&data).unwrap();
+    let auth = crate::auth::Auth::new(crate::auth::Settings {
+        username: "fixture".into(),
+        password: None,
+        file: None,
+        cookie: "fixture".into(),
+        token: false,
+        managed_local: false,
+        skip: true,
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        data.join("config.yaml").to_str().unwrap(),
+    ));
+    let _ = settings.patch(
+        crate::settings::Kind::Config,
+        "server",
+        &json!({"opencodeBinary": "/other/configured-opencode"}),
+    );
+    let native = crate::opencode::Native::connect("/pinned/opencode").unwrap();
+    native.pin_binary();
+    let app = crate::App::new(
+        auth,
+        0,
+        data.clone(),
+        data.clone(),
+        true,
+        settings,
+        json!({}),
+        native,
+        "/pinned/opencode".into(),
+        None,
+        crate::files::watch::Watches::new(tx),
+    );
+
+    assert_eq!(selection(&app).await, "/pinned/opencode");
+
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
+async fn test_builds_never_touch_the_host_login_unit() {
+    assert!(host_owner(OPENCODE_SPEC).is_none());
+    assert!(host_owner(SERVER_SPEC).is_none());
+    let Json(state) = read().await.unwrap();
+    assert_eq!(state, json!({"state":"unavailable"}));
+}
+
+#[tokio::test]
+async fn client_disconnect_keeps_locks_held_until_detached_work_completes() {
+    let root = crate::shared::test_dir("login-start-disconnect");
+    let xdg = root.join("xdg data");
+    let unit_file = root.join("codenomad-server-login.service");
+    let src1 = root.join("app1");
+    let src2 = root.join("app2");
+    for (dir, tag) in [(&src1, "v1"), (&src2, "v2")] {
+        std::fs::create_dir_all(dir.join("public")).unwrap();
+        std::fs::create_dir_all(dir.join("plugins").join("codenomad")).unwrap();
+        std::fs::write(dir.join("codenomad-rs"), format!("bin-{tag}")).unwrap();
+        std::fs::write(dir.join("public").join("index.html"), format!("<html>{tag}</html>")).unwrap();
+        std::fs::write(dir.join("plugins").join("codenomad").join("plugin.mjs"), format!("export default '{tag}';"))
+            .unwrap();
+    }
+
+    let serial = Arc::new(tokio::sync::Mutex::new(()));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+
+    let req = run_serialized(Arc::clone(&serial), {
+        let xdg = xdg.clone();
+        let src1_exe = src1.join("codenomad-rs");
+        let unit_file = unit_file.clone();
+        async move {
+            let guard = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5))
+                .map_err(|_| Failure::Failed)?;
+            let staged1 = appimage_stage::stage_payload_in(&src1_exe, &guard.versions_dir, guard.has_lock())
+                .map_err(|_| Failure::Failed)?;
+            let _ = entered_tx.send(staged1.clone());
+            let _ = release_rx.await;
+            let s = staged1.to_string_lossy();
+            let cond = s.replace('%', "%%");
+            let exec = s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
+            std::fs::write(
+                &unit_file,
+                format!(
+                    "[Unit]\nDescription=CodeNomad: start CodeNomad server at login\nConditionPathExists={cond}\n\n[Service]\nExecStart=\"{exec}\" \"serve\"\n"
+                ),
+            )
+            .map_err(|_| Failure::Failed)?;
+            let _ = appimage_stage::cleanup_unused_in(&guard.base, Some(&unit_file), Some(&staged1));
+            drop(guard);
+            let _ = done_tx.send(());
+            Ok(())
+        }
+    });
+    let mut req = Box::pin(req);
+    let staged1 = tokio::select! {
+        res = &mut req => panic!("request finished before pause: {res:?}"),
+        staged = entered_rx => staged.unwrap(),
+    };
+    drop(req);
+
+    assert!(serial.try_lock().is_err(), "SERIAL must remain held after request drop");
+    let lock_err = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_millis(80))
+        .err()
+        .expect(".stage.lock must remain held after request drop");
+    assert_eq!(lock_err.kind(), std::io::ErrorKind::TimedOut);
+
+    let second = tokio::spawn({
+        let serial = Arc::clone(&serial);
+        let xdg = xdg.clone();
+        let src2_exe = src2.join("codenomad-rs");
+        let unit_file = unit_file.clone();
+        async move {
+            run_serialized(serial, async move {
+                let guard = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5))
+                    .map_err(|_| Failure::Failed)?;
+                let staged2 = appimage_stage::stage_payload_in(&src2_exe, &guard.versions_dir, guard.has_lock())
+                    .map_err(|_| Failure::Failed)?;
+                let _ = appimage_stage::cleanup_unused_in(&guard.base, Some(&unit_file), Some(&staged2));
+                Ok(())
+            })
+            .await
+        }
+    });
+
+    let _ = release_tx.send(());
+    done_rx.await.unwrap();
+    second.await.unwrap().unwrap();
+    assert!(staged1.is_file(), "version named by the unit must survive");
+    assert!(staged1.parent().unwrap().join("public").join("index.html").is_file());
+    assert!(serial.try_lock().is_ok(), "SERIAL must be released once work finishes");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn refresh_counts_probes_on_non_linux_and_rechecks_on_linux() {
+    // 1. Non-Linux (recheck = false): normal refresh makes 1 install and matches origin/dev probe counts (1 + 1).
+    let server = CountingOwner::new(true);
+    let legacy = CountingOwner::new(false);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for("/bin/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(server.installed_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(legacy.installed_calls.load(Ordering::SeqCst), 1);
+
+    // 2. Non-Linux (recheck = false): both off -> 0 installs, 1 + 1 probes.
+    let server = CountingOwner::new(false);
+    let legacy = CountingOwner::new(false);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for("/bin/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+    assert_eq!(server.installed_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(legacy.installed_calls.load(Ordering::SeqCst), 1);
+
+    // 3. Non-Linux (recheck = false): legacy migration -> 1 install, 1 remove, 1 + 1 probes.
+    let server = CountingOwner::new(false);
+    let legacy = CountingOwner::new(true);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for("/bin/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(legacy.removes.load(Ordering::SeqCst), 1);
+    assert_eq!(server.installed_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(legacy.installed_calls.load(Ordering::SeqCst), 1);
+
+    // 4. Linux (recheck = true): normal refresh makes 1 install, rechecks under lock & after staging (3 probes total,
+    //    reusing refresh_server_locked's result instead of calling installed() a 4th time).
+    let server = CountingOwner::new(true);
+    let legacy = CountingOwner::new(false);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        true,
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for("/staged/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(server.installed_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(legacy.installed_calls.load(Ordering::SeqCst), 1);
+
+    // 5. Linux (recheck = true): turned off while waiting for lock -> skips build_launch and install.
+    let server = CountingOwner::new(true);
+    let built = AtomicBool::new(false);
+    refresh_desktop_daemon(
+        &server,
+        None,
+        true,
+        || {
+            server.installed.store(false, Ordering::SeqCst);
+            std::future::ready(Ok(()))
+        },
+        |()| {
+            built.store(true, Ordering::SeqCst);
+            std::future::ready(Ok(server_launch_for("/staged/codenomad-rs")))
+        },
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert!(!built.load(Ordering::SeqCst));
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+
+    // 6. Linux (recheck = true): turned off during staging -> does not reinstall.
+    let server = CountingOwner::new(true);
+    refresh_desktop_daemon(
+        &server,
+        None,
+        true,
+        || std::future::ready(Ok(())),
+        |()| {
+            server.installed.store(false, Ordering::SeqCst);
+            std::future::ready(Ok(server_launch_for("/staged/codenomad-rs")))
+        },
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert!(!server.installed.load(Ordering::SeqCst));
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+
+    // 7. Linux (recheck = true): legacy disappears during build_launch -> migration does not install server.
+    let server = CountingOwner::new(false);
+    let legacy = CountingOwner::new(true);
+    let migrated = migrate_owners_async(
+        &legacy,
+        &server,
+        (),
+        true,
+        |()| {
+            legacy.installed.store(false, Ordering::SeqCst);
+            std::future::ready(Ok(server_launch_for("/staged/codenomad-rs")))
+        },
+        |(), _| std::future::ready(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(migrated, (false, false));
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn contended_lock_from_staged_copy_leaves_unit_unchanged_in_refresh() {
+    let root = crate::shared::test_dir("login-start-staged-contended");
+    let src = root.join("app");
+    let xdg = root.join("xdg");
+    std::fs::create_dir_all(src.join("public")).unwrap();
+    std::fs::create_dir_all(src.join("plugins").join("codenomad")).unwrap();
+    std::fs::write(src.join("codenomad-rs"), b"v1").unwrap();
+    std::fs::write(src.join("public").join("index.html"), "<html>v1</html>").unwrap();
+    std::fs::write(src.join("plugins").join("codenomad").join("plugin.mjs"), "export default 1;").unwrap();
+
+    // Another process holds .stage.lock while staging a newer version.
+    let held = appimage_stage::StageGuard::acquire(Some(xdg.as_os_str()), None, Duration::from_secs(5)).unwrap();
+    let staged_exe =
+        appimage_stage::stage_payload_in(&src.join("codenomad-rs"), &held.versions_dir, held.has_lock()).unwrap();
+
+    // Refresh from the running staged copy (no APPDIR) hits TimedOut -> leaves unit untouched.
+    let server = CountingOwner::new(true);
+    let built = AtomicBool::new(false);
+    refresh_desktop_daemon(
+        &server,
+        None,
+        true,
+        || {
+            std::future::ready(
+                appimage_stage::acquire_guard_for(
+                    &staged_exe,
+                    None,
+                    Some(xdg.as_os_str()),
+                    None,
+                    appimage_stage::GuardMode::Opportunistic,
+                    Duration::from_millis(80),
+                )
+                .map_err(|_| Failure::Failed),
+            )
+        },
+        |_| {
+            built.store(true, Ordering::SeqCst);
+            std::future::ready(Ok(server_launch_for(staged_exe.to_str().unwrap())))
+        },
+        |_, _| std::future::ready(()),
+    )
+    .await;
+    assert!(!built.load(Ordering::SeqCst));
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+
+    drop(held);
+    let _ = std::fs::remove_dir_all(&root);
+}

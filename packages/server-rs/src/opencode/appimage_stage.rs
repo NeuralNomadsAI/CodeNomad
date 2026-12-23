@@ -26,10 +26,20 @@ const BROKEN_DIR_PREFIX: &str = ".broken-";
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) const LOCK_TIMEOUT: Duration = Duration::from_secs(45);
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const OPPORTUNISTIC_LOCK_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const CLEANUP_LOCK_TIMEOUT: Duration = Duration::from_secs(1);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const SERVER_UNIT_DESCRIPTION: &str = "Description=CodeNomad: start CodeNomad server at login\n";
 static LOGGED_LOCK_UNSUPPORTED: std::sync::Once = std::sync::Once::new();
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GuardMode {
+    Enable,
+    Disable,
+    Opportunistic,
+}
 
 /// Cross-process exclusive lock guarding `stage -> install/remove unit -> cleanup`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -61,21 +71,32 @@ pub(super) fn acquire_guard_for(
     appdir: Option<&OsStr>,
     xdg: Option<&OsStr>,
     home: Option<&OsStr>,
-    enabling: bool,
+    mode: GuardMode,
     timeout: Duration,
 ) -> io::Result<Option<StageGuard>> {
-    let staging = enabling && is_appimage_exe(exe, appdir);
-    if !staging && !needs_stage_lock(exe, appdir, xdg, home) {
+    let appimage = is_appimage_exe(exe, appdir);
+    let staged = !appimage && is_staged_exe(exe, xdg, home);
+    if !appimage
+        && !staged
+        && !xdg_data_root(xdg, home, false).is_ok_and(|b| b.join("CodeNomad").join("server").is_dir())
+    {
         return Ok(None);
     }
-    let wait = if staging { timeout } else { timeout.min(CLEANUP_LOCK_TIMEOUT) };
+    let wait = match mode {
+        GuardMode::Enable if appimage || staged => timeout,
+        GuardMode::Opportunistic => timeout.min(OPPORTUNISTIC_LOCK_TIMEOUT),
+        GuardMode::Enable | GuardMode::Disable => timeout.min(CLEANUP_LOCK_TIMEOUT),
+    };
+    let staging = appimage && mode != GuardMode::Disable;
     match StageGuard::acquire(xdg, home, wait) {
         Ok(guard) => Ok(Some(guard)),
-        Err(err) if !staging => {
+        Err(err) if staging => Err(err),
+        Err(err) if mode == GuardMode::Opportunistic && err.kind() == io::ErrorKind::TimedOut => Err(err),
+        Err(err) if mode == GuardMode::Enable && staged && err.kind() == io::ErrorKind::TimedOut => Err(err),
+        Err(err) => {
             eprintln!("[login-start] skipping AppImage staging cleanup: {err}");
             Ok(None)
         }
-        Err(err) => Err(err),
     }
 }
 
@@ -377,12 +398,16 @@ fn is_unsupported_sync_error(err: &io::Error, is_dir: bool) -> bool {
     matches!(err.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported)
 }
 
-fn sync_file(file: &File) -> io::Result<()> {
-    match file.sync_all() {
+fn sync_file_with(op: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    match op() {
         Ok(()) => Ok(()),
         Err(err) if is_unsupported_sync_error(&err, false) => Ok(()),
         Err(err) => Err(err),
     }
+}
+
+fn sync_file(file: &File) -> io::Result<()> {
+    sync_file_with(|| file.sync_all())
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
