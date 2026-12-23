@@ -222,19 +222,22 @@ fn a_restart_finds_the_same_turn_until_it_is_confirmed() {
         let found = store.turn(&pass.id, "s1").unwrap();
         assert_eq!(found, Some(turn.clone()));
         assert_eq!(
-            next_move(found.as_ref(), &idle("s1", false)),
+            next_move(found.as_ref(), 0, &idle("s1", false)),
             Move::Continue
         );
         let again = store.prepare_turn(&pass.id, &owed("s1", "Other text"), 4);
         assert_eq!(again.unwrap(), turn);
         // The user interrupted the agent while the server was down: the old turn must not wake it.
         let latest = store.turn(&pass.id, "s2").unwrap();
-        assert_eq!(next_move(latest.as_ref(), &idle("s2", true)), Move::Pause);
+        assert_eq!(
+            next_move(latest.as_ref(), 0, &idle("s2", true)),
+            Move::Pause(PauseReason::Interrupted)
+        );
         store.confirm_turn(&turn.message, 5).unwrap();
     }
     let store = Store::open(&path).unwrap();
     let sent = store.turn(&pass.id, "s1").unwrap();
-    assert_eq!(next_move(sent.as_ref(), &idle("s1", false)), Move::Wait);
+    assert_eq!(next_move(sent.as_ref(), 0, &idle("s1", false)), Move::Wait);
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -263,7 +266,13 @@ fn a_paused_mission_starts_nothing() {
     let mut store = Store::in_memory().unwrap();
     let (mission, pass) = running(&mut store);
     store.set_step(&mission.id, &task("a", &[]), 3).unwrap();
-    store.pause(&pass.id, None, 4).unwrap();
+    store.pause(&pass.id, PauseReason::User, None, 4).unwrap();
+    // A late engine pause does not overwrite an existing pause reason.
+    store.pause(&pass.id, PauseReason::Gone, None, 4).unwrap();
+    assert_eq!(
+        store.current_pass(&mission.id).unwrap().unwrap().paused,
+        Some(PauseReason::User)
+    );
     assert!(matches!(
         store.prepare_turn(&pass.id, &owed("s1", "Continue"), 5),
         Err(Error::Conflict(_))
@@ -285,19 +294,28 @@ fn a_resumed_agent_is_not_paused_again_by_the_same_interruption() {
     let mut store = Store::in_memory().unwrap();
     let (_, pass) = running(&mut store);
     let seen = idle("s1", true);
-    assert_eq!(next_move(None, &seen), Move::Pause);
-    let paused = store.pause(&pass.id, Some("s1"), 3).unwrap();
+    assert_eq!(
+        next_move(None, 0, &seen),
+        Move::Pause(PauseReason::Interrupted)
+    );
+    let paused = store
+        .pause(&pass.id, PauseReason::Interrupted, Some("s1"), 3)
+        .unwrap();
     assert_eq!(paused.status, Status::Paused);
 
     store
         .resume(&pass.id, Some(&owed("s1", "Continue")), 4)
         .unwrap();
-    let late = store.pause(&pass.id, Some("s1"), 5).unwrap();
+    let late = store
+        .pause(&pass.id, PauseReason::Interrupted, Some("s1"), 5)
+        .unwrap();
     assert_eq!(late.status, Status::Running);
     let turn = store.turn(&pass.id, "s1").unwrap();
-    assert_eq!(next_move(turn.as_ref(), &seen), Move::Continue);
+    assert_eq!(next_move(turn.as_ref(), 0, &seen), Move::Continue);
 
-    let again = store.pause(&pass.id, Some("s2"), 6).unwrap();
+    let again = store
+        .pause(&pass.id, PauseReason::Interrupted, Some("s2"), 6)
+        .unwrap();
     assert_eq!(again.status, Status::Paused);
 
     // Later still, the pass has ended: its interruption says nothing about the next one.
@@ -305,7 +323,11 @@ fn a_resumed_agent_is_not_paused_again_by_the_same_interruption() {
         .close_pass(&pass.id, PassOutcome::Stopped, "", Status::Idle, 7)
         .unwrap();
     store.open_pass(&again.id, &manual(), 8).unwrap().unwrap();
-    assert!(store.pause(&pass.id, Some("s2"), 9).is_err());
+    assert!(
+        store
+            .pause(&pass.id, PauseReason::Interrupted, Some("s2"), 9)
+            .is_err()
+    );
     assert_eq!(store.mission(&again.id).unwrap().status, Status::Running);
 }
 
@@ -317,9 +339,19 @@ fn owed<'a>(stop: &'a str, text: &'a str) -> Owed<'a> {
     }
 }
 fn idle(stop: &str, interrupted: bool) -> Observed {
+    stopped(
+        stop,
+        if interrupted {
+            Ending::Interrupted
+        } else {
+            Ending::Succeeded
+        },
+    )
+}
+fn stopped(stop: &str, ending: Ending) -> Observed {
     let stop = Some(Stop {
         id: stop.into(),
-        interrupted,
+        ending,
     });
     Observed {
         stop: stop.clone(),
@@ -331,8 +363,8 @@ fn idle(stop: &str, interrupted: bool) -> Observed {
 #[test]
 fn an_agent_continues_only_once_it_is_really_done() {
     let done = idle("s1", false);
-    assert_eq!(next_move(None, &Observed::default()), Move::Wait);
-    assert_eq!(next_move(None, &done), Move::Continue);
+    assert_eq!(next_move(None, 0, &Observed::default()), Move::Wait);
+    assert_eq!(next_move(None, 0, &done), Move::Continue);
     let working = [
         Observed {
             jobs: 1,
@@ -358,14 +390,61 @@ fn an_agent_continues_only_once_it_is_really_done() {
         },
     ];
     for seen in working {
-        assert_eq!(next_move(None, &seen), Move::Wait, "{seen:?}");
+        assert_eq!(next_move(None, 0, &seen), Move::Wait, "{seen:?}");
     }
     let interrupted = Observed {
         jobs: 1,
         ..idle("s1", true)
     };
-    assert_eq!(next_move(None, &interrupted), Move::Pause);
+    assert_eq!(
+        next_move(None, 0, &interrupted),
+        Move::Pause(PauseReason::Interrupted)
+    );
 }
+
+/// Without these two pauses, a failing or idle agent would be continued forever.
+#[test]
+fn a_failing_or_stalled_agent_pauses_until_the_user_resumes() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    store.set_step(&mission.id, &task("a", &[]), 3).unwrap();
+    let take_turns = |store: &mut Store, times: std::ops::Range<i64>| {
+        for now in times {
+            let turn = store
+                .prepare_turn(&pass.id, &owed(&format!("s{now}"), "Continue"), now)
+                .unwrap();
+            store.confirm_turn(&turn.message, now).unwrap();
+        }
+        store.running().unwrap()[0].stalled
+    };
+    let next = idle("next", false);
+
+    let stalled = take_turns(&mut store, 10..14);
+    assert_eq!((stalled, next_move(None, 4, &next)), (4, Move::Continue));
+    // Starting a step is progress.
+    store.start_attempt(&pass.id, "a", None, None, 20).unwrap();
+    assert_eq!(take_turns(&mut store, 30..35), 5);
+    let paused = PauseReason::Stalled;
+    assert_eq!(next_move(None, 5, &next), Move::Pause(paused));
+    store.pause(&pass.id, paused, Some("next"), 40).unwrap();
+    assert!(store.running().unwrap().is_empty());
+
+    let answer = owed("next", "Continue");
+    store.resume(&pass.id, Some(&answer), 41).unwrap();
+    let turn = store.turn(&pass.id, "next").unwrap();
+    assert_eq!(next_move(turn.as_ref(), 0, &next), Move::Continue);
+    assert_eq!(take_turns(&mut store, 41..42), 0);
+
+    let failed = stopped("broken", Ending::Failed);
+    let paused = Move::Pause(PauseReason::Failed);
+    assert_eq!(next_move(None, 0, &failed), paused);
+}
+
 #[test]
 fn a_newer_format_is_refused() {
     let dir = std::env::temp_dir().join(format!("codenomad-missions-newer-{}", std::process::id()));

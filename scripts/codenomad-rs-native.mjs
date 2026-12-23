@@ -280,7 +280,7 @@ export async function withCodenomadRs({
         return Object.assign(backend, { fetch, openWorkspace, subscribeEvents, unauthenticated, pid, data,
           backendLog: host.output, backendConfig: backendEnv.OPENCODE_CONFIG_DIR,
           countRouteTrace: label => host.stdout().split(/\r?\n/).filter(line => line === `route-trace ${label}`).length,
-          stopServer: stop, serverClosed: host.closed, serverOutput: host.output, ...(routeTrace ? { serverStdout: host.stdout } : {}),
+          stopServer: stop, killServer: () => host.kill(), serverClosed: host.closed, serverOutput: host.output, ...(routeTrace ? { serverStdout: host.stdout } : {}),
           async restart() {
             await stop()
             return launchBackend(options, identity)

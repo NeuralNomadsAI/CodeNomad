@@ -1,6 +1,6 @@
 //! Authoritative session target verification, pre-send environment/permission gates,
 //! and exactly-once OpenCode prompt delivery for Direct threads
-//! (distinct from CodeNomad's composer prompt queue).
+//! (distinct from CodeNomad's composer prompt queue). `send_guarded` also carries the turns of the Missions engine.
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use axum::http::{Method, StatusCode as Status, header};
@@ -280,6 +280,32 @@ pub async fn deliver_reply(
         return Ok(DeliveryOutcome { reconciled: true });
     }
 
+    let payload = json!({
+        "id": opencode_message_id,
+        "text": format_session_prompt(thread, reply, choice_label),
+        "delivery": "steer",
+    });
+    send_guarded(app, &endpoint, principal, &thread.target.session_id, "prompt", &payload, || {
+        app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
+            eprintln!("direct delivery attempt persistence failed: {err:?}");
+            "failed to persist delivery attempt".to_owned()
+        })
+    })
+    .await?;
+    Ok(DeliveryOutcome { reconciled: false })
+}
+
+/// Sends `payload` to `POST /api/session/{id}/{route}` under the pre-send gates: ownership, cleanup and worktree
+/// fences, session environment, permission refresh. `before_send` runs once they all passed, right before the request.
+pub(crate) async fn send_guarded(
+    app: &App,
+    endpoint: &Arc<opencode_wire::Endpoint>,
+    principal: &Principal,
+    session_id: &str,
+    route: &str,
+    payload: &Value,
+    before_send: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let env_snapshot = session_environment::start_snapshot(app.settings.location.config.clone())
         .finish()
         .await
@@ -292,16 +318,14 @@ pub async fn deliver_reply(
     if principal.live().is_err() {
         return Err("caller session is no longer authorized".to_owned());
     }
-    if !app.native.current(&endpoint) {
+    if !app.native.current(endpoint) {
         return Err("OpenCode endpoint changed before delivery".to_owned());
     }
-    let _cleanup_guard = app
-        .session_cleanup
-        .enter_mutation(&thread.target.session_id)
-        .ok_or_else(|| "session cleanup is in progress".to_owned())?;
-    let initial = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    let _cleanup_guard =
+        app.session_cleanup.enter_mutation(session_id).ok_or_else(|| "session cleanup is in progress".to_owned())?;
+    let initial = verify_delivery_target_at(app, endpoint, session_id).await?;
     let checkout_key = crate::worktrees::fence::identity(&initial.owned.checkout);
-    let session_key = crate::worktrees::fence::session(&thread.target.session_id);
+    let session_key = crate::worktrees::fence::session(session_id);
     if crate::worktrees::fence::is_deleting_root(&checkout_key) {
         return Err("Worktree deletion is in progress".to_owned());
     }
@@ -313,24 +337,24 @@ pub async fn deliver_reply(
     // Re-verify caller, endpoint, workspace, checkout proof, directory identity, and target
     // identity UNDER the fence (closing any TOCTOU window between initial ownership lookup
     // and fence admission) with synchronous checks immediately after the async lookup.
-    let verified = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    let verified = verify_delivery_target_at(app, endpoint, session_id).await?;
     if !verified.matches(&initial, &checkout_key) {
         return Err("target session location changed before delivery".to_owned());
     }
-    ensure_delivery_live(app, &endpoint, principal, &verified, &checkout_key)?;
+    ensure_delivery_live(app, endpoint, principal, &verified, &checkout_key)?;
     let canonical_dir = verified.owned.directory.clone();
 
-    put_session_environment(app, &endpoint, &thread.target.session_id, &env_snapshot.variables).await?;
+    put_session_environment(app, endpoint, session_id, &env_snapshot.variables).await?;
 
     let mut permission_refreshed = false;
     if crate::sessions::permission_mode::needs_refresh(&verified.record) {
         let budget = ProofReadBudget::single(PRE_SEND_TIMEOUT);
         crate::sessions::permission_mode::refresh_before_send_with_budget(
             app,
-            &endpoint,
+            endpoint,
             &verified.record,
             &budget,
-            || ensure_delivery_live(app, &endpoint, principal, &verified, &checkout_key).is_ok(),
+            || ensure_delivery_live(app, endpoint, principal, &verified, &checkout_key).is_ok(),
         )
         .await
         .map_err(|(_, axum::Json(body))| {
@@ -342,7 +366,7 @@ pub async fn deliver_reply(
     // Final fail-closed re-verification right before persisting the attempt and posting the prompt,
     // followed synchronously by liveness checks so no revocation, endpoint switch, or deletion root
     // reservation can land during the async lookup.
-    let final_target = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    let final_target = verify_delivery_target_at(app, endpoint, session_id).await?;
     if !final_target.matches(&verified, &checkout_key) {
         return Err("target session location changed before delivery".to_owned());
     }
@@ -353,34 +377,25 @@ pub async fn deliver_reply(
     {
         return Err("target session permissions changed before delivery".to_owned());
     }
-    ensure_delivery_live(app, &endpoint, principal, &final_target, &checkout_key)?;
+    ensure_delivery_live(app, endpoint, principal, &final_target, &checkout_key)?;
 
-    if let Err(err) = app.direct.record_delivery_attempt(&thread.id, &reply.id) {
-        eprintln!("direct delivery attempt persistence failed: {err:?}");
-        return Err("failed to persist delivery attempt".to_owned());
-    }
+    before_send()?;
 
     let encoded_dir =
         percent_encoding::utf8_percent_encode(&canonical_dir, percent_encoding::NON_ALPHANUMERIC).to_string();
-    let payload = json!({
-        "id": opencode_message_id,
-        "text": format_session_prompt(thread, reply, choice_label),
-        "delivery": "steer",
-    });
-
     let response = app
         .native
-        .request_at(&endpoint, Method::POST, &format!("/api/session/{}/prompt", thread.target.session_id))
+        .request_at(endpoint, Method::POST, &format!("/api/session/{session_id}/{route}"))
         .header("x-opencode-directory", encoded_dir)
         .header(header::CONTENT_TYPE, "application/json")
-        .json(&payload)
+        .json(payload)
         .timeout(PROMPT_TIMEOUT)
         .send()
         .await
-        .map_err(|_| "failed to deliver reply to target session".to_owned())?;
+        .map_err(|_| "failed to deliver message to target session".to_owned())?;
 
     if !response.status().is_success() {
-        return Err(format!("target session rejected reply with HTTP {}", response.status().as_u16()));
+        return Err(format!("target session rejected message with HTTP {}", response.status().as_u16()));
     }
-    Ok(DeliveryOutcome { reconciled: false })
+    Ok(())
 }

@@ -87,6 +87,33 @@ pub struct Pass {
     pub ended: Option<i64>,
     pub outcome: Option<PassOutcome>,
     pub summary: Option<String>,
+    /// Why the pass is paused.
+    pub paused: Option<PauseReason>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseReason {
+    /// The user paused the Mission.
+    User,
+    /// The agent was interrupted: only the user resumes it.
+    Interrupted,
+    /// The agent's last turn failed.
+    Failed,
+    /// Several turns in a row started and settled nothing.
+    Stalled,
+    /// The coordinator conversation no longer exists.
+    Gone,
+}
+
+/// A running Mission and the conversation that drives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub mission: String,
+    pub pass: String,
+    pub session: String,
+    /// Turns sent since the pass last started or settled an attempt, or was resumed.
+    pub stalled: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

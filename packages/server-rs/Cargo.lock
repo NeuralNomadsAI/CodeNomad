@@ -377,6 +377,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codenomad-missions"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "codenomad-rs"
 version = "0.1.0"
 dependencies = [
@@ -387,6 +398,7 @@ dependencies = [
  "brotli-decompressor",
  "bytes",
  "cap-std",
+ "codenomad-missions",
  "codenomad-tls-pin",
  "dunce",
  "fancy-regex",

@@ -177,6 +177,10 @@ recursive creation and rollups, schedule and coordinator edits, revision conflic
 cascading controls and deletion. For races involving a late reply, a lost receipt
 or a suspended schedule, start with the [transition diagnostics](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics).
 
+Run `bun run test:native:missions-engine <absolute-path-to-private-opencode-binary>` to
+exercise the [server engine](../scripts/test-missions-engine-native.mjs) (`codenomad-rs`)
+against an isolated OpenCode service while killing and restarting the server around turn deliveries.
+
 ### Workspace and session fixtures
 
 Run each workspace fixture separately with

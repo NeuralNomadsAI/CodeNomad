@@ -295,6 +295,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let telegram = tokio::spawn(telegram::run(state.clone(), shutdown.clone()));
     let discord = tokio::spawn(discord::run(state.clone(), shutdown.clone()));
     let slack = tokio::spawn(slack::run(state.clone(), shutdown.clone()));
+    let missions_engine = tokio::spawn(missions::engine::run(state.clone(), shutdown.clone()));
     let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
     let remote_url = tls.as_ref().map(|tls| tls.origin.clone());
@@ -427,7 +428,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and
     // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).
-    let (remote, remote_control_ok, bridge_ok, previews_ok, telegram_ok, discord_ok, slack_ok) = tokio::join!(
+    let (remote, remote_control_ok, bridge_ok, previews_ok, telegram_ok, discord_ok, slack_ok, missions_engine_ok) = tokio::join!(
         async {
             match remote {
                 Some(task) => task.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())),
@@ -444,7 +445,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         async { matches!(previews.await, Ok(true)) },
         async { matches!(telegram.await, Ok(true)) },
         async { matches!(discord.await, Ok(true)) },
-        async { matches!(slack.await, Ok(true)) }
+        async { matches!(slack.await, Ok(true)) },
+        async { matches!(missions_engine.await, Ok(true)) }
     );
     // Drain local, remote, and automation bridge HTTP listeners before tearing down plugin leases
     // and removing the bridge registration (TS `index.ts:753-767`, `shutdown.ts:130-147`). Each
@@ -513,6 +515,9 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         if !slack_ok {
             return Err("Slack bridge worker did not stop cleanly".into());
         }
+        if !missions_engine_ok {
+            return Err("Missions engine did not stop cleanly".into());
+        }
         return Ok(true);
     }
     Ok(served.is_ok()
@@ -523,5 +528,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         && previews_ok
         && telegram_ok
         && discord_ok
-        && slack_ok)
+        && slack_ok
+        && missions_engine_ok)
 }
