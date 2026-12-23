@@ -56,6 +56,8 @@ pub struct App {
     pub mission_reads: bool,
     /// The record of the Missions the server runs itself, once open.
     pub missions: std::sync::OnceLock<crate::missions::engine::Record>,
+    /// Why the Missions the plugin paused for this server are not in its record yet.
+    pub missions_held: Lock<Option<String>>,
     /// Conversations that started to work since the engine last looked where they are.
     pub mission_callers: Lock<HashSet<String>>,
     pub mission_read_slot: Semaphore,
@@ -289,6 +291,7 @@ impl App {
             file_reader: Semaphore::new(1),
             mission_reads: crate::config::serve() || crate::bench::missions_read(),
             missions: Default::default(),
+            missions_held: Default::default(),
             mission_callers: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),

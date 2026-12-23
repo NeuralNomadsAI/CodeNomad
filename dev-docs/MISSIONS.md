@@ -1,6 +1,8 @@
 # Missions
 
-Missions are recursive, headless orchestration documents managed by the `codenomad.missions` OpenCode plugin (`packages/opencode-plugins/src/missions-v3/`) and exposed through thin workspace-fenced HTTP routes in `packages/server-rs/src/missions/`.
+The CodeNomad server runs Missions: its [engine](MISSIONS_ENGINE.md) takes them over from the plugin described here, which only runs them until then or with `CODENOMAD_MISSIONS_ENGINE=plugin`. Both answer the application with the same shapes.
+
+For the plugin, Missions are recursive, headless orchestration documents managed by the `codenomad.missions` OpenCode plugin (`packages/opencode-plugins/src/missions-v3/`) and exposed through thin workspace-fenced HTTP routes in `packages/server-rs/src/missions/`.
 
 ## Data model and storage
 - One JSON document per Mission (`MissionDocV3`, version `3`) stored in OpenCode's plugin KV store at `missions-v3/<projectToken>/<missionID>`, where `projectToken` is `sha256(projectID + "\0" + projectCanonical)[..24]`.

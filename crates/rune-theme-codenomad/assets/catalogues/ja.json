@@ -1307,7 +1307,7 @@
   "messageTimeline.tooltip.compaction.manual": "手動コンパクト化",
   "messageTimeline.tooltip.userFallback": "ユーザーのメッセージ",
   "missions.action.newSubMission": "新しいサブミッション",
-  "missions.activation.disableConfirm": "OpenCode のグローバル設定でミッションを無効にしますか？削除や一時停止は行われません。",
+  "missions.activation.disableConfirm": "CodeNomad でミッションを無効にしますか？削除や一時停止は行われません。",
   "missions.autonomy.budget": "予算に到達",
   "missions.autonomy.children": "サブミッションを待機中",
   "missions.autonomy.line": "{state} · 継続 {turns} 回 · トークン {tokens}",

@@ -1307,7 +1307,7 @@
   "messageTimeline.tooltip.compaction.manual": "סיכום ידני",
   "messageTimeline.tooltip.userFallback": "הודעת משתמש",
   "missions.action.newSubMission": "תת-משימה חדשה",
-  "missions.activation.disableConfirm": "להשבית משימות בתצורה הגלובלית של OpenCode? דבר לא יימחק ולא יושהה.",
+  "missions.activation.disableConfirm": "להשבית משימות ב־CodeNomad? דבר לא יימחק ולא יושהה.",
   "missions.autonomy.budget": "התקציב נוצל",
   "missions.autonomy.children": "המתנה למשימות משנה",
   "missions.autonomy.line": "{state} · המשכים: {turns} · אסימונים: {tokens}",

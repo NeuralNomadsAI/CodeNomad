@@ -1,6 +1,6 @@
 # Missions engine
 
-`crates/codenomad-missions` is the Rust engine meant to run Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs them until the server [takes them over](#taking-over-from-the-plugin). From then on they are recorded in `missions.sqlite`, in the server's data directory.
+`crates/codenomad-missions` is the Rust engine that runs Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs them until the server [takes them over](#taking-over-from-the-plugin). From then on they are recorded in `missions.sqlite`, in the server's data directory.
 
 The crate knows neither HTTP nor OpenCode. The server reads sessions and sends messages; the crate records what must survive a crash and decides what is owed next.
 
@@ -90,7 +90,7 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 
 `link.rs` gives the agent its tools. For the directory of each open project, each directory of them where a conversation worked since the server started, and the current directory of each conversation that coordinates an open pass, paused or not, the server opens a WebSocket to `GET /api/experimental/client-mcp` and answers MCP requests over it, under the name `missions`; OpenCode names the calling conversation in `_meta["ai.opencode/sessionID"]`. The tools appear for every conversation of the directory; the coordinator's answer only the coordinator. They disappear while the link is down: a turn waits until OpenCode has listed them, and the server links again before anything else after a restart or a move, for an agent in the middle of a turn. A directory whose worktree is being deleted is not linked.
 
-`open.rs` creates the conversation of a coordinator in the Mission's directory, or for a sub-Mission where the conversation of its parent is now, with the coordinator's agent and model, and allows Code Mode and the Mission tools in it.
+`open.rs` creates the conversation of a coordinator in the Mission's directory, or for a sub-Mission where the conversation of its parent is now, with the coordinator's agent and model, and allows Code Mode and the Mission tools in it. A conversation the plugin created is allowed them at its next opening, next to the rule the plugin had put there; a conversation of the user keeps its own rules (`sessions/permission_mode/missions.rs`).
 
 `direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation's folder exists within the server's authorized root, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. When no window has the project of a Mission open, the server first opens it for itself (`workspaces::open`), so calendars and Missions go on once every window is closed. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
 
@@ -98,19 +98,23 @@ When the coordinator conversation was deleted, the pass fails and the next launc
 
 ## Taking over from the plugin
 
-A server started with `CODENOMAD_MISSIONS_ENGINE=server` and without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
+A server without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
 
-1. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
+1. It reads the configuration of their projects and converts the documents once, so that what can fail does before anything is paused. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
 2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars.
 3. `Store::take_over` reads those copies in one transaction, in a file that takes its name once complete. The listed Missions go on, as does one an agent launched meanwhile, and a coordinator learns in its opening that its tools changed. Those the user had paused stay paused, and so do those of a project where the plugin is switched off.
 
-This starts once something connected the server to OpenCode; the plugin goes on until then. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`.
+One old document never holds the others. Of two with the same ID, the one outside the `global` project counts. A Mission the plugin does not find, saved under an earlier ID of its project, arrives paused. One that cannot be read stays where it is, and the log names it. It also makes the plugin refuse to pause any Mission of its project, as does a folder that moved: when it still refuses at the third try, the takeover goes on, and the server interrupts those coordinators and their tasks itself once the plugin has left. Only the copies of these stay as they were in OpenCode's database, and one the plugin would not have found goes on with them.
 
-A server that stops halfway starts the steps again. When one fails, the Missions stay with the plugin or stay paused, the log says why, and the server tries again. Once the file exists, the setting no longer matters and the plugin is not installed again.
+The engine has no launch limit, end date or token budget. A Mission that had one arrives paused, with its parts, and its notes tell the user which limits no longer apply. The conditions of a calendar take a new starting point at their first look.
 
-To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start without the setting. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
+This starts once something connected the server to OpenCode; the plugin goes on until then. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`, which holds the name of that folder for the 503 answers.
 
-`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server.
+A server that stops halfway starts the steps again. When one fails before the first pause, the plugin goes on with its Missions. After it, they stay paused and requests answer 503 with the reason. The server tries again every 30 seconds. Once the file exists, the plugin is not installed again. `CODENOMAD_MISSIONS_ENGINE=plugin` leaves the Missions with the plugin; native fixtures and debug builds do too, unless they set `server`.
+
+To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start with `CODENOMAD_MISSIONS_ENGINE=plugin`. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
+
+`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server; with `broken` after the CLI, the plugin refuses every pause.
 
 ## For the application
 

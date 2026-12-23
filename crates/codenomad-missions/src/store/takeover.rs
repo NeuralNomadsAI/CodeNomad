@@ -6,9 +6,10 @@ use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::iter::successors;
 
 /// An agent at work learns it when its Mission goes on.
-const MOVED: &str = "It was already at work, and your Mission tools changed: use tools.missions, the earlier tools.mission are gone. The switch interrupted your subagents: check what each running step really did, report it, then start again what is not done.";
+const MOVED: &str = "It was already at work, and your Mission tools changed: use tools.missions, the earlier tools.mission are gone. The switch interrupted your subagents and closed any question you had asked: check what each running step really did, report it, then start again what is not done, and ask again what you still need to know.";
 
 /// What the record keeps of a plugin document (`missions-v3/schema.ts`).
 #[derive(Deserialize)]
@@ -41,6 +42,27 @@ struct Document {
     revision: i64,
     created_at: i64,
     updated_at: i64,
+    /// Single launches that wait for the Mission to be free, already marked as done in their rule.
+    #[serde(default)]
+    deferred_ticks: Vec<Deferred>,
+    launch_limit: Option<i64>,
+    launch_ends_at: Option<i64>,
+    autonomy: Option<Autonomy>,
+    /// Paused with the Mission it is a part of, not by itself.
+    #[serde(skip)]
+    with_parent: bool,
+}
+
+#[derive(Deserialize)]
+struct Deferred {
+    #[serde(rename = "scheduleID")]
+    schedule: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Autonomy {
+    token_budget: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -110,9 +132,106 @@ impl Document {
             .rev()
             .find(|run| active && run.status == "running")
     }
+
+    /// The limits its user set in the plugin, which this engine does not apply.
+    fn limits(&self) -> Option<String> {
+        let ends = self
+            .launch_ends_at
+            .and_then(|at| jiff::Timestamp::from_millisecond(at).ok());
+        let tokens = self.autonomy.as_ref().and_then(|state| state.token_budget);
+        let limits = [
+            self.launch_limit
+                .map(|count| format!("{count} launches, {} done", self.launches)),
+            ends.map(|at| format!("no launch after {at}")),
+            tokens.map(|count| format!("{count} tokens per launch")),
+        ];
+        let limits: Vec<_> = limits.into_iter().flatten().collect();
+        (!limits.is_empty()).then(|| limits.join("; "))
+    }
+}
+
+/// The plugin pauses a whole tree, so resuming the first one has to resume the parts it had launched.
+fn pause_with_parent(documents: &mut [Document]) {
+    let paused = |doc: &&Document| doc.status == Status::Paused && doc.open().is_some();
+    let nodes = documents.iter().filter(paused).flat_map(|doc| &doc.nodes);
+    let launched = nodes.filter(|node| node.status == "running");
+    let launched: HashSet<String> = launched.filter_map(|node| node.child.clone()).collect();
+    for doc in documents {
+        doc.with_parent = paused(&&*doc) && launched.contains(&doc.id);
+    }
+}
+
+/// The user decides whether a limited Mission goes on without its limit. Until then its parts do not work either.
+fn hold_limited(documents: &mut [Document]) {
+    let limited = documents.iter().filter(|doc| doc.limits().is_some());
+    let limited: HashSet<String> = limited.map(|doc| doc.id.clone()).collect();
+    let parents = documents
+        .iter()
+        .filter_map(|doc| Some((doc.id.clone(), doc.parent.clone()?)));
+    let parents: HashMap<String, String> = parents.collect();
+    for doc in documents {
+        let own = limited.contains(&doc.id);
+        let above = successors(parents.get(&doc.id), |id| parents.get(*id))
+            .take(parents.len())
+            .any(|id| limited.contains(id));
+        if (own && doc.status == Status::Idle) || ((own || above) && doc.status == Status::Running)
+        {
+            doc.status = Status::Paused;
+            doc.with_parent = !own;
+        }
+        if let Some(limits) = doc.limits() {
+            let told = format!(
+                "CodeNomad no longer applies the limits of this Mission ({limits}). Only start or resume it if it can go on without them.\n\n{}",
+                doc.notes
+            );
+            doc.notes = told.trim_end().to_owned();
+        }
+    }
 }
 
 impl Store {
+    /// The Missions among the rows of the plugin, and why the others stay there: one of them must not hold the rest.
+    pub fn readable(rows: &[String]) -> Result<(Vec<Value>, Vec<String>)> {
+        let mut trial = Self::in_memory()?;
+        let (mut found, mut left) = (Vec::new(), Vec::new());
+        for row in rows {
+            match serde_json::from_str::<Value>(row) {
+                // Its other rows are marks and counters.
+                Ok(row) if row["version"] == 3 && row["nodes"].is_array() => found.push(row),
+                Ok(_) => {}
+                Err(err) => left.push(format!("a row cannot be read: {err}")),
+            }
+        }
+        // The plugin copies a Mission out of the `global` project and keeps the original, which it no longer runs.
+        found.sort_by_key(|doc| {
+            (
+                doc["projectID"] == "global",
+                std::cmp::Reverse(doc["updatedAt"].as_i64()),
+            )
+        });
+        let mut seen = HashSet::new();
+        found.retain(|doc| {
+            let id = doc["id"].as_str().unwrap_or_default().to_owned();
+            // Even when it cannot be read, the original must not come back instead.
+            if !seen.insert(id.clone()) {
+                return false;
+            }
+            let taken = trial.try_document(doc);
+            if let Err(err) = &taken {
+                left.push(format!("Mission {id} cannot be read: {err}"));
+            }
+            taken.is_ok()
+        });
+        Ok((found, left))
+    }
+
+    fn try_document(&mut self, document: &Value) -> Result<()> {
+        let document = Document::deserialize(document)?;
+        let tx = self.write()?;
+        save(&tx, &document, &HashMap::new(), 0)?;
+        Ok(tx.commit()?)
+    }
+
     /// All of them, or none. The plugin paused them for this; `live` are those to set going again.
     pub fn take_over(
         &mut self,
@@ -134,7 +253,9 @@ impl Store {
             }
             Ok(read)
         };
-        let documents = documents.iter().map(read).collect::<Result<Vec<_>>>()?;
+        let mut documents = documents.iter().map(read).collect::<Result<Vec<_>>>()?;
+        pause_with_parent(&mut documents);
+        hold_limited(&mut documents);
         let known: HashMap<_, _> = documents
             .iter()
             .map(|document| (document.id.as_str(), document))
@@ -215,7 +336,10 @@ fn save(db: &Connection, doc: &Document, known: &HashMap<&str, &Document>, now: 
 fn save_passes(db: &Connection, doc: &Document) -> Result<Vec<(String, i64)>> {
     let mut passes = Vec::new();
     let open = doc.open().map(|run| run.id.as_str());
-    let paused = (doc.status == Status::Paused).then_some(PauseReason::User);
+    let paused = (doc.status == Status::Paused).then_some(match doc.with_parent {
+        true => PauseReason::Parent,
+        false => PauseReason::User,
+    });
     let count = doc.passes().count();
     let earlier = doc.launches.saturating_sub(count);
     for (index, run) in doc.passes().enumerate() {
@@ -345,8 +469,14 @@ fn save_calendar(db: &Connection, doc: &Document, now: i64) -> Result<()> {
             continue;
         }
         let mut rule = Rule::deserialize(schedule)?;
+        let deferred = doc.deferred_ticks.iter().any(|t| t.schedule == rule.id);
+        if deferred {
+            // They held when its time came.
+            rule.conditions.clear();
+        }
         let due = match &rule.trigger {
             _ if !rule.enabled => Ok(None),
+            When::At { .. } if deferred => Ok(tick.due.or(tick.last_tick_at)),
             When::At { .. } if tick.last_tick_at.is_some() => Ok(None),
             // Missed, it still happens, late.
             When::At { .. } => match tick.due {

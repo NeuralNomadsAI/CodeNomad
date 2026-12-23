@@ -1307,7 +1307,7 @@
   "messageTimeline.tooltip.compaction.manual": "प्रयोगकर्ता संक्षिप्तीकरण",
   "messageTimeline.tooltip.userFallback": "प्रयोगकर्ता सन्देश",
   "missions.action.newSubMission": "नयाँ उप-मिसन",
-  "missions.activation.disableConfirm": "OpenCode को ग्लोबल कन्फिगरेसनमा मिसनहरू निष्क्रिय गर्ने हो? केही पनि मेटिँदैन वा पज हुँदैन।",
+  "missions.activation.disableConfirm": "CodeNomad मा मिसनहरू निष्क्रिय गर्ने हो? केही पनि मेटिँदैन वा पज हुँदैन।",
   "missions.autonomy.budget": "बजेट सकियो",
   "missions.autonomy.children": "उपमिसनको प्रतीक्षामा",
   "missions.autonomy.line": "{state} · {turns} निरन्तरता · {tokens} टोकन",

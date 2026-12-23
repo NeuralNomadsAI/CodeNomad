@@ -1307,7 +1307,7 @@
   "messageTimeline.tooltip.compaction.manual": "Kullanıcı Sıkıştırması",
   "messageTimeline.tooltip.userFallback": "Kullanıcı mesajı",
   "missions.action.newSubMission": "Yeni alt görev",
-  "missions.activation.disableConfirm": "OpenCode’un genel yapılandırmasında Görevler devre dışı bırakılsın mı? Hiçbir şey silinmez veya duraklatılmaz.",
+  "missions.activation.disableConfirm": "CodeNomad’da Görevler devre dışı bırakılsın mı? Hiçbir şey silinmez veya duraklatılmaz.",
   "missions.autonomy.budget": "Bütçe doldu",
   "missions.autonomy.children": "Alt görevler bekleniyor",
   "missions.autonomy.line": "{state} · {turns} devam · {tokens} belirteç",

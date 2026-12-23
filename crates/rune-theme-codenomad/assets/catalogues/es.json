@@ -1307,7 +1307,7 @@
   "messageTimeline.tooltip.compaction.manual": "Compactación manual",
   "messageTimeline.tooltip.userFallback": "Mensaje del usuario",
   "missions.action.newSubMission": "Nueva submisión",
-  "missions.activation.disableConfirm": "¿Desactivar las Misiones en la configuración global de OpenCode? No se elimina ni se pausa nada.",
+  "missions.activation.disableConfirm": "¿Desactivar las Misiones en CodeNomad? No se elimina ni se pausa nada.",
   "missions.autonomy.budget": "Presupuesto agotado",
   "missions.autonomy.children": "Esperando submisiones",
   "missions.autonomy.line": "{state} · {turns} continuaciones · {tokens} tokens",

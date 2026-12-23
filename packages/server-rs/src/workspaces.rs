@@ -174,16 +174,15 @@ async fn locate(app: &Shared, path: &std::path::Path) -> Result<Option<Value>, R
     let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
     let endpoint = app.native.acquire(deadline).await?;
     crate::bundled_plugins::lifecycle::prepare(app, &endpoint).await;
-    let response = app
-        .native
-        .get("/api/location")
-        .query(&[("location[directory]", path)])
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .ok()
-        .and_then(|r| r.error_for_status().ok());
-    let Some(response) = response else { return Ok(None) };
+    let ask =
+        || app.native.get("/api/location").query(&[("location[directory]", path)]).timeout(Duration::from_secs(15));
+    let mut response = ask().send().await;
+    // A plugin that arrives or leaves makes OpenCode reload, which cuts the requests under way.
+    if response.as_ref().map_or_else(|err| !err.is_timeout(), |answer| answer.status().is_server_error()) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        response = ask().send().await;
+    }
+    let Some(response) = response.ok().and_then(|answer| answer.error_for_status().ok()) else { return Ok(None) };
     let native: Value = response.json().await.unwrap_or_default();
     let location = native.get("data").unwrap_or(&native);
     let directory = match location["directory"].as_str() {

@@ -26,6 +26,14 @@ use crate::{Shared, host::log_file, opencode_wire::Endpoint, worktrees::fence};
 
 /// Distinct from the `mission` tools of the plugin: both can be present in one directory.
 pub(super) const NAME: &str = "missions";
+
+/// What OpenCode asks permission for. Each tool by its name: subagents inherit these, and a pattern would also open
+/// tools of the user.
+pub(super) fn actions() -> Vec<String> {
+    let tools = manage::all_tools();
+    let names = tools.as_array().into_iter().flatten().filter_map(|tool| tool["name"].as_str());
+    names.map(|name| format!("{NAME}_{name}")).collect()
+}
 const PATH: &str = "/api/experimental/client-mcp";
 const CONNECT: Duration = Duration::from_secs(10);
 const CLOSE: Duration = Duration::from_millis(250);

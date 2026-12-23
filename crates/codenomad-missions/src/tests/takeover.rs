@@ -1,5 +1,118 @@
 use super::*;
 
+fn doc(id: &str, status: &str, more: serde_json::Value) -> serde_json::Value {
+    let mut doc = json!({ "version": 3, "id": id, "projectID": "p", "projectCanonical": "/project", "parentID": null,
+        "rootID": id, "title": id, "objective": "O", "template": "debug", "status": status, "autoReport": false,
+        "nodes": [], "schedules": [], "runs": [], "reports": [], "revision": 7, "createdAt": 5, "updatedAt": 30 });
+    doc.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    doc
+}
+
+/// An old document of one project must not hold the Missions of the others.
+#[test]
+fn one_bad_document_does_not_hold_the_others() {
+    let rows = [
+        // The original of a Mission the plugin copied to its project.
+        doc(
+            "msn_a",
+            "idle",
+            json!({ "projectID": "global", "updatedAt": 99 }),
+        ),
+        doc("msn_a", "paused", json!({})),
+        doc("msn_b", "idle", json!({ "projectID": "global" })),
+        json!({ "version": 3, "id": "msn_b", "nodes": [] }),
+        json!({ "cursor": 1 }),
+        doc("msn_c", "completed", json!({})),
+    ];
+    let mut rows: Vec<String> = rows.iter().map(ToString::to_string).collect();
+    rows.push("{".into());
+    let (documents, left) = Store::readable(&rows).unwrap();
+    assert_eq!(left.len(), 2, "{left:?}");
+    let mut store = Store::in_memory().unwrap();
+    assert_eq!(
+        store
+            .take_over(&documents, &Default::default(), 100)
+            .unwrap(),
+        2
+    );
+    let kept = store.mission("msn_a").unwrap();
+    assert_eq!((kept.project.as_str(), kept.updated), ("p", 30));
+}
+
+/// The plugin pauses a Mission with its parts: they must also resume together.
+#[test]
+fn parts_paused_with_their_mission_resume_with_it() {
+    let run = |id: &str, status: &str| json!([{ "id": id, "trigger": "manual", "status": status, "startedAt": 20 }]);
+    let node = |child: &str| {
+        json!({ "key": child, "title": "P", "brief": "B", "status": "running", "blockedBy": [],
+            "childMissionID": child, "createdAt": 10, "updatedAt": 25 })
+    };
+    let documents = [
+        doc(
+            "msn_top",
+            "paused",
+            json!({ "runs": run("run_1", "running"), "nodes": [node("msn_part")] }),
+        ),
+        doc(
+            "msn_part",
+            "paused",
+            json!({ "runs": run("run_2", "running"), "parentID": "msn_top" }),
+        ),
+    ];
+    let mut store = Store::in_memory().unwrap();
+    store
+        .take_over(&documents, &Default::default(), 100)
+        .unwrap();
+    assert_eq!(store.held("run_1").unwrap(), [("run_2".to_owned(), None)]);
+}
+
+/// Without its limit, a Mission set for ten launches would run forever.
+#[test]
+fn a_mission_with_a_limit_waits_for_the_user() {
+    let run =
+        |id: &str| json!([{ "id": id, "trigger": "manual", "status": "running", "startedAt": 20 }]);
+    let documents = [
+        doc(
+            "msn_top",
+            "paused",
+            json!({ "runs": run("run_1"), "notes": "MINE", "autonomy": { "tokenBudget": 5000 },
+                "nodes": [{ "key": "part", "title": "P", "brief": "B", "status": "running", "blockedBy": [],
+                    "childMissionID": "msn_part", "createdAt": 10, "updatedAt": 25 }] }),
+        ),
+        doc(
+            "msn_part",
+            "paused",
+            json!({ "runs": run("run_2"), "parentID": "msn_top" }),
+        ),
+        doc(
+            "msn_daily",
+            "paused",
+            json!({ "launchLimit": 10, "launches": 3, "launchEndsAt": 1_800_000_000_000_i64,
+                "schedules": [{ "id": "s", "name": "D", "kind": "mission", "enabled": true,
+                    "trigger": { "type": "every", "every": "1 hour" } }] }),
+        ),
+    ];
+    let live = ["msn_top", "msn_part", "msn_daily"]
+        .map(str::to_owned)
+        .into();
+    let mut store = Store::in_memory().unwrap();
+    store.take_over(&documents, &live, 100).unwrap();
+    for id in ["msn_top", "msn_part", "msn_daily"] {
+        assert_eq!(store.mission(id).unwrap().status, Status::Paused, "{id}");
+    }
+    let notes = |id: &str| store.mission(id).unwrap().notes;
+    assert!(notes("msn_top").contains("5000 tokens per launch"));
+    assert!(notes("msn_top").ends_with("MINE"));
+    assert!(
+        notes("msn_daily").contains("10 launches, 3 done; no launch after 2027-01-15T08:00:00Z")
+    );
+    assert_eq!(notes("msn_part"), "");
+    // Its part goes on with it.
+    assert_eq!(store.held("run_1").unwrap(), [("run_2".to_owned(), None)]);
+}
+
 /// The Missions of the plugin must look the same once this engine runs them, and none may start by itself twice.
 #[test]
 fn the_missions_of_the_plugin_are_taken_over() {
@@ -10,15 +123,6 @@ fn the_missions_of_the_plugin_are_taken_over() {
             .unwrap()
             .extend(more.as_object().unwrap().clone());
         node
-    };
-    let doc = |id: &str, status: &str, more: serde_json::Value| {
-        let mut doc = json!({ "version": 3, "id": id, "projectID": "p", "projectCanonical": "/project", "parentID": null,
-            "rootID": id, "title": id, "objective": "O", "template": "debug", "status": status, "autoReport": false,
-            "nodes": [], "schedules": [], "runs": [], "reports": [], "revision": 7, "createdAt": 5, "updatedAt": 30 });
-        doc.as_object_mut()
-            .unwrap()
-            .extend(more.as_object().unwrap().clone());
-        doc
     };
     let run = |id: &str, status: &str, started: i64| {
         let mut run =
@@ -166,6 +270,12 @@ fn the_missions_of_the_plugin_are_taken_over() {
     let mut store = Store::in_memory().unwrap();
     store.take_over(&[once.clone()], &live, 100).unwrap();
     assert!(store.due(100).unwrap().is_empty());
+    // One that waited for the Mission to be free was already marked, and has not happened.
+    let mut waits = once.clone();
+    waits["deferredTicks"] = json!([{ "scheduleID": "sch_1", "runID": "run_x" }]);
+    let mut store = Store::in_memory().unwrap();
+    store.take_over(&[waits], &live, 100).unwrap();
+    assert_eq!(store.due(100).unwrap()[0].1.due, Some(20));
     once["schedules"][0]
         .as_object_mut()
         .unwrap()
