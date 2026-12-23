@@ -359,4 +359,12 @@ fn parse_capabilities_tracks_separate_providers_and_configured_fallbacks() {
         url_display_host(modern.tts_base_url.as_deref().unwrap()).as_deref(),
         Some("tts.example.org:8443")
     );
+    for mode in SpeechPlaybackMode::ALL {
+        for format in SpeechTtsFormat::ALL {
+            assert_eq!(
+                speech_playback_support(mode, format, &modern),
+                SpeechPlaybackSupport::Available
+            );
+        }
+    }
 }

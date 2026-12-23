@@ -3273,7 +3273,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "OpenAI uyumlu konuşma endpoint'leri için isteğe bağlı geçersiz kılma.",
   "settings.speech.baseUrl.title": "Temel URL",
-  "settings.speech.compatibility.browserStreamingUnavailable": "Bu tarayıcı bu formatı akışla oynatamıyor. Tamponlanmış seçeneğini veya başka bir formatı seçin.",
   "settings.speech.compatibility.streamingUnavailable": "Bu sağlayıcı için akış kullanılamıyor. Tamponlanmış seçeneğini seçin.",
   "settings.speech.device.activate": "Hex’i etkinleştir",
   "settings.speech.device.api": "API sağlayıcısı",

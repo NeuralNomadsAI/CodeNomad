@@ -3271,7 +3271,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "OpenAI互換の音声エンドポイント用の任意の上書き設定です。",
   "settings.speech.baseUrl.title": "ベース URL",
-  "settings.speech.compatibility.browserStreamingUnavailable": "このブラウザーではこの形式をストリーミング再生できません。バッファ再生か別の形式を選んでください。",
   "settings.speech.compatibility.streamingUnavailable": "このプロバイダーではストリーミングを利用できません。バッファ再生を選んでください。",
   "settings.speech.device.activate": "Hex を有効化",
   "settings.speech.device.api": "API プロバイダー",

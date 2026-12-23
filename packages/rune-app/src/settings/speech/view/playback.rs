@@ -7,7 +7,7 @@ use codenomad_client::settings::speech::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, catalogue, info_trigger,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -175,9 +175,6 @@ impl Speech {
                 SpeechPlaybackSupport::ProviderStreamingUnavailable => {
                     Some(t("settings.speech.compatibility.streamingUnavailable").to_owned())
                 }
-                SpeechPlaybackSupport::BrowserStreamingUnavailable => {
-                    Some(streaming_format_warning(cfg!(mobile)))
-                }
                 _ => None,
             }
         });
@@ -324,20 +321,5 @@ impl Speech {
         );
 
         chrome::card(card)
-    }
-}
-
-pub(super) fn streaming_format_warning(android: bool) -> String {
-    if android {
-        catalogue::format(
-            crate::strings::locale(),
-            "voice.command.unavailable",
-            &[
-                ("action", t("settings.speech.playbackMode.streaming")),
-                ("reason", t("voice.command.unsupportedFormat")),
-            ],
-        )
-    } else {
-        t("settings.speech.compatibility.browserStreamingUnavailable").to_owned()
     }
 }

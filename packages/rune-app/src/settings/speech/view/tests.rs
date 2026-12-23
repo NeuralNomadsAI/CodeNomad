@@ -1,5 +1,4 @@
 use super::super::{CapState, Speech};
-use super::playback::streaming_format_warning;
 use crate::{platform, settings::preferences::Preferences, strings::t};
 use rune_theme_codenomad::layout;
 #[cfg(not(mobile))]
@@ -185,20 +184,5 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             !tree.contains("Hex unavailable on this device"),
             "dark={dark}"
         );
-    }
-}
-
-#[test]
-fn streaming_format_warning_identifies_streaming_without_browser_wording_on_android() {
-    for locale in ["en", "fr"] {
-        crate::strings::with_locale(locale, || {
-            let android = streaming_format_warning(true);
-            assert!(android.contains(t("settings.speech.playbackMode.streaming")));
-            assert!(android.contains(t("voice.command.unsupportedFormat")));
-            assert_eq!(
-                streaming_format_warning(false),
-                t("settings.speech.compatibility.browserStreamingUnavailable")
-            );
-        });
     }
 }

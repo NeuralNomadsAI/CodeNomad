@@ -3277,7 +3277,6 @@
   "settings.speech.baseUrl.placeholder": "https://api.openai.com/v1",
   "settings.speech.baseUrl.subtitle": "Необязательная переопределяющая ссылка для речевых endpoint'ов, совместимых с OpenAI.",
   "settings.speech.baseUrl.title": "Базовый URL",
-  "settings.speech.compatibility.browserStreamingUnavailable": "Этот браузер не может воспроизводить этот формат потоково. Выберите Буферизованный или другой формат.",
   "settings.speech.compatibility.streamingUnavailable": "Потоковый режим недоступен для этого провайдера. Выберите Буферизованный.",
   "settings.speech.device.activate": "Активировать Hex",
   "settings.speech.device.api": "Поставщик API",
