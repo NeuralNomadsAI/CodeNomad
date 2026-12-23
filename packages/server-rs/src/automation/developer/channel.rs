@@ -29,6 +29,7 @@ use crate::{
 
 pub const CHANNEL_PATH: &str = "/api/native-developer/channel";
 pub const REPLY_PATH: &str = "/api/native-developer/channel/{id}/reply";
+pub(super) const DETACHED_ERROR: &str = "Native desktop window detached";
 
 const POLL_TIMEOUT: Duration = Duration::from_secs(10);
 const ATTACH_TTL: Duration = Duration::from_secs(15);
@@ -46,10 +47,19 @@ pub(in crate::automation) struct Channel {
 struct ChannelState {
     active_polls: usize,
     last_seen: Option<Instant>,
+    epoch: u64,
     detached: bool,
     closed: bool,
     queue: VecDeque<Queued>,
     pending: HashMap<Uuid, oneshot::Sender<Result<Value, String>>>,
+}
+
+impl ChannelState {
+    fn attached(&self) -> bool {
+        !self.closed
+            && !self.detached
+            && (self.active_polls > 0 || self.last_seen.is_some_and(|seen| seen.elapsed() < ATTACH_TTL))
+    }
 }
 
 struct Queued {
@@ -80,6 +90,7 @@ impl Drop for PendingGuard<'_> {
 
 struct PollGuard<'a> {
     channel: &'a Channel,
+    epoch: u64,
     touch_on_drop: bool,
 }
 
@@ -87,7 +98,7 @@ impl Drop for PollGuard<'_> {
     fn drop(&mut self) {
         let mut state = self.channel.inner.lock().unwrap_or_else(|e| e.into_inner());
         state.active_polls = state.active_polls.saturating_sub(1);
-        if self.touch_on_drop && !state.detached && !state.closed {
+        if self.touch_on_drop && !state.detached && !state.closed && state.epoch == self.epoch {
             state.last_seen = Some(Instant::now());
         }
     }
@@ -95,16 +106,14 @@ impl Drop for PollGuard<'_> {
 
 impl Channel {
     pub(in crate::automation) fn is_attached(&self) -> bool {
-        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        !state.closed
-            && !state.detached
-            && (state.active_polls > 0 || state.last_seen.is_some_and(|seen| seen.elapsed() < ATTACH_TTL))
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).attached()
     }
 
     pub(in crate::automation) fn close(&self) {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         state.closed = true;
         state.detached = true;
+        state.epoch = state.epoch.wrapping_add(1);
         state.last_seen = None;
         state.queue.clear();
         for (_, tx) in state.pending.drain() {
@@ -117,10 +126,11 @@ impl Channel {
     pub(in crate::automation) fn detach(&self) {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         state.detached = true;
+        state.epoch = state.epoch.wrapping_add(1);
         state.last_seen = None;
         state.queue.clear();
         for (_, tx) in state.pending.drain() {
-            let _ = tx.send(Err("Native desktop window detached".into()));
+            let _ = tx.send(Err(DETACHED_ERROR.into()));
         }
         drop(state);
         self.wake.notify_waiters();
@@ -132,18 +142,13 @@ impl Channel {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
-        if !self.is_attached() {
-            return crate::host::native_parent::request(method, params, timeout).await;
-        }
         let id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
         {
             let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if state.closed {
-                return Err("Native parent is shutting down".into());
-            }
-            if state.detached {
-                return Err("Native desktop window detached".into());
+            if !state.attached() {
+                drop(state);
+                return crate::host::native_parent::request(method, params, timeout).await;
             }
             if state.pending.len() >= MAX_PENDING {
                 return Err("Too many pending native requests".into());
@@ -155,13 +160,20 @@ impl Channel {
         let _guard = PendingGuard { channel: self, id };
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err("Native desktop window detached".into()),
+            Ok(Err(_)) => Err(DETACHED_ERROR.into()),
             Err(_) => Err(format!("Native request timed out: {method}")),
         }
     }
 
     fn deliver(&self, id: Uuid, reply: Reply) -> bool {
-        let sender = self.inner.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&id);
+        let sender = {
+            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let sender = state.pending.remove(&id);
+            if sender.is_some() && !state.closed && !state.detached {
+                state.last_seen = Some(Instant::now());
+            }
+            sender
+        };
         let Some(tx) = sender else { return false };
         let value = match reply {
             Reply::Ok { value } => Ok(value),
@@ -184,7 +196,7 @@ fn no_store(mut res: Response) -> Response {
     res
 }
 
-fn admit_local_human(app: &Shared, req: &Request) -> Result<(), Response> {
+fn admit_local_human(app: &Shared, req: &Request) -> Result<Principal, Response> {
     let loopback =
         req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|peer| peer.0.ip().to_canonical().is_loopback());
     let remote = req.extensions().get::<RemoteChannel>().is_some();
@@ -195,14 +207,14 @@ fn admit_local_human(app: &Shared, req: &Request) -> Result<(), Response> {
                 .into_response(),
         ));
     }
-    let human = req.extensions().get::<Principal>().is_some_and(|principal| app.auth.human(principal));
-    if !human {
+    let Some(principal) = req.extensions().get::<Principal>().cloned().filter(|principal| app.auth.human(principal))
+    else {
         return Err(no_store(
             (Status::UNAUTHORIZED, Json(json!({ "error": "Human session required", "code": "human_required" })))
                 .into_response(),
         ));
-    }
-    Ok(())
+    };
+    Ok(principal)
 }
 
 async fn poll(State(app): State<Shared>, req: Request) -> Response {
@@ -210,11 +222,12 @@ async fn poll(State(app): State<Shared>, req: Request) -> Response {
 }
 
 async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Response {
-    if let Err(res) = admit_local_human(&app, &req) {
-        return res;
-    }
+    let principal = match admit_local_human(&app, &req) {
+        Ok(principal) => principal,
+        Err(res) => return res,
+    };
     let channel = &app.automation_pins.channel;
-    {
+    let epoch = {
         let mut state = channel.inner.lock().unwrap_or_else(|e| e.into_inner());
         if state.closed {
             return no_store(Status::GONE.into_response());
@@ -222,19 +235,23 @@ async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Respons
         state.detached = false;
         state.active_polls += 1;
         state.last_seen = Some(Instant::now());
-    }
-    let mut guard = PollGuard { channel, touch_on_drop: false };
+        state.epoch
+    };
+    let mut guard = PollGuard { channel, epoch, touch_on_drop: false };
     let deadline = Instant::now() + wait;
     loop {
         let notified = channel.wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
+        if principal.live().is_err() {
+            return no_store(Status::UNAUTHORIZED.into_response());
+        }
         let next = {
             let mut state = channel.inner.lock().unwrap_or_else(|e| e.into_inner());
             if state.closed {
                 return no_store(Status::GONE.into_response());
             }
-            if state.detached {
+            if state.detached || state.epoch != epoch {
                 return no_store(Status::NO_CONTENT.into_response());
             }
             state.queue.pop_front()
@@ -260,6 +277,9 @@ async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Respons
         }
         tokio::select! {
             biased;
+            _ = principal.0.cancelled() => {
+                return no_store(Status::UNAUTHORIZED.into_response());
+            }
             _ = notified => {}
             _ = tokio::time::sleep(remaining) => {
                 guard.touch_on_drop = true;
@@ -270,15 +290,19 @@ async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Respons
 }
 
 async fn reply(State(app): State<Shared>, Path(raw_id): Path<String>, req: Request) -> Response {
-    if let Err(res) = admit_local_human(&app, &req) {
-        return res;
-    }
+    let principal = match admit_local_human(&app, &req) {
+        Ok(principal) => principal,
+        Err(res) => return res,
+    };
     let Ok(id) = Uuid::parse_str(&raw_id) else {
         return no_store((Status::BAD_REQUEST, Json(json!({ "error": "Invalid request id" }))).into_response());
     };
     let Ok(bytes) = axum::body::to_bytes(req.into_body(), MAX_REPLY_BYTES).await else {
         return no_store(Status::PAYLOAD_TOO_LARGE.into_response());
     };
+    if principal.live().is_err() {
+        return no_store(Status::UNAUTHORIZED.into_response());
+    }
     let Ok(reply) = serde_json::from_slice::<Reply>(&bytes) else {
         return no_store((Status::BAD_REQUEST, Json(json!({ "error": "Invalid reply payload" }))).into_response());
     };
@@ -524,6 +548,157 @@ mod tests {
         app.automation_pins.close_channel();
         stop.cancel();
         server.await.unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deliver_refreshes_last_seen_after_long_command() {
+        let dir = crate::shared::test_dir("dev-channel-deliver-ttl");
+        let app = test_app(&dir, 0, false);
+        let principal = Principal(CancellationToken::new());
+        let poll_req = Request::get(CHANNEL_PATH)
+            .extension(ConnectInfo("127.0.0.1:41234".parse::<SocketAddr>().unwrap()))
+            .extension(principal)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let poll_task = tokio::spawn(poll_with_timeout(app.clone(), poll_req, Duration::from_secs(10)));
+        tokio::task::yield_now().await;
+
+        let req_task = tokio::spawn({
+            let app = app.clone();
+            async move { app.automation_pins.channel.request("developer.execute", json!({}), Duration::from_secs(90)).await }
+        });
+        let poll_res = poll_task.await.unwrap();
+        assert_eq!(poll_res.status(), Status::OK);
+        let body: Value =
+            serde_json::from_slice(&axum::body::to_bytes(poll_res.into_body(), 4096).await.unwrap()).unwrap();
+        let id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
+
+        // Simulate a slow command (> ATTACH_TTL) with no active poll in flight.
+        tokio::time::advance(ATTACH_TTL + Duration::from_secs(5)).await;
+        assert!(!app.automation_pins.channel.is_attached());
+
+        assert!(app.automation_pins.channel.deliver(id, Reply::Ok { value: json!({"ok": true}) }));
+        assert_eq!(req_task.await.unwrap().unwrap(), json!({"ok": true}));
+        assert!(app.automation_pins.channel.is_attached(), "deliver() must refresh last_seen");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn poll_exits_unauthorized_on_session_revocation() {
+        let dir = crate::shared::test_dir("dev-channel-revoke");
+        let app = test_app(&dir, 0, false);
+        let token = CancellationToken::new();
+        let req = Request::get(CHANNEL_PATH)
+            .extension(ConnectInfo("127.0.0.1:41234".parse::<SocketAddr>().unwrap()))
+            .extension(Principal(token.clone()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let poll_task = tokio::spawn(poll_with_timeout(app.clone(), req, Duration::from_secs(10)));
+        let wait = Instant::now() + Duration::from_secs(1);
+        while !app.automation_pins.channel.is_attached() && Instant::now() < wait {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        token.cancel();
+        let res = poll_task.await.unwrap();
+        assert_eq!(res.status(), Status::UNAUTHORIZED);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn detach_during_restart_returns_outcome_unknown() {
+        let dir = crate::shared::test_dir("dev-channel-restart-detach");
+        let app = test_app(&dir, 0, false);
+        let target = super::super::Target {
+            native_identity: "rune:http".into(),
+            run_id: "run-1".into(),
+            window: super::super::Window { window_id: "main".into(), window_instance: Some("m1".into()) },
+        };
+        let ticket = app.automation_pins.begin("ses-1", None).unwrap();
+        let version = app.automation_pins.access("run-1", false).unwrap();
+        let pin = app
+            .automation_pins
+            .publish("ses-1", ticket, version, super::super::Pin { target, document: Some("doc-1".into()) })
+            .unwrap();
+
+        let stop = CancellationToken::new();
+        let responder = tokio::spawn({
+            let app = app.clone();
+            let stop = stop.clone();
+            async move {
+                loop {
+                    let req = Request::get(CHANNEL_PATH)
+                        .extension(ConnectInfo("127.0.0.1:41234".parse::<SocketAddr>().unwrap()))
+                        .extension(Principal(CancellationToken::new()))
+                        .body(axum::body::Body::empty())
+                        .unwrap();
+                    let res = tokio::select! {
+                        _ = stop.cancelled() => break,
+                        res = poll_with_timeout(app.clone(), req, Duration::from_secs(2)) => res,
+                    };
+                    if res.status() != Status::OK {
+                        continue;
+                    }
+                    let body: Value =
+                        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
+                    let id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
+                    match body["method"].as_str().unwrap() {
+                        "developer.status" => {
+                            app.automation_pins.channel.deliver(
+                                id,
+                                Reply::Ok {
+                                    value: json!({
+                                        "status": {"nativeIdentity":"rune:http", "runId":"run-1", "state":"ready", "windowId":"main", "windowInstance":"m1"},
+                                    }),
+                                },
+                            );
+                        }
+                        "developer.execute" => {
+                            app.automation_pins.channel.deliver(
+                                id,
+                                Reply::Ok {
+                                    value: json!({
+                                        "context": {"windowId":"main", "windowInstance":"m1", "instanceId":"local", "sessionId":"ses-1", "tabId":"tab-1"},
+                                        "document": "doc-1",
+                                    }),
+                                },
+                            );
+                        }
+                        "developer.restartScope" => {
+                            app.automation_pins.detach_channel();
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+
+        let wait = Instant::now() + Duration::from_secs(2);
+        while !app.automation_pins.channel.is_attached() && Instant::now() < wait {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(app.automation_pins.channel.is_attached());
+
+        let restart_id = Uuid::new_v4().to_string();
+        let body = json!({
+            "pin": pin,
+            "command": {
+                "nativeIdentity": "rune:http",
+                "runId": "run-1",
+                "windowId": "main",
+                "windowInstance": "m1",
+                "restartId": restart_id,
+            }
+        });
+        let res = super::super::restart::dispatch(&app.automation_pins, "ses-1", &body).await;
+        assert_eq!(res.status(), Status::BAD_GATEWAY);
+        let payload: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(payload["code"], "restart-outcome-unknown");
+
+        stop.cancel();
+        let _ = responder.await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

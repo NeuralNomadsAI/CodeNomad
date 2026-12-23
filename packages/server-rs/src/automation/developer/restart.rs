@@ -81,7 +81,9 @@ pub(in crate::automation) async fn dispatch(pins: &Pins, session: &str, body: &V
             result(done)
         }
         Err(error)
-            if error == format!("Native request timed out: {RESTART}") || error == "Native parent is shutting down" =>
+            if error == format!("Native request timed out: {RESTART}")
+                || error == "Native parent is shutting down"
+                || error == channel::DETACHED_ERROR =>
         {
             // Admission can close the reply channel. Drop retires old pins; only the successor can confirm.
             coded(Status::BAD_GATEWAY, "restart-outcome-unknown", "Native restart outcome is unknown")
