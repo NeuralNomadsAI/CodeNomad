@@ -56,7 +56,9 @@ Pausing, stopping or ending a Mission does the same to the sub-Missions it launc
 
 ## Launching a pass
 
-The first turn of a pass is its opening: the objective, the playbook and its roles, with the agent and model chosen for each. It leaves before any other turn, whatever the state in which earlier work left the conversation.
+`guide.rs` writes what holds for the whole pass in the instructions of the conversation (`PUT /api/experimental/session/:id/instructions/entries/missions`): the objective, the playbook and its roles, with the agent and model chosen for each. They survive a compaction. When the user changes the Mission, they are written again and OpenCode tells the agent. They leave the conversation when the pass ends.
+
+The first turn of a pass is its opening, which says what this launch is about. It leaves before any other turn, whatever the state in which earlier work left the conversation.
 
 A Mission without a conversation gets one on its first launch. Its OpenCode ID derives from the pass, so a creation whose answer was lost returns the same conversation. The opening is saved before it is sent, like any turn, and an opening that was not confirmed is sent again under the same ID even if the conversation moved on.
 

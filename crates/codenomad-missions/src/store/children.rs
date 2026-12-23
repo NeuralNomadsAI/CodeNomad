@@ -111,6 +111,31 @@ impl Store {
         Ok(halts.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Records that the conversation of this pass is about to receive its instructions.
+    pub fn guided(&mut self, pass: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE pass SET guided = 1 WHERE id = ?1", [pass])?;
+        Ok(())
+    }
+
+    /// Ended passes, and the conversation that still holds the instructions of the Mission.
+    pub fn stale_guides(&self) -> Result<Vec<(String, String)>> {
+        let mut statement = self.db.prepare(
+            "SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
+             WHERE pass.guided AND pass.ended IS NOT NULL AND mission.session IS NOT NULL AND mission.session NOT IN (
+               SELECT mission.session FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+               WHERE mission.session IS NOT NULL)",
+        )?;
+        let stale = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(stale.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn unguided(&mut self, pass: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE pass SET guided = 0 WHERE id = ?1", [pass])?;
+        Ok(())
+    }
+
     pub fn halted(&mut self, pass: &str) -> Result<()> {
         self.db
             .execute("UPDATE pass SET halt = 0 WHERE id = ?1", [pass])?;

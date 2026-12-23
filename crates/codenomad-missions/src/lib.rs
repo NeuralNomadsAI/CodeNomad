@@ -16,7 +16,7 @@ pub use model::{
     Attempt, AttemptState, Edit, Execution, Mission, Model, NewMission, Owed, Pass, PassOutcome,
     PauseReason, Profiles, Running, Settlement, Status, Step, StepKind, Trigger, Turn,
 };
-pub use playbook::check;
+pub use playbook::{check, instructions};
 pub use store::{Error, Look, Result, Scheduled, Store, TickOutcome};
 pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move, session_id};
 

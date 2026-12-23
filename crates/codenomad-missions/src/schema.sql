@@ -47,6 +47,8 @@ CREATE TABLE pass (
   resumed INTEGER,
   -- It stopped with another Mission: its conversation still has to be interrupted.
   halt INTEGER NOT NULL DEFAULT 0,
+  -- Its conversation holds the instructions of the Mission, to remove once it ended.
+  guided INTEGER NOT NULL DEFAULT 0,
   UNIQUE (mission, number),
   UNIQUE (mission, trigger_kind, cause)
 ) STRICT;
