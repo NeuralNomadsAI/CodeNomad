@@ -63,7 +63,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/worktrees/` | Owned checkouts, linked worktrees, location ownership, deletion fence |
 | `src/sessions/` | Pending requests, permission receipts, permission modes, favorites, history navigation |
 | `src/memory/` | Agent memory: private Git store, Preferences routes, native tool bridge |
-| `src/tool_link.rs`, `src/agent_tools.rs` | Tools given to OpenCode over `client-mcp`: the links the Mission tools share, the wait of a send for them, and [`codenomad.memory`](../../dev-docs/AGENT_MEMORY.md#native-tool) |
+| `src/tool_link.rs`, `src/agent_tools.rs` | Tools given to OpenCode over `client-mcp`: the links the Mission tools share, the wait of a send for them, [`codenomad.memory`](../../dev-docs/AGENT_MEMORY.md#native-tool) and [`codenomad.direct`](../../dev-docs/DIRECT_CHANNEL.md#the-tool-without-the-plugin) |
 | `src/extensions/` | Panel extensions |
 | `src/bundled_plugins/` | Bundled plugin provisioning, readiness and lifecycle |
 | `src/subagent_depth/` | `subagent-depth` settings and JSONC edits |
