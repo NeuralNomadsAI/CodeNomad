@@ -208,6 +208,45 @@ fn bridges_recover_from_a_failed_read_when_the_connection_is_verified_again() {
 }
 
 #[test]
+fn a_server_that_stops_confirming_itself_is_not_asked_forever() {
+    platform::block_on(async {
+        let failing = Arc::new(Mutex::new(false));
+        let state = failing.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let (code, body) = match (method, path) {
+                ("GET", "/api/meta") if *state.lock().unwrap() => (503, json!({})),
+                ("GET", "/api/meta") => (
+                    200,
+                    json!({"serverId": "host", "apiContract": 1, "capabilities": []}),
+                ),
+                ("GET", "/api/remote-control/status") => (200, json!({"manageable": false})),
+                _ => (404, json!({})),
+            };
+            (code, "application/json", body.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        let backend = rt.state.shared.borrow().backend.clone().unwrap();
+        backend.attest_server().await.unwrap();
+        *failing.lock().unwrap() = true;
+        pump_saved(&mut rt, "bridge reads failed", |s| {
+            s.remote.telegram.visible_error().is_some()
+                && s.remote.discord.visible_error().is_some()
+                && s.remote.slack.visible_error().is_some()
+        })
+        .await;
+        for _ in 0..10 {
+            pump_saved(&mut rt, "bridges stay idle", |s| {
+                assert!(!s.remote.telegram.busy());
+                assert!(!s.remote.discord.busy() && !s.remote.slack.busy());
+                true
+            })
+            .await;
+        }
+    });
+}
+
+#[test]
 fn a_paired_browser_manages_bridges_without_host_controls() {
     platform::block_on(async {
         let server = MockServer::start(|method, path, _| {

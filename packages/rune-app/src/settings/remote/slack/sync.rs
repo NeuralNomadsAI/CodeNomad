@@ -246,7 +246,7 @@ impl SlackBridge {
         {
             let loaded = self.status_verified || self.hidden_unavailable;
             if can_read(prefs, backend) {
-                if loaded || !self.busy() {
+                if loaded || !self.has_write_in_flight() {
                     self.on_unverified();
                     self.refresh(prefs, backend, wake);
                     changed = true;
@@ -301,7 +301,11 @@ impl SlackBridge {
                     let stamp = stamp.clone();
                     self.read_flight = None;
                     let valid = backend.is_some_and(|b| Self::stamp_matches(prefs, b, &stamp));
-                    if valid {
+                    if valid && matches!(reply, Reply::Stale) {
+                        // The connection holds but the server didn't confirm its identity.
+                        self.on_unverified();
+                        self.read_error = Some(error_key_for_action(slack::Error::Unavailable));
+                    } else if valid {
                         self.apply_reply(reply, prefs, backend, wake);
                     } else {
                         self.on_unverified();
