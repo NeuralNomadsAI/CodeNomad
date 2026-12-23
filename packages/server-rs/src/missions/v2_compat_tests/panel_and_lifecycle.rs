@@ -68,6 +68,12 @@ fn compact_inventory_preserves_summary_counts_and_calendar_status_across_windows
     assert_eq!(list_window("summaries", "proj_1", &rows, 101, "changed", &req)["available"], false);
 }
 
+fn build_list_page_envelope(source: &str, project: &str, all_rows: &[String], req: &Value) -> Value {
+    let start = req["window"]["offset"].as_u64().unwrap_or(0).min(all_rows.len() as u64) as usize;
+    let end = (start + PANEL_PAGE_LIMIT).min(all_rows.len());
+    list_window(source, project, &all_rows[start..end], all_rows.len(), &rows_digest(all_rows), req)
+}
+
 #[test]
 fn oversized_summary_page_resumes_by_cursor_under_the_client_body_limit() {
     // 50 summaries with long, escaped and non-ASCII objectives exceed 64 KiB in one body.

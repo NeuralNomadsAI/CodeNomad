@@ -54,7 +54,7 @@ pub(super) fn page(
             end: offset + rows.len() as u64,
             total,
         },
-        rows: DirectoryRows::Summaries(rows),
+        rows,
     }
 }
 
@@ -195,7 +195,6 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
         ..summary("m", "Backlog #27")
     };
     assert!(state.accept(
-        Kind::Summaries,
         Read::Refresh,
         page("project", "first", 0, 1, vec![completed(10.0, 0)]),
     ));
@@ -526,11 +525,7 @@ fn an_open_panel_keeps_its_baseline_when_its_project_slot_is_lost() {
         updated_at: 20.0,
         ..summary("m", "Mission")
     };
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 1, vec![row]),
-    ));
+    assert!(state.accept(Read::Refresh, page("project", "first", 0, 1, vec![row]),));
     assert!(!state.task_seen.seen("m", "task", 20.0));
 }
 
@@ -644,11 +639,6 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                         })).collect());
                         source.to_owned()
                     }
-                    "cleanups" => {
-                        response["window"] = json!({"order":order,"offset":0,"end":0,"total":0});
-                        response["page"] = page(vec![]);
-                        source.to_owned()
-                    }
                     "activity" => {
                         let mission = request.body["missionID"].as_str().unwrap();
                         let i = mission.strip_prefix("m-").unwrap();
@@ -708,13 +698,13 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                 .iter()
                 .all(|row| state.row_activity(row).unwrap().has_working)
         );
-        // The same eight reads (two directory pages, six exact observations) used to be
+        // The same seven reads (one directory page, six exact observations) used to be
         // followed by another six observations after unrelated workspace activity.
         let settled = state.now;
         state.activity_changed(settled + 0.1, Some("ses_unrelated"));
         state.refresh_when_due(settled + 6.0, &mut tx);
         tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(seen.lock().unwrap().len(), 8);
+        assert_eq!(seen.lock().unwrap().len(), 7);
 
         for offset in [6.0, 6.1, 6.2] {
             state.activity_changed(settled + offset, Some("ses_2"));
@@ -726,7 +716,7 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
             assert!(tokio::time::Instant::now() < deadline);
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert_eq!(&seen.lock().unwrap()[8..], ["m-2"]);
+        assert_eq!(&seen.lock().unwrap()[7..], ["m-2"]);
         server.abort();
     });
 }

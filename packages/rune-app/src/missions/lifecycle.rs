@@ -65,8 +65,6 @@ pub(crate) enum Gesture {
     Replay,
     StopDialog(u64),
     ConfirmStop(bool),
-    ReadField(codenomad_client::missions::ControlPart, u64),
-    ReceiptDetails(String, u64, Option<usize>),
 }
 
 pub(crate) struct Lifecycle {

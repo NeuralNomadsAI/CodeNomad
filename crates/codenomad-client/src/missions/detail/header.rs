@@ -3,8 +3,8 @@ use crate::{
     backend::Backend,
     history::Result,
     missions::{
-        BodyDescriptor, BriefingTarget, CalendarLaunch, ControlReceipt, Profiles, RunState, Status,
-        TaskMode, Template,
+        BodyDescriptor, CalendarLaunch, ControlReceipt, Profiles, RunState, Status, TaskMode,
+        Template,
         codec::decode_row,
         directory::{PageRead, Source, Verified, digest_id, panel_id},
     },
@@ -99,34 +99,6 @@ impl Header {
     pub fn coordinator_session_id(&self) -> &str {
         &self.coordinator_session_id
     }
-
-    /// Exact match against an accepted briefing carrying this request ID.
-    /// Automatic briefings (`auto:<revision>`) or unrelated request IDs never match.
-    pub fn briefing_response_id(&self, request_id: &str) -> Option<&str> {
-        if let Some(latest) = self.extra.get("briefing").and_then(Value::as_object)
-            && latest.get("requestID").and_then(Value::as_str) == Some(request_id)
-            && let Some(id) = latest
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-        {
-            return Some(id);
-        }
-        self.extra
-            .get("briefingResponses")
-            .and_then(Value::as_array)?
-            .iter()
-            .find_map(|item| {
-                let obj = item.as_object()?;
-                (obj.get("requestID").and_then(Value::as_str) == Some(request_id))
-                    .then(|| {
-                        obj.get("briefingID")
-                            .and_then(Value::as_str)
-                            .filter(|id| !id.is_empty())
-                    })
-                    .flatten()
-            })
-    }
 }
 
 #[derive(Deserialize)]
@@ -156,27 +128,6 @@ pub struct MapHeader {
     collections: HashMap<String, Collection>,
     pub(in crate::missions) coordinator: Option<Value>,
     pub control: Option<ControlReceipt>,
-}
-
-impl MapHeader {
-    pub fn accepts_coordinator_message(&self) -> bool {
-        self.root.status == Status::Active
-            && matches!(self.root.run_state, None | Some(RunState::Running))
-            && self
-                .control
-                .as_ref()
-                .is_none_or(|control| control.pending == 0)
-            && self.root.extra.get("controlUnavailable") != Some(&Value::Bool(true))
-    }
-
-    pub fn briefing_target(&self) -> BriefingTarget {
-        BriefingTarget {
-            mission: self.root.id.clone(),
-            project: self.root.project.clone(),
-            canonical: self.root.project_canonical.clone(),
-            coordinator: self.root.coordinator_session_id.clone(),
-        }
-    }
 }
 
 impl Backend {

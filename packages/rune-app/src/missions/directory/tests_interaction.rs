@@ -41,7 +41,6 @@ fn passive_row_activity_probe_marks_interrupted_before_selection_and_survives_se
         interrupted.revision = 4;
         interrupted.task_count = Some(4);
         assert!(state.accept(
-            Kind::Summaries,
             Read::Refresh,
             page("project", "first", 0, 1, vec![interrupted]),
         ));
@@ -170,7 +169,6 @@ fn row_click_selects_without_expanding_and_chevron_alone_toggles_expansion() {
     let mut second = summary("m-2", "Second mission");
     second.task_count = Some(2);
     assert!(state.accept(
-        Kind::Summaries,
         Read::Refresh,
         page("project", "first", 0, 2, vec![first, second]),
     ));
@@ -217,11 +215,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     state.supported = Some(true);
     let mut m1 = summary("msn-1", "Fiche 25 — Authentification");
     m1.task_count = Some(2);
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 1, vec![m1]),
-    ));
+    assert!(state.accept(Read::Refresh, page("project", "first", 0, 1, vec![m1]),));
     state.select("msn-1");
     state.toggle_mission_expanded("msn-1");
 

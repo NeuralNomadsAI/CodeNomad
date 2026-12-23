@@ -1,5 +1,5 @@
 //! Bounded 64 KiB cursor-paginated `POST /api/workspaces/{id}/missions/panel-page` envelopes.
-//! Active consumers: `crates/codenomad-client/src/missions/{directory,detail,task_marks,activity,control_fields}.rs`,
+//! Active consumers: `crates/codenomad-client/src/missions/{directory,detail,task_marks,activity}.rs`,
 //! `packages/rune-app/src/missions/`, `scripts/rune/web-missions.mjs`, and `scripts/test-native-scale.mjs`.
 use super::super::inventory;
 use super::super::v3_rpc::{open_workspace, valid_id};
@@ -87,12 +87,6 @@ pub(super) fn paginate(envelope: &mut Value, cursor: Option<&Value>) {
         Value::Null
     };
     page["pieces"] = json!(pieces);
-}
-
-pub(super) fn build_list_page_envelope(source: &str, project: &str, all_rows: &[String], req: &Value) -> Value {
-    let start = req["window"]["offset"].as_u64().unwrap_or(0).min(all_rows.len() as u64) as usize;
-    let end = (start + PANEL_PAGE_LIMIT).min(all_rows.len());
-    list_window(source, project, &all_rows[start..end], all_rows.len(), &rows_digest(all_rows), req)
 }
 
 pub(super) fn list_window(
@@ -366,10 +360,11 @@ async fn panel_envelope(app: &App, wid: &str, req: &Value) -> Result<Value, Erro
             let list: Vec<String> = page.missions.iter().map(|doc| project_summary(doc).to_string()).collect();
             Ok(list_window("summaries", &opened.project, &list, page.total, &page.order, req))
         }
+        // Always empty. An older application still asks, and shows an error without an answer.
         "cleanups" => {
             let opened = open_workspace(app, wid).await?;
             opened.verify_fence(app, wid)?;
-            Ok(build_list_page_envelope("cleanups", &opened.project, &[], req))
+            Ok(list_window("cleanups", &opened.project, &[], 0, &rows_digest(&[]), req))
         }
         "mission" | "tasks" | "task-marks" | "activity" => {
             let mission_id = req["missionID"]

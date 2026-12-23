@@ -1,6 +1,6 @@
 use super::{Panel, delete_target};
 use crate::missions::{calendars, one_time};
-use codenomad_client::missions::{Cleanup, Template};
+use codenomad_client::missions::Template;
 
 impl Panel {
     pub(in crate::missions) fn refresh_calendars(&mut self) {
@@ -378,10 +378,5 @@ impl Panel {
 
     pub(in crate::missions) fn reconcile_one_time_creation(&mut self) {
         self.one_time.reconcile_creation(&self.backend, &self.wake);
-    }
-
-    pub(in crate::missions) fn retry_cleanup(&mut self, cleanup: &Cleanup) {
-        self.one_time
-            .retry_cleanup(&self.backend, cleanup, &self.wake);
     }
 }

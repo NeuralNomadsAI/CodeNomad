@@ -26,7 +26,6 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     state.visible = true;
     state.supported = Some(true);
     assert!(state.accept(
-        Kind::Summaries,
         Read::Refresh,
         page("project", "v1", 0, 2, vec![summary("m-onpage", "On-page")]),
     ));

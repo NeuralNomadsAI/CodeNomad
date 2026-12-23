@@ -399,9 +399,6 @@ async fn failed_coordinator_restarts_once_in_its_original_session() {
     assert_eq!(body["mission"]["coordinatorSessionId"], "ses_root");
     assert_eq!(body["mission"]["revision"], 5);
     assert_eq!(bridge.send(Method::POST, "/msn_root/recover", recover).await.0, Status::CONFLICT);
-    let (status, admission) = bridge.send(Method::GET, "/msn_root/admission", Value::Null).await;
-    assert_eq!(status, Status::OK);
-    assert_eq!(admission["mission"], body["mission"]);
     let calls = bridge.calls.lock().unwrap();
     let controls: Vec<_> = calls.iter().filter(|(method, _)| method == "control").collect();
     assert_eq!(controls.len(), 1);

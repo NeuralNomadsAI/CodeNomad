@@ -21,7 +21,6 @@ const JS_MAX: u64 = (1 << 53) - 1;
 #[serde(rename_all = "lowercase")]
 pub(super) enum Source {
     Summaries,
-    Cleanups,
     Mission,
     Tasks,
     Activity,
@@ -177,48 +176,24 @@ impl Backend {
         order: Option<&str>,
         initial: bool,
     ) -> Result<DirectoryRead> {
-        directory_read(self, project, Source::Summaries, offset, order, initial)
-    }
-
-    pub fn mission_cleanups(
-        &self,
-        project: Option<&str>,
-        offset: u64,
-        order: Option<&str>,
-    ) -> Result<DirectoryRead> {
-        directory_read(self, project, Source::Cleanups, offset, order, false)
+        Ok(DetailRead {
+            read: PageRead::new(
+                self,
+                project,
+                Source::Summaries,
+                None,
+                offset,
+                order,
+                initial,
+                json!({ "source": Source::Summaries }),
+            )?,
+            decode: Box::new(decode_directory),
+        })
     }
 }
 
-fn directory_read(
-    backend: &Backend,
-    project: Option<&str>,
-    source: Source,
-    offset: u64,
-    order: Option<&str>,
-    initial: bool,
-) -> Result<DirectoryRead> {
-    Ok(DetailRead {
-        read: PageRead::new(
-            backend,
-            project,
-            source,
-            None,
-            offset,
-            order,
-            initial,
-            json!({ "source": source }),
-        )?,
-        decode: Box::new(move |page| decode_directory(source, page)),
-    })
-}
-
-fn decode_directory(source: Source, page: Verified) -> Result<DirectoryPage> {
-    let rows = match source {
-        Source::Summaries => DirectoryRows::Summaries(summaries(&page.rows)?),
-        Source::Cleanups => DirectoryRows::Cleanups(cleanups(&page.rows)?),
-        _ => return invalid(),
-    };
+fn decode_directory(page: Verified) -> Result<DirectoryPage> {
+    let rows = summaries(&page.rows)?;
     Ok(DirectoryPage {
         project_id: page.project,
         finish_high_water: page.finish_high_water,
@@ -329,10 +304,7 @@ impl PageRead {
 
     async fn transfer(&self) -> Result<(Value, usize)> {
         let mut request = self.selector.clone();
-        if self.mission.is_none()
-            || self.selector.get("part").is_some()
-            || self.source == Source::TaskMarks
-        {
+        if self.mission.is_none() || self.source == Source::TaskMarks {
             let mut window = json!({ "offset": self.offset });
             if let Some(order) = self.order.as_ref().or_else(|| {
                 self.first
@@ -396,7 +368,6 @@ impl PageRead {
         let envelope: Envelope = serde_json::from_value(value)?;
         let window = &envelope.window;
         let page = &envelope.page;
-        let field = self.selector["field"].as_str();
         if !envelope.available
             || envelope.version != 1
             || envelope.source != self.source
@@ -408,10 +379,9 @@ impl PageRead {
             || !digest_id(&page.digest)
             || page.pieces.len() > ROWS
             || envelope.mission_id != self.mission
-            || envelope.header
-                != (self.source == Source::Mission && field.is_none()).then_some(true)
-            || envelope.field.as_deref() != field
-            || envelope.part.as_deref() != self.selector["part"].as_str()
+            || envelope.header != (self.source == Source::Mission).then_some(true)
+            || envelope.field.is_some()
+            || envelope.part.is_some()
             || envelope.phase != (self.source == Source::Activity).then_some(Phase::Observed)
             || (self.source == Source::Activity) != envelope.observed_at.is_some()
             || (self.source == Source::TaskMarks) != envelope.task_marks_through.is_some()
@@ -423,7 +393,7 @@ impl PageRead {
                 .is_some_and(|time| !time.is_finite() || time < 0.0)
             || !match (window, &self.mission, envelope.revision) {
                 (Some(window), _, revision)
-                    if ((field.is_some() || self.source == Source::TaskMarks)
+                    if (self.source == Source::TaskMarks
                         && revision.is_some_and(|r| r <= JS_MAX))
                         || (self.mission.is_none() && revision.is_none()) =>
                 {
@@ -437,9 +407,7 @@ impl PageRead {
                             .as_ref()
                             .is_none_or(|order| order == &window.order)
                 }
-                (None, Some(_), Some(revision))
-                    if field.is_none() && self.source != Source::TaskMarks =>
-                {
+                (None, Some(_), Some(revision)) if self.source != Source::TaskMarks => {
                     revision <= JS_MAX && page.total == 1 && !page.pieces.is_empty()
                 }
                 _ => false,
@@ -480,9 +448,9 @@ impl PageRead {
         }
         let units_limit: usize = match self.source {
             Source::Summaries | Source::TaskMarks => 256 * 1024,
-            Source::Mission if field.is_none() => 1024 * 1024,
+            Source::Mission => 1024 * 1024,
             Source::Activity => 24 * 1024 * 1024,
-            Source::Mission | Source::Cleanups | Source::Tasks => 8 * 1024 * 1024,
+            Source::Tasks => 8 * 1024 * 1024,
         };
         for piece in &page.pieces {
             let units = piece.text.encode_utf16().count();
@@ -591,40 +559,6 @@ fn summaries(rows: &[String]) -> Result<Vec<Summary>> {
         .collect()
 }
 
-fn cleanups(rows: &[String]) -> Result<Vec<Cleanup>> {
-    let mut ids = HashSet::new();
-    rows.iter()
-        .map(|text| {
-            let row: Cleanup = serde_json::from_str(text)?;
-            if [&row.mission_id, &row.deletion_id, &row.request_id]
-                .iter()
-                .any(|id| !panel_id(id))
-                || !ids.insert((row.mission_id.clone(), row.deletion_id.clone()))
-                || row.expected_revision == 0
-                || row.objective.encode_utf16().count() > 240
-                || [
-                    row.expected_revision,
-                    row.removed,
-                    row.retained,
-                    row.pending,
-                ]
-                .iter()
-                .any(|&count| count > JS_MAX)
-                || row.reasons.len() > 5
-                || row.reasons.iter().any(|reason| {
-                    !matches!(
-                        reason.as_str(),
-                        "children" | "shared" | "moved" | "identity" | "guarded"
-                    )
-                })
-            {
-                return invalid();
-            }
-            Ok(row)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests;
-use super::model::{Cleanup, DirectoryPage, DirectoryRows, Summary, Window};
+use super::model::{DirectoryPage, Summary, Window};

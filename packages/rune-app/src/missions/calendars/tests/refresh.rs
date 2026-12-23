@@ -314,7 +314,7 @@ fn passive_calendar_read_refreshes_summaries_only_for_unseen_mission_id() {
             .unwrap();
         assert!(panel.poll());
         assert!(
-            !panel.busy(crate::missions::directory::Kind::Summaries),
+            !panel.busy(),
             "passive read whose missionID is already in summaries must not refresh summaries"
         );
         http.quiet().await;
@@ -339,7 +339,7 @@ fn passive_calendar_read_refreshes_summaries_only_for_unseen_mission_id() {
             .unwrap();
         assert!(panel.poll());
         assert!(
-            panel.busy(crate::missions::directory::Kind::Summaries),
+            panel.busy(),
             "passive read discovering a new missionID must refresh summaries"
         );
         let req = http.accept().await;
@@ -375,7 +375,7 @@ fn passive_calendar_read_refreshes_summaries_only_for_unseen_mission_id() {
             .unwrap();
         assert!(panel.poll());
         assert!(
-            !panel.busy(crate::missions::directory::Kind::Summaries),
+            !panel.busy(),
             "unchanged passive calendar read must not loop-refresh summaries"
         );
         http.quiet().await;

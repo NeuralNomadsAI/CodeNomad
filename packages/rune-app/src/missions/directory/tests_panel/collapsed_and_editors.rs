@@ -22,11 +22,7 @@ fn collapsed_selected_mission_keeps_calendar_editor_feedback_and_action_callouts
     state.supported = Some(true);
     let mut row = summary("msn-cal", "Nightly sweep");
     row.task_count = Some(2);
-    assert!(state.accept(
-        Kind::Summaries,
-        Read::Refresh,
-        page("project", "first", 0, 1, vec![row]),
-    ));
+    assert!(state.accept(Read::Refresh, page("project", "first", 0, 1, vec![row]),));
     let cal: CalendarView = serde_json::from_value(json!({
         "id": "cal-1",
         "title": "Nightly sweep",
@@ -85,7 +81,7 @@ fn collapsed_selected_mission_keeps_calendar_editor_feedback_and_action_callouts
     assert!(rt.find("mission-detail").is_none());
     assert!(rt.find("mission-calendar-detail").is_none());
 
-    // Live lifecycle/briefing action callouts render beneath the collapsed row without expanding facts.
+    // Live lifecycle action callouts render beneath the collapsed row without expanding facts.
     rt.update(|h, tx| {
         h.show_action_callout = true;
         tx.instant();
@@ -166,7 +162,6 @@ fn collapsing_parent_of_selected_sub_mission_keeps_open_calendar_editor_accessib
     child.root_id = Some("msn-root".into());
     child.task_count = Some(0);
     assert!(state.accept(
-        Kind::Summaries,
         Read::Refresh,
         page("project", "first", 0, 2, vec![parent, child]),
     ));
@@ -241,7 +236,6 @@ fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
 
     let mut state = panel();
     assert!(state.accept(
-        Kind::Summaries,
         Read::Refresh,
         page(
             "project",
@@ -292,7 +286,7 @@ fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
     // Concurrent failures share a single retry action.
     rt.update(|s, _| {
         s.0.calendars.failed = true;
-        s.0.lanes[Kind::Summaries as usize].failed = true;
+        s.0.lane.failed = true;
     });
     rt.frame(0.02);
     assert_eq!(

@@ -33,7 +33,6 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("GET POST PUT PATCH DELETE",r"^/workspaces/[^/]+/instance/api/.+$"),
     ("GET",r"^/api/(?:missions(?:/v3)?/playbooks|workspaces/[^/]+/missions(?:/v3(?:/msn_[a-z0-9_-]+)?|/msn_[a-z0-9_-]+/content))$"),
     ("PATCH DELETE",r"^/api/workspaces/[^/]+/missions(?:/v3)?/msn_[a-z0-9_-]+$"),
-    ("GET",r"^/api/workspaces/[^/]+/missions/[^/]+/admission$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/creation/[A-Za-z0-9_-]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/calendars$"),
     ("POST",r"^/api/workspaces/[^/]+/missions/calendars/[A-Za-z0-9_-]{3,100}/(?:pause|resume)$"),

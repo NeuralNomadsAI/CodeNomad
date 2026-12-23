@@ -11,10 +11,6 @@ const summary=(id,title,revision)=>JSON.stringify({
 })
 const initial=[summary('alpha','Alpha 🦀',1),...Array.from({length:49},(_,i)=>summary(`row-${i}`,`Suite ${i}`,1)),summary('beta','Bêta',1)]
 const revised=[summary('alpha','Alpha révisée 🦀',2),...initial.slice(1,50),summary('gamma','Gamma',2)]
-const cleanup=JSON.stringify({
-  missionID:'old',deletionID:'cleanup',requestID:'request',expectedRevision:1,
-  deleteManagedSessions:false,objective:'Nettoyage vérifié',createdAt:1,removed:0,retained:1,pending:0,reasons:[],documentPending:true,
-})
 const tasks=Array.from({length:52},(_,order)=>({
   id:`tsk-${order}`,key:`task-${order}`,title:order===0?'Vérifier la fiche 🦀':order===50?'Tâche suivante':'Étape '+order,
   ...(order===0?{actorSessionId:'ses_actor'}:{}),
@@ -65,18 +61,6 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
     }
     if(!path.endsWith('/missions/panel-page'))return false
     const request=route.request().postDataJSON()
-    if(request.field==='control'){
-      const rows=lifecycle.rows(request.part).map(row=>JSON.stringify(row))
-      const {offset,order}=request.window
-      const selected=rows.slice(offset,offset+50), actual=digest(rows)
-      assert(!order||order===actual)
-      await route.fulfill({json:{available:true,version:1,projectID:'fixture-project',source:'mission',missionID:'gamma',
-        revision:gammaRevision,field:'control',part:request.part,discardedEvents:0,controlUnavailable:false,
-        notificationUnavailable:false,cleanupUnavailable:false,window:{order:actual,offset,end:offset+selected.length,total:rows.length},
-        page:{digest:digest(selected),total:selected.length,pieces:selected.map((text,index)=>({index,offset:0,characters:text.length,text}))},
-      }})
-      return true
-    }
     if(['mission','tasks','activity'].includes(request.source)){
       const task=request.task
       const missionID=request.missionID??task.missionID
@@ -113,7 +97,7 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
     }
     const {source,window:{offset,order}}=request
     reads.push({path,source,offset,order})
-    const rows=source==='summaries'?summaries:source==='task-marks'?taskMarks:[cleanup]
+    const rows=source==='summaries'?summaries:taskMarks
     const actualOrder=digest(rows)
     if(order&&order!==actualOrder){
       await route.fulfill({status:200,json:{available:false,reason:'changed'}})
@@ -141,9 +125,7 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
     const missions=mirror.getByRole('region',{name:messages['missions.control.mapLabel'],exact:true})
     const tree=missions.getByRole('tree',{name:messages['missions.control.mapLabel'],exact:true})
     const row=name=>tree.getByRole('treeitem',{name,exact:true})
-    // The pending cleanup has its own Retry.
-    const cleanup=JSON.stringify(messages['missions.progress.cleanupHistory'])
-    const retryDirectory=missions.getByRole('button',{name:retry,exact:true,disabled:false}).and(page.locator(`:not([aria-label=${cleanup}] *)`))
+    const retryDirectory=missions.getByRole('button',{name:retry,exact:true,disabled:false})
     const filter=async value=>{
       const input=page.locator('textarea:focus,input:focus')
       for(let i=0;i<72;i++){
@@ -168,8 +150,6 @@ export function missionsFixture({page,messages,artifact,project,getMeta}){
       return field?.getAttribute('aria-label')===search&&field.getAttribute('aria-description')===help
     },{search,help:messages['missionsPanel.pages.searchLoaded']})
     assert.equal(await missions.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).count(),0)
-    await missions.getByText('Nettoyage vérifié',{exact:true}).waitFor()
-    await missions.getByText(messages['missions.cleanup.documentPending'],{exact:true}).waitFor()
     await release()
     await missions.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).waitFor()
     await filter('Bêta')
