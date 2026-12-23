@@ -78,8 +78,16 @@ object VoiceAudio {
             .build()
 
     private val devices = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = route()
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = route()
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = reroute()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = reroute()
+
+        // A device unplugged meanwhile is refused; its removal calls this again.
+        private fun reroute() {
+            attempt {
+                route()
+                0
+            }
+        }
     }
 
     private val audio: AudioManager
@@ -189,7 +197,11 @@ object VoiceAudio {
     fun openSpeaker(rate: Int, call: Boolean): Int = attempt {
         speakerLost = false
         // During a call, the microphone holds the focus for both.
-        if (!call) audio.requestAudioFocus(speakerFocus)
+        if (!call &&
+            audio.requestAudioFocus(speakerFocus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        ) {
+            return@attempt FAILED
+        }
         val size = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, PCM)
         val track = AudioTrack.Builder()
             .setAudioAttributes(if (call) callVoice else spokenReply)

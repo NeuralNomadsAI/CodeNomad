@@ -243,7 +243,7 @@ pub(super) fn stream_output(
                     OutputStreamCmd::Flush => {
                         pending.clear();
                         device.ask(c"flushSpeaker")?;
-                        (written, played, voice_end) = (0, 0, 0);
+                        (written, played, voice_end, stuck) = (0, 0, 0, 0);
                         quiet = 0..0;
                     }
                     OutputStreamCmd::Idle => break device.ask(c"speakerLost")? != 0,

@@ -112,7 +112,7 @@ pub fn parse_pcm16_wav(bytes: &[u8]) -> Option<ParsedPcmWav> {
     }
 
     let (sample_rate, channels) = fmt?;
-    let pcm = pcm.filter(|d| !d.is_empty())?;
+    let pcm = pcm.filter(|d| d.len() >= usize::from(channels) * 2)?;
     Some(ParsedPcmWav {
         sample_rate,
         channels,
