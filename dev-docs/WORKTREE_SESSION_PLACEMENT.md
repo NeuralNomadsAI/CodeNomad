@@ -119,7 +119,9 @@ Writes, cleanup, pruning and strict media keep their fresh proof
 On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
 `RefreshOnMiss(generation)`, sharing at most one refresh per observed
-generation. Event routing does not wait for Git when the filesystem can answer: it
+generation. Event routing does not wait for Git when the filesystem can answer.
+Every conversation event takes this path, `session.inbox.*` included: a
+conversation's lane is ordered, so one Git wait holds the reply behind it. It
 checks the last known catalogue on disk, then owns a checkout of the opened
 repository or refuses an unrelated folder from the filesystem alone, while its
 registered-only catalogue refreshes on its own flight. While the inventory finds no

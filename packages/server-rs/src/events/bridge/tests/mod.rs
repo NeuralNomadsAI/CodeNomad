@@ -3,6 +3,7 @@ mod owner_and_move;
 mod reconnect;
 mod regression_events;
 mod routing;
+mod slow_git;
 
 use std::{
     sync::Arc,
