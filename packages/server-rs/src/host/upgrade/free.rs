@@ -20,7 +20,7 @@ use super::{
     is_alpha_label, is_loopback_host, release_asset_url, tag_version,
 };
 pub(super) use crate::release_sources::WALK_PROBE_BUDGET;
-use crate::release_sources::{FreeSources, ProbeDeadline};
+use crate::release_sources::{FreeSources, ProbeDeadline, preview_commit_time};
 
 pub(super) enum FreeDiscovery {
     /// Free path missed (404, invalid redirect, transport, non-stable tag, incomplete
@@ -334,6 +334,11 @@ pub(super) fn select_candidate_with_installed<'a>(
             && let (Some(inst_at), Some(next_at)) = (installed.published_utc(), newest.published_utc())
         {
             return if next_at > inst_at { Ok(Some(newest)) } else { Ok(None) };
+        }
+        if let (Some(built_at), Some(next_at)) = (preview_commit_time(current_version), newest.published_utc())
+            && next_at < built_at
+        {
+            return Ok(None);
         }
     }
 

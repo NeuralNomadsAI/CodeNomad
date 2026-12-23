@@ -246,6 +246,25 @@ pub(crate) fn latest_rune_release(
         .max_by(|a, b| a.published().cmp(&b.published()))
 }
 
+/// Commit time in a preview version (`X.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8`), as a UTC timestamp.
+fn preview_commit_time(version: &str) -> Option<String> {
+    let mut parts = version.split_once("-dev-")?.1.split('-');
+    let (day, time) = (parts.next()?, parts.next()?);
+    if day.len() != 8 || time.len() != 6 {
+        return None;
+    }
+    let stamp = format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        day.get(..4)?,
+        day.get(4..6)?,
+        day.get(6..)?,
+        time.get(..2)?,
+        time.get(2..4)?,
+        time.get(4..)?
+    );
+    is_valid_utc_timestamp(&stamp).then_some(stamp)
+}
+
 /// Selects the newest signed release candidate matching `dev-docs/TAURI_UPDATER.md`
 /// extended with the `alpha` channel.
 pub fn select_release_candidate(
@@ -273,6 +292,12 @@ pub fn select_release_candidate(
                     candidate_published_at: newest_at.to_string(),
                 }),
             })
+        }
+        // GitHub does not list a withdrawn preview: never offer what predates its commit.
+        (UpdateFeed::Preview | UpdateFeed::Alpha, None, Some(newest_at))
+            if preview_commit_time(current_version).is_some_and(|built| *newest_at < *built) =>
+        {
+            None
         }
         _ => Some(ReleaseCandidate {
             tag: newest.tag_name.clone(),

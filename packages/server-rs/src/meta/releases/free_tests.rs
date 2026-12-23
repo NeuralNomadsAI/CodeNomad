@@ -550,6 +550,28 @@ async fn atom_window_missing_installed_tag_probes_by_tag_then_semver() {
 }
 
 #[tokio::test]
+async fn withdrawn_preview_is_offered_only_a_later_stable() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    for (published, offered) in [("2026-12-22T23:11:03Z", false), ("2026-12-24T10:00:00Z", true)] {
+        let page = json!([{
+            "tag_name": "v2.0.7",
+            "draft": false,
+            "prerelease": false,
+            "published_at": published,
+            "assets": [{"name": "latest-rune.json"}]
+        }]);
+        let routes =
+            Router::new().route("/repos/NeuralNomadsAI/CodeNomad/releases", get(async move || Json(page.clone())));
+        let (base, server) = serve(routes).await;
+        let offers = latest(&client, base, "NeuralNomadsAI/CodeNomad", "2.0.7-dev-20261223-074216-4ef7e132", "preview")
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(offers.update.unwrap().is_some(), offered, "stable published {published}");
+    }
+}
+
+#[tokio::test]
 async fn api_page_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probes() {
     let client = Client::builder().no_proxy().build().unwrap();
     // No releases.atom route: the free branch misses and the API page loop decides. The
