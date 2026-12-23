@@ -459,6 +459,13 @@ pub(crate) async fn send_guarded(
     let canonical_dir = verified.owned.directory.clone();
 
     put_session_environment(app, endpoint, session_id, &env_snapshot.variables).await?;
+    // A turn starts: the conversation gets its memory entry first, as before a proxied send.
+    if matches!(route, "prompt" | "synthetic") {
+        crate::session_instructions::sync(app, endpoint, session_id, env_snapshot.memory_enabled, || async {
+            ensure_delivery_live(app, endpoint, principal, &verified, &checkout_key).is_ok()
+        })
+        .await;
+    }
 
     let mut permission_refreshed = false;
     if crate::sessions::permission_mode::needs_refresh(&verified.record) {

@@ -50,6 +50,7 @@ struct FakeNative {
     session_reads: std::sync::atomic::AtomicUsize,
     location_reads: std::sync::atomic::AtomicUsize,
     memory_deletes: std::sync::atomic::AtomicUsize,
+    memory_puts: std::sync::atomic::AtomicUsize,
     fail_memory_delete: std::sync::atomic::AtomicBool,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
@@ -171,7 +172,15 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 Status::NO_CONTENT.into_response()
             }
         }
-        (Method::PUT, p) if p.ends_with("/instructions/entries/codenomad.memory") => Status::NO_CONTENT.into_response(),
+        (Method::PUT, p) if p.ends_with("/instructions/entries/codenomad.memory") => {
+            f.memory_puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Status::NO_CONTENT.into_response()
+        }
+        (Method::GET, "/openapi.json") => {
+            let entries = "/api/experimental/session/{sessionID}/instructions/entries";
+            let item = json!({"put": {}, "delete": {}});
+            ok(json!({"openapi": "3.1.0", "paths": {entries: {"get": {}}, format!("{entries}/{{key}}"): item}}))
+        }
         (Method::POST, p)
             if (p.starts_with("/api/session/") && (p.ends_with("/shell") || p.ends_with("/prompt")))
                 || (p.starts_with("/api/experimental/mcp/")
@@ -299,6 +308,7 @@ impl Harness {
             session_reads: std::sync::atomic::AtomicUsize::new(0),
             location_reads: std::sync::atomic::AtomicUsize::new(0),
             memory_deletes: std::sync::atomic::AtomicUsize::new(0),
+            memory_puts: std::sync::atomic::AtomicUsize::new(0),
             fail_memory_delete: std::sync::atomic::AtomicBool::new(false),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
