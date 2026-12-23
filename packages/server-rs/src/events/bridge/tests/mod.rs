@@ -384,3 +384,65 @@ pub(super) fn build_bridge_test_app(
     }
     (app, ws)
 }
+
+#[tokio::test]
+async fn eager_opencode_boot_starts_bridge_acquisition_without_open_workspaces() {
+    let dir = crate::shared::test_dir("bridge-eager-boot");
+    let make_empty = || {
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let (tx, _rx) = tokio::sync::mpsc::channel(4);
+        let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
+        Arc::new(App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            native,
+            std::path::PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ))
+    };
+
+    // Lazy mode (default): stays parked at generation 0 with zero open workspaces.
+    let lazy_app = make_empty();
+    let lazy_stop = CancellationToken::new();
+    let lazy_task = tokio::spawn(super::bridge_with_boot(lazy_app.clone(), lazy_stop.clone(), false));
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(lazy_app.inner.lock().unwrap().generation, 0);
+    lazy_stop.cancel();
+    lazy_task.await.unwrap();
+
+    // Eager boot mode (`--start-opencode-on-boot`): enters acquisition immediately with zero workspaces.
+    let eager_app = make_empty();
+    let eager_stop = CancellationToken::new();
+    let eager_task = tokio::spawn(super::bridge_with_boot(eager_app.clone(), eager_stop.clone(), true));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while eager_app.inner.lock().unwrap().generation == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        eager_app.inner.lock().unwrap().generation >= 1,
+        "eager boot must start OpenCode acquisition without workspaces"
+    );
+    eager_stop.cancel();
+    eager_task.await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

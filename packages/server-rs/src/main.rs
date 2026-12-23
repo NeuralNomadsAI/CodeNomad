@@ -129,6 +129,9 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     if launch.serve {
         config::set_serve();
     }
+    if launch.desktop_daemon {
+        config::set_desktop_daemon();
+    }
     let root = fs_util::paths::canonicalize(&launch.root)?;
     if !root.is_dir() {
         return Err("Workspace root must be a directory".into());
@@ -139,6 +142,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     bench::attest_fixture_daemon().await?;
     let auth = if launch.remote_control {
         auth::Auth::for_remote_control(launch.auth)?
+    } else if launch.desktop_daemon {
+        auth::Auth::for_desktop_daemon(launch.auth)?
     } else {
         auth::Auth::new(launch.auth)?
     };
@@ -151,6 +156,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let (identity, data) = (launch.identity.as_deref(), launch.data);
     fs::create_dir_all(&data)?;
     data_owner::protect(&data)?;
+    let _server_lock = if launch.desktop_daemon { Some(host::daemon::ServerLock::acquire(&data)?) } else { None };
     git::empty_hooks(&data.join("git-empty-hooks"))?;
     let identity_ok = match identity {
         Some(path) => match data_owner::foreign(path) {
@@ -201,6 +207,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     } else {
         None
     };
+    let runtime_server_id = server_id.clone();
     let meta = meta::document(server_id, port, &root, tls.as_ref(), launch.ui.meta(), launch.host_locked)?;
     let positional = launch.binary.to_string_lossy();
     let binary = if !positional.is_empty() {
@@ -344,9 +351,25 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     .layer(from_fn(panic_guard::catch))
     .with_state(state.clone());
     tokio::spawn(auth::Auth::sweep(state.clone(), shutdown.clone()));
-    tokio::spawn(events::bridge(state.clone(), shutdown.clone()));
+    tokio::spawn(events::bridge_with_boot(state.clone(), shutdown.clone(), launch.start_opencode_on_boot));
     tokio::spawn(meta::releases::run(state.clone(), shutdown.clone()));
     let local_url = format!("http://127.0.0.1:{port}");
+    let mut runtime_record = if launch.desktop_daemon {
+        let attach_token = state.auth.install_attach_token(state.data.join(host::daemon::RUNTIME_FILE))?;
+        let info = host::daemon::RuntimeInfo {
+            version: 1,
+            pid: std::process::id(),
+            start_id: uuid::Uuid::new_v4().to_string(),
+            url: local_url.clone(),
+            server_id: runtime_server_id,
+            server_version: config::VERSION.to_owned(),
+            cookie_name: state.auth.cookie_name().to_owned(),
+            attach_token,
+        };
+        Some(host::daemon::RuntimeRecord::publish(&state.data, &info)?)
+    } else {
+        None
+    };
     if launch.serve {
         // The remote listener is HTTPS when enabled, else the (then visible) HTTP one.
         host::announce(&local_url, Some(remote_url.unwrap_or(format!("http://localhost:{port}"))).as_deref());
@@ -380,6 +403,10 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     })
     .await;
     shutdown.cancel();
+    state.auth.clear_attach_token();
+    if let Some(mut record) = runtime_record.take() {
+        let _ = record.remove();
+    }
     host::native_parent::close();
     browser_holds.await?;
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers

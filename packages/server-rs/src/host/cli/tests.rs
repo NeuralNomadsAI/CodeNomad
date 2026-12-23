@@ -336,3 +336,38 @@ fn allow_local_shutdown_defaults_off_and_accepts_flag() {
     assert!(!parse_flag(&["serve", "--config", "cfg"]));
     assert!(parse_flag(&["serve", "--config", "cfg", "--allow-local-shutdown"]));
 }
+
+#[test]
+fn desktop_daemon_enables_host_from_config_shutdown_and_eager_opencode_without_native_parent() {
+    let root = crate::shared::test_dir("desktop-daemon-cli");
+    let config = root.join("config.yaml");
+    std::fs::write(&config, "server:\n  listeningMode: all\n  httpsPort: 10443\n").unwrap();
+    let args = [
+        "serve",
+        "--desktop-daemon",
+        "--host-from-config",
+        "--start-opencode-on-boot",
+        "--http",
+        "true",
+        "--config",
+        config.to_str().unwrap(),
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    let cmd = parse_with_policy(&args, false, None).unwrap();
+    assert!(
+        matches!(cmd, Command::ServeFromConfig(_)),
+        "--desktop-daemon must honor --host-from-config without native_parent"
+    );
+    let launch = prepared(cmd);
+    assert!(launch.desktop_daemon);
+    assert!(launch.allow_local_shutdown);
+    assert!(launch.start_opencode_on_boot);
+    assert!(launch.auth.managed_local);
+    let https = launch.https.unwrap().bind;
+    assert_eq!(https.ip.to_string(), "0.0.0.0");
+    assert_eq!(https.port, 10443);
+    assert_eq!(launch.http.ip.to_string(), "127.0.0.1");
+    std::fs::remove_dir_all(&root).unwrap();
+}

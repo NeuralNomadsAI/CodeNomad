@@ -68,7 +68,7 @@ fn standalone_mode_in(exe_dir: &Path) -> Result<(), &'static str> {
     if !crate::config::serve() {
         return Err("not_standalone");
     }
-    if crate::host::native_parent::available() {
+    if crate::host::native_parent::available() || crate::config::desktop_daemon() {
         return Err("desktop_managed");
     }
     if desktop_managed_dir(exe_dir) {
@@ -81,7 +81,7 @@ fn standalone_mode() -> Result<PathBuf, &'static str> {
     if !crate::config::serve() {
         return Err("not_standalone");
     }
-    if crate::host::native_parent::available() {
+    if crate::host::native_parent::available() || crate::config::desktop_daemon() {
         return Err("desktop_managed");
     }
     let exe = std::env::current_exe().map_err(|_| "exe_unavailable")?;
