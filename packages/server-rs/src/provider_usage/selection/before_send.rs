@@ -4,6 +4,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use axum::http::StatusCode as Status;
@@ -13,12 +14,15 @@ use super::{
     accepts_method, adapter_for_provider,
     credentials::build_credential,
     native::{native_credentials, native_integration, native_provider, native_session},
-    quota::{read_credential_quota, recent_credential_quota},
-    rotate::{Activation, Rotation, leave},
+    quota::{Age, credential_quota},
+    rotate::{Activation, Leave, Rotation, leave},
 };
 use crate::{
     App, Error, Shared, auth::Principal, error, shared::now_ms, worktrees::ownership::resolve_session_directory,
 };
+
+/// What a send waits for a spare account while its own can still serve.
+const SPARE_WAIT: Duration = Duration::from_secs(2);
 
 fn selection_failed() -> Error {
     error(Status::BAD_GATEWAY, "PROVIDER_ACCOUNT_SELECTION_FAILED")
@@ -64,7 +68,9 @@ where
         }
         Ok(())
     };
-    let work = switch_session(app, endpoint, session_id, http, Readings::New, validate, live, &activation_dispatched);
+    let state = service.connection_state(endpoint);
+    let _foreground = state.foreground();
+    let work = switch_session(app, endpoint, session_id, http, Age::New, validate, live, &activation_dispatched);
     tokio::select! {
         biased;
         _ = principal.0.cancelled() => {
@@ -111,19 +117,23 @@ pub(in crate::provider_usage) async fn after_step(app: &Shared, endpoint: &Arc<E
         Ok(())
     };
     let http = app.provider_usage.http();
-    let work = switch_session(app, endpoint, session_id, http, Readings::Recent, validate, live, &dispatched);
+    let state = service.connection_state(endpoint);
+    let work = switch_session(app, endpoint, session_id, http, Age::Recent, validate, live, &dispatched);
+    // A send or a refusal never waits for this check: it is dropped, unless its activation is
+    // already on its way.
+    let give_way = async {
+        state.wanted().await;
+        if dispatched.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+    };
     // Nothing waits on the outcome: a failed or late check leaves the next send or refusal to decide.
     tokio::select! {
+        biased;
         _ = app.native.wait_retired(endpoint) => {}
+        () = give_way => {}
         _ = tokio::time::timeout(service.preflight_timeout, work) => {}
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Readings {
-    New,
-    /// Up to a minute old, so a turn costs at most one provider read per account and per minute.
-    Recent,
 }
 
 /// Switches the active account of a session's provider when its quota calls for it.
@@ -133,7 +143,7 @@ async fn switch_session<F, Fut>(
     endpoint: &Arc<Endpoint>,
     session_id: &str,
     http: &Http,
-    readings: Readings,
+    age: Age,
     validate: F,
     live: impl Fn() -> Result<(), Error>,
     dispatched: &AtomicBool,
@@ -188,11 +198,13 @@ where
     };
     let Some(current) = build_credential(spec, current_entry, now_ms()) else { return Ok(()) };
     let current_scope = current.quota_scope(Some(model_id));
-    let read = match readings {
-        Readings::New => read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await,
-        Readings::Recent => recent_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await,
-    }
-    .reconcile(&state, epoch, integration_id, selected_id, &current_scope);
+    let read = credential_quota(&app.provider_usage, &current, http, Some(model_id), age).await.reconcile(
+        &state,
+        epoch,
+        integration_id,
+        selected_id,
+        &current_scope,
+    );
     let rotation = Rotation {
         app,
         endpoint,
@@ -221,7 +233,13 @@ where
         (marked, inner.holds(integration_id, selected_id, read))
     };
     let Some(why) = leave(read, marked, held) else { return Ok(()) };
-    let Ok(Some(candidate)) = rotation.pick(why, readings == Readings::Recent, |_| {}).await else { return Ok(()) };
+    let search = rotation.pick(why, age == Age::Recent, |_| {});
+    let picked = if why == Leave::Spare && age == Age::New {
+        tokio::time::timeout(SPARE_WAIT, search).await.unwrap_or(Ok(None))
+    } else {
+        search.await
+    };
+    let Ok(Some(candidate)) = picked else { return Ok(()) };
     match rotation.activate(candidate, validate, live).await? {
         Activation::Unconfirmed => Err(selection_failed()),
         Activation::Done | Activation::Abandoned => Ok(()),

@@ -339,6 +339,7 @@ pub(super) async fn decide_retry(
     let policy_revision = service.policy_revision();
     let current_authority = || app.native.current(endpoint) && state.inner.lock().unwrap().epoch == epoch;
 
+    let _foreground = state.foreground();
     let work = async {
         let _gate = state.gate.lock().await;
         if !app.native.current(endpoint) {

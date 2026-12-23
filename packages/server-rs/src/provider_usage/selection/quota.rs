@@ -288,45 +288,45 @@ async fn fetch(state: &super::super::State, cred: &SelectionCredential, http: &H
     }
 }
 
-/// The last reading of this account if it is under a minute old, else a new one.
-async fn reading(
+/// How recent a reading a decision needs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Age {
+    /// Asked now.
+    New,
+    /// Up to a minute old, else asked now, at most once a minute.
+    Recent,
+    /// Up to a minute old, else unknown: no call.
+    Known,
+}
+
+pub(super) async fn credential_quota(
     state: &super::super::State,
     cred: &SelectionCredential,
     http: &Http,
-    recent: bool,
-) -> (Arc<Fetched>, bool) {
-    if recent && let Some(fetched) = state.accounts.recent_reading(&cred.identity) {
-        return (fetched, true);
-    }
-    // Recorded before the call, so a provider that never answers is still asked once a minute.
-    state.accounts.keep_reading(&cred.identity, Arc::new(Err(FAILED)));
-    let fetched = Arc::new(fetch(state, cred, http).await);
-    state.accounts.keep_reading(&cred.identity, Arc::clone(&fetched));
-    (fetched, false)
+    model_id: Option<&str>,
+    age: Age,
+) -> QuotaRead {
+    let (fetched, stale) = match state.accounts.claim_reading(&cred.identity, age) {
+        Err(fetched) => (fetched, true),
+        Ok(asked) => {
+            let fetched = Arc::new(fetch(state, cred, http).await);
+            state.accounts.keep_reading(&cred.identity, asked, Arc::clone(&fetched));
+            (fetched, false)
+        }
+    };
+    let mut read = interpret(cred, &fetched, model_id);
+    read.stale = stale;
+    read
 }
 
-/// A new provider reading, for send admission and refusals.
+/// A new provider reading, for refusals.
 pub(in crate::provider_usage) async fn read_credential_quota(
     state: &super::super::State,
     cred: &SelectionCredential,
     http: &Http,
     model_id: Option<&str>,
 ) -> QuotaRead {
-    let (fetched, _) = reading(state, cred, http, false).await;
-    interpret(cred, &fetched, model_id)
-}
-
-/// A reading that may be up to a minute old, for decisions nothing waits on.
-pub(super) async fn recent_credential_quota(
-    state: &super::super::State,
-    cred: &SelectionCredential,
-    http: &Http,
-    model_id: Option<&str>,
-) -> QuotaRead {
-    let (fetched, stale) = reading(state, cred, http, true).await;
-    let mut read = interpret(cred, &fetched, model_id);
-    read.stale = stale;
-    read
+    credential_quota(state, cred, http, model_id, Age::New).await
 }
 
 fn interpret(cred: &SelectionCredential, fetched: &Fetched, model_id: Option<&str>) -> QuotaRead {

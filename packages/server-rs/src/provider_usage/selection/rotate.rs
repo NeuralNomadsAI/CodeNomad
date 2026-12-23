@@ -15,7 +15,7 @@ use super::{
     AdapterSpec, accepts_method,
     credentials::{SelectionCredential, build_credential},
     native::{native_credentials, native_integration, native_session},
-    quota::{ReadOutcome, ReadState, read_credential_quota, recent_credential_quota},
+    quota::{Age, ReadOutcome, ReadState, credential_quota},
     service::{ActivationGuard, ConnectionState},
 };
 use crate::{App, Error, shared::now_ms};
@@ -80,6 +80,9 @@ pub(in crate::provider_usage) enum Activation {
 
 impl Rotation<'_> {
     pub(in crate::provider_usage) fn fenced(&self) -> bool {
+        if !self.app.native.current(self.endpoint) {
+            return true;
+        }
         let service = &self.app.provider_usage.accounts;
         let inner = self.state.inner.lock().unwrap();
         self.epoch != inner.epoch
@@ -90,6 +93,7 @@ impl Rotation<'_> {
 
     /// The first account in native order that fits `why`, among at most 20. `recent` allows readings
     /// up to a minute old, and `skipped` receives the reset of each account that cannot serve.
+    /// Once an account can take over a full one, the rest are only looked up, never asked.
     pub(in crate::provider_usage) async fn pick(
         &self,
         why: Leave,
@@ -120,14 +124,14 @@ impl Rotation<'_> {
             };
             let Some(credential) = build_credential(self.spec, entry, now_ms()) else { continue };
             let scope = credential.quota_scope(Some(self.model_id));
-            let usage = &self.app.provider_usage;
-            let model = Some(self.model_id);
-            let read = if recent || why == Leave::Spare {
-                recent_credential_quota(usage, &credential, self.http, model).await
-            } else {
-                read_credential_quota(usage, &credential, self.http, model).await
-            }
-            .reconcile(self.state, self.epoch, integration_id, id, &scope);
+            let age = match why {
+                Leave::Spent if past_margin.is_some() => Age::Known,
+                Leave::Spent if !recent => Age::New,
+                _ => Age::Recent,
+            };
+            let read = credential_quota(&self.app.provider_usage, &credential, self.http, Some(self.model_id), age)
+                .await
+                .reconcile(self.state, self.epoch, integration_id, id, &scope);
             if self.fenced() {
                 return Err(Fenced);
             }
@@ -233,7 +237,7 @@ impl Rotation<'_> {
             let switched_at = now_ms() as f64;
             inner.marks.switched(integration_id, switched_at, Some(Some(candidate_id.to_owned())));
             inner.marks.record_auto_switch(integration_id, active_id, self.active_scope, switched_at);
-            inner.release(integration_id);
+            inner.activating(integration_id, candidate_id);
         }
         let Ok(url) = endpoint.url.join(&format!("/api/credential/{}/activate", plans::encode(candidate_id))) else {
             return Ok(Activation::Unconfirmed);

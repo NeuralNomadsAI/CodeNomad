@@ -8,16 +8,17 @@ use std::{
 };
 
 use serde_json::Value;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 
 use super::super::{
     Endpoint,
     quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
+    shared::FAILED,
 };
 use super::{
     accepts_method, adapter_for_provider, after_step, any_adapter_enabled_in_owner_map,
     native::{active_credential, active_identity, native_integration, native_provider, native_session},
-    quota::{Fetched, ReadOutcome, ReadState},
+    quota::{Age, Fetched, ReadOutcome, ReadState},
     supports,
 };
 use crate::{App, Shared, shared::now_ms};
@@ -29,6 +30,14 @@ const DEFAULT_MARK_SETTLE: Duration = Duration::from_millis(500);
 const READING_TTL: Duration = Duration::from_secs(60);
 const MAX_READINGS: usize = 64;
 
+/// The last answer about an account and the last time it was asked, kept apart: a call that is
+/// pending or cancelled leaves the answer readable.
+struct Reading {
+    identity: String,
+    asked: Instant,
+    answer: Option<(Instant, Arc<Fetched>)>,
+}
+
 #[derive(Default)]
 pub(in crate::provider_usage) struct ConnectionInner {
     pub(in crate::provider_usage) epoch: u64,
@@ -36,6 +45,8 @@ pub(in crate::provider_usage) struct ConnectionInner {
     pub(in crate::provider_usage) marks: QuotaMarks,
     /// The account last picked outside this service, by integration.
     held: HashMap<String, String>,
+    /// The account this service asked OpenCode to activate, until that switch is reported.
+    requested: HashMap<String, String>,
 }
 
 impl ConnectionInner {
@@ -52,8 +63,19 @@ impl ConnectionInner {
         true
     }
 
-    pub(in crate::provider_usage) fn release(&mut self, integration_id: &str) {
+    /// Recorded before the request leaves, so that its report is ours even if the answer is lost.
+    pub(in crate::provider_usage) fn activating(&mut self, integration_id: &str, id: &str) {
         self.held.remove(integration_id);
+        self.requested.insert(integration_id.to_owned(), id.to_owned());
+    }
+
+    /// Any switch this service did not ask for is the user's, or another client's, which counts the same.
+    fn switch_reported(&mut self, integration_id: &str, id: &str) {
+        if self.requested.get(integration_id).is_some_and(|requested| requested == id) {
+            self.requested.remove(integration_id);
+        } else {
+            self.held.insert(integration_id.to_owned(), id.to_owned());
+        }
     }
 }
 
@@ -64,7 +86,30 @@ pub(crate) struct ConnectionState {
     observer_gate: Arc<AsyncMutex<()>>,
     observer_pending: AtomicUsize,
     step_checks: AtomicUsize,
+    /// Sends and refusals waiting for `gate` or holding it: step checks give way to them.
+    foreground: watch::Sender<usize>,
     pub(in crate::provider_usage) inner: Mutex<ConnectionInner>,
+}
+
+pub(in crate::provider_usage) struct Foreground<'a>(&'a watch::Sender<usize>);
+
+impl Drop for Foreground<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
+}
+
+impl ConnectionState {
+    /// Announces a send or a refusal until the guard drops.
+    pub(in crate::provider_usage) fn foreground(&self) -> Foreground<'_> {
+        self.foreground.send_modify(|n| *n += 1);
+        Foreground(&self.foreground)
+    }
+
+    /// Resolves once a send or a refusal is there.
+    pub(super) async fn wanted(&self) {
+        let _ = self.foreground.subscribe().wait_for(|n| *n > 0).await;
+    }
 }
 
 /// RAII fence held while a local manual credential/integration mutation is in flight.
@@ -85,7 +130,7 @@ pub(crate) struct AccountService {
     policy_revision: AtomicU64,
     connections: Mutex<Vec<(Weak<Endpoint>, Arc<ConnectionState>)>>,
     dedupe: Mutex<EventDedupe>,
-    readings: Mutex<VecDeque<(String, Instant, Arc<Fetched>)>>,
+    readings: Mutex<VecDeque<Reading>>,
     mark_settle: Duration,
     pub(in crate::provider_usage) preflight_timeout: Duration,
 }
@@ -108,25 +153,47 @@ impl AccountService {
         }
     }
 
-    pub(super) fn recent_reading(&self, identity: &str) -> Option<Arc<Fetched>> {
-        let readings = self.readings.lock().unwrap();
-        let (_, at, fetched) = readings.iter().find(|(key, ..)| key == identity)?;
-        (at.elapsed() < READING_TTL).then(|| Arc::clone(fetched))
+    /// `Err` is what to reuse: an answer under a minute old, else a failure when no call is due.
+    /// `Ok` records the call the caller now makes.
+    pub(super) fn claim_reading(&self, identity: &str, age: Age) -> Result<Instant, Arc<Fetched>> {
+        let mut readings = self.readings.lock().unwrap();
+        let position = readings.iter().position(|reading| reading.identity == identity);
+        if age != Age::New {
+            if let Some(i) = position
+                && let Some((at, fetched)) = &readings[i].answer
+                && at.elapsed() < READING_TTL
+            {
+                return Err(Arc::clone(fetched));
+            }
+            if age == Age::Known || position.is_some_and(|i| readings[i].asked.elapsed() < READING_TTL) {
+                return Err(Arc::new(Err(FAILED)));
+            }
+        }
+        let asked = Instant::now();
+        if let Some(i) = position {
+            readings[i].asked = asked;
+        } else {
+            if readings.len() >= MAX_READINGS {
+                readings.pop_front();
+            }
+            readings.push_back(Reading { identity: identity.to_owned(), asked, answer: None });
+        }
+        Ok(asked)
+    }
+
+    pub(super) fn keep_reading(&self, identity: &str, asked: Instant, fetched: Arc<Fetched>) {
+        let mut readings = self.readings.lock().unwrap();
+        if let Some(reading) = readings.iter_mut().find(|reading| reading.identity == identity)
+            && reading.answer.as_ref().is_none_or(|(at, _)| *at <= asked)
+        {
+            reading.answer = Some((asked, fetched));
+        }
     }
 
     /// Stands for the minute passing.
     #[cfg(test)]
     pub(in crate::provider_usage) fn expire_readings(&self) {
         self.readings.lock().unwrap().clear();
-    }
-
-    pub(super) fn keep_reading(&self, identity: &str, fetched: Arc<Fetched>) {
-        let mut readings = self.readings.lock().unwrap();
-        readings.retain(|(key, ..)| key != identity);
-        if readings.len() >= MAX_READINGS {
-            readings.pop_front();
-        }
-        readings.push_back((identity.to_owned(), Instant::now(), fetched));
     }
 
     #[cfg(test)]
@@ -172,6 +239,7 @@ impl AccountService {
             inner.epoch = inner.epoch.saturating_add(1);
             inner.manual = inner.manual.saturating_add(1);
             inner.marks.manual_change(now_ms());
+            inner.requested.clear();
         }
         drop(activate);
         ManualGuard { state }
@@ -208,6 +276,10 @@ impl AccountService {
         ) {
             return;
         }
+        // Most step ends call for no check: leave them before they take a place or a dedupe slot.
+        if kind == "session.step.ended" && (!self.any_enabled(app) || event["location"].get("workspaceID").is_some()) {
+            return;
+        }
         {
             let mut dedupe = self.dedupe.lock().unwrap();
             if !dedupe.once(event["id"].as_str()) {
@@ -224,12 +296,8 @@ impl AccountService {
                     _ => None,
                 };
                 let mut inner = state.inner.lock().unwrap();
-                // This service records its own target before activating it, so any other one was
-                // picked by the user (or by another client, which is treated the same).
-                if let Some(Some(id)) = &cred
-                    && inner.marks.switched_to(integration_id) != Some(id.as_str())
-                {
-                    inner.held.insert(integration_id.to_owned(), id.clone());
+                if let Some(Some(id)) = &cred {
+                    inner.switch_reported(integration_id, id);
                 }
                 inner.marks.switched(integration_id, created, cred);
             }
@@ -237,7 +305,6 @@ impl AccountService {
         }
         if kind == "session.step.ended" {
             let Some(session_id) = event["data"]["sessionID"].as_str().map(str::to_owned) else { return };
-
             if state
                 .step_checks
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_PENDING).then_some(n + 1))

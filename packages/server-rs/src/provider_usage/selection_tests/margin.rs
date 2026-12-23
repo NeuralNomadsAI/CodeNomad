@@ -34,6 +34,36 @@ fn active(h: &TestHarness) -> String {
     h.state.lock().unwrap().order[0].clone()
 }
 
+fn hang(h: &TestHarness, id: &str) {
+    h.state.lock().unwrap().quota_hang.insert(format!("acct-{id}"));
+}
+
+async fn send(h: &TestHarness) {
+    before_send(&h.app, &h.endpoint, &h.principal, "ses_1", |_| async { true }).await.unwrap();
+}
+
+/// Well under the 15 s a check or a send is allowed.
+async fn promptly<T>(work: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), work).await.expect("waited for a silent provider")
+}
+
+async fn refusal(h: &TestHarness) -> Value {
+    let session = json!({
+        "id": "ses_1",
+        "location": {"directory": h.directory},
+        "model": {"providerID": "openai", "id": "model-1"}
+    });
+    decide_retry(
+        &h.app,
+        &h.endpoint,
+        "ses_1",
+        &session,
+        &json!({"error": {"type": "provider.quota", "status": 429}}),
+        h.app.provider_usage.http(),
+    )
+    .await
+}
+
 /// A step end more than a minute after the previous one.
 async fn step(h: &TestHarness) -> String {
     h.app.provider_usage.accounts.expire_readings();
@@ -76,11 +106,11 @@ async fn an_account_past_the_margin_is_left_for_one_under_it() {
 #[tokio::test]
 async fn a_send_follows_the_same_rule() {
     let h = accounts([95.0, 20.0, 20.0]).await;
-    before_send(&h.app, &h.endpoint, &h.principal, "ses_1", |_| async { true }).await.unwrap();
+    send(&h).await;
     assert_eq!(active(&h), "two");
 
     let h = accounts([94.0, 20.0, 20.0]).await;
-    before_send(&h.app, &h.endpoint, &h.principal, "ses_1", |_| async { true }).await.unwrap();
+    send(&h).await;
     assert_eq!(active(&h), "one");
 }
 
@@ -107,9 +137,94 @@ async fn two_nearly_full_accounts_do_not_swap() {
 }
 
 #[tokio::test]
-async fn a_full_account_prefers_a_later_one_with_room() {
-    let h = accounts([100.0, 97.0, 20.0]).await;
+async fn a_full_account_takes_the_first_usable_one_without_asking_further() {
+    let h = accounts([100.0, 96.0, 20.0]).await;
+    hang(&h, "three");
+    promptly(send(&h)).await;
+    assert_eq!(active(&h), "two");
+    assert_eq!(h.state.lock().unwrap().quota_calls, vec!["acct-one", "acct-two"]);
+    // The margin then leads to the account with room.
+    h.state.lock().unwrap().quota_hang.clear();
     assert_eq!(step(&h).await, "three");
+}
+
+/// Leaves a step check waiting on a usage call for "one" that never answers.
+async fn stuck_check(h: &TestHarness) {
+    hang(h, "one");
+    event(h, "evt_end", "session.step.ended", json!({"sessionID": "ses_1", "finish": "tool-calls"}));
+    promptly(async {
+        while h.state.lock().unwrap().quota_calls.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    h.state.lock().unwrap().quota_hang.clear();
+}
+
+#[tokio::test]
+async fn a_send_does_not_wait_for_a_step_check() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    stuck_check(&h).await;
+    promptly(send(&h)).await;
+    assert_eq!(active(&h), "two");
+}
+
+#[tokio::test]
+async fn a_refusal_does_not_wait_for_a_step_check() {
+    let h = accounts([100.0, 20.0, 20.0]).await;
+    stuck_check(&h).await;
+    assert_eq!(promptly(refusal(&h)).await["decision"], "retry");
+    assert_eq!(active(&h), "two");
+}
+
+#[tokio::test]
+async fn a_send_gives_up_on_a_spare_account_that_never_answers() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    hang(&h, "two");
+    promptly(send(&h)).await;
+    assert_eq!(active(&h), "one");
+}
+
+#[tokio::test]
+async fn a_cancelled_call_leaves_the_last_answer() {
+    let h = accounts([96.0, 97.0, 20.0]).await;
+    h.state.lock().unwrap().needs_auth.insert("three".into());
+    after_step(&h.app, &h.endpoint, "ses_1").await;
+    h.state.lock().unwrap().needs_auth.clear();
+    hang(&h, "one");
+    assert!(tokio::time::timeout(Duration::from_secs(1), send(&h)).await.is_err());
+    assert_eq!(h.state.lock().unwrap().quota_calls, vec!["acct-one", "acct-two", "acct-one"]);
+    after_step(&h.app, &h.endpoint, "ses_1").await;
+    assert_eq!(active(&h), "three");
+}
+
+#[tokio::test]
+async fn a_switch_whose_confirmation_was_lost_is_still_ours() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    h.state.lock().unwrap().activate_status = Status::ACCEPTED;
+    assert_eq!(step(&h).await, "two");
+    h.state.lock().unwrap().activate_status = Status::NO_CONTENT;
+    event(&h, "evt_two", "credential.switched", json!({"integrationID": "openai", "credentialID": "two"}));
+    meter(&h, "two", 96.0);
+    meter(&h, "one", 20.0);
+    assert_eq!(step(&h).await, "one");
+}
+
+#[tokio::test]
+async fn a_step_end_in_a_native_workspace_starts_no_check() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    h.app.provider_usage.accounts.observe_event(
+        &h.app,
+        &h.endpoint,
+        &json!({
+            "id": "evt_end",
+            "type": "session.step.ended",
+            "location": {"directory": h.directory, "workspaceID": "wrk_1"},
+            "data": {"sessionID": "ses_1", "finish": "tool-calls"}
+        }),
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(h.state.lock().unwrap().calls.is_empty());
 }
 
 #[tokio::test]
@@ -180,20 +295,6 @@ async fn a_refusal_of_the_step_sent_before_the_switch_does_not_switch_again() {
     // Reported after the switch, but dispatched before it.
     let started = json!({"sessionID": "ses_1", "started": sent, "model": {"providerID": "openai", "id": "model-1"}});
     event(&h, "evt_start", "session.step.started", started);
-    let session = json!({
-        "id": "ses_1",
-        "location": {"directory": h.directory},
-        "model": {"providerID": "openai", "id": "model-1"}
-    });
-    let decision = decide_retry(
-        &h.app,
-        &h.endpoint,
-        "ses_1",
-        &session,
-        &json!({"error": {"type": "provider.quota", "status": 429}}),
-        h.app.provider_usage.http(),
-    )
-    .await;
-    assert_eq!(decision["decision"], "retry");
+    assert_eq!(refusal(&h).await["decision"], "retry");
     assert_eq!(active(&h), "two");
 }
