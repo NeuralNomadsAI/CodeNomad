@@ -1,7 +1,7 @@
 //! `inspect` and `screenshot` as this server gives them to OpenCode: the plugin's choice of one window per conversation
 //! (`developer-bridge.ts`), its words and its results. Each request of the plugin's bridge is answered here.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Mutex, MutexGuard},
 };
 
@@ -9,7 +9,7 @@ use axum::http::StatusCode as Status;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::Target;
+use super::{Target, pins::SESSIONS};
 use crate::{Shared, automation::actions};
 
 const RANKS: [&str; 4] = ["visible", "open", "elsewhere", "unknown"];
@@ -37,7 +37,8 @@ struct State {
     sequence: u64,
     /// The newest choice of a window under way.
     choosing: HashMap<String, u64>,
-    inspected: HashMap<String, Inspected>,
+    /// The latest inspection of each conversation, the oldest first and forgotten first, as pins are.
+    inspected: VecDeque<(String, Inspected)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -58,34 +59,54 @@ impl Selections {
     }
 
     fn get(&self, session: &str) -> Option<Inspected> {
-        self.lock().inspected.get(session).cloned()
+        let state = self.lock();
+        state.inspected.iter().find(|(id, _)| id == session).map(|(_, inspected)| inspected.clone())
     }
 
-    fn choose(&self, session: &str) -> (u64, String) {
+    fn choose<'a>(&'a self, session: &'a str) -> Choice<'a> {
         let mut state = self.lock();
         state.sequence += 1;
         let ticket = state.sequence;
         state.choosing.insert(session.to_owned(), ticket);
-        (ticket, format!("{}/{ticket}", self.source))
+        Choice { selections: self, session, ticket }
+    }
+}
+
+/// A choice of window under way, forgotten however it ends, a cancelled call included.
+struct Choice<'a> {
+    selections: &'a Selections,
+    session: &'a str,
+    ticket: u64,
+}
+
+impl Choice<'_> {
+    fn order(&self) -> String {
+        format!("{}/{}", self.selections.source, self.ticket)
     }
 
-    fn newest(&self, session: &str, ticket: u64) -> bool {
-        self.lock().choosing.get(session) == Some(&ticket)
+    fn newest(&self) -> bool {
+        self.selections.lock().choosing.get(self.session) == Some(&self.ticket)
     }
 
-    fn publish(&self, session: &str, ticket: u64, inspected: Inspected) -> bool {
-        let mut state = self.lock();
-        let newest = state.choosing.get(session) == Some(&ticket);
+    fn publish(&self, inspected: Inspected) -> bool {
+        let mut state = self.selections.lock();
+        let newest = state.choosing.get(self.session) == Some(&self.ticket);
         if newest {
-            state.inspected.insert(session.to_owned(), inspected);
+            state.inspected.retain(|(id, _)| id != self.session);
+            state.inspected.push_back((self.session.to_owned(), inspected));
+            if state.inspected.len() > SESSIONS {
+                state.inspected.pop_front();
+            }
         }
         newest
     }
+}
 
-    fn done(&self, session: &str, ticket: u64) {
-        let mut state = self.lock();
-        if state.choosing.get(session) == Some(&ticket) {
-            state.choosing.remove(session);
+impl Drop for Choice<'_> {
+    fn drop(&mut self) {
+        let mut state = self.selections.lock();
+        if state.choosing.get(self.session) == Some(&self.ticket) {
+            state.choosing.remove(self.session);
         }
     }
 }
@@ -118,11 +139,10 @@ async fn inspect(app: &Shared, session: &str, input: &Value) -> Result<Value, St
         let answer = on_inspected(app, session, command).await?;
         return if selections.get(session) == before { Ok(answer) } else { Err(STALE.into()) };
     }
-    let (ticket, order) = selections.choose(session);
+    let choice = selections.choose(session);
+    let order = choice.order();
     let body = json!({ "mode": "developer-execute", "sessionID": session, "command": command, "order": order });
-    let answer = select(app, session, body, selector, ticket).await;
-    selections.done(session, ticket);
-    answer
+    select(app, session, body, selector, &choice).await
 }
 
 /// On the window of the conversation's last inspection, with its receipt.
@@ -144,7 +164,7 @@ async fn select(
     session: &str,
     mut body: Value,
     selector: Option<Target>,
-    ticket: u64,
+    choice: &Choice<'_>,
 ) -> Result<Value, String> {
     let target = match (selector, app.automation_selections.get(session)) {
         (Some(target), _) => {
@@ -165,7 +185,7 @@ async fn select(
             target
         }
     };
-    if !app.automation_selections.newest(session, ticket) {
+    if !choice.newest() {
         return Err(STALE.into());
     }
     let result = execute(app, body).await?;
@@ -173,7 +193,7 @@ async fn select(
         return Err("target-gone: The inspection returned a different window; list the targets again".into());
     }
     let pin = result["pin"].as_str().filter(|pin| !pin.is_empty()).map(str::to_owned);
-    if !app.automation_selections.publish(session, ticket, Inspected { target, pin }) {
+    if !choice.publish(Inspected { target, pin }) {
         return Err(STALE.into());
     }
     Ok(content(&result))
@@ -208,7 +228,7 @@ async fn available(app: &Shared, session: &str, target: &Target) -> Result<(), S
     });
     let (status, body) = bridge(app, probe).await;
     let found = serde_json::from_value::<Target>(body["result"].clone()).ok();
-    if status == Status::OK && found.as_ref() == Some(target) {
+    if status == Status::OK && body["result"]["available"] == true && found.as_ref() == Some(target) {
         Ok(())
     } else {
         Err("target-gone: The selected window is unavailable; list the targets again".into())
@@ -223,7 +243,7 @@ async fn windows(app: &Shared, session: &str) -> Vec<(String, Value)> {
     let (Some(native), Some(run)) = (found["nativeIdentity"].as_str(), found["runId"].as_str()) else {
         return Vec::new();
     };
-    if status != Status::OK {
+    if status != Status::OK || found["available"] != true {
         return Vec::new();
     }
     let rows = found["windows"].as_array().into_iter().flatten();

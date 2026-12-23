@@ -205,6 +205,27 @@ async fn a_conversation_inspects_and_captures_the_window_it_chose() {
     std::fs::remove_dir_all(&base).unwrap();
 }
 
+#[tokio::test]
+async fn a_cancelled_choice_is_forgotten_and_the_oldest_inspections_too() {
+    let selections = super::Selections::default();
+    let cancelled = async {
+        let _choice = selections.choose("ses_cancelled");
+        std::future::pending::<()>().await;
+    };
+    assert!(tokio::time::timeout(std::time::Duration::ZERO, cancelled).await.is_err());
+    assert!(selections.lock().choosing.is_empty());
+
+    let target = super::Target::parse(&json!(MAIN)).unwrap();
+    for n in 0..=super::SESSIONS {
+        let session = format!("ses_{n}");
+        let inspected = super::Inspected { target: target.clone(), pin: None };
+        assert!(selections.choose(&session).publish(inspected));
+    }
+    assert!(selections.get("ses_0").is_none(), "the oldest");
+    assert!(selections.get("ses_1").is_some());
+    assert_eq!(selections.lock().inspected.len(), super::SESSIONS);
+}
+
 #[test]
 fn the_definitions_are_those_the_plugin_registers() {
     let definitions = super::definitions();
