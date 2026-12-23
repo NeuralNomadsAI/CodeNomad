@@ -55,9 +55,9 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `-v, --version` | — | Print the server version and exit. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` normalizes to IPv4 loopback. Must be an IP address; IPv6 zone identifiers are rejected. HTTP always binds to `127.0.0.1` only. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener. At least one of HTTPS or HTTP must be enabled. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; use `true` to enable selection of the loopback HTTP port. Otherwise the private listener uses an OS-assigned port. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, or `true` with `--http-port`; use `true` to enable selection of the loopback HTTP port. Otherwise the private listener uses an OS-assigned port. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Sets the port when HTTP is explicitly enabled; `9899` preferred, `0` automatic. An invalid value prevents startup even with `--http=false`. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Sets the loopback HTTP port and enables HTTP unless `--http=false`; `9899` preferred, `0` automatic. An invalid value prevents startup even with `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Unset; PEM private key, requires `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Unset; PEM certificate, requires `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Unset; optional PEM CA chain for supplied certificates. |

@@ -55,9 +55,9 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `-v, --version` | — | Mostrar la versión del servidor y salir. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` se normaliza a loopback IPv4. Debe ser una dirección IP; se rechazan los identificadores de zona IPv6. HTTP siempre escucha solo en `127.0.0.1`. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; listener HTTPS. Debe estar activado al menos uno de los dos protocolos, HTTPS o HTTP. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; usa `true` para poder elegir el puerto HTTP de bucle local. De lo contrario, el sistema operativo asigna un puerto al listener privado. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, o `true` con `--http-port`; usa `true` para poder elegir el puerto HTTP de bucle local. De lo contrario, el sistema operativo asigna un puerto al listener privado. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferido; `0` automático. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Fija el puerto cuando activas HTTP explícitamente; `9899` es el preferido y `0` lo asigna automáticamente. Un valor no válido impide el inicio incluso con `--http=false`. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Fija el puerto HTTP de bucle local y activa HTTP, salvo con `--http=false`; `9899` es el preferido y `0` lo asigna automáticamente. Un valor no válido impide el inicio incluso con `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Sin definir; clave privada PEM, requiere `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Sin definir; certificado PEM, requiere `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Sin definir; cadena CA PEM opcional para certificados proporcionados. |

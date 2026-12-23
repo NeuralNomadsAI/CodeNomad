@@ -74,6 +74,15 @@ fn regression_boot_b7_option_terminator_preserves_preferred_ports() {
 }
 
 #[test]
+fn choosing_an_http_port_enables_http_unless_it_is_turned_off() {
+    let http = |args: &[&str]| launch(args).map(|l| (l.http.ip.to_string(), l.http.port, l.http.fallback));
+    let loopback = |port, fallback| Ok(("127.0.0.1".to_owned(), port, fallback));
+    assert_eq!(http(&["--host", "0.0.0.0", "--https", "true", "--http-port=9899"]), loopback(9899, false));
+    assert_eq!(http(&["--http-port=4100", "--http=false"]), loopback(0, true));
+    assert_eq!(http(&[]), loopback(0, true));
+}
+
+#[test]
 fn regression_boot_b7_option_terminator_preserves_bundled_ui() {
     let root = crate::shared::test_dir("boot-ui");
     let source = |extra: &[&str]| match boot_launch(&root, false, extra).ui {

@@ -55,9 +55,9 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `-v, --version` | — | Affiche la version du serveur et quitte. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1` ; `localhost` est normalisé en boucle locale IPv4. Doit être une adresse IP ; les identifiants de zone IPv6 sont refusés. HTTP écoute toujours uniquement sur `127.0.0.1`. |
 | `--https <enabled>` | `CLI_HTTPS` | `true` ; écoute HTTPS. Au moins l’un des deux protocoles, HTTPS ou HTTP, doit être activé. |
-| `--http <enabled>` | `CLI_HTTP` | `false` ; utilisez `true` pour pouvoir choisir le port HTTP de la boucle locale. Sinon, le système attribue un port à l’écoute privée. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, ou `true` avec `--http-port` ; utilisez `true` pour pouvoir choisir le port HTTP de la boucle locale. Sinon, le système attribue un port à l’écoute privée. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` préféré ; `0` automatique. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Définit le port si HTTP est activé explicitement ; `9899` préféré, `0` automatique. Une valeur invalide empêche le démarrage même avec `--http=false`. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Définit le port HTTP de la boucle locale et active HTTP, sauf avec `--http=false` ; `9899` préféré, `0` automatique. Une valeur invalide empêche le démarrage même avec `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Non défini ; clé privée PEM, nécessite `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Non défini ; certificat PEM, nécessite `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Non défini ; chaîne d’AC PEM facultative pour les certificats fournis. |

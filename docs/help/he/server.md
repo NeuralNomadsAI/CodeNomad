@@ -55,9 +55,9 @@
 | `-v, --version` | — | הדפסת גרסת השרת ויציאה. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` מנורמל ל־loopback של IPv4. חייב להיות כתובת IP; מזהי אזור IPv6 נדחים. HTTP מאזין תמיד ל־`127.0.0.1` בלבד. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; מאזין HTTPS. יש להפעיל לפחות אחד מהפרוטוקולים HTTPS או HTTP. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; השתמשו ב־`true` כדי לבחור את יציאת HTTP בלולאה המקומית. אחרת מערכת ההפעלה מקצה יציאה למאזין הפרטי. |
+| `--http <enabled>` | `CLI_HTTP` | `false`, או `true` עם `--http-port`; השתמשו ב־`true` כדי לבחור את יציאת HTTP בלולאה המקומית. אחרת מערכת ההפעלה מקצה יציאה למאזין הפרטי. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` מועדפת; `0` אוטומטית. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | מגדיר את היציאה כאשר HTTP מופעל במפורש; `9899` מועדפת, `0` להקצאה אוטומטית. ערך לא תקין מונע הפעלה גם עם `--http=false`. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | מגדיר את יציאת HTTP בלולאה המקומית ומפעיל HTTP, אלא אם צוין `--http=false`; `9899` מועדפת, `0` להקצאה אוטומטית. ערך לא תקין מונע הפעלה גם עם `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | לא מוגדר; מפתח PEM פרטי, דורש `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | לא מוגדר; תעודת PEM, דורשת `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | לא מוגדר; שרשרת CA ב־PEM אופציונלית לתעודות שסופקו. |

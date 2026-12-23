@@ -194,7 +194,9 @@ fn parse_with_env(
             "1" | "true" | "yes" | "y" | "on"
         )
     };
-    let (https, http) = (enabled("https", "true"), enabled("http", "false"));
+    // Choosing the HTTP port is a request for HTTP; an explicit `--http=false` still wins.
+    let http_default = if explicit("http-port") { "true" } else { "false" };
+    let (https, http) = (enabled("https", "true"), enabled("http", http_default));
     if !https && !http {
         return Err("At least one listener must be enabled (--https or --http)".into());
     }

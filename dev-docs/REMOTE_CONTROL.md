@@ -169,8 +169,9 @@ different settings on these two addresses, check
 
 | Launch | How the HTTP port is chosen |
 |---|---|
-| Standalone `codenomad-rs serve` with defaults | The OS assigns a private port. Supplying only `--http-port=4100` still leaves `--http` off. |
-| Standalone `serve --http=true` | Prefer 9899. Add `--http-port=4100` to require 4100. An explicit `0` requests an OS-assigned port. |
+| Standalone `codenomad-rs serve` with defaults | The OS assigns a private port. |
+| Standalone `serve --http=true` | Prefer 9899. |
+| Standalone `serve --http-port=4100` | HTTP turns on and requires 4100, unless `--http=false` is set. An explicit `0` requests an OS-assigned port. |
 | [Desktop launch](../packages/rune-app/src/platform/host/tests/desktop_launch.rs) | The app enables both listeners. Its [launcher](../packages/rune-app/src/platform/host/config.rs) strips inherited `CLI_HOST`, `CLI_HTTP`, `CLI_HTTPS`, `CLI_HTTP_PORT` and `CLI_HTTPS_PORT`. HTTP normally prefers 9899. |
 
 Compare the two cases in `desktop_launch_prefers_the_saved_https_port_without_losing_fallback`
