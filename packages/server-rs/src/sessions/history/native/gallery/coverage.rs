@@ -7,6 +7,7 @@ use super::super::{
 };
 use super::{
     NOTICE_ROW_LIMIT, Reader,
+    paths::Paths,
     summary::{Call, Message, is_image_tool},
 };
 use regex::Regex;
@@ -44,9 +45,16 @@ pub(super) struct Notice {
     pub(super) job: String,
     pub(super) state: Option<String>,
     pub(super) stem: Option<String>,
-    /// The file a completed notice names, in compared form.
+    /// The file a completed notice names, normalized.
     pub(super) file: Option<String>,
     pub(super) model: Option<String>,
+}
+
+impl Notice {
+    /// `sameFile` of the file the notice names and `file`, both normalized.
+    pub(super) fn names(&self, paths: &Paths, file: &str) -> bool {
+        self.file.as_deref().is_some_and(|named| paths.same(named, file))
+    }
 }
 
 pub(super) struct Coverage {
@@ -106,8 +114,15 @@ fn text<'r>(row: &'r SqlRow<'_>, at: usize) -> Result<Option<&'r str>, ReadError
 
 impl Reader<'_> {
     /// The preloaded messages and up to 32 older assistant ones within 32 MiB, with the notices from
-    /// the lowest of them to `through`.
-    pub(super) fn coverage(&mut self, top: i64, through: i64, preloaded: &Preloaded) -> Result<Coverage, ReadError> {
+    /// the lowest of them to `through`. `recent`, the coverage at `through`, already holds the newer
+    /// messages.
+    pub(super) fn coverage(
+        &mut self,
+        top: i64,
+        through: i64,
+        preloaded: &Preloaded,
+        recent: Option<&Coverage>,
+    ) -> Result<Coverage, ReadError> {
         let limit = preloaded.len() + LOOKBACK_MESSAGES;
         let size = bytes_expr(self.gallery.split);
         let rows = self.assistants(&size, "AND seq<=? ORDER BY seq DESC LIMIT ?", &[top, limit as i64])?;
@@ -151,7 +166,15 @@ impl Reader<'_> {
         if !coverage.capped && top < through {
             let until = coverage.reach(top);
             if until > top {
-                coverage.first_unseen = self.intervening(top, until, &mut coverage)?;
+                match recent {
+                    None => coverage.first_unseen = self.intervening(top, until, &mut coverage)?,
+                    Some(recent) if recent.floor > top => coverage.first_unseen = top + 1,
+                    Some(recent) => {
+                        let between = |seq: i64| seq > top && seq <= until;
+                        coverage.rows.extend(recent.rows.iter().filter(|row| between(row.seq)).copied());
+                        coverage.calls.extend(recent.calls.iter().filter(|call| between(call.seq)).cloned());
+                    }
+                }
             }
         }
         coverage.rows.sort_by_key(|row| Reverse(row.seq));
@@ -216,7 +239,7 @@ impl Reader<'_> {
                 && self.paths.is_absolute(named)
                 && self.paths.stem_of(named)? == *stem
             {
-                file = Some(self.paths.norm(named)?);
+                file = Some(self.paths.normalize(named)?);
             }
             coverage.notices.push(Notice {
                 seq,

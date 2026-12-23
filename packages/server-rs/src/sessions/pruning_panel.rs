@@ -41,7 +41,7 @@ pub(crate) async fn panel_method(
             .await
             .map_err(|_| ())??;
     // Read from the local database when that gives the plugin's answer, else ask the plugin.
-    if matches!(method, "images" | "imageRead")
+    if matches!(method, "images" | "imageRead" | "imageReference")
         && let Some(session) = &session
     {
         let native = crate::sessions::history::native_images(app, endpoint, session, method, input, deadline);

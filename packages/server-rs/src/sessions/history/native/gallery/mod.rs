@@ -1,13 +1,16 @@
-//! The plugin's `listGalleryImages` (`assets-gallery.ts`): one session's image reads and
-//! generations, with what the transcript alone proves about them (`assets-gallery-proof.ts`).
+//! The plugin's `listGalleryImages` and `galleryImageReference` (`assets-gallery.ts`): one session's
+//! image reads and generations, with what the transcript alone proves about them
+//! (`assets-gallery-proof.ts`).
 //! One message is parsed at a time, and only what the proof reads of it is kept.
 mod coverage;
 mod list;
 mod paths;
 mod proof;
+mod reference;
 mod summary;
 
 pub(super) use list::read_gallery_images;
+pub(super) use reference::read_gallery_reference;
 
 use super::{
     media::check_and_normalize_json,
@@ -17,6 +20,7 @@ use super::{
 };
 use paths::Paths;
 use rusqlite::{Connection, Statement, params_from_iter, types::Value as Sql};
+use serde_json::Value;
 use std::path::Path;
 use summary::Message;
 
@@ -120,8 +124,8 @@ impl<'a> Reader<'a> {
         rows.collect::<Result<_, _>>().map_err(failed)
     }
 
-    /// One stored assistant message, split parts included, reduced to what the gallery reads of it.
-    fn load(&mut self, stored: &Stored) -> Result<Message, ReadError> {
+    /// One stored assistant message, split parts included.
+    fn value(&mut self, stored: &Stored) -> Result<Value, ReadError> {
         let row = SelectedRow { id: stored.id.clone(), kind: "assistant".into(), seq: stored.seq, bytes: stored.bytes };
         let mut value = match reconstruct_row_json(
             self.gallery.conn,
@@ -140,9 +144,13 @@ impl<'a> Reader<'a> {
         };
         // The numbers are written back as JavaScript writes them.
         check_and_normalize_json(&mut value).map_err(ReadError::Fallback)?;
-        let mut message = summary::summarize(&value, &row.id, row.seq, &self.paths)?;
-        drop(value);
-        message.projectable = message.projectable || self.projectable(&row.id)?;
+        Ok(value)
+    }
+
+    /// The message reduced to what the gallery reads of it.
+    fn load(&mut self, stored: &Stored) -> Result<Message, ReadError> {
+        let mut message = summary::summarize(&self.value(stored)?, &stored.id, stored.seq, &self.paths)?;
+        message.projectable = message.projectable || self.projectable(&stored.id)?;
         Ok(message)
     }
 

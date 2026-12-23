@@ -17,12 +17,25 @@ pub(super) fn key(values: &[&str]) -> String {
     key
 }
 
+/// `generationDigest`: what a target pins of its call, `job` being the one the proof found.
+pub(super) fn generation_digest(call: &Call, job: Option<&str>) -> String {
+    let part_id = &call.part_id;
+    let pinned = match call.index {
+        Some(index) => format!("{part_id}\0{index}\0{}", job.unwrap_or("")),
+        None => {
+            let job = call.job.as_deref().filter(|_| call.status == "completed").unwrap_or("");
+            format!("{part_id}\0{job}")
+        }
+    };
+    format!("{:x}", Sha256::digest(pinned.as_bytes()))
+}
+
 /// Whether the call may write `stem`.
-fn writes(call: &Call, stem: &str) -> bool {
+pub(super) fn writes(call: &Call, stem: &str) -> bool {
     call.stem.as_deref().is_none_or(|own| own == stem)
 }
 
-fn same_call(a: &Call, b: &Call) -> bool {
+pub(super) fn same_call(a: &Call, b: &Call) -> bool {
     (a.seq, a.part, a.index) == (b.seq, b.part, b.index)
 }
 
@@ -192,15 +205,15 @@ fn prove_writer<'a>(
     let mut own = coverage.notices.iter().filter(|notice| notice.job == job);
     let (Some(notice), None) = (own.next(), own.next()) else { return Ok(None) };
     let file = paths.norm(file)?;
-    let names = |other: &Notice| other.file.as_deref() == Some(file.as_str());
-    if notice.state.as_deref() != Some("completed") || !names(notice) || notice.time >= begin || ran >= notice.time {
+    let named = notice.names(paths, &file);
+    if notice.state.as_deref() != Some("completed") || !named || notice.time >= begin || ran >= notice.time {
         return Ok(None);
     }
     // Another delivered write of the file between ours and the end of the interval; ties overlap.
     let overlapped = coverage
         .notices
         .iter()
-        .any(|other| other.job != job && names(other) && other.time >= notice.time && other.time <= end);
+        .any(|other| other.job != job && other.names(paths, &file) && other.time >= notice.time && other.time <= end);
     Ok((!overlapped).then_some((writer, job, notice)))
 }
 

@@ -2,7 +2,7 @@
 use super::{
     BlockingError, InterruptGuard,
     binding::{EndpointKey, FileIdentity},
-    gallery::{Gallery, WINDOW_MESSAGES, read_gallery_images},
+    gallery::{Gallery, WINDOW_MESSAGES, read_gallery_images, read_gallery_reference},
     gallery_image::read_gallery_image,
     in_snapshot, log_fallback_once,
     project::ReadError,
@@ -84,8 +84,8 @@ pub(crate) async fn attachment(
     .await
 }
 
-/// The plugin's `images` or `imageRead` in `session`, the record OpenCode just gave for it. `None`
-/// sends the request to the plugin.
+/// The plugin's `images`, `imageRead` or `imageReference` in `session`, the record OpenCode just gave
+/// for it. `None` sends the request to the plugin.
 pub(crate) async fn images(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -94,9 +94,10 @@ pub(crate) async fn images(
     input: &Value,
     deadline: Instant,
 ) -> Option<Value> {
-    let (list, label) = match method {
-        "images" => (true, "gallery"),
-        "imageRead" => (false, "galleryImage"),
+    let (method, label) = match method {
+        "images" => ("images", "gallery"),
+        "imageRead" => ("imageRead", "galleryImage"),
+        "imageReference" => ("imageReference", "galleryReference"),
         _ => return None,
     };
     let witness = SessionWitness::from_placement_source(session)?;
@@ -110,9 +111,6 @@ pub(crate) async fn images(
     read_proven(app, endpoint, database, label, move |conn, split, cancelled| {
         let (boundary, _) = verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
         let (blobs_dir, boundary) = (blobs_dir.as_deref(), boundary.as_deref());
-        if !list {
-            return read_gallery_image(conn, blobs_dir, split, &input, boundary, cancelled);
-        }
         let gallery = Gallery {
             conn,
             split,
@@ -123,7 +121,11 @@ pub(crate) async fn images(
             boundary,
             cancelled,
         };
-        read_gallery_images(gallery, &input, WINDOW_MESSAGES)
+        match method {
+            "images" => read_gallery_images(gallery, &input, WINDOW_MESSAGES),
+            "imageRead" => read_gallery_image(conn, blobs_dir, split, &input, boundary, cancelled),
+            _ => read_gallery_reference(gallery, &input),
+        }
     })
     .await
 }
