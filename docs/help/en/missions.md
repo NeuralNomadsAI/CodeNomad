@@ -103,7 +103,7 @@ Events at the beginning can launch a passage on each new occurrence; event-only 
 
 ### Counts and history {#scheduling-limits}
 
-**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to pick an eligible root conversation from the opened checkout; the Mission uses that conversation's Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work already in the selected conversation.
+**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to pick an eligible root conversation from the opened checkout; the Mission uses that conversation's Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work already in the selected conversation. Several Missions can use the same conversation: they work there one at a time. When a launch comes due while the previous one is still at work or paused, it waits for its end.
 
 You can ask an agent to prepare the schedule using its current root conversation. Passages wait for the conversation to be idle.
 

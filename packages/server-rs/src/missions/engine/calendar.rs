@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use codenomad_missions::{Look, Mission, Scheduled, Status, When};
+use codenomad_missions::{Look, Mission, Scheduled, When};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use tokio_util::sync::CancellationToken;
 
@@ -57,10 +57,6 @@ async fn consume(app: &Shared, record: &Record, mission: Mission, rule: Schedule
 async fn look(mission: &Mission, rule: &Scheduled) -> Look {
     if rule.rule.conditions.is_empty() {
         return Look::Changed { seen: vec![], event: None };
-    }
-    // Nothing would launch: what changed stays news for the next look.
-    if mission.status == Status::Running {
-        return Look::Unread;
     }
     let (mut seen, mut events) = (vec![], vec![]);
     for (index, condition) in rule.rule.conditions.iter().enumerate() {

@@ -30,7 +30,7 @@ pub enum TickOutcome {
     Fired,
     /// No condition changed.
     Waiting,
-    /// The Mission was already running.
+    /// This date had already launched it.
     Skipped,
     /// Its conditions could not be read.
     Unread,
@@ -62,14 +62,13 @@ impl Store {
         read(&self.db, mission)
     }
 
-    /// Rules to look at now, the oldest first.
+    /// Rules to look at now, the oldest first. One that comes due while its Mission works waits for the end of the pass.
     pub fn due(&self, now: i64) -> Result<Vec<(Mission, Scheduled)>> {
         let mut statement = self.db.prepare(&format!(
-            "{RULE} WHERE due <= ?1 AND mission IN (SELECT id FROM mission WHERE status IN (?2, ?3)) ORDER BY due, id"
+            "{RULE} WHERE due <= ?1 AND mission IN (SELECT id FROM mission WHERE status = ?2) ORDER BY due, id"
         ))?;
-        let active = params![now, tag(&Status::Idle)?, tag(&Status::Running)?];
         let rules = statement
-            .query_map(active, scheduled)?
+            .query_map(params![now, tag(&Status::Idle)?], scheduled)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rules
             .into_iter()
@@ -86,14 +85,11 @@ impl Store {
         let (Some(current), Some(at)) = (current, due.due) else {
             return Ok(None);
         };
-        let status = read_mission(&tx, &current.mission)?.status;
-        if !matches!(status, Status::Idle | Status::Running) {
+        if read_mission(&tx, &current.mission)?.status != Status::Idle {
             return Ok(None);
         }
         let mut pass = None;
         let (outcome, seen) = match look {
-            // What changed is still news at the next look.
-            _ if status == Status::Running => (TickOutcome::Skipped, None),
             Look::Unread => (TickOutcome::Unread, None),
             Look::Unchanged { seen } => (TickOutcome::Waiting, Some(seen)),
             Look::Changed { seen, event } => {
@@ -101,19 +97,14 @@ impl Store {
                     kind: "schedule".into(),
                     cause: Some(format!("{}@{at}", current.rule.id)),
                 };
-                match launch(
+                pass = launch(
                     &tx,
                     &current.mission,
                     &trigger,
                     Some(note(&current.rule, event)),
                     true,
                     now,
-                ) {
-                    Ok(opened) => pass = opened,
-                    // Another Mission runs in the same conversation.
-                    Err(Error::Conflict(_)) => {}
-                    Err(err) => return Err(err),
-                }
+                )?;
                 match pass {
                     Some(_) => (TickOutcome::Fired, Some(seen)),
                     None => (TickOutcome::Skipped, None),
@@ -133,8 +124,7 @@ impl Store {
                 pass.map(|pass| pass.id)
             ],
         )?;
-        if status == Status::Idle && outcome != TickOutcome::Fired && !alive(&tx, &current.mission)?
-        {
+        if outcome != TickOutcome::Fired && !alive(&tx, &current.mission)? {
             set_status(
                 &tx,
                 &current.mission,

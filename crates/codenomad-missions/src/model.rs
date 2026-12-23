@@ -187,6 +187,8 @@ pub struct Running {
     pub failures: i64,
     /// Only its sub-Missions can move it on.
     pub waits: bool,
+    /// No other Mission gave its conversation a turn since its own.
+    pub own: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

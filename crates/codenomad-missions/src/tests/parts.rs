@@ -132,8 +132,8 @@ fn a_mission_takes_its_sub_missions_along() {
     }
     assert_eq!(store.halts().unwrap().len(), 2);
 
-    // Launched again on its own, it must not be interrupted for the earlier stop. Neither must another Mission that
-    // took over its conversation.
+    // Launched again on its own, it must not be interrupted for the earlier stop. Neither must another Mission once it
+    // works in its conversation.
     store.open_pass(&a, &manual(), 9).unwrap().unwrap();
     assert_eq!(store.halts().unwrap().len(), 1);
     let new = NewMission {
@@ -141,7 +141,9 @@ fn a_mission_takes_its_sub_missions_along() {
         ..Default::default()
     };
     let other = store.create(&new, 10).unwrap();
-    store.open_pass(&other.id, &manual(), 10).unwrap().unwrap();
+    let other = store.open_pass(&other.id, &manual(), 10).unwrap().unwrap();
+    assert_eq!(store.halts().unwrap().len(), 1);
+    store.prepare_opening(&other.id, "ses_b", "s", 11).unwrap();
     assert!(store.halts().unwrap().is_empty());
 }
 
@@ -280,7 +282,94 @@ fn a_mission_joins_and_leaves_a_plan() {
 
     // Deleting one that runs gives its parent an answer.
     let removed = store.remove(&a, 10).unwrap();
-    assert!(removed[0].0.id == a && !removed[0].1);
+    assert!(removed[0].mission.id == a && !removed[0].made);
     assert_eq!(keys(&plan(&store)), ["b", "c"]);
     assert_eq!(store.remove(&mission.id, 11).unwrap().len(), 2);
+}
+
+/// The user can give several Missions to one conversation: they take turns there, and none stops the work of another.
+#[test]
+fn missions_take_turns_in_one_conversation() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mut launch = |store: &mut Store, at: i64| {
+        let mission = store.create(&new, at).unwrap().id;
+        let pass = store
+            .open_pass(&mission, &manual(), at)
+            .unwrap()
+            .unwrap()
+            .id;
+        (mission, pass)
+    };
+    let (first, one) = launch(&mut store, 1);
+    let (second, two) = launch(&mut store, 2);
+    let turn = |store: &Store| {
+        let mut running = store.running().unwrap();
+        running.retain(|run| run.session.as_deref() == Some("ses_1"));
+        assert_eq!(running.len(), 1);
+        running.remove(0)
+    };
+    let agent = |store: &Store| store.coordinated("ses_1").unwrap().0.id;
+    assert_eq!(turn(&store).mission, first);
+    let opening = store.prepare_opening(&one, "ses_1", "s1", 3).unwrap();
+    store.confirm_turn(&opening.message, 3).unwrap();
+    assert!(store.at_work(&one).unwrap());
+    assert!(
+        !store.at_work(&two).unwrap(),
+        "Pausing the one that waits leaves the other at work"
+    );
+
+    // The agent still finishes what it does for the first one when the second gets its turn.
+    store.pause(&one, PauseReason::User, None, 4).unwrap();
+    assert_eq!(turn(&store).mission, second);
+    assert_eq!(agent(&store), first);
+    let opening = store.prepare_opening(&two, "ses_1", "s2", 5).unwrap();
+    store.confirm_turn(&opening.message, 5).unwrap();
+    assert_eq!(agent(&store), second);
+    // Resumed in the middle of the work of another, it waits in its turn, and that work stays the one to interrupt.
+    store.resume(&one, Some(&owed("s2", "Go")), 6).unwrap();
+    assert_eq!(turn(&store).mission, second);
+    assert!(store.at_work(&two).unwrap() && !store.at_work(&one).unwrap());
+    let finish = json!({ "outcome": "completed", "summary": "TWO" });
+    try_call(&mut store, "ses_1", "finish", finish.clone(), 7).unwrap();
+    assert_eq!(store.mission(&second).unwrap().status, Status::Completed);
+    // Repeating the call, for a lost answer, does not end the next one.
+    assert!(try_call(&mut store, "ses_1", "finish", finish, 7).is_err());
+    let next = turn(&store);
+    assert_eq!((&next.mission, next.own), (&first, false));
+    let mut seen = idle("s3", false);
+    seen.stop.as_mut().unwrap().ending = Ending::Interrupted;
+    seen.stop_again = seen.stop.clone();
+    assert_eq!(next_move(None, &next, &seen), Move::Continue);
+    assert_eq!(
+        next_move(None, &Running { own: true, ..next }, &seen),
+        Move::Pause(PauseReason::Interrupted)
+    );
+    store.prepare_turn(&one, &owed("s3", "Go"), 8).unwrap();
+    assert_eq!(agent(&store), first);
+
+    // While a Mission only waits for its part, another works there, and keeps the conversation when the part ends.
+    let part = json!({ "set": [{ "key": "p", "title": "P", "brief": "P", "playbook": "debug" }] });
+    try_call(&mut store, "ses_1", "plan", part, 9).unwrap();
+    try_call(&mut store, "ses_1", "start", json!({ "step": "p" }), 9).unwrap();
+    store.prepare_turn(&one, &owed("s4", "Go"), 10).unwrap();
+    let (third, three) = launch(&mut store, 11);
+    assert_eq!(turn(&store).mission, third);
+    store.prepare_opening(&three, "ses_1", "s5", 12).unwrap();
+    let part = store.running().unwrap().into_iter();
+    let part = part
+        .map(|run| run.pass)
+        .find(|pass| *pass != three)
+        .unwrap();
+    store
+        .close_pass(&part, PassOutcome::Completed, "", Status::Completed, 13)
+        .unwrap();
+    assert_eq!(turn(&store).mission, third);
+    store.stop(&third, 14).unwrap();
+    assert_eq!(turn(&store).mission, first);
+    let removed = store.remove(&second, 9).unwrap();
+    assert!(!removed[0].at_work);
 }

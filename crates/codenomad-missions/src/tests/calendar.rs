@@ -44,18 +44,23 @@ fn a_calendar_launches_each_date_once() {
         .unwrap();
     assert!(opening.text.contains("EVENT"));
 
-    // Still running at the next date: that date is skipped, and what changed stays news.
-    let fourth = due(&store, 4 * HOUR);
-    let outcome = store.tick(&fourth, changed(3), 4 * HOUR).unwrap();
-    assert_eq!(outcome, Some(TickOutcome::Skipped));
-    assert_eq!(store.calendar(&mission.id).unwrap()[0].seen, [json!(2)]);
+    // Still running at the next dates: they wait for its end, then count once.
+    assert!(store.due(5 * HOUR).unwrap().is_empty());
+    assert_eq!(store.tick(&third, changed(3), 5 * HOUR).unwrap(), None);
     store
-        .close_pass(&pass.id, PassOutcome::Failed, "", Status::Failed, 4 * HOUR)
+        .close_pass(&pass.id, PassOutcome::Failed, "", Status::Failed, 5 * HOUR)
         .unwrap();
     assert_eq!(store.mission(&mission.id).unwrap().status, Status::Idle);
+    let late = due(&store, 5 * HOUR);
+    assert_eq!(late.due, Some(4 * HOUR));
+    let seen = vec![json!(3)];
+    store
+        .tick(&late, Look::Unchanged { seen }, 5 * HOUR)
+        .unwrap();
+    assert!(store.due(5 * HOUR).unwrap().is_empty());
 
     // Suspended for days: nothing is due, then only the next date.
-    store.suspend(&mission.id, true, 4 * HOUR).unwrap();
+    store.suspend(&mission.id, true, 5 * HOUR).unwrap();
     assert!(store.due(90 * HOUR).unwrap().is_empty());
     store.suspend(&mission.id, false, 90 * HOUR).unwrap();
     assert!(store.due(90 * HOUR).unwrap().is_empty());

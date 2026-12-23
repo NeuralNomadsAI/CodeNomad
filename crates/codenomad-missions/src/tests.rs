@@ -727,11 +727,6 @@ fn only_the_coordinator_of_a_running_mission_changes_it() {
     };
     let mission = store.create(&new, 1).unwrap();
     let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
-    let other = store.create(&new, 1).unwrap();
-    assert!(matches!(
-        store.open_pass(&other.id, &manual(), 3),
-        Err(Error::Conflict(_))
-    ));
 
     let read = || Action::Read { step: None };
     let finish = || {
@@ -930,6 +925,7 @@ fn run(stalled: i64) -> Running {
         stalled,
         failures: 0,
         waits: false,
+        own: true,
     }
 }
 

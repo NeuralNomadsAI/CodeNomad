@@ -45,7 +45,7 @@ if (!step) {
 }
 if (step.state === "running") return "OK waiting"
 return "OK " + (await tools.missions.finish({ outcome: "completed", summary: step.attempt.summary })).status`
-const codes = { WORK: work, CLOSED: work, PARENT: parent, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
+const codes = { WORK: work, CLOSED: work, PARENT: parent, SHARE: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "S" })).status`, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
 let killedCall = false, toolCalls = 0, toolErrors = 0, lastToolError = ""
 
 await withCodenomadRs({
@@ -67,7 +67,7 @@ await withCodenomadRs({
       response.end('{"error":{"message":"fixture failure","type":"fixture_error"}}')
       return
     }
-    if (mode === "PART" && calls.get(mode) === 1) {
+    if (["PART", "SHARE"].includes(mode) && calls.get(mode) === 1) {
       await new Promise(resolve => response.once("close", resolve))
       return { role: "assistant", content: "" }
     }
@@ -105,10 +105,11 @@ await withCodenomadRs({
     assert(reply.ok, `${method} ${route}: ${reply.status} ${answer}`)
     return JSON.parse(answer)
   }
-  const start = async mode => {
-    const body = { title: mode, objective: `MODE_${mode}_END`, profiles: { coordinator: { model } }, start: true, requestId: `req-${mode}` }
+  const start = async (mode, title = mode, session) => {
+    const body = { title, objective: `MODE_${mode}_END`, profiles: { coordinator: { model } }, start: true, requestId: `req-${title}`,
+      ...(session && { coordinatorSessionId: session }) }
     const created = await call("POST", "", body)
-    ids[mode] = created.missionID
+    ids[title] = created.missionID
     return created.coordinatorSessionId
   }
   const read = async mode => (await call("GET", `/v3/${ids[mode]}`)).mission
@@ -229,6 +230,24 @@ await withCodenomadRs({
   assert(parentTurns <= 3, `${parentTurns} turns for the parent`)
   assert.equal((await turns(part.session)).length, 2)
   console.log("PASS a sub-Mission pauses and resumes with its parent, then gives it its result")
+
+  // The second one waits while the first works, and touches nothing of it.
+  const shared = await start("SHARE", "ONE")
+  await until(() => calls.get("SHARE"), "the work of the first Mission", 30_000, fixture.signal)
+  await start("SHARE", "TWO", shared)
+  await control("TWO", "pause")
+  await control("TWO", "resume")
+  await delay(7_000, undefined, { signal: fixture.signal })
+  assert(shared in await active(), "Pausing the Mission that waits leaves the other at work")
+  assert.equal((await turns(shared)).length, 1, "One Mission at a time")
+  await control("ONE", "pause")
+  await until(() => statusOf(ids.TWO) === "completed", "the end of the second Mission", 60_000, fixture.signal)
+  assert.deepEqual([statusOf(ids.ONE), paused("ONE")], ["paused", "user"])
+  assert((await instructions(shared)).includes("missions"), "The first Mission is still open")
+  await control("ONE", "resume")
+  await until(() => statusOf(ids.ONE) === "completed", "the end of the first Mission", 60_000, fixture.signal)
+  assert.deepEqual((await turns(shared)).map(turn => turn.metadata?.missionID), [ids.ONE, ids.TWO, ids.ONE])
+  console.log("PASS two Missions take turns in one conversation")
 
   await start("CLOSED")
   await until(() => calls.get("CLOSED"), "the model call", 30_000, fixture.signal)
