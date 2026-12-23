@@ -315,7 +315,7 @@ fn seed_default(conn: &Connection, root_str: &str) {
 }
 
 #[tokio::test]
-async fn active_filter_never_takes_native_path_while_unfiltered_window_and_preview_do() {
+async fn windows_filtered_or_not_and_previews_are_answered_natively() {
     let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
     let h =
         RouteHarness::start("filter-and-native", seed_default, vec![SessionReply { updated: 200, revert: None }]).await;
@@ -369,8 +369,10 @@ async fn active_filter_never_takes_native_path_while_unfiltered_window_and_previ
         .await
         .unwrap();
     assert_eq!(filt_resp["status"], "window");
-    assert_eq!(filt_resp["messages"][0]["text"], "from-plugin-filtered");
-    assert_eq!(h.state.filtered_rpc_calls.load(Relaxed), 1);
+    assert_eq!(filt_resp["userFiles"], "reference-v1");
+    assert_eq!(filt_resp["messages"][1]["content"], json!([{ "type": "text", "text": "native reply" }]));
+    assert_eq!(filt_resp["messages"][1]["hiddenTechnicalAfter"], 1);
+    assert_eq!(h.state.filtered_rpc_calls.load(Relaxed), 0);
     assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
 }
 

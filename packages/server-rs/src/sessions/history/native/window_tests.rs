@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const BASE_DDL: &str = "
+pub(super) const BASE_DDL: &str = "
 CREATE TABLE session_v2(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT,
   directory TEXT NOT NULL, revert TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL
@@ -30,7 +30,7 @@ CREATE TABLE session_message(
 CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
 ";
 
-const SPLIT_DDL: &str = "
+pub(super) const SPLIT_DDL: &str = "
 CREATE TABLE session_part(
   message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
   type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
@@ -77,7 +77,7 @@ fn read_window(
     split: bool,
     blobs_dir: Option<&Path>,
 ) -> Result<Value, ReadError> {
-    let req = WindowRequest { session_id: session_id.into(), target, reference_files };
+    let req = WindowRequest { session_id: session_id.into(), target, reference_files, filter: None };
     let bytes = read_window_in_tx(conn, &req, boundary, split, blobs_dir, &|| false)?;
     Ok(serde_json::from_slice(&bytes).unwrap())
 }

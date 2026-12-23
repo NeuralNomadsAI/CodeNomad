@@ -1,8 +1,7 @@
-//! Unfiltered window row selection, `reference-v1` raw-budget trimming, bounded single-message
+//! Window row selection by position, `reference-v1` raw-budget trimming, bounded single-message
 //! JSON deserialization, and split-storage reconstruction mirroring `navigation-store/scan.ts`
 //! and `message-storage.ts`.
 use super::{
-    parse_fields::is_outline_space,
     project::ReadError,
     storage::{MAX_PARTS, MAX_SAFE_INTEGER, MESSAGE_LIMIT, USER_WINDOW_INPUT},
     window::{NavigationTarget, WINDOW_BYTES},
@@ -112,138 +111,6 @@ pub(super) fn parse_bounded_value(raw: &str, remaining_budget: &mut usize) -> Re
     }
 }
 
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
-}
-
-#[derive(Default)]
-struct MarkerRuns {
-    t: usize,
-    r: usize,
-    x: usize,
-    previous: u8,
-}
-
-impl MarkerRuns {
-    fn advance(&mut self, kind: u8) -> usize {
-        let starts = kind == b'X' || kind != self.previous;
-        self.previous = kind;
-        let count = match kind {
-            b'T' => {
-                if starts {
-                    self.t += 1;
-                }
-                self.t
-            }
-            b'R' => {
-                if starts {
-                    self.r += 1;
-                }
-                self.r
-            }
-            _ => {
-                if starts {
-                    self.x += 1;
-                }
-                self.x
-            }
-        };
-        count - 1
-    }
-}
-
-/// Mirrors `stripHiddenAssistantParts(data, undefined)` in `navigation-store/filter.ts`:
-/// strips server-owned projection keys on every assistant message, and on completed assistant
-/// messages strips `synthetic`/`ignored` text parts while annotating kept parts after the first
-/// omission with `partIndex` and run/tool ordinals. Returns `true` when `content` was rewritten.
-pub(super) fn strip_hidden_assistant_parts_unfiltered(obj: &mut Map<String, Value>) -> bool {
-    obj.remove("hiddenTechnicalAfter");
-    obj.remove("separatedAnswer");
-    obj.remove("priorTurnComplete");
-    obj.remove("continuationPartIndex");
-
-    let completed =
-        obj.get("time").and_then(Value::as_object).and_then(|t| t.get("completed")).is_some_and(|v| !v.is_null());
-    if !completed {
-        return false;
-    }
-    let has_hidden = obj.get("content").and_then(Value::as_array).is_some_and(|parts| {
-        parts.iter().any(|item| {
-            item.as_object().is_some_and(|p| {
-                p.get("type").and_then(Value::as_str) == Some("text")
-                    && (js_truthy(p.get("synthetic")) || js_truthy(p.get("ignored")))
-            })
-        })
-    });
-    if !has_hidden {
-        return false;
-    }
-    let Some(Value::Array(parts)) = obj.remove("content") else {
-        return false;
-    };
-    let mut runs = MarkerRuns::default();
-    let mut stripped = false;
-    let mut kept = Vec::with_capacity(parts.len());
-    for (i, item) in parts.into_iter().enumerate() {
-        let Value::Object(mut part) = item else {
-            kept.push(item);
-            continue;
-        };
-        match part.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                if js_truthy(part.get("synthetic")) || js_truthy(part.get("ignored")) {
-                    stripped = true;
-                    continue;
-                }
-                let visible =
-                    part.get("text").and_then(Value::as_str).is_some_and(|s| s.chars().any(|c| !is_outline_space(c)));
-                let ord = visible.then(|| runs.advance(b'T'));
-                if stripped {
-                    part.insert("partIndex".into(), Value::from(i));
-                    if let Some(o) = ord {
-                        part.insert("textRunOrdinal".into(), Value::from(o));
-                    }
-                }
-                kept.push(Value::Object(part));
-            }
-            Some("reasoning") => {
-                let visible =
-                    part.get("text").and_then(Value::as_str).is_some_and(|s| s.chars().any(|c| !is_outline_space(c)));
-                let ord = visible.then(|| runs.advance(b'R'));
-                if stripped {
-                    part.insert("partIndex".into(), Value::from(i));
-                    if let Some(o) = ord {
-                        part.insert("reasoningRunOrdinal".into(), Value::from(o));
-                    }
-                }
-                kept.push(Value::Object(part));
-            }
-            Some("tool") => {
-                let ord = runs.advance(b'X');
-                if stripped {
-                    part.insert("partIndex".into(), Value::from(i));
-                    part.insert("toolOrdinal".into(), Value::from(ord));
-                }
-                kept.push(Value::Object(part));
-            }
-            _ => {
-                if stripped {
-                    part.insert("partIndex".into(), Value::from(i));
-                }
-                kept.push(Value::Object(part));
-            }
-        }
-    }
-    obj.insert("content".into(), Value::Array(kept));
-    stripped
-}
-
 const MESSAGE_BYTES: usize = MESSAGE_LIMIT as usize;
 
 #[derive(Clone)]
@@ -254,7 +121,7 @@ pub(super) struct SelectedRow {
     pub(super) bytes: i64,
 }
 
-fn bytes_expr(split: bool) -> String {
+pub(super) fn bytes_expr(split: bool) -> String {
     if !split {
         "length(CAST(data AS BLOB))".into()
     } else {
@@ -342,19 +209,22 @@ pub(super) fn select_side(
     Ok(ScanStatus::Ok(out))
 }
 
+/// `cost` is what a row takes from `USER_WINDOW_INPUT`.
 pub(super) fn trim_reference_budget(
     rows: Vec<SelectedRow>,
     target: &NavigationTarget,
     sequence: Option<i64>,
+    cost: &dyn Fn(&SelectedRow) -> i64,
 ) -> Result<Vec<SelectedRow>, &'static str> {
     let mut budget = USER_WINDOW_INPUT;
     let mut take = |iter: &mut dyn Iterator<Item = &SelectedRow>| -> Vec<SelectedRow> {
         let mut kept = Vec::new();
         for row in iter {
-            if row.bytes > budget {
+            let bytes = cost(row);
+            if bytes > budget {
                 break;
             }
-            budget -= row.bytes;
+            budget -= bytes;
             kept.push(row.clone());
         }
         kept
