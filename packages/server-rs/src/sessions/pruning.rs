@@ -7,7 +7,7 @@ mod contract;
 #[path = "pruning_panel.rs"]
 mod panel;
 
-pub(crate) use panel::{panel_images_lookup, panel_method, panel_session_directory};
+pub(crate) use panel::{location_project, panel_images_lookup, panel_method, panel_session_directory};
 
 use std::{
     path::PathBuf,

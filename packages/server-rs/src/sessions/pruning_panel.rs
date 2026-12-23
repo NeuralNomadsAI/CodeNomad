@@ -51,7 +51,7 @@ pub(crate) async fn panel_method(
         && output["created"] == true
     {
         let created_id = output["sessionID"].as_str().filter(|id| opencode::valid_id(id)).ok_or(())?;
-        let project = panel_location_project(app, endpoint, &directory, timeout).await?;
+        let project = location_project(app, endpoint, &directory, timeout).await?;
         crate::sessions::permission_mode::confirm_root(
             app,
             endpoint,
@@ -68,7 +68,8 @@ pub(crate) async fn panel_method(
     Ok(output)
 }
 
-async fn panel_location_project(
+/// The project OpenCode itself gives `directory`.
+pub(crate) async fn location_project(
     app: &App,
     endpoint: &Endpoint,
     directory: &str,
@@ -89,7 +90,8 @@ async fn panel_location_project(
         return Err(());
     }
     let body: Value = serde_json::from_slice(&opencode::read_bytes(response, 128 * 1024).await?).map_err(|_| ())?;
-    if body["directory"].as_str() != Some(directory) {
+    // An OpenCode workspace is another place, even at the same path.
+    if body["directory"].as_str() != Some(directory) || !body["workspaceID"].is_null() {
         return Err(());
     }
     body["project"]["id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or(())
