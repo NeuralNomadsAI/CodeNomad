@@ -29,7 +29,7 @@ Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer
 
 ## Lancer au démarrage {#login-start}
 
-Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de démarrer le serveur CodeNomad (et OpenCode) en arrière-plan à l’ouverture de session, même lorsque la fenêtre CodeNomad est fermée. L’option est désactivée par défaut, prend effet à la prochaine ouverture de session et s’applique à votre compte sur la machine exécutant le serveur CodeNomad. Une mise à jour de CodeNomad actualise l’enregistrement automatiquement.
+Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de démarrer le serveur CodeNomad (et OpenCode) en arrière-plan à l’ouverture de session, même lorsque la fenêtre CodeNomad est fermée. L’option est désactivée par défaut, prend effet à la prochaine ouverture de session et s’applique à votre compte sur la machine exécutant le serveur CodeNomad. Une mise à jour de CodeNomad actualise l’enregistrement automatiquement. Sur un [serveur autonome](server.md), seul OpenCode démarre, et Windows ne le relance pas après un plantage.
 
 | Système | Ce qui démarre CodeNomad | Après un plantage |
 | --- | --- | --- |

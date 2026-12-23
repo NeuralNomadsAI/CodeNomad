@@ -29,7 +29,7 @@
 
 ## 开机时启动 {#login-start}
 
-在 **设置 → OpenCode** 中，开启 **开机时启动** 后，即使 CodeNomad 窗口已关闭，操作系统也会在你登录时于后台启动 CodeNomad 服务器（及 OpenCode）。该选项默认关闭，在下次登录时生效，仅作用于运行 CodeNomad 服务器的计算机上的当前账户。更新 CodeNomad 时会自动刷新注册信息。
+在 **设置 → OpenCode** 中，开启 **开机时启动** 后，即使 CodeNomad 窗口已关闭，操作系统也会在你登录时于后台启动 CodeNomad 服务器（及 OpenCode）。该选项默认关闭，在下次登录时生效，仅作用于运行 CodeNomad 服务器的计算机上的当前账户。更新 CodeNomad 时会自动刷新注册信息。在[独立服务器](server.md)上，仅启动 OpenCode，且 Windows 不会在其崩溃后重新启动它。
 
 | 系统 | 启动 CodeNomad 的方式 | 崩溃后 |
 | --- | --- | --- |

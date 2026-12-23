@@ -29,7 +29,7 @@ Closing a project tab detaches it immediately and CodeNomad tries to delete its 
 
 ## Launch at startup {#login-start}
 
-In **Settings → OpenCode**, **Launch at startup** has your operating system start the CodeNomad server (and OpenCode) in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. Updating CodeNomad refreshes the registration automatically.
+In **Settings → OpenCode**, **Launch at startup** has your operating system start the CodeNomad server (and OpenCode) in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. Updating CodeNomad refreshes the registration automatically. On a [standalone server](server.md), it starts only OpenCode, which Windows does not restart after a crash.
 
 | System | What starts CodeNomad | After a crash |
 | --- | --- | --- |
