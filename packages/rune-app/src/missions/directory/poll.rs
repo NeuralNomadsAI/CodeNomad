@@ -283,7 +283,7 @@ impl Panel {
 
     fn poll_task_lookups(&mut self) -> bool {
         // Resolve or dispatch pending off-page task lookups AFTER detail.poll() so a lookup queued
-        // behind Refresh/More/Attention starts in the same cycle once detail settles.
+        // behind Refresh/More starts in the same cycle once detail settles.
         let mut changed = false;
         let mut started_lookup = false;
         if let Some((mid, tkey)) = self
