@@ -94,7 +94,8 @@ object VoiceAudio {
     /** Android silences a recorder while another application records. */
     private val recordings = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
-            silenced = Build.VERSION.SDK_INT >= 29 &&
+            // One queued before the call ended must not pause what comes next.
+            silenced = inCall && Build.VERSION.SDK_INT >= 29 &&
                 configs.any { it.clientAudioSessionId == recordingSession && it.isClientSilenced }
         }
     }
@@ -241,6 +242,8 @@ object VoiceAudio {
             audio.unregisterAudioRecordingCallback(recordings)
             unroute()
             audio.mode = AudioManager.MODE_NORMAL
+            focusAway = false
+            silenced = false
         }
         audio.abandonAudioFocusRequest(microphoneFocus)
         0
