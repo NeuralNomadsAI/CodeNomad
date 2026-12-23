@@ -15,9 +15,44 @@ mod platform;
 #[path = "login_start_posix.rs"]
 mod platform;
 
-const DESCRIPTION: &str = "CodeNomad: start OpenCode at login";
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub(super) struct Spec {
+    pub description: &'static str,
+    pub task_name: &'static str,
+    pub launcher_dir: &'static str,
+    pub launcher_name: &'static str,
+    pub macos_label: &'static str,
+    pub systemd_unit: &'static str,
+    pub supervise: bool,
+    pub condition_path_exists: bool,
+}
+
+const OPENCODE_SPEC: Spec = Spec {
+    description: "CodeNomad: start OpenCode at login",
+    task_name: "CodeNomad-OpenCode-Login",
+    launcher_dir: "CodeNomadOpenCodeLogin",
+    launcher_name: "opencode-login-launcher.exe",
+    macos_label: "org.codenomad.opencode-login",
+    systemd_unit: "codenomad-opencode-login.service",
+    supervise: false,
+    condition_path_exists: false,
+};
+
+const SERVER_SPEC: Spec = Spec {
+    description: "CodeNomad: start CodeNomad server at login",
+    task_name: "CodeNomad-Server-Login",
+    launcher_dir: "CodeNomadServerLogin",
+    launcher_name: "server-login-launcher.exe",
+    macos_label: "org.codenomad.server-login",
+    systemd_unit: "codenomad-server-login.service",
+    supervise: true,
+    condition_path_exists: true,
+};
+
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+#[derive(Clone)]
 struct Launch {
     command: String,
     args: Vec<String>,
@@ -88,12 +123,149 @@ fn status(on: bool) -> Json<Value> {
     Json(json!({"state":if on { "on" } else { "off" }}))
 }
 
-fn host_owner() -> Option<platform::Owner> {
-    if cfg!(test) || crate::bench::isolated_opencode() { None } else { platform::Owner::host() }
+fn host_owner(spec: Spec) -> Option<platform::Owner> {
+    if cfg!(test) || crate::bench::isolated_opencode() { None } else { platform::Owner::host_for(spec) }
+}
+
+fn server_launch_for(command: &str) -> Launch {
+    Launch {
+        command: command.to_owned(),
+        args: vec![
+            "serve".into(),
+            "--desktop-daemon".into(),
+            "--host-from-config".into(),
+            "--start-opencode-on-boot".into(),
+            "--unrestricted-root".into(),
+            "--https".into(),
+            "true".into(),
+            "--http".into(),
+            "true".into(),
+        ],
+    }
+}
+
+fn is_appimage_exe(
+    exe: &std::path::Path,
+    appimage_env: Option<&std::ffi::OsStr>,
+    appdir_env: Option<&std::ffi::OsStr>,
+) -> bool {
+    if appimage_env.is_some_and(|v| !v.is_empty()) {
+        return true;
+    }
+    if let Some(dir) = appdir_env.filter(|v| !v.is_empty())
+        && exe.starts_with(std::path::Path::new(dir))
+    {
+        return true;
+    }
+    exe.to_string_lossy().starts_with("/tmp/.mount_")
+}
+
+fn stage_linux_appimage_binary(
+    exe: &std::path::Path,
+    xdg_data_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Result<std::path::PathBuf, Failure> {
+    use std::{io::Write, path::PathBuf};
+    let base = match xdg_data_home.filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute()) {
+        Some(dir) => dir,
+        None => {
+            let home =
+                home.filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute()).ok_or(Failure::Failed)?;
+            home.join(".local").join("share")
+        }
+    };
+    let bin_dir = base.join("CodeNomad").join("bin");
+    std::fs::create_dir_all(&bin_dir).map_err(|_| Failure::Failed)?;
+    let target = bin_dir.join("codenomad-rs");
+    if let Ok(meta) = std::fs::symlink_metadata(&target)
+        && (!meta.is_file() || meta.file_type().is_symlink())
+    {
+        return Err(Failure::Failed);
+    }
+    let bytes = std::fs::read(exe).map_err(|_| Failure::Failed)?;
+    if std::fs::read(&target).ok().as_deref() != Some(bytes.as_slice()) {
+        let temporary = bin_dir.join(format!(".codenomad-rs.{}.tmp", uuid::Uuid::new_v4()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o700);
+        }
+        let mut file = options.open(&temporary).map_err(|_| Failure::Failed)?;
+        let res = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        let res = res.and_then(|_| std::fs::rename(&temporary, &target));
+        if res.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(Failure::Failed);
+        }
+    }
+    Ok(target)
+}
+
+fn server_launch() -> Result<Launch, Failure> {
+    let exe = std::env::current_exe().map_err(|_| Failure::Failed)?;
+    let path = if cfg!(target_os = "linux")
+        && is_appimage_exe(&exe, std::env::var_os("APPIMAGE").as_deref(), std::env::var_os("APPDIR").as_deref())
+    {
+        stage_linux_appimage_binary(
+            &exe,
+            std::env::var_os("XDG_DATA_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )?
+    } else {
+        exe
+    };
+    if !path.is_absolute()
+        || (cfg!(windows) && !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+        || !path.is_file()
+    {
+        return Err(Failure::Unsupported);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !path.metadata().is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0) {
+            return Err(Failure::Unsupported);
+        }
+    }
+    let command = path.to_str().ok_or(Failure::Unsupported)?;
+    Ok(server_launch_for(command))
+}
+
+pub(super) trait LoginOwner {
+    async fn is_installed(&self) -> Result<bool, Failure>;
+    async fn install_launch(&self, launch: &Launch) -> Result<(), Failure>;
+    async fn remove_owned(&self) -> Result<(), Failure>;
+}
+
+async fn migrate_owners<O: LoginOwner>(legacy: &O, server: &O, build_launch: impl FnOnce() -> Result<Launch, Failure>) {
+    if server.is_installed().await == Ok(true) {
+        if legacy.is_installed().await == Ok(true) {
+            let _ = legacy.remove_owned().await;
+        }
+        return;
+    }
+    if legacy.is_installed().await != Ok(true) {
+        return;
+    }
+    let Ok(launch) = build_launch() else { return };
+    if server.install_launch(&launch).await.is_ok() {
+        let _ = legacy.remove_owned().await;
+    }
 }
 
 pub(super) async fn read() -> Result<Json<Value>, Error> {
-    let Some(owner) = host_owner() else { return Ok(Json(json!({"state":"unavailable"}))) };
+    if crate::config::desktop_daemon() {
+        let Some(server) = host_owner(SERVER_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
+        let _guard = SERIAL.lock().await;
+        if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+            migrate_owners(&legacy, &server, server_launch).await;
+        }
+        return Ok(status(server.installed().await?));
+    }
+    let Some(owner) = host_owner(OPENCODE_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
     let _guard = SERIAL.lock().await;
     Ok(status(owner.installed().await?))
 }
@@ -113,7 +285,28 @@ pub(super) async fn set(
     if !app.auth.human(&principal) {
         return Err(error(Status::UNAUTHORIZED, "login-start-human-required"));
     }
-    let owner = host_owner().ok_or(Failure::Unavailable)?;
+    if crate::config::desktop_daemon() {
+        let server = host_owner(SERVER_SPEC).ok_or(Failure::Unavailable)?;
+        let _guard = SERIAL.lock().await;
+        principal.live()?;
+        if input.enabled {
+            server.install(&server_launch()?).await?;
+            if let Some(legacy) = host_owner(OPENCODE_SPEC)
+                && legacy.installed().await == Ok(true)
+            {
+                let _ = legacy.remove().await;
+            }
+        } else {
+            server.remove().await?;
+            if let Some(legacy) = host_owner(OPENCODE_SPEC)
+                && legacy.installed().await == Ok(true)
+            {
+                let _ = legacy.remove().await;
+            }
+        }
+        return Ok(status(server.installed().await?));
+    }
+    let owner = host_owner(OPENCODE_SPEC).ok_or(Failure::Unavailable)?;
     let _guard = SERIAL.lock().await;
     principal.live()?;
     if input.enabled {
@@ -126,7 +319,22 @@ pub(super) async fn set(
 }
 
 pub(crate) fn refresh(app: &Shared) {
-    let Some(owner) = host_owner() else { return };
+    if crate::config::desktop_daemon() {
+        let Some(server) = host_owner(SERVER_SPEC) else { return };
+        tokio::spawn(async move {
+            let _guard = SERIAL.lock().await;
+            if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                migrate_owners(&legacy, &server, server_launch).await;
+            }
+            if server.installed().await == Ok(true)
+                && let Ok(launch) = server_launch()
+            {
+                let _ = server.install(&launch).await;
+            }
+        });
+        return;
+    }
+    let Some(owner) = host_owner(OPENCODE_SPEC) else { return };
     let app = app.clone();
     tokio::spawn(async move {
         let _guard = SERIAL.lock().await;
@@ -223,6 +431,53 @@ mod selection_tests {
 
         let _ = std::fs::remove_dir_all(&data);
     }
+
+    #[test]
+    fn appimage_detection_and_binary_staging_copy_and_update_atomically() {
+        use std::ffi::OsStr;
+        assert!(is_appimage_exe(
+            std::path::Path::new("/usr/bin/codenomad-rs"),
+            Some(OsStr::new("/home/u/CodeNomad.AppImage")),
+            None,
+        ));
+        assert!(is_appimage_exe(std::path::Path::new("/tmp/.mount_CodeNomad123/usr/bin/codenomad-rs"), None, None,));
+        assert!(is_appimage_exe(
+            std::path::Path::new("/opt/mount/usr/bin/codenomad-rs"),
+            None,
+            Some(OsStr::new("/opt/mount")),
+        ));
+        assert!(!is_appimage_exe(std::path::Path::new("/usr/bin/codenomad-rs"), None, None));
+
+        let root = crate::shared::test_dir("login-start-appimage");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("source-bin");
+        let xdg = root.join("xdg-data");
+        std::fs::write(&source, b"version-1").unwrap();
+
+        let staged = stage_linux_appimage_binary(&source, Some(xdg.as_os_str()), None).unwrap();
+        assert_eq!(staged, xdg.join("CodeNomad").join("bin").join("codenomad-rs"));
+        assert_eq!(std::fs::read(&staged).unwrap(), b"version-1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&staged).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+
+        // Identical bytes are a no-op; updated bytes atomically replace the staged binary.
+        let staged_same = stage_linux_appimage_binary(&source, Some(xdg.as_os_str()), None).unwrap();
+        assert_eq!(staged_same, staged);
+        std::fs::write(&source, b"version-2").unwrap();
+        let staged_updated = stage_linux_appimage_binary(&source, Some(xdg.as_os_str()), None).unwrap();
+        assert_eq!(staged_updated, staged);
+        assert_eq!(std::fs::read(&staged).unwrap(), b"version-2");
+
+        // Fallback to HOME/.local/share when XDG_DATA_HOME is absent.
+        let home = root.join("home");
+        let staged_home = stage_linux_appimage_binary(&source, None, Some(home.as_os_str())).unwrap();
+        assert_eq!(staged_home, home.join(".local").join("share").join("CodeNomad").join("bin").join("codenomad-rs"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]
@@ -231,7 +486,8 @@ mod host_owner_tests {
 
     #[tokio::test]
     async fn test_builds_never_touch_the_host_login_unit() {
-        assert!(host_owner().is_none());
+        assert!(host_owner(OPENCODE_SPEC).is_none());
+        assert!(host_owner(SERVER_SPEC).is_none());
         let Json(state) = read().await.unwrap();
         assert_eq!(state, json!({"state":"unavailable"}));
     }

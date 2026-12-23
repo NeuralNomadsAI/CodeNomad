@@ -1,23 +1,26 @@
-use super::{DESCRIPTION, Failure, Launch, command, install_file};
+use super::{Failure, Launch, Spec, command, install_file};
 use std::{io::ErrorKind, path::PathBuf};
 
-const LABEL: &str = "org.codenomad.opencode-login";
-const UNIT: &str = "codenomad-opencode-login.service";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 
 pub(super) struct Owner {
+    spec: Spec,
     file: PathBuf,
     wanted: Option<PathBuf>,
 }
 
 impl Owner {
-    pub fn host() -> Option<Self> {
+    pub fn host_for(spec: Spec) -> Option<Self> {
         let home = PathBuf::from(std::env::var_os("HOME")?);
         if !home.is_absolute() {
             return None;
         }
         if cfg!(target_os = "macos") {
-            return Some(Self { file: home.join("Library/LaunchAgents").join(format!("{LABEL}.plist")), wanted: None });
+            return Some(Self {
+                spec,
+                file: home.join("Library/LaunchAgents").join(format!("{}.plist", spec.macos_label)),
+                wanted: None,
+            });
         }
         if cfg!(target_os = "linux")
             && std::path::Path::new(SYSTEMCTL).is_file()
@@ -27,7 +30,11 @@ impl Owner {
                 .is_some_and(|release| !release.to_ascii_lowercase().contains("microsoft"))
         {
             let units = home.join(".config/systemd/user");
-            return Some(Self { file: units.join(UNIT), wanted: Some(units.join("default.target.wants").join(UNIT)) });
+            return Some(Self {
+                spec,
+                file: units.join(spec.systemd_unit),
+                wanted: Some(units.join("default.target.wants").join(spec.systemd_unit)),
+            });
         }
         None
     }
@@ -44,9 +51,9 @@ impl Owner {
 
     fn owns(&self, text: &str) -> bool {
         if self.wanted.is_some() {
-            text.contains(&format!("Description={DESCRIPTION}\n"))
+            text.contains(&format!("Description={}\n", self.spec.description))
         } else {
-            text.contains(&format!("<string>{LABEL}</string>"))
+            text.contains(&format!("<string>{}</string>", self.spec.macos_label))
         }
     }
 
@@ -67,14 +74,17 @@ impl Owner {
             return Err(Failure::Failed);
         }
         let path = std::env::var("PATH").ok().filter(|p| !p.is_empty());
-        let content =
-            if self.wanted.is_some() { unit(launch, path.as_deref())? } else { plist(launch, path.as_deref())? };
+        let content = if self.wanted.is_some() {
+            unit_for(self.spec, launch, path.as_deref())?
+        } else {
+            plist_for(self.spec, launch, path.as_deref())?
+        };
         if existing.as_ref() != Some(&content) {
             install_file(&self.file, content.as_bytes())?;
         }
         if self.wanted.is_some() {
             systemctl(&["daemon-reload"]).await?;
-            systemctl(&["enable", UNIT]).await?;
+            systemctl(&["enable", self.spec.systemd_unit]).await?;
             if !self.linked() {
                 return Err(Failure::Failed);
             }
@@ -87,7 +97,7 @@ impl Owner {
             return Ok(());
         }
         if let Some(wanted) = &self.wanted {
-            let _ = systemctl(&["disable", UNIT]).await;
+            let _ = systemctl(&["disable", self.spec.systemd_unit]).await;
             if self.linked() {
                 std::fs::remove_file(wanted).map_err(|_| Failure::Failed)?;
             }
@@ -97,6 +107,20 @@ impl Owner {
             let _ = systemctl(&["daemon-reload"]).await;
         }
         Ok(())
+    }
+}
+
+impl super::LoginOwner for Owner {
+    async fn is_installed(&self) -> Result<bool, Failure> {
+        self.installed().await
+    }
+
+    async fn install_launch(&self, launch: &Launch) -> Result<(), Failure> {
+        self.install(launch).await
+    }
+
+    async fn remove_owned(&self) -> Result<(), Failure> {
+        self.remove().await
     }
 }
 
@@ -110,7 +134,7 @@ fn launch_words(launch: &Launch) -> impl Iterator<Item = &str> {
     std::iter::once(launch.command.as_str()).chain(launch.args.iter().map(String::as_str))
 }
 
-fn plist(launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
+fn plist_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
     if launch_words(launch)
         .chain(path)
         .any(|s| s.chars().any(|c| matches!(c, '\u{0}'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')))
@@ -124,12 +148,13 @@ fn plist(launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
             format!("\n  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{}</string></dict>", xml(path))
         })
         .unwrap_or_default();
+    let label = spec.macos_label;
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>{LABEL}</string>
+  <key>Label</key><string>{label}</string>
   <key>ProgramArguments</key><array>{argv}</array>{path}
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
@@ -139,7 +164,7 @@ fn plist(launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
     ))
 }
 
-fn unit(launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
+fn unit_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
     if launch_words(launch).chain(path).any(|s| s.contains(['\r', '\n', '\0'])) {
         return Err(Failure::Failed);
     }
@@ -147,8 +172,14 @@ fn unit(launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
     let argv =
         launch_words(launch).map(|s| format!("\"{}\"", escape(s).replace('$', "$$"))).collect::<Vec<_>>().join(" ");
     let path = path.map(|s| format!("Environment=\"PATH={}\"\n", escape(s))).unwrap_or_default();
+    let condition = if spec.condition_path_exists && launch.command.starts_with('/') {
+        format!("ConditionPathExists={}\n", launch.command.replace('%', "%%"))
+    } else {
+        String::new()
+    };
+    let description = spec.description;
     Ok(format!(
-        "[Unit]\nDescription={DESCRIPTION}\n\n[Service]\nType=simple\n{path}ExecStart={argv}\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+        "[Unit]\nDescription={description}\n{condition}\n[Service]\nType=simple\n{path}ExecStart={argv}\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
     ))
 }
 
@@ -158,16 +189,38 @@ fn artifacts_quote_the_selected_image_and_only_keep_path() {
         Launch { command: "/home/u/Code & $files%/opencode".into(), args: vec!["serve".into(), "--service".into()] };
     let expected: serde_json::Value =
         serde_json::from_str(include_str!("../../tests/fixtures/login-start.json")).unwrap();
-    assert_eq!(unit(&launch, Some("/opt/code:/bin")).unwrap(), expected["linux"].as_str().unwrap());
-    assert_eq!(plist(&launch, Some("/opt/code:/bin")).unwrap(), expected["macos"].as_str().unwrap());
-    assert!(unit(&launch, Some("a\nb")).is_err());
+    assert_eq!(
+        unit_for(super::OPENCODE_SPEC, &launch, Some("/opt/code:/bin")).unwrap(),
+        expected["linux"].as_str().unwrap()
+    );
+    assert_eq!(
+        plist_for(super::OPENCODE_SPEC, &launch, Some("/opt/code:/bin")).unwrap(),
+        expected["macos"].as_str().unwrap()
+    );
+    assert!(unit_for(super::OPENCODE_SPEC, &launch, Some("a\nb")).is_err());
+}
+
+#[test]
+fn server_artifacts_use_server_identity_and_condition_path_exists() {
+    let launch = super::server_launch_for("/home/u/.local/share/CodeNomad/bin/codenomad-rs");
+    let linux = unit_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
+    assert!(linux.contains("Description=CodeNomad: start CodeNomad server at login\n"));
+    assert!(linux.contains("ConditionPathExists=/home/u/.local/share/CodeNomad/bin/codenomad-rs\n"));
+    assert!(linux.contains("\"--desktop-daemon\""));
+    assert!(linux.contains("\"--start-opencode-on-boot\""));
+    assert!(linux.contains("Restart=on-abnormal\n"));
+
+    let macos = plist_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
+    assert!(macos.contains("<string>org.codenomad.server-login</string>"));
+    assert!(macos.contains("<key>KeepAlive</key><dict><key>Crashed</key><true/></dict>"));
+    assert!(macos.contains("<string>--desktop-daemon</string>"));
 }
 
 #[tokio::test]
 async fn launch_agent_changes_only_its_owned_file() {
     let root = crate::shared::test_dir("login-agent-fixture");
     let file = root.join("login.plist");
-    let owner = Owner { file: file.clone(), wanted: None };
+    let owner = Owner { spec: super::OPENCODE_SPEC, file: file.clone(), wanted: None };
     let launch = Launch { command: "/fixture/opencode".into(), args: vec!["serve".into(), "--service".into()] };
     assert!(!owner.installed().await.unwrap());
     std::fs::write(&file, "<string>different.owner</string>").unwrap();
@@ -181,5 +234,42 @@ async fn launch_agent_changes_only_its_owned_file() {
     owner.remove().await.unwrap();
     owner.remove().await.unwrap();
     assert!(!owner.installed().await.unwrap());
-    std::fs::remove_dir(&root).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[tokio::test]
+async fn migration_from_legacy_opencode_agent_is_idempotent_and_preserves_foreign_artifacts() {
+    let root = crate::shared::test_dir("login-agent-migrate");
+    let legacy = Owner { spec: super::OPENCODE_SPEC, file: root.join("opencode.plist"), wanted: None };
+    let server = Owner { spec: super::SERVER_SPEC, file: root.join("server.plist"), wanted: None };
+    let opencode_launch =
+        Launch { command: "/fixture/opencode".into(), args: vec!["serve".into(), "--service".into()] };
+    let server_launch = super::server_launch_for("/fixture/codenomad-rs");
+
+    // 1. Foreign legacy artifact is never touched and never triggers server install.
+    std::fs::write(&legacy.file, "<string>user.custom.agent</string>").unwrap();
+    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert!(!server.installed().await.unwrap());
+    assert_eq!(std::fs::read_to_string(&legacy.file).unwrap(), "<string>user.custom.agent</string>");
+    std::fs::remove_file(&legacy.file).unwrap();
+
+    // 2. If server install fails (foreign server plist), owned legacy stays intact.
+    legacy.install(&opencode_launch).await.unwrap();
+    std::fs::write(&server.file, "<string>user.foreign.server</string>").unwrap();
+    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert!(legacy.installed().await.unwrap(), "legacy artifact must survive failed server install");
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), "<string>user.foreign.server</string>");
+    std::fs::remove_file(&server.file).unwrap();
+
+    // 3. Owned legacy migrates cleanly to server and removes legacy; 2nd run is idempotent.
+    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert!(server.installed().await.unwrap());
+    assert!(!legacy.installed().await.unwrap());
+    assert!(!legacy.file.exists());
+
+    let snapshot = std::fs::read_to_string(&server.file).unwrap();
+    super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await;
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), snapshot);
+
+    let _ = std::fs::remove_dir_all(&root);
 }
