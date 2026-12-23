@@ -1,5 +1,6 @@
-//! Voice call about the Direct threads. The server reads and answers them, so the call needs no
-//! open conversation and lasts while the user moves between tabs.
+//! Voice call about the Direct threads and, with a server that reaches them, ordinary
+//! conversations. The server runs its tools, so the call needs no open conversation and lasts
+//! while the user moves between tabs.
 use std::rc::Rc;
 
 use codenomad_client::{
@@ -109,6 +110,12 @@ pub(super) fn poll(s: &mut State) -> bool {
         s.direct_call.dismiss();
         changed = true;
     }
+    if s.direct_call.is_running()
+        && let Some(backend) = active_backend(s)
+    {
+        let open = open_conversation(s, &backend);
+        s.direct_call.follow_conversation(open);
+    }
     // The server runs this call's tools: none ever reaches the application.
     changed | s.direct_call.pump().0
 }
@@ -147,14 +154,30 @@ fn agree(s: &mut State, engine: LiveVoiceEngine) {
     start(s, &backend, engine);
 }
 
+/// The conversation on screen, when it belongs to the server of the call.
+fn open_conversation(s: &State, call: &Backend) -> Option<String> {
+    if s.screen.is_launcher() {
+        return None;
+    }
+    s.composer
+        .picker
+        .backend()
+        .filter(|open| open.client.same_connection(&call.client) && !open.session.is_empty())
+        .map(|open| open.session.clone())
+}
+
 fn start(s: &mut State, backend: &Backend, engine: LiveVoiceEngine) {
     live_voice::silence_other_voices(s);
+    let caps = s.shell.direct.call.capabilities.as_deref();
+    let conversation = caps
+        .is_some_and(|caps| caps.direct_call_conversations)
+        .then(|| open_conversation(s, backend));
     live_voice::connect(
         s,
         Owner::Direct,
         backend,
         engine,
-        LiveVoiceClientMessage::StartDirect,
+        LiveVoiceClientMessage::StartDirect { conversation },
     );
 }
 

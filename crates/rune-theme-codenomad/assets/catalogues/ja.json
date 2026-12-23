@@ -336,7 +336,7 @@
   "direct.badge.decision": "判断",
   "direct.badge.needsReply": "返信",
   "direct.badge.question": "質問",
-  "direct.call.consent": "CodeNomad はダイレクトのスレッドとそのメッセージを共有します。音声アシスタントは、追加の確認なしであなたに代わって返信できます。",
+  "direct.call.consent": "CodeNomad はダイレクトのスレッドとそのメッセージに加え、会話のタイトル、フォルダー、状態、最新の応答、最近のエラーを共有します。音声アシスタントは、追加の確認なしであなたに代わってスレッドに返信し、エージェントにメッセージを送信できます。",
   "direct.call.end": "通話を終了",
   "direct.call.start": "音声通話を開始",
   "direct.close": "ダイレクトを閉じる",

@@ -336,7 +336,7 @@
   "direct.badge.decision": "Karar",
   "direct.badge.needsReply": "Yanıtla",
   "direct.badge.question": "Soru",
-  "direct.call.consent": "CodeNomad doğrudan ileti dizilerinizi ve mesajlarını paylaşır. Sesli asistan, ek onay istemeden sizin adınıza yanıt verebilir.",
+  "direct.call.consent": "CodeNomad doğrudan ileti dizilerinizi ve mesajlarını, ayrıca konuşmalarınızın başlıklarını, klasörlerini, durumlarını, son yanıtlarını ve son hatalarını paylaşır. Sesli asistan, ek onay istemeden sizin adınıza dizilere yanıt verebilir ve ajanlara mesaj gönderebilir.",
   "direct.call.end": "Aramayı bitir",
   "direct.call.start": "Sesli arama başlat",
   "direct.close": "Doğrudan’ı kapat",

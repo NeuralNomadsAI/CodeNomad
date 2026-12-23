@@ -13,7 +13,7 @@ async fn a_call_reads_a_thread_and_answers_its_open_question_once_asked() {
     }
     let principal = Principal(CancellationToken::new());
     let run = async |tool| -> Value {
-        let output = voice::run(&app, &principal, Some("device-1".into()), tool).await;
+        let output = voice::run(&app, &principal, Some("device-1".into()), None, tool).await;
         assert!(output.len() < 14 * 1024);
         serde_json::from_str(&output).unwrap()
     };

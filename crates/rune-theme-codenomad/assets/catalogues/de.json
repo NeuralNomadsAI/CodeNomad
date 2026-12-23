@@ -336,7 +336,7 @@
   "direct.badge.decision": "Entscheidung",
   "direct.badge.needsReply": "Antwort",
   "direct.badge.question": "Frage",
-  "direct.call.consent": "CodeNomad übermittelt Ihre Direktnachrichten und deren Verlauf. Der Sprachassistent kann sie in Ihrem Namen ohne weitere Bestätigung beantworten.",
+  "direct.call.consent": "CodeNomad übermittelt Ihre Direktnachrichten und deren Verlauf sowie Titel, Ordner, Status, letzte Antworten und kürzlich aufgetretene Fehler Ihrer Unterhaltungen. Der Sprachassistent kann in Ihrem Namen ohne weitere Bestätigung Direktnachrichten beantworten und Nachrichten an Agenten senden.",
   "direct.call.end": "Auflegen",
   "direct.call.start": "Sprachanruf starten",
   "direct.close": "Direkt schließen",

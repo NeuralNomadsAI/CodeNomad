@@ -340,6 +340,97 @@ async fn a_direct_call_runs_its_tools_on_the_server() {
     server.abort();
 }
 
+#[test]
+fn screen_context_never_makes_the_model_speak_nor_cuts_gemini_off() {
+    use super::{
+        config::{VoiceConversationProvider, VoiceConversationProviderSettings},
+        live::{
+            contract::{LiveVoiceClientMessage, LiveVoiceScope},
+            protocol::{ProtocolAction, VoiceProviderProtocol},
+        },
+    };
+
+    let ready = |provider, events: &[Value]| {
+        let settings = VoiceConversationProviderSettings {
+            provider,
+            api_key: "fixture-key".into(),
+            model: "fixture-model".into(),
+            voice: None,
+        };
+        let mut protocol = VoiceProviderProtocol::new(&settings, &LiveVoiceScope::Direct(Some(None)));
+        let mut actions = Vec::new();
+        protocol.opened(&mut actions);
+        for event in events {
+            protocol.receive(event.as_object().unwrap(), &mut actions);
+        }
+        protocol
+    };
+    let sent = |actions: &mut Vec<ProtocolAction>| -> Vec<Value> {
+        let upstream = |action: ProtocolAction| match action {
+            ProtocolAction::SendUpstream(value) => Some(value),
+            _ => None,
+        };
+        actions.drain(..).filter_map(upstream).collect()
+    };
+    let mut actions = Vec::new();
+
+    let mut gemini = ready(VoiceConversationProvider::GeminiLive, &[json!({ "setupComplete": {} })]);
+    let appended = |text: &str| json!({ "clientContent": { "turns": [{ "role": "user", "parts": [{ "text": text }] }], "turnComplete": false } });
+    gemini.context("one".into(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "before the first audio");
+    gemini.client(LiveVoiceClientMessage::Audio { pcm: "AAA=".into() }, &mut actions);
+    assert_eq!(sent(&mut actions)[1..], [appended("one")]);
+    let speaking = json!({ "voiceActivity": { "type": "ACTIVITY_START" } });
+    gemini.receive(speaking.as_object().unwrap(), &mut actions);
+    gemini.context("two".into(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "during a turn");
+    let done = json!({ "serverContent": { "turnComplete": true } });
+    gemini.receive(done.as_object().unwrap(), &mut actions);
+    assert_eq!(sent(&mut actions), [appended("two")]);
+    gemini.context("two".into(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "already told");
+
+    let events =
+        [json!({ "type": "session.created", "session": {} }), json!({ "type": "session.updated", "session": {} })];
+    let mut openai = ready(VoiceConversationProvider::OpenAiRealtime, &events);
+    openai.context("one".into(), &mut actions);
+    let told = sent(&mut actions);
+    assert_eq!(told.len(), 1, "no response is asked for");
+    assert_eq!(told[0]["type"], "conversation.item.create");
+    assert_eq!(told[0]["item"]["role"], "system");
+}
+
+#[tokio::test]
+async fn a_direct_call_tells_the_model_what_is_on_screen() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let h = LiveHarness::new(
+        "live-direct-screen",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: None,
+        idle_ms: None,
+    });
+    let (addr, server) = h.serve(CancellationToken::new()).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+    let say = |event: Value| WsMessage::Text(event.to_string().into());
+    client.send(say(json!({ "type": "start", "scope": "direct", "conversation": null }))).await.unwrap();
+    let (stream, _) = upstream_listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+    next_json(&mut ws).await;
+    ws.send(say(json!({ "setupComplete": {} }))).await.unwrap();
+    assert_eq!(next_json(&mut client).await["type"], "ready");
+    client.send(say(json!({ "type": "audio", "pcm": "AAA=" }))).await.unwrap();
+    next_json(&mut ws).await;
+    let told = next_json(&mut ws).await;
+    let text = told["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("[CodeNomad] No conversation is open"), "{text}");
+    server.abort();
+}
+
 /// Publishes an agent message as the automation bridge does.
 fn agent_says(app: &App, session: &str, text: &str) -> String {
     let input = crate::direct::store::PublishInput {

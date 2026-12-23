@@ -334,9 +334,15 @@ pub(super) fn write_desktop_engine(
 }
 
 /// The notices a user agrees to: per engine for a conversation, and separately for Direct, which
-/// shares every thread.
-pub(super) const CONSENTS: [&str; 4] =
-    ["gemini-live", "openai-realtime", "direct-gemini-live", "direct-openai-realtime"];
+/// shares every thread, then every thread and conversation.
+pub(super) const CONSENTS: [&str; 6] = [
+    "gemini-live",
+    "openai-realtime",
+    "direct-gemini-live",
+    "direct-openai-realtime",
+    "direct-conversations-gemini-live",
+    "direct-conversations-openai-realtime",
+];
 
 pub(super) fn read_desktop_consent(settings: &Settings, engine: &str) -> Result<Option<u64>, DesktopStoreError> {
     let Some(dir) = desktop_voice_dir(settings)? else {
@@ -480,6 +486,8 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     out.insert("sttConfigured".into(), json!(stt_configured));
     out.insert("ttsConfigured".into(), json!(tts_configured));
     out.insert("desktopVoiceConversationEngine".into(), json!(desktop_engine));
+    // A Direct call of this server also acts on ordinary conversations.
+    out.insert("directCallConversations".into(), json!(true));
     if separate {
         if let Some(url) = stt.base_url {
             out.insert("sttBaseUrl".into(), json!(url));

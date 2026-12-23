@@ -1,6 +1,6 @@
 //! Authoritative session target verification, pre-send environment/permission gates,
 //! and exactly-once OpenCode prompt delivery for Direct threads
-//! (distinct from CodeNomad's composer prompt queue). `send_guarded` also carries the turns of the Missions engine.
+//! (distinct from CodeNomad's composer prompt queue). `send_guarded` also carries the turns of the Missions engine and the requests of a Direct call.
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use axum::http::{Method, StatusCode as Status, header};
@@ -336,7 +336,7 @@ async fn put_session_environment(
 
 /// A cold Location registers `tools.codenomad.*` after a turn can already start: waits for them on the
 /// history path's readiness check, at most `readiness::WAIT`, and lets the caller send either way.
-async fn await_codenomad_tools(
+pub(super) async fn await_codenomad_tools(
     app: &Shared,
     endpoint: &Arc<opencode_wire::Endpoint>,
     principal: &Principal,

@@ -96,8 +96,16 @@ pub enum LiveVoiceClientMessage {
     Start {
         context: LiveVoiceContext,
     },
-    /// A call about the Direct threads, which the server reads and answers itself.
-    StartDirect,
+    /// A call about the Direct threads, which the server reads and answers itself. A server that
+    /// also reaches ordinary conversations is told the one open on screen, `Some(None)` when none
+    /// is; `None` keeps the call to the threads.
+    StartDirect {
+        conversation: Option<Option<String>>,
+    },
+    /// The conversation now open on screen, during such a call.
+    Conversation {
+        session: Option<String>,
+    },
     /// `start` again after a cut, with what was said before it.
     Resume {
         start: Box<LiveVoiceClientMessage>,
@@ -130,7 +138,16 @@ impl LiveVoiceClientMessage {
     fn to_json(&self) -> Value {
         match self {
             Self::Start { context } => json!({ "type": "start", "context": context.to_json() }),
-            Self::StartDirect => json!({ "type": "start", "scope": "direct" }),
+            Self::StartDirect { conversation } => {
+                let mut value = json!({ "type": "start", "scope": "direct" });
+                if let Some(open) = conversation {
+                    value["conversation"] = json!(open);
+                }
+                value
+            }
+            Self::Conversation { session } => {
+                json!({ "type": "conversation", "sessionId": session })
+            }
             Self::Resume { start, history } => {
                 let mut value = start.to_json();
                 value["history"] = json!(history);

@@ -336,7 +336,7 @@
   "direct.badge.decision": "Decision",
   "direct.badge.needsReply": "Reply",
   "direct.badge.question": "Question",
-  "direct.call.consent": "CodeNomad shares your Direct threads and their messages. The voice assistant can answer them on your behalf without further confirmation.",
+  "direct.call.consent": "CodeNomad shares your Direct threads and their messages, and your conversations' titles, folders, status, last replies and recent errors. The voice assistant can answer threads and send messages to agents on your behalf without further confirmation.",
   "direct.call.end": "End the call",
   "direct.call.start": "Start a voice call",
   "direct.close": "Close Direct",

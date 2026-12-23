@@ -292,6 +292,7 @@ pub async fn save_live_voice_consent(
     backend: &Backend,
     engine: VoiceConversationEngine,
     direct: bool,
+    conversations: bool,
 ) -> Result<(), SpeechApiError> {
     if engine == VoiceConversationEngine::Classic {
         return Err(SpeechApiError::InvalidRequest);
@@ -299,7 +300,7 @@ pub async fn save_live_voice_consent(
     let response = backend
         .client
         .put(format!("{}api/speech/conversation/consent", backend.base))
-        .json(&json!({ "engine": live_voice_consent_key(engine, direct), "version": LIVE_VOICE_NOTICE_VERSION }))
+        .json(&json!({ "engine": live_voice_consent_key(engine, direct, conversations), "version": LIVE_VOICE_NOTICE_VERSION }))
         .send()
         .await
         .map_err(|_| SpeechApiError::Failed)?;
