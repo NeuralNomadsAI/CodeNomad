@@ -46,7 +46,6 @@ pub const PROOF: &str = "x-codenomad-backend-authority";
 pub(crate) const EXPECTED_SERVER: &str = "x-codenomad-expected-server-id";
 pub(crate) const IDENTITY_CHALLENGE: &str = "x-codenomad-server-challenge";
 
-#[derive(Default)]
 pub struct Owners {
     generations: Mutex<HashMap<String, Arc<Generation>>>,
     mutations: Mutex<HashMap<String, Weak<Lane>>>,
@@ -54,6 +53,33 @@ pub struct Owners {
     tunnels: Mutex<HashMap<String, (Destination, Arc<ssh::Tunnel>)>>,
     closing_tunnels: Mutex<Vec<(String, Arc<ssh::Tunnel>)>>,
     closed: CancellationToken,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+impl Default for Owners {
+    fn default() -> Self {
+        Self::with_wake(Arc::new(tokio::sync::Notify::new()))
+    }
+}
+
+impl Owners {
+    pub(super) fn with_wake(wake: Arc<tokio::sync::Notify>) -> Self {
+        Self {
+            generations: Mutex::default(),
+            mutations: Mutex::default(),
+            credentials: Mutex::default(),
+            tunnels: Mutex::default(),
+            closing_tunnels: Mutex::default(),
+            closed: CancellationToken::new(),
+            wake,
+        }
+    }
+
+    pub(super) fn is_idle(&self) -> bool {
+        self.generations.lock().unwrap().is_empty()
+            && self.mutations.lock().unwrap().is_empty()
+            && self.tunnels.lock().unwrap().is_empty()
+    }
 }
 #[derive(Default)]
 struct Lane {
@@ -357,6 +383,8 @@ impl Owners {
         lanes.retain(|_, lane| lane.strong_count() > 0);
         let lane = Arc::new(Lane::default());
         lanes.insert(id.to_owned(), Arc::downgrade(&lane));
+        drop(lanes);
+        self.wake.notify_one();
         lane
     }
 
@@ -379,6 +407,8 @@ impl Owners {
         }
         let tunnel = Arc::new(ssh::Tunnel::start(host.clone(), dest.origin.clone()));
         tunnels.insert(id.to_owned(), (dest.clone(), tunnel.clone()));
+        drop(tunnels);
+        self.wake.notify_one();
         Ok(Some(tunnel))
     }
 
@@ -404,11 +434,11 @@ impl Owners {
     }
     pub fn reconcile(&self, app: &crate::App) {
         let enabled = enabled(app);
-        for (id, lane) in self.mutations.lock().unwrap().iter() {
-            if let Some(lane) = lane.upgrade() {
-                lane.revoke(|original| enabled && pairing::profile_matches(app, id, original));
-            }
-        }
+        self.mutations.lock().unwrap().retain(|id, lane| {
+            let Some(lane) = lane.upgrade() else { return false };
+            lane.revoke(|original| enabled && pairing::profile_matches(app, id, original));
+            true
+        });
         self.generations.lock().unwrap().retain(|_, g| {
             let live = g.same_scope(app);
             if !live {

@@ -15,6 +15,7 @@ type Tx = tokio::sync::mpsc::Sender<Signal>;
 type TargetMap = Arc<Lock<HashMap<PathBuf, TargetState>>>;
 
 const MAX_WATCHES: usize = 256;
+const IDLE_WATCH_GRACE: Duration = Duration::from_secs(60);
 
 struct TargetState {
     identity: String,
@@ -35,6 +36,7 @@ pub struct Watches {
     /// for the watched workspace and any open nested workspaces under that directory.
     gitignore_dirty: Arc<Lock<std::collections::HashSet<Uuid>>>,
     gitignore_dirty_dirs: Arc<Lock<Vec<PathBuf>>>,
+    watch_added: Arc<tokio::sync::Notify>,
 }
 struct Entry {
     key: Signal,
@@ -150,7 +152,16 @@ impl Watches {
             targets: Arc::new(Lock::new(HashMap::new())),
             gitignore_dirty: Arc::new(Lock::new(std::collections::HashSet::new())),
             gitignore_dirty_dirs: Arc::new(Lock::new(Vec::new())),
+            watch_added: Arc::new(tokio::sync::Notify::new()),
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.watcher.is_none()
+    }
+
+    fn wake(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.watch_added)
     }
 
     fn ensure_watcher(&mut self) -> Option<&mut RecommendedWatcher> {
@@ -273,14 +284,73 @@ pub fn observe(app: &Shared, w: &Workspace, logical: &str, target: &Path) {
                 }
             }
             registry.detach_keys(vec![(normalized, key)]);
+            if !registry.is_empty() {
+                registry.watch_added.notify_one();
+            }
             return;
         }
     }
     registry.entries.push_back(Entry { key, root: w.path.clone(), target: normalized, identity });
+    registry.watch_added.notify_one();
 }
-pub async fn run(app: Shared, mut rx: tokio::sync::mpsc::Receiver<Signal>, stop: tokio_util::sync::CancellationToken) {
+pub async fn run(app: Shared, rx: tokio::sync::mpsc::Receiver<Signal>, stop: tokio_util::sync::CancellationToken) {
+    run_with_grace(app, rx, stop, IDLE_WATCH_GRACE).await;
+}
+
+async fn run_with_grace(
+    app: Shared,
+    mut rx: tokio::sync::mpsc::Receiver<Signal>,
+    stop: tokio_util::sync::CancellationToken,
+    idle_grace: Duration,
+) {
+    let watch_wake = app.file_watches.lock().unwrap().wake();
+    let mut idle_deadline: Option<tokio::time::Instant> = None;
     loop {
-        let first = tokio::select! {_=stop.cancelled()=>break,value=rx.recv()=>value};
+        let sub_changed = app.events.subscriber_change.notified();
+        tokio::pin!(sub_changed);
+        sub_changed.as_mut().enable();
+        let watch_added = watch_wake.notified();
+        tokio::pin!(watch_added);
+        if idle_deadline.is_none() {
+            watch_added.as_mut().enable();
+        }
+
+        let has_watches = !app.file_watches.lock().unwrap().is_empty();
+        let has_subs = app.events.has_subscribers();
+        if has_watches && !has_subs {
+            idle_deadline.get_or_insert_with(|| tokio::time::Instant::now() + idle_grace);
+        } else {
+            idle_deadline = None;
+        }
+
+        let first = match idle_deadline {
+            Some(deadline) => {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => break,
+                    _ = sub_changed => continue,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        let mut reg = app.file_watches.lock().unwrap();
+                        if !app.events.has_subscribers() {
+                            reg.clear_all();
+                        }
+                        drop(reg);
+                        idle_deadline = None;
+                        continue;
+                    }
+                    value = rx.recv() => value,
+                }
+            }
+            None => {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => break,
+                    _ = sub_changed => continue,
+                    _ = watch_added => continue,
+                    value = rx.recv() => value,
+                }
+            }
+        };
         let Some(first) = first else { break };
         tokio::select! {_=stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(100))=>{}}
         let mut pending = std::collections::HashSet::from([first]);
@@ -565,6 +635,59 @@ mod tests {
             assert!(reg.entries.is_empty());
             assert!(reg.targets.lock().unwrap().is_empty());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_file_watches_release_after_grace_when_no_subscribers_remain() {
+        let dir = crate::shared::test_dir("watch-idle-release");
+        let dir_canon = crate::fs_util::paths::canonicalize(&dir).unwrap();
+        let (app, rx) = test_app(&dir_canon);
+        let ws = test_workspace(dir_canon.clone());
+        let file = dir_canon.join("note.txt");
+        std::fs::write(&file, b"hello").unwrap();
+
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(run_with_grace(Arc::clone(&app), rx, stop.clone(), Duration::from_secs(60)));
+        let yield_few = || async {
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+        };
+
+        // Active subscriber keeps watches alive beyond the grace window.
+        let sub = app.events.subscribe();
+        observe(&app, &ws, "note.txt", &file);
+        yield_few().await;
+        tokio::time::advance(Duration::from_secs(120)).await;
+        yield_few().await;
+        assert!(
+            !app.file_watches.lock().unwrap().is_empty(),
+            "watches must stay active while a subscriber is connected"
+        );
+
+        // Disconnecting the last subscriber starts the grace window; watches stay until grace elapses.
+        app.events.unsubscribe(&sub);
+        yield_few().await;
+        tokio::time::advance(Duration::from_secs(59)).await;
+        yield_few().await;
+        assert!(!app.file_watches.lock().unwrap().is_empty(), "watches must survive within the idle grace window");
+
+        tokio::time::advance(Duration::from_secs(2)).await;
+        yield_few().await;
+        assert!(
+            app.file_watches.lock().unwrap().is_empty(),
+            "OS watcher must be released after idle grace with no subscribers"
+        );
+
+        // Re-observing after release lazily recreates the watcher.
+        let sub2 = app.events.subscribe();
+        observe(&app, &ws, "note.txt", &file);
+        assert!(!app.file_watches.lock().unwrap().is_empty());
+        app.events.unsubscribe(&sub2);
+
+        stop.cancel();
+        task.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

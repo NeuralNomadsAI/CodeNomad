@@ -24,11 +24,9 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Duration};
 use subtle::ConstantTimeEq;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{Error, Shared, error};
@@ -120,7 +118,7 @@ pub struct Auth {
     settings: Settings,
     /// `None`: bootstrap only, until a password is set.
     credentials: Lock<CredentialStore>,
-    token: Lock<Option<(String, Instant)>>,
+    token: Lock<Option<(String, std::time::Instant)>>,
     /// The single principal of `--dangerously-skip-auth`.
     open: Principal,
     /// Lock order: `credentials` before `sessions` whenever both are needed.
@@ -172,7 +170,7 @@ impl Auth {
             });
         }
         let token = if settings.token && !settings.skip {
-            Some((random_id().ok_or("Secure random source unavailable")?, Instant::now()))
+            Some((random_id().ok_or("Secure random source unavailable")?, std::time::Instant::now()))
         } else {
             None
         };
@@ -221,7 +219,20 @@ impl Auth {
             live
         });
     }
+    fn next_expiry_wait(&self, state: &SessionState, now: Instant) -> Option<Duration> {
+        state
+            .sessions
+            .values()
+            .map(|s| {
+                let deadline = (s.seen + self.settings.idle).min(s.born + self.settings.absolute);
+                deadline.saturating_duration_since(now)
+            })
+            .min()
+    }
     pub async fn sweep(app: Shared, stop: CancellationToken) {
+        Self::sweep_with_hook(app, stop, || {}).await;
+    }
+    pub(super) async fn sweep_with_hook(app: Shared, stop: CancellationToken, mut on_prune: impl FnMut()) {
         if app.auth.settings.skip {
             return;
         }
@@ -229,20 +240,29 @@ impl Auth {
             let notified = app.auth.session_added.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let empty = app.auth.sessions.lock().unwrap().sessions.is_empty();
-            if empty {
-                tokio::select! {
-                    biased;
-                    _ = stop.cancelled() => break,
-                    _ = notified => {}
+            let wait = {
+                let state = app.auth.sessions.lock().unwrap();
+                app.auth.next_expiry_wait(&state, Instant::now())
+            };
+            match wait {
+                None => {
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => break,
+                        _ = notified => {}
+                    }
+                    continue;
                 }
-                continue;
+                Some(delay) => {
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => break,
+                        _ = notified => {}
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                }
             }
-            tokio::select! {
-                biased;
-                _ = stop.cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-            }
+            on_prune();
             let mut state = app.auth.sessions.lock().unwrap();
             app.auth.prune_expired(&mut state);
         }

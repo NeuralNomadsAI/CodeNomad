@@ -607,8 +607,8 @@ fn sweep_interval_backs_off_when_local_idle_and_accelerates_on_active_pairing() 
     assert!(!local.has_remote_surface());
     assert_eq!(
         storage::sweep_interval(local.needs_fast_sweep(), local.has_remote_surface()),
-        Duration::from_secs(5),
-        "idle local-only registry must not wake every 250 ms"
+        None,
+        "idle local-only registry must park with zero periodic ticks"
     );
 
     let origin = "https://phone.example.test".to_owned();
@@ -624,7 +624,7 @@ fn sweep_interval_backs_off_when_local_idle_and_accelerates_on_active_pairing() 
     assert!(remote.has_remote_surface());
     assert_eq!(
         storage::sweep_interval(remote.needs_fast_sweep(), remote.has_remote_surface()),
-        Duration::from_secs(1),
+        Some(Duration::from_secs(1)),
         "remote-capable idle registry keeps 1 s cross-process sync without 250 ms polling"
     );
 
@@ -632,9 +632,58 @@ fn sweep_interval_backs_off_when_local_idle_and_accelerates_on_active_pairing() 
     assert!(remote.needs_fast_sweep());
     assert_eq!(
         storage::sweep_interval(remote.needs_fast_sweep(), remote.has_remote_surface()),
-        Duration::from_millis(250),
+        Some(Duration::from_millis(250)),
         "active pairing immediately restores 250 ms expiry cadence"
     );
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_sweep_parks_with_zero_ticks_when_local_only_and_idle() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    let dir = crate::shared::test_dir("rc-sweep-park");
+    let devices = Arc::new(Lock::new(
+        Devices::open_with_policy(dir.join("remote-control-devices.json"), String::new(), Vec::new(), false, false)
+            .unwrap(),
+    ));
+    let app = test_app(&dir, Arc::clone(&devices));
+    let stop = CancellationToken::new();
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let task = tokio::spawn({
+        let app = Arc::clone(&app);
+        let stop = stop.clone();
+        let ticks = Arc::clone(&ticks);
+        async move {
+            storage::sweep_with_hook(app, stop, move || {
+                ticks.fetch_add(1, SeqCst);
+            })
+            .await;
+        }
+    });
+    let yield_few = || async {
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    yield_few().await;
+    tokio::time::advance(Duration::from_secs(60)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 0, "local-only idle device sweep must perform zero ticks");
+
+    // Notifying wakes immediately (e.g. when a remote surface or pairing starts).
+    devices.lock().unwrap().notify_sweep();
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 1);
+
+    // Still local-only and idle: another 60 s triggers zero further ticks.
+    tokio::time::advance(Duration::from_secs(60)).await;
+    yield_few().await;
+    assert_eq!(ticks.load(SeqCst), 1);
+
+    stop.cancel();
+    task.await.unwrap();
     let _ = fs::remove_dir_all(&dir);
 }
