@@ -1,6 +1,6 @@
 //! Streaming serde visitors for `outlinePreview` that extract only bounded 4,096-UTF-16-unit
 //! prose and tool excerpts without allocating large tool inputs or attachments.
-use super::parse_fields::{drain_map, drain_seq};
+use super::parse_fields::{drain_map, drain_seq, ignore_non_map_variants, ignore_non_string_variants, ignore_scalars};
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::{borrow::Cow, fmt};
 
@@ -196,56 +196,6 @@ pub(super) struct EnvelopePreview {
     pub(super) parts: Vec<PartPreview>,
 }
 
-macro_rules! ignore_scalars {
-    ($ret:expr) => {
-        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_unit<E>(self) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_none<E>(self) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-    };
-}
-
-macro_rules! ignore_non_str {
-    ($ret:expr) => {
-        ignore_scalars!($ret);
-        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-            drain_seq(seq)?;
-            Ok($ret)
-        }
-        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            drain_map(map)?;
-            Ok($ret)
-        }
-    };
-}
-
-macro_rules! ignore_non_map {
-    ($ret:expr) => {
-        ignore_scalars!($ret);
-        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-            Ok($ret)
-        }
-        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-            drain_seq(seq)?;
-            Ok($ret)
-        }
-    };
-}
-
 macro_rules! ignore_non_seq {
     ($ret:expr) => {
         ignore_scalars!($ret);
@@ -277,7 +227,7 @@ impl<'de> Visitor<'de> for BoundedStrSeed {
     fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
         Ok(Some(if self.tool_name { format_tool_name(v) } else { truncate_utf16(v, self.limit) }))
     }
-    ignore_non_str!(None);
+    ignore_non_string_variants!(None);
 }
 
 struct ExactStrSeed;
@@ -295,7 +245,7 @@ impl<'de> Visitor<'de> for ExactStrSeed {
     fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
         Ok(Some(v.to_owned()))
     }
-    ignore_non_str!(None);
+    ignore_non_string_variants!(None);
 }
 
 /// Evaluates JavaScript truthiness (`Boolean(v)`) while streaming any JSON value.
@@ -402,7 +352,7 @@ impl<'de> Visitor<'de> for BlockSeed {
         }
         Ok((true, if is_text { text } else { None }))
     }
-    ignore_non_map!((false, None));
+    ignore_non_map_variants!((false, None));
 }
 
 struct StateContentSeed<'a> {
@@ -479,7 +429,7 @@ impl<'de> Visitor<'de> for PartStateSeed<'_> {
         }
         Ok(())
     }
-    ignore_non_map!(());
+    ignore_non_map_variants!(());
 }
 
 struct PartSeed {
@@ -521,7 +471,7 @@ impl<'de> Visitor<'de> for PartSeed {
         }
         Ok(Some(p))
     }
-    ignore_non_map!(None);
+    ignore_non_map_variants!(None);
 }
 
 struct ContentArraySeed<'a>(&'a mut EnvelopePreview);
@@ -644,7 +594,7 @@ impl<'de> Visitor<'de> for EnvelopeSeed {
         }
         Ok(env)
     }
-    ignore_non_map!(EnvelopePreview::default());
+    ignore_non_map_variants!(EnvelopePreview::default());
 }
 
 pub(super) fn parse_preview_envelope(raw: &str) -> Result<EnvelopePreview, ()> {
