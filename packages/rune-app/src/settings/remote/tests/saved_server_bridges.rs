@@ -179,6 +179,8 @@ fn bridges_recover_from_a_failed_read_when_the_connection_is_verified_again() {
         })
         .await;
         let mut rt = new_runtime(&server.base);
+        let backend = rt.state.shared.borrow().backend.clone().unwrap();
+        backend.attest_server().await.unwrap();
         pump_saved(&mut rt, "bridge reads failed", |s| {
             s.remote.telegram.visible_error().is_some()
                 && s.remote.discord.visible_error().is_some()
@@ -187,7 +189,6 @@ fn bridges_recover_from_a_failed_read_when_the_connection_is_verified_again() {
         .await;
 
         *phase.lock().unwrap() = Phase::Dropped;
-        let backend = rt.state.shared.borrow().backend.clone().unwrap();
         let before = backend.client.drop_generation();
         assert!(backend.server_id().await.is_err());
         assert_ne!(before, backend.client.drop_generation());
@@ -200,6 +201,7 @@ fn bridges_recover_from_a_failed_read_when_the_connection_is_verified_again() {
         .await;
     });
 }
+
 #[test]
 fn a_paired_browser_manages_bridges_without_host_controls() {
     platform::block_on(async {
