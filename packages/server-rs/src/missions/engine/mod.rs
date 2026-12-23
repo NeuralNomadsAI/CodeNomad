@@ -149,7 +149,7 @@ impl Engine {
             "delivery": "queue",
             "metadata": { "missionID": run.mission, "runID": run.pass },
         });
-        crate::direct::delivery::send_guarded(
+        let send = crate::direct::delivery::send_guarded(
             app,
             &endpoint,
             &self.principal,
@@ -157,8 +157,13 @@ impl Engine {
             "synthetic",
             &payload,
             || Ok(()),
-        )
-        .await?;
+        );
+        tokio::select! {
+            biased;
+            // The saved turn is sent again after the restart, under the same ID.
+            _ = self.principal.0.cancelled() => return Ok(()),
+            sent = send => sent?,
+        }
         self.record(move |store| store.confirm_turn(&turn.message, now())).await
     }
 

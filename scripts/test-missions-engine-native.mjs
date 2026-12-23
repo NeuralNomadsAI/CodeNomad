@@ -108,6 +108,7 @@ await withCodenomadRs({
   assert.deepEqual([await turns(interrupted), await turns(failed)], [[], []])
   console.log("PASS an interrupted or failed agent pauses its Mission and gets no turn")
   } finally {
+    killOnSend = 0
     try {
       await killTask
     } finally {

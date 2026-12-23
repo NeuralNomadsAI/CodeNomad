@@ -67,5 +67,6 @@ CREATE TABLE turn (
   prepared INTEGER NOT NULL,
   sent INTEGER
 ) STRICT;
+CREATE INDEX turn_pass ON turn(pass, prepared);
 
 PRAGMA user_version = 1;
