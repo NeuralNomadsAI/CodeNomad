@@ -73,6 +73,8 @@ pub(super) struct PendingDraftRetry {
     pub(super) in_reply_to: Option<String>,
     pub(super) source_ref: Option<SourceRef>,
     pub(super) client_message_id: String,
+    /// The talk added its words after this text in the field.
+    pub(super) followed: bool,
 }
 
 pub(super) struct InFlightSend {
@@ -200,13 +202,20 @@ pub(crate) fn stop_talking(s: &mut State) {
     talk::end(s);
 }
 
-/// Clears the delivered `sent` from the field, keeping what was added after it meanwhile.
-fn clear_sent(draft: &mut TextEdit, sent: &str) {
-    if let Some(rest) = draft.text.trim().strip_prefix(sent)
-        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
-    {
-        *draft = TextEdit::new(rest.trim_start());
+/// Takes the delivered text out of the field in place: its caret, composition and undo history
+/// stay. A longer text is a new reply, unless the talk added its words after the delivered one.
+fn clear_sent(draft: &mut TextEdit, pending: &PendingDraftRetry) {
+    let Some(rest) = draft.text.trim().strip_prefix(&pending.text) else {
+        return;
+    };
+    if !rest.is_empty() && !(pending.followed && rest.starts_with(' ')) {
+        return;
     }
+    let rest = rest.trim_start().to_owned();
+    let cut = draft.text.trim_end().len() - rest.len();
+    let (anchor, focus) = (draft.anchor, draft.focus);
+    draft.amend_text(rest);
+    draft.set_selection(anchor.saturating_sub(cut), focus.saturating_sub(cut));
 }
 
 pub(crate) fn is_talking(s: &State) -> bool {
@@ -412,11 +421,11 @@ impl Host {
         {
             let status = recorded.delivery.as_ref().map(|d| d.status);
             if status != Some(DeliveryStatus::Pending) {
-                let sent_text = pending.text.clone();
                 let delivered = status != Some(DeliveryStatus::Failed);
-                self.pending_retry_client_id.remove(thread_id);
-                if let Some(draft) = self.drafts.get_mut(thread_id) {
-                    clear_sent(draft, &sent_text);
+                if let Some(pending) = self.pending_retry_client_id.remove(thread_id)
+                    && let Some(draft) = self.drafts.get_mut(thread_id)
+                {
+                    clear_sent(draft, &pending);
                 }
                 if delivered
                     && self
@@ -710,6 +719,7 @@ fn dispatch_reply(
                 in_reply_to: in_reply_to.clone(),
                 source_ref: source_ref.clone(),
                 client_message_id: client_message_id.clone(),
+                followed: false,
             },
         );
     }

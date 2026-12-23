@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use codenomad_client::{Receiver, TryRecvError, Wake, bounded};
+use codenomad_client::{Receiver, Sender, TryRecvError, Wake, bounded};
 
 use super::{active_backend, talk::Talk};
 use crate::{
@@ -46,30 +46,40 @@ pub(super) fn can_listen(s: &State, backend: &Backend) -> bool {
         || live_audio_available()
 }
 
-/// Time for the focus asked at the tap to be applied.
+/// Time for the focus asked at the tap to be applied, and between two tries.
 const FOCUS_DELAY: Duration = Duration::from_millis(100);
 
 /// Opens voice typing in the background; the answer tells whether the shortcut was sent.
+/// Dropping the receiver calls it off.
 pub(super) fn open_voice_typing(window: Option<isize>, wake: Wake) -> Receiver<bool> {
     let (done, sent) = bounded(1);
     platform::spawn(async move {
         let front = platform::speech::front_window;
-        let result = send_win_h(window, front, platform::speech::open_voice_typing).await;
+        let result = send_win_h(&done, window, front, platform::speech::open_voice_typing).await;
         let _ = done.send(result).await;
         wake();
     });
     sent
 }
 
-/// Sends the shortcut once, and only if `window`, in front at the tap, still is; `send` refuses
-/// while a modifier is held.
+/// Sends the shortcut once, while the talk still waits on `done` and `window`, in front at the
+/// tap, still is. `send` gives `None` while a modifier is held: tried for two seconds.
 pub(super) async fn send_win_h(
+    done: &Sender<bool>,
     window: Option<isize>,
     front: impl Fn() -> Option<isize>,
-    send: impl FnOnce() -> Option<bool>,
+    send: impl Fn() -> Option<bool>,
 ) -> bool {
-    platform::sleep(FOCUS_DELAY).await;
-    window.is_some() && front() == window && send() == Some(true)
+    for _ in 0..20 {
+        platform::sleep(FOCUS_DELAY).await;
+        if done.is_closed() || window.is_none() || front() != window {
+            return false;
+        }
+        if let Some(sent) = send() {
+            return sent;
+        }
+    }
+    false
 }
 
 impl Talk {

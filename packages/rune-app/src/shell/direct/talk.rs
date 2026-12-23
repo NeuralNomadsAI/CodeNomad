@@ -105,15 +105,24 @@ pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
     ))
 }
 
-/// `words` after what the field of `thread` holds.
-fn joined(s: &State, thread: &str, words: &str) -> TextEdit {
-    let draft = s.shell.direct.drafts.get(thread);
-    let text = draft.map_or("", |draft| draft.text.trim_end());
-    TextEdit::new(&if text.is_empty() {
+/// Writes `words` after what the field of `thread` holds, under a caret or composition there.
+fn write(s: &mut State, thread: &str, words: &str) {
+    let drafts = &mut s.shell.direct.drafts;
+    let draft = drafts
+        .entry(thread.to_owned())
+        .or_insert_with(|| TextEdit::new(""));
+    let text = draft.text.trim_end();
+    let text = if text.is_empty() {
         words.to_owned()
     } else {
         format!("{text} {words}")
-    })
+    };
+    let at_end = draft.range().0 == draft.text.len();
+    draft.amend_text(text);
+    // A caret at the end stays there.
+    if at_end {
+        draft.set_caret(draft.text.len());
+    }
 }
 
 /// Ends the talk. Words not sent yet stay in their thread's field.
@@ -214,12 +223,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let send =
         !talk.words.is_empty() && !talk.hearing() && !s.shell.direct.is_sending(&talk.thread);
     // Through the field, which keeps the words if the send fails.
-    let words = send.then(|| std::mem::take(&mut talk.words));
-    let field = words.map(|words| joined(s, &talk.thread, &words));
+    if send {
+        write(s, &talk.thread, &std::mem::take(&mut talk.words));
+    }
     let error = talk.error.take().map(|key| (talk.thread.clone(), key));
     s.shell.direct.talk = Some(talk);
-    if let Some(field) = field {
-        *s.shell.direct.active_draft_mut() = field;
+    if send {
         submit_draft_reply(s, tx);
         changed = true;
     }
@@ -270,10 +279,18 @@ impl Talk {
     }
 
     fn keep(&self, s: &mut State) {
-        if !self.words.is_empty() {
-            let field = joined(s, &self.thread, &self.words);
-            s.shell.direct.drafts.insert(self.thread.clone(), field);
+        if self.words.is_empty() {
+            return;
         }
+        // Behind a reply on its way: its delivery takes out that reply only.
+        let direct = &mut s.shell.direct;
+        if let Some(pending) = direct.pending_retry_client_id.get_mut(&self.thread)
+            && let Some(draft) = direct.drafts.get(&self.thread)
+            && draft.text.trim() == pending.text
+        {
+            pending.followed = true;
+        }
+        write(s, &self.thread, &self.words);
     }
 
     /// Speech is going on or being written down.
@@ -333,6 +350,11 @@ impl Talk {
                 crate::settings::open_voice(s);
                 return false;
             };
+            // The field focused at the tap may have been left since: nothing is typed elsewhere.
+            let draft = s.shell.direct.drafts.get(&self.thread);
+            if !draft.is_some_and(|draft| draft.focused) {
+                self.window = None;
+            }
             if !self.start(s, listener) {
                 return false;
             }

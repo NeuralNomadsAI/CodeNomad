@@ -124,7 +124,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     .delivery
                     .as_ref()
                     .is_none_or(|d| d.status != DeliveryStatus::Failed);
-                if let Some(ref sent_text) = flight.draft_text {
+                if flight.draft_text.is_some() {
                     let matched_draft = s
                         .shell
                         .direct
@@ -133,11 +133,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .is_some_and(|pending| {
                             pending.client_message_id == flight.client_message_id
                         });
-                    if matched_draft {
-                        s.shell.direct.pending_retry_client_id.remove(&tid);
-                        if let Some(draft) = s.shell.direct.drafts.get_mut(&tid) {
-                            super::clear_sent(draft, sent_text);
-                        }
+                    if matched_draft
+                        && let Some(pending) = s.shell.direct.pending_retry_client_id.remove(&tid)
+                        && let Some(draft) = s.shell.direct.drafts.get_mut(&tid)
+                    {
+                        super::clear_sent(draft, &pending);
                     }
                 }
                 if delivered {
