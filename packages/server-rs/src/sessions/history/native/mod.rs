@@ -545,10 +545,15 @@ async fn read_proven(
     label: &'static str,
     read: impl FnOnce(&rusqlite::Connection, bool, &dyn Fn() -> bool) -> Result<Value, ReadError> + Send + 'static,
 ) -> Option<Value> {
-    // Bounds the memory of concurrent searches.
+    // Bounds the memory of concurrent searches. A third one does not queue for long, since the plugin
+    // answers it; without a plugin it would wait until the request's deadline.
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    const SLOT_WAIT: Duration = Duration::from_millis(250);
     let Proven { generation, path, file_id } = database;
-    let slot = SLOTS.acquire().await.ok()?;
+    let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, SLOTS.acquire()).await else {
+        log_fallback_once(generation, label, "slots_busy");
+        return None;
+    };
     let cancel = CancellationToken::new();
     let interrupt_slot = Arc::new(Mutex::new(None::<rusqlite::InterruptHandle>));
     let guard = InterruptGuard { cancel: cancel.clone(), handle: interrupt_slot.clone() };

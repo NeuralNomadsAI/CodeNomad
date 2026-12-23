@@ -245,12 +245,20 @@ fn data<'r>(row: &'r Row<'_>, at: usize) -> Result<Option<&'r str>, ReadError> {
 }
 
 /// Keeps the sessions whose directory is still owned.
-fn validate(sessions: &mut [Session], ownership: &mut Ownership, excluded: &mut Reasons) -> Result<(), ReadError> {
+fn validate(
+    sessions: &mut [Session],
+    ownership: &mut Ownership,
+    excluded: &mut Reasons,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), ReadError> {
     let mut verdicts = HashMap::new();
     for session in sessions.iter_mut().filter(|session| session.owned) {
         let owned = match verdicts.get(&session.directory) {
             Some(owned) => *owned,
             None => {
+                if cancelled() {
+                    return Err(ReadError::Cancelled);
+                }
                 let verdict = ownership.of(&session.directory, true)?;
                 if verdict != Verdict::Owned {
                     excluded.exclude(verdict);
@@ -482,8 +490,8 @@ impl Gathered {
         Ok(before)
     }
 
-    fn validate(&mut self, ownership: &mut Ownership) -> Result<(), ReadError> {
-        validate(&mut self.sessions, ownership, &mut self.excluded)
+    fn validate(&mut self, ownership: &mut Ownership, cancelled: &dyn Fn() -> bool) -> Result<(), ReadError> {
+        validate(&mut self.sessions, ownership, &mut self.excluded, cancelled)
     }
 
     /// Orders the candidates of owned sessions and returns the term weights.
@@ -613,6 +621,9 @@ fn older_remains(
             .query(range.bound([Sql::from(low), Sql::from(top)]))
             .map_err(|_| failed(cancelled, "search_query"))?;
         while let Some(row) = rows.next().map_err(|_| failed(cancelled, "search_step"))? {
+            if cancelled() {
+                return Err(ReadError::Cancelled);
+            }
             if matches!(ownership.of(&text(row, 0)?, false)?, Verdict::Owned | Verdict::Limit) {
                 return Ok(true);
             }
@@ -671,13 +682,13 @@ pub(super) fn read(
 
     // Ownership reads are not counted against the judge's time.
     let validating = Instant::now();
-    gathered.validate(&mut ownership)?;
+    gathered.validate(&mut ownership, cancelled)?;
     let validation = validating.elapsed();
     let weights = gathered.rank(terms.len());
     let late = || started.elapsed().saturating_sub(validation) >= TOTAL_TIME;
     let judged = gathered.judge(&range, &mut reader, &weights, &late)?;
 
-    gathered.validate(&mut ownership)?;
+    gathered.validate(&mut ownership, cancelled)?;
     let root_owned = ownership.root_current()?;
     if !root_owned {
         gathered.excluded.add("unknown_directory");

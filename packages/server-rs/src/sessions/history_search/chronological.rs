@@ -93,18 +93,20 @@ pub(super) async fn query(scope: &Scope<'_>, mut input: Value, token: Option<&st
         return Ok(blocked());
     }
     let owned = owned.ok_or_else(location_denied)?;
-    if source.is_none() {
+    let location = if source.is_some() {
+        None
+    } else {
         match scope.verify_native_location(directory).await {
-            Ok(()) => {}
+            Ok(location) => location,
             Err(Some(err)) => return Err(err),
             Err(None) => return Ok(blocked()),
         }
-    }
+    };
     if let Some(page) = &cursor.page {
         input["cursor"] = json!(page);
     }
     let Some(Call::Result(mut output)) =
-        scope.call(&owned, "history", &input, session.as_deref().zip(source.as_ref()), &[]).await
+        scope.call(&owned, "history", &input, session.as_deref().zip(source.as_ref()), &[], location).await
     else {
         return Ok(blocked());
     };

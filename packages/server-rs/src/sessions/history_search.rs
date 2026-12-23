@@ -291,12 +291,13 @@ impl Scope<'_> {
     /// Matches TS `session-history.ts:67-72` & `session-history-ranked.ts:73-75`: for any non-root
     /// worktree target, resolve native `GET /api/location` and confirm it echoes the exact owned
     /// directory with no `workspaceID` before preparing plugins or calling the history RPC.
-    async fn verify_native_location(&self, directory: &str) -> Result<(), Option<Error>> {
+    /// Returns the location it asked for, `None` for the root, which needs no check.
+    async fn verify_native_location(&self, directory: &str) -> Result<Option<Value>, Option<Error>> {
         if self.workspace.location["directory"].as_str() == Some(directory) {
-            return Ok(());
+            return Ok(None);
         }
         if crate::fs_util::paths::names_folder(&self.app.scope, &self.workspace.path, directory).await {
-            return Ok(());
+            return Ok(None);
         }
         let Some(loc) = self.location(directory).await else { return Err(None) };
         let Some(loc_dir) = loc.get("directory").and_then(Value::as_str).filter(|d| !d.trim().is_empty()) else {
@@ -323,7 +324,7 @@ impl Scope<'_> {
         if rechecked.is_none() {
             return Err(Some(location_denied()));
         }
-        Ok(())
+        Ok(Some(loc))
     }
     /// What OpenCode's `GET /api/location` answers for `directory`, while this request still holds.
     async fn location(&self, directory: &str) -> Option<Value> {
@@ -349,9 +350,17 @@ impl Scope<'_> {
         self.current().then(|| raw.get("data").unwrap_or(&raw).clone())
     }
     /// The project the plugin would read for `directory`: the searched session's, or the one of
-    /// the location OpenCode resolves under this very name.
-    async fn project(&self, directory: &str, source: Option<(&str, &Value)>) -> Option<String> {
-        let location = self.location(directory).await?;
+    /// the location OpenCode resolves under this very name. `location` is that answer, if already read.
+    async fn project(
+        &self,
+        directory: &str,
+        source: Option<(&str, &Value)>,
+        location: Option<Value>,
+    ) -> Option<String> {
+        let location = match location {
+            Some(location) => location,
+            None => self.location(directory).await?,
+        };
         if location["directory"] != directory || location.get("workspaceID").is_some() {
             return None;
         }
@@ -391,8 +400,9 @@ impl Scope<'_> {
         input: &Value,
         source: Option<(&str, &Value)>,
         extra_fences: &[Arc<AtomicBool>],
+        location: Option<Value>,
     ) -> Option<Call> {
-        let project = self.project(&owned.directory, source);
+        let project = self.project(&owned.directory, source, location);
         let native = history::native_search(self.app, &self.endpoint, method, input, &owned.directory, project).await;
         let mut output = match native {
             Some(output) => output,
