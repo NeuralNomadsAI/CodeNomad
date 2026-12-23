@@ -107,6 +107,7 @@ identities before treating an outstanding pause as current.
 `packages/server-rs/src/missions/` validates workspace ownership, physical host identity, and display fences (`v3_rpc.rs`) before proxying:
 - `GET /api/missions/v3/playbooks`
 - `GET|POST /api/workspaces/{id}/missions/v3`
+- `GET /api/workspaces/{id}/missions/v3/summaries`: every Mission of the project in one answer, the newest first, without steps or long texts. The panel still reads `panel-page`; it moves to this route in a later version, so that it also works with a server one version older.
 - `GET|PATCH|DELETE /api/workspaces/{id}/missions/v3/{mission}`
 - `POST /api/workspaces/{id}/missions/v3/{mission}/control`
 
