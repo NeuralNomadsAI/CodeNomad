@@ -80,7 +80,13 @@ pub(super) fn start_live_inner(
     };
     if consent_accepted {
         let caps = super::super::speech::loaded_capabilities(s).cloned();
-        record_consent(&mut s.composer.live_voice, &backend, caps.as_ref(), engine);
+        record_consent(
+            Owner::Session,
+            &mut s.composer.live_voice,
+            &backend,
+            caps.as_ref(),
+            engine,
+        );
     } else if !has_live_consent(s, engine) {
         ask_consent(s, Owner::Session, engine);
         if let Some(tx) = tx {

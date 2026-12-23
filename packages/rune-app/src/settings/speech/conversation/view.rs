@@ -69,7 +69,7 @@ impl VoiceConversation {
                 } else {
                     let has_consent = caps.is_some_and(|c| {
                         if !cfg!(target_arch = "wasm32") && c.desktop_voice_conversation_engine {
-                            c.has_desktop_live_voice_consent(self.engine)
+                            c.has_desktop_live_voice_consent(self.engine, false)
                         } else {
                             current_origin(prefs).is_some_and(|origin| {
                                 has_local_live_voice_consent(&origin, self.engine)

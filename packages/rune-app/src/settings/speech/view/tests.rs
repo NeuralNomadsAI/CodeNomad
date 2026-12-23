@@ -79,8 +79,7 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
                 },
             ),
             desktop_voice_conversation_engine: true,
-            desktop_live_voice_consent_gemini: None,
-            desktop_live_voice_consent_openai: None,
+            desktop_live_voice_consents: Default::default(),
         });
         speech.device.loaded = true;
         {

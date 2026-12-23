@@ -62,7 +62,8 @@ fn read(app: &Shared, thread_id: &str) -> String {
     let Ok(thread) = app.direct.get_thread(thread_id) else { return unknown_thread() };
     let mut messages = fitting(thread.messages.iter().rev().map(|message| describe(message, MESSAGE_CHARS)));
     messages.reverse();
-    if let Some(last) = thread.messages.last()
+    if !messages.is_empty()
+        && let Some(last) = thread.messages.last()
         && let Ok((updated, true)) = app.direct.mark_read(thread_id, Some(&last.id))
     {
         emit_thread_updated(app, &updated);

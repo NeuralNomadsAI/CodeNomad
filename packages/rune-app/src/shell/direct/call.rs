@@ -122,7 +122,8 @@ fn ready(s: &mut State, setup: Option<Setup>) {
         crate::settings::open_voice(s);
         return;
     };
-    let agreed = live_voice::consent_given(&s.direct_call, &backend, Some(&caps), engine);
+    let agreed =
+        live_voice::consent_given(Owner::Direct, &s.direct_call, &backend, Some(&caps), engine);
     s.shell.direct.call.capabilities = Some(caps);
     if agreed {
         start(s, &backend, engine);
@@ -137,6 +138,7 @@ fn agree(s: &mut State, engine: LiveVoiceEngine) {
         return;
     };
     live_voice::record_consent(
+        Owner::Direct,
         &mut s.direct_call,
         &backend,
         s.shell.direct.call.capabilities.as_deref(),

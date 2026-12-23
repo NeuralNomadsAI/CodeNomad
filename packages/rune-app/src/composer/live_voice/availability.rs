@@ -4,7 +4,7 @@ use codenomad_client::{
     speech::save_live_voice_consent,
 };
 
-use super::LiveVoice;
+use super::{LiveVoice, Owner};
 use crate::{
     State,
     backend::Backend,
@@ -37,7 +37,13 @@ pub(super) fn engine_origin(s: &State) -> Option<String> {
 pub(super) fn has_live_consent(s: &State, engine: LiveVoiceEngine) -> bool {
     s.composer.picker.backend().is_some_and(|backend| {
         let caps = super::super::speech::loaded_capabilities(s);
-        consent_given(&s.composer.live_voice, backend, caps, engine)
+        consent_given(
+            Owner::Session,
+            &s.composer.live_voice,
+            backend,
+            caps,
+            engine,
+        )
     })
 }
 
@@ -47,38 +53,51 @@ fn stores_consent_on_host(backend: &Backend, caps: Option<&SpeechCapabilities>) 
         && caps.is_some_and(|caps| caps.desktop_voice_conversation_engine)
 }
 
+/// Where this app remembers the user's agreement: each owner shares different things.
+fn consent_origin(owner: Owner, backend: &Backend) -> String {
+    let origin = backend.base.trim().trim_end_matches('/');
+    match owner {
+        Owner::Session => origin.to_owned(),
+        Owner::Direct => format!("{origin}#direct"),
+    }
+}
+
 pub(crate) fn consent_given(
+    owner: Owner,
     live: &LiveVoice,
     backend: &Backend,
     caps: Option<&SpeechCapabilities>,
     engine: LiveVoiceEngine,
 ) -> bool {
     let engine = engine.as_conversation();
-    let origin = backend.base.trim().trim_end_matches('/');
+    let origin = consent_origin(owner, backend);
     if live
         .consent_acknowledged_origins
-        .contains(&(origin.to_owned(), engine))
+        .contains(&(origin.clone(), engine))
     {
         return true;
     }
     if stores_consent_on_host(backend, caps) {
-        return caps.is_some_and(|caps| caps.has_desktop_live_voice_consent(engine));
+        return caps.is_some_and(|caps| {
+            caps.has_desktop_live_voice_consent(engine, owner == Owner::Direct)
+        });
     }
-    !origin.is_empty() && crate::settings::has_local_live_voice_consent(origin, engine)
+    !origin.is_empty() && crate::settings::has_local_live_voice_consent(&origin, engine)
 }
 
 pub(crate) fn record_consent(
+    owner: Owner,
     live: &mut LiveVoice,
     backend: &Backend,
     caps: Option<&SpeechCapabilities>,
     engine: LiveVoiceEngine,
 ) {
     let engine = engine.as_conversation();
-    let origin = backend.base.trim().trim_end_matches('/').to_owned();
+    let origin = consent_origin(owner, backend);
     if stores_consent_on_host(backend, caps) {
         let backend = backend.clone();
         platform::spawn(async move {
-            let _ = save_live_voice_consent(&backend, engine).await;
+            let _ = save_live_voice_consent(&backend, engine, owner == Owner::Direct).await;
         });
     } else {
         crate::settings::remember_local_live_voice_consent(&origin, engine);
