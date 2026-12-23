@@ -65,7 +65,7 @@ fn try_attach_existing(
         return None;
     }
     let expected_server_id = record.server_id.as_deref();
-    // A password set while the server runs revokes the published token: sign in instead.
+    // A server that refuses the published token, or publishes none, asks for its password instead.
     let exchanged = record
         .attach_token
         .as_deref()
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn reopening_after_a_password_was_set_attaches_without_a_session() {
+    fn a_refused_attach_token_opens_the_window_without_a_session() {
         use std::io::{Read, Write};
         use std::net::{Ipv4Addr, TcpListener};
 

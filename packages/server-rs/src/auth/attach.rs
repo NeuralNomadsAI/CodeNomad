@@ -23,13 +23,11 @@ pub(super) struct AttachToken {
 }
 
 impl Auth {
-    /// Generates and registers a reusable loopback attach secret tied to `<data>/runtime.json`.
+    /// Generates and registers a reusable loopback attach secret tied to `<data>/runtime.json`,
+    /// which only this OS account can read. It opens the desktop window even when a password
+    /// protects the server; every other client still signs in.
     pub fn install_attach_token(&self, runtime_path: PathBuf) -> Result<Option<String>, String> {
         if self.settings.skip {
-            return Ok(None);
-        }
-        let credentials = self.credentials.lock().unwrap();
-        if credentials.current.is_some() || self.settings.file.as_ref().is_some_and(|file| file.exists()) {
             return Ok(None);
         }
         let secret = random_id().ok_or("Secure random source unavailable")?;
@@ -69,13 +67,9 @@ impl Auth {
     }
 
     /// Exchanges a reusable `--desktop-daemon` attach secret for a new session while the private
-    /// runtime record still exists and no user password is configured.
+    /// runtime record still exists.
     fn exchange_attach_token(&self, supplied: &str) -> Result<Option<String>, Error> {
         if self.settings.skip {
-            return Ok(None);
-        }
-        let credentials = self.credentials.lock().unwrap();
-        if credentials.current.is_some() || self.settings.file.as_ref().is_some_and(|file| file.exists()) {
             return Ok(None);
         }
         let matched = {
@@ -87,8 +81,10 @@ impl Auth {
         if !matched {
             return Ok(None);
         }
+        let credentials = self.credentials.lock().unwrap();
+        let username = credentials.current.as_ref().map_or(&self.settings.username, |c| &c.username).clone();
         let mut state = self.sessions.lock().unwrap();
-        self.insert_session(&mut state, self.settings.username.clone()).map(Some)
+        self.insert_session(&mut state, username).map(Some)
     }
 }
 
@@ -98,7 +94,7 @@ pub struct Token {
 }
 
 /// `POST /api/auth/token`: exchanges either the one-time bootstrap token (within a minute) or a
-/// reusable `--desktop-daemon` attach token (while `runtime.json` exists and no password is set).
+/// reusable `--desktop-daemon` attach token (while `runtime.json` exists).
 pub async fn token(
     State(app): State<Shared>,
     payload: Result<Json<Token>, axum::extract::rejection::JsonRejection>,

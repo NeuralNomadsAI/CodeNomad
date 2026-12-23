@@ -56,11 +56,12 @@ stops the server. OpenCode runs as a separate service and survives both.
    The server holds [`<data>/server.lock`](../packages/server-rs/src/host/daemon.rs),
    so one desktop server runs per configuration directory, then publishes its
    URL, version, attach token and shutdown token in `runtime.json`.
-4. The desktop exchanges the attach token for a session cookie. A server protected by
-   a password refuses that exchange: the window attaches without a session and
-   asks for the password. The shutdown token still works then, but only for
-   `POST /api/host/shutdown` over loopback; version changes, updates and
-   **Quit Completely** use it.
+4. The desktop exchanges the attach token for a session cookie, also when a
+   password protects the server: only the OS account that owns `runtime.json`
+   can read the token. If the server refuses it, the window attaches without a
+   session and asks for the password. The shutdown token opens no session and
+   works only for `POST /api/host/shutdown` over loopback; version changes,
+   updates and **Quit Completely** use it.
 5. The `(Backend, LocalHost)` pair reaches
    [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
    The launcher sets up the connection and requests metadata and projects. If
