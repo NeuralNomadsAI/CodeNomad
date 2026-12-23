@@ -212,6 +212,7 @@ impl Speech {
                 access(s).sound.confirm = None
             })
             .confirm_disabled(disabled)
+            .confirm_key(format!("sound-confirm-{}", provider.id))
             .confirm_danger(t(action), move |s: &mut S| {
                 let sp = access(s);
                 sp.sound.confirm = None;

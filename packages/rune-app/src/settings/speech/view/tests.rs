@@ -183,13 +183,12 @@ fn a_chosen_provider_stays_listed_while_it_cannot_serve() {
     let shown = |chosen| {
         super::provider_choices(&caps, SoundProvider::transcribes, chosen, &["System"])
             .into_iter()
-            .map(|(id, _, unavailable)| (id, unavailable))
             .collect::<Vec<_>>()
     };
-    let works = ("works".to_owned(), false);
-    assert_eq!(
-        shown(Some("gone")),
-        [("gone".to_owned(), true), works.clone()]
-    );
-    assert_eq!(shown(None), [works, (String::new(), true)]);
+    let choice = |id: &str, label: String, unavailable| (id.to_owned(), label, unavailable);
+    let unset = t("settings.voice.notConfigured");
+    let works = choice("works", "System (works)".into(), false);
+    let gone = choice("gone", format!("System (gone) ({unset})"), true);
+    assert_eq!(shown(Some("gone")), [gone, works.clone()]);
+    assert_eq!(shown(None), [works, choice("", unset.into(), true)]);
 }

@@ -91,6 +91,17 @@ fn older_configurations_convert_to_providers() {
             None,
             document("speech", "speech", json!({"speech": custom})),
         ),
+        (
+            "another address on the OpenAI host",
+            json!({"speech": {"apiKey": "sk-c", "baseUrl": "http://api.openai.com:8080/custom"}}),
+            None,
+            document(
+                "speech",
+                "speech",
+                json!({"speech": {"apiKey": "sk-c", "name": "api.openai.com:8080",
+                    "baseUrl": "http://api.openai.com:8080/custom", "sttModel": "gpt-transcribe", "ttsModel": TTS}}),
+            ),
+        ),
     ];
     for (case, before, host, after) in cases {
         assert_eq!(Value::Object(converted(&server(before), host)), after, "{case}");
@@ -167,6 +178,30 @@ fn a_new_key_or_base_url_leaves_no_older_key() {
     ));
     assert_eq!(keys(&h), [None, None]);
     assert!(!written(&h).contains("sk-old"));
+}
+
+#[test]
+fn an_added_base_url_takes_no_stored_key() {
+    let h = harness("sound-orphan", "  soundProviders:\n    x: {name: X, apiKey: sk-orphan}\n");
+    assert!(patch(&h, json!({"soundProviders": {"x": {"baseUrl": "https://b.example/v1"}}})));
+    assert!(!written(&h).contains("sk-orphan"));
+}
+
+#[test]
+fn an_older_client_never_moves_a_key_to_another_service() {
+    let h = harness("sound-older-own", SHARED_CUSTOM);
+    assert!(patch(&h, json!({"soundProviders": {}})));
+    assert!(patch(&h, json!({"speech": {"tts": {"apiKey": "sk-out", "baseUrl": "https://b.example/v1"}}})));
+    let split = [sent("sk-old", "https://a.example/v1"), sent("sk-out", "https://b.example/v1")];
+    assert_eq!(used(&h), split);
+    // Two providers: a shared key names neither.
+    assert!(patch(&h, json!({"speech": {"apiKey": "sk-which"}})));
+    assert_eq!(used(&h), split);
+
+    let h =
+        harness("sound-older-gemini", "  speech: {sttProvider: gemini, ttsProvider: gemini}\n  soundProviders: {}\n");
+    assert!(patch(&h, json!({"speech": {"apiKey": "sk-speech"}})));
+    assert!(!written(&h).contains("sk-speech"));
 }
 
 #[test]

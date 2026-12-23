@@ -36,7 +36,7 @@ fn vc_trimmed(v: Option<&Value>) -> Option<&str> {
 fn vc_valid_api_key(v: Option<&Value>) -> bool {
     vc_trimmed(v).is_some_and(|s| !s.is_empty() && s.len() <= 4096 && s.bytes().all(|b| (0x21..=0x7e).contains(&b)))
 }
-fn vc_valid_model(v: Option<&Value>) -> Option<&str> {
+pub(super) fn vc_valid_model(v: Option<&Value>) -> Option<&str> {
     vc_trimmed(v).filter(|s| {
         !s.is_empty()
             && s.len() <= 256
@@ -44,7 +44,7 @@ fn vc_valid_model(v: Option<&Value>) -> Option<&str> {
             && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
     })
 }
-fn vc_valid_voice(v: Option<&Value>) -> Option<&str> {
+pub(super) fn vc_valid_voice(v: Option<&Value>) -> Option<&str> {
     vc_trimmed(v).filter(|s| {
         !s.is_empty()
             && s.len() <= 128
