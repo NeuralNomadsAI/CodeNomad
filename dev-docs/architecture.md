@@ -55,13 +55,13 @@ stops the server. OpenCode runs as a separate service and survives both.
    `serve --desktop-daemon --host-from-config` detached from its own process.
    The server holds [`<data>/server.lock`](../packages/server-rs/src/host/daemon.rs),
    so one desktop server runs per configuration directory, then publishes its
-   URL, version, attach token and shutdown token in `runtime.json`.
+   URL, version and attach token in `runtime.json`.
 4. The desktop exchanges the attach token for a session cookie, also when a
    password protects the server: only the OS account that owns `runtime.json`
    can read the token. If the server refuses it, the window attaches without a
-   session and asks for the password. The shutdown token opens no session and
-   works only for `POST /api/host/shutdown` over loopback; version changes,
-   updates and **Quit Completely** use it.
+   session and asks for the password. Version changes, updates and **Quit
+   Completely** use the same token to stop the server through
+   `POST /api/host/shutdown`.
 5. The `(Backend, LocalHost)` pair reaches
    [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
    The launcher sets up the connection and requests metadata and projects. If
@@ -356,7 +356,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 
 `packages/server-rs/src/host/log_file.rs` writes timestamped `logs/server.log` by default, rotating to `server.previous.log` at 5 MiB. `--log-level` sets its threshold; `--log-destination` chooses another file or `stdout` to disable file logging. `host/ui.rs` serves the selected bundle or local development proxy.
 
-On shutdown, `packages/server-rs/src/main.rs` clears the attach and shutdown tokens, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake. OpenCode and its Mission execution stay running.
+On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake. OpenCode and its Mission execution stay running.
 
 ## Implementation Map
 

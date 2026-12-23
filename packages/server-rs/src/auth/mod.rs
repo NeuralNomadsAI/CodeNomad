@@ -80,7 +80,7 @@ pub use crate::auth_types::{
     AUTHORITY_HEADERS, DEFAULT_COOKIE, DEFAULT_USERNAME, Principal, Settings, cookies, found, unauthorized,
     unauthorized_before_dispatch,
 };
-pub use attach::{SHUTDOWN_PATH, SHUTDOWN_TOKEN_HEADER, Token, login_page, token, token_page};
+pub use attach::{SHUTDOWN_PATH, Token, login_page, token, token_page};
 const TOKEN_TTL: Duration = Duration::from_secs(60);
 struct Session {
     born: Instant,
@@ -122,8 +122,6 @@ pub struct Auth {
     token: Lock<Option<(String, std::time::Instant)>>,
     /// Reusable secret stored in `<data>/runtime.json` for `--desktop-daemon` re-attachment.
     attach_token: Lock<Option<attach::AttachToken>>,
-    /// Distinct loopback shutdown secret stored in `<data>/runtime.json` (stays active even with a password).
-    shutdown_token: Lock<Option<attach::AttachToken>>,
     /// The single principal of `--dangerously-skip-auth`.
     open: Principal,
     /// Lock order: `credentials` before `sessions` whenever both are needed.
@@ -188,7 +186,6 @@ impl Auth {
             credentials: Lock::new(CredentialStore { version: 0, current: credentials }),
             token: Lock::new(token),
             attach_token: Lock::new(None),
-            shutdown_token: Lock::new(None),
             open: Principal(CancellationToken::new()),
             sessions: Lock::default(),
             session_added: tokio::sync::Notify::new(),
@@ -547,11 +544,8 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
         // The reference's `preHandler`: public auth routes and pages, then the session; pages
         // without one go to `/login`, other non-API paths reach the UI only.
         let principal = app.auth.principal(key.as_deref());
-        let shutdown_with_token =
-            path == SHUTDOWN_PATH && *req.method() == Method::POST && req.headers().contains_key(SHUTDOWN_TOKEN_HEADER);
         let public =
             matches!(path.as_str(), "/api/auth/login" | "/api/auth/logout" | "/api/auth/status" | "/api/auth/token")
-                || shutdown_with_token
                 || path == "/login"
                 || path == "/auth/token" && app.auth.settings.token;
         let api = ["/api/", "/workspaces/", "/sidecars/", "/previews/"].iter().any(|p| path.starts_with(p));

@@ -358,8 +358,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let local_url = format!("http://127.0.0.1:{port}");
     let mut runtime_record = if launch.desktop_daemon {
         let runtime_path = state.data.join(host::daemon::RUNTIME_FILE);
-        let attach_token = state.auth.install_attach_token(runtime_path.clone())?;
-        let shutdown_token = Some(state.auth.install_shutdown_token(runtime_path)?);
+        let attach_token = state.auth.install_attach_token(runtime_path)?;
         let info = host::daemon::RuntimeInfo {
             version: 1,
             pid: std::process::id(),
@@ -369,7 +368,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
             server_version: config::VERSION.to_owned(),
             cookie_name: state.auth.cookie_name().to_owned(),
             attach_token,
-            shutdown_token,
         };
         Some(host::daemon::RuntimeRecord::publish(&state.data, &info)?)
     } else {
@@ -407,7 +405,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         // Event streams end, as `closeSseClients` does, so the drain can finish.
         local_state.events.shutdown.cancel();
         local_state.auth.clear_attach_token();
-        local_state.auth.clear_shutdown_token();
         // Fail pending native-parent and HTTP developer calls immediately so handlers don't block shutdown.
         host::native_parent::close();
         local_state.automation_pins.close_channel();
@@ -416,7 +413,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     .await;
     shutdown.cancel();
     state.auth.clear_attach_token();
-    state.auth.clear_shutdown_token();
     if let Some(mut record) = runtime_record.take() {
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(2),
