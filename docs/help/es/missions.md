@@ -144,7 +144,7 @@ Las tareas retiradas conservan historial.
 
 ### Preguntas y decisiones {#questions}
 
-Se pide al coordinador que resuelva lo que pueda y solo solicite decisiones, consentimiento o credenciales pendientes. Responde en el panel de interrupciones. Selecciona una tarea de decisión para ver el resultado y **Resumen**, además de **Siguientes pasos recomendados** y **Pruebas** si se incluyen. Una tarea terminada sin informe actual muestra **Hecha** y, si está disponible, **Nota del coordinador**. Consulta los [Guiones](playbooks.md).
+Se pide al coordinador que resuelva las preguntas por sí mismo y anote sus elecciones. Puede preguntarte una vez antes de la primera tarea de una misión única y, después, solo si tu objetivo o tus **Notas** lo piden. Responde en el panel de interrupciones. Selecciona una tarea de decisión para ver el resultado y **Resumen**, además de **Siguientes pasos recomendados** y **Pruebas** si se incluyen. Una tarea terminada sin informe actual muestra **Hecha** y, si está disponible, **Nota del coordinador**. Consulta los [Guiones](playbooks.md).
 
 ### Progreso y resumen {#briefings}
 

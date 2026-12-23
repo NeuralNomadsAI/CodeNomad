@@ -40,13 +40,13 @@ Son instrucciones. Lo que un agente puede hacer realmente lo deciden los permiso
 
 ### Preguntas que se te hacen {#questions}
 
-Solo el coordinador te hace preguntas.
+El coordinador resuelve las preguntas por sí mismo y anota sus elecciones en las notas. Antes de la primera tarea de una misión única, puede hacerte un solo grupo de preguntas. Después, solo te pregunta si tu objetivo o tus **Notas** lo piden. Las tareas nunca te preguntan.
 
 Responde en el panel de interrupciones, que se abre al seleccionar la misión o la tarea en rojo: solo eso cuenta como tu respuesta. Una respuesta escrita en el chat es un mensaje normal.
 
 ### Informes e informe final {#briefings}
 
-El coordinador registra el resultado de cada tarea como un informe, con el entregable estructurado del rol cuando su guion lo pide, y termina con un informe final: qué se entregó, qué queda pendiente y qué necesita tu decisión. Cuando avanzar requiere tu respuesta, el coordinador pregunta y espera. Una misión única termina como completada, o como fallida si no queda ningún camino; cada ejecución de una misión programada termina como completada o fallida. Usa los [controles de misión](missions.md#controls-recovery) para detener el trabajo.
+El coordinador registra el resultado de cada tarea como un informe, con el entregable estructurado del rol cuando su guion lo pide, y termina con un informe final: qué se entregó, las elecciones importantes que debes confirmar y qué queda pendiente o falta. Si solo tú puedes aportar algo, el coordinador completa el resto y el informe final indica qué falta. Una misión única termina como completada, o como fallida si no queda ningún camino; cada ejecución de una misión programada termina como completada o fallida. Usa los [controles de misión](missions.md#controls-recovery) para detener el trabajo.
 
 ### Lo que CodeNomad comprueba en cada misión {#common-checks}
 
@@ -115,9 +115,9 @@ Solo las [comprobaciones de toda misión](#common-checks). El orden de los pasos
 
 Obtienes el diagnóstico, la corrección y su prueba de regresión en tu copia de trabajo (sin confirmar, salvo que tu objetivo o tus **Notas** pidan explícitamente un commit), dos revisiones, la resolución, la validación y un informe final. Errores frecuentes:
 
-- Aporta un síntoma reproducible: el comando, la entrada o los pasos que muestran el error. Sin él, la misión se detiene en el diagnóstico y te pregunta.
+- Aporta un síntoma reproducible: el comando, la entrada o los pasos que muestran el error. Sin él, la misión se detiene en el diagnóstico e indica qué falta.
 - Los revisores y el validador empiezan de cero, así que sus modelos leen el cambio desde el principio: elige modelos capaces para ellos en **Agentes y modelos**.
-- Una comprobación que ya falla por otro motivo impide una validación en verde; el coordinador te pregunta cómo seguir.
+- Una comprobación que ya falla por otro motivo impide una validación en verde; el informe final lo indica.
 - Un proyecto sin pruebas, lint ni build informa de esas comprobaciones como no configuradas, lo que debilita la prueba.
 
 ## Exploración {#wayfinder}
@@ -137,16 +137,15 @@ Un guion de planificación para cuando el destino está claro pero el camino no.
 | Cartógrafo | Nombrar el destino y trazar la frontera actual, primero a lo ancho. |
 | Explorador de investigación | Resolver un hecho externo que bloquea una decisión. |
 | Explorador de prototipos | Hacer un artefacto barato, tosco y reversible que concrete una discusión. |
-| Guía de decisiones | Preparar una decisión de producto para ti. |
+| Guía de decisiones | Preparar una decisión de producto para el coordinador. |
 | Responsable de decisión | Preparar una decisión concreta para que el coordinador la resuelva. |
 
 ### Coordinador y preguntas {#wayfinder-coordinator}
 
-Los responsables nunca te preguntan; devuelven informes y preguntas listas al coordinador. El coordinador resuelve cada decisión de una de tres maneras:
+Los responsables nunca te preguntan; devuelven sus informes al coordinador. El coordinador resuelve cada decisión de una de dos maneras:
 
-- **Decide él mismo** cuando la evidencia basta y la elección es fácil de revertir.
-- **Aplaza** una decisión que aún no hace falta: retira la tarea y conserva la pregunta en las notas como niebla.
-- **Te pregunta**, agrupando las decisiones pendientes en un solo formulario, que se abre desde la fila roja de la misión, donde cada pregunta nombra la decisión que resuelve.
+- **Decide él mismo** según la evidencia, prefiriendo la elección más fácil de revertir.
+- **Aplaza** una decisión que aún no hace falta o que requiere tu consentimiento: retira la tarea, conserva la pregunta en las notas como niebla y la menciona en el informe final.
 
 Nunca escribe tu respuesta por sí mismo ni presenta su propia decisión como tuya. Registra cada resultado en su tarea de decisión, indicando si decidió él o tú: selecciona la tarea de decisión para leer su resultado y **Resumen**.
 
@@ -159,7 +158,6 @@ Solo las [comprobaciones de toda misión](#common-checks). Cómo se resuelven y 
 Obtienes un mapa: el destino, decisiones registradas con quién las tomó, hallazgos de investigación, prototipos, la niebla que queda en las notas y un informe final. Errores frecuentes:
 
 - Exploración planifica; no construye el destino. Usa otro guion, o una submisión, para implementar.
-- Responde en el panel de interrupciones que se abre desde la fila roja, no en el chat: solo una respuesta dada en el panel de interrupciones cuenta como tuya.
 - Lee el **Resumen** de la tarea de decisión. Para cambiar una decisión, escribe al coordinador desde **Abrir conversación**.
 - Un destino formulado de forma vaga deja la mayor parte del mapa en la niebla.
 
@@ -170,7 +168,7 @@ Lleva el trabajo como un pequeño equipo de software, adaptado del método Nomad
 ### Pasos y roles {#delivery-steps}
 
 1. **Clasificar** cada solicitud por complejidad (mínima, estándar, compleja) y vía (implementación, investigación, especificación).
-2. **Especificar**: una *solicitud de cambio de especificación* (Spec Change Request: problema, cambio de especificación propuesto, dirección de implementación, criterios de aceptación) es obligatoria para cualquier cambio de comportamiento o de especificación, incluso mínimo, para la implementación estándar y compleja y para el trabajo de especificación. La implementación mínima sin cambio de comportamiento y las investigaciones pueden omitirla. Se aprueba antes de la entrega; un objetivo que ya describe con precisión el cambio de comportamiento cuenta como solicitud aprobada.
+2. **Especificar**: una *solicitud de cambio de especificación* (Spec Change Request: problema, cambio de especificación propuesto, dirección de implementación, criterios de aceptación) es obligatoria para cualquier cambio de comportamiento o de especificación, incluso mínimo, para la implementación estándar y compleja y para el trabajo de especificación. La implementación mínima sin cambio de comportamiento y las investigaciones pueden omitirla. El coordinador la aprueba según tu objetivo antes de la entrega; un objetivo que ya describe con precisión el cambio de comportamiento cuenta como solicitud aprobada.
 3. **Presincronización**: revisiones de preparación de solo lectura por los especialistas que exige la complejidad, antes de cualquier implementación.
 4. **Descomponer** el trabajo complejo en porciones (base, núcleo, lógica, interfaz, pulido, QA, documentación) con el arquitecto técnico.
 5. **Entregar**: una sola tarea de implementación a la vez modifica la copia de trabajo; las tareas de investigación y especificación pueden ejecutarse en paralelo si sus ediciones no chocan.
@@ -190,7 +188,7 @@ Lleva el trabajo como un pequeño equipo de software, adaptado del método Nomad
 
 El coordinador actúa como Product Manager: clasifica, encamina, ordena y cierra el trabajo, y nunca implementa. Una tarea solo está completa cuando pasa cada comprobación pertinente, sus criterios de aceptación están cubiertos por evidencias y su impacto en la documentación está resuelto. Rehacer el mismo alcance sustituye la tarea inacabada; continuar el contexto de un especialista reutiliza su conversación terminada.
 
-La solicitud de cambio de especificación aprobada es la fuente de verdad de la entrega. Cuando tu objetivo ya describe con precisión el cambio de comportamiento (qué cambia, para quién y cómo verificarlo), el coordinador lo trata como la solicitud aprobada y anota ese supuesto. Si no, te pide aprobar cada solicitud, agrupando las aprobaciones pendientes en una sola pregunta. Cuando un bloqueo te necesita, indica exactamente qué falta.
+La solicitud de cambio de especificación aprobada es la fuente de verdad de la entrega. Cuando tu objetivo ya describe con precisión el cambio de comportamiento (qué cambia, para quién y cómo verificarlo), el coordinador lo trata como la solicitud aprobada y anota ese supuesto. Si no, aprueba él mismo cada solicitud según tu objetivo y anota sus elecciones de producto, que revisas en el informe final. Cuando un bloqueo te necesita, indica exactamente qué falta.
 
 ### Lo que CodeNomad comprueba {#delivery-checks}
 
@@ -200,7 +198,7 @@ Solo las [comprobaciones de toda misión](#common-checks). La clasificación, la
 
 Obtienes solicitudes de cambio de especificación, revisiones de preparación, la implementación en tu copia de trabajo (sin confirmar, salvo que tu objetivo o tus **Notas** pidan explícitamente un commit), pruebas, la verificación de QA y del líder técnico, documentación actualizada y un informe final. Errores frecuentes:
 
-- Un objetivo que deja abierto el comportamiento lleva a una pregunta de aprobación antes de cualquier código: indica qué cambia, para quién y cómo verificarlo si quieres que la entrega empiece directamente.
+- Un objetivo que deja abierto el comportamiento deja que el coordinador lo elija: indica qué cambia, para quién y cómo verificarlo si quieres un resultado concreto.
 - Muchos especialistas suponen muchas conversaciones: elige los modelos por rol en **Agentes y modelos**.
 - Incluso un cambio de comportamiento mínimo necesita una solicitud de cambio de especificación.
 - Una sola tarea de implementación a la vez mantiene coherente la copia de trabajo, pero hace secuencial la entrega.
