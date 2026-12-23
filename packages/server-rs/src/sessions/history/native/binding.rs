@@ -54,23 +54,27 @@ struct CachedBinding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CachedCandidate {
-    Path(PathBuf),
+    Resolved { db_path: PathBuf, blobs_dir: Option<PathBuf> },
     LastingFallback(&'static str),
 }
 
 #[derive(Default)]
 pub(super) struct BindingCache {
     entries: VecDeque<CachedBinding>,
-    endpoint_state: Option<(EndpointKey, CachedCandidate)>,
+    endpoint_states: VecDeque<(EndpointKey, CachedCandidate)>,
 }
 
 impl BindingCache {
     pub(super) fn candidate(&self, endpoint: &EndpointKey) -> Option<CachedCandidate> {
-        self.endpoint_state.as_ref().filter(|(k, _)| k == endpoint).map(|(_, v)| v.clone())
+        self.endpoint_states.iter().find(|(k, _)| k == endpoint).map(|(_, v)| v.clone())
     }
 
     pub(super) fn set_candidate(&mut self, endpoint: EndpointKey, state: CachedCandidate) {
-        self.endpoint_state = Some((endpoint, state));
+        self.endpoint_states.retain(|(k, _)| k != &endpoint);
+        while self.endpoint_states.len() >= MAX_CACHED_BINDINGS {
+            self.endpoint_states.pop_front();
+        }
+        self.endpoint_states.push_back((endpoint, state));
     }
 
     pub(super) fn contains(&mut self, endpoint: &EndpointKey, path: &Path, file_id: &FileIdentity) -> bool {
@@ -212,6 +216,51 @@ pub(super) fn database_path_from_env(env: &[(String, String)], channel: &str) ->
         format!("opencode-{sanitized}.db")
     };
     Some(data.join(file))
+}
+
+/// Mirrors `databaseBlobsDir` in `media-blob.ts` using the daemon's frozen environment: when
+/// `OPENCODE_DB` relocates the database file, OpenCode's BlobStore still writes under
+/// `<opencodeDataDirectory>/blobs`; otherwise blobs sit next to the canonical database file.
+/// Allows a `blobs` directory reached through a local link, while refusing UNC or non-local paths.
+pub(super) fn blobs_dir_from_env(env: &[(String, String)], canonical_db_path: &Path) -> Option<PathBuf> {
+    let raw = if let Some(explicit) = env_lookup(env, "OPENCODE_DB")
+        && explicit != ":memory:"
+    {
+        opencode_data_dir(env)?.join("blobs")
+    } else {
+        canonical_db_path.parent()?.join("blobs")
+    };
+    validate_local_blobs_dir(&raw)
+}
+
+/// Validates that a blobs directory (allowing links on the directory itself or its ancestors)
+/// stays on the local filesystem and is never a UNC, WSL, device or non-directory path.
+pub(super) fn validate_local_blobs_dir(dir: &Path) -> Option<PathBuf> {
+    let raw = dir.to_str()?;
+    if !is_local_absolute_str(raw) {
+        return None;
+    }
+    match dunce::canonicalize(dir) {
+        Ok(canonical) => {
+            let canon_str = canonical.to_str()?;
+            (is_local_absolute_str(canon_str) && canonical.is_dir()).then_some(canonical)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut ancestor = dir.parent();
+            while let Some(cur) = ancestor {
+                match dunce::canonicalize(cur) {
+                    Ok(canonical) => {
+                        let canon_str = canonical.to_str()?;
+                        return (is_local_absolute_str(canon_str) && canonical.is_dir()).then(|| dir.to_path_buf());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => ancestor = cur.parent(),
+                    Err(_) => return None,
+                }
+            }
+            None
+        }
+        Err(_) => None,
+    }
 }
 
 /// Rejects relative, UNC, WSL, Windows device, `:memory:` and control-character paths.
