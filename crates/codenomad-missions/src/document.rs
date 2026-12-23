@@ -7,8 +7,9 @@ use crate::turn::session_id;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// Older passes stay in the record.
+/// Older passes and results stay in the record.
 const PASSES: usize = 30;
+const PAST_RESULTS: usize = 50;
 
 /// `canonical` is the folder of the project, which the record does not hold.
 pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Value> {
@@ -39,11 +40,18 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
         .session
         .clone()
         .or_else(|| open.map(|pass| session_id(&pass.id)));
-    let reports: Vec<_> = attempts
+    let past = store.past_attempts(&mission.id, &attempts, PAST_RESULTS)?;
+    // Views join results to steps by key: one of an earlier launch must not land on the step of this one.
+    let past = past.iter().map(|attempt| {
+        let mut report = report(attempt, coordinator.as_deref());
+        report["nodeKey"] = json!(format!("att_{}:{}", attempt.id, attempt.step));
+        report
+    });
+    let settled = attempts
         .iter()
         .filter(|attempt| attempt.state != AttemptState::Running)
-        .map(|attempt| report(attempt, coordinator.as_deref()))
-        .collect();
+        .map(|attempt| report(attempt, coordinator.as_deref()));
+    let reports: Vec<_> = past.chain(settled).collect();
     let runs: Vec<_> = passes
         .iter()
         .skip(passes.len().saturating_sub(PASSES))
@@ -65,7 +73,7 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
         "autoReport": mission.parent.is_some(),
         "nodes": nodes,
         "schedules": store.calendar(&mission.id)?.iter().map(schedule).collect::<Result<Vec<_>>>()?,
-        "launches": passes.len(),
+        "launches": last.map_or(0, |pass| pass.number),
         "runs": runs,
         "reports": reports,
         "revision": mission.revision,
@@ -102,6 +110,11 @@ fn node(step: &Step, latest: &HashMap<&str, &Attempt>, (created, updated): (i64,
         // The coordinator has to check what happened.
         Some(AttemptState::Unconfirmed) => "blocked",
         Some(AttemptState::Succeeded) => "completed",
+        Some(AttemptState::Failed)
+            if attempt.is_some_and(|attempt| attempt.verdict.as_deref() == Some("blocked")) =>
+        {
+            "blocked"
+        }
         Some(AttemptState::Failed) => "failed",
         Some(AttemptState::Cancelled) => "cancelled",
         None if waiting(step, latest).is_empty() => "ready",

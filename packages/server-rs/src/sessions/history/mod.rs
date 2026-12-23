@@ -1,7 +1,10 @@
 //! `POST /api/workspaces/:id/session-history/:action`: history navigation through the
-//! native read-only SQLite outline reader (`outline`) with plugin fallback, and through the
-//! session-pruning plugin for `outlinePreview` and `window`, schema-checked both ways.
+//! native read-only SQLite reader (`outline`, `outlinePreview`, and unfiltered `window` /
+//! `windowUserFilesV1`) with plugin fallback, and through the session-pruning plugin for
+//! filtered windows (`windowFilteredV1`), schema-checked both ways.
+mod attachment;
 mod native;
+pub(crate) use native::{database, storage::open_readonly};
 mod payload;
 mod placement;
 #[cfg(test)]
@@ -9,6 +12,7 @@ mod readiness_tests;
 
 use super::{media, user_files};
 use crate::{App, Error, Shared, auth::Principal, error, unavailable};
+pub use attachment::attachment;
 use axum::{
     Extension,
     body::to_bytes,
@@ -17,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use bytes::Bytes;
-use payload::{blocked, parse_envelope, process_history_payload, raw_str_eq};
+use payload::{blocked, parse_envelope, process_history_payload, process_native_window_payload, raw_str_eq};
 pub use placement::PlacementFlights;
 use placement::Recheck;
 pub(super) use placement::{Placement, prepare};
@@ -407,20 +411,82 @@ pub async fn handle(
             // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
             let reserve_bytes =
                 if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
-            if action == "outline" {
-                let mode = if wants_outline_tools(&parts.headers) {
+            // Native window bounds output + live single-message DOM <= 32 MiB, reserving at most
+            // origin/dev's deferred ceiling (32 MiB + 64 KiB) so ~8 MiB stays free for streaming.
+            let native_reserve_bytes = if action == "window" { rpc_limit + 8 * 1024 * 1024 } else { reserve_bytes };
+            let native_kind = match action.as_str() {
+                "outline" => Some(native::NativeRequestKind::Outline(if wants_outline_tools(&parts.headers) {
                     native::LayoutMode::Tools
                 } else {
                     native::LayoutMode::Layout
-                };
-                if let Some(plan) = native::prepare_outline(&app, session, &placement, &input, mode, deadline).await {
-                    let native_mem = match reserve_mem(reserve_bytes).await {
+                })),
+                "outlinePreview" => Some(native::NativeRequestKind::OutlinePreview),
+                "window" if window_filter.is_none() => {
+                    Some(native::NativeRequestKind::Window { reference_files: reference })
+                }
+                _ => None,
+            };
+            if let Some(kind) = native_kind
+                && let Some(plan) = native::prepare(&app, session, &placement, &input, kind, deadline).await
+            {
+                let native_mem = if native_reserve_bytes > reserve_bytes {
+                    match tokio::time::timeout(Duration::from_millis(50), reserve_mem(native_reserve_bytes)).await {
+                        Ok(Some(permit)) => Some(permit),
+                        Ok(None) => return blocked("unavailable"),
+                        // Pool is busy with slow streaming responses: fall back to the smaller plugin
+                        // reservation instead of blocking WINDOW_SLOTS or failing as unavailable.
+                        Err(_) => None,
+                    }
+                } else {
+                    match reserve_mem(native_reserve_bytes).await {
                         Some(permit) => Some(permit),
                         None => return blocked("unavailable"),
-                    };
-                    match native::execute_outline(&app, &placement.endpoint, plan, native_mem).await {
+                    }
+                };
+                if let Some(native_mem) = native_mem {
+                    match native::execute(&app, &placement.endpoint, plan, Some(native_mem)).await {
                         native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {
-                            let mem = if payload.len() > 32 * 1024 { trim_mem(mem, payload.len()) } else { None };
+                            let (payload, refs_valid, mem) = if action == "window" {
+                                let body_len = payload.len();
+                                let (projected, mem) = if body_len > 32 * 1024 {
+                                    let (id_owned, session_owned) = (id.clone(), session.to_owned());
+                                    match project(move |cancel| {
+                                        let result = process_native_window_payload(
+                                            payload,
+                                            &id_owned,
+                                            &session_owned,
+                                            reference,
+                                            defer,
+                                            || !cancel.is_cancelled(),
+                                        );
+                                        (result, mem)
+                                    })
+                                    .await
+                                    {
+                                        Ok(pair) => pair,
+                                        Err(_) => return blocked("unavailable"),
+                                    }
+                                } else {
+                                    (
+                                        process_native_window_payload(payload, &id, session, reference, defer, || true),
+                                        mem,
+                                    )
+                                };
+                                let mem = if defer || body_len > 32 * 1024 {
+                                    projected.as_ref().ok().and_then(|(p, _)| trim_mem(mem, p.len()))
+                                } else {
+                                    None
+                                };
+                                let (payload, refs_valid) = match projected {
+                                    Ok(pair) => pair,
+                                    Err(invalid_response) => return invalid_response,
+                                };
+                                (payload, refs_valid, mem)
+                            } else {
+                                let payload = Bytes::from(payload);
+                                let mem = if payload.len() > 32 * 1024 { trim_mem(mem, payload.len()) } else { None };
+                                (payload, true, mem)
+                            };
                             match placement.latest(&app, &id, session).await {
                                 Ok(newest) if newest.get("revert") != placement.source().get("revert") => {
                                     return blocked("conflict");
@@ -428,10 +494,14 @@ pub async fn handle(
                                 Ok(newest) => {
                                     if native::confirm_after_read(
                                         app.native.generation(),
+                                        kind.label(),
                                         &ticket,
                                         db_time_updated,
                                         &newest,
                                     ) {
+                                        if !refs_valid {
+                                            return blocked("unavailable");
+                                        }
                                         drop(capture_slot);
                                         return finish_response(payload, mem);
                                     }
@@ -615,144 +685,6 @@ pub async fn handle(
     }
 }
 
-fn valid_attachment_output(output: &Value) -> bool {
-    let Some(obj) = output.as_object() else {
-        return false;
-    };
-    match obj.get("status").and_then(Value::as_str) {
-        Some("missing" | "too_large" | "current") => obj.len() == 1,
-        Some("file") => {
-            obj.len() == 2
-                && obj
-                    .get("data")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s.len() <= user_files::FILE_BYTES.div_ceil(3) * 4)
-        }
-        Some("blocked") => {
-            obj.len() == 2
-                && obj.get("reason").and_then(Value::as_str).is_some_and(|r| {
-                    matches!(
-                        r,
-                        "busy"
-                            | "conflict"
-                            | "unavailable"
-                            | "maintenance_required"
-                            | "not_deletable"
-                            | "unsupported_storage"
-                    )
-                })
-        }
-        _ => false,
-    }
-}
-
-pub async fn attachment(
-    State(app): State<Shared>,
-    Extension(principal): Extension<Principal>,
-    Path((id, session, message, index, sha)): Path<(String, String, String, String, String)>,
-) -> Result<Response, Error> {
-    let missing = || error(Status::NOT_FOUND, "Attachment not found");
-    let invalid = || error(Status::BAD_REQUEST, "Invalid attachment reference");
-    let canonical_decimal =
-        !index.is_empty() && (index == "0" || (!index.starts_with('0') && index.bytes().all(|b| b.is_ascii_digit())));
-    if [session.as_str(), message.as_str()].iter().any(|id| id.len() > 256 || !crate::opencode::valid_id(id))
-        || !canonical_decimal
-        || !user_files::valid_digest(&sha)
-    {
-        return Err(invalid());
-    }
-    let Some(index) = index.parse::<usize>().ok().filter(|&n| n < user_files::FILE_COUNT) else {
-        return Err(error(Status::BAD_REQUEST, "Invalid history navigation request"));
-    };
-    let request = async {
-        let placement = Placement::capture(&app, &id, &session, true)
-            .await
-            .map_err(|e| if e.0 == Status::FORBIDDEN { e } else { missing() })?;
-        let after_capture = async {
-            if !placement.operation_current(&app, &id).await {
-                return Err(missing());
-            }
-            if !placement.live(&app, &id).await {
-                return Err(error(Status::CONFLICT, "Session location changed"));
-            }
-            let directory = match placement.ready(&app, &id, &session).await {
-                Ok(directory) => directory,
-                Err(Recheck::Conflict) => return Err(error(Status::CONFLICT, "Session location changed")),
-                Err(_) => return Err(missing()),
-            };
-            let mut input = json!({"sessionID":session,"messageID":message,"fileIndex":index,"sha256":sha});
-            let (status, body) =
-                rpc(&app, &placement.endpoint, directory, "sessionAttachment", &input).await.map_err(|_| missing())?;
-            if !status.is_success() {
-                return Err(missing());
-            }
-            let output: Value = serde_json::from_slice(&body).map_err(|_| missing())?;
-            let output = &output["output"];
-            if !valid_attachment_output(output) {
-                return Err(missing());
-            }
-            match placement.current(&app, &id, &session).await {
-                Recheck::Current => {}
-                Recheck::Conflict => return Err(error(Status::CONFLICT, "Session location changed")),
-                Recheck::Unavailable => return Err(missing()),
-            }
-            if output["status"] == "too_large" {
-                return Err(error(Status::PAYLOAD_TOO_LARGE, "Attachment exceeds the size limit"));
-            }
-            if output["status"] != "file" {
-                return Err(missing());
-            }
-            let bytes = user_files::inline(&output["data"])
-                .filter(|bytes| user_files::digest(bytes) == sha)
-                .ok_or_else(missing)?;
-            input["confirm"] = true.into();
-            let (status, reply) =
-                rpc(&app, &placement.endpoint, directory, "sessionAttachment", &input).await.map_err(|_| missing())?;
-            let reply: Value = serde_json::from_slice(&reply).map_err(|_| missing())?;
-            if !status.is_success()
-                || !valid_attachment_output(&reply["output"])
-                || reply["output"]["status"] != "current"
-            {
-                return Err(missing());
-            }
-            if !placement.operation_current(&app, &id).await {
-                return Err(missing());
-            }
-            if !placement.live(&app, &id).await {
-                return Err(error(Status::CONFLICT, "Session location changed"));
-            }
-            principal.live()?;
-            const ATTACHMENT_STREAM_MAX: Duration = Duration::from_secs(60);
-            let length = axum::http::HeaderValue::from(bytes.len());
-            let abort = crate::shared::materialized_stream_abort(principal.0.clone(), ATTACHMENT_STREAM_MAX);
-            let write_abort = crate::shared::materialized_stream_abort(principal.0.clone(), ATTACHMENT_STREAM_MAX);
-            let mut response = (
-                [
-                    (header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/octet-stream")),
-                    (header::CONTENT_LENGTH, length),
-                    (header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store")),
-                    (header::CONTENT_DISPOSITION, axum::http::HeaderValue::from_static("attachment")),
-                    (header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff")),
-                ],
-                crate::shared::permit_body(bytes.into(), None, abort),
-            )
-                .into_response();
-            response.extensions_mut().insert(crate::shared::CancelWrite::new(write_abort));
-            Ok(response)
-        };
-        tokio::select! {
-            biased;
-            _ = app.native.wait_retired(&placement.endpoint) => Err(missing()),
-            result = after_capture => result,
-        }
-    };
-    tokio::select! {
-        biased;
-        _ = principal.0.cancelled() => Err(crate::auth::unauthorized()),
-        result = tokio::time::timeout(Duration::from_secs(15), request) => result.unwrap_or_else(|_| Err(missing())),
-    }
-}
-
 #[test]
 fn directory_anchor_accepts_existing_or_missing_descendant_and_rejects_files() {
     use crate::worktrees::ownership::directory_anchor;
@@ -766,9 +698,13 @@ fn directory_anchor_accepts_existing_or_missing_descendant_and_rejects_files() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[cfg(test)]
+pub(super) static WINDOW_POOL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn an_outline_reservation_leaves_room_for_a_maximum_deferred_window() {
     use crate::shared::{ResponsePool, reserve_response_memory};
+    let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
     let _outline = reserve_response_memory(ResponsePool::HistoryOutline, 56 * 1024 * 1024).await.unwrap();
     let _window = tokio::time::timeout(
         Duration::from_secs(1),

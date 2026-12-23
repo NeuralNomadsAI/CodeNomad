@@ -3,12 +3,15 @@ mod calendar;
 mod children;
 mod manage;
 mod plan;
+mod rows;
+mod takeover;
 
 use crate::model::*;
 use crate::playbook::opening;
 use crate::turn::message_id;
 pub use calendar::{Look, Scheduled, TickOutcome};
-use plan::{check_links, read_plan, revise};
+use plan::{check_links, clear_finished, read_plan, revise};
+use rows::*;
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Type,
 };
@@ -150,7 +153,7 @@ impl Store {
             )?;
         }
         check_links(&read_plan(&tx, mission, plan)?)?;
-        children::set_plan(&tx, mission, plan, now)?;
+        set_plan(&tx, mission, plan, now)?;
         tx.commit()?;
         Ok(plan)
     }
@@ -182,22 +185,26 @@ impl Store {
 
     /// Missions the server has to keep moving, oldest first.
     pub fn running(&self) -> Result<Vec<Running>> {
-        let mut statement = self.db.prepare(
-            "SELECT mission.id, pass.id, mission.session, (
-               SELECT count(*) FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL AND prepared > max(
-                 coalesce(resumed, pass.started),
-                 (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt WHERE attempt.pass = pass.id))),
+        let recent = "FROM turn WHERE turn.pass = pass.id AND prepared > max(
+            coalesce(resumed, pass.started),
+            (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt
+             WHERE attempt.pass IN (SELECT id FROM pass AS own WHERE own.mission = mission.id)))";
+        let mut statement = self.db.prepare(&format!(
+            "SELECT mission.id, pass.id, mission.session,
+               (SELECT count(*) {recent} AND sent IS NOT NULL AND failures = 0),
+               coalesce((SELECT failures {recent} ORDER BY prepared DESC, rowid DESC LIMIT 1), 0),
                EXISTS (SELECT 1 FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL)
              FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
              WHERE mission.status = ?1 ORDER BY pass.started, pass.id",
-        )?;
+        ))?;
         let running = statement.query_map([tag(&Status::Running)?], |r| {
             Ok(Running {
                 mission: r.get(0)?,
                 pass: r.get(1)?,
                 session: r.get(2)?,
                 stalled: r.get(3)?,
-                opened: r.get(4)?,
+                failures: r.get(4)?,
+                opened: r.get(5)?,
                 waits: false,
             })
         })?;
@@ -284,8 +291,8 @@ impl Store {
         let mission = if current.status == Status::Running && !resumed || now_only {
             set_status(&tx, &open.mission, Status::Paused, now)?;
             tx.execute(
-                "UPDATE pass SET paused = ?2 WHERE id = ?1",
-                params![pass, tag(&reason)?],
+                "UPDATE pass SET paused = ?2, paused_at = ?3 WHERE id = ?1",
+                params![pass, tag(&reason)?, now],
             )?;
             if matches!(reason, PauseReason::User | PauseReason::Graceful) {
                 children::pause(&tx, pass, reason == PauseReason::Graceful, now)?;
@@ -352,6 +359,7 @@ impl Store {
                     session,
                     stop,
                     text: &text,
+                    failures: 0,
                 };
                 save_turn(&tx, pass, &owed, now)?
             }
@@ -425,6 +433,25 @@ impl Store {
         Ok(settled)
     }
 
+    /// What earlier launches did, the last ones, in order.
+    pub fn past_attempts(
+        &self,
+        mission: &str,
+        live: &[Attempt],
+        count: usize,
+    ) -> Result<Vec<Attempt>> {
+        let mut statement = self.db.prepare(&format!(
+            "{ATTEMPT} WHERE pass IN (SELECT id FROM pass WHERE mission = ?1) AND ended IS NOT NULL
+             ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let last = statement.query_map(params![mission, (count + live.len()) as i64], attempt)?;
+        let mut past = last.collect::<rusqlite::Result<Vec<_>>>()?;
+        past.retain(|attempt| live.iter().all(|live| live.id != attempt.id));
+        past.truncate(count);
+        past.reverse();
+        Ok(past)
+    }
+
     /// Everything a pass attempted, in order, whatever the plan became since.
     pub fn attempts(&self, pass: &str) -> Result<Vec<Attempt>> {
         let mut statement = self
@@ -434,15 +461,8 @@ impl Store {
         Ok(attempts.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The attempts that tell where the plan stands, in order. A fresh pass starts the plan again, except for work an
-    /// earlier pass left open when it started; any other pass carries on from what the Mission already did.
     pub fn live_attempts(&self, mission: &str, pass: &Pass) -> Result<Vec<Attempt>> {
-        let mut statement = self.db.prepare(&format!(
-            "{ATTEMPT} WHERE pass = ?2 OR (pass IN (SELECT id FROM pass WHERE mission = ?1)
-               AND (?3 OR ended IS NULL OR ended > (SELECT started FROM pass WHERE id = ?2))) ORDER BY id"
-        ))?;
-        let attempts = statement.query_map(params![mission, pass.id, !pass.fresh], attempt)?;
-        Ok(attempts.collect::<rusqlite::Result<_>>()?)
+        live_attempts(&self.db, mission, pass)
     }
 
     /// Saves a turn before it is sent. Preparing the same stop again returns the saved turn.
@@ -470,6 +490,30 @@ impl Store {
 const ATTEMPT: &str = "SELECT id, pass, step, number, plan, session, effect, state, verdict, summary, evidence, started, ended, artifact FROM attempt";
 const TURN: &str = "SELECT message, pass, session, text, sent FROM turn";
 
+/// The attempts that tell where the plan stands, in order: those since the last fresh pass, and work left open before it.
+fn live_attempts(db: &Connection, mission: &str, pass: &Pass) -> Result<Vec<Attempt>> {
+    let since = "SELECT coalesce(max(number), 0), coalesce(max(started), 0) FROM pass
+        WHERE mission = ?1 AND fresh AND number <= ?2";
+    let (number, started): (i64, i64) =
+        db.query_row(since, params![mission, pass.number], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let mut statement = db.prepare(&format!(
+        "{ATTEMPT} WHERE pass IN (SELECT id FROM pass WHERE mission = ?1 AND number >= ?2)
+           OR (pass IN (SELECT id FROM pass WHERE mission = ?1) AND (ended IS NULL OR ended > ?3)) ORDER BY id"
+    ))?;
+    let attempts = statement.query_map(params![mission, number, started], attempt)?;
+    Ok(attempts.collect::<rusqlite::Result<_>>()?)
+}
+
+fn set_plan(db: &Connection, mission: &str, plan: i64, now: i64) -> Result<()> {
+    db.execute(
+        "UPDATE mission SET plan = ?2, updated = ?3 WHERE id = ?1",
+        params![mission, plan, now],
+    )?;
+    Ok(())
+}
+
 fn insert(db: &Connection, new: &NewMission, now: i64) -> Result<String> {
     let id = new_id(db, "msn")?;
     db.execute(
@@ -494,7 +538,7 @@ fn close(
 ) -> Result<Pass> {
     let open = read_open_pass(db, pass)?;
     db.execute(
-        "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4 WHERE id = ?1",
+        "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4, halt = 0 WHERE id = ?1",
         params![pass, now, tag(&outcome)?, summary],
     )?;
     // Ending the pass does not tell whether an external effect happened: it stays open, to be checked.
@@ -515,7 +559,8 @@ fn close(
     Ok(closed)
 }
 
-/// Opens an attempt, unless the Mission still has one open for this step or its effect may already have happened.
+/// Opens an attempt, unless the Mission still has one open for this step, or its effect happened since this pass started
+/// or may have happened before.
 fn begin(
     db: &Connection,
     pass: &str,
@@ -537,9 +582,10 @@ fn begin(
     }
     let blocked = "SELECT EXISTS (
         SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass WHERE pass.mission = ?1 AND (
-          (attempt.step = ?2 AND attempt.ended IS NULL)
-          OR (attempt.effect = ?3 AND attempt.state NOT IN ('failed', 'cancelled'))))";
-    if db.query_row(blocked, params![open.mission, step, effect], |r| r.get(0))? {
+          (attempt.ended IS NULL AND (attempt.step = ?2 OR attempt.effect = ?3))
+          OR (attempt.effect = ?3 AND attempt.state = 'succeeded' AND (attempt.pass = ?4 OR attempt.ended > ?5))))";
+    let found = params![open.mission, step, effect, pass, open.started];
+    if db.query_row(blocked, found, |r| r.get(0))? {
         return Err(Error::Conflict(format!(
             "Step {step} is still open, or its effect may already have happened"
         )));
@@ -605,6 +651,14 @@ fn launch(
     }
     set_status(db, mission, Status::Running, now)?;
     let pass = read_pass(db, &id)?;
+    let last =
+        "SELECT id FROM pass WHERE mission = ?1 AND number < ?2 ORDER BY number DESC LIMIT 1";
+    let last: Option<String> = db
+        .query_row(last, params![mission, pass.number], |r| r.get(0))
+        .optional()?;
+    if let Some(last) = last.filter(|_| fresh) {
+        clear_finished(db, mission, &read_pass(db, &last)?, now)?;
+    }
     Ok(Some(pass))
 }
 
@@ -616,84 +670,10 @@ fn version(db: &Connection) -> Result<i64> {
     Ok(version)
 }
 
-fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
-    db.query_row(
-        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated, profiles, directory, revision
-         FROM mission WHERE id = ?1",
-        [id],
-        |r| {
-            Ok(Mission {
-                id: r.get(0)?,
-                project: r.get(1)?,
-                parent: r.get(2)?,
-                title: r.get(3)?,
-                objective: r.get(4)?,
-                notes: r.get(5)?,
-                playbook: r.get(6)?,
-                session: r.get(7)?,
-                status: untag(r, 8)?,
-                plan: r.get(9)?,
-                created: r.get(10)?,
-                updated: r.get(11)?,
-                profiles: json(r, 12)?,
-                directory: r.get(13)?,
-                revision: r.get(14)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or_else(|| Error::NotFound(format!("Mission {id}")))
-}
-
-fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
-    db.query_row(
-        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused, note, fresh
-         FROM pass WHERE id = ?1",
-        [id],
-        |r| {
-            Ok(Pass {
-                id: r.get(0)?,
-                mission: r.get(1)?,
-                number: r.get(2)?,
-                trigger: Trigger {
-                    kind: r.get(3)?,
-                    cause: r.get(4)?,
-                },
-                started: r.get(5)?,
-                ended: r.get(6)?,
-                outcome: untag_option(r, 7)?,
-                summary: r.get(8)?,
-                paused: untag_option(r, 9)?,
-                note: r.get(10)?,
-                fresh: r.get(11)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or_else(|| Error::NotFound(format!("Pass {id}")))
-}
-
-fn read_open_pass(db: &Connection, id: &str) -> Result<Pass> {
-    let pass = read_pass(db, id)?;
-    if pass.ended.is_some() {
-        return Err(Error::Conflict(format!("Pass {id} already ended")));
-    }
-    Ok(pass)
-}
-
-/// New work needs an open pass of a Mission that is not paused.
-fn running_pass(db: &Connection, id: &str) -> Result<Pass> {
-    let pass = read_open_pass(db, id)?;
-    if read_mission(db, &pass.mission)?.status != Status::Running {
-        return Err(Error::Conflict(format!("Pass {id} is not running")));
-    }
-    Ok(pass)
-}
-
 fn save_turn(db: &Connection, pass: &str, owed: &Owed, now: i64) -> Result<Turn> {
     db.execute(
-        "INSERT INTO turn (message, pass, session, text, prepared) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
-        params![message_id(pass, owed.stop), pass, owed.session, owed.text, now],
+        "INSERT INTO turn (message, pass, session, text, failures, prepared) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+        params![message_id(pass, owed.stop), pass, owed.session, owed.text, owed.failures, now],
     )?;
     find_turn(db, pass, owed.stop)?
         .ok_or_else(|| Error::NotFound(format!("Turn for {}", owed.stop)))
@@ -705,6 +685,7 @@ fn find_turn(db: &Connection, pass: &str, stop: &str) -> Result<Option<Turn>> {
         .query_row(&find, [message_id(pass, stop)], turn)
         .optional()?)
 }
+
 fn set_status(db: &Connection, mission: &str, status: Status, now: i64) -> Result<()> {
     db.execute(
         "UPDATE mission SET status = ?2, updated = ?3 WHERE id = ?1",
@@ -713,72 +694,10 @@ fn set_status(db: &Connection, mission: &str, status: Status, now: i64) -> Resul
     Ok(())
 }
 
-fn read_attempt(db: &Connection, id: i64) -> Result<Attempt> {
-    db.query_row(&format!("{ATTEMPT} WHERE id = ?1"), [id], attempt)
-        .optional()?
-        .ok_or_else(|| Error::NotFound(format!("Attempt {id}")))
-}
-
-fn attempt(r: &Row<'_>) -> rusqlite::Result<Attempt> {
-    Ok(Attempt {
-        id: r.get(0)?,
-        pass: r.get(1)?,
-        step: r.get(2)?,
-        number: r.get(3)?,
-        plan: r.get(4)?,
-        session: r.get(5)?,
-        effect: r.get(6)?,
-        state: untag(r, 7)?,
-        verdict: r.get(8)?,
-        summary: r.get(9)?,
-        evidence: json(r, 10)?,
-        started: r.get(11)?,
-        ended: r.get(12)?,
-        artifact: match r.get::<_, Option<String>>(13)? {
-            Some(_) => Some(json(r, 13)?),
-            None => None,
-        },
-    })
-}
-
-fn turn(r: &Row<'_>) -> rusqlite::Result<Turn> {
-    Ok(Turn {
-        message: r.get(0)?,
-        pass: r.get(1)?,
-        session: r.get(2)?,
-        text: r.get(3)?,
-        sent: r.get(4)?,
-    })
-}
-
 fn new_id(db: &Connection, prefix: &str) -> Result<String> {
     Ok(db.query_row(
         "SELECT ?1 || '_' || lower(hex(randomblob(12)))",
         [prefix],
         |r| r.get(0),
     )?)
-}
-
-/// Unit enum variants are stored as their bare serde name, readable in SQL.
-fn tag<T: Serialize>(value: &T) -> Result<String> {
-    Ok(serde_json::to_string(value)?.trim_matches('"').to_owned())
-}
-
-fn untag<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {
-    serde_json::from_value(Value::String(r.get(column)?)).map_err(|e| invalid(column, e))
-}
-
-fn untag_option<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<T>> {
-    match r.get::<_, Option<String>>(column)? {
-        Some(_) => untag(r, column).map(Some),
-        None => Ok(None),
-    }
-}
-
-fn json<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {
-    serde_json::from_str(&r.get::<_, String>(column)?).map_err(|e| invalid(column, e))
-}
-
-fn invalid(column: usize, error: serde_json::Error) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))
 }

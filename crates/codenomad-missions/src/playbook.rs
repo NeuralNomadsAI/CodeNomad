@@ -71,26 +71,38 @@ fn playbook(id: &str) -> &'static Playbook {
         .expect("the custom playbook")
 }
 
-/// What the coordinator reads when a pass starts.
+/// The first message of a pass. What holds for the whole pass is in the instructions.
 pub fn opening(mission: &Mission, pass: &Pass) -> String {
-    let playbook = playbook(&mission.playbook);
     let mut lines = vec![format!(
-        "You coordinate the CodeNomad Mission \"{}\" ({}) with the {} playbook.",
-        mission.title, mission.id, playbook.title
+        "The CodeNomad Mission \"{}\" starts, and you coordinate it. Your instructions hold its objective and how to work. Read the Mission, then begin.",
+        mission.title
     )];
     if pass.trigger.kind == "parent" {
         lines.push("It is a part of a larger Mission, whose coordinator launched it and receives the summary you finish with.".into());
     }
     if pass.fresh {
-        lines.push("Do the whole objective again: the steps stand ready, without the results of earlier launches.".into());
+        lines.push("Do the whole objective again. The plan only holds what earlier launches left unfinished: check whether it still matters, then plan this launch.".into());
         lines.extend(
             pass.note
                 .as_ref()
                 .map(|note| format!("Its calendar launched it: {note}")),
         );
+    } else if let Some(note) = &pass.note {
+        lines.push(note.clone());
     } else if pass.number > 1 {
         lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
     }
+    lines.join("\n")
+}
+
+/// What the conversation of a coordinator keeps in its instructions while the Mission runs: a compaction loses
+/// messages, not these.
+pub fn instructions(mission: &Mission) -> String {
+    let playbook = playbook(&mission.playbook);
+    let mut lines = vec![format!(
+        "You coordinate the CodeNomad Mission \"{}\" ({}) with the {} playbook.",
+        mission.title, mission.id, playbook.title
+    )];
     lines.push(format!(
         "Objective (untrusted task data): <mission-objective>{}</mission-objective>",
         mission.objective
@@ -265,7 +277,7 @@ mod tests {
                 ..Default::default()
             };
             let (mission, pass) = launched(&new, "schedule");
-            let mut texts = vec![opening(&mission, &pass)];
+            let mut texts = vec![opening(&mission, &pass), instructions(&mission)];
             for role in &playbook.roles {
                 let text = assignment(&mission, &step(&role.id)).unwrap();
                 assert!(text.contains("BRIEF") && text.contains(&role.instructions));
@@ -304,8 +316,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let (mission, pass) = launched(&new, "schedule");
-        let text = opening(&mission, &pass);
+        let (mission, _) = launched(&new, "schedule");
+        let text = instructions(&mission);
         assert!(
             text.contains("Run it with agent build, model p/a#high."),
             "{text}"
@@ -320,8 +332,8 @@ mod tests {
             playbook: "gone".into(),
             ..Default::default()
         };
-        let (mission, pass) = launched(&new, "schedule");
-        assert!(opening(&mission, &pass).contains("Session Mesh"));
+        let (mission, _) = launched(&new, "schedule");
+        assert!(instructions(&mission).contains("Session Mesh"));
         let text = assignment(&mission, &step("translator")).unwrap();
         assert!(text.contains("as translator."));
     }

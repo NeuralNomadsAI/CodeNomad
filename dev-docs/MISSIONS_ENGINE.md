@@ -1,6 +1,6 @@
 # Missions engine
 
-`crates/codenomad-missions` is the Rust engine meant to run Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs every Mission of the application. The server runs the engine only for Missions recorded in `missions.sqlite`, in its data directory; nothing in the application creates that file.
+`crates/codenomad-missions` is the Rust engine meant to run Missions from the CodeNomad server. The [OpenCode plugin](MISSIONS.md) runs them until the server [takes them over](#taking-over-from-the-plugin). From then on they are recorded in `missions.sqlite`, in the server's data directory.
 
 The crate knows neither HTTP nor OpenCode. The server reads sessions and sends messages; the crate records what must survive a crash and decides what is owed next.
 
@@ -11,7 +11,7 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 | Notion | Meaning |
 |---|---|
 | Plan revision | Every step change opens one. An earlier revision stays readable. |
-| Step | Stable key, dependencies and a kind: a task for a subagent, or a sub-Mission. A retired key never comes back. |
+| Step | Stable key, dependencies and a kind: a task for a subagent, or a sub-Mission. A retired key only comes back in a later fresh pass. |
 | Stage and round | The part of the work a step belongs to, and which time around the loop it is. Each round adds its own steps, with their own brief and result; parallel steps share a round. |
 | Pass | One execution. Its `cause` names the exact tick, or the attempt of the parent, which launches once. One pass per Mission can be open. |
 | Attempt | One execution of one step, with the plan revision it followed. Once final, it never changes. |
@@ -20,11 +20,11 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 
 `revision` moves with every visible change of a Mission, whatever table it touches (triggers in `schema.sql`). The application sends the one it read, and a decision taken from an older state is refused.
 
-A launch carries on from what the Mission already did. A launch by its calendar is `fresh`: it starts the whole plan again, except for work an earlier pass left open.
+A launch carries on from what the Mission already did. A launch by its calendar is `fresh`: the steps that earlier launches finished leave the plan, and the coordinator plans the new launch. What they left undone or open stays.
 
 Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
 
-An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. `failed` and `cancelled` state that the effect did not happen.
+An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. An effect that succeeded is refused again until the next pass: a daily report has the same name every day. `failed` and `cancelled` state that the effect did not happen.
 
 A Mission is its own workflow: steps and their dependencies are the nodes and links of a graph that changes while it runs. The coordinator rearranges it; a user can change what a node contains. An attempt keeps the plan revision it followed, so a later change never rewrites what was done.
 
@@ -40,7 +40,9 @@ A Mission is its own workflow: steps and their dependencies are the nodes and li
 | `report` | Settles the open attempt. A repeated report is refused, so a lost answer never records twice. |
 | `finish` | Ends the pass. `completed` requires a final result for every step. |
 
-A paused agent can read, and report what it already did.
+The user can still talk to a paused agent: it reads, reports, corrects the plan or ends the Mission, but starts no step.
+
+Any conversation of an open project also manages its Missions, because the user asks an agent for them (`engine/manage.rs`): `list`, `create`, `update` and `control` (start, pause, resume, stop, delete). They call the operations of the application, with the project of the calling conversation; a new Mission starts in its directory, or with `here` in the conversation itself. An agent that pauses, stops or deletes the Mission it works for is not interrupted, so it can answer the user.
 
 `playbook.rs` writes the assignment, and the opening text of a coordinator, from the plugin's `playbooks.json`. Its own rules name only the tools above.
 
@@ -56,7 +58,9 @@ Pausing, stopping or ending a Mission does the same to the sub-Missions it launc
 
 ## Launching a pass
 
-The first turn of a pass is its opening: the objective, the playbook and its roles, with the agent and model chosen for each. It leaves before any other turn, whatever the state in which earlier work left the conversation.
+`guide.rs` writes what holds for the whole pass in the instructions of the conversation (`PUT /api/experimental/session/:id/instructions/entries/missions`): the objective, the playbook and its roles, with the agent and model chosen for each. They survive a compaction. When the user changes the Mission, they are written again and OpenCode tells the agent. They leave the conversation when the pass ends.
+
+The first turn of a pass is its opening, which says what this launch is about. It leaves before any other turn, whatever the state in which earlier work left the conversation.
 
 A Mission without a conversation gets one on its first launch. Its OpenCode ID derives from the pass, so a creation whose answer was lost returns the same conversation. The opening is saved before it is sent, like any turn, and an opening that was not confirmed is sent again under the same ID even if the conversation moved on.
 
@@ -73,7 +77,7 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 ## Continuing an agent
 
 1. Read the latest `idle` message of the conversation, its background jobs, its inbox, its activity, then the latest `idle` message again. Work moves in that direction, so work that escapes one read shows in a later one. Between the end of a job and its result, OpenCode shows neither: the turn can then arrive just before the result, and the agent receives both.
-2. `next_move` answers wait, pause or continue. It pauses when the agent was interrupted, when its last turn failed, and after five turns in a row that neither started nor settled an attempt. The pass keeps the reason; only the user resumes.
+2. `next_move` answers wait, pause or continue. It pauses when the agent was interrupted, and after five turns in a row that neither started nor settled an attempt. After a failed turn it continues 1, 4, 16 then 64 minutes later, and pauses if that fails too; a started or settled attempt starts this count again. The pass keeps the reason; only the user resumes.
 3. To continue, `prepare_turn` saves the message under an ID derived from the pass and the observed stop. Send it with that ID, then call `confirm_turn`.
 4. After a restart, observe again. If the agent is still at the same stop, the saved turn is sent with the same ID, which OpenCode delivers once. If it moved on, the saved turn is obsolete and the new stop decides.
 5. Pass the stop that calls for a pause to `pause`. When the user resumes, `resume` saves the turn for that stop in the same change, so neither a crash nor a late observation pauses the Mission again.
@@ -84,13 +88,29 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 
 `packages/server-rs/src/missions/engine/` checks each running Mission every three seconds. `observe.rs` makes the reads above; an answer that is missing or has an unknown shape is an error, never an idle agent. Most checks stop after the first read, because the turn owed for the latest stop was already sent.
 
-`link.rs` gives the agent its tools. For the current directory of each conversation that coordinates an open pass, paused or not, the server opens a WebSocket to `GET /api/experimental/client-mcp` and answers MCP requests over it, under the name `missions`; OpenCode names the calling conversation in `_meta["ai.opencode/sessionID"]`. The tools appear for every conversation of the directory, and the server refuses the others. They disappear while the link is down: a turn waits until OpenCode has listed them, and the server links again before anything else after a restart or a move, for an agent in the middle of a turn. A directory whose worktree is being deleted is not linked.
+`link.rs` gives the agent its tools. For the directory of each open project, each directory of them where a conversation worked since the server started, and the current directory of each conversation that coordinates an open pass, paused or not, the server opens a WebSocket to `GET /api/experimental/client-mcp` and answers MCP requests over it, under the name `missions`; OpenCode names the calling conversation in `_meta["ai.opencode/sessionID"]`. The tools appear for every conversation of the directory; the coordinator's answer only the coordinator. They disappear while the link is down: a turn waits until OpenCode has listed them, and the server links again before anything else after a restart or a move, for an agent in the middle of a turn. A directory whose worktree is being deleted is not linked.
 
 `open.rs` creates the conversation of a coordinator in the Mission's directory, or for a sub-Mission where the conversation of its parent is now, with the coordinator's agent and model, and allows Code Mode and the Mission tools in it.
 
-`direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. A Mission whose project is closed therefore waits. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
+`direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. When no window has the project of a Mission open, the server first opens it for itself (`workspaces::open`), so calendars and Missions go on once every window is closed. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
 
 When the coordinator conversation was deleted, the pass fails and the next launch gets a new conversation.
+
+## Taking over from the plugin
+
+A server started with `CODENOMAD_MISSIONS_ENGINE=server` and without `missions.sqlite` moves the Missions of the plugin once (`engine/switch.rs`):
+
+1. It lists in `missions-live.json` the Missions at work or waiting for their calendar, then asks the plugin to pause them. Changes asked by the application wait until the end, and one server at a time does this for an OpenCode. The plugin's copies stay in OpenCode's database, paused.
+2. It removes the plugin's entry from OpenCode, waits until OpenCode has unloaded it in their projects and those of the open windows, and deletes the automations that carried its calendars.
+3. `Store::take_over` reads those copies in one transaction, in a file that takes its name once complete. The listed Missions go on, as does one an agent launched meanwhile, and a coordinator learns in its opening that its tools changed. Those the user had paused stay paused, and so do those of a project where the plugin is switched off.
+
+This starts once something connected the server to OpenCode; the plugin goes on until then. `opencode.codenomad-missions`, next to OpenCode's database, names the data folder that took the Missions: a CodeNomad server with another data folder on the same OpenCode waits while that one is halfway, then starts with an empty record and `missions.off`.
+
+A server that stops halfway starts the steps again. When one fails, the Missions stay with the plugin or stay paused, the log says why, and the server tries again. Once the file exists, the setting no longer matters and the plugin is not installed again.
+
+To go back, stop CodeNomad, move `missions.sqlite` and its `-wal` and `-shm` files away, then start without the setting. The plugin returns with its Missions as they were at the switch, all paused: resume those that should go on. What the server recorded since stays in the file moved away.
+
+`scripts/test-missions-switch-native.mjs` (`test:native:missions-switch`) moves plugin Missions while killing the server.
 
 ## For the application
 
@@ -98,6 +118,8 @@ When the coordinator conversation was deleted, the pass fails and the next launc
 
 A pause is recorded before the conversation is interrupted and its background jobs are cancelled, so the engine sends nothing in between. A graceful pause only stops the next turns. Resume saves the turn owed for the interruption it caused. Deletion removes the record first; with `deleteManagedSessions`, only conversations created for the Mission are deleted.
 
+Unchecking **Missions** in the application (`PATCH /plugin-controls` for `codenomad.missions`) creates `missions.off` next to the record: nothing is sent or launched, agents lose the tools and requests answer 503. Checking it again removes the file, and every Mission goes on from where it was. When OpenCode's global configuration switches the plugin off at the takeover, the engine starts switched off.
+
 `changes.rs` publishes `rpc.codenomad.missions.changed` to every open window after each request and each check of the engine.
 
-`scripts/test-missions-engine-native.mjs` (`test:native:missions-engine`) exercises the server loop against a private OpenCode daemon while killing and restarting `codenomad-rs`.
+`scripts/test-missions-engine-native.mjs` (`test:native:missions-engine`) exercises the server loop against a private OpenCode daemon while killing and restarting `codenomad-rs`. `scripts/test-missions-calendar-native.mjs` (`test:native:missions-calendar`) does it for calendars: repeated, missed and single launches, and one that waits for a file.

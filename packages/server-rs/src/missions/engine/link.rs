@@ -11,7 +11,7 @@ use std::{
 };
 
 use base64::Engine as _;
-use codenomad_missions::{Action, Store, act, tools};
+use codenomad_missions::{Action, act};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -21,7 +21,8 @@ use tokio_tungstenite::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::{Shared, host::log_file, opencode_wire::Endpoint, shared::panic_guard::Lock, worktrees::fence};
+use super::{Record, manage};
+use crate::{Shared, host::log_file, opencode_wire::Endpoint, worktrees::fence};
 
 /// Distinct from the `mission` tools of the plugin: both can be present in one directory.
 pub(super) const NAME: &str = "missions";
@@ -34,7 +35,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub(super) struct Links {
-    store: Arc<Lock<Store>>,
+    store: Record,
     pub(super) live: HashMap<String, Link>,
 }
 
@@ -44,7 +45,7 @@ pub(super) struct Link {
 }
 
 impl Links {
-    pub(super) fn new(store: Arc<Lock<Store>>) -> Self {
+    pub(super) fn new(store: Record) -> Self {
         Self { store, live: HashMap::new() }
     }
 
@@ -71,7 +72,7 @@ impl Links {
 async fn serve(
     app: Shared,
     directory: String,
-    store: Arc<Lock<Store>>,
+    store: Record,
     ready: Arc<AtomicBool>,
     stop: CancellationToken,
 ) {
@@ -90,7 +91,7 @@ async fn serve(
             };
             let ended = match connected {
                 Ok(socket) => tokio::select! {
-                    ended = answer(socket, &store, &ready, &stop) => ended,
+                    ended = answer(&app, socket, &store, &ready, &stop) => ended,
                     // The next connection goes to the OpenCode that replaced it.
                     _ = app.native.wait_retired(&endpoint) => Ok(()),
                 },
@@ -137,8 +138,9 @@ async fn connect(endpoint: &Endpoint, directory: &str) -> Result<Socket, String>
 
 /// Answers until the socket closes. A call that was received is always answered, even when `stop` comes meanwhile.
 async fn answer(
+    app: &Shared,
     mut socket: Socket,
-    store: &Arc<Lock<Store>>,
+    store: &Record,
     ready: &AtomicBool,
     stop: &CancellationToken,
 ) -> Result<(), String> {
@@ -169,7 +171,7 @@ async fn answer(
         if !(id.is_string() || id.is_number()) {
             continue;
         }
-        let mut reply = respond(store, method, &request["params"]).await;
+        let mut reply = respond(app, store, method, &request["params"]).await;
         reply["jsonrpc"] = json!("2.0");
         reply["id"] = id.clone();
         let sent = tokio::time::timeout(CONNECT, socket.send(Message::text(reply.to_string()))).await;
@@ -180,7 +182,7 @@ async fn answer(
     }
 }
 
-async fn respond(store: &Arc<Lock<Store>>, method: &str, params: &Value) -> Value {
+async fn respond(app: &Shared, store: &Record, method: &str, params: &Value) -> Value {
     match method {
         "initialize" => json!({ "result": {
             // OpenCode only offers versions it supports.
@@ -189,8 +191,8 @@ async fn respond(store: &Arc<Lock<Store>>, method: &str, params: &Value) -> Valu
             "serverInfo": { "name": NAME, "version": env!("CARGO_PKG_VERSION") },
         } }),
         "ping" => json!({ "result": {} }),
-        "tools/list" => json!({ "result": { "tools": tools() } }),
-        "tools/call" => match call(store, params).await {
+        "tools/list" => json!({ "result": { "tools": manage::all_tools() } }),
+        "tools/call" => match call(app, store, params).await {
             Ok(value) => json!({ "result": {
                 "content": [{ "type": "text", "text": value.to_string() }],
                 "structuredContent": value,
@@ -201,12 +203,19 @@ async fn respond(store: &Arc<Lock<Store>>, method: &str, params: &Value) -> Valu
     }
 }
 
-async fn call(store: &Arc<Lock<Store>>, params: &Value) -> Result<Value, String> {
+async fn call(app: &Shared, store: &Record, params: &Value) -> Result<Value, String> {
+    if !super::switched_on(app) {
+        return Err("Missions are switched off".to_owned());
+    }
     let session = params["_meta"]["ai.opencode/sessionID"]
         .as_str()
         .ok_or_else(|| "OpenCode did not say which conversation calls".to_owned())?
         .to_owned();
     let arguments = if params["arguments"].is_null() { json!({}) } else { params["arguments"].clone() };
+    let tool = params["name"].as_str().unwrap_or_default();
+    if let Some(answer) = manage::call(app, store, &session, tool, &arguments).await {
+        return answer;
+    }
     let action: Action =
         serde_json::from_value(json!({ "tool": params["name"], "arguments": arguments })).map_err(|e| e.to_string())?;
     let store = store.clone();

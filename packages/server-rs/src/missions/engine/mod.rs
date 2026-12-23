@@ -2,11 +2,14 @@
 //! it is owed. Decisions and durable state live in `codenomad-missions`; contract in `dev-docs/MISSIONS_ENGINE.md`.
 pub(super) mod calendar;
 mod changes;
+mod guide;
 mod link;
+pub(crate) mod manage;
 mod observe;
 mod open;
 pub(super) mod rpc;
 mod stop;
+mod switch;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-use codenomad_missions::{Move, Owed, PauseReason, Running, Store, Turn, continue_text, next_move};
+use codenomad_missions::{Ending, Move, Owed, PauseReason, Running, Store, Turn, continue_text, next_move};
 use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +27,13 @@ use tokio_util::sync::CancellationToken;
 use axum::http::StatusCode as Status;
 
 use crate::{
-    App, Error, Shared, auth::Principal, error, host::log_file, opencode_wire::Endpoint, shared::panic_guard::Lock,
+    App, Error, Shared,
+    auth::Principal,
+    error,
+    host::log_file,
+    mission_files::{FILE, present, switched_on},
+    opencode_wire::Endpoint,
+    shared::panic_guard::Lock,
 };
 use link::Links;
 use observe::Unread;
@@ -32,7 +41,6 @@ use observe::Unread;
 /// One lock for the engine, the tools of the agents and the application: a decision and its change are one step.
 pub type Record = Arc<Lock<Store>>;
 
-const FILE: &str = "missions.sqlite";
 const TICK: Duration = Duration::from_secs(3);
 /// After a failed read or delivery. The saved turn waits.
 const RETRY: Duration = Duration::from_secs(30);
@@ -45,11 +53,44 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
     let path = app.data.join(FILE);
     let mut engine: Option<Engine> = None;
     let mut open_held: Option<(String, Instant)> = None;
+    let mut move_held: Option<(String, Instant)> = None;
+    let mut retired = false;
+    let mut retire_at = Instant::now();
+    let waits = |held: &Option<(String, Instant)>| held.as_ref().is_some_and(|(_, until)| Instant::now() < *until);
     loop {
-        if engine.is_none()
-            && open_held.as_ref().is_none_or(|(_, until)| Instant::now() >= *until)
-            && tokio::fs::try_exists(&path).await.unwrap_or(false)
+        // The plugin goes on until something connects this server to OpenCode.
+        if !present(&app)
+            && crate::config::server_missions()
+            && !waits(&move_held)
+            && let Some(endpoint) = app.native.endpoint()
         {
+            let moved = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return true,
+                moved = switch::run(&app, &endpoint) => moved,
+            };
+            if let Err(message) = moved {
+                if move_held.as_ref().is_none_or(|(last, _)| *last != message) {
+                    log_file::warn("missions", &format!("The Missions stay with the plugin for now: {message}"));
+                }
+                move_held = Some((message, Instant::now() + RETRY));
+            }
+        }
+        // Another server can have moved them: this one must not install the plugin again.
+        if !retired
+            && present(&app)
+            && Instant::now() >= retire_at
+            && let Some(endpoint) = app.native.endpoint()
+        {
+            match crate::bundled_plugins::lifecycle::retire_missions(&app, &endpoint).await {
+                Ok(()) => retired = true,
+                Err(err) => {
+                    log_file::warn("missions", &format!("The Missions plugin stays in OpenCode: {err}"));
+                    retire_at = Instant::now() + RETRY;
+                }
+            }
+        }
+        if engine.is_none() && present(&app) && !waits(&open_held) {
             let path = path.clone();
             match tokio::task::spawn_blocking(move || Store::open(&path)).await {
                 Ok(Ok(store)) => {
@@ -76,7 +117,12 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
             }
         }
         if let Some(engine) = &mut engine {
-            engine.tick(&app).await;
+            if switched_on(&app) {
+                engine.tick(&app).await;
+            } else {
+                engine.links.live.clear();
+                app.mission_callers.lock().unwrap().clear();
+            }
             changes::publish(&app, &engine.store).await;
         }
         tokio::select! {
@@ -90,8 +136,9 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
 /// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.
 pub(super) fn record(app: &App) -> Result<Option<&Record>, Error> {
     match app.missions.get() {
+        Some(_) if !switched_on(app) => Err(error(Status::SERVICE_UNAVAILABLE, "Missions are switched off")),
         Some(record) => Ok(Some(record)),
-        None if app.data.join(FILE).exists() => {
+        None if present(app) => {
             Err(error(Status::SERVICE_UNAVAILABLE, "Missions are not open yet"))
         }
         None => Ok(None),
@@ -115,13 +162,17 @@ struct Engine {
     held: HashMap<String, (String, Instant)>,
     /// Directory of each coordinator conversation.
     homes: HashMap<String, String>,
+    /// Directories where a conversation worked since the server started, and the window of their project.
+    places: HashMap<String, uuid::Uuid>,
+    /// Instructions last given to each coordinator conversation.
+    guides: HashMap<String, String>,
     links: Links,
 }
 
 impl Engine {
     fn new(store: Record, stop: CancellationToken) -> Self {
         let links = Links::new(store.clone());
-        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), links }
+        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), places: HashMap::new(), guides: HashMap::new(), links }
     }
 
     async fn tick(&mut self, app: &Shared) {
@@ -133,10 +184,11 @@ impl Engine {
         self.settle_homes(app, coordinators).await;
         if let Some(endpoint) = app.native.endpoint() {
             self.halt(app, &endpoint).await;
+            self.retire_guides(app, &endpoint).await;
         }
         self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
         for run in running {
-            if self.principal.live().is_err() {
+            if self.principal.live().is_err() || !switched_on(app) {
                 return;
             }
             if self.held.get(&run.mission).is_some_and(|(_, until)| Instant::now() < *until) {
@@ -168,12 +220,14 @@ impl Engine {
                 self.homes.insert(session, home);
             }
         }
-        self.links.keep(app, &self.homes.values().collect(), &self.principal.0);
+        let places = manage::places(app, &endpoint, &self.principal.0, &mut self.places).await;
+        self.links.keep(app, &places.iter().chain(self.homes.values()).collect(), &self.principal.0);
     }
 
     async fn advance(&mut self, app: &Shared, run: &Running) -> Result<(), String> {
         let Some(endpoint) = app.native.endpoint() else {
-            return Ok(());
+            // The server only connects to OpenCode for an open project.
+            return self.open_project(app, &run.mission, None).await;
         };
         let session = match &run.session {
             Some(session) => session.clone(),
@@ -185,6 +239,7 @@ impl Engine {
             Err(Unread::Gone) => return self.lose(run).await,
             Err(Unread::Failed(err)) => return Err(err),
         };
+        self.guide(app, &endpoint, run, &session).await?;
         if !run.opened {
             if !self.tools_ready(app, &endpoint, &session).await? {
                 return Ok(());
@@ -203,7 +258,7 @@ impl Engine {
         if turn.as_ref().is_some_and(|turn| turn.sent.is_some()) {
             return Ok(());
         }
-        let stop_id = stop.id.clone();
+        let (stop_id, failed) = (stop.id.clone(), stop.ending == Ending::Failed);
         let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, stop).await {
             Ok(seen) => seen,
             Err(Unread::Stopped) => return Ok(()),
@@ -227,9 +282,10 @@ impl Engine {
             return Ok(());
         }
         let (pass, text) = (run.pass.clone(), continue_text(run.stalled));
+        let failures = if failed { run.failures + 1 } else { 0 };
         let turn = self
             .record(move |store| {
-                store.prepare_turn(&pass, &Owed { session: &session, stop: &stop_id, text }, now())
+                store.prepare_turn(&pass, &Owed { session: &session, stop: &stop_id, text, failures }, now())
             })
             .await?;
         self.deliver(app, &endpoint, run, turn).await
@@ -248,6 +304,9 @@ impl Engine {
     }
 
     async fn deliver(&self, app: &Shared, endpoint: &Arc<Endpoint>, run: &Running, turn: Turn) -> Result<(), String> {
+        if let Some(home) = self.homes.get(&turn.session) {
+            self.open_project(app, &run.mission, Some(home)).await?;
+        }
         let payload = json!({
             "id": turn.message,
             "text": turn.text,

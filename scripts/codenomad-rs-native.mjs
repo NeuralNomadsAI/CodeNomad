@@ -47,7 +47,7 @@ export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
   deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, afterShutdown,
-  missions = false, missionsRead = false, httpConnections, routeTrace, onNativeRequest, beforeNativeEventChunk,
+  missions = false, missionsRead = false, serverEnv, httpConnections, routeTrace, onNativeRequest, beforeNativeEventChunk,
   rejectNativeRequest, observeNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
@@ -182,6 +182,8 @@ export async function withCodenomadRs({
             CNRS_FIXTURE_STDIN_STOP: "1",
             CNRS_SERVER_PASSWORD: password,
             CNRS_FIXTURE_PROVIDERS: quotaOrigin,
+            // Read at each start: a scenario can change it before a restart.
+            ...serverEnv,
             ...(routeTrace ? { CNRS_FIXTURE_ROUTE_TRACE: "1" } : {}),
             ...(missions || missionsRead ? { CNRS_FIXTURE_MISSIONS_READ: "1" } : {}),
             ...(missions ? { CNRS_FIXTURE_MISSIONS_RUN: "1" } : {}),

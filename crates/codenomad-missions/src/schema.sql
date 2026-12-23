@@ -44,9 +44,12 @@ CREATE TABLE pass (
   -- Does the whole plan again, whatever earlier passes did.
   fresh INTEGER NOT NULL DEFAULT 0,
   paused TEXT,
+  paused_at INTEGER,
   resumed INTEGER,
   -- It stopped with another Mission: its conversation still has to be interrupted.
   halt INTEGER NOT NULL DEFAULT 0,
+  -- Its conversation holds the instructions of the Mission, to remove once it ended.
+  guided INTEGER NOT NULL DEFAULT 0,
   UNIQUE (mission, number),
   UNIQUE (mission, trigger_kind, cause)
 ) STRICT;
@@ -76,6 +79,8 @@ CREATE TABLE turn (
   pass TEXT NOT NULL REFERENCES pass(id) ON DELETE CASCADE,
   session TEXT NOT NULL,
   text TEXT NOT NULL,
+  -- Failed turns in a row that it answers.
+  failures INTEGER NOT NULL,
   prepared INTEGER NOT NULL,
   sent INTEGER
 ) STRICT;

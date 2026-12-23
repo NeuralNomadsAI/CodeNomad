@@ -69,17 +69,22 @@ impl When {
                 .next(&zone(tz)?, now)
                 .ok_or_else(|| Error::Invalid(format!("\"{cron}\" never happens"))),
             Self::Every { every, .. } => Ok(now + interval(every)?),
-            Self::At { at, tz } => {
-                let due = match at.trim().strip_prefix("in ") {
-                    Some(delay) => now + duration(delay)?,
-                    None => instant(at.trim(), &zone(tz)?)?,
-                };
-                if due <= now {
-                    return Err(Error::Invalid(format!("{at} is already past")));
-                }
-                Ok(due)
-            }
+            Self::At { at, .. } => match self.date(now)? {
+                Some(due) if due <= now => Err(Error::Invalid(format!("{at} is already past"))),
+                due => Ok(due.unwrap_or(now)),
+            },
         }
+    }
+
+    /// The date of a single launch saved at `now`, past or not.
+    pub fn date(&self, now: i64) -> Result<Option<i64>> {
+        let Self::At { at, tz } = self else {
+            return Ok(None);
+        };
+        Ok(Some(match at.trim().strip_prefix("in ") {
+            Some(delay) => now + duration(delay)?,
+            None => instant(at.trim(), &zone(tz)?)?,
+        }))
     }
 
     /// The launch after the one due at `due`. Those missed since are skipped: a stopped server launches once.

@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use codenomad_missions::{
-    Execution, Model, NewMission, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id,
+    Edit, Execution, Model, NewMission, PauseReason, Profiles, Status as MissionStatus, Store, Trigger, session_id,
 };
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
@@ -37,6 +37,8 @@ struct Fake {
     created: Mutex<Vec<Value>>,
     /// ID and outcome of the latest `idle` message; `None` once the conversation is deleted.
     stop: Mutex<Option<(String, &'static str)>>,
+    /// When it stopped.
+    stopped: Mutex<i64>,
     jobs: Mutex<Vec<Value>>,
     /// IDs accepted by OpenCode, in order.
     accepted: Mutex<Vec<String>>,
@@ -45,6 +47,8 @@ struct Fake {
     lose_answer: Mutex<bool>,
     /// Held to keep OpenCode from listing the tools.
     unlisted: tokio::sync::Mutex<()>,
+    /// Instructions of the conversation.
+    guide: Mutex<Option<Value>>,
     /// Requests to stop or delete a conversation or a job.
     ended: Mutex<Vec<String>>,
     /// The tools socket, once OpenCode has listed the tools.
@@ -77,7 +81,7 @@ async fn attach(fake: Arc<Fake>, mut request: Request) -> Response {
         ask(&mut socket, "initialize", json!({ "protocolVersion": "2025-11-25" })).await;
         drop(fake.unlisted.lock().await);
         let listed = ask(&mut socket, "tools/list", json!({})).await;
-        assert_eq!(listed["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(listed["tools"].as_array().unwrap().len(), 9);
         *fake.tools.lock().await = Some(socket);
     });
     let headers = [("connection", "Upgrade"), ("upgrade", "websocket"), ("sec-websocket-accept", accept.as_str())];
@@ -104,6 +108,11 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
         let project = json!({ "id": "prj", "canonical": fake.directory });
         return Json(json!({ "directory": fake.directory, "project": project })).into_response();
     }
+    if path.ends_with("/instructions/entries/missions") {
+        let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
+        *fake.guide.lock().unwrap() = serde_json::from_slice::<Value>(&body).ok().map(|body| body["value"].clone());
+        return Status::NO_CONTENT.into_response();
+    }
     if method == Method::DELETE || path.ends_with("/interrupt") || path.ends_with("/cancel") {
         fake.ended.lock().unwrap().push(format!("{method} {path}"));
         if path.ends_with("/interrupt") {
@@ -116,14 +125,19 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
         return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": session })))
             .into_response();
     };
+    let made = fake.created.lock().unwrap().last().map(|body| body["id"].as_str().unwrap().to_owned());
+    let above = (session == "ses_worker").then(|| made.unwrap_or(SESSION.into()));
+    if above.as_ref().is_some_and(|above| path == format!("/api/session/{above}")) {
+        return ok(json!({ "id": above, "time": { "created": 1 }, "location": { "directory": fake.directory } }));
+    }
     let own = path.strip_prefix(&format!("/api/session/{session}")).unwrap_or(&path).to_owned();
     match (method, own.as_str()) {
         (Method::GET, "") => {
-            ok(json!({ "id": session, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
+            ok(json!({ "id": session, "parentID": above, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() },
                 "tokens": { "input": 10, "output": 5 } }))
         }
         (Method::GET, "/message") if stop.is_empty() => ok(json!([])),
-        (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome }])),
+        (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome, "time": { "created": *fake.stopped.lock().unwrap() } }])),
         (Method::GET, "/inbox") => ok(json!([])),
         (Method::GET, "/api/session/active") => ok(json!({})),
         (Method::GET, "/api/experimental/job") => {
@@ -188,11 +202,13 @@ async fn launched(name: &str, new: NewMission) -> Fixture {
         session: Mutex::new(SESSION.into()),
         created: Default::default(),
         stop: Mutex::new(Some(("msg_stop0".into(), "succeeded"))),
+        stopped: Default::default(),
         jobs: Default::default(),
         accepted: Default::default(),
         sends: Default::default(),
         lose_answer: Default::default(),
         unlisted: Default::default(),
+        guide: Default::default(),
         ended: Default::default(),
         tools: Default::default(),
     });
@@ -287,6 +303,7 @@ impl Fixture {
     }
     fn stop(&self, id: &str, outcome: &'static str) {
         *self.fake.stop.lock().unwrap() = Some((id.into(), outcome));
+        *self.fake.stopped.lock().unwrap() = super::now();
     }
     fn state(&self) -> (MissionStatus, Option<PauseReason>) {
         let store = self.engine.store.lock().unwrap();
@@ -354,21 +371,40 @@ async fn background_work_holds_the_turn() {
 
 #[tokio::test]
 async fn an_agent_that_cannot_go_on_pauses_the_mission() {
-    for (name, outcome, reason) in [
-        ("interrupted", "interrupted", PauseReason::Interrupted),
-        ("failed", "failed", PauseReason::Failed),
+    for (outcome, state) in [
+        ("interrupted", (MissionStatus::Paused, Some(PauseReason::Interrupted))),
+        // It is tried again in a minute.
+        ("failed", (MissionStatus::Running, None)),
     ] {
-        let mut f = fixture(&format!("missions-engine-{name}")).await;
+        let mut f = fixture(&format!("missions-engine-{outcome}")).await;
         f.stop("msg_stop0", outcome);
         f.tick().await;
         f.tick().await;
-        assert_eq!((f.sends(), f.state()), (0, (MissionStatus::Paused, Some(reason))), "{name}");
+        assert_eq!((f.sends(), f.state()), (0, state), "{outcome}");
     }
     let mut f = fixture("missions-engine-stalled").await;
     for _ in 0..8 {
         f.tick().await;
     }
     assert_eq!((f.sends(), f.state()), (5, (MissionStatus::Paused, Some(PauseReason::Stalled))));
+}
+
+#[tokio::test]
+async fn a_failed_turn_comes_back_later_and_later_until_the_pause() {
+    let mut f = fixture("missions-engine-retries").await;
+    for (sent, wait) in [1, 4, 16, 64].into_iter().enumerate() {
+        f.stop(&format!("msg_fail{sent}"), "failed");
+        *f.fake.lose_answer.lock().unwrap() = sent == 2;
+        for (minutes, sends) in [(wait - 1, sent), (wait, sent + 1)] {
+            *f.fake.stopped.lock().unwrap() = super::now() - minutes * 60_000;
+            f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
+            f.tick().await;
+            assert_eq!((f.sends(), f.state()), (sends, (MissionStatus::Running, None)), "{minutes} minutes");
+        }
+    }
+    f.stop("msg_fail4", "failed");
+    f.tick().await;
+    assert_eq!((f.sends(), f.state()), (4, (MissionStatus::Paused, Some(PauseReason::Failed))));
 }
 
 #[tokio::test]
@@ -437,7 +473,8 @@ async fn a_paused_agent_keeps_its_tools_wherever_it_is() {
         let read = f.call(SESSION, "read", Value::Null).await;
         assert_eq!(read["structuredContent"]["id"], f.mission);
     }
-    assert_eq!((f.engine.links.live.len(), f.sends()), (1, 1));
+    // Its first directory is the open project, which keeps the tools for the other conversations.
+    assert_eq!((f.engine.links.live.len(), f.sends()), (2, 1));
 }
 
 #[tokio::test]
@@ -460,9 +497,6 @@ async fn a_launch_creates_one_conversation_and_opens_it_once() {
     f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
     *f.fake.lose_answer.lock().unwrap() = false;
     f.tick().await;
-    // Its tools come before its opening.
-    assert_eq!(f.sends(), 0);
-    f.tick().await;
     f.tick().await;
 
     let created = f.fake.created.lock().unwrap().clone();
@@ -473,10 +507,23 @@ async fn a_launch_creates_one_conversation_and_opens_it_once() {
     assert_eq!(created[0]["model"], json!({ "providerID": "p", "id": "m" }));
     assert_eq!(created[0]["permissions"][1]["action"], "missions_read");
     let sends = f.fake.sends.lock().unwrap().clone();
-    assert!(sends[0]["text"].as_str().unwrap().contains("OBJECTIVE"));
-    assert!(!sends[1]["text"].as_str().unwrap().contains("OBJECTIVE"));
+    assert!(sends[0]["text"].as_str().unwrap().contains("Title"));
+    assert!(!sends[1]["text"].as_str().unwrap().contains("Title"));
+    let guide = || f.fake.guide.lock().unwrap().clone();
+    assert!(guide().unwrap().as_str().unwrap().contains("OBJECTIVE"));
+    let edit = Edit { objective: Some("CHANGED".into()), ..Default::default() };
+    f.engine.store.lock().unwrap().edit(&f.mission, None, &edit, 9).unwrap();
+    f.engine.held.clear();
+    f.engine.tick(&f.app).await;
+    let changed = guide().unwrap();
+    assert!(changed.as_str().unwrap().contains("CHANGED"));
     let read = f.call(&session, "read", Value::Null).await;
     assert_eq!(read["structuredContent"]["id"], f.mission);
+    // The user can go on in this conversation: the Mission leaves it once it ended, even after a restart.
+    f.call(&session, "finish", json!({ "outcome": "completed", "summary": "" })).await;
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
+    f.engine.tick(&f.app).await;
+    assert_eq!(f.fake.guide.lock().unwrap().clone(), None);
 }
 
 /// The user launches a Mission from a conversation they just interrupted: that is not a reason to pause it.
@@ -507,6 +554,80 @@ async fn a_deleted_conversation_ends_the_pass_and_the_next_one_gets_a_new_one() 
     f.stop("", "");
     f.tick().await;
     assert_eq!((f.fake.created.lock().unwrap().len(), f.sends()), (1, 1));
+}
+
+/// The user asks the agent of an ordinary conversation, which knows neither the project nor its Missions.
+#[tokio::test]
+async fn any_conversation_manages_the_missions_of_its_project() {
+    let mut f = fixture("missions-engine-asked").await;
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
+    f.tick().await;
+    let ask = async |tool: &str, input: Value| f.call(SESSION, tool, input).await["structuredContent"].clone();
+    let rule = json!({ "name": "D", "kind": "mission", "trigger": { "type": "cron", "cron": "0 4 * * *" } });
+    let created = ask("create", json!({ "title": "T", "objective": "O", "playbook": "debug", "calendar": [rule] })).await;
+    assert_eq!((&created["status"], &created["playbook"]), (&json!("idle"), &json!("debug")), "{created}");
+    let id = created["id"].clone();
+    let revision = created["revision"].as_i64().unwrap();
+    let old = ask("update", json!({ "mission": id, "revision": revision - 1, "title": "OLD" })).await;
+    assert!(old["title"].is_null(), "{old}");
+    for wrong in [json!({ "mission": id, "title": "BLIND" }), json!({ "mission": id, "revision": revision, "template": "custom" })] {
+        assert_eq!(f.call(SESSION, "update", wrong).await["isError"], true);
+    }
+    let changed = ask("update", json!({ "mission": id, "revision": revision, "title": "NEW" })).await;
+    assert_eq!((&changed["title"], changed["calendar"].as_array().unwrap().len()), (&json!("NEW"), 1));
+    assert_eq!(ask("control", json!({ "mission": id, "action": "start" })).await["status"], "running");
+    let list = ask("list", json!({})).await;
+    assert_eq!((&list["total"], &list["missions"][0]["id"]), (&json!(1), &id));
+    assert_eq!(ask("list", json!({ "mission": id })).await["objective"], "O");
+
+    // So does its subagent.
+    *f.fake.session.lock().unwrap() = "ses_worker".into();
+    let list = f.call("ses_worker", "list", json!({})).await;
+    assert_eq!(list["structuredContent"]["total"], 1, "{list}");
+    let removed = f.call("ses_worker", "control", json!({ "mission": id, "action": "delete" })).await;
+    assert_eq!(removed["structuredContent"]["deleted"], json!([id]), "{removed}");
+    assert!(f.engine.store.lock().unwrap().mission(id.as_str().unwrap()).is_err());
+}
+
+/// Interrupted or deleted, it could not tell the user what it did.
+#[tokio::test]
+async fn an_agent_that_stops_its_own_mission_can_still_answer() {
+    for worker in [false, true] {
+        let new = NewMission { project: "prj".into(), ..Default::default() };
+        let mut f = launched(&format!("missions-engine-own-{worker}"), new).await;
+        f.stop("", "");
+        f.tick().await;
+        f.fake.jobs.lock().unwrap().push(json!({ "id": "job_1", "status": "running" }));
+        if worker {
+            *f.fake.session.lock().unwrap() = "ses_worker".into();
+        }
+        let asker = f.fake.session.lock().unwrap().clone();
+        let stopped = f.call(&asker, "control", json!({ "mission": f.mission, "action": "stop" })).await;
+        assert_eq!(stopped["structuredContent"]["status"], "stopped", "{stopped}");
+        let delete = json!({ "mission": f.mission, "action": "delete", "conversations": true });
+        let deleted = f.call(&asker, "control", delete).await;
+        assert_eq!(deleted["structuredContent"]["deleted"], json!([f.mission]), "{deleted}");
+        // The job of a subagent can be the very one that asks.
+        let cancelled: &[&str] = if worker { &[] } else { &["POST /api/experimental/job/job_1/cancel"] };
+        assert_eq!(f.fake.ended.lock().unwrap().as_slice(), cancelled);
+    }
+}
+
+/// OpenCode only names the conversation that starts to work.
+#[tokio::test]
+async fn a_conversation_at_work_brings_the_tools_to_its_directory() {
+    let mut f = fixture("missions-engine-places").await;
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
+    let place = f.fake.directory.join("part");
+    std::fs::create_dir_all(&place).unwrap();
+    *f.fake.place.lock().unwrap() = place.clone();
+    let event = json!({ "data": { "sessionID": SESSION } });
+    super::manage::seen(&f.app, "session.execution.started", &event);
+    f.engine.tick(&f.app).await;
+    assert!(f.engine.links.live.contains_key(place.to_str().unwrap()));
+    f.app.inner.lock().unwrap().workspaces.clear();
+    f.engine.tick(&f.app).await;
+    assert!(f.engine.links.live.is_empty());
 }
 
 /// The routes of the application, over a Mission the server runs itself.

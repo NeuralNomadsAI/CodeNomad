@@ -472,7 +472,15 @@ pub fn pick_folder(
                         on_open(s, tx);
                     }
                     Ok(None) => {}
-                    Err(_) => l.error = Some("rune.open_error"),
+                    // No system dialog (a Linux desktop without a portal): the built-in browser.
+                    Err(_) => {
+                        let browse = s.shell.directory_browser.open_fn();
+                        if !browse(s, None, tx)
+                            && let Some(l) = s.screen.launcher_mut()
+                        {
+                            l.error = Some("rune.open_error");
+                        }
+                    }
                 }
             },
         );

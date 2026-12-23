@@ -1,4 +1,4 @@
-use super::{Failure, Launch, Spec, command, install_file};
+use super::{Failure, InstalledEntry, Launch, Spec, command, install_file};
 use std::{io::ErrorKind, path::PathBuf};
 
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
@@ -64,11 +64,24 @@ impl Owner {
         })
     }
 
-    pub async fn installed(&self) -> Result<bool, Failure> {
-        Ok(self.content()?.is_some_and(|value| self.owns(&value)) && self.linked())
+    pub async fn entry(&self) -> Result<InstalledEntry, Failure> {
+        let Some(value) = self.content()? else { return Ok(InstalledEntry::Absent) };
+        if !self.owns(&value) || !self.linked() {
+            return Ok(InstalledEntry::Absent);
+        }
+        let target = if self.wanted.is_some() {
+            super::appimage_stage::parse_owned_unit_exe(&value)
+        } else {
+            parse_plist_target(&value)
+        };
+        Ok(InstalledEntry::Owned { target })
     }
 
-    pub async fn install(&self, launch: &Launch) -> Result<(), Failure> {
+    pub async fn installed(&self) -> Result<bool, Failure> {
+        Ok(self.entry().await?.is_owned())
+    }
+
+    fn write_artifact(&self, launch: &Launch) -> Result<(), Failure> {
         let existing = self.content()?;
         if existing.as_deref().is_some_and(|text| !self.owns(text)) {
             return Err(Failure::Failed);
@@ -82,6 +95,11 @@ impl Owner {
         if existing.as_ref() != Some(&content) {
             install_file(&self.file, content.as_bytes())?;
         }
+        Ok(())
+    }
+
+    pub async fn install(&self, launch: &Launch) -> Result<(), Failure> {
+        self.write_artifact(launch)?;
         if self.wanted.is_some() {
             systemctl(&["daemon-reload"]).await?;
             systemctl(&["enable", self.spec.systemd_unit]).await?;
@@ -111,8 +129,8 @@ impl Owner {
 }
 
 impl super::LoginOwner for Owner {
-    async fn is_installed(&self) -> Result<bool, Failure> {
-        self.installed().await
+    async fn entry(&self) -> Result<InstalledEntry, Failure> {
+        self.entry().await
     }
 
     async fn install_launch(&self, launch: &Launch) -> Result<(), Failure> {
@@ -122,6 +140,36 @@ impl super::LoginOwner for Owner {
     async fn remove_owned(&self) -> Result<(), Failure> {
         self.remove().await
     }
+}
+
+fn unescape_xml(input: &str) -> Option<String> {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find('&') {
+        out.push_str(&rest[..idx]);
+        rest = &rest[idx + 1..];
+        let semi = rest.find(';')?;
+        match &rest[..semi] {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            _ => return None,
+        }
+        rest = &rest[semi + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+fn parse_plist_target(text: &str) -> Option<PathBuf> {
+    let after_key = text.split_once("<key>ProgramArguments</key>")?.1;
+    let array_start = after_key.trim_start().strip_prefix("<array>")?;
+    let array_body = array_start.split_once("</array>")?.0;
+    let first_str = array_body.trim_start().strip_prefix("<string>")?.split_once("</string>")?.0;
+    let unescaped = unescape_xml(first_str)?;
+    (!unescaped.is_empty() && unescaped.starts_with('/')).then(|| PathBuf::from(unescaped))
 }
 
 async fn systemctl(args: &[&str]) -> Result<String, Failure> {
@@ -270,6 +318,85 @@ async fn migration_from_legacy_opencode_agent_is_idempotent_and_preserves_foreig
     let snapshot = std::fs::read_to_string(&server.file).unwrap();
     assert_eq!(super::migrate_owners(&legacy, &server, || Ok(server_launch.clone())).await, Ok((true, false)));
     assert_eq!(std::fs::read_to_string(&server.file).unwrap(), snapshot);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn old_appimage_bin_systemd_unit_file_rewrites_on_disk_and_rejects_foreign_units() {
+    let root = crate::shared::test_dir("login-unit-rewrite");
+    let unit_file = root.join("codenomad-server-login.service");
+    let owner = Owner {
+        spec: super::SERVER_SPEC,
+        file: unit_file.clone(),
+        wanted: Some(root.join("default.target.wants").join("codenomad-server-login.service")),
+    };
+
+    // Write a real old-style CodeNomad/bin/codenomad-rs unit file to disk and rewrite it.
+    let old_launch = super::server_launch_for("/home/u/.local/share/CodeNomad/bin/codenomad-rs");
+    owner.write_artifact(&old_launch).unwrap();
+    let before = std::fs::read_to_string(&unit_file).unwrap();
+    assert!(before.contains("ConditionPathExists=/home/u/.local/share/CodeNomad/bin/codenomad-rs\n"));
+
+    let new_path = "/var/home/u/.local/share/CodeNomad/server/versions/v-0123456789abcdef0123456789abcdef/codenomad-rs";
+    let new_launch = super::server_launch_for(new_path);
+    owner.write_artifact(&new_launch).unwrap();
+    let after = std::fs::read_to_string(&unit_file).unwrap();
+    assert!(after.contains(&format!("ConditionPathExists={new_path}\n")));
+    assert!(after.contains(&format!("ExecStart=\"{new_path}\"")));
+    assert!(!after.contains("/CodeNomad/bin/codenomad-rs"));
+
+    // A foreign unit file on disk is rejected and left untouched.
+    let foreign = "[Unit]\nDescription=User custom service\n\n[Service]\nExecStart=/opt/custom\n";
+    std::fs::write(&unit_file, foreign).unwrap();
+    assert_eq!(owner.write_artifact(&new_launch), Err(Failure::Failed));
+    assert_eq!(std::fs::read_to_string(&unit_file).unwrap(), foreign);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn systemd_unit_round_trips_special_characters_and_spaces() {
+    let command = "/home/josé user/Code & $files%\"\\dir/CodeNomad/server/versions/v-1234/codenomad-rs";
+    let launch = super::server_launch_for(command);
+    let unit = unit_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
+    let parsed = super::appimage_stage::parse_owned_unit_exe(&unit);
+    assert_eq!(parsed.as_deref(), Some(std::path::Path::new(command)));
+}
+
+#[tokio::test]
+async fn launch_agent_entry_reads_target_with_spaces_accents_and_handles_unreadable_plist() {
+    let root = crate::shared::test_dir("login-plist-entry");
+    let file = root.join("server.plist");
+    let owner = Owner { spec: super::SERVER_SPEC, file: file.clone(), wanted: None };
+
+    let target_a = "/Applications/Café & Nomad/v1/codenomad-rs";
+    let launch_a = super::server_launch_for(target_a);
+    owner.install(&launch_a).await.unwrap();
+    assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: Some(PathBuf::from(target_a)) });
+
+    // Explicit enable from another copy overwrites the existing owned entry.
+    let target_b = "/Applications/Autre Copie/codenomad-rs";
+    let launch_b = super::server_launch_for(target_b);
+    owner.install(&launch_b).await.unwrap();
+    assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: Some(PathBuf::from(target_b)) });
+
+    // Owned plist whose ProgramArguments cannot be parsed yields Owned { target: None }.
+    std::fs::write(
+        &file,
+        format!("<string>{}</string><key>ProgramArguments</key><array></array>", super::SERVER_SPEC.macos_label),
+    )
+    .unwrap();
+    assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: None });
+    std::fs::write(
+        &file,
+        format!(
+            "<string>{}</string><key>ProgramArguments</key><string>bad</string><key>Other</key><array><string>/bin/foo</string></array>",
+            super::SERVER_SPEC.macos_label
+        ),
+    )
+    .unwrap();
+    assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: None });
 
     let _ = std::fs::remove_dir_all(&root);
 }

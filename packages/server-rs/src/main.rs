@@ -21,6 +21,7 @@ mod host;
 mod integrations;
 mod memory;
 mod meta;
+mod mission_files;
 mod native_browser;
 #[rustfmt::skip] // Frozen while its contract is redesigned: moved, never reformatted.
 mod missions;

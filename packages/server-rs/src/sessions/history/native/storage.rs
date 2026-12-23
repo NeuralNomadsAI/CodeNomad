@@ -68,7 +68,7 @@ pub(super) fn storage_directory(directory: &str) -> String {
 
 /// Opens an existing local SQLite database strictly read-only (`SQLITE_OPEN_READ_ONLY`, never
 /// `SQLITE_OPEN_CREATE`), with `busy_timeout = 1000 ms` and `PRAGMA query_only=ON`.
-pub(super) fn open_readonly(path: &Path) -> rusqlite::Result<Connection> {
+pub(crate) fn open_readonly(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(READ_BUSY_TIMEOUT)?;
     conn.execute_batch("PRAGMA query_only=ON;")?;

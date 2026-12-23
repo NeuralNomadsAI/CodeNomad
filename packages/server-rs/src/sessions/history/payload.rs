@@ -86,7 +86,54 @@ fn valid_window_message_type(kind: &str) -> bool {
 /// node cap.
 fn process_window_payload(
     status: Status,
+    body: Vec<u8>,
+    id: &str,
+    session: &str,
+    reference: bool,
+    defer: bool,
+    current: impl Fn() -> bool + Copy,
+) -> Result<(Bytes, bool), Response> {
+    let raw_range = {
+        let Some(envelope) = parse_envelope(&body, current) else { return Err(blocked("unavailable")) };
+        let Some(raw_str) = envelope.output else { return Err(blocked("unavailable")) };
+        if !status.is_success() {
+            return Err(blocked("unavailable"));
+        }
+        let raw_bytes = raw_str.as_bytes();
+        let offset = raw_bytes.as_ptr() as usize - body.as_ptr() as usize;
+        offset..offset + raw_bytes.len()
+    };
+    process_window_output(body, raw_range, id, session, reference, defer, current)
+}
+
+/// Validates and optionally defers a native `window` JSON payload directly (no RPC envelope)
+/// using the exact same streaming schema checks, `reference-v1` validation and deferred-media
+/// splicing as `process_history_payload`.
+pub(super) fn process_native_window_payload(
     mut body: Vec<u8>,
+    id: &str,
+    session: &str,
+    reference: bool,
+    defer: bool,
+    current: impl Fn() -> bool + Copy,
+) -> Result<(Bytes, bool), Response> {
+    if !current() {
+        return Err(blocked("unavailable"));
+    }
+    body.shrink_to_fit();
+    if std::str::from_utf8(&body).is_err()
+        || !crate::sessions::media_stream::validate_json_syntax_while(&body, current)
+        || !current()
+    {
+        return Err(blocked("unavailable"));
+    }
+    let len = body.len();
+    process_window_output(body, 0..len, id, session, reference, defer, current)
+}
+
+fn process_window_output(
+    mut body: Vec<u8>,
+    raw_range: std::ops::Range<usize>,
     id: &str,
     session: &str,
     reference: bool,
@@ -96,14 +143,9 @@ fn process_window_payload(
     use crate::sessions::media_stream;
     let mut refs_valid = true;
     let (raw_range, patches) = {
-        let Some(envelope) = parse_envelope(&body, current) else { return Err(blocked("unavailable")) };
-        let Some(raw_str) = envelope.output else { return Err(blocked("unavailable")) };
-        let raw_bytes = raw_str.as_bytes();
-        let offset = raw_bytes.as_ptr() as usize - body.as_ptr() as usize;
-        let raw_range = offset..offset + raw_bytes.len();
-        if !status.is_success() {
+        let Ok(raw_str) = std::str::from_utf8(&body[raw_range.clone()]) else {
             return Err(blocked("unavailable"));
-        }
+        };
         let mut envelope_map = serde_json::Map::new();
         let mut messages_raw: Option<&str> = None;
         let mut envelope_ok = true;

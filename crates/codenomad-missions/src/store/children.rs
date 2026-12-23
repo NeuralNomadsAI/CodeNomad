@@ -2,7 +2,7 @@
 use super::plan::{check_links, read_plan, revise};
 use super::{
     Error, Result, Store, begin, calendar, close, insert, launch, manage, read_mission, read_pass,
-    set_status, tag,
+    set_plan, set_status, tag,
 };
 use crate::agent::{latest, waiting};
 use crate::model::*;
@@ -52,9 +52,8 @@ impl Store {
         let news = "SELECT EXISTS (
             SELECT 1 FROM attempt
             JOIN pass child ON child.trigger_kind = 'parent' AND child.cause = CAST(attempt.id AS TEXT)
-            JOIN mission ON mission.id = child.mission
             WHERE attempt.pass = ?1
-              AND iif(child.ended IS NULL AND child.paused IN ('interrupted', 'failed', 'stalled'), mission.updated, child.ended)
+              AND iif(child.ended IS NULL AND child.paused IN ('interrupted', 'failed', 'stalled'), child.paused_at, child.ended)
                 >= (SELECT coalesce(max(prepared), 0) FROM turn WHERE turn.pass = ?1))";
         if self.db.query_row(news, [pass], |r| r.get(0))? {
             return Ok(false);
@@ -109,6 +108,31 @@ impl Store {
         )?;
         let halts = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(halts.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Records that the conversation of this pass is about to receive its instructions.
+    pub fn guided(&mut self, pass: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE pass SET guided = 1 WHERE id = ?1", [pass])?;
+        Ok(())
+    }
+
+    /// Ended passes, and the conversation that still holds the instructions of the Mission.
+    pub fn stale_guides(&self) -> Result<Vec<(String, String)>> {
+        let mut statement = self.db.prepare(
+            "SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
+             WHERE pass.guided AND pass.ended IS NOT NULL AND mission.session IS NOT NULL AND mission.session NOT IN (
+               SELECT mission.session FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+               WHERE mission.session IS NOT NULL)",
+        )?;
+        let stale = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(stale.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn unguided(&mut self, pass: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE pass SET guided = 0 WHERE id = ?1", [pass])?;
+        Ok(())
     }
 
     pub fn halted(&mut self, pass: &str) -> Result<()> {
@@ -272,12 +296,4 @@ pub(super) fn unlink(db: &Connection, child: &Mission, now: i64) -> Result<()> {
     }
     check_links(&read_plan(db, &parent.id, plan)?)?;
     set_plan(db, &parent.id, plan, now)
-}
-
-pub(super) fn set_plan(db: &Connection, mission: &str, plan: i64, now: i64) -> Result<()> {
-    db.execute(
-        "UPDATE mission SET plan = ?2, updated = ?3 WHERE id = ?1",
-        params![mission, plan, now],
-    )?;
-    Ok(())
 }

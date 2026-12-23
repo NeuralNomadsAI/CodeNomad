@@ -2,10 +2,10 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::http::{Method, StatusCode as Status, header};
-use codenomad_missions::{Running, session_id, tools};
+use codenomad_missions::{Running, session_id};
 use serde_json::json;
 
-use super::{Engine, link, observe};
+use super::{Engine, link, manage, observe};
 use crate::{
     Shared,
     opencode_wire::{self, Endpoint},
@@ -16,6 +16,19 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BYTES: usize = 1024 * 1024;
 
 impl Engine {
+    /// A Mission goes on without a window: the server opens its project when it is closed.
+    pub(super) async fn open_project(&self, app: &Shared, mission: &str, place: Option<&str>) -> Result<(), String> {
+        let id = mission.to_owned();
+        let project = self.record(move |store| store.mission(&id)).await?.directory;
+        // Opening it again would not help a conversation that left it.
+        for place in place.into_iter().chain([project.as_str()]) {
+            if ownership::resolve_session_ownership(app, place).await.is_some() {
+                return Ok(());
+            }
+        }
+        crate::workspaces::open(app, &project).await.map_err(|err| format!("its project does not open: {err}"))
+    }
+
     /// Creates the conversation under an ID derived from the pass: after a lost answer or a crash, OpenCode returns
     /// the same one.
     pub(super) async fn open_conversation(
@@ -37,6 +50,7 @@ impl Engine {
             None => None,
         };
         let directory = directory.unwrap_or(mission.directory);
+        self.open_project(app, &run.mission, Some(&directory)).await?;
         let (_, owned) = ownership::resolve_session_ownership(app, &directory)
             .await
             .ok_or_else(|| "its project is not open".to_owned())?;
@@ -54,7 +68,7 @@ impl Engine {
         body["title"] = json!(mission.title);
         body["location"] = json!({ "directory": directory });
         // Each tool by its name: subagents inherit these, and a pattern would also open tools of the user.
-        let tools = tools();
+        let tools = manage::all_tools();
         let names = tools.as_array().into_iter().flatten().filter_map(|tool| tool["name"].as_str());
         body["permissions"] = std::iter::once("execute".to_owned())
             .chain(names.map(|name| format!("{}_{name}", link::NAME)))

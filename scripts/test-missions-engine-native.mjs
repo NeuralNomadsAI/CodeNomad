@@ -45,8 +45,8 @@ if (!step) {
 }
 if (step.state === "running") return "OK waiting"
 return "OK " + (await tools.missions.finish({ outcome: "completed", summary: step.attempt.summary })).status`
-const codes = { WORK: work, PARENT: parent, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
-let toolCalls = 0, toolErrors = 0, lastToolError = ""
+const codes = { WORK: work, CLOSED: work, PARENT: parent, PART: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "RESULT" })).status` }
+let killedCall = false, toolCalls = 0, toolErrors = 0, lastToolError = ""
 
 await withCodenomadRs({
   cli: process.argv[2],
@@ -77,6 +77,8 @@ await withCodenomadRs({
       if (result.includes("OK ")) return { role: "assistant", content: "Turn done" }
       // The server is down or its tools are not back yet: try again.
       if (result) { toolErrors++; lastToolError = result; await delay(500) }
+      // This call finds no server.
+      if (mode === "WORK" && !killedCall && toolCalls >= 2) killedCall = kill()
       return { role: "assistant", tool_calls: [{ index: 0, id: `call_${++toolCalls}`, type: "function",
         function: { name: "execute", arguments: JSON.stringify({ code: codes[mode] }) } }] }
     }
@@ -116,7 +118,7 @@ await withCodenomadRs({
   }
   const paused = mode => db.query("SELECT paused FROM pass WHERE mission = ?1").get(ids[mode]).paused
   const turns = async sessionID => (await (await fixture.fetchNative(
-    `/api/session/${sessionID}/message?type=synthetic&limit=100&order=asc`)).json()).data
+    `/api/session/${sessionID}/message?type=synthetic&limit=100&order=asc`)).json()).data ?? [] // Not created yet.
   const restart = async () => {
     await killTask
     killTask = undefined
@@ -148,19 +150,21 @@ await withCodenomadRs({
   assert(unconfirmed <= sendKills + kills, `${unconfirmed} unconfirmed after ${sendKills + kills} kills`)
   assert(delivered.length >= 5 && delivered.length <= 5 + unconfirmed, `${delivered.length} turns (${unconfirmed} unconfirmed)`)
   assert.equal(calls.get("KILL"), delivered.length, "One model call per turn")
-  assert.equal(delivered.filter(turn => turn.text.includes("MODE_KILL_END")).length, 1, "One opening")
+  assert.equal(delivered.filter(turn => turn.text.includes("you coordinate it")).length, 1, "One opening")
   assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => ids.KILL))
   console.log(`PASS ${kills} random kills and ${sendKills} during a send: ${sends} sends, ${delivered.length} turns, none lost or repeated`)
 
-  await start("WORK")
+  const worked = await start("WORK")
   const status = () => db.query("SELECT status FROM mission WHERE id = ?1").get(ids.WORK).status
   kills = 0
   const workEnd = Date.now() + 240_000
   while (status() === "running") {
     assert(Date.now() < workEnd, `The Mission never ended: ${toolCalls} calls, ${toolErrors} errors, ${lastToolError.slice(0, 600)}`)
     await delay(500 + Math.random() * 6_000, undefined, { signal: fixture.signal })
-    if (status() === "running" && kills < 5 && kill()) { kills++; await restart() }
+    if (status() === "running" && kills < 5 && kill()) kills++
+    if (dead) await restart()
   }
+  assert(killedCall && toolErrors > 0, `A call without a server: ${killedCall}, ${toolErrors} errors`)
   assert.equal(status(), "completed")
   assert.deepEqual(db.query("SELECT step, number, state FROM attempt ORDER BY id").all().map(row => Object.values(row)),
     [["fix", 1, "succeeded"], ["review", 1, "succeeded"]])
@@ -168,6 +172,10 @@ await withCodenomadRs({
   const ended = calls.get("WORK")
   await delay(7_000, undefined, { signal: fixture.signal })
   assert.equal(calls.get("WORK"), ended, "A finished Mission gets no turn")
+  const instructions = async sessionID => (await (await fixture.fetchNative(
+    `/api/experimental/session/${sessionID}/instructions/entries`)).json()).data.map(entry => entry.key)
+  assert(!(await instructions(worked)).includes("missions"), "A finished Mission leaves its conversation")
+  assert((await instructions(killed)).includes("missions"), "A paused Mission keeps its instructions")
   const done = await read("WORK")
   assert.deepEqual([done.status, done.nodes.map(node => [node.key, node.status, node.stage])],
     ["completed", [["review", "completed", "review"], ["fix", "completed", "fix"]]])
@@ -177,10 +185,12 @@ await withCodenomadRs({
   await until(() => calls.get("STOP"), "the model call", 15_000, fixture.signal)
   await fixture.client.session.interrupt({ sessionID: interrupted })
   const failed = await start("FAIL")
-  await until(() => paused("STOP") && paused("FAIL"), "both pauses", 30_000, fixture.signal)
-  assert.deepEqual([paused("STOP"), paused("FAIL")], ["interrupted", "failed"])
-  assert.deepEqual([(await turns(interrupted)).length, (await turns(failed)).length], [1, 1])
-  console.log("PASS an interrupted or failed agent pauses its Mission and gets no other turn")
+  await until(() => paused("STOP"), "the pause", 30_000, fixture.signal)
+  assert.equal(paused("STOP"), "interrupted")
+  await until(async () => (await turns(failed)).length === 2, "the turn after a failure", 120_000, fixture.signal)
+  assert(!paused("FAIL"), "A failed turn is tried again")
+  assert.equal((await turns(interrupted)).length, 1)
+  console.log("PASS an interrupted agent pauses its Mission, a failed one gets another turn later")
 
   await control("STOP", "resume")
   await until(() => calls.get("STOP") === 2, "the turn after the resume", 30_000, fixture.signal)
@@ -219,6 +229,13 @@ await withCodenomadRs({
   assert(parentTurns <= 3, `${parentTurns} turns for the parent`)
   assert.equal((await turns(part.session)).length, 2)
   console.log("PASS a sub-Mission pauses and resumes with its parent, then gives it its result")
+
+  await start("CLOSED")
+  await until(() => calls.get("CLOSED"), "the model call", 30_000, fixture.signal)
+  await backend.killServer()
+  backend = await backend.restart()
+  await until(() => statusOf(ids.CLOSED) === "completed", "the end without any window", 120_000, fixture.signal)
+  console.log("PASS a Mission goes on after a restart that opens no project")
   } finally {
     killOnSend = 0
     try {

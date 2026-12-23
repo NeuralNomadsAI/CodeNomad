@@ -144,7 +144,7 @@ Dans un onglet vide, **Parcourir** garde **Cet ordinateur** et vos serveurs enre
 
 Les téléphones jumelés restent visibles quand vous parcourez un serveur. Cliquez sur l’icône du serveur dans l’en-tête **Onglets récents** pour voir son nom et son adresse. Les téléphones jumelés uniquement au serveur apparaissent dans ses **Onglets récents**.
 
-Le sélecteur de dossiers distants s’ouvre près de la ligne du serveur. Cliquez en dehors ou appuyez sur `Échap` pour le fermer. Sous Windows, macOS et Linux, l’application de bureau utilise le sélecteur du système pour les dossiers locaux.
+Le sélecteur de dossiers distants s’ouvre près de la ligne du serveur. Cliquez en dehors ou appuyez sur `Échap` pour le fermer. Sous Windows, macOS et Linux, l’application de bureau utilise le sélecteur du système pour les dossiers locaux. S’il ne peut pas s’ouvrir, le sélecteur de dossiers de l’application s’ouvre à sa place.
 
 **Onglets récents** regroupe les dossiers et SideCars par appareil d’ouverture. Un dossier distant ouvert depuis cet ordinateur reste dans son historique. Sélectionnez un téléphone jumelé pour voir ses récents et ses onglets ouverts lors de la dernière synchronisation. Ouvrir un onglet ici le laisse ouvert sur le téléphone. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 

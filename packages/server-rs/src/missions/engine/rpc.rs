@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Record, changes, now, observe,
+    Record, changes, guide, now, observe,
     stop::{interrupt, send},
     with,
 };
@@ -61,10 +61,11 @@ pub(in crate::missions) async fn call(
     app: &App,
     record: &Record,
     opened: &OpenedWorkspace,
+    asker: &[String],
     method: &str,
     input: Value,
 ) -> Reply {
-    let request = Request { app, record, opened, seen: input["expectedRevision"].as_i64() };
+    let request = Request { app, record, opened, asker, seen: input["expectedRevision"].as_i64() };
     let reply = request.answer(method, input).await;
     changes::publish(app, record).await;
     reply
@@ -74,6 +75,8 @@ struct Request<'a> {
     app: &'a App,
     record: &'a Record,
     opened: &'a OpenedWorkspace,
+    /// The conversation that asks, then those above it. Empty for the application.
+    asker: &'a [String],
     /// The revision the user decided from.
     seen: Option<i64>,
 }
@@ -315,7 +318,7 @@ impl Request<'_> {
             .await?;
         // Paused first: from here the engine sends nothing, and what follows only stops what already runs.
         if let Some(session) = session.filter(|_| !graceful) {
-            interrupt(self.app, &self.opened.endpoint, &session).await?;
+            interrupt(self.app, &self.opened.endpoint, &session, self.asker).await?;
         }
         self.affected(mission.id).await
     }
@@ -359,7 +362,7 @@ impl Request<'_> {
                     continue;
                 }
                 let owed = stop.as_ref().zip(session.as_ref());
-                let owed = owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0) });
+                let owed = owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0), failures: 0 });
                 store.resume(pass, owed.as_ref(), now())?;
             }
             Ok(())
@@ -376,7 +379,7 @@ impl Request<'_> {
         })
         .await?;
         if let Some(session) = mission.session.as_deref().filter(|_| busy(&mission)) {
-            interrupt(self.app, &self.opened.endpoint, session).await?;
+            interrupt(self.app, &self.opened.endpoint, session, self.asker).await?;
         }
         self.affected(mission.id).await
     }
@@ -393,12 +396,20 @@ impl Request<'_> {
         let endpoint = &self.opened.endpoint;
         for (mission, made) in &removed {
             let Some(session) = &mission.session else { continue };
-            // Only a conversation created for the Mission goes with it.
-            if sessions && *made {
-                let _ = send(self.app, endpoint, Method::DELETE, &format!("/api/session/{session}")).await;
-            } else if busy(mission) {
-                let _ = interrupt(self.app, endpoint, session).await;
+            // Another Mission took it over.
+            let other = session.clone();
+            if self.with(move |store| store.drives(&other)).await?.is_some() {
+                continue;
             }
+            // Only a conversation created for the Mission goes with it.
+            if sessions && *made && !self.asker.contains(session) {
+                let _ = send(self.app, endpoint, Method::DELETE, &format!("/api/session/{session}")).await;
+                continue;
+            }
+            if busy(mission) {
+                let _ = interrupt(self.app, endpoint, session, self.asker).await;
+            }
+            let _ = send(self.app, endpoint, Method::DELETE, &guide::path(session)).await;
         }
         Ok(json!({ "affectedIDs": removed.iter().map(|(mission, _)| &mission.id).collect::<Vec<_>>() }))
     }

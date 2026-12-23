@@ -164,7 +164,7 @@ impl OpenedWorkspace {
     }
 }
 
-async fn native_json(
+pub(super) async fn native_json(
     app: &App,
     endpoint: &opencode::Endpoint,
     method: Method,
@@ -328,7 +328,7 @@ pub(super) async fn call_opened_rpc(
         opened.verify_fence(app, workspace_id)?;
     }
     if let Some(record) = super::engine::record(app)? {
-        return super::engine::rpc::call(app, record, opened, method, input).await;
+        return super::engine::rpc::call(app, record, opened, &[], method, input).await;
     }
     let timeout = if mutation { RPC_MUTATION_TIMEOUT } else { RPC_READ_TIMEOUT };
     let max = if mutation { RPC_MUTATION_MAX } else { RPC_READ_MAX };

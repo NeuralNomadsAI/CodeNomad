@@ -1,5 +1,5 @@
 use super::super::{provision, readiness::Owner};
-use super::{Installation, LEASE_IO, SERIAL, STATE, lease, status, sync, write_status};
+use super::{Installation, LEASE_IO, SERIAL, STATE, lease, retire, status, sync, write_status};
 use crate::Shared;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
@@ -62,22 +62,21 @@ async fn prepare_inner(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>) 
     if !app.native.current(endpoint) {
         return;
     }
-    let (features, stop) = {
+    let stop = {
         let state = STATE.lock().unwrap();
         if !state.active
             || (state.current.is_some() && state.prepared.as_ref().is_some_and(|p| Arc::ptr_eq(p, endpoint)))
         {
             return;
         }
-        (state.features.clone(), state.stop.clone())
+        state.stop.clone()
     };
-    connection_at(app, Some(endpoint), &features, stop.as_ref()).await;
+    connection_at(app, Some(endpoint), stop.as_ref()).await;
 }
 
 pub(super) async fn connection_at(
     app: &Shared,
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
-    features: &[&'static str],
     stop: Option<&CancellationToken>,
 ) {
     STATE.lock().unwrap().connections += 1;
@@ -121,7 +120,7 @@ pub(super) async fn connection_at(
                     {
                         Err("OpenCode connection replaced before plugin installation".into())
                     } else {
-                        let (target, chosen) = (paths.clone(), features.to_vec());
+                        let (target, mut chosen) = (paths.clone(), STATE.lock().unwrap().features.clone());
                         let app_check = app.clone();
                         let ep_check = endpoint.cloned();
                         let stop_check = stop.cloned();
@@ -131,6 +130,11 @@ pub(super) async fn connection_at(
                         // config I/O and shutdown can never leave an unregistered `.lease` file.
                         // Lock order is strictly `LEASE_IO` -> `STATE`.
                         tokio::task::spawn_blocking(move || {
+                            // An older CodeNomad can have installed it again.
+                            if crate::mission_files::present(&app_check) {
+                                provision::retire_shims(&target, &[retire::MISSIONS]).map_err(|e| e.to_string())?;
+                                chosen.retain(|feature| *feature != retire::MISSIONS);
+                            }
                             let written: Vec<String> = chosen.iter().map(|f| lease::content(&app_check, f)).collect();
                             let _io = LEASE_IO.read().unwrap();
                             let still_current = || {

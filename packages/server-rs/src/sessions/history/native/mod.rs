@@ -1,36 +1,50 @@
-//! Native read-only SQLite outline reader for `POST /api/workspaces/:id/session-history/outline`.
-//! Uses Variant B (single read transaction + streaming `serde_json` projection) and falls back
-//! silently to the bundled plugin on any binding doubt, unknown schema, SQLite busy/I/O error or
-//! unexpected row shape.
+//! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
+//! (`outline`, `outlinePreview`, and unfiltered `window` / `windowUserFilesV1`).
+//! Opens a single read-only transaction and falls back silently to the bundled plugin on any
+//! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
 pub(crate) mod layout;
+pub(crate) mod media;
+pub(crate) mod media_stream;
 pub(crate) mod parse;
 pub(crate) mod parse_fields;
+pub(crate) mod preview;
+pub(crate) mod preview_parse;
 pub(crate) mod project;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
+pub(crate) mod user_files;
+pub(crate) mod window;
+#[cfg(test)]
+mod window_media_tests;
+#[cfg(test)]
+mod window_route_tests;
+pub(crate) mod window_rows;
+#[cfg(test)]
+mod window_tests;
 pub(crate) mod witness;
 
 pub(super) use layout::LayoutMode;
 
 use binding::{
-    BindingCache, CachedCandidate, EndpointKey, FileIdentity, channel_from_version, database_path_from_env,
-    is_lasting_fallback, is_loopback_url, validate_local_regular_file,
+    BindingCache, CachedCandidate, EndpointKey, FileIdentity, blobs_dir_from_env, channel_from_version,
+    database_path_from_env, is_lasting_fallback, is_loopback_url, validate_local_regular_file,
 };
-use bytes::Bytes;
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
+use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_in_tx};
 use serde_json::Value;
 use std::{
     collections::HashSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use storage::{StorageError, detect_split_storage, open_readonly, verify_base_schema};
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;
+use window::{NavigationTarget, WindowPayload, WindowRequest, read_window_in_tx};
 use witness::{
     MESSAGE_HEAD_PREFIX_BYTES, MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix,
     verify_message_head, verify_session_row,
@@ -39,6 +53,47 @@ use witness::{
 const MAX_OUTLINE_BYTES: usize = 24 * 1024 * 1024;
 const HEAD_WITNESS_TIMEOUT: Duration = Duration::from_secs(3);
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum NativeRequestKind {
+    Outline(LayoutMode),
+    OutlinePreview,
+    Window { reference_files: bool },
+}
+
+enum NativeRequest {
+    Outline(OutlineRequest),
+    OutlinePreview(OutlinePreviewRequest),
+    Window(WindowRequest),
+}
+
+impl NativeRequest {
+    fn session_id(&self) -> &str {
+        match self {
+            Self::Outline(r) => &r.session_id,
+            Self::OutlinePreview(r) => &r.session_id,
+            Self::Window(r) => &r.session_id,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Outline(_) => "outline",
+            Self::OutlinePreview(_) => "outlinePreview",
+            Self::Window(_) => "window",
+        }
+    }
+}
+
+impl NativeRequestKind {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Outline(_) => "outline",
+            Self::OutlinePreview => "outlinePreview",
+            Self::Window { .. } => "window",
+        }
+    }
+}
+
 pub(super) struct NativeTicket {
     endpoint_key: EndpointKey,
     canonical_path: PathBuf,
@@ -46,19 +101,20 @@ pub(super) struct NativeTicket {
     cold_bound: bool,
 }
 
-pub(super) struct OutlinePlan {
+pub(super) struct NativePlan {
     endpoint_key: EndpointKey,
     canonical_path: PathBuf,
+    blobs_dir: Option<PathBuf>,
     file_id: FileIdentity,
     witness: SessionWitness,
     head_witness: Option<MessageHeadWitness>,
-    req: OutlineRequest,
+    req: NativeRequest,
     cold_bound: bool,
 }
 
 pub(super) enum NativeOutcome {
-    Ready { payload: Bytes, db_time_updated: i64, ticket: NativeTicket, mem: Option<OwnedSemaphorePermit> },
-    Cancelled { mem: Option<OwnedSemaphorePermit> },
+    Ready { payload: Vec<u8>, db_time_updated: i64, ticket: NativeTicket, mem: Option<OwnedSemaphorePermit> },
+    Cancelled { _mem: Option<OwnedSemaphorePermit> },
     Fallback { mem: Option<OwnedSemaphorePermit> },
 }
 
@@ -67,27 +123,27 @@ fn binding_cache() -> &'static Mutex<BindingCache> {
     CACHE.get_or_init(|| Mutex::new(BindingCache::default()))
 }
 
-fn log_fallback_once(generation: u64, cause: &'static str) {
-    static LOGGED: OnceLock<Mutex<(u64, HashSet<&'static str>)>> = OnceLock::new();
+fn log_fallback_once(generation: u64, action: &'static str, cause: &'static str) {
+    static LOGGED: OnceLock<Mutex<(u64, HashSet<(&'static str, &'static str)>)>> = OnceLock::new();
     let mut guard =
         LOGGED.get_or_init(|| Mutex::new((u64::MAX, HashSet::new()))).lock().unwrap_or_else(|e| e.into_inner());
     if guard.0 != generation {
         guard.0 = generation;
         guard.1.clear();
     }
-    if guard.1.insert(cause) {
-        crate::host::log_file::info("history.native", &format!("outline fallback cause={cause}"));
+    if guard.1.insert((action, cause)) {
+        crate::host::log_file::info("history.native", &format!("{action} fallback cause={cause}"));
     }
 }
 
-fn record_fallback(endpoint_key: &EndpointKey, cause: &'static str) {
+fn record_fallback(endpoint_key: &EndpointKey, action: &'static str, cause: &'static str) {
     if is_lasting_fallback(cause) {
         binding_cache()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .set_candidate(endpoint_key.clone(), CachedCandidate::LastingFallback(cause));
     }
-    log_fallback_once(endpoint_key.generation, cause);
+    log_fallback_once(endpoint_key.generation, action, cause);
 }
 
 fn json_i64(value: &Value) -> Option<i64> {
@@ -124,21 +180,51 @@ fn parse_outline_request(input: &Value, mode: LayoutMode) -> Option<OutlineReque
     Some(OutlineRequest { session_id, cursor, start_after, known, mode })
 }
 
+fn parse_preview_request(input: &Value) -> Option<OutlinePreviewRequest> {
+    let session_id = input.get("sessionID")?.as_str()?.to_owned();
+    let message_ids = input
+        .get("messageIDs")?
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    if message_ids.is_empty() || message_ids.len() > 12 {
+        return None;
+    }
+    Some(OutlinePreviewRequest { session_id, message_ids })
+}
+
+fn parse_window_request(input: &Value, reference_files: bool) -> Option<WindowRequest> {
+    let session_id = input.get("sessionID")?.as_str()?.to_owned();
+    let target = NavigationTarget::from_json(input.get("target")?)?;
+    Some(WindowRequest { session_id, target, reference_files })
+}
+
+fn parse_request(input: &Value, kind: NativeRequestKind) -> Option<NativeRequest> {
+    match kind {
+        NativeRequestKind::Outline(mode) => parse_outline_request(input, mode).map(NativeRequest::Outline),
+        NativeRequestKind::OutlinePreview => parse_preview_request(input).map(NativeRequest::OutlinePreview),
+        NativeRequestKind::Window { reference_files } => {
+            parse_window_request(input, reference_files).map(NativeRequest::Window)
+        }
+    }
+}
+
 async fn resolve_or_cached_candidate(
     app: &crate::App,
     endpoint: &crate::opencode::Endpoint,
     endpoint_key: &EndpointKey,
-) -> Result<(PathBuf, FileIdentity), &'static str> {
+) -> Result<(PathBuf, Option<PathBuf>, FileIdentity), &'static str> {
     let cached = binding_cache().lock().unwrap_or_else(|e| e.into_inner()).candidate(endpoint_key);
     match cached {
         Some(CachedCandidate::LastingFallback(cause)) => return Err(cause),
-        Some(CachedCandidate::Path(canonical_path)) => {
-            let path_for_stat = canonical_path.clone();
+        Some(CachedCandidate::Resolved { db_path, blobs_dir }) => {
+            let path_for_stat = db_path.clone();
             let file_id = tokio::task::spawn_blocking(move || FileIdentity::read(&path_for_stat))
                 .await
                 .map_err(|_| "candidate_stat_join")?
                 .map_err(|_| "candidate_stat_failed")?;
-            return Ok((canonical_path, file_id));
+            return Ok((db_path, blobs_dir, file_id));
         }
         None => {}
     }
@@ -157,7 +243,7 @@ async fn resolve_or_cached_candidate(
     };
     let isolated = crate::bench::isolated_opencode();
     let config_path = app.native.config_path();
-    let (canonical_path, file_id) = tokio::task::spawn_blocking(move || {
+    let (canonical_path, blobs_dir, file_id) = tokio::task::spawn_blocking(move || {
         let env = if isolated {
             std::env::vars().collect()
         } else {
@@ -165,16 +251,29 @@ async fn resolve_or_cached_candidate(
                 .map_err(|_| "daemon_env_unavailable")?
         };
         let candidate = database_path_from_env(&env, &channel).ok_or("candidate_path_unavailable")?;
-        validate_local_regular_file(&candidate).ok_or("candidate_not_local_regular_file")
+        let (canonical, file_id) = validate_local_regular_file(&candidate).ok_or("candidate_not_local_regular_file")?;
+        let blobs_dir = blobs_dir_from_env(&env, &canonical);
+        Ok::<_, &'static str>((canonical, blobs_dir, file_id))
     })
     .await
     .map_err(|_| "candidate_resolve_join")??;
 
-    binding_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .set_candidate(endpoint_key.clone(), CachedCandidate::Path(canonical_path.clone()));
-    Ok((canonical_path, file_id))
+    binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_candidate(
+        endpoint_key.clone(),
+        CachedCandidate::Resolved { db_path: canonical_path.clone(), blobs_dir: blobs_dir.clone() },
+    );
+    Ok((canonical_path, blobs_dir, file_id))
+}
+
+/// The database of this OpenCode, when it runs on this machine.
+pub(crate) async fn database(app: &crate::App, endpoint: &crate::opencode::Endpoint) -> Result<PathBuf, &'static str> {
+    let key = EndpointKey {
+        url: endpoint.url.as_str().to_owned(),
+        pid: endpoint.pid,
+        version: endpoint.version.clone(),
+        generation: app.native.generation(),
+    };
+    Ok(resolve_or_cached_candidate(app, endpoint, &key).await?.0)
 }
 
 async fn fetch_message_head(
@@ -248,17 +347,18 @@ impl Drop for InterruptGuard {
     }
 }
 
-/// Prepares a native outline read BEFORE reserving response memory. Returns `None` immediately
+/// Prepares a native history read BEFORE reserving response memory. Returns `None` immediately
 /// (with zero config reads, HTTP probes, or memory permits) when a lasting fallback is cached.
-pub(super) async fn prepare_outline(
+pub(super) async fn prepare(
     app: &crate::App,
     session_id: &str,
     placement: &super::Placement,
     input: &Value,
-    mode: LayoutMode,
+    kind: NativeRequestKind,
     deadline: Instant,
-) -> Option<OutlinePlan> {
+) -> Option<NativePlan> {
     let generation = app.native.generation();
+    let label = kind.label();
     if !app.native.current(&placement.endpoint) {
         return None;
     }
@@ -268,23 +368,24 @@ pub(super) async fn prepare_outline(
         version: placement.endpoint.version.clone(),
         generation,
     };
-    let (canonical_path, file_id) = match resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key).await {
-        Ok(found) => found,
-        Err(cause) => {
-            record_fallback(&endpoint_key, cause);
-            return None;
-        }
-    };
-    let Some(req) = parse_outline_request(input, mode) else {
-        log_fallback_once(generation, "invalid_outline_input");
+    let (canonical_path, blobs_dir, file_id) =
+        match resolve_or_cached_candidate(app, &placement.endpoint, &endpoint_key).await {
+            Ok(found) => found,
+            Err(cause) => {
+                record_fallback(&endpoint_key, label, cause);
+                return None;
+            }
+        };
+    let Some(req) = parse_request(input, kind) else {
+        log_fallback_once(generation, label, "invalid_native_input");
         return None;
     };
     let Some(witness) = SessionWitness::from_placement_source(placement.source()) else {
-        log_fallback_once(generation, "missing_session_witness");
+        log_fallback_once(generation, label, "missing_session_witness");
         return None;
     };
     if witness.id != session_id {
-        log_fallback_once(generation, "session_id_mismatch");
+        log_fallback_once(generation, label, "session_id_mismatch");
         return None;
     }
     let cached =
@@ -296,7 +397,7 @@ pub(super) async fn prepare_outline(
         match fetch_message_head(app, &placement.endpoint, session_id, deadline).await {
             Some(head) => Some(head),
             None => {
-                log_fallback_once(generation, "head_witness_unavailable");
+                log_fallback_once(generation, label, "head_witness_unavailable");
                 return None;
             }
         }
@@ -304,15 +405,24 @@ pub(super) async fn prepare_outline(
     if !app.native.current(&placement.endpoint) {
         return None;
     }
-    Some(OutlinePlan { endpoint_key, canonical_path, file_id, witness, head_witness, req, cold_bound: !cached })
+    Some(NativePlan {
+        endpoint_key,
+        canonical_path,
+        blobs_dir,
+        file_id,
+        witness,
+        head_witness,
+        req,
+        cold_bound: !cached,
+    })
 }
 
-/// Runs the prepared native SQLite outline scan on `spawn_blocking` while owning `mem`.
+/// Runs the prepared native SQLite history read on `spawn_blocking` while owning `mem`.
 /// Always returns the caller's `mem` permit so ownership stays bounded across fallback or drop.
-pub(super) async fn execute_outline(
+pub(super) async fn execute(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
-    plan: OutlinePlan,
+    plan: NativePlan,
     mem: Option<OwnedSemaphorePermit>,
 ) -> NativeOutcome {
     let cancel = CancellationToken::new();
@@ -322,17 +432,20 @@ pub(super) async fn execute_outline(
     let native_conn = app.native.clone();
     let endpoint_arc = Arc::clone(endpoint);
     let path_for_worker = plan.canonical_path.clone();
+    let blobs_dir = plan.blobs_dir;
     let expected_file_id = plan.file_id.clone();
     let witness = plan.witness;
     let head_witness = plan.head_witness;
+    let label = plan.req.label();
     let req = plan.req;
 
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn_blocking(move || {
-        let result = run_blocking_outline(
+        let result = run_blocking(
             &native_conn,
             &endpoint_arc,
             &path_for_worker,
+            blobs_dir.as_deref(),
             &expected_file_id,
             &witness,
             head_witness.as_ref(),
@@ -347,7 +460,7 @@ pub(super) async fn execute_outline(
     drop(guard);
 
     let Some(Ok((outcome, mem))) = joined else {
-        log_fallback_once(plan.endpoint_key.generation, "worker_join_failed");
+        log_fallback_once(plan.endpoint_key.generation, label, "worker_join_failed");
         return NativeOutcome::Fallback { mem: None };
     };
 
@@ -363,13 +476,13 @@ pub(super) async fn execute_outline(
             },
             mem,
         },
-        Err(BlockingError::Cancelled) => NativeOutcome::Cancelled { mem },
+        Err(BlockingError::Cancelled) => NativeOutcome::Cancelled { _mem: mem },
         Err(BlockingError::Fallback(cause)) => {
             binding_cache()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .invalidate(&plan.endpoint_key, &plan.canonical_path);
-            record_fallback(&plan.endpoint_key, cause);
+            record_fallback(&plan.endpoint_key, label, cause);
             NativeOutcome::Fallback { mem }
         }
     }
@@ -379,6 +492,7 @@ pub(super) async fn execute_outline(
 /// a cold binding to the cache only once the upper bound passes.
 pub(super) fn confirm_after_read(
     generation: u64,
+    action: &'static str,
     ticket: &NativeTicket,
     db_time_updated: i64,
     newest_session: &Value,
@@ -387,7 +501,7 @@ pub(super) fn confirm_after_read(
     if !check_after_updated(db_time_updated, newest_session) {
         cache.invalidate(&ticket.endpoint_key, &ticket.canonical_path);
         drop(cache);
-        log_fallback_once(generation, "session_after_bound_mismatch");
+        log_fallback_once(generation, action, "session_after_bound_mismatch");
         return false;
     }
     if ticket.cold_bound {
@@ -402,17 +516,18 @@ enum BlockingError {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_blocking_outline(
+fn run_blocking(
     native_conn: &crate::opencode::Native,
     endpoint: &Arc<crate::opencode::Endpoint>,
-    path: &std::path::Path,
+    path: &Path,
+    blobs_dir: Option<&Path>,
     expected_file_id: &FileIdentity,
     witness: &SessionWitness,
     head_witness: Option<&MessageHeadWitness>,
-    req: &OutlineRequest,
+    req: &NativeRequest,
     cancel: &CancellationToken,
     interrupt_slot: &Arc<Mutex<Option<rusqlite::InterruptHandle>>>,
-) -> Result<(Bytes, i64), BlockingError> {
+) -> Result<(Vec<u8>, i64), BlockingError> {
     if cancel.is_cancelled() {
         return Err(BlockingError::Cancelled);
     }
@@ -442,7 +557,7 @@ fn run_blocking_outline(
             BlockingError::Fallback("sqlite_begin_error")
         })
     } else {
-        let res = run_in_tx(&conn, witness, head_witness, req, &|| cancel.is_cancelled());
+        let res = run_in_tx(&conn, blobs_dir, witness, head_witness, req, &|| cancel.is_cancelled());
         let _ = conn.execute_batch("ROLLBACK");
         res
     };
@@ -454,11 +569,12 @@ fn run_blocking_outline(
 
 fn run_in_tx(
     conn: &rusqlite::Connection,
+    blobs_dir: Option<&Path>,
     witness: &SessionWitness,
     head_witness: Option<&MessageHeadWitness>,
-    req: &OutlineRequest,
+    req: &NativeRequest,
     cancelled: &dyn Fn() -> bool,
-) -> Result<(Bytes, i64), BlockingError> {
+) -> Result<(Vec<u8>, i64), BlockingError> {
     verify_base_schema(conn).map_err(|e| match e {
         StorageError::Unsupported => BlockingError::Fallback("unexpected_base_schema"),
         StorageError::Fallback(cause) => BlockingError::Fallback(cause),
@@ -466,31 +582,62 @@ fn run_in_tx(
 
     let (boundary, db_time_updated) = verify_session_row(conn, witness).map_err(BlockingError::Fallback)?;
     if let Some(head) = head_witness {
-        verify_message_head(conn, &req.session_id, boundary.as_deref(), head).map_err(BlockingError::Fallback)?;
+        verify_message_head(conn, req.session_id(), boundary.as_deref(), head).map_err(BlockingError::Fallback)?;
     }
 
     let split = match detect_split_storage(conn) {
         Ok(s) => s,
         Err(StorageError::Unsupported) => {
-            let bytes = serde_json::to_vec(&OutlineResult::Blocked { reason: "unsupported_storage" })
-                .map_err(|_| BlockingError::Fallback("serialize_error"))?;
-            return Ok((Bytes::from(bytes), db_time_updated));
+            let bytes = match req {
+                NativeRequest::Outline(_) => {
+                    serde_json::to_vec(&OutlineResult::Blocked { reason: "unsupported_storage" })
+                }
+                NativeRequest::OutlinePreview(_) => {
+                    serde_json::to_vec(&OutlinePreviewResult::Blocked { reason: "unsupported_storage" })
+                }
+                NativeRequest::Window(_) => {
+                    serde_json::to_vec(&WindowPayload::Blocked { reason: "unsupported_storage" })
+                }
+            }
+            .map_err(|_| BlockingError::Fallback("serialize_error"))?;
+            return Ok((bytes, db_time_updated));
         }
         Err(StorageError::Fallback(cause)) => return Err(BlockingError::Fallback(cause)),
     };
 
-    let result = match read_outline_in_tx(conn, req, boundary.as_deref(), split, cancelled) {
-        Ok(res) => res,
-        Err(ReadError::Cancelled) => return Err(BlockingError::Cancelled),
-        Err(ReadError::Fallback(cause)) => return Err(BlockingError::Fallback(cause)),
+    let map_read_err = |err: ReadError| match err {
+        ReadError::Cancelled => BlockingError::Cancelled,
+        ReadError::Fallback(cause) => BlockingError::Fallback(cause),
     };
-    if cancelled() {
-        return Err(BlockingError::Cancelled);
-    }
 
-    let bytes = serde_json::to_vec(&result).map_err(|_| BlockingError::Fallback("serialize_error"))?;
-    if bytes.len() > MAX_OUTLINE_BYTES {
-        return Err(BlockingError::Fallback("outline_exceeds_limit"));
-    }
-    Ok((Bytes::from(bytes), db_time_updated))
+    let bytes = match req {
+        NativeRequest::Outline(r) => {
+            let result = read_outline_in_tx(conn, r, boundary.as_deref(), split, cancelled).map_err(map_read_err)?;
+            if cancelled() {
+                return Err(BlockingError::Cancelled);
+            }
+            let bytes = serde_json::to_vec(&result).map_err(|_| BlockingError::Fallback("serialize_error"))?;
+            if bytes.len() > MAX_OUTLINE_BYTES {
+                return Err(BlockingError::Fallback("outline_exceeds_limit"));
+            }
+            bytes
+        }
+        NativeRequest::OutlinePreview(r) => {
+            let result =
+                read_outline_previews_in_tx(conn, r, boundary.as_deref(), split, cancelled).map_err(map_read_err)?;
+            if cancelled() {
+                return Err(BlockingError::Cancelled);
+            }
+            serde_json::to_vec(&result).map_err(|_| BlockingError::Fallback("serialize_error"))?
+        }
+        NativeRequest::Window(r) => {
+            let bytes =
+                read_window_in_tx(conn, r, boundary.as_deref(), split, blobs_dir, cancelled).map_err(map_read_err)?;
+            if cancelled() {
+                return Err(BlockingError::Cancelled);
+            }
+            bytes
+        }
+    };
+    Ok((bytes, db_time_updated))
 }

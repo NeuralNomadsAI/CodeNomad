@@ -364,6 +364,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     lanes.receipts.retire(id);
                 }
                 app.wake_lock.observe_event(&kind, &event["data"]);
+                crate::missions::engine::manage::seen(&app, &kind, &event);
                 let (raw_event, bytes) = match routing_payload(&mut event, raw) {
                     Ok(payload) => payload,
                     Err(limit) => {
@@ -390,7 +391,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
             }
             drop(browser_source);
             lanes.failed.cancel();
-            app.wake_lock.clear_all();
+            app.wake_lock.clear_work();
         }
         if shutdown.is_cancelled() {
             return;

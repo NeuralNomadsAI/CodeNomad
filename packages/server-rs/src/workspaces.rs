@@ -125,49 +125,12 @@ async fn create(
     if crate::worktrees::fence::is_deleting_root(&crate::worktrees::fence::identity(&path)) {
         return bad_request("Workspace directory is being removed".into());
     }
-    let validation = async {
-        let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
-        let endpoint = app.native.acquire(deadline).await?;
-        crate::bundled_plugins::lifecycle::prepare(&app, &endpoint).await;
-        let response = app
-            .native
-            .get("/api/location")
-            .query(&[("location[directory]", &path)])
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .ok()
-            .and_then(|r| r.error_for_status().ok());
-        let Some(response) = response else { return Ok(None) };
-        let native: Value = response.json().await.unwrap_or_default();
-        let location = native.get("data").unwrap_or(&native);
-        let directory = match location["directory"].as_str() {
-            Some(d) => {
-                let candidate = d.to_owned();
-                let expected = path.clone();
-                let scope = app.scope.clone();
-                tokio::task::spawn_blocking(move || {
-                    let normalized = paths::normalize_git_output(&candidate);
-                    let ok = paths::admits_for(&scope, &expected, &normalized)
-                        && crate::bench::checked_fixture_path(std::path::Path::new(normalized.as_ref()))
-                            .and_then(paths::canonicalize)
-                            .is_ok_and(|resolved| resolved == expected);
-                    ok.then(|| normalized.into_owned())
-                })
-                .await
-                .ok()
-                .flatten()
-            }
-            None => None,
-        };
-        Ok(directory.map(|directory| json!({"directory": directory})))
-    };
     let cancelled =
         || bad_request(format!("Workspace creation request {} was cancelled", request_id.as_deref().unwrap_or("")));
     let location = tokio::select! {
         _ = cancellation.cancelled() => return cancelled(),
         _ = principal.0.cancelled() => return auth::unauthorized().into_response(),
-        location = validation => location,
+        location = locate(&app, &path) => location,
     };
     let location = match location {
         Ok(location) => location,
@@ -188,6 +151,71 @@ async fn create(
     if let Err(e) = principal.live() {
         return e.into_response();
     }
+    match register(&app, path, input.name, request_id, &cancellation, location).await {
+        Ok(workspace) => (Status::CREATED, Json(workspace)).into_response(),
+        Err(message) => bad_request(message),
+    }
+}
+
+/// Opens a folder for the server itself: no window shows it.
+pub(crate) async fn open(app: &Shared, folder: &str) -> Result<(), String> {
+    let (root, scope, unrestricted, folder) =
+        (app.root.clone(), app.scope.clone(), app.unrestricted, folder.to_owned());
+    let authorize = move || authorize_workspace_dir(&root, &scope, unrestricted, folder.as_ref());
+    let path = tokio::task::spawn_blocking(authorize).await.ok().flatten();
+    let path = path.ok_or("Workspace directory is not authorized")?;
+    let location = locate(app, &path).await.map_err(|refusal| refusal.to_string())?;
+    let location = location.ok_or("OpenCode location is unavailable")?;
+    register(app, path, None, None, &CancellationToken::new(), location).await.map(drop)
+}
+
+/// Where OpenCode sees the folder, once it runs with the bundled plugins.
+async fn locate(app: &Shared, path: &std::path::Path) -> Result<Option<Value>, Refusal> {
+    let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
+    let endpoint = app.native.acquire(deadline).await?;
+    crate::bundled_plugins::lifecycle::prepare(app, &endpoint).await;
+    let response = app
+        .native
+        .get("/api/location")
+        .query(&[("location[directory]", path)])
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .ok()
+        .and_then(|r| r.error_for_status().ok());
+    let Some(response) = response else { return Ok(None) };
+    let native: Value = response.json().await.unwrap_or_default();
+    let location = native.get("data").unwrap_or(&native);
+    let directory = match location["directory"].as_str() {
+        Some(d) => {
+            let candidate = d.to_owned();
+            let expected = path.to_owned();
+            let scope = app.scope.clone();
+            tokio::task::spawn_blocking(move || {
+                let normalized = paths::normalize_git_output(&candidate);
+                let ok = paths::admits_for(&scope, &expected, &normalized)
+                    && crate::bench::checked_fixture_path(std::path::Path::new(normalized.as_ref()))
+                        .and_then(paths::canonicalize)
+                        .is_ok_and(|resolved| resolved == expected);
+                ok.then(|| normalized.into_owned())
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+        None => None,
+    };
+    Ok(directory.map(|directory| json!({"directory": directory})))
+}
+
+async fn register(
+    app: &Shared,
+    path: std::path::PathBuf,
+    name: Option<String>,
+    request_id: Option<String>,
+    cancellation: &CancellationToken,
+    location: Value,
+) -> Result<Workspace, String> {
     let temporary = app.temporary_workspaces.as_ref().filter(|reg| reg.has(&path));
     let stable_path = path.clone();
     let stable = tokio::task::spawn_blocking(move || {
@@ -196,17 +224,17 @@ async fn create(
     .await
     .unwrap_or(false);
     if !stable {
-        return bad_request("Workspace folder changed during opening".into());
+        return Err("Workspace folder changed during opening".into());
     }
     let mut store = app.inner.lock().unwrap();
     if crate::worktrees::fence::is_deleting_root(&crate::worktrees::fence::identity(&path)) {
-        return bad_request("Workspace directory is being removed".into());
+        return Err("Workspace directory is being removed".into());
     }
     if store.workspaces.len() >= 128 {
-        return bad_request("Too many open workspaces".into());
+        return Err("Too many open workspaces".into());
     }
     if cancellation.is_cancelled() {
-        return cancelled();
+        return Err(format!("Workspace creation request {} was cancelled", request_id.unwrap_or_default()));
     }
     let id = Uuid::new_v4();
     // Keep can unregister the verified folder before we acquire the workspace lock.
@@ -216,7 +244,7 @@ async fn create(
         id,
         request_id,
         path,
-        name: input.name,
+        name,
         status: "starting",
         proxy_path: format!("/workspaces/{id}/instance"),
         binary_id: current_binary.clone(),
@@ -235,7 +263,7 @@ async fn create(
         app.emit_status(id, store.status, store.generation, None);
     }
     app.opened.notify_one();
-    (Status::CREATED, Json(workspace)).into_response()
+    Ok(workspace)
 }
 
 async fn delete(State(app): State<Shared>, Path(id): Path<String>) -> Status {

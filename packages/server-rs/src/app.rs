@@ -1,7 +1,7 @@
 //! State shared by every route: the open workspaces, the native client, the event
 //! fan-out and the per-domain slots, plus the JSON error shape of the reference.
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{Arc, atomic::AtomicU64},
     time::{Duration, Instant},
@@ -56,6 +56,8 @@ pub struct App {
     pub mission_reads: bool,
     /// The record of the Missions the server runs itself, once open.
     pub missions: std::sync::OnceLock<crate::missions::engine::Record>,
+    /// Conversations that started to work since the engine last looked where they are.
+    pub mission_callers: Lock<HashSet<String>>,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
@@ -259,7 +261,7 @@ impl App {
             slack,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
-            wake_lock: Default::default(),
+            wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
             auth,
             port,
             data,
@@ -287,6 +289,7 @@ impl App {
             file_reader: Semaphore::new(1),
             mission_reads: crate::config::serve() || crate::bench::missions_read(),
             missions: Default::default(),
+            mission_callers: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
             linked_authority_changed: Notify::new(),
