@@ -122,7 +122,9 @@ pub(crate) fn seen(app: &App, kind: &str, event: &Value) {
     }
 }
 
-/// A folder where a conversation worked: the window of its project if one is open, and when.
+/// A folder where a conversation worked: the window of its project if one is open, and when. Without one, it is
+/// forgotten `RECENT` after its last work.
+#[derive(Clone, Copy)]
 pub(crate) struct Place {
     window: Option<uuid::Uuid>,
     worked: Instant,
@@ -180,13 +182,20 @@ async fn look(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashM
         let root = |window: &crate::Workspace| window.location["directory"].as_str().map(str::to_owned);
         inner.workspaces.iter().map(|window| (window.id, root(window))).collect()
     };
-    let mut known = app.link_places.lock().await;
-    for (folder, place) in std::mem::take(&mut *known) {
-        let open = place.window.is_none_or(|window| windows.contains_key(&window));
-        if open && tokio::fs::try_exists(&folder).await.unwrap_or(false) {
-            known.insert(folder, place);
+    // The disk is read with `link_places` free: a slow one must hold neither Missions nor memory.
+    let known = app.link_places.lock().await.clone();
+    let mut gone = HashMap::new();
+    for (folder, place) in known {
+        let wanted = match place.window {
+            Some(window) => windows.contains_key(&window),
+            None => place.worked.elapsed() < RECENT,
+        };
+        if !(wanted && tokio::fs::try_exists(&folder).await.unwrap_or(false)) {
+            gone.insert(folder, place.worked);
         }
     }
+    // An entry refreshed meanwhile stays.
+    app.link_places.lock().await.retain(|folder, place| gone.get(folder) != Some(&place.worked));
     windows
 }
 
@@ -206,17 +215,19 @@ async fn serve(app: Shared, server: Arc<Server>, directory: String, ready: Arc<A
                 socket = connect(&endpoint, &directory, server.name) => socket,
             };
             let ended = match connected {
-                Ok(socket) => tokio::select! {
-                    ended = answer(&app, &server, socket, &ready, &stop, &slots) => ended,
-                    // The next connection goes to the OpenCode that replaced it.
-                    _ = app.native.wait_retired(&endpoint) => Ok(()),
-                },
+                Ok(socket) => {
+                    let linked = Instant::now();
+                    let ended = answer(&app, &server, &endpoint, socket, &ready, &stop, &slots).await;
+                    ready.store(false, Ordering::Release);
+                    // A link closed soon after it opened is retried more and more slowly, and its reason logged once.
+                    if linked.elapsed() > *RETRY.end() {
+                        delay = *RETRY.start();
+                        last.clear();
+                    }
+                    ended
+                }
                 Err(err) => Err(err),
             };
-            if ready.swap(false, Ordering::AcqRel) {
-                delay = *RETRY.start();
-                last.clear();
-            }
             if let Err(err) = ended
                 && err != last
             {
@@ -329,20 +340,25 @@ fn read(message: Received) -> Result<Option<String>, Result<(), String>> {
     }
 }
 
-/// Answers until the socket closes.
+/// Answers until the socket closes or its OpenCode is replaced. Whatever ends it, the calls it started finish.
 async fn answer(
     app: &Shared,
     server: &Server,
+    endpoint: &Arc<Endpoint>,
     mut socket: Socket,
     ready: &AtomicBool,
     stop: &CancellationToken,
     slots: &Arc<Semaphore>,
 ) -> Result<(), String> {
     let mut calls = Calls::default();
+    let retired = app.native.wait_retired(endpoint);
+    tokio::pin!(retired);
     let ended = loop {
         let message = tokio::select! {
             biased;
             _ = stop.cancelled() => break Ok(()),
+            // The next connection goes to the OpenCode that replaced it.
+            _ = &mut retired => break Ok(()),
             Some(done) = calls.running.next() => {
                 if let Err(err) = calls.reply(&mut socket, done).await {
                     break Err(err);

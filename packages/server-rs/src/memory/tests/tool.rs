@@ -209,7 +209,9 @@ async fn a_lost_link_comes_back_while_a_call_runs_and_the_next_call_waits_for_it
     while steps.lock().unwrap().is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    drop(socket);
+    // Its OpenCode is replaced, then the next socket is lost: the call goes on through both.
+    app.native.replace_test_endpoint(address);
+    drop(sockets.recv().await.unwrap());
 
     let again = tokio::time::timeout(Duration::from_secs(20), sockets.recv()).await;
     let mut socket = again.expect("a new socket while the call runs").unwrap();
