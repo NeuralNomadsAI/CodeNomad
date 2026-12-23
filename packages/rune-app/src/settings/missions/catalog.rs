@@ -1,14 +1,14 @@
 //! Lazy native agent/model/provider catalog for Mission execution profiles.
 use super::{
     Picker,
-    pickers::{build_agent_picker, build_model_picker, build_variant_picker, role_label},
+    pickers::{
+        ModelLists, build_agent_picker, build_model_picker, build_variant_picker, role_label,
+    },
 };
 use crate::{
+    model_picker::PickerState,
     platform,
-    settings::{
-        preferences::{Owner, Preferences},
-        providers::Target,
-    },
+    settings::providers::Target,
     strings::{locale, t},
 };
 use codenomad_client::{
@@ -25,8 +25,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings as chrome,
 };
-use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 type Flight = (Sender<()>, Receiver<Option<MissionCatalog>>);
 
@@ -212,13 +211,14 @@ impl State {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn view_profiles<S: 'static>(
         &self,
-        prefs: &Preferences,
         scope: MissionDefaultScope,
         own_profiles: Option<&MissionProfiles>,
         inherited: Option<&MissionProfiles>,
         disabled: bool,
         reset_disabled: bool,
         open_picker: Option<Picker>,
+        model_state: &PickerState,
+        model_lists: &ModelLists<S>,
         layers: &mut Vec<El>,
         set_picker: impl Fn(&mut S, Option<Picker>) + Copy + 'static,
         change_role: impl Fn(&mut S, &'static str, Option<MissionExecution>) + Clone + 'static,
@@ -238,11 +238,6 @@ impl State {
             .as_ref()
             .map(|c| c.models.as_slice())
             .unwrap_or(&[]);
-        let shown_models = preferred_models(
-            catalog_models,
-            prefs.saved(Owner::Config),
-            prefs.saved(Owner::State),
-        );
 
         let mut stack = col()
             .role("region")
@@ -311,13 +306,12 @@ impl State {
                 title,
                 role,
                 selected.as_ref(),
-                selected_model,
-                &shown_models,
+                catalog_models,
                 &self.known_names,
                 disabled,
-                open_picker,
+                (open_picker == Some(Picker::RoleModel(index))).then_some(model_state),
                 layers,
-                set_picker,
+                model_lists,
                 change_role.clone(),
             );
             let inherited_variant =
@@ -397,58 +391,5 @@ impl State {
         }
 
         stack
-    }
-}
-
-pub(crate) fn preferred_models<'a>(
-    models: &'a [ProfileModel],
-    config: Option<&Value>,
-    state: Option<&Value>,
-) -> Vec<&'a ProfileModel> {
-    let visibility = config
-        .and_then(|doc| doc.get("settings"))
-        .and_then(|s| s.get("modelVisibility"))
-        .and_then(Value::as_object);
-    let visible: Vec<&'a ProfileModel> = models
-        .iter()
-        .filter(|model| {
-            let Some(pref) = visibility.and_then(|map| map.get(&model.provider_id)) else {
-                return true;
-            };
-            let hidden = pref["hiddenModelIds"]
-                .as_array()
-                .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(&model.id)));
-            !hidden
-        })
-        .collect();
-    let models_state = state.and_then(|doc| doc.get("models"));
-    let favorites_only = models_state
-        .and_then(|s| s.get("favoritesOnly"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if !favorites_only {
-        return visible;
-    }
-    let favorite_keys: HashSet<(String, String)> = models_state
-        .and_then(|s| s.get("favorites"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            Some((
-                item["providerId"].as_str()?.to_owned(),
-                item["modelId"].as_str()?.to_owned(),
-            ))
-        })
-        .collect();
-    let favorites: Vec<_> = visible
-        .iter()
-        .copied()
-        .filter(|m| favorite_keys.contains(&(m.provider_id.clone(), m.id.clone())))
-        .collect();
-    if favorites.is_empty() {
-        visible
-    } else {
-        favorites
     }
 }

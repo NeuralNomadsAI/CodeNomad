@@ -840,7 +840,7 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
         click(&mut rt, "trigger");
         tick(&mut rt);
         click(&mut rt, "mission-model-coordinator-trigger");
-        click_option(&mut rt, "mission-model-coordinator", "Anthropic · Claude");
+        click(&mut rt, r#"model-{"id":"claude","providerID":"anthropic"}"#);
         tick(&mut rt);
         assert!(
             timeout(Duration::from_millis(120), listener.accept())

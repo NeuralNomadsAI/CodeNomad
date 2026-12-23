@@ -9,6 +9,17 @@ pub(crate) fn fixture_backend(s: &mut State, backend: Backend) {
     s.settings.shared.borrow_mut().backend = Some(backend);
 }
 
+/// Shared model preferences for views built without an application state.
+#[cfg(test)]
+pub(crate) fn fixture_model_preferences(
+    config: serde_json::Value,
+) -> std::rc::Rc<std::cell::RefCell<super::preferences::Preferences>> {
+    let mut preferences = super::preferences::Preferences::default();
+    preferences.fixture_config_doc(config);
+    preferences.fixture_state(serde_json::json!({}));
+    std::rc::Rc::new(std::cell::RefCell::new(preferences))
+}
+
 #[cfg(test)]
 pub(crate) fn fixture_refreshing(s: &State) -> bool {
     s.settings.shared.borrow().fixture_refreshing()

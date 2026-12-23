@@ -8,17 +8,19 @@ pub(crate) mod library;
 mod pickers;
 mod shared;
 
-pub(crate) use catalog::preferred_models;
-pub(crate) use pickers::{prepare_model_picker_options, prepare_string_picker_options};
+pub(crate) use pickers::prepare_string_picker_options;
 pub(super) use shared::{ConfigContext, ConfigEffects, SendAuthority, Shared, opener_directory};
 
 use super::{
     preferences::{Owner, Preferences},
     providers::Target,
 };
-use crate::strings::{locale, t};
+use crate::{
+    model_picker::PickerState,
+    strings::{locale, t},
+};
 use codenomad_client::settings::missions::{MissionDefaultScope, MissionPreferenceExpectation};
-use rune::{El, Waker, col};
+use rune::{El, Tx, Waker, col, edit::TextEdit};
 use rune_theme_codenomad::{
     Space, catalogue,
     layout::{self, Layout},
@@ -69,12 +71,24 @@ pub(super) enum Confirm {
 pub(super) struct Missions {
     catalog: catalog::State,
     open_picker: Option<Picker>,
+    /// Search and highlight of the open role model list.
+    model_picker: PickerState,
     info_open: Option<InfoTip>,
     confirm: Option<Confirm>,
     wake: Option<Waker>,
 }
 
 impl Missions {
+    fn set_picker(&mut self, picker: Option<Picker>) {
+        self.open_picker = picker;
+        self.model_picker = PickerState::default();
+    }
+
+    /// Search text of the open role model list.
+    pub(super) fn model_search(&mut self) -> &mut TextEdit {
+        &mut self.model_picker.search
+    }
+
     pub fn close(&mut self) {
         self.open_picker = None;
         self.info_open = None;
@@ -153,6 +167,8 @@ impl Missions {
         active: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
+        search: fn(&mut S) -> &mut TextEdit,
+        open_providers: Option<fn(&mut S, &mut Tx)>,
     ) -> El {
         let prefs = shared.borrow();
         let has_target = prefs.can_retry()
@@ -171,16 +187,22 @@ impl Missions {
         };
         let set_picker = move |s: &mut S, picker: Option<Picker>| {
             if let Some(m) = access(s) {
-                m.open_picker = picker;
+                m.set_picker(picker);
             }
         };
 
+        let model_lists = pickers::ModelLists {
+            access,
+            search,
+            open_providers,
+            preferences: shared.clone(),
+        };
         let defaults_card = self.view_defaults_card(
             shared,
             &prefs,
             active,
             layers,
-            access,
+            &model_lists,
             toggle_info,
             set_picker,
         );

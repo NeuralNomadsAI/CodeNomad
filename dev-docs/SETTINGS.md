@@ -179,7 +179,9 @@ In the [keyboard fixture](../packages/rune-app/src/composer/chrome_tests/model_p
 **Enter**. The first row now belongs to **Favorites**. The request still
 selects `claude-sonnet`, even though its position changed.
 
-Trace three decisions in the [picker](../packages/rune-app/src/composer/model_picker.rs):
+The composer and Mission model fields share one [picker](../packages/rune-app/src/model_picker/mod.rs).
+Trace three decisions, with `choose_base` in the
+[composer's adapter](../packages/rune-app/src/composer/model_picker.rs):
 
 1. `overlay` reads favorites and hidden models from settings. With an empty
    search and the favorites filter inactive, `visible_groups` puts each

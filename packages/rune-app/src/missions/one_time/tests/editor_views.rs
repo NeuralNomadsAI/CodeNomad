@@ -253,7 +253,8 @@ fn compare_artifact_renders_verdict_card_and_criteria_table() {
 }
 
 #[test]
-fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
+fn create_model_picker_searches_stars_and_chooses_by_keyboard() {
+    use crate::model_picker::ModelPreferences;
     use codenomad_client::settings::missions::{MissionCatalog, ProfileAgent, ProfileModel};
     use std::collections::BTreeMap;
 
@@ -279,6 +280,13 @@ fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
             ProfileModel {
                 provider_id: "openai".into(),
                 provider_name: "OpenAI".into(),
+                id: "gpt".into(),
+                name: "GPT".into(),
+                variants: Vec::new(),
+            },
+            ProfileModel {
+                provider_id: "openai".into(),
+                provider_name: "OpenAI".into(),
                 id: "hidden-m".into(),
                 name: "Hidden".into(),
                 variants: Vec::new(),
@@ -299,17 +307,28 @@ fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
     });
 
     let mut rt = Runtime::new(
-        (panel, TextEdit::new(""), config),
+        (
+            panel,
+            TextEdit::new(""),
+            crate::settings::fixture_model_preferences(config),
+        ),
         |s, _| {
             crate::strings::with_locale("en", || {
                 crate::missions::panel_body_with_model_prefs(
                     &s.0,
-                    |s: &mut (Panel, TextEdit, serde_json::Value)| (Some(&mut s.0), &mut s.1),
+                    |s: &mut (
+                        Panel,
+                        TextEdit,
+                        std::rc::Rc<std::cell::RefCell<crate::settings::Preferences>>,
+                    )| (Some(&mut s.0), &mut s.1),
                     None,
                     None,
                     false,
                     |_, _| {},
-                    (Some(&s.2), None),
+                    crate::missions::ModelAccess {
+                        preferences: s.2.clone(),
+                        open_providers: |_, _| {},
+                    },
                 )
             })
         },
@@ -329,11 +348,25 @@ fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
     rt.click("mission-one-time-model-coordinator-trigger");
     rt.frame(0.02);
     let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("Anthropic · Claude"), "{tree}");
-    assert!(!tree.contains("OpenAI · Hidden"), "{tree}");
+    assert!(tree.contains("anthropic/claude"), "{tree}");
+    assert!(!tree.contains("openai/hidden-m"), "{tree}");
 
-    rt.click("option1");
+    rt.click("model-fav-anthropic/claude");
     rt.frame(0.02);
+    assert_eq!(
+        rt.state.2.favorites(),
+        vec![("anthropic".to_owned(), "claude".to_owned())]
+    );
+
+    rt.key(rune::Key::Text("gpt".into()).into());
+    rt.frame(0.02);
+    rt.key(rune::Key::Enter.into());
+    rt.frame(0.02);
+    let Some(Mode::Create(draft)) = &rt.state.0.one_time.mode else {
+        panic!("expected create draft");
+    };
+    let chosen = draft.execution_for("coordinator").and_then(|e| e.model);
+    assert_eq!(chosen.map(|m| m.id).as_deref(), Some("gpt"));
     assert!(
         rt.find("mission-one-time-variant-coordinator-trigger")
             .is_some()

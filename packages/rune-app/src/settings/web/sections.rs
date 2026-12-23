@@ -251,6 +251,8 @@ pub(super) fn body(
                 (paired && panel.shown && panel.section == Section::Missions)
                     .then_some(&mut panel.missions)
             },
+            |s: &mut State| s.settings.web.missions.model_search(),
+            Some(|s: &mut State, _| crate::settings::open_providers(s)),
         ),
         Section::Voice => panel.speech.view(
             &s.settings.shared,
