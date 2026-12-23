@@ -130,7 +130,7 @@ fn each_round_of_a_loop_keeps_its_own_steps() {
     let steps = [review(1, &[]), review(2, &["review-1"])];
     for step in &steps {
         store
-            .change_plan(&mission.id, &[step.clone()], &[], 2)
+            .change_plan(&mission.id, std::slice::from_ref(step), &[], 2)
             .unwrap();
     }
     assert_eq!(store.plan(&mission.id, 2).unwrap(), steps);
