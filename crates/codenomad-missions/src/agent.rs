@@ -1,0 +1,383 @@
+//! What a coordinator can do to the Mission its conversation drives, and the tools that describe it.
+use crate::{model::*, playbook::assignment, store::*};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+/// One tool call: `tool` is its name, `arguments` its input.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "tool", content = "arguments", rename_all = "snake_case")]
+pub enum Action {
+    Read {
+        #[serde(default)]
+        step: Option<String>,
+    },
+    Plan {
+        #[serde(default)]
+        set: Vec<StepChange>,
+        #[serde(default)]
+        retire: Vec<String>,
+    },
+    Start {
+        step: String,
+        #[serde(default)]
+        session: Option<String>,
+        #[serde(default)]
+        effect: Option<String>,
+    },
+    Report {
+        step: String,
+        state: AttemptState,
+        #[serde(default)]
+        verdict: Option<String>,
+        summary: String,
+        #[serde(default)]
+        evidence: Vec<String>,
+        #[serde(default)]
+        artifact: Option<Value>,
+    },
+    Finish {
+        outcome: Ended,
+        summary: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ended {
+    Completed,
+    Failed,
+}
+
+/// A new step, or the fields to change in an existing one.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepChange {
+    key: String,
+    title: Option<String>,
+    blocked_by: Option<Vec<String>>,
+    stage: Option<String>,
+    round: Option<u32>,
+    role: Option<String>,
+    brief: Option<String>,
+}
+
+impl StepChange {
+    fn apply(self, current: Option<&Step>) -> Result<Step> {
+        let missing = |field| {
+            Error::Conflict(format!(
+                "New step {} needs a title, a role and a brief: {field} is missing",
+                self.key
+            ))
+        };
+        let kind = match current.map(|step| &step.kind) {
+            Some(StepKind::Mission { .. }) if self.role.is_some() || self.brief.is_some() => {
+                return Err(Error::Conflict(format!(
+                    "Step {} is a child Mission: it has no role or brief",
+                    self.key
+                )));
+            }
+            Some(child @ StepKind::Mission { .. }) => child.clone(),
+            Some(StepKind::Task { role, brief }) => StepKind::Task {
+                role: self.role.unwrap_or_else(|| role.clone()),
+                brief: self.brief.unwrap_or_else(|| brief.clone()),
+            },
+            None => StepKind::Task {
+                role: self.role.ok_or_else(|| missing("role"))?,
+                brief: self.brief.ok_or_else(|| missing("brief"))?,
+            },
+        };
+        Ok(Step {
+            title: match (self.title, current) {
+                (Some(title), _) => title,
+                (None, Some(step)) => step.title.clone(),
+                (None, None) => return Err(missing("title")),
+            },
+            blocked_by: self
+                .blocked_by
+                .or_else(|| current.map(|step| step.blocked_by.clone()))
+                .unwrap_or_default(),
+            stage: self
+                .stage
+                .or_else(|| current.and_then(|step| step.stage.clone())),
+            round: self
+                .round
+                .or_else(|| current.map(|step| step.round))
+                .unwrap_or(1),
+            key: self.key,
+            kind,
+        })
+    }
+}
+
+/// Runs one tool call of the conversation `session`, for the Mission it coordinates.
+pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result<Value> {
+    let (mission, pass) = store.coordinated(session)?;
+    // A paused agent can still read and record what happened, but it changes nothing else.
+    if mission.status != Status::Running
+        && matches!(action, Action::Plan { .. } | Action::Finish { .. })
+    {
+        return Err(Error::Conflict(
+            "The Mission is paused: end your turn, the user resumes it".into(),
+        ));
+    }
+    match action {
+        Action::Read { step: None } => view(store, &mission.id, &pass),
+        Action::Read { step: Some(step) } => {
+            let attempts = store.attempts(&pass.id)?;
+            let attempts: Vec<_> = attempts
+                .iter()
+                .filter(|a| a.step == step)
+                .map(told)
+                .collect();
+            Ok(json!({ "step": step, "attempts": attempts }))
+        }
+        Action::Plan { set, retire } => {
+            let plan = store.plan(&mission.id, mission.plan)?;
+            let set = set
+                .into_iter()
+                .map(|change| {
+                    let current = plan.iter().find(|step| step.key == change.key);
+                    change.apply(current)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            store.change_plan(&mission.id, &set, &retire, now)?;
+            view(store, &mission.id, &pass)
+        }
+        Action::Start {
+            step,
+            session,
+            effect,
+        } => {
+            let plan = store.plan(&mission.id, mission.plan)?;
+            let planned = plan
+                .iter()
+                .find(|planned| planned.key == step)
+                .ok_or_else(|| Error::NotFound(format!("Step {step}")))?;
+            if matches!(planned.kind, StepKind::Mission { .. }) {
+                return Err(Error::Conflict(format!(
+                    "Step {step} is a child Mission: it records its own result"
+                )));
+            }
+            let attempts = store.live_attempts(&mission.id, &pass.id)?;
+            let latest = latest(&attempts);
+            // The agent lost the answer, or now knows the conversation: it is the same attempt.
+            let running = latest.get(step.as_str()).filter(|a| {
+                a.state == AttemptState::Running && (effect.is_none() || a.effect == effect)
+            });
+            let attempt = if let Some(attempt) = running {
+                match &session {
+                    Some(session) => store.link_session(attempt.id, session)?,
+                    None => (*attempt).clone(),
+                }
+            } else {
+                let waiting = waiting(planned, &latest);
+                if !waiting.is_empty() {
+                    return Err(Error::Conflict(format!(
+                        "Step {step} waits for {}. Finish them, or change its blocked_by",
+                        waiting.join(", ")
+                    )));
+                }
+                store.start_attempt(&pass.id, &step, session.as_deref(), effect.as_deref(), now)?
+            };
+            let mut answer = told(&attempt);
+            answer["already_started"] = json!(running.is_some());
+            answer["assignment"] = json!(assignment(&mission, planned));
+            Ok(answer)
+        }
+        Action::Report {
+            step,
+            state,
+            verdict,
+            summary,
+            evidence,
+            artifact,
+        } => {
+            let attempts = store.live_attempts(&mission.id, &pass.id)?;
+            let attempt = match latest(&attempts).get(step.as_str()) {
+                Some(attempt) if !attempt.state.is_final() => attempt.id,
+                Some(attempt) => {
+                    return Err(Error::Conflict(format!(
+                        "Attempt {} of step {step} is already {}: start a new one to do it again",
+                        attempt.number,
+                        name(&attempt.state)
+                    )));
+                }
+                None => return Err(Error::Conflict(format!("Step {step} was not started"))),
+            };
+            let settlement = Settlement {
+                state,
+                verdict,
+                summary,
+                evidence: json!(evidence),
+                artifact,
+            };
+            Ok(told(&store.settle(attempt, &settlement, now)?))
+        }
+        Action::Finish { outcome, summary } => {
+            let (outcome, status) = match outcome {
+                Ended::Completed => {
+                    let open = unresolved(store, &mission, &pass)?;
+                    if !open.is_empty() {
+                        return Err(Error::Conflict(format!(
+                            "Still open: {}. Report or retire them, or finish as failed",
+                            open.join(", ")
+                        )));
+                    }
+                    (PassOutcome::Completed, Status::Completed)
+                }
+                Ended::Failed => (PassOutcome::Failed, Status::Failed),
+            };
+            store.close_pass(&pass.id, outcome, &summary, status, now)?;
+            Ok(json!({ "mission": mission.id, "status": name(&status) }))
+        }
+    }
+}
+
+/// Steps without a final result in this pass, and open attempts, including at retired steps.
+fn unresolved(store: &Store, mission: &Mission, pass: &Pass) -> Result<Vec<String>> {
+    let attempts = store.live_attempts(&mission.id, &pass.id)?;
+    let latest = latest(&attempts);
+    let plan = store.plan(&mission.id, mission.plan)?;
+    let mut open: Vec<_> = plan
+        .into_iter()
+        .map(|step| step.key)
+        .filter(|key| !latest.contains_key(key.as_str()))
+        .collect();
+    open.extend(
+        attempts
+            .iter()
+            .filter(|a| !a.state.is_final())
+            .map(|a| a.step.clone()),
+    );
+    Ok(open)
+}
+
+fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
+    let mission = store.mission(mission)?;
+    let attempts = store.live_attempts(&mission.id, &pass.id)?;
+    let latest = latest(&attempts);
+    let mut steps = Vec::new();
+    for step in store.plan(&mission.id, mission.plan)? {
+        let waiting = waiting(&step, &latest);
+        let attempt = latest.get(step.key.as_str());
+        let state = match attempt {
+            Some(attempt) => name(&attempt.state),
+            None if waiting.is_empty() => json!("ready"),
+            None => json!("waiting"),
+        };
+        let mut told_step = serde_json::to_value(&step)?;
+        told_step["state"] = state;
+        if let Some(attempt) = attempt {
+            told_step["attempt"] = told(attempt);
+        }
+        steps.push(told_step);
+    }
+    Ok(json!({
+        "id": mission.id,
+        "title": mission.title,
+        "objective": mission.objective,
+        "notes": mission.notes,
+        "status": name(&mission.status),
+        "pass": pass.number,
+        "steps": steps,
+    }))
+}
+
+/// The attempt that tells where each step stands. `attempts` are in order.
+fn latest(attempts: &[Attempt]) -> HashMap<&str, &Attempt> {
+    attempts
+        .iter()
+        .map(|attempt| (attempt.step.as_str(), attempt))
+        .collect()
+}
+
+fn waiting<'a>(step: &'a Step, latest: &HashMap<&str, &Attempt>) -> Vec<&'a str> {
+    let done = |key: &str| {
+        latest
+            .get(key)
+            .is_some_and(|a| a.state == AttemptState::Succeeded)
+    };
+    step.blocked_by
+        .iter()
+        .map(String::as_str)
+        .filter(|key| !done(key))
+        .collect()
+}
+
+fn told(attempt: &Attempt) -> Value {
+    json!({
+        "step": attempt.step,
+        "number": attempt.number,
+        "state": name(&attempt.state),
+        "session": attempt.session,
+        "effect": attempt.effect,
+        "verdict": attempt.verdict,
+        "summary": attempt.summary,
+        "evidence": attempt.evidence,
+        "artifact": attempt.artifact,
+    })
+}
+
+fn name<T: serde::Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or_default()
+}
+
+/// The tools in MCP form: name, description and JSON Schema of the arguments.
+pub fn tools() -> Value {
+    let text = |description: &str| json!({ "type": "string", "description": description });
+    let list = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
+    json!([
+        {
+            "name": "read",
+            "description": "Read the Mission you coordinate: objective, notes, and each step of the plan with its state and latest attempt. Pass a step to read all its attempts in this pass.",
+            "inputSchema": { "type": "object", "properties": { "step": text("Key of one step") } }
+        },
+        {
+            "name": "plan",
+            "description": "Change the plan: add steps, change the given fields of existing ones, retire steps. All changes apply together or not at all. When work loops, such as fix then review, add new steps for each round with the same stage and the next round number.",
+            "inputSchema": { "type": "object", "properties": {
+                "set": { "type": "array", "items": { "type": "object", "required": ["key"], "properties": {
+                    "key": text("Short stable name. A retired key cannot be used again."),
+                    "title": text("Required for a new step"),
+                    "role": text("Who does it. Required for a new step"),
+                    "brief": text("What to do and what result is expected. Required for a new step"),
+                    "blocked_by": list("Keys of the steps that must succeed first"),
+                    "stage": text("Part of the work this step belongs to, such as review"),
+                    "round": { "type": "integer", "minimum": 1, "description": "Which time around the loop, from 1" }
+                } } },
+                "retire": list("Keys of steps that will not be done")
+            } }
+        },
+        {
+            "name": "start",
+            "description": "Record that work on a step starts, before it does. Returns the assignment to give its subagent. Call it again with session once the subagent has a conversation: the attempt stays the same.",
+            "inputSchema": { "type": "object", "required": ["step"], "properties": {
+                "step": text("Key of the step"),
+                "session": text("Conversation of the subagent that does it"),
+                "effect": text("Stable name of an action outside this machine that must not happen twice, such as a delivery")
+            } }
+        },
+        {
+            "name": "report",
+            "description": "Record how the started attempt at a step ended.",
+            "inputSchema": { "type": "object", "required": ["step", "state", "summary"], "properties": {
+                "step": text("Key of the step"),
+                "state": { "type": "string", "enum": ["succeeded", "failed", "cancelled", "unconfirmed"],
+                    "description": "Whether the work was done, whatever it concluded. unconfirmed: an outside action may have happened; check it, then report again." },
+                "verdict": text("What it concluded, such as pass or changes-required"),
+                "summary": text("Result in a few sentences"),
+                "evidence": list("Proof: commands and their result, links, files"),
+                "artifact": { "description": "The structured deliverable, when the role defines one" }
+            } }
+        },
+        {
+            "name": "finish",
+            "description": "End the Mission. completed requires a final result for every step; failed names what is missing.",
+            "inputSchema": { "type": "object", "required": ["outcome", "summary"], "properties": {
+                "outcome": { "type": "string", "enum": ["completed", "failed"] },
+                "summary": text("What the user should know")
+            } }
+        }
+    ])
+}

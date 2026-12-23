@@ -53,6 +53,7 @@ CREATE TABLE attempt (
   verdict TEXT,
   summary TEXT,
   evidence TEXT NOT NULL DEFAULT 'null',
+  artifact TEXT,
   started INTEGER NOT NULL,
   ended INTEGER,
   UNIQUE (pass, step, number)

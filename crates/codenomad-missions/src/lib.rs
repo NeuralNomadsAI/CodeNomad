@@ -1,14 +1,18 @@
 //! Missions engine: what must survive a crash (`store`) and when a stopped agent gets its next turn (`turn`).
 //! It knows neither HTTP nor OpenCode: the server observes sessions and delivers the turns prepared here.
 //! Contract: `dev-docs/MISSIONS_ENGINE.md`.
+mod agent;
 mod model;
+mod playbook;
 mod store;
 mod turn;
 
+pub use agent::{Action, act, tools};
 pub use model::{
     Attempt, AttemptState, Mission, NewMission, Owed, Pass, PassOutcome, PauseReason, Running,
     Settlement, Status, Step, StepKind, Trigger, Turn,
 };
+pub use playbook::opening;
 pub use store::{Error, Result, Store};
 pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move};
 

@@ -49,6 +49,21 @@ pub(super) async fn latest_stop(
     }
 }
 
+/// Where the conversation runs.
+pub(super) async fn directory(
+    app: &App,
+    endpoint: &Endpoint,
+    stop: &CancellationToken,
+    session: &str,
+) -> Result<String, Unread> {
+    if !opencode_wire::valid_id(session) {
+        return Err(Unread::Gone);
+    }
+    let path = format!("/api/session/{session}");
+    let record = read(app, endpoint, stop, session, &path).await?;
+    record["location"]["directory"].as_str().map(str::to_owned).ok_or_else(|| unexpected(&path))
+}
+
 /// The reads that follow `stop`, in the order `Observed` requires. Any missing answer is an error: never guess idle.
 pub(super) async fn rest(
     app: &App,
