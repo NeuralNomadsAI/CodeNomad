@@ -1,8 +1,8 @@
-//! Dictation by the phone's own recognizer: the Kotlin `VoiceRecognizer`, reached through
-//! `VoiceAudio`.
+//! The phone's own recognizer: the Kotlin `VoiceRecognizer` (dictation) and `RecordedRecognizer`
+//! (recorded audio), reached through `VoiceAudio`.
 use std::{
     ffi::CStr,
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -88,7 +88,63 @@ pub(in crate::platform::speech) fn listen(
     })
 }
 
+/// `RecordedRecognizer` runs one transcription at a time, and leaves the microphone free.
+static RECORDED: Mutex<()> = Mutex::new(());
+
+pub(in crate::platform::speech) fn recorded_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    AVAILABLE.get().copied().unwrap_or_else(|| {
+        with_device(|device| device.ask(c"recordedAvailable"))
+            .is_ok_and(|answer| *AVAILABLE.get_or_init(|| answer == 1))
+    })
+}
+
+/// The words of `pcm`, mono signed 16-bit little-endian; `language` is empty to follow the system.
+pub(in crate::platform::speech) fn transcribe(
+    pcm: &[u8],
+    sample_rate: u32,
+    language: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<String> {
+    with_device(|device| {
+        let only = RECORDED.lock().unwrap_or_else(|e| e.into_inner());
+        if cancelled() {
+            return Err(CaptureError::Empty);
+        }
+        let _session = Opened {
+            device,
+            close: c"closeRecorded",
+            _only: only,
+        };
+        // SAFETY: `loadRecorded` only reads `pcm`.
+        unsafe { device.lend(c"loadRecorded", pcm.as_ptr().cast_mut(), pcm.len()) }?;
+        device.start_recorded(sample_rate, language)?;
+        while !cancelled() {
+            match device.ask(c"recordedState")? {
+                DONE => return device.words(c"recordedText"),
+                FAILED => return Err(CaptureError::Failed),
+                _ => thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        Err(CaptureError::Empty)
+    })
+    .ok()
+}
+
 impl Device {
+    fn start_recorded(&self, sample_rate: u32, language: &str) -> Result<(), CaptureError> {
+        // SAFETY: `self.env` belongs to this thread, and the string drops before it detaches.
+        let language = unsafe { new_jstring(self.env, language) }.ok_or(CaptureError::Failed)?;
+        let args = [
+            jvalue {
+                i: sample_rate as i32,
+            },
+            jvalue { l: language.raw() },
+        ];
+        self.call(c"startRecorded", c"(ILjava/lang/String;)I", &args)?;
+        Ok(())
+    }
+
     fn start_recognition(&self, language: &str) -> Result<(), CaptureError> {
         // SAFETY: `self.env` belongs to this thread, and the string drops before it detaches.
         let language = unsafe { new_jstring(self.env, language) }.ok_or(CaptureError::Failed)?;
@@ -101,7 +157,7 @@ impl Device {
         self.words(c"recognizedText")
     }
 
-    /// Calls `recognizedText` or `heardSoFar`.
+    /// Calls `recognizedText`, `heardSoFar` or `recordedText`.
     fn words(&self, name: &CStr) -> Result<String, CaptureError> {
         // SAFETY: `self` never leaves the attached thread, and both methods take nothing and
         // return a `String`.

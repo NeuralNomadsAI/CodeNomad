@@ -90,7 +90,7 @@ object VoiceRecognizer : Dictation {
      * The tags to try: the system's region when it speaks the wanted language, then the language's
      * usual one (`fr` alone names no installed model).
      */
-    private fun tags(wanted: String): List<String> {
+    internal fun tags(wanted: String): List<String> {
         val system = likely(Locale.getDefault().toLanguageTag())
         if (wanted.isEmpty()) return listOf(tag(system))
         val chosen = likely(wanted)
