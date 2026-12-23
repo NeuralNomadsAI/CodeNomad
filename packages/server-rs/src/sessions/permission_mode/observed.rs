@@ -5,6 +5,7 @@ use super::{
 use crate::{
     App, Error, Shared, Workspace, fs_util,
     opencode::{self, Endpoint},
+    sessions::pruning::location_project,
     shared::panic_guard::Lock,
     worktrees::{self, fence},
 };
@@ -37,16 +38,31 @@ struct Place {
 }
 
 impl Place {
-    async fn load(app: &App, workspace: &Workspace, row: &Value) -> Option<Self> {
+    /// Without a workspace, no open project owns the conversation: its folder under the authorized root is proven
+    /// as for a Direct reply, and its project must be the one OpenCode gives that folder.
+    async fn load(app: &App, endpoint: &Arc<Endpoint>, workspace: Option<&Workspace>, row: &Value) -> Option<Self> {
         if row["metadata"].get("codenomad.schedule-carrier").is_some() {
             return None;
         }
         let dir = directory(row)?;
-        let dir = worktrees::ownership::resolve(app, workspace, dir).await?;
         let project = row["projectID"].as_str()?;
-        if !worktrees::native_project(app, workspace, project).await.ok()? {
-            return None;
-        }
+        let dir = match workspace {
+            Some(workspace) => {
+                let owned = worktrees::ownership::resolve(app, workspace, dir).await?;
+                if !worktrees::native_project(app, workspace, project).await.ok()? {
+                    return None;
+                }
+                owned
+            }
+            None => {
+                let owned = worktrees::ownership::resolve_standalone_checked(app, dir, true).await.ok()??;
+                let native = location_project(app, endpoint, dir, Duration::from_secs(5)).await.ok()?;
+                if project == "global" || native != project {
+                    return None;
+                }
+                owned
+            }
+        };
         let own = |path: PathBuf| fs_util::host_identity(&path).ok().map(|identity| (path, identity));
         let checkout = fence::identity(&dir.checkout);
         Some(Self { paths: [own(dir.directory.into())?, own(dir.checkout)?], checkout })
@@ -66,13 +82,13 @@ pub(crate) async fn observe_fork(
     row: &Value,
     source: &Value,
 ) -> Result<bool, Error> {
-    observe(app, endpoint, workspace, row, source, &row["permissions"], false).await
+    observe(app, endpoint, Some(workspace), row, source, &row["permissions"], false).await
 }
 
 async fn observe(
     app: &App,
     endpoint: &Arc<Endpoint>,
-    workspace: &Workspace,
+    workspace: Option<&Workspace>,
     child: &Value,
     source: &Value,
     copied: &Value,
@@ -91,7 +107,7 @@ async fn observe(
     let (one, two) = if id < from { (id, from) } else { (from, id) };
     let _locks = (session_lock(one).await, session_lock(two).await);
     let (child_place, source_place) =
-        tokio::join!(Place::load(app, workspace, child), Place::load(app, workspace, source));
+        tokio::join!(Place::load(app, endpoint, workspace, child), Place::load(app, endpoint, workspace, source));
     let (Some(child_place), Some(source_place)) = (child_place, source_place) else { return Ok(false) };
     let _fence = if enter_fence || child_place.checkout != source_place.checkout {
         Some(fence::enter(&[child_place.checkout.clone(), source_place.checkout.clone()]).ok_or_else(unavailable)?)
@@ -111,7 +127,7 @@ async fn observe(
         || rules::parse(&live["permissions"]).ok().as_ref() != Some(&rules)
         || rules::parse(&direct["permissions"]).ok().as_ref() != Some(&rules)
         || !current(app, endpoint)
-        || !app.workspace_current(workspace)
+        || workspace.is_some_and(|w| !app.workspace_current(w))
         || !child_place.current()
         || !source_place.current()
     {
@@ -140,11 +156,11 @@ async fn observe(
     Ok(true)
 }
 
-async fn owner(app: &App, row: &Value) -> Option<(Workspace, Place)> {
+async fn owner(app: &App, endpoint: &Arc<Endpoint>, row: &Value) -> Option<(Workspace, Place)> {
     let mut candidates = app.inner.lock().unwrap().workspaces.clone();
     candidates.sort_by_key(|w| directory(row) != w.location["directory"].as_str());
     for w in candidates {
-        if let Some(place) = Place::load(app, &w, row).await {
+        if let Some(place) = Place::load(app, endpoint, Some(&w), row).await {
             return Some((w, place));
         }
     }
@@ -152,7 +168,7 @@ async fn owner(app: &App, row: &Value) -> Option<(Workspace, Place)> {
 }
 
 async fn refresh(app: &App, endpoint: &Arc<Endpoint>, row: &Value, live: impl Fn() -> bool + Sync) {
-    let Some((w, place)) = owner(app, row).await else { return };
+    let Some((w, place)) = owner(app, endpoint, row).await else { return };
     let Some(_fence) = fence::enter(std::slice::from_ref(&place.checkout)) else { return };
     let _ = refresh_before_send(app, endpoint, row, || live() && app.workspace_current(&w) && place.current()).await;
 }
@@ -334,9 +350,10 @@ async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sy
             return;
         }
         let Ok(source) = opencode::session_record_at(&app, &endpoint, from).await else { return };
-        let Some((w, _)) = owner(&app, &row).await else { return };
+        // A copy made with its project closed is recorded too: nothing can prove it afterwards.
+        let w = owner(&app, &endpoint, &row).await.map(|(w, _)| w);
         let rules = if kind == "session.created" { &data["permissions"] } else { &row["permissions"] };
-        if !live() || !observe(&app, &endpoint, &w, &row, &source, rules, true).await.unwrap_or(false) {
+        if !live() || !observe(&app, &endpoint, w.as_ref(), &row, &source, rules, true).await.unwrap_or(false) {
             return;
         }
     }
@@ -349,7 +366,12 @@ async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sy
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{auth, opencode::Native, sessions::permission_mode::record, settings::Settings};
+    use crate::{
+        auth,
+        opencode::{Native, proof_read::ProofReadBudget},
+        sessions::permission_mode::{Target, mode, record, routes},
+        settings::Settings,
+    };
     use axum::{
         Json, Router,
         extract::{Path, Query, State},
@@ -558,6 +580,41 @@ mod tests {
 
         assert_eq!(saved(&app.settings, &key(&child).unwrap()).unwrap().unwrap()["child"], true);
         assert_eq!(native.lock().unwrap().sessions["ses_child"]["permissions"].as_array().unwrap().len(), 3);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_fork_made_with_its_project_closed_can_be_switched_to_autonomous() {
+        let _git = crate::git::test_git_serial().await;
+        let dir = dunce::canonicalize(crate::shared::test_dir("perm-observed-closed-fork")).unwrap();
+        let repo_str = git_repo(&dir).to_string_lossy().into_owned();
+        let created = 1_720_000_000_010;
+        let (parent, native) = supervised_parent(&repo_str, created - 5);
+        let mut fork = session_row("ses_fork", &repo_str, created, json!(rules::start()));
+        fork["fork"] = json!({"sessionID":"ses_parent"});
+        native.lock().unwrap().sessions.insert("ses_fork".into(), fork.clone());
+        let (addr, server) = spawn_native(native.clone()).await;
+        let app = build_app(&dir, addr, vec![]);
+        let endpoint = app.native.endpoint().unwrap();
+        remember(&app.settings, &key(&parent).unwrap(), None, Some(record(&parent, &rules::start(), None))).unwrap();
+
+        let event = json!({"type":"session.forked","created":created,
+            "data":{"sessionID":"ses_fork","parentID":"ses_parent"}});
+        process(&app, &endpoint, &CancellationToken::new(), &event).await;
+
+        let budget = ProofReadBudget::new();
+        let authority = || true;
+        let target = Target {
+            app: &app,
+            endpoint: &endpoint,
+            session: &fork,
+            authority: &authority,
+            budget: &budget,
+            dispatched: None,
+        };
+        assert!(matches!(mode(&target, Some(routes::Mode::Autonomous)).await, Ok(routes::Mode::Autonomous)));
+        assert_eq!(native.lock().unwrap().sessions["ses_fork"]["permissions"], json!([]));
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

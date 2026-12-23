@@ -593,7 +593,9 @@ unverified copied Supervised block, the change to Autonomous returns HTTP 409
 `PERMISSION_BLOCK_UNVERIFIED` and preserves the native rules. An explicit
 Supervised write may append a separately identifiable block. A verified root
 fork copy can be rewritten or removed.
-Child-copy verification checks the immediate parent or direct fork source.
+Child-copy verification checks the immediate parent or direct fork source;
+a fork also requires that source untouched since the copy. Verification needs
+no open project: the folder is then proven under the server's root.
 Verified copies in children or unowned forks permit additive deny refreshes
 while preserving the stored rules. A new child of an existing subagent can
 therefore inherit that subagent's rules after the root's mode has changed
