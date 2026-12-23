@@ -86,7 +86,7 @@ async fn the_tool_acts_only_for_the_named_conversation_and_a_cancelled_write_is_
     let app = memory_app(&base, crate::opencode::Native::test_connection(address));
     open_memory_project(&app, project.clone());
     let stop = CancellationToken::new();
-    let mut links = Links::new(crate::agent_tools::server());
+    let mut links = Links::new(crate::agent_tools::server(vec![crate::memory::tool_definition()]));
     let directory = project.to_str().unwrap().to_owned();
     links.keep(&app, &[&directory].into(), &stop);
     let mut socket = sockets.recv().await.unwrap();
@@ -133,7 +133,7 @@ async fn the_tool_acts_only_for_the_named_conversation_and_a_cancelled_write_is_
     let at_work = json!({ "data": { "sessionID": "ses_memory" } });
     tool_link::seen(&app, "session.execution.started", &at_work);
     assert!(app.link_callers.lock().unwrap().is_empty(), "nothing is noted while nothing looks");
-    app.link_memory.store(true, Ordering::Relaxed);
+    app.link_served.store(true, Ordering::Relaxed);
     tool_link::seen(&app, "session.execution.started", &at_work);
     let endpoint = app.native.endpoint().unwrap();
     assert_eq!(tool_link::recent(&app, &endpoint, &stop).await, [directory.clone()].into());
@@ -181,7 +181,7 @@ async fn a_lost_link_comes_back_while_a_call_runs_and_the_next_call_waits_for_it
     let (log, gate) = (steps.clone(), release.clone());
     let server = Server {
         name: "missions",
-        tools: || json!([]),
+        tools: json!([]),
         at_once: 1,
         cancellable: false,
         call: Box::new(move |_, params, _| {
@@ -223,5 +223,43 @@ async fn a_lost_link_comes_back_while_a_call_runs_and_the_next_call_waits_for_it
     release.notify_one();
     assert_eq!(hear(&mut socket).await["id"], 2);
     assert_eq!(*steps.lock().unwrap(), [(true, "start"), (true, "end"), (false, "start"), (false, "end")]);
+    stop.cancel();
+}
+
+/// A send waits while its folder is being linked, and only then.
+#[tokio::test]
+async fn a_send_waits_for_the_tools_of_its_folder_only_while_they_are_being_linked() {
+    let base = temp("native-tool-send");
+    let (address, mut sockets) = opencode(&base, &base).await;
+    let app = memory_app(&base, crate::opencode::Native::test_connection(address));
+    app.link_served.store(true, Ordering::Relaxed);
+    let mut links = Links::publishing(crate::agent_tools::server(Vec::new()), app.link_listed.clone());
+    open_memory_project(&app, base.clone());
+    let directory = base.to_str().unwrap().to_owned();
+    let send = |directory: String| {
+        let app = app.clone();
+        let until = tokio::time::Instant::now() + Duration::from_secs(60);
+        tokio::spawn(async move { tool_link::before_send(&app, &directory, until).await })
+    };
+    let soon = |sent| tokio::time::timeout(Duration::from_secs(20), sent);
+
+    let first = send(directory.clone());
+    app.link_wake.notified().await;
+    assert!(!first.is_finished(), "nothing is linked yet");
+    let stop = CancellationToken::new();
+    links.keep(&app, &[&directory].into(), &stop);
+    let mut socket = sockets.recv().await.unwrap();
+    tell(&mut socket, json!({ "id": 0, "method": "tools/list" })).await;
+    hear(&mut socket).await;
+    soon(first).await.expect("the tools are listed").unwrap();
+    soon(send(directory.clone())).await.expect("a linked folder").unwrap();
+
+    // Neither a folder that is gone nor an OpenCode that cannot be linked holds a send.
+    soon(send(base.join("gone").to_str().unwrap().to_owned())).await.expect("a folder that is gone").unwrap();
+    app.native.replace_test_endpoint("127.0.0.1:1".parse().unwrap());
+    fs::create_dir(base.join("other")).unwrap();
+    let other = base.join("other").to_str().unwrap().to_owned();
+    links.keep(&app, &[&other].into(), &stop);
+    soon(send(other)).await.expect("a folder that cannot be linked").unwrap();
     stop.cancel();
 }

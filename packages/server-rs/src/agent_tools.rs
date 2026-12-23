@@ -15,47 +15,74 @@ const TICK: Duration = Duration::from_secs(3);
 const AT_ONCE: usize = 4;
 
 pub async fn run(app: Shared, stop: CancellationToken) {
-    let mut links = Links::new(server());
+    let mut served = Vec::new();
+    let mut links = Links::publishing(server(Vec::new()), app.link_listed.clone());
     loop {
-        let (wanted, missions) = wanted(&app).await;
-        app.link_memory.store(wanted, Ordering::Relaxed);
-        if !wanted {
-            links.live.clear();
+        let (tools, missions) = wanted(&app).await;
+        if tools != served {
+            links.replace(server(tools.clone()));
+            served = tools;
+        }
+        app.link_served.store(!served.is_empty(), Ordering::Relaxed);
+        if served.is_empty() {
             if app.missions.get().is_none() {
                 app.link_callers.lock().unwrap().clear();
             }
         } else if let Some(endpoint) = app.native.endpoint() {
-            // A linked folder stays loaded in OpenCode: memory alone holds only those at work lately.
-            let mut places = tool_link::recent(&app, &endpoint, &stop).await;
-            if missions {
-                places.extend(tool_link::places(&app, &endpoint, &stop).await);
-            }
+            // What is noted is linked first: a send waits for its folder, not for the conversations read below.
+            links.add(&app, &tool_link::lately(&app).iter().collect(), &stop);
+            // A linked folder stays loaded in OpenCode: without Missions, only those at work lately are held.
+            let look = async {
+                let mut places = tool_link::recent(&app, &endpoint, &stop).await;
+                if missions {
+                    places.extend(tool_link::places(&app, &endpoint, &stop).await);
+                }
+                places
+            };
+            tokio::pin!(look);
+            let mut places = loop {
+                tokio::select! {
+                    biased;
+                    _ = app.link_wake.notified() => links.add(&app, &tool_link::lately(&app).iter().collect(), &stop),
+                    places = &mut look => break places,
+                }
+            };
+            // Noted while the others were read.
+            places.extend(tool_link::lately(&app));
             links.keep(&app, &places.iter().collect(), &stop);
         }
         tokio::select! {
             biased;
             _ = stop.cancelled() => return,
+            _ = app.link_wake.notified() => {}
             _ = tokio::time::sleep(TICK) => {}
         }
     }
 }
 
-/// Whether memory is to be linked, and whether Missions link their folders too.
-async fn wanted(app: &Shared) -> (bool, bool) {
+/// The tools the settings have this server give, and whether Missions link their folders too.
+async fn wanted(app: &Shared) -> (Vec<Value>, bool) {
     let app = app.clone();
     // Settings and the bridge registry are files.
     let read = tokio::task::spawn_blocking(move || {
+        let mut tools = Vec::new();
+        if crate::memory::enabled(&app).unwrap_or(false) {
+            tools.push(crate::memory::tool_definition());
+        }
         // With another server running, only the plugin finds which one owns a conversation.
-        let memory = crate::memory::enabled(&app).unwrap_or(false) && crate::automation::alone();
-        (memory, memory && app.missions.get().is_some() && crate::mission_files::switched_on(&app))
+        if !tools.is_empty() && !crate::automation::alone() {
+            tools.clear();
+        }
+        let missions = !tools.is_empty() && app.missions.get().is_some() && crate::mission_files::switched_on(&app);
+        (tools, missions)
     });
     read.await.unwrap_or_default()
 }
 
-pub(crate) fn server() -> Server {
+pub(crate) fn server(tools: Vec<Value>) -> Server {
     Server {
         name: "codenomad",
-        tools: || json!([crate::memory::tool_definition()]),
+        tools: Value::Array(tools),
         at_once: AT_ONCE,
         cancellable: true,
         call: Box::new(|app, params, cancel| Box::pin(call(app, params, cancel))),
