@@ -1,17 +1,23 @@
 //! Keeps the Missions recorded in `missions.sqlite` moving: reads where each coordinator stopped, then sends the turn
 //! it is owed. Decisions and durable state live in `codenomad-missions`; contract in `dev-docs/MISSIONS_ENGINE.md`.
+mod link;
 mod observe;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use codenomad_missions::{Move, Owed, PauseReason, Running, Store, continue_text, next_move};
 use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::{App, Shared, auth::Principal, host::log_file, shared::panic_guard::Lock};
+use crate::{Shared, auth::Principal, host::log_file, shared::panic_guard::Lock};
+use link::Links;
 use observe::Unread;
 
 const FILE: &str = "missions.sqlite";
@@ -67,18 +73,25 @@ struct Engine {
     principal: Principal,
     /// Missions whose last attempt failed, with its error and when to try again.
     held: HashMap<String, (String, Instant)>,
+    /// Directory of each coordinator conversation.
+    homes: HashMap<String, String>,
+    links: Links,
 }
 
 impl Engine {
     fn new(store: Store, stop: CancellationToken) -> Self {
-        Self { store: Arc::new(Lock::new(store)), principal: Principal(stop), held: HashMap::new() }
+        let store = Arc::new(Lock::new(store));
+        let links = Links::new(store.clone());
+        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), links }
     }
 
-    async fn tick(&mut self, app: &App) {
-        let running = match self.record(|store| store.running()).await {
-            Ok(running) => running,
+    async fn tick(&mut self, app: &Shared) {
+        let (running, coordinators) = match self.record(|store| Ok((store.running()?, store.coordinators()?))).await {
+            Ok(open) => open,
             Err(err) => return log_file::warn("missions", &err),
         };
+        self.homes.retain(|session, _| coordinators.contains(session));
+        self.settle_homes(app, coordinators).await;
         self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
         for run in running {
             if self.principal.live().is_err() {
@@ -104,7 +117,19 @@ impl Engine {
         }
     }
 
-    async fn advance(&self, app: &App, run: &Running) -> Result<(), String> {
+    /// Links the tools where each coordinator is now: after a restart or a move, an agent in the middle of a turn needs
+    /// them back. So does a paused one, which can still be recording what it did.
+    async fn settle_homes(&mut self, app: &Shared, coordinators: HashSet<String>) {
+        let Some(endpoint) = app.native.endpoint() else { return };
+        for session in coordinators {
+            if let Ok(home) = observe::directory(app, &endpoint, &self.principal.0, &session).await {
+                self.homes.insert(session, home);
+            }
+        }
+        self.links.keep(app, &self.homes.values().collect(), &self.principal.0);
+    }
+
+    async fn advance(&mut self, app: &Shared, run: &Running) -> Result<(), String> {
         let Some(endpoint) = app.native.endpoint() else {
             return Ok(());
         };
@@ -130,10 +155,25 @@ impl Engine {
         if self.principal.live().is_err() {
             return Ok(());
         }
+        // The agent may have recorded progress since this check began.
+        let running = self.record(|store| store.running()).await?;
+        let Some(run) = running.iter().find(|open| open.pass == run.pass) else {
+            return Ok(());
+        };
         match next_move(turn.as_ref(), run.stalled, &seen) {
             Move::Wait => return Ok(()),
             Move::Pause(reason) => return self.pause(run, reason, Some(stop_id)).await,
             Move::Continue => {}
+        }
+        let home = match observe::directory(app, &endpoint, &self.principal.0, &run.session).await {
+            Ok(home) => home,
+            Err(Unread::Failed(err)) => return Err(err),
+            Err(_) => return Ok(()),
+        };
+        let ready = self.links.ready(&home);
+        self.homes.insert(run.session.clone(), home);
+        if !ready {
+            return Ok(());
         }
         let owed = (run.clone(), stop_id);
         let turn = self

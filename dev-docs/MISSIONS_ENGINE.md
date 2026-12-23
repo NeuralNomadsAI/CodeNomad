@@ -17,9 +17,27 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 | Attempt | One execution of one step, with the plan revision it followed. Once final, it never changes. |
 | Turn | A message owed to a coordinator, saved before it is sent. |
 
+Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
+
 An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. `failed` and `cancelled` state that the effect did not happen.
 
 A Mission is its own workflow: steps and their dependencies are the nodes and links of a graph that changes while it runs. The coordinator rearranges it; a user can change what a node contains. An attempt keeps the plan revision it followed, so a later change never rewrites what was done.
+
+## The agent's tools
+
+`agent.rs` holds what a coordinator can do, and only for the Mission its own conversation coordinates.
+
+| Tool | Effect |
+|---|---|
+| `read` | The Mission and the state of each step: `waiting`, `ready`, or the state of its latest attempt. With `step`, all its attempts in this pass. |
+| `plan` | Adds steps, changes the given fields of others, retires steps. One transaction: a refused change leaves nothing. |
+| `start` | Opens an attempt, once every step it waits for has succeeded, and returns the assignment of its subagent. Called again while it runs, it returns the same attempt and can name its conversation. |
+| `report` | Settles the open attempt. A repeated report is refused, so a lost answer never records twice. |
+| `finish` | Ends the pass. `completed` requires a final result for every step. |
+
+A paused agent can read, and report what it already did.
+
+`playbook.rs` writes the assignment, and the opening text of a coordinator, from the plugin's `playbooks.json`. Its own rules name only the tools above.
 
 ## Continuing an agent
 
@@ -34,6 +52,8 @@ A Mission is its own workflow: steps and their dependencies are the nodes and li
 ## In the server
 
 `packages/server-rs/src/missions/engine/` checks each running Mission every three seconds. `observe.rs` makes the reads above; an answer that is missing or has an unknown shape is an error, never an idle agent. Most checks stop after the first read, because the turn owed for the latest stop was already sent.
+
+`link.rs` gives the agent its tools. For the current directory of each conversation that coordinates an open pass, paused or not, the server opens a WebSocket to `GET /api/experimental/client-mcp` and answers MCP requests over it, under the name `missions`; OpenCode names the calling conversation in `_meta["ai.opencode/sessionID"]`. The tools appear for every conversation of the directory, and the server refuses the others. They disappear while the link is down: a turn waits until OpenCode has listed them, and the server links again before anything else after a restart or a move, for an agent in the middle of a turn. A directory whose worktree is being deleted is not linked.
 
 `direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. A Mission whose project is closed therefore waits. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
 

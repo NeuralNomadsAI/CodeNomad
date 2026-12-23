@@ -117,6 +117,7 @@ export async function withCodenomadRs({
         injectAuthorization: authorization,
         socketAttestation: connection.socketAttestation,
         beforeEventChunk: beforeNativeEventChunk,
+        acceptUpgrade: url => url.pathname === "/api/experimental/client-mcp",
         onRequest: (onNativeRequest || observeNativeRequest || rejectNativeRequest) && (async (req, res, url) => {
           lifetime.signal.throwIfAborted()
           observeNativeRequest?.(req.method, url.pathname, url.search)

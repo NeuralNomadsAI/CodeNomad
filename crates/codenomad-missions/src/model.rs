@@ -161,6 +161,8 @@ pub struct Attempt {
     pub verdict: Option<String>,
     pub summary: Option<String>,
     pub evidence: Value,
+    /// The structured result its role returns.
+    pub artifact: Option<Value>,
     pub started: i64,
     pub ended: Option<i64>,
 }
@@ -171,6 +173,7 @@ pub struct Settlement {
     pub verdict: Option<String>,
     pub summary: String,
     pub evidence: Value,
+    pub artifact: Option<Value>,
 }
 
 /// The message to send a coordinator that stopped at `stop`.

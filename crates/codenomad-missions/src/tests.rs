@@ -28,6 +28,7 @@ fn ended(state: AttemptState, verdict: Option<&str>) -> Settlement {
         verdict: verdict.map(Into::into),
         summary: "done".into(),
         evidence: json!(["log"]),
+        artifact: None,
     }
 }
 
@@ -54,8 +55,12 @@ fn keys(steps: &[Step]) -> Vec<&str> {
 fn history_survives_later_plan_changes() {
     let mut store = Store::in_memory().unwrap();
     let (mission, pass) = running(&mut store);
-    store.set_step(&mission.id, &task("a", &[]), 3).unwrap();
-    let first = store.set_step(&mission.id, &task("b", &["a"]), 4).unwrap();
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 3)
+        .unwrap();
+    let first = store
+        .change_plan(&mission.id, &[task("b", &["a"])], &[], 4)
+        .unwrap();
 
     let b1 = store
         .start_attempt(&pass.id, "b", Some("ses_1"), None, 5)
@@ -68,7 +73,9 @@ fn history_survives_later_plan_changes() {
             6,
         )
         .unwrap();
-    store.set_step(&mission.id, &task("c", &["b"]), 7).unwrap();
+    store
+        .change_plan(&mission.id, &[task("c", &["b"])], &[], 7)
+        .unwrap();
     let c = store.start_attempt(&pass.id, "c", None, None, 8).unwrap();
     store
         .settle(c.id, &ended(AttemptState::Succeeded, None), 9)
@@ -79,7 +86,9 @@ fn history_survives_later_plan_changes() {
     store
         .settle(b2.id, &ended(AttemptState::Succeeded, Some("pass")), 11)
         .unwrap();
-    let last = store.retire_step(&mission.id, "c", 12).unwrap();
+    let last = store
+        .change_plan(&mission.id, &[], &["c".into()], 12)
+        .unwrap();
 
     assert_eq!(keys(&store.plan(&mission.id, first).unwrap()), ["a", "b"]);
     assert_eq!(
@@ -104,7 +113,7 @@ fn history_survives_later_plan_changes() {
         ]
     );
     assert!(matches!(
-        store.set_step(&mission.id, &task("c", &[]), 13),
+        store.change_plan(&mission.id, &[task("c", &[])], &[], 13),
         Err(Error::Conflict(_))
     ));
 }
@@ -120,7 +129,9 @@ fn each_round_of_a_loop_keeps_its_own_steps() {
     };
     let steps = [review(1, &[]), review(2, &["review-1"])];
     for step in &steps {
-        store.set_step(&mission.id, step, 2).unwrap();
+        store
+            .change_plan(&mission.id, std::slice::from_ref(step), &[], 2)
+            .unwrap();
     }
     assert_eq!(store.plan(&mission.id, 2).unwrap(), steps);
 
@@ -164,7 +175,9 @@ fn an_uncertain_effect_is_never_retried_blindly() {
     let mut store = Store::in_memory().unwrap();
     let (mission, pass) = running(&mut store);
     for step in ["publish", "publish-again"] {
-        store.set_step(&mission.id, &task(step, &[]), 3).unwrap();
+        store
+            .change_plan(&mission.id, &[task(step, &[])], &[], 3)
+            .unwrap();
     }
     let effect = Some("delivery-1");
     let sent = store
@@ -211,7 +224,7 @@ fn an_effect_that_did_not_happen_can_be_tried_again() {
     let mut store = Store::in_memory().unwrap();
     let (mission, pass) = running(&mut store);
     store
-        .set_step(&mission.id, &task("publish", &[]), 3)
+        .change_plan(&mission.id, &[task("publish", &[])], &[], 3)
         .unwrap();
     for number in 1..3 {
         let attempt = store
@@ -287,7 +300,9 @@ fn a_new_pass_owes_its_own_turn_for_the_same_stop() {
 fn a_paused_mission_starts_nothing() {
     let mut store = Store::in_memory().unwrap();
     let (mission, pass) = running(&mut store);
-    store.set_step(&mission.id, &task("a", &[]), 3).unwrap();
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 3)
+        .unwrap();
     store.pause(&pass.id, PauseReason::User, None, 4).unwrap();
     // A late engine pause does not overwrite an existing pause reason.
     store.pause(&pass.id, PauseReason::Gone, None, 4).unwrap();
@@ -434,7 +449,9 @@ fn a_failing_or_stalled_agent_pauses_until_the_user_resumes() {
     };
     let mission = store.create(&new, 1).unwrap();
     let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
-    store.set_step(&mission.id, &task("a", &[]), 3).unwrap();
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 3)
+        .unwrap();
     let take_turns = |store: &mut Store, times: std::ops::Range<i64>| {
         for now in times {
             let turn = store
@@ -478,4 +495,223 @@ fn a_newer_format_is_refused() {
         .unwrap();
     assert!(matches!(Store::open(&path), Err(Error::Newer(99))));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A whole Mission through the tools: a review finds a fault, a second round fixes it.
+#[test]
+fn a_coordinator_drives_its_mission_with_the_tools() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    store.open_pass(&mission.id, &manual(), 2).unwrap();
+    let call = |store: &mut Store, tool: &str, arguments: serde_json::Value| {
+        let action =
+            serde_json::from_value(json!({ "tool": tool, "arguments": arguments })).unwrap();
+        act(store, "ses_1", action, 3).map_err(|error| error.to_string())
+    };
+    let step = |key: &str, stage: &str, round: u32, blocked_by: &[&str]| json!({ "key": key, "title": key, "role": "r", "brief": "b", "stage": stage, "round": round, "blocked_by": blocked_by });
+    let states = |view: serde_json::Value| -> Vec<String> {
+        let steps = view["steps"].as_array().unwrap();
+        steps
+            .iter()
+            .map(|s| {
+                format!(
+                    "{} {}",
+                    s["key"].as_str().unwrap(),
+                    s["state"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let done = |step: &str, verdict: &str| json!({ "step": step, "state": "succeeded", "verdict": verdict, "summary": "s" });
+
+    // The links are checked once the whole change is in: a step can come before the one it waits for.
+    let view = call(
+        &mut store,
+        "plan",
+        json!({ "set": [step("review-1", "review", 1, &["fix-1"]), step("fix-1", "fix", 1, &[])] }),
+    );
+    assert_eq!(states(view.unwrap()), ["review-1 waiting", "fix-1 ready"]);
+    let early = call(&mut store, "start", json!({ "step": "review-1" })).unwrap_err();
+    assert!(early.contains("waits for fix-1"), "{early}");
+
+    for (step, verdict) in [("fix-1", "done"), ("review-1", "changes-required")] {
+        let started = call(&mut store, "start", json!({ "step": step })).unwrap();
+        assert!(
+            started["assignment"]
+                .as_str()
+                .unwrap()
+                .contains("<step-brief>b</step-brief>")
+        );
+        let linked = call(
+            &mut store,
+            "start",
+            json!({ "step": step, "session": "ses_2" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                &linked["number"],
+                &linked["session"],
+                &linked["already_started"]
+            ),
+            (&json!(1), &json!("ses_2"), &json!(true))
+        );
+        assert!(call(&mut store, "plan", json!({ "retire": [step] })).is_err());
+        assert!(
+            call(
+                &mut store,
+                "finish",
+                json!({ "outcome": "completed", "summary": "" })
+            )
+            .is_err()
+        );
+        call(&mut store, "report", done(step, verdict)).unwrap();
+        // The answer was lost and the agent reports again: nothing is recorded twice.
+        assert!(call(&mut store, "report", done(step, verdict)).is_err());
+    }
+    let loops = call(
+        &mut store,
+        "plan",
+        json!({ "set": [{ "key": "fix-1", "blocked_by": ["review-1"] }] }),
+    );
+    assert!(loops.unwrap_err().contains("wait for each other"));
+    let unknown = call(
+        &mut store,
+        "plan",
+        json!({ "set": [step("a", "fix", 2, &[]), step("b", "fix", 2, &["nope"])] }),
+    );
+    assert!(unknown.unwrap_err().contains("not in the plan"));
+
+    // Neither refused change left a trace.
+    let view = call(
+        &mut store,
+        "plan",
+        json!({ "set": [step("fix-2", "fix", 2, &["review-1"]), step("review-2", "review", 2, &["fix-2"])] }),
+    );
+    assert_eq!(
+        states(view.unwrap()),
+        [
+            "review-1 succeeded",
+            "fix-1 succeeded",
+            "fix-2 ready",
+            "review-2 waiting"
+        ]
+    );
+    let open = call(
+        &mut store,
+        "finish",
+        json!({ "outcome": "completed", "summary": "" }),
+    )
+    .unwrap_err();
+    assert!(open.contains("fix-2, review-2"), "{open}");
+    for step in ["fix-2", "review-2"] {
+        call(&mut store, "start", json!({ "step": step })).unwrap();
+        call(&mut store, "report", done(step, "pass")).unwrap();
+    }
+    // Only the given field changes.
+    let view = call(
+        &mut store,
+        "plan",
+        json!({ "set": [{ "key": "fix-2", "title": "New" }] }),
+    )
+    .unwrap();
+    assert_eq!(
+        (&view["steps"][2]["title"], &view["steps"][2]["round"]),
+        (&json!("New"), &json!(2))
+    );
+
+    call(
+        &mut store,
+        "finish",
+        json!({ "outcome": "completed", "summary": "ok" }),
+    )
+    .unwrap();
+    assert_eq!(
+        store.mission(&mission.id).unwrap().status,
+        Status::Completed
+    );
+    assert!(call(&mut store, "read", json!({})).is_err());
+}
+
+#[test]
+fn only_the_coordinator_of_a_running_mission_changes_it() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    let other = store.create(&new, 1).unwrap();
+    assert!(matches!(
+        store.open_pass(&other.id, &manual(), 3),
+        Err(Error::Conflict(_))
+    ));
+
+    let read = || Action::Read { step: None };
+    let finish = || {
+        serde_json::from_value(
+            json!({ "tool": "finish", "arguments": { "outcome": "failed", "summary": "" } }),
+        )
+        .unwrap()
+    };
+    assert!(act(&mut store, "ses_subagent", read(), 4).is_err());
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 4)
+        .unwrap();
+    let start = || {
+        serde_json::from_value(
+            json!({ "tool": "start", "arguments": { "step": "a", "effect": " " } }),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        act(&mut store, "ses_1", start(), 4).unwrap()["effect"],
+        json!(null)
+    );
+    store.pause(&pass.id, PauseReason::User, None, 5).unwrap();
+    assert!(act(&mut store, "ses_1", read(), 6).is_ok());
+    assert!(act(&mut store, "ses_1", start(), 6).is_err());
+    assert!(matches!(
+        act(&mut store, "ses_1", finish(), 6),
+        Err(Error::Conflict(_))
+    ));
+    store.resume(&pass.id, None, 7).unwrap();
+    act(&mut store, "ses_1", finish(), 8).unwrap();
+}
+
+/// A delivery whose answer was lost in one pass is checked in the next: its steps go on from there.
+#[test]
+fn a_later_pass_settles_what_an_earlier_one_left_open() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    let first = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    let steps = [task("publish", &[]), task("notify", &["publish"])];
+    store.change_plan(&mission.id, &steps, &[], 3).unwrap();
+    let publish = Some("delivery-1");
+    store
+        .start_attempt(&first.id, "publish", None, publish, 4)
+        .unwrap();
+    store
+        .close_pass(&first.id, PassOutcome::Failed, "", Status::Failed, 5)
+        .unwrap();
+    store.open_pass(&mission.id, &manual(), 6).unwrap();
+    let mut call = |tool: &str, arguments: serde_json::Value| {
+        let action =
+            serde_json::from_value(json!({ "tool": tool, "arguments": arguments })).unwrap();
+        act(&mut store, "ses_1", action, 7)
+    };
+    let done = |step: &str| json!({ "step": step, "state": "succeeded", "summary": "s" });
+    call("report", done("publish")).unwrap();
+    call("start", json!({ "step": "notify" })).unwrap();
+    call("report", done("notify")).unwrap();
+    call("finish", json!({ "outcome": "completed", "summary": "" })).unwrap();
 }

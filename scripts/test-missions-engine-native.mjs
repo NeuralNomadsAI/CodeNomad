@@ -1,5 +1,6 @@
 // The Rust Missions engine against a real OpenCode: the server is killed again and again, around deliveries and at
-// random moments. Each stop of the agent must still get exactly one turn.
+// random moments. Each stop of the agent must still get exactly one turn, and an agent that works with the Mission tools
+// must still do each step once.
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
 import { mkdirSync, readFileSync } from "node:fs"
@@ -21,6 +22,21 @@ const kill = () => {
   return true
 }
 
+// An agent that decides from the Mission alone, as one that lost the answer to its last call must.
+const work = `const m = await tools.missions.read({})
+if (!m.steps.length) {
+  await tools.missions.plan({ set: [
+    { key: "review", title: "Review", role: "r", brief: "b", stage: "review", blocked_by: ["fix"] },
+    { key: "fix", title: "Fix", role: "r", brief: "b", stage: "fix" },
+  ] })
+  return "OK planned"
+}
+const at = state => m.steps.find(step => step.state === state)?.key
+if (at("running")) return "OK " + (await tools.missions.report({ step: at("running"), state: "succeeded", summary: "Done" })).state
+if (at("ready")) return "OK " + (await tools.missions.start({ step: at("ready") })).state
+return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "Done" })).status`
+let toolCalls = 0, toolErrors = 0, lastToolError = ""
+
 await withCodenomadRs({
   cli: process.argv[2],
   deferBackend: true,
@@ -38,6 +54,15 @@ await withCodenomadRs({
       response.writeHead(400, { "content-type": "application/json" })
       response.end('{"error":{"message":"fixture failure","type":"fixture_error"}}')
       return
+    }
+    if (mode === "WORK") {
+      const last = request.messages.at(-1)
+      const result = last.role === "tool" ? JSON.stringify(last.content) : ""
+      if (result.includes("OK ")) return { role: "assistant", content: "Turn done" }
+      // The server is down or its tools are not back yet: try again.
+      if (result) { toolErrors++; lastToolError = result; await delay(500) }
+      return { role: "assistant", tool_calls: [{ index: 0, id: `call_${++toolCalls}`, type: "function",
+        function: { name: "execute", arguments: JSON.stringify({ code: work }) } }] }
     }
     if (mode === "STOP") await new Promise(resolve => response.once("close", resolve))
     else await delay(400)
@@ -98,6 +123,24 @@ await withCodenomadRs({
   assert.equal(calls.get("KILL"), delivered.length + 1, "One model call per turn, plus the first prompt")
   assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => "msn_KILL"))
   console.log(`PASS ${kills} random kills and ${sendKills} during a send: ${sends} sends, ${delivered.length} turns, none lost or repeated`)
+
+  await start("WORK")
+  const status = () => db.query("SELECT status FROM mission WHERE id = 'msn_WORK'").get().status
+  kills = 0
+  const workEnd = Date.now() + 240_000
+  while (status() === "running") {
+    assert(Date.now() < workEnd, `The Mission never ended: ${toolCalls} calls, ${toolErrors} errors, ${lastToolError.slice(0, 600)}`)
+    await delay(500 + Math.random() * 6_000, undefined, { signal: fixture.signal })
+    if (status() === "running" && kills < 5 && kill()) { kills++; await restart() }
+  }
+  assert.equal(status(), "completed")
+  assert.deepEqual(db.query("SELECT step, number, state FROM attempt ORDER BY id").all().map(row => Object.values(row)),
+    [["fix", 1, "succeeded"], ["review", 1, "succeeded"]])
+  await delay(1_000)
+  const ended = calls.get("WORK")
+  await delay(7_000, undefined, { signal: fixture.signal })
+  assert.equal(calls.get("WORK"), ended, "A finished Mission gets no turn")
+  console.log(`PASS a Mission planned, done and ended with its tools across ${kills} kills: ${toolCalls} calls, ${toolErrors} retried`)
 
   const interrupted = await start("STOP")
   await until(() => calls.get("STOP"), "the model call", 15_000, fixture.signal)

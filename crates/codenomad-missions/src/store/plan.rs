@@ -1,0 +1,98 @@
+//! Steps of a plan: their versions and the links between them.
+use super::{Error, Result, json};
+use crate::model::Step;
+use rusqlite::{Connection, OptionalExtension, params};
+
+pub(super) fn read_plan(db: &Connection, mission: &str, revision: i64) -> Result<Vec<Step>> {
+    let mut statement = db.prepare(
+        "SELECT spec FROM (
+           SELECT spec, min(plan) OVER (PARTITION BY key) AS added,
+             row_number() OVER (PARTITION BY key ORDER BY plan DESC) AS age
+           FROM step WHERE mission = ?1 AND plan <= ?2
+         ) WHERE age = 1 AND spec IS NOT NULL ORDER BY added",
+    )?;
+    let steps = statement.query_map(params![mission, revision], |r| json(r, 0))?;
+    Ok(steps.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Saves one version of a step. No spec retires it.
+pub(super) fn revise(
+    db: &Connection,
+    mission: &str,
+    key: &str,
+    spec: Option<String>,
+    plan: i64,
+) -> Result<()> {
+    let current: Option<Option<String>> = db
+        .query_row(
+            "SELECT spec FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
+            [mission, key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match (&current, &spec) {
+        (Some(None), _) => {
+            return Err(Error::Conflict(format!(
+                "Step {key} was retired; add a new one"
+            )));
+        }
+        (None, None) => return Err(Error::NotFound(format!("Step {key}"))),
+        _ => {}
+    }
+    let open = "SELECT EXISTS (SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass
+        WHERE pass.mission = ?1 AND attempt.step = ?2 AND attempt.ended IS NULL)";
+    if spec.is_none() && db.query_row(open, [mission, key], |r| r.get(0))? {
+        return Err(Error::Conflict(format!(
+            "Step {key} is still open: report it before retiring it"
+        )));
+    }
+    db.execute(
+        "INSERT INTO step (mission, key, plan, spec) VALUES (?1, ?2, ?3, ?4)",
+        params![mission, key, plan, spec],
+    )?;
+    Ok(())
+}
+
+/// Every link leads to a step of the plan, and following them never comes back to the start.
+pub(super) fn check_links(steps: &[Step]) -> Result<()> {
+    for step in steps {
+        if step.key.trim().is_empty() || step.round == 0 {
+            return Err(Error::Conflict(
+                "A step needs a key, and rounds start at 1".into(),
+            ));
+        }
+        if let Some(gone) = step
+            .blocked_by
+            .iter()
+            .find(|key| !steps.iter().any(|other| other.key == **key))
+        {
+            return Err(Error::Conflict(format!(
+                "Step {} waits for {gone}, which is not in the plan",
+                step.key
+            )));
+        }
+    }
+    let mut left: Vec<&Step> = steps.iter().collect();
+    loop {
+        let blocked: Vec<&Step> = left
+            .iter()
+            .copied()
+            .filter(|step| {
+                step.blocked_by
+                    .iter()
+                    .any(|key| left.iter().any(|other| other.key == *key))
+            })
+            .collect();
+        if blocked.is_empty() {
+            return Ok(());
+        }
+        if blocked.len() == left.len() {
+            let keys: Vec<_> = blocked.iter().map(|step| step.key.as_str()).collect();
+            return Err(Error::Conflict(format!(
+                "These steps wait for each other: {}. Add new steps for the next round instead",
+                keys.join(", ")
+            )));
+        }
+        left = blocked;
+    }
+}

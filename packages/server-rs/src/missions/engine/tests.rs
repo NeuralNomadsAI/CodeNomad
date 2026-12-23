@@ -11,7 +11,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use codenomad_missions::{NewMission, PauseReason, Status as MissionStatus, Store, Trigger};
+use futures_util::{SinkExt, StreamExt};
+use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
+};
 use tokio_util::sync::CancellationToken;
 
 use super::Engine;
@@ -22,6 +28,8 @@ const SESSION: &str = "ses_coordinator";
 /// One OpenCode conversation. A message accepted by OpenCode starts a turn that ends at once.
 struct Fake {
     directory: PathBuf,
+    /// Where the conversation is now.
+    place: Mutex<PathBuf>,
     /// ID and outcome of the latest `idle` message; `None` once the conversation is deleted.
     stop: Mutex<Option<(String, &'static str)>>,
     jobs: Mutex<Vec<Value>>,
@@ -30,11 +38,51 @@ struct Fake {
     sends: Mutex<Vec<Value>>,
     /// Accept the next message, then lose the answer.
     lose_answer: Mutex<bool>,
+    /// Held to keep OpenCode from listing the tools.
+    unlisted: tokio::sync::Mutex<()>,
+    /// The tools socket, once OpenCode has listed the tools.
+    tools: tokio::sync::Mutex<Option<ToolsSocket>>,
+}
+
+type ToolsSocket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
+
+async fn ask(socket: &mut ToolsSocket, method: &str, params: Value) -> Value {
+    let request = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+    socket.send(Message::text(request.to_string())).await.unwrap();
+    let reply = socket.next().await.unwrap().unwrap();
+    let reply: Value = serde_json::from_str(reply.to_text().unwrap()).unwrap();
+    assert_eq!(reply["id"], 7);
+    reply["result"].clone()
+}
+
+/// OpenCode's side of the tools socket.
+async fn attach(fake: Arc<Fake>, mut request: Request) -> Response {
+    let url = url::Url::parse(&format!("http://localhost{}", request.uri())).unwrap();
+    let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(query["location[directory]"], fake.place.lock().unwrap().to_str().unwrap());
+    assert_eq!(query["name"], "missions");
+    assert!(request.headers().contains_key("authorization"));
+    let accept = derive_accept_key(request.headers()["sec-websocket-key"].as_bytes());
+    let upgrade = hyper::upgrade::on(&mut request);
+    tokio::spawn(async move {
+        let stream = TokioIo::new(upgrade.await.unwrap());
+        let mut socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
+        ask(&mut socket, "initialize", json!({ "protocolVersion": "2025-11-25" })).await;
+        drop(fake.unlisted.lock().await);
+        let listed = ask(&mut socket, "tools/list", json!({})).await;
+        assert_eq!(listed["tools"].as_array().unwrap().len(), 5);
+        *fake.tools.lock().await = Some(socket);
+    });
+    let headers = [("connection", "Upgrade"), ("upgrade", "websocket"), ("sec-websocket-accept", accept.as_str())];
+    (Status::SWITCHING_PROTOCOLS, headers).into_response()
 }
 
 async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     let (method, path) = (request.method().clone(), request.uri().path().to_owned());
     let ok = |data: Value| Json(json!({ "data": data })).into_response();
+    if path == "/api/experimental/client-mcp" {
+        return attach(fake, request).await;
+    }
     let Some((stop, outcome)) = fake.stop.lock().unwrap().clone() else {
         return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": SESSION })))
             .into_response();
@@ -42,7 +90,7 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     let own = path.strip_prefix(&format!("/api/session/{SESSION}")).unwrap_or(&path).to_owned();
     match (method, own.as_str()) {
         (Method::GET, "") => {
-            ok(json!({ "id": SESSION, "time": { "created": 1 }, "location": { "directory": fake.directory } }))
+            ok(json!({ "id": SESSION, "time": { "created": 1 }, "location": { "directory": *fake.place.lock().unwrap() } }))
         }
         (Method::GET, "/message") => ok(json!([{ "id": stop, "type": "idle", "outcome": outcome }])),
         (Method::GET, "/inbox") => ok(json!([])),
@@ -89,11 +137,14 @@ async fn fixture(name: &str) -> Fixture {
     std::fs::create_dir_all(&directory).unwrap();
     let fake = Arc::new(Fake {
         directory: directory.clone(),
+        place: Mutex::new(directory.clone()),
         stop: Mutex::new(Some(("msg_stop0".into(), "succeeded"))),
         jobs: Default::default(),
         accepted: Default::default(),
         sends: Default::default(),
         lose_answer: Default::default(),
+        unlisted: Default::default(),
+        tools: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native = Native::test_connection(listener.local_addr().unwrap());
@@ -157,9 +208,25 @@ fn app(root: &Path, directory: &Path, native: Native) -> Shared {
 }
 
 impl Fixture {
+    /// One tick of an engine that has its tools in place.
     async fn tick(&mut self) {
+        let directory = self.fake.directory.to_str().unwrap().to_owned();
+        self.engine.links.keep(&self.app, &[&directory].into(), &self.engine.principal.0);
+        self.linked(&directory).await;
         self.engine.held.clear();
         self.engine.tick(&self.app).await;
+    }
+    async fn linked(&self, directory: &str) {
+        let linked = async {
+            while !self.engine.links.ready(directory) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), linked).await.expect("the tools");
+    }
+    async fn call(&self, session: &str, tool: &str, arguments: Value) -> Value {
+        let params = json!({ "name": tool, "arguments": arguments, "_meta": { "ai.opencode/sessionID": session } });
+        ask(self.fake.tools.lock().await.as_mut().unwrap(), "tools/call", params).await
     }
     fn sends(&self) -> usize {
         self.fake.sends.lock().unwrap().len()
@@ -249,4 +316,73 @@ async fn an_agent_that_cannot_go_on_pauses_the_mission() {
         f.tick().await;
     }
     assert_eq!((f.sends(), f.state()), (5, (MissionStatus::Paused, Some(PauseReason::Stalled))));
+}
+
+#[tokio::test]
+async fn progress_recorded_during_a_check_is_not_a_stall() {
+    let mut f = fixture("missions-engine-late-progress").await;
+    let before = loop {
+        f.tick().await;
+        let run = f.engine.record(|store| store.running()).await.unwrap().remove(0);
+        if run.stalled == 5 {
+            break run;
+        }
+    };
+    let step = json!({ "key": "fix", "title": "Fix", "role": "builder", "brief": "Fix it" });
+    f.call(SESSION, "plan", json!({ "set": [step] })).await;
+    f.call(SESSION, "start", json!({ "step": "fix" })).await;
+    let sent = f.sends();
+    f.engine.advance(&f.app, &before).await.unwrap();
+    assert_eq!((f.sends(), f.state()), (sent + 1, (MissionStatus::Running, None)));
+}
+
+/// Without its tools, an agent could neither record its work nor end the Mission.
+#[tokio::test]
+async fn an_agent_gets_its_turn_only_once_its_tools_are_there() {
+    let mut f = fixture("missions-engine-tools").await;
+    let fake = f.fake.clone();
+    let unlisted = fake.unlisted.lock().await;
+    f.engine.tick(&f.app).await;
+    assert_eq!((f.sends(), f.engine.held.len()), (0, 0));
+    drop(unlisted);
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+
+    let stranger = f.call("ses_other", "finish", json!({ "outcome": "failed", "summary": "" })).await;
+    assert_eq!(stranger["isError"], true);
+    let unknown = f.call(SESSION, "nope", json!({})).await;
+    assert_eq!(unknown["isError"], true);
+    let read = f.call(SESSION, "read", Value::Null).await;
+    assert_eq!(read["structuredContent"]["id"], f.mission);
+    let ended = f.call(SESSION, "finish", json!({ "outcome": "completed", "summary": "ok" })).await;
+    assert_eq!(ended["structuredContent"]["status"], "completed");
+
+    f.stop("msg_stop9", "succeeded");
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    assert!(f.engine.homes.is_empty());
+}
+
+/// It can be recording what it did when the server restarts, or when its conversation moves to another worktree.
+#[tokio::test]
+async fn a_paused_agent_keeps_its_tools_wherever_it_is() {
+    let mut f = fixture("missions-engine-paused").await;
+    f.tick().await;
+    {
+        let mut store = f.engine.store.lock().unwrap();
+        let pass = store.current_pass(&f.mission).unwrap().unwrap().id;
+        store.pause(&pass, PauseReason::User, None, 9).unwrap();
+    }
+    f.engine = Engine::new(Store::open(&f.file).unwrap(), CancellationToken::new());
+    let moved = f.fake.directory.with_file_name("moved");
+    for place in [f.fake.directory.clone(), moved] {
+        std::fs::create_dir_all(&place).unwrap();
+        *f.fake.place.lock().unwrap() = place.clone();
+        *f.fake.tools.lock().await = None;
+        f.engine.tick(&f.app).await;
+        f.linked(place.to_str().unwrap()).await;
+        let read = f.call(SESSION, "read", Value::Null).await;
+        assert_eq!(read["structuredContent"]["id"], f.mission);
+    }
+    assert_eq!((f.engine.links.live.len(), f.sends()), (1, 1));
 }
