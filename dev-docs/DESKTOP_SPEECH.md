@@ -10,6 +10,22 @@
 - When the cached route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. On a computer, a read before the first probe finishes yields `PreferenceUnavailable`; a phone reads its file on that first read. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
 - Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read is `api` or absent (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
 
+## Who listens and who reads aloud
+
+[`platform/speech/choice.rs`](../packages/rune-app/src/platform/speech/choice.rs) holds one rule for each.
+
+`listener` serves the composer and [Direct threads](DIRECT_CHANNEL.md#thread-voice):
+
+| Route | Engine |
+| --- | --- |
+| `HexReady` | Hex |
+| `Api` | the server's transcription, when it has one |
+| `System` | the [system's speech input](#system-dictation), when the device offers one |
+| `Unchosen` | the server's transcription, else the system's speech input; neither while the server's capabilities are loading or unreadable |
+| `HexNotReady`, `PreferenceUnavailable` | none |
+
+`voice` serves Direct threads, **Speak message** and Classic conversation: the server's voice when speech synthesis is configured there and supports the playback mode and output format, else the [device's](#system-voices). Speak message and Classic wait while the capabilities are loading or unreadable; a thread whose read failed uses the device's voice.
+
 ## Where a late dictation result goes
 
 Start dictation in conversation A. While transcription is pending, type a
@@ -89,15 +105,15 @@ endpoint untouched.
 
 ## System voices
 
-[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable. [Direct's thread voice](DIRECT_CHANNEL.md#thread-voice) reads with it when the server has no speech synthesis.
+[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`).
 
 ## System dictation
 
-`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers **System** only where it names one. `system_engine` in [`composer/speech/availability.rs`](../packages/rune-app/src/composer/speech/availability.rs) uses it when `system` is chosen, or while nothing is chosen and the server's capabilities are `Unsupported` or report no transcription; while capabilities are loading or unreadable, the microphone waits.
+`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers **System** only where it names one.
 
 ### Windows voice typing
 
-- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) acts on the release of a click, of Enter or Space, or of the dictation shortcut. It focuses the composer, waits for a later frame in which the field has the focus, then sends Win+H once. From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
+- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) focuses a field, waits for a later frame in which it has the focus, then sends Win+H once. The composer asks on the release of a click, of Enter or Space, or of the dictation shortcut; a [Direct thread's microphone](DIRECT_CHANNEL.md#thread-voice) asks for its reply field. From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
 - [`open_voice_typing`](../crates/codenomad-host-process/src/voice_typing.rs) sends the four key events in one `SendInput` call. While Shift, Ctrl, Alt or a Windows key is held, or another application is in front, it sends nothing; the request is dropped after two seconds.
 - Voice typing is Microsoft's [online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): the voice leaves the device.
 

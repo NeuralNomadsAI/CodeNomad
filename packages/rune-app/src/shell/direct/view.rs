@@ -447,7 +447,7 @@ fn build_thread_parts<'a>(
         send_err,
         screen::action_tx(scope, submit_draft_reply),
         talk::button(s, scope),
-        s.shell.direct.talk.as_ref().map(|talk| talk.status()),
+        s.shell.direct.talk.as_ref().and_then(|talk| talk.status()),
     );
     (header_info, body_items, footer)
 }

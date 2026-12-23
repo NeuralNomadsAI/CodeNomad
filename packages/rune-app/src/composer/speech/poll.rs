@@ -98,6 +98,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             else {
                 return;
             };
+            // Asking the device is slow the first time: before the views need the answer.
+            platform::speech::system_voice::available();
             if done.send(outcome).await.is_ok() {
                 wake();
             }

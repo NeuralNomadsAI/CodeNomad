@@ -26,6 +26,7 @@ pub(crate) use recovery::{
 };
 pub(crate) use transcribe::Transcriber;
 pub(crate) use view::{button, error_notice, mode_items, recovery_banner};
+pub(crate) use voice_typing::{Request as VoiceTyping, Step as VoiceTypingStep};
 
 use std::rc::Rc;
 
@@ -39,7 +40,10 @@ use codenomad_client::{
 use guard::{DictationScope, DraftSnapshot};
 use rune_theme_codenomad::composer as theme_composer;
 
-use crate::{State, platform::speech::CaptureHandle};
+use crate::{
+    State,
+    platform::speech::{CaptureHandle, choice::Voice as ReadingVoice},
+};
 
 enum CapState {
     Idle,
@@ -133,7 +137,7 @@ pub(crate) struct Voice {
     /// When the press that started the recording went down: released late, it stops it.
     pressed_at: Option<Instant>,
     shortcut: Option<gesture::ShortcutKey>,
-    typing: Option<voice_typing::Request>,
+    typing: Option<(DictationScope, VoiceTyping)>,
     recovered: Option<RecoveredTranscript>,
     error_key: Option<&'static str>,
     error_occurrence: Rc<()>,
@@ -222,6 +226,11 @@ impl Voice {
 
     pub(crate) fn tts_available(&self, s: &State) -> bool {
         availability::tts_available(s)
+    }
+
+    /// Who would read a message aloud now.
+    pub(crate) fn reading_voice(&self, s: &State) -> Option<ReadingVoice> {
+        availability::reading_voice(s)
     }
 
     #[cfg(test)]

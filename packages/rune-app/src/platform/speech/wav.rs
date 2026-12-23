@@ -23,10 +23,18 @@ pub fn encode_mono_s16le_wav(pcm: &[u8]) -> Option<Vec<u8>> {
     encode_mono_s16le_wav_at(pcm, PCM_RATE)
 }
 
-/// Wraps signed 16-bit LE mono PCM bytes at `sample_rate` Hz in a 44-byte RIFF/WAVE container.
+/// Wraps a recording, signed 16-bit LE mono PCM at `sample_rate` Hz, within the recording limit.
 pub fn encode_mono_s16le_wav_at(pcm: &[u8], sample_rate: u32) -> Option<Vec<u8>> {
+    if 44 + (pcm.len() & !1) > MAX_WAV_BYTES {
+        return None;
+    }
+    wrap_mono_s16le(pcm, sample_rate)
+}
+
+/// Wraps signed 16-bit LE mono PCM bytes at `sample_rate` Hz in a 44-byte RIFF/WAVE container.
+pub fn wrap_mono_s16le(pcm: &[u8], sample_rate: u32) -> Option<Vec<u8>> {
     let data_len = pcm.len() & !1;
-    if sample_rate == 0 || data_len == 0 || 44 + data_len > MAX_WAV_BYTES {
+    if sample_rate == 0 || data_len == 0 {
         return None;
     }
     let byte_rate = sample_rate.checked_mul(2)?;

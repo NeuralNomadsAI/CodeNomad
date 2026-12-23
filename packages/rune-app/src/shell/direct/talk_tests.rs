@@ -5,10 +5,12 @@ use codenomad_client::{
     bounded,
     direct::MessageKind,
     live_voice::{LiveVoiceClientMessage, LiveVoiceEngine, LiveVoiceSocket},
+    settings::speech::SpeechCapabilitiesOutcome,
 };
 use rune::Runtime;
 
 use super::{
+    read::Source,
     talk::{self, Talk},
     tests::{agent_msg, desktop_runtime, make_thread},
     *,
@@ -16,9 +18,12 @@ use super::{
 use crate::{
     composer::live_voice::{self, LivePhase, Owner},
     platform::speech::{
+        DictationRoute, SystemDictation,
         capture::mock_capture,
         live_audio::{self, LiveAudioEvent, test_mock},
+        mock_dictation_route, mock_system_dictation,
         playback::mock_playback,
+        voice_typing_requests,
     },
 };
 
@@ -118,6 +123,63 @@ fn only_messages_after_the_tap_are_read_and_speaking_stops_them() {
     assert_eq!(mock.flush_count.load(Ordering::Acquire), 1);
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
     assert!(talk.reading.queue.is_empty());
+}
+
+#[test]
+fn windows_voice_typing_is_asked_once_and_the_talk_takes_no_microphone() {
+    let _route = mock_dictation_route(DictationRoute::System);
+    mock_system_dictation(SystemDictation::VoiceTyping);
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    let (answer, setup) = bounded(1);
+    answer
+        .try_send(SpeechCapabilitiesOutcome::Unsupported)
+        .unwrap();
+    rt.poll = Some(|s, _now, tx| poll(s, tx));
+    rt.update(|s, _| {
+        s.shell.direct.opened = true;
+        s.shell.direct.view = View::Thread(THREAD.into());
+        s.shell
+            .direct
+            .details
+            .insert(THREAD.into(), thread(&["before"]));
+        let mut talk = Talk::new(THREAD.into());
+        talk.setup = Some(setup);
+        s.shell.direct.talk = Some(Box::new(talk));
+    });
+    for _ in 0..30 {
+        rt.frame(0.02);
+    }
+    assert_eq!(voice_typing_requests(), 1);
+    assert!(rt.state.shell.direct.drafts[THREAD].focused);
+    let talk = rt.state.shell.direct.talk.as_ref().unwrap();
+    assert!(talk.audio.is_none());
+}
+
+#[test]
+fn nothing_is_read_over_unsent_text_while_windows_types() {
+    let _speaker = mock_playback(true);
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, _| {
+        s.shell.direct.opened = true;
+        s.shell.direct.view = View::Thread(THREAD.into());
+        s.shell
+            .direct
+            .drafts
+            .insert(THREAD.into(), TextEdit::new("unsent"));
+        let mut talk = Talk::new(THREAD.into());
+        talk.typing = true;
+        talk.reading.voice = Some(Source::Device);
+        talk.reading.pcm = vec![0; 640];
+        s.shell.direct.talk = Some(Box::new(talk));
+    });
+    let playing = |rt: &mut Runtime<State>| {
+        rt.update_if(poll);
+        let talk = rt.state.shell.direct.talk.as_ref().unwrap();
+        talk.reading.playing.is_some()
+    };
+    assert!(!playing(&mut rt));
+    rt.update(|s, _| *s.shell.direct.active_draft_mut() = TextEdit::new(""));
+    assert!(playing(&mut rt));
 }
 
 #[test]

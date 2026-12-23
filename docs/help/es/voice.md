@@ -64,7 +64,7 @@ En una pestaña de proyecto de escritorio, usa el micrófono del editor para pro
 
 ## Leer mensajes en voz alta {#playback}
 
-1. Usa **Reproducir mensaje** en un mensaje, o la misma acción en una llamada a herramienta, cuando TTS esté disponible.
+1. Usa **Reproducir mensaje** en un mensaje, o la misma acción en una llamada a herramienta, cuando TTS esté disponible. Sin síntesis de voz en el servidor, Windows y Android leen con la voz del dispositivo.
 2. Usa **Detener reproducción** en el mismo control para terminarla; iniciar otra lectura detiene la actual.
 3. Cambia la voz, el modo o el formato en **Reproducción**, o el modelo en **Credenciales de API**, y guarda los cambios.
 
@@ -76,7 +76,7 @@ En una sesión de un servidor guardado, Gemini Live y OpenAI Realtime se ejecuta
 
 En **Conversación**, elige el **Motor de conversación**:
 
-- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones** y usa el botón de altavoz junto a **Más acciones** para iniciarlo o detenerlo. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues.
+- **Clásico** solo requiere una voz: la [reproducción](#playback) del servidor en un formato compatible o, en su defecto, la voz del dispositivo en Windows y Android. Marca **Modo de conversación** en **Más acciones** y usa el botón de altavoz junto a **Más acciones** para iniciarlo o detenerlo. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues.
 - **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, marca **Modo de conversación** en **Más acciones**, activa el botón de altavoz junto a **Más acciones** y, cuando aparezca el diálogo de consentimiento del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono.
 
 Si el proveedor deja de estar disponible mientras el aviso sigue abierto, elige **Ajustes de voz** para abrir la tarjeta de conversación.
@@ -89,9 +89,11 @@ En OpenAI Realtime, **Interrumpir la respuesta** detiene la reproducción y soli
 
 ### Hablar en un hilo de Directo {#direct-talk}
 
-Abre un hilo en **Directo**, toca el micrófono del campo de respuesta y habla. Tras un breve silencio, tus palabras se envían al agente exactamente como las dijiste y cada mensaje nuevo del hilo se lee en voz alta; habla para detener la lectura. Vuelve a tocar el micrófono para terminar. Salir del hilo o iniciar otra función de voz, incluida una llamada, también lo termina. `Escape` descarta primero las palabras aún no enviadas y después detiene la lectura.
+Abre un hilo en **Directo**, toca el micrófono del campo de respuesta y habla. Tras un breve silencio, tus palabras se envían al agente exactamente como las dijiste y cada mensaje nuevo del hilo se lee en voz alta; habla para detener la lectura. Vuelve a tocar el micrófono para terminar. Salir del hilo o iniciar otra función de voz, incluida una llamada, también lo termina. `Escape` descarta primero las palabras aún no enviadas y después detiene la lectura. Con la escritura por voz de Windows, mira más abajo.
 
-No interviene ningún motor de conversación. **Hex (local)** transcribe tus palabras cuando es tu [motor de dictado](#desktop-dictation); si no, lo hace el servicio de transcripción del servidor. Con el dictado **Sistema**, un teléfono con Android 13 o posterior las transcribe él mismo; en Windows, elige antes uno de esos dos. Los mensajes se leen con la voz de [reproducción](#playback) del servidor o, si el servidor no tiene ninguna, con la voz del dispositivo en Windows y Android. Si falta algo, se abren los ajustes de Voz.
+No interviene ningún motor de conversación. Tu [motor de dictado](#desktop-dictation) recoge tus palabras, como en el cuadro de mensaje; con el dictado **Sistema**, un teléfono necesita Android 13 o posterior. Los mensajes se leen con la voz de [reproducción](#playback) del servidor o, si el servidor no tiene ninguna, con la voz del dispositivo en Windows y Android. Si nada puede recoger tus palabras, se abren los ajustes de Voz.
+
+Con el dictado **Sistema** en Windows, el micrófono coloca el cursor en el campo de respuesta y abre la escritura por voz de Windows, que escribe ahí tus palabras: pulsa Intro para enviarlas y cierra la escritura por voz desde su propia barra. Los mensajes nuevos se siguen leyendo en voz alta. El sonido de un altavoz puede acabar escrito en el campo, así que usa mejor auriculares; no se lee nada nuevo mientras el campo tenga texto sin enviar.
 
 ### Llamar desde Directo {#direct-call}
 

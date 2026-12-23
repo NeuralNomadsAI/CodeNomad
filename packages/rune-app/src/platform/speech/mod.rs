@@ -4,6 +4,7 @@
 #[cfg_attr(test, allow(dead_code))]
 mod android;
 pub(crate) mod capture;
+pub(crate) mod choice;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[allow(unsafe_code)]
 #[cfg_attr(test, allow(dead_code))]
@@ -65,9 +66,21 @@ pub(crate) fn mock_system_dictation(engine: SystemDictation) {
 pub(crate) fn open_voice_typing() -> Option<bool> {
     #[cfg(all(windows, not(test)))]
     return codenomad_host_process::open_voice_typing();
-    // Tests never send keys.
+    // Tests never send keys: they count the requests.
+    #[cfg(test)]
+    VOICE_TYPING_REQUESTS.set(VOICE_TYPING_REQUESTS.get() + 1);
     #[cfg(not(all(windows, not(test))))]
     Some(false)
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static VOICE_TYPING_REQUESTS: std::cell::Cell<u32> = Default::default();
+}
+
+#[cfg(test)]
+pub(crate) fn voice_typing_requests() -> u32 {
+    VOICE_TYPING_REQUESTS.get()
 }
 
 /// Authoritative dictation routing decision based on this device's `choice.json` preference.

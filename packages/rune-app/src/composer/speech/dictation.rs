@@ -5,7 +5,7 @@ use rune::Tx;
 
 use super::{
     DictationState, Mode, PendingTranscription, Transcriber,
-    availability::system_engine,
+    availability::listener,
     guard::{DictationScope, DraftSnapshot},
     partial::Partial,
     unavailable_reason,
@@ -14,7 +14,9 @@ use crate::{
     State,
     platform::{
         self,
-        speech::{CaptureError, CaptureEvent, RecordedAudio, SystemDictation, Tail},
+        speech::{
+            CaptureError, CaptureEvent, RecordedAudio, SystemDictation, Tail, choice::Listener,
+        },
     },
 };
 
@@ -94,14 +96,10 @@ pub(super) fn start_recording(s: &mut State) -> bool {
     {
         return false;
     }
-    let use_hex = match platform::speech::dictation_route() {
-        platform::speech::DictationRoute::HexReady => true,
-        platform::speech::DictationRoute::Unchosen
-        | platform::speech::DictationRoute::Api
-        | platform::speech::DictationRoute::System => false,
-        platform::speech::DictationRoute::HexNotReady
-        | platform::speech::DictationRoute::PreferenceUnavailable => return false,
+    let Some(listener) = listener(s) else {
+        return false;
     };
+    let use_hex = listener == Listener::Hex;
     s.composer.voice.set_error(None);
     // Mirror Legacy `microphoneBlocksPlayback`: stop any active TTS before claiming the mic.
     crate::chat::speech::stop(s);
@@ -117,7 +115,7 @@ pub(super) fn start_recording(s: &mut State) -> bool {
         )
     };
     let tail = Tail::default();
-    let capture = if !use_hex && system_engine(s) == Some(SystemDictation::Recognizer) {
+    let capture = if listener == Listener::System(SystemDictation::Recognizer) {
         let language = crate::settings::selected_locale(s);
         platform::speech::start_recognition(language, s.wake.clone())
     } else {

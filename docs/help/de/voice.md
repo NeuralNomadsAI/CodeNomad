@@ -64,7 +64,7 @@ Verwenden Sie im Desktop-Projekt-Tab das Mikrofon im Eingabefeld für lokale ode
 
 ## Nachrichten vorlesen {#playback}
 
-1. Verwenden Sie **Nachricht vorlesen** an einer Nachricht oder dieselbe Aktion an einem Werkzeugaufruf, wenn TTS verfügbar ist.
+1. Verwenden Sie **Nachricht vorlesen** an einer Nachricht oder dieselbe Aktion an einem Werkzeugaufruf, wenn TTS verfügbar ist. Ohne Sprachsynthese auf dem Server lesen Windows und Android mit der Stimme des Geräts.
 2. Verwenden Sie **Wiedergabe stoppen** an derselben Steuerung, um sie zu beenden; eine andere Wiedergabe zu starten stoppt die laufende.
 3. Ändern Sie Stimme, Modus oder Format unter **Wiedergabe** oder das Modell unter **API-Zugangsdaten** und speichern Sie.
 
@@ -76,7 +76,7 @@ In einer Sitzung eines gespeicherten Servers laufen Gemini Live und OpenAI Realt
 
 Wählen Sie in **Gespräch** eine **Gesprächs-Engine**:
 
-- **Klassisch** benötigt nur eine eingerichtete Wiedergabe in einem unterstützten Format. Aktivieren Sie **Gesprächsmodus** unter **Weitere Aktionen** und starten oder beenden Sie ihn mit der Lautsprecher-Schaltfläche neben **Weitere Aktionen**. CodeNomad liest die fertige `spoken`-Zusammenfassung der Antwort in der aktiven Hauptsitzung vor. Der Modus gilt für den Projekt-Tab bis zur Deaktivierung oder zum Neuladen.
+- **Klassisch** benötigt nur eine Stimme: die [Wiedergabe](#playback) des Servers in einem unterstützten Format oder, ohne sie, die Stimme des Geräts unter Windows und Android. Aktivieren Sie **Gesprächsmodus** unter **Weitere Aktionen** und starten oder beenden Sie ihn mit der Lautsprecher-Schaltfläche neben **Weitere Aktionen**. CodeNomad liest die fertige `spoken`-Zusammenfassung der Antwort in der aktiven Hauptsitzung vor. Der Modus gilt für den Projekt-Tab bis zur Deaktivierung oder zum Neuladen.
 - **Gemini Live** und **OpenAI Realtime** haben jeweils einen eigenen **API-Schlüssel**, ein **Modell** und eine optionale **Stimme**. Speichern Sie die Einstellungen für den ausgewählten Anbieter. Öffnen Sie die Zielsitzung, aktivieren Sie **Gesprächsmodus** unter **Weitere Aktionen**, aktivieren Sie die Lautsprecher-Schaltfläche neben **Weitere Aktionen** und wählen Sie bei der Einwilligung **Zustimmen und starten**. Erlauben Sie den Mikrofonzugriff.
 
 Wird der Anbieter bei geöffnetem Einwilligungsdialog nicht mehr verfügbar, öffnen Sie über **Spracheinstellungen** die Karte für Gespräche.
@@ -89,9 +89,11 @@ Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert d
 
 ### In einem Direkt-Thread sprechen {#direct-talk}
 
-Öffnen Sie in **Direkt** einen Thread, tippen Sie auf das Mikrofon im Antwortfeld und sprechen Sie. Nach einer kurzen Pause werden Ihre Worte genau so, wie Sie sie gesagt haben, an den Agenten gesendet, und jede neue Nachricht des Threads wird vorgelesen; sprechen Sie, um das Vorlesen zu stoppen. Tippen Sie erneut auf das Mikrofon, um zu beenden. Auch das Verlassen des Threads oder das Starten einer anderen Sprachfunktion, etwa eines Anrufs, beendet es. `Escape` verwirft zuerst die noch nicht gesendeten Worte und stoppt dann das Vorlesen.
+Öffnen Sie in **Direkt** einen Thread, tippen Sie auf das Mikrofon im Antwortfeld und sprechen Sie. Nach einer kurzen Pause werden Ihre Worte genau so, wie Sie sie gesagt haben, an den Agenten gesendet, und jede neue Nachricht des Threads wird vorgelesen; sprechen Sie, um das Vorlesen zu stoppen. Tippen Sie erneut auf das Mikrofon, um zu beenden. Auch das Verlassen des Threads oder das Starten einer anderen Sprachfunktion, etwa eines Anrufs, beendet es. `Escape` verwirft zuerst die noch nicht gesendeten Worte und stoppt dann das Vorlesen. Zur Windows-Spracheingabe siehe unten.
 
-Es ist keine Konversations-Engine beteiligt. **Hex (lokal)** transkribiert Ihre Worte, wenn es Ihre [Diktier-Engine](#desktop-dictation) ist, sonst der Transkriptionsdienst des Servers; bei der Diktier-Engine **System** transkribiert ein Telefon ab Android 13 sie selbst, unter Windows wählen Sie zuerst eine dieser beiden. Nachrichten werden mit der [Wiedergabestimme](#playback) des Servers vorgelesen oder, wenn der Server keine hat, unter Windows und Android mit der Stimme des Geräts. Fehlt etwas, öffnen sich die Spracheinstellungen.
+Es ist keine Konversations-Engine beteiligt. Ihre [Diktier-Engine](#desktop-dictation) nimmt Ihre Worte auf, wie im Eingabefeld; bei der Diktier-Engine **System** braucht ein Telefon Android 13 oder neuer. Nachrichten werden mit der [Wiedergabestimme](#playback) des Servers vorgelesen oder, wenn der Server keine hat, unter Windows und Android mit der Stimme des Geräts. Kann nichts Ihre Worte aufnehmen, öffnen sich die Spracheinstellungen.
+
+Mit der Diktier-Engine **System** unter Windows setzt das Mikrofon den Cursor ins Antwortfeld und öffnet die Windows-Spracheingabe, die Ihre Worte dort einträgt: Senden Sie sie mit der Eingabetaste und schließen Sie die Spracheingabe über ihre eigene Leiste. Neue Nachrichten werden weiterhin vorgelesen. Der Ton eines Lautsprechers kann im Feld landen, verwenden Sie daher besser Kopfhörer; solange das Feld nicht gesendeten Text enthält, wird nichts Neues vorgelesen.
 
 ### Anruf aus Direkt {#direct-call}
 

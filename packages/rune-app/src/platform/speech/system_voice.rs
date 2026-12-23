@@ -1,5 +1,6 @@
 //! Speech synthesis by the device's own voices: text in, PCM out, nothing played.
 #[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
 mod winrt;
 
 #[cfg(target_os = "android")]
@@ -14,10 +15,24 @@ pub(crate) struct Spoken {
 }
 
 pub(crate) fn available() -> bool {
-    #[cfg(any(windows, target_os = "android"))]
+    // Tests see only the voice they mock, on every computer.
+    #[cfg(test)]
+    return MOCK.get();
+    #[cfg(all(not(test), any(windows, target_os = "android")))]
     return engine::available();
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(all(not(test), not(any(windows, target_os = "android"))))]
     false
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static MOCK: std::cell::Cell<bool> = Default::default();
+}
+
+/// Lasts until the test's thread ends.
+#[cfg(test)]
+pub(crate) fn mock_system_voice(available: bool) {
+    MOCK.set(available);
 }
 
 /// `language` is a tag such as `fr`; `None` follows the system.

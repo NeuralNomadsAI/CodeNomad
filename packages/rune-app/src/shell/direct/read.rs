@@ -1,23 +1,20 @@
-//! Reads the agent's messages aloud through the microphone's live stream, whose echo
-//! cancellation keeps the reading out of the microphone.
+//! Reads the agent's messages aloud: through the microphone's live stream, whose echo cancellation
+//! keeps the reading out of the microphone, or through the player when the talk has none.
 
 use std::{collections::VecDeque, time::Duration};
 
 use codenomad_client::{
-    Receiver, Sender, TryRecvError, Wake, bounded,
+    Sender, TryRecvError, Wake,
     direct::DirectMessage,
     runtime::Instant,
-    settings::speech::{
-        SpeechCapabilities, SpeechPlaybackMode, SpeechPlaybackSupport, SpeechTtsFormat,
-        speech_playback_support,
-    },
+    settings::speech::{SpeechPlaybackMode, SpeechTtsFormat},
 };
 
 use crate::{
     backend::Backend,
     platform::{
         self,
-        speech::{live_audio::LiveAudioHandle, playback, system_voice, wav},
+        speech::{PlaybackHandle, live_audio::LiveAudioHandle, playback, wav},
     },
 };
 
@@ -31,20 +28,21 @@ const AHEAD: Duration = Duration::from_secs(1);
 const TAIL: Duration = Duration::from_millis(300);
 const PIECE_CHARS: usize = 300;
 
-pub(super) enum Voice {
+pub(super) enum Source {
     Server(Backend),
-    System,
+    Device,
 }
 
 struct Synthesis {
     message: String,
     _cancel: Sender<()>,
-    pcm: Receiver<Option<Vec<u8>>>,
+    replies: playback::Replies,
 }
 
 #[derive(Default)]
 pub(super) struct Reading {
-    pub(super) voice: Option<Voice>,
+    /// `None` when nothing can read.
+    pub(super) voice: Option<Source>,
     /// Pieces still to synthesize, each with its message.
     pub(super) queue: VecDeque<(String, String)>,
     synthesis: Option<Synthesis>,
@@ -54,25 +52,11 @@ pub(super) struct Reading {
     pub(super) pcm: Vec<u8>,
     /// When the audio handed to the device has been played.
     pub(super) ends: Option<Instant>,
+    /// The piece the player holds, without a live stream.
+    pub(super) playing: Option<PlaybackHandle>,
 }
 
-impl Voice {
-    /// The server's voice when it has one, else the device's.
-    pub(super) fn choose(backend: &Backend, caps: Option<&SpeechCapabilities>) -> Option<Self> {
-        let server = caps.is_some_and(|caps| {
-            caps.available
-                && caps.supports_tts
-                && caps.tts_configured
-                && speech_playback_support(SpeechPlaybackMode::Buffered, SpeechTtsFormat::Wav, caps)
-                    == SpeechPlaybackSupport::Available
-        });
-        if server {
-            Some(Self::Server(backend.clone()))
-        } else {
-            system_voice::available().then_some(Self::System)
-        }
-    }
-
+impl Source {
     fn synthesize(
         &self,
         message: String,
@@ -80,50 +64,25 @@ impl Voice {
         language: Option<&'static str>,
         wake: &Wake,
     ) -> Synthesis {
-        let (cancel, cancelled) = bounded(1);
-        let (done, pcm) = bounded(1);
-        let wake = wake.clone();
-        match self {
-            Self::Server(backend) => {
-                let (request, replies) = playback::synthesize(
-                    backend.clone(),
-                    text,
-                    SpeechTtsFormat::Wav,
-                    SpeechPlaybackMode::Buffered,
-                    wake.clone(),
-                );
-                platform::spawn(async move {
-                    let reply = platform::reads::cancellable(&cancelled, replies.recv()).await;
-                    drop(request);
-                    let Some(reply) = reply else {
-                        return;
-                    };
-                    let audio = reply.ok().and_then(Result::ok).and_then(server_pcm);
-                    let _ = done.send(audio).await;
-                    wake();
-                });
-            }
-            Self::System => platform::spawn(async move {
-                let speech = system_voice::synthesize(&text, language);
-                let Some(spoken) = platform::reads::cancellable(&cancelled, speech).await else {
-                    return;
-                };
-                let audio = spoken.map(|spoken| {
-                    wav::resample_mono(&spoken.pcm, 1, spoken.sample_rate, OUTPUT_RATE)
-                });
-                let _ = done.send(audio).await;
-                wake();
-            }),
-        }
+        let (cancel, replies) = match self {
+            Self::Server(backend) => playback::synthesize(
+                backend.clone(),
+                text,
+                SpeechTtsFormat::Wav,
+                SpeechPlaybackMode::Buffered,
+                wake.clone(),
+            ),
+            Self::Device => playback::synthesize_device(text, language, wake.clone()),
+        };
         Synthesis {
             message,
             _cancel: cancel,
-            pcm,
+            replies,
         }
     }
 }
 
-fn server_pcm(audio: playback::Audio) -> Option<Vec<u8>> {
+fn output_pcm(audio: playback::Audio) -> Option<Vec<u8>> {
     match audio {
         playback::Audio::Buffered(audio) => {
             let wav = wav::parse_pcm16_wav(&audio.bytes)?;
@@ -177,39 +136,44 @@ impl Reading {
             .extend(pieces(&text).map(|piece| (message.id.clone(), piece.to_owned())));
     }
 
-    /// The speaker still plays, and the microphone may hear it.
+    /// The speaker still plays, and a microphone may hear it.
     pub(super) fn audible(&self) -> bool {
-        self.ends.is_some_and(|ends| Instant::now() < ends + TAIL)
+        self.playing.is_some() || self.ends.is_some_and(|ends| Instant::now() < ends + TAIL)
     }
 
     pub(super) fn pending(&self) -> bool {
-        self.audible()
-            || self.synthesis.is_some()
-            || !self.queue.is_empty()
-            || !self.pcm.is_empty()
-            || !self.next.is_empty()
+        self.voice.is_some()
+            && (self.audible()
+                || self.synthesis.is_some()
+                || !self.queue.is_empty()
+                || !self.pcm.is_empty()
+                || !self.next.is_empty())
     }
 
     /// Stops playing and drops everything left to read.
-    pub(super) fn stop(&mut self, audio: &LiveAudioHandle) {
-        audio.flush_playback();
+    pub(super) fn stop(&mut self, audio: Option<&LiveAudioHandle>) {
+        if let Some(audio) = audio {
+            audio.flush_playback();
+        }
         *self = Self {
             voice: self.voice.take(),
             ..Self::default()
         };
     }
 
-    /// Synthesizes one piece ahead of the playing one and feeds the device.
+    /// Synthesizes one piece ahead of the playing one and feeds `audio`, or the player without a
+    /// live stream, which starts nothing while `hold` is set.
     pub(super) fn advance(
         &mut self,
-        audio: &LiveAudioHandle,
+        audio: Option<&LiveAudioHandle>,
+        hold: bool,
         language: Option<&'static str>,
         wake: &Wake,
     ) {
         if let Some(synthesis) = &self.synthesis {
-            let result = synthesis.pcm.try_recv();
+            let result = synthesis.replies.try_recv();
             if !matches!(result, Err(TryRecvError::Empty)) {
-                match result.ok().flatten() {
+                match result.ok().and_then(Result::ok).and_then(output_pcm) {
                     Some(pcm) => self.next = pcm,
                     // Never changes voice within a message: its text is on screen.
                     None => self.queue.retain(|(id, _)| *id != synthesis.message),
@@ -227,6 +191,13 @@ impl Reading {
         {
             self.synthesis = Some(voice.synthesize(message, text, language, wake));
         }
+        match audio {
+            Some(audio) => self.stream(audio),
+            None => self.play(hold, wake),
+        }
+    }
+
+    fn stream(&mut self, audio: &LiveAudioHandle) {
         let now = Instant::now();
         while !self.pcm.is_empty() {
             let ends = self.ends.map_or(now, |ends| ends.max(now));
@@ -240,5 +211,19 @@ impl Reading {
             self.pcm.drain(..len);
             self.ends = Some(ends + CHUNK_TIME);
         }
+    }
+
+    fn play(&mut self, hold: bool, wake: &Wake) {
+        if let Some(playing) = &self.playing
+            && matches!(playing.done.try_recv(), Err(TryRecvError::Empty))
+        {
+            return;
+        }
+        self.playing = None;
+        if hold || self.pcm.is_empty() {
+            return;
+        }
+        let audio = playback::wav_audio(&std::mem::take(&mut self.pcm), OUTPUT_RATE);
+        self.playing = platform::speech::play_audio(audio, wake.clone()).ok();
     }
 }
