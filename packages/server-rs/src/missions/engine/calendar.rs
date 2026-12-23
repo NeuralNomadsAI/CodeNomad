@@ -16,11 +16,11 @@ pub(super) async fn run(app: Shared, stop: CancellationToken) {
     // A slow condition does not hold the other rules.
     let (mut looks, mut busy) = (FuturesUnordered::new(), HashSet::new());
     loop {
-        if let Some(record) = app.missions.get() {
+        if let Some(record) = app.missions.get().filter(|_| super::switched_on(&app)) {
             match with(record, |store| store.due(now())).await {
                 Ok(due) => {
                     let due = due.into_iter().filter(|(_, rule)| busy.insert(rule.id));
-                    looks.extend(due.map(|(mission, rule)| consume(record, mission, rule)));
+                    looks.extend(due.map(|(mission, rule)| consume(&app, record, mission, rule)));
                 }
                 Err(err) => log_file::warn("missions", &format!("Mission calendars are waiting: {err}")),
             }
@@ -41,8 +41,12 @@ pub(super) async fn run(app: Shared, stop: CancellationToken) {
     }
 }
 
-async fn consume(record: &Record, mission: Mission, rule: Scheduled) -> i64 {
+async fn consume(app: &Shared, record: &Record, mission: Mission, rule: Scheduled) -> i64 {
     let look = look(&mission, &rule).await;
+    // Switched off meanwhile: it stays due.
+    if !super::switched_on(app) {
+        return rule.id;
+    }
     let (key, id, name) = (rule.id, mission.id, rule.rule.name.clone());
     if let Err(err) = with(record, move |store| store.tick(&rule, look, now())).await {
         log_file::warn("missions", &format!("Schedule {name} of Mission {id} failed: {err}"));

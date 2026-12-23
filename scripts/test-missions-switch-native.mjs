@@ -96,6 +96,7 @@ await withCodenomadRs({
   serverEnv.CODENOMAD_MISSIONS_ENGINE = "server"
   switched = true
   backend = await backend.restart()
+  await backend.openWorkspace()
   while (kills < 2) {
     await until(() => cut, `cut ${kills + 1}`, 90_000, fixture.signal).catch(cause => { throw Error(log(), { cause }) })
     assert(!existsSync(record))
@@ -103,6 +104,7 @@ await withCodenomadRs({
     cut = false
     kills++
     backend = await backend.restart()
+    await backend.openWorkspace()
   }
   await until(() => existsSync(record), "the switch", 180_000, fixture.signal)
     .catch(cause => { throw Error(log(), { cause }) })
@@ -122,6 +124,16 @@ await withCodenomadRs({
   assert.deepEqual([calendar.status, calendar.schedules[0].trigger.cron, calendar.schedules[0].enabled], ["idle", "0 4 * * *", true])
   console.log(`PASS the Missions of the plugin moved to the server across ${kills} kills, and the one at work ended there`)
 
+  // Another CodeNomad on the same OpenCode leaves them alone.
+  const other = await fixture.startBackend()
+  const elsewhere = (await other.openWorkspace()).id
+  await until(() => existsSync(path.join(other.data, "missions.sqlite")), "the other server", 60_000, fixture.signal)
+  await until(async () => (await other.fetch(`/api/workspaces/${elsewhere}/missions/v3`)).status === 503, "no Missions there", 30_000, fixture.signal)
+  await other.stopServer()
+  assert.equal((await call("GET", "/v3")).missions.length, 3)
+  assert(!(await plugins()).includes("codenomad.missions"))
+  console.log("PASS another CodeNomad on the same OpenCode takes nothing")
+
   // The record decides from now on, with or without the setting.
   delete serverEnv.CODENOMAD_MISSIONS_ENGINE
   backend = await backend.restart()
@@ -131,6 +143,20 @@ await withCodenomadRs({
   assert(!(await plugins()).includes("codenomad.missions"), "A restart does not bring the plugin back")
   assert.equal((await call("GET", "/v3")).missions.length, 3)
   console.log("PASS a restart keeps the Missions in the server")
+
+  // The switch of the application turned the plugin off; now it turns this engine off.
+  const turn = async enabled => {
+    const reply = await backend.fetch(`/api/workspaces/${workspace}/plugin-controls`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        location: { directory: fixture.root }, pluginId: "codenomad.missions", scope: "global", enabled, managedBy: "codenomad" }),
+    })
+    assert(reply.ok, `${reply.status} ${await reply.text()}`)
+  }
+  await turn(false)
+  assert.equal((await request("GET", "/v3")).status, 503)
+  await turn(true)
+  assert.equal((await read(daily.missionID)).status, "idle")
+  console.log("PASS the application switches the Missions of the server off and on")
 
   await backend.killServer()
   for (const end of ["", "-wal", "-shm"]) rmSync(record + end, { force: true })
