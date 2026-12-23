@@ -54,6 +54,7 @@ struct FakeNative {
     memory_puts: std::sync::atomic::AtomicUsize,
     /// The memory entry's writes, in the order OpenCode applied them.
     memory_writes: Mutex<Vec<Method>>,
+    guide_puts: std::sync::atomic::AtomicUsize,
     fail_memory_delete: std::sync::atomic::AtomicBool,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
@@ -179,6 +180,10 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
         (Method::PUT, p) if p.ends_with("/instructions/entries/codenomad.memory") => {
             f.memory_puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             f.memory_writes.lock().unwrap().push(method);
+            Status::NO_CONTENT.into_response()
+        }
+        (Method::PUT, p) if p.ends_with("/instructions/entries/codenomad.browser") => {
+            f.guide_puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, "/openapi.json") => {
@@ -315,6 +320,7 @@ impl Harness {
             memory_deletes: std::sync::atomic::AtomicUsize::new(0),
             memory_puts: std::sync::atomic::AtomicUsize::new(0),
             memory_writes: Mutex::new(Vec::new()),
+            guide_puts: std::sync::atomic::AtomicUsize::new(0),
             fail_memory_delete: std::sync::atomic::AtomicBool::new(false),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),

@@ -18,7 +18,7 @@ mod tool;
 mod yaml;
 
 pub(crate) use lock::{confirmed_absent, started_after};
-pub(crate) use routes::{KEY as INSTRUCTION_KEY, prepare_with_enabled};
+pub(crate) use routes::{KEY as INSTRUCTION_KEY, capability, prepare_with_enabled};
 pub use routes::{bridge, lease_requested};
 pub(crate) use service::{enabled, session_target};
 pub(crate) use tool::{call as tool_call, definition as tool_definition};

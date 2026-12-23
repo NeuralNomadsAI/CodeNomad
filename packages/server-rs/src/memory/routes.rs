@@ -198,7 +198,7 @@ fn contract(document: &Value) -> &'static str {
 }
 
 /// The endpoint can change before the event bridge advances its generation.
-async fn capability(app: &App) -> &'static str {
+pub(crate) async fn capability(app: &App) -> &'static str {
     static CACHE: Mutex<Option<(Weak<Endpoint>, u64, &'static str)>> = Mutex::new(None);
     let Some(endpoint) = app.native.endpoint() else { return "unavailable" };
     let key = Arc::downgrade(&endpoint);

@@ -48,6 +48,11 @@ pub fn new_token() -> Option<String> {
     Some(URL_SAFE_NO_PAD.encode(bytes))
 }
 
+/// Whether a preview can be driven: conversations then get its guide, from the plugin or from this server.
+pub fn preview_available(app: &crate::App) -> bool {
+    crate::config::native_parent() || crate::config::desktop_daemon() || app.automation_pins.window_seen()
+}
+
 /// The Missions and memory plugins are provisioned only once the bridge is advertised.
 pub fn published() -> bool {
     PUBLISHED.load(Ordering::Relaxed)
