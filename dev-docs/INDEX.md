@@ -90,6 +90,7 @@ start at the last result you can confirm.
 ## Missions
 
 - [Missions](MISSIONS.md): one-time Mission maps, native admission, Wayfinder/Debugging/Product delivery playbooks and validation.
+- [Missions engine](MISSIONS_ENGINE.md): the Rust record of plans, passes and attempts, and how a stopped coordinator continues.
 - [Mission launch criteria and documents](MISSIONS_RECURRING.md): launch criteria, the unified document foundation and the Wayfinder human decision mark.
 - [Missions native contracts](MISSIONS_NATIVE_CONTRACTS.md): per-invocation graphs, private service shapes and event source readers.
 - [Autonomy requirement](MISSIONS_AUTONOMY.md): Missions run in the OpenCode service with the CodeNomad UI and backend closed.
