@@ -1,22 +1,23 @@
 //! Directory and session ownership admission before upstream relay dispatch.
 mod location;
+mod session;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::{Json, http::StatusCode as Status};
+use axum::{Json, http::StatusCode as Status, http::request::Parts};
 use serde_json::{Value, json};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
-use super::guards::{directory_identity, foreign, same_directory, same_directory_off_thread};
+use super::guards::{directory_identity, foreign, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{
     Endpoint, SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, upstream_error,
 };
 use crate::worktrees::VerifiedPlacement;
 use crate::worktrees::ownership::{DirectoryAuthority, DirectoryProof};
-use crate::{Error, Shared, Workspace, error, not_found};
+use crate::{Error, Shared, Workspace, not_found};
 
 pub(super) struct AdmittedSession {
     pub actual: Option<Value>,
@@ -43,6 +44,7 @@ struct Admission<'a> {
     workspace: &'a Workspace,
     endpoint: &'a Arc<Endpoint>,
     principal: &'a crate::auth_types::Principal,
+    head: &'a Parts,
     list_deadline: Instant,
     send_input: bool,
     message_list: bool,
@@ -105,6 +107,7 @@ pub(super) async fn admit_location_and_session(
         workspace,
         endpoint,
         principal,
+        head,
         list_deadline,
         send_input,
         message_list,
@@ -152,30 +155,7 @@ pub(super) async fn admit_location_and_session(
     let allow_subfolder = allow_subfolder
         || (session_row_write
             && crate::worktrees::plain_subfolder(app, workspace, native_directory.unwrap_or_default()).await);
-    let bound_directory = if send_input || instruction_entry {
-        let mut values = head.headers.get_all("x-codenomad-session-directory").iter();
-        if let Some(raw_bound) = values.next() {
-            if values.next().is_some() {
-                return Err(error(Status::BAD_REQUEST, "Invalid session directory header"));
-            }
-            let bound = raw_bound
-                .to_str()
-                .ok()
-                .filter(|v| v.len() <= 16_384)
-                .and_then(crate::shared::decode_component)
-                .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid session directory header"))?;
-            let matches_native =
-                native_directory.is_some_and(|native| same_directory(&app.scope, &workspace.path, native, &bound));
-            if !matches_native {
-                return Err(foreign());
-            }
-            Some(bound)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let bound_directory = session::bound_directory(cx, native_directory)?;
     let directory = if send_input || inbox_or_background || instruction_entry {
         native_directory.or(requested.as_deref())
     } else if global_form_directory.is_some() {
