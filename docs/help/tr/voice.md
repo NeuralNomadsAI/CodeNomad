@@ -6,7 +6,7 @@ Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya mobil uygulamala
 
 **Ayarlar → Ses** bölümünü açın. Masaüstünde, kayıtlı uzak projelerde de yerel ayar penceresi açılır. Tarayıcıda ayarlar ana görünümdedir ve mikrofon kaydı güvenli bağlam gerektirir. **Dikte**, **Oynatma** ve **Sohbet** kartları durumlarını gösterir.
 
-1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı ve mobil uygulamalar API’yi kullanır.
+1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı ve mobil uygulamalar API'yi kullanır. Bir transkripsiyon hizmeti yoksa, Android 12 veya üzeri bir telefonda yazma alanının mikrofonu, varsa telefonun cihaz üzerindeki konuşma tanımasını kullanır: API anahtarı gerekmez, ses telefonda kalır ve metin bıraktığınızda gelir. Uygulamanın dilinde, seçilmemişse sistemin dilinde dinler. Telefonda bu dil yoksa dikte başarısız olur ve Android 13 veya üzerinde telefondan dili indirmesi istenir; kurulduktan sonra yeniden deneyin.
 2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
 3. **Oynatma** kartı **Sağlayıcı** bilgisini gösterir. **Varsayılan ses**, **Oynatma modu** ve **Çıktı formatı** seçeneklerini ayarlayıp **Kaydet** düğmesine basın.
 

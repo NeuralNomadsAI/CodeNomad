@@ -91,7 +91,7 @@ use android_unconfirmed::sync_android_unconfirmed;
 use appearance::effective_contrast;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use appearance::render_with;
-pub(crate) use appearance::{app_dark, app_locale, render};
+pub(crate) use appearance::{app_dark, app_locale, render, selected_locale};
 #[cfg(test)]
 pub(crate) use connection::connection_event;
 #[cfg(not(target_arch = "wasm32"))]

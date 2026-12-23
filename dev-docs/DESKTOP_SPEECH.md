@@ -73,7 +73,16 @@ endpoint untouched.
   - **macOS and iOS**: native capture in `capture/apple.rs` over the AudioToolbox queues of `core_audio.rs`, with permission checks in `core_audio/permission.rs`, bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Linux**: native capture in `capture/unix.rs` and `capture/unix/native.rs` (`--rune-microphone-worker` subprocess, falling back to `parec`, `pw-record`, or `arecord`), bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`). It requests 250 ms chunks and stops at 480 chunks (nominally 120 seconds) or the capture byte budget. The first chunk can exceed that budget; the transcription client enforces the 1 MiB limit on the serialized request before upload (`crates/codenomad-client/src/speech.rs`).
-  - **Android (`target_os = "android"`)**: native capture in `capture/android.rs`, always through the API route (`dictation_route()`), and playback of WAV replies through `AudioTrack`.
+  - **Android (`target_os = "android"`)**: native capture in `capture/android.rs`, always on the API route (`dictation_route()`), and playback of WAV replies through `AudioTrack`.
+
+## Phone dictation without a transcription service
+
+On Android, when the server's capabilities are `Unsupported` or report no transcription, the composer microphone uses the phone's recognizer (`uses_recognizer` in [`composer/speech/availability.rs`](../packages/rune-app/src/composer/speech/availability.rs)). A configured service keeps recording and uploading; while capabilities are loading or unreadable, the microphone waits.
+
+- [`VoiceRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/VoiceRecognizer.kt) creates only `createOnDeviceSpeechRecognizer` (API 31+). Never add a fallback to `createSpeechRecognizer`: it may send audio to a third party. The manifest's `<queries>` entry for `android.speech.RecognitionService` makes the service visible.
+- The recognizer owns the microphone. It ends at each pause, so it listens again until the button is released, and stops after `MAX_RECORDING_SECONDS`.
+- [`platform/speech/android/recognition.rs`](../packages/rune-app/src/platform/speech/android/recognition.rs) polls it through `VoiceAudio`, which delegates to `VoiceRecognizer`. The capture ends on `CaptureEvent::Heard`, and the words follow a transcription's path to the draft, without partial text.
+- The language is the app's selected locale, else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
 
 ## Remote-server windows
 
