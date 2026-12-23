@@ -210,6 +210,9 @@ test("remote windows need a choice between computers, and a window of this one c
   const own = await inspect({}, { sessionID: "ses_other" }) as { content: unknown }
   assert.match(String(own.content), /rune:fixture\/own\/main/)
   assert.doesNotMatch(String(own.content), /another computer/)
+  windows = Array.from({ length: 20 }, (_, index) => row(`pc-${index}`, "elsewhere", `PC ${index}`))
+  const many = await inspect({ targets: true }, { sessionID }) as { content: unknown }
+  assert.equal(JSON.parse(String(many.content)).targets.length, 20)
 })
 
 test("an uncertain restart only reconnects and cannot reuse the old pin", async t => {

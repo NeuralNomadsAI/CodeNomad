@@ -34,7 +34,7 @@ struct Attachment {
     backend: Backend,
     remote: bool,
     identity: Arc<HostIdentity>,
-    /// `true` cancels the commands in progress; dropping it only ends the polling.
+    /// `true` cancels the commands in progress; dropping it ends the polling after the current poll.
     stop: watch::Sender<bool>,
 }
 
@@ -94,28 +94,31 @@ pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity:
     attached.push(Attachment::start(backend, false, Arc::new(identity)));
 }
 
-/// Follows the window's connections to other computers' servers.
+/// Follows the window's connections to other computers' servers: the selected one, its home one and
+/// those of its project tabs. An unreachable server stays attached; one that needs a sign-in does not.
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) fn sync(s: &State) {
     if global().active_window().is_none() {
         return;
     }
-    let current = s
-        .screen
-        .launcher()
-        .filter(|launcher| !launcher.authentication_required)
-        .and_then(|launcher| launcher.connection.clone());
-    let projects = s
-        .workspace
-        .iter()
-        .flat_map(|ui| ui.browser_projects(s))
-        .map(|(_, backend)| backend);
+    let launcher = s.screen.launcher();
+    let selected = launcher.and_then(|launcher| launcher.connection.as_ref());
+    let home = launcher.and_then(|launcher| launcher.host());
+    let signed_out = [
+        selected.filter(|_| launcher.is_some_and(|launcher| launcher.authentication_required)),
+        home.filter(|_| s.direct_authentication.active()),
+    ];
+    let projects = s.workspace.iter().flat_map(|ui| ui.project_connections());
     let mut servers: Vec<Backend> = Vec::new();
-    for backend in current.into_iter().chain(projects) {
+    for backend in selected.into_iter().chain(home).chain(projects) {
         if (backend.client.relayed() || !is_loopback_http_url(&backend.base))
+            && !signed_out
+                .iter()
+                .flatten()
+                .any(|expired| expired.client.same_connection(&backend.client))
             && servers.iter().all(|known| known.base != backend.base)
         {
-            servers.push(backend);
+            servers.push(backend.clone());
         }
     }
     let mut attached = lock_recover(&ATTACHMENTS);
@@ -208,14 +211,17 @@ fn deadline_instant(deadline_ms: u64) -> Instant {
     Instant::now() + Duration::from_millis(remaining_ms)
 }
 
+/// `None` once the commands in progress are cancelled; a dropped sender lets `fut` finish.
 async fn race_stop<F: std::future::Future>(
     stop_rx: &mut watch::Receiver<bool>,
     fut: F,
 ) -> Option<F::Output> {
-    if *stop_rx.borrow() {
-        return None;
-    }
-    let mut stop_fut = std::pin::pin!(stop_rx.changed());
+    let mut stop_fut = std::pin::pin!(async {
+        let replaced = stop_rx.wait_for(|stop| *stop).await.is_err();
+        if replaced {
+            std::future::pending::<()>().await;
+        }
+    });
     let mut work_fut = std::pin::pin!(fut);
     std::future::poll_fn(|cx| {
         if stop_fut.as_mut().poll(cx).is_ready() {
@@ -240,6 +246,10 @@ async fn run_loop(
     let mut backoff = RETRY;
     let computer = remote.then(this_computer);
     loop {
+        // Replaced: the last poll's command has started and the successor receives the next ones.
+        if stop_rx.has_changed().is_err() {
+            return;
+        }
         let poll = next_developer_request(&backend, &identity.run_id, computer);
         let payload = match race_stop(&mut stop_rx, poll).await {
             None => return,
@@ -337,5 +347,30 @@ async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expir
         .is_err()
     {
         refuse(backend, id.to_owned(), UNSENT).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_attachment_finishes_its_poll_and_a_stopped_one_does_not() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let poll = |cancel: bool| {
+            let (stop, mut stopped) = watch::channel(false);
+            runtime.block_on(race_stop(&mut stopped, async move {
+                if cancel {
+                    stop.send(true).unwrap();
+                }
+                drop(stop);
+                tokio::task::yield_now().await;
+                "command"
+            }))
+        };
+        assert_eq!(poll(false), Some("command"));
+        assert_eq!(poll(true), None);
     }
 }

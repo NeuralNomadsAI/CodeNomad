@@ -120,7 +120,7 @@ async function probeBridge(registration: DiscoveredBridgeRegistration, sessionID
       ...(selector ? { purpose: "target", target: selector } : inventory ? { purpose: "targets" } : {}) },
     inventory ? INSPECTION_TIMEOUT_MS : PROBE_TIMEOUT_MS)
     const result = response.body.result as { available?: unknown; nativeIdentity?: unknown; runId?: unknown; windows?: unknown; windowId?: unknown; windowInstance?: unknown } | undefined
-    const windows = Array.isArray(result?.windows) ? result.windows.slice(0, 16).filter((item): item is DeveloperWindowCandidate =>
+    const windows = Array.isArray(result?.windows) ? result.windows.filter((item): item is DeveloperWindowCandidate =>
       item && typeof item.windowId === "string" && ["visible", "open", "elsewhere", "unknown"].includes(item.session)) : undefined
     return response.status === 200 && result?.available === true && typeof result.nativeIdentity === "string" && typeof result.runId === "string"
       ? { registration, nativeIdentity: result.nativeIdentity, runId: result.runId, windows,
