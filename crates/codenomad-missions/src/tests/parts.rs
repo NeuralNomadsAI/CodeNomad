@@ -234,6 +234,58 @@ fn a_scheduled_launch_starts_its_sub_missions_over() {
     assert_eq!(pass.number, 1);
 }
 
+/// A Mission that only keeps scheduled sub-Missions together never ends. It must stay active without paying for turns.
+#[test]
+fn a_mission_with_only_scheduled_sub_missions_is_left_alone() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    let child = NewMission {
+        parent: Some(mission.id.clone()),
+        ..Default::default()
+    };
+    let child = store.create(&child, 3).unwrap();
+    let calendar = |rules: Vec<Rule>| Edit {
+        calendar: Some(rules),
+        ..Default::default()
+    };
+    let hourly = calendar(vec![every_hour("hourly")]);
+    store.edit(&child.id, None, &hourly, 4).unwrap();
+    let turn = |store: &mut Store, now: i64| {
+        let stop = format!("s{now}");
+        let turn = store
+            .prepare_turn(&pass.id, &owed(&stop, "Continue"), now)
+            .unwrap();
+        store.confirm_turn(&turn.message, now).unwrap();
+    };
+    let work = |store: &mut Store, step: Step, now: i64| {
+        let key = step.key.clone();
+        store.change_plan(&mission.id, &[step], &[], now).unwrap();
+        key
+    };
+    assert!(!waits(&store, &mission.id));
+    turn(&mut store, 10);
+    assert!(waits(&store, &mission.id));
+
+    // New work wakes it, and its result earns one more turn.
+    let a = work(&mut store, task("a", &[]), 11);
+    assert!(!waits(&store, &mission.id));
+    let a = store.start_attempt(&pass.id, &a, None, None, 12).unwrap();
+    let done = ended(AttemptState::Succeeded, None);
+    store.settle(a.id, &done, 13).unwrap();
+    assert!(!waits(&store, &mission.id));
+    turn(&mut store, 14);
+    assert!(waits(&store, &mission.id));
+
+    // A step that a failure blocks is still the coordinator's to sort out.
+    let b = work(&mut store, task("b", &[]), 15);
+    work(&mut store, task("c", &["b"]), 15);
+    let b = store.start_attempt(&pass.id, &b, None, None, 16).unwrap();
+    let failed = ended(AttemptState::Failed, None);
+    store.settle(b.id, &failed, 17).unwrap();
+    turn(&mut store, 18);
+    assert!(!waits(&store, &mission.id));
+}
+
 #[test]
 fn a_mission_joins_and_leaves_a_plan() {
     let mut store = Store::in_memory().unwrap();

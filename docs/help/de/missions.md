@@ -70,7 +70,7 @@ Ist der automatische Start einer einmaligen Mission unbestätigt, wählen Sie vo
 
 ### Autonomie des Koordinators {#coordinator-goal}
 
-Missionen laufen ohne Rundenlimit, solange Aufgaben vorankommen. Der Koordinator wartet auf Berichte der Untermissionen und pausiert nach fünf Runden ohne Fortschritt. Über die Missionssteuerung fortsetzen.
+Missionen laufen ohne Rundenlimit, solange Aufgaben vorankommen. Der Koordinator wartet auf Berichte der Untermissionen und pausiert nach fünf Runden ohne Fortschritt. Über die Missionssteuerung fortsetzen. Eine Mission, der nur geplante Untermissionen bleiben, bleibt ohne neue Runden aktiv.
 
 ## Zeitplanung {#daily-schedules}
 

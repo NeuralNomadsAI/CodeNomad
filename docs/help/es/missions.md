@@ -70,7 +70,7 @@ Si el inicio automático de una Misión de una sola ejecución no se confirma, u
 
 ### Autonomía del coordinador {#coordinator-goal}
 
-Las misiones continúan sin límite de rondas mientras avanzan las tareas. El coordinador espera los informes de las submisiones y se pausa tras cinco rondas sin progreso. Usa los controles de la misión para reanudarla.
+Las misiones continúan sin límite de rondas mientras avanzan las tareas. El coordinador espera los informes de las submisiones y se pausa tras cinco rondas sin progreso. Usa los controles de la misión para reanudarla. Una misión a la que solo le quedan submisiones programadas sigue activa sin nuevas rondas.
 
 ## Programación {#daily-schedules}
 
