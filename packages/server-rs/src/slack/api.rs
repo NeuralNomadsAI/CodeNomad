@@ -339,12 +339,13 @@ pub async fn post_message(
     Ok(PostedMessage { channel, ts })
 }
 
-/// Updates an existing Slack message via `POST /api/chat.update` (clearing interactive buttons).
+/// Updates an existing Slack message via `POST /api/chat.update` with the given buttons, or none.
 pub async fn update_message(
     bot_token: &str,
     channel_id: &str,
     ts: &str,
     text: &str,
+    buttons: &[ActionButton],
     test_base: Option<&str>,
     cancel: &CancellationToken,
 ) -> Result<(), ApiError> {
@@ -352,7 +353,7 @@ pub async fn update_message(
         "channel": channel_id,
         "ts": ts,
         "text": text,
-        "blocks": [],
+        "blocks": if buttons.is_empty() { Vec::new() } else { build_choice_blocks(text, buttons) },
     });
     let _ = post_cancellable("chat.update", bot_token, Some(&body), test_base, cancel).await?;
     Ok(())

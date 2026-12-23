@@ -204,6 +204,7 @@ pub(super) struct TestHarness {
     pub(super) app: Shared,
     pub(super) tg: Arc<FakeTelegramState>,
     pub(super) oc: Arc<FakeOpenCode>,
+    pub(super) forms: Arc<direct::form_fixture::FakeForms>,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -276,6 +277,8 @@ pub(super) async fn setup(name: &str) -> TestHarness {
                 }
             }),
         );
+    let forms = Arc::new(direct::form_fixture::FakeForms::default());
+    let oc_router = oc_router.merge(forms.clone().routes());
     let oc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let oc_addr = oc_listener.local_addr().unwrap();
     let oc_server = tokio::spawn(async move {
@@ -291,6 +294,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
     let tg_edit = tg.clone();
     let tg_settings = tg.clone();
     let tg_topic = tg.clone();
+    let edited = forms.clone();
     let tg_router = Router::new()
         .route(
             "/{bot_segment}/setMySettings",
@@ -482,6 +486,13 @@ pub(super) async fn setup(name: &str) -> TestHarness {
             }),
         )
         .route(
+            "/{bot_segment}/editMessageText",
+            post(move |Json(body): Json<Value>| {
+                edited.edits.lock().unwrap().push(body);
+                async { Json(json!({ "ok": true, "result": true })) }
+            }),
+        )
+        .route(
             "/{bot_segment}/editMessageReplyMarkup",
             post(move |Path(_seg): Path<String>, Json(body): Json<Value>| {
                 let tg = tg_edit.clone();
@@ -551,7 +562,7 @@ pub(super) async fn setup(name: &str) -> TestHarness {
         temporary: None,
     });
 
-    TestHarness { app, tg, oc, servers: vec![oc_server, tg_server] }
+    TestHarness { app, tg, oc, forms, servers: vec![oc_server, tg_server] }
 }
 
 pub(super) async fn call_tg_route(

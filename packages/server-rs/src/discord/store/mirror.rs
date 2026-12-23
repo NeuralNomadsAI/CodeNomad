@@ -169,6 +169,14 @@ impl DiscordState {
         doc.mirrored_direct_ids.iter().any(|(t, m)| t == thread_id && m == message_id)
     }
 
+    /// The last message showing `message_id`.
+    pub(in crate::discord) fn mirrored_message(&self, thread_id: &str, message_id: &str) -> Option<MirroredMessage> {
+        let mut slot = self.store.lock().unwrap();
+        let doc = self.load_locked(&mut slot).ok()?;
+        let shows = |m: &&MirroredMessage| m.thread_id == thread_id && m.direct_message_id == message_id;
+        doc.mirrored_messages.iter().rev().find(shows).cloned()
+    }
+
     pub(in crate::discord) fn register_callback_tokens(
         &self,
         expected_epoch: u64,
