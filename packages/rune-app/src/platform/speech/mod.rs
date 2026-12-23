@@ -50,7 +50,7 @@ pub(crate) fn system_dictation() -> Option<SystemDictation> {
 }
 
 #[cfg(test)]
-thread_local! {
+std::thread_local! {
     static SYSTEM_DICTATION: std::cell::Cell<Option<SystemDictation>> = Default::default();
 }
 

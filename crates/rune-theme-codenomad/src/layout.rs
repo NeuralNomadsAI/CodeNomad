@@ -15,7 +15,8 @@ pub use dialogs::{
 pub(crate) use editor::shell_send_colors;
 pub use editor::{
     PopupMenuLook, composer_field_with_status, composer_input, editor_menu, field, hinted_field,
-    hinted_literal_field, hinted_textarea, input, literal_field, popup_menu_look, textarea,
+    hinted_literal_field, hinted_textarea, input, literal_field, popup_menu_look, prompt_textarea,
+    textarea,
 };
 pub use rune_kit::{ComboboxOption, ComboboxState};
 pub(crate) use scroll::{

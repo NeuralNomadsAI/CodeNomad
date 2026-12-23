@@ -189,7 +189,7 @@ pub(crate) fn shortcut_pressed(s: &mut State, event: &KeyEvent, tx: &mut Tx) {
         key: event.key.clone(),
     };
     let started = if system_engine(s) == Some(SystemDictation::VoiceTyping) {
-        voice_typing::press(s, VoiceHold::Shortcut)
+        voice_typing::arm(s, VoiceHold::Shortcut)
     } else {
         press(s, VoiceHold::Shortcut)
     };
