@@ -8,6 +8,8 @@ use super::model::{valid_mission_id, valid_thread_id, valid_token};
 use crate::Shared;
 
 const DEFINITION: &str = include_str!("../../../opencode-plugins/src/opencode/direct/tool.json");
+/// As memory: a longer result would not fit the frame of the link and would close it for every tool.
+const MAX_RESULT: usize = 512 * 1024;
 /// The checks and the words below: keep in step with `opencode/direct/desktop-plugin.ts`.
 const INVALID: &str = "Invalid direct message input. Use action 'publish' with text (and optional kind/title/label/choices/sourceRef/clientMessageId) or action 'read' (with optional threadId).";
 
@@ -25,17 +27,31 @@ pub async fn call(
     reaches: impl Future<Output = bool>,
 ) -> Result<String, String> {
     let (mode, command) = command(input)?;
+    let one_thread = command.get("threadId").is_some();
     let done = tokio::select! {
         biased;
         // Dropped before the message is written: a cancelled publication is not made.
-        _ = cancel.cancelled() => Err("Cancelled".to_owned()),
+        _ = cancel.cancelled() => return Err("Cancelled".to_owned()),
         done = run(app, session, mode, command, reaches) => done,
     };
-    done.map(|result| result.to_string()).map_err(|message| {
+    let mut result = done.map_err(|message| {
         format!(
             "Direct channel unavailable: {message}. Continuing without CodeNomad direct channel does not block session or Mission execution."
         )
-    })
+    })?;
+    let mut text = result.to_string();
+    if text.len() > MAX_RESULT && mode == "direct-publish" {
+        // Written already: an error would have the agent publish it again.
+        if let Some(thread) = result["thread"].as_object_mut() {
+            thread.remove("messages");
+        }
+        text = result.to_string();
+    }
+    match text.len() > MAX_RESULT {
+        false => Ok(text),
+        true if one_thread => Err("The direct result is too large: this thread is too long to read.".to_owned()),
+        true => Err("The direct result is too large. Read one thread by its threadId.".to_owned()),
+    }
 }
 
 async fn run(

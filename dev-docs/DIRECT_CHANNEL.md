@@ -16,7 +16,7 @@ Direct threads provide a short, human-facing messaging layer above raw session t
 
 ## The tool without the plugin
 
-The server gives `tools.codenomad.direct` itself over `client-mcp`, on the [link it shares with memory](AGENT_MEMORY.md#native-tool), with the plugin's definition ([`tool.json`](../packages/opencode-plugins/src/opencode/direct/tool.json)). [`direct/tool.rs`](../packages/server-rs/src/direct/tool.rs) repeats the plugin's input checks and words and calls the same `bridge`; a publication first passes the check a `direct-probe` answers. A call OpenCode cancels before the message is written writes nothing. While the plugin serves a folder, OpenCode keeps its registration. No setting turns Direct off.
+The server gives `tools.codenomad.direct` itself over `client-mcp`, on the [link it shares with memory](AGENT_MEMORY.md#native-tool), with the plugin's definition ([`tool.json`](../packages/opencode-plugins/src/opencode/direct/tool.json)). [`direct/tool.rs`](../packages/server-rs/src/direct/tool.rs) repeats the plugin's input checks and words and calls the same `bridge`; a publication first passes the check a `direct-probe` answers. A call OpenCode cancels before the message is written writes nothing. A result stays within 512 KiB: a longer read is refused, and a publication answers without the thread's earlier messages. While the plugin serves a folder, OpenCode keeps its registration. No setting turns Direct off.
 
 ## Why is a conversation missing from Direct?
 
