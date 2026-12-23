@@ -2,6 +2,7 @@
 use super::{
     inventory,
     v2_compat::truncate_utf16,
+    v2_compat_calendars::launch_count,
     v3_rpc::{call_rpc, valid_id},
 };
 use crate::{Error, Shared, error};
@@ -64,7 +65,7 @@ async fn summaries(State(app): State<Shared>, Path(wid): Path<String>) -> Result
         let mut same = true;
         while same && missions.len() < first.total {
             let (_, next) = inventory::page(&app, &wid, "summaries", missions.len()).await?;
-            same = next.order == first.order;
+            same = next.order == first.order && next.total == first.total;
             missions.extend(next.missions);
         }
         if same {
@@ -88,7 +89,7 @@ fn summary(mission: &Value) -> Value {
         // Whether a pass is open, paused or not, and how the latest ended one went.
         "open": mission["stopPending"] == true || runs.iter().any(|run| run["status"] == "running"),
         "lastOutcome": ended,
-        "passes": mission["launches"].as_u64().unwrap_or(runs.len() as u64),
+        "passes": launch_count(mission),
         "steps": mission["taskCount"],
         "sessionID": mission["sessionID"],
         "revision": mission["revision"],
@@ -209,7 +210,9 @@ mod tests {
         });
         assert_eq!(summary(&mission), expected);
         let mut draft = mission;
-        draft["runs"] = json!([]);
+        draft["runs"] = json!([{ "status": "skipped" }]);
+        draft["launches"] = Value::Null;
+        expected["passes"] = json!(0);
         expected["open"] = json!(false);
         expected["lastOutcome"] = Value::Null;
         assert_eq!(summary(&draft), expected);

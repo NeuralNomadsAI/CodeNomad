@@ -102,8 +102,13 @@ impl Bridge {
                 "document" => json!({"mission":mission}),
                 "update" => mission.clone(),
                 "inventory" => {
-                    let calendars = body["input"]["view"] == "calendars";
+                    let calendars = match body["input"]["view"].as_str() {
+                        Some("calendars") => true,
+                        Some("summaries") => false,
+                        view => panic!("unexpected view {view:?}"),
+                    };
                     let offset = body["input"]["offset"].as_u64().unwrap() as usize;
+                    assert!(!calendars || offset == 0);
                     let rows: Vec<_> = peers
                         .iter()
                         .chain([&mission])
