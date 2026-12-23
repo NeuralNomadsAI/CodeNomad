@@ -1,6 +1,6 @@
 //! What cleanup reads before it writes, as the plugin reads it: the preview of one answer
 //! (`preview`, `planner.ts`), the plan of a prune (`planPrune`) and the history a trim removes
-//! ([`trim`]). Read only.
+//! ([`trim`]), read only; then the writes behind [`gate`]: the technical prune ([`prune`]).
 //!
 //! No route calls it yet: they switch once the server also writes.
 #![cfg_attr(not(test), allow(dead_code))]
@@ -9,6 +9,9 @@ mod audit;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
+mod prune;
+#[cfg(test)]
+mod prune_tests;
 #[cfg(test)]
 mod tests;
 mod trim;

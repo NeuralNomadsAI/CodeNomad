@@ -1,0 +1,400 @@
+//! The technical prune (`transaction.ts`): removes tool and reasoning parts of one answer, or of
+//! many in short locks, and leaves the plugin's receipts.
+use super::{
+    super::{
+        media::BlobStorage,
+        search::Stored,
+        storage::{MAX_PARTS, detect_split_storage, verify_base_schema},
+        window_rows::{bytes_expr, parts_sql},
+    },
+    Selection, Source, Target, file_ref, gate, hex, mask_for_writing, plan, tool_items, unmask_lone_surrogates,
+};
+use rusqlite::{Connection, OptionalExtension, params, types::Value as Sql};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+/// `storageKey("pruning/receipt/")`: the plugin's own rows, so a retry is answered whichever of
+/// the two did the work.
+const RECEIPTS: &str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt/";
+/// One lock of a batch.
+const SLICE_BYTES: i64 = 16 * 1024 * 1024;
+const SLICE_TIME: Duration = Duration::from_millis(40);
+/// Lets a write OpenCode is waiting to make go between two locks.
+const BETWEEN_SLICES: Duration = Duration::from_millis(30);
+/// How long a batch leaves the lock free before it tries a slice that ran out of time once more.
+const BEFORE_RETRY: Duration = Duration::from_millis(500);
+
+/// What to remove from one answer.
+pub(super) struct Request<'a> {
+    pub(super) message: &'a str,
+    /// Revision of the content the user saw.
+    pub(super) revision: &'a str,
+    pub(super) selection: Selection<'a>,
+    /// Tool and reasoning parts a batch candidate expects.
+    pub(super) counts: (Option<usize>, Option<usize>),
+}
+
+/// A committed or refused prune, and the blob files it may have freed.
+pub(super) struct Applied {
+    pub(super) result: Value,
+    released: Vec<String>,
+}
+
+pub(super) fn blocked(reason: &str) -> Value {
+    json!({ "status": "blocked", "reason": reason })
+}
+
+/// The plugin's `prune` and `pruneAll` RPCs.
+pub(super) fn message(
+    conn: &Connection,
+    marker: &gate::Marker,
+    target: &Target<'_>,
+    blobs_dir: Option<&Path>,
+    request: &Request<'_>,
+) -> Value {
+    match gate::locked(conn, marker, target, |conn| apply(conn, target, blobs_dir, request)) {
+        Ok(applied) => {
+            reclaim(conn, blobs_dir, &applied.released);
+            applied.result
+        }
+        Err(reason) => blocked(reason),
+    }
+}
+
+/// `pruneBoundBatchMessages`: one result per request, in order.
+pub(super) fn batch(
+    conn: &Connection,
+    marker: &gate::Marker,
+    target: &Target<'_>,
+    blobs_dir: Option<&Path>,
+    requests: &[Request<'_>],
+) -> Vec<Value> {
+    let mut results = Vec::with_capacity(requests.len());
+    let mut retried = false;
+    while results.len() < requests.len() {
+        if !results.is_empty() {
+            std::thread::sleep(BETWEEN_SLICES);
+        }
+        let left = &requests[results.len()..];
+        let asked = Instant::now();
+        match gate::locked(conn, marker, target, |conn| slice(conn, target, blobs_dir, left)) {
+            Ok(applied) => {
+                retried = false;
+                let released: Vec<String> = applied.iter().flat_map(|one| one.released.clone()).collect();
+                results.extend(applied.into_iter().map(|one| one.result));
+                reclaim(conn, blobs_dir, &released);
+            }
+            // Out of time, so rolled back whole: once more, after OpenCode's turn.
+            Err(_) if !retried && asked.elapsed() >= gate::HELD => {
+                retried = true;
+                std::thread::sleep(BEFORE_RETRY);
+            }
+            Err(reason) => results.resize(requests.len(), blocked(reason)),
+        }
+    }
+    results
+}
+
+/// Whole messages under one lock, each behind a savepoint so that a refused one rolls back alone.
+pub(super) fn slice(
+    conn: &Connection,
+    target: &Target<'_>,
+    blobs_dir: Option<&Path>,
+    requests: &[Request<'_>],
+) -> Result<Vec<Applied>, &'static str> {
+    let bytes = if detect_split_storage(conn).map_err(|_| "unsupported_storage")? {
+        bytes_expr(true)
+    } else {
+        "octet_length(raw.data)".into()
+    };
+    let size = format!("SELECT {bytes} FROM session_message raw WHERE session_id=?1 AND id=?2");
+    let started = Instant::now();
+    let mut read = 0;
+    let mut done = Vec::new();
+    for request in requests {
+        conn.execute_batch("SAVEPOINT prune_item").map_err(gate::reason)?;
+        read += conn
+            .query_row(&size, params![target.session, request.message], |row| row.get::<_, i64>(0))
+            .optional()
+            .map_err(gate::reason)?
+            .unwrap_or(0);
+        let applied = apply(conn, target, blobs_dir, request);
+        if let Err(reason) = applied {
+            // Without its transaction, later messages would be written unfenced.
+            if conn.is_autocommit() {
+                return Err(reason);
+            }
+            conn.execute_batch("ROLLBACK TO SAVEPOINT prune_item").map_err(gate::reason)?;
+        }
+        conn.execute_batch("RELEASE SAVEPOINT prune_item").map_err(gate::reason)?;
+        done.push(applied.unwrap_or_else(|reason| Applied { result: blocked(reason), released: Vec::new() }));
+        if read >= SLICE_BYTES || started.elapsed() >= SLICE_TIME {
+            break;
+        }
+    }
+    Ok(done)
+}
+
+/// `canonicalContent` of the request, which names its receipt.
+fn receipt_key(session: &str, request: &Request<'_>) -> String {
+    let text = |value: &str| Value::from(value).to_string();
+    let (message, revision, session) = (text(request.message), text(request.revision), text(session));
+    let tail = format!("\"revision\":{revision},\"sessionID\":{session}}}");
+    let named = match &request.selection {
+        Selection::Indexes(indexes) => {
+            let mut indexes = indexes.to_vec();
+            indexes.sort_unstable();
+            format!("{{\"indexes\":{},\"messageID\":{message},{tail}", json!(indexes))
+        }
+        Selection::Only(only) => format!("{{\"messageID\":{message},\"only\":{},{tail}", text(only)),
+        Selection::All => format!("{{\"allTechnical\":true,\"messageID\":{message},{tail}"),
+    };
+    format!("{RECEIPTS}{}", hex(Sha256::digest(named.as_bytes()).as_slice()))
+}
+
+/// `applyPruneInTransaction`. `Err` is the `blocked` reason, and the caller rolls back.
+fn apply(
+    conn: &Connection,
+    target: &Target<'_>,
+    blobs_dir: Option<&Path>,
+    request: &Request<'_>,
+) -> Result<Applied, &'static str> {
+    let unsupported = "unsupported_storage";
+    let key = receipt_key(target.session, request);
+    let receipt: Option<Sql> = conn
+        .query_row("SELECT value FROM kv WHERE key=?1", [&key], |row| row.get(0))
+        .optional()
+        .map_err(gate::reason)?;
+    if let Some(Sql::Text(receipt)) = receipt {
+        let stored: Value = serde_json::from_str(&receipt).map_err(|_| unsupported)?;
+        let revision = stored["revision"].as_str().filter(|hash| super::super::media::is_hex64(hash));
+        let removed = stored["removedCount"].as_u64().filter(|count| *count > 0);
+        let (Some("pruned"), Some(revision), Some(removed)) = (stored["status"].as_str(), revision, removed) else {
+            return Err(unsupported);
+        };
+        if stored["messageID"].as_str() != Some(request.message) {
+            return Err(unsupported);
+        }
+        let result = json!({
+            "status": "pruned", "messageID": request.message, "revision": revision, "removedCount": removed
+        });
+        return Ok(Applied { result, released: Vec::new() });
+    }
+    verify_base_schema(conn).map_err(|_| unsupported)?;
+    let split = detect_split_storage(conn).map_err(|_| unsupported)?;
+    let never = || false;
+    let source = Source { conn, split, blobs_dir, cancelled: &never };
+    let planned = plan(&source, target, request.message, request.revision, &request.selection, request.counts)
+        .map_err(|_| unsupported)??;
+    let inline: String = conn
+        .query_row(
+            "SELECT data FROM session_message WHERE session_id=?1 AND id=?2",
+            params![target.session, request.message],
+            |row| row.get(0),
+        )
+        .map_err(|_| "conflict")?;
+    // Read before the parts go: only a message naming a blob has references to release.
+    let named = named_blobs(conn, split, target.session, request.message, &inline, &planned.indexes)?;
+    let in_parts = if split { remove_parts(conn, target.session, request.message, &planned.indexes)? } else { 0 };
+    let mut paths: Vec<usize> = planned.indexes.iter().filter_map(|index| index.checked_sub(in_parts)).collect();
+    paths.sort_unstable_by(|a, b| b.cmp(a));
+    // `json_remove` leaves what is kept as it is stored; later positions go first, so earlier ones
+    // hold.
+    let mut content = String::from("data");
+    for chunk in paths.chunks(500) {
+        let removed: String = chunk.iter().map(|at| format!(",'$.content[{at}]'")).collect();
+        content = format!("json_remove({content}{removed})");
+    }
+    if paths.is_empty() {
+        content = "json_remove(data)".into();
+    }
+    // Written even when only split parts went: it reindexes the message.
+    let changed = conn
+        .execute(
+            &format!("UPDATE session_message SET data={content} WHERE session_id=?1 AND id=?2 AND data=?3"),
+            params![target.session, request.message, inline],
+        )
+        .map_err(gate::reason)?;
+    if changed != 1 {
+        return Err("conflict");
+    }
+    let released = release(conn, blobs_dir, target.session, request.message, &named)?;
+    let result = json!({
+        "status": "pruned", "messageID": request.message, "revision": planned.revision,
+        "removedCount": planned.indexes.len()
+    });
+    // In the order the plugin writes them. Hashes, counts and IDs only, never removed content.
+    let receipt = format!(
+        "{{\"status\":\"pruned\",\"messageID\":{},\"revision\":\"{}\",\"removedCount\":{}}}",
+        Value::from(request.message),
+        planned.revision,
+        planned.indexes.len()
+    );
+    let now = jiff::Timestamp::now().as_millisecond();
+    let stored = conn
+        .execute("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?1,?2,?3,?3)", params![key, receipt, now])
+        .map_err(gate::reason)?;
+    // A trigger's RAISE(IGNORE) would drop the receipt silently; never commit without it.
+    if stored != 1 {
+        return Err(unsupported);
+    }
+    Ok(Applied { result, released })
+}
+
+/// The blobs only the removed parts name (`releaseDroppedMedia`).
+fn named_blobs(
+    conn: &Connection,
+    split: bool,
+    session: &str,
+    message: &str,
+    inline: &str,
+    removed: &[usize],
+) -> Result<Vec<String>, &'static str> {
+    let unsupported = "unsupported_storage";
+    let mut parts = if split { Some(conn.prepare(&parts_sql()).map_err(gate::reason)?) } else { None };
+    let never = || false;
+    let stored = Stored::read(parts.as_mut(), session, "assistant", message, inline, mask_for_writing, &never)
+        .map_err(|_| unsupported)?
+        .ok_or(unsupported)?;
+    let Some(mut data) = stored.value_within(conn, usize::MAX).map_err(|_| unsupported)? else {
+        return Err(unsupported);
+    };
+    let refs: HashSet<String> = tool_items(&mut data).filter_map(|item| file_ref(item)).map(|(hash, _)| hash).collect();
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let super::Js::Obj(entries) = &mut data
+        && let Some((_, super::Js::Arr(content))) = entries.iter_mut().find(|(key, _)| key == "content")
+    {
+        let removed: HashSet<usize> = removed.iter().copied().collect();
+        let mut at = 0;
+        content.retain(|_| {
+            at += 1;
+            !removed.contains(&(at - 1))
+        });
+    }
+    let mut kept = String::new();
+    data.stringify(&mut kept);
+    let kept = unmask_lone_surrogates(kept);
+    Ok(refs.into_iter().filter(|hash| !kept.contains(&format!("media:{hash}"))).collect())
+}
+
+/// Removes the split parts at `indexes`; the others keep their ordinals. Returns how many content
+/// positions the split parts took.
+fn remove_parts(conn: &Connection, session: &str, message: &str, indexes: &[usize]) -> Result<usize, &'static str> {
+    let ordinals = conn
+        .prepare("SELECT ordinal FROM session_part WHERE message_id=?1 AND session_id=?2 ORDER BY ordinal LIMIT ?3")
+        .and_then(|mut stmt| {
+            let rows = stmt.query_map(params![message, session, MAX_PARTS + 1], |row| row.get::<_, i64>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(gate::reason)?;
+    if ordinals.len() > MAX_PARTS as usize {
+        return Err("unsupported_storage");
+    }
+    let mut remove = conn
+        .prepare("DELETE FROM session_part WHERE message_id=?1 AND session_id=?2 AND ordinal=?3")
+        .map_err(gate::reason)?;
+    let selected: HashSet<usize> = indexes.iter().copied().collect();
+    for (_, ordinal) in ordinals.iter().enumerate().filter(|(index, _)| selected.contains(index)) {
+        if remove.execute(params![message, session, ordinal]).map_err(gate::reason)? != 1 {
+            return Err("unsupported_storage");
+        }
+    }
+    Ok(ordinals.len())
+}
+
+/// Drops the message's references to `hashes`, then the blobs nothing else keeps, as native
+/// `syncRefs` does. Returns the `blob_v2` hashes whose file may go after the commit.
+fn release(
+    conn: &Connection,
+    blobs_dir: Option<&Path>,
+    session: &str,
+    message: &str,
+    hashes: &[String],
+) -> Result<Vec<String>, &'static str> {
+    if hashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let never = || false;
+    let storage = BlobStorage::inspect(conn, blobs_dir, &never).map_err(|_| "unsupported_storage")?;
+    if storage.v2_unsupported || storage.legacy_unsupported || (storage.v2_blob && storage.blobs_dir.is_none()) {
+        return Err("unsupported_storage");
+    }
+    let run = |sql: &str, values: &[&str]| -> rusqlite::Result<Vec<String>> {
+        let mut stmt = conn.prepare(sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
+        let mut returned = Vec::new();
+        while let Some(row) = rows.next()? {
+            returned.push(row.get(0)?);
+        }
+        Ok(returned)
+    };
+    let mut released = Vec::new();
+    let done: rusqlite::Result<()> = (|| {
+        if storage.v2_blob && storage.v2_ref {
+            let mut unlinked = HashSet::new();
+            for hash in hashes {
+                unlinked.extend(run(
+                    "DELETE FROM blob_ref_v2 WHERE session_id=?1 AND message_id=?2 \
+                     AND blob_id IN (SELECT id FROM blob_v2 WHERE hash=?3) RETURNING blob_id",
+                    &[session, message, hash],
+                )?);
+            }
+            for id in &unlinked {
+                released.extend(run(
+                    "DELETE FROM blob_v2 WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref_v2 WHERE blob_id=?1) \
+                     RETURNING hash",
+                    &[id],
+                )?);
+            }
+        }
+        if storage.blob && storage.ref_table {
+            for hash in hashes {
+                run(
+                    "DELETE FROM blob_ref WHERE session_id=?1 AND message_id=?2 AND hash=?3",
+                    &[session, message, hash],
+                )?;
+                run("DELETE FROM blob WHERE hash=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref WHERE hash=?1)", &[hash])?;
+            }
+        }
+        Ok(())
+    })();
+    done.map_err(gate::reason)?;
+    Ok(released)
+}
+
+/// Deletes the files of blobs a committed write released, each under a brief lock and only while
+/// no row names it, as OpenCode's `BlobStore.reclaim` does. A failure leaves a file behind.
+fn reclaim(conn: &Connection, blobs_dir: Option<&Path>, hashes: &[String]) {
+    let never = || false;
+    if hashes.is_empty() {
+        return;
+    }
+    let Some(dir) = BlobStorage::inspect(conn, blobs_dir, &never).ok().and_then(|storage| storage.blobs_dir) else {
+        return;
+    };
+    for hash in hashes.iter().filter(|hash| super::super::media::is_hex64(hash)).collect::<HashSet<_>>() {
+        if conn.execute_batch("BEGIN IMMEDIATE").is_err() {
+            continue;
+        }
+        let kept = conn.query_row("SELECT 1 FROM blob_v2 WHERE hash=?1", [hash], |_| Ok(())).optional();
+        if matches!(kept, Ok(None)) {
+            let file = dir.join(hash);
+            // Stored blobs are read-only, which Windows does not delete.
+            #[cfg(windows)]
+            if let Ok(metadata) = std::fs::metadata(&file) {
+                let mut permissions = metadata.permissions();
+                permissions.set_readonly(false);
+                let _ = std::fs::set_permissions(&file, permissions);
+            }
+            let _ = std::fs::remove_file(file);
+        }
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+}

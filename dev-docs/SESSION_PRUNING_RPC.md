@@ -38,15 +38,6 @@ generic RPC access closed.
 - `claim-fence.ts`: native execution-claim and database-identity checks.
 - `service.ts`: database connection and a fresh `ctx.storage` challenge.
 - `plugin.ts`: native RPC registration and post-commit notifications.
-
-The server holds a read-only copy of `preview`, `planPrune` and the trim walk in
-`packages/server-rs/src/sessions/history/native/cleanup/`, which no route calls
-yet. Change both sides together; its expected values are the plugin's answers on
-`cleanup/fixture.sql`. `cleanup/gate.rs` is the server's only write path: it
-proves the database with a value written for that write and holds it and the
-`claim-fence.ts` checks under `BEGIN IMMEDIATE`. `cleanup/audited_*.sql` are the
-triggers and derived objects it accepts, generated from the plugin's
-`search-index.fixture.ts`.
 - `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file
   assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
   `assets` lists references from blob sizes and omits missing blobs. `assetRead`
@@ -62,6 +53,19 @@ triggers and derived objects it accepts, generated from the plugin's
   under `presence/readiness/` bounds each admission scan to 256 entries,
   including crash residues. Presence leases and other Locations retain their
   own capacity.
+
+The server holds its own `preview`, technical prune and trim walk in
+`packages/server-rs/src/sessions/history/native/cleanup/`, which no route calls
+yet. Change both sides together; the tests' expected values are the plugin's
+answers and written rows on `cleanup/fixture.sql`. `cleanup/gate.rs` is the
+server's only write path: it proves the database with a value written for that
+write and holds it and the `claim-fence.ts` checks under `BEGIN IMMEDIATE`.
+A write that has held the lock for a second is rolled back, and a batch tries
+that slice once more before refusing the rest.
+`cleanup/audited_*.sql` are the triggers and derived objects it accepts,
+generated from the plugin's `search-index.fixture.ts`. `cleanup/prune.rs` removes
+parts with `json_remove`, so kept parts keep their stored spelling, and writes
+the plugin's receipts.
 
 `packages/opencode-plugins/scripts/build-codenomad-plugin.mjs` builds the unified
 bundle into `dist/plugins/codenomad/plugin.mjs` within the plugin workspace.

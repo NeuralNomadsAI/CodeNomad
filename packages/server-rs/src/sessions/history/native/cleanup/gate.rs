@@ -24,7 +24,7 @@ const KEY: &str = "write";
 /// Waiting for OpenCode's lock blocks nobody; a longer one means it is busy.
 const BUSY: Duration = Duration::from_secs(1);
 /// How long a write may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
-const HELD: Duration = Duration::from_secs(1);
+pub(super) const HELD: Duration = Duration::from_secs(1);
 
 /// The value OpenCode stored for one write, and whether that OpenCode is still connected with its
 /// database file in place.
@@ -175,12 +175,13 @@ pub(super) struct Owner {
     pub(super) project: String,
 }
 
-/// Runs `job`, given the database and its blobs directory, on this daemon's database.
+/// Gives `job` this daemon's database, proven for one write. Whatever it writes to history goes
+/// through [`locked`] with the value and session given.
 pub(super) async fn write<T: Send + 'static>(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     owner: Owner,
-    job: impl FnOnce(&Connection, Option<&Path>) -> Result<T, &'static str> + Send + 'static,
+    job: impl FnOnce(&Connection, &Marker, &Target<'_>, Option<&Path>) -> T + Send + 'static,
 ) -> Result<T, &'static str> {
     // The key holds one value, kept until its transaction ends.
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -218,7 +219,7 @@ pub(super) async fn write<T: Send + 'static>(
         }
         let conn = opened(&path, &file_id, &endpoint_key, &marker)?;
         let target = Target { session: &owner.session, directory: &owner.directory, project: &owner.project };
-        locked(&conn, &marker, &target, |conn| job(conn, blobs_dir.as_deref()))
+        Ok(job(&conn, &marker, &target, blobs_dir.as_deref()))
     })
     .await
     .map_err(|_| "unavailable")?
