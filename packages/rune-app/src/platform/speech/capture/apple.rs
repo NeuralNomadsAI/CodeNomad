@@ -38,7 +38,11 @@ pub(super) fn start(
         let deadline = Instant::now()
             + Duration::from_secs(crate::platform::speech::wav::MAX_RECORDING_SECONDS as u64);
         while control() == Mode::Record && Instant::now() < deadline {
-            pcm.push(&input.read(Duration::from_millis(20))?);
+            match input.read(Duration::from_millis(20)) {
+                Ok(heard) => pcm.push(&heard),
+                // A phone call or an unplugged microphone keeps what was already said.
+                Err(error) => return pcm.finish().map_err(|_| error),
+            }
             if pcm.full() {
                 break;
             }
