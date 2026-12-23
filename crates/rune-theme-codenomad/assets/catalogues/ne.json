@@ -3403,7 +3403,6 @@
   "settings.usage.toolsNone": "कुनै होइन",
   "settings.usage.toolsSummary": "सारांश",
   "settings.usage.windowDays": "{count} दिन",
-  "settings.voice.android.unavailable": "Android एपमा आवाजसम्बन्धी सुविधाहरू उपलब्ध छैनन्।",
   "settings.voice.conversation.classic": "परम्परागत",
   "settings.voice.conversation.confirmationRequired": "सुरु गर्दा पुष्टि आवश्यक छ",
   "settings.voice.conversation.engine": "कुराकानी इन्जिन",

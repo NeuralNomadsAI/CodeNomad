@@ -3403,7 +3403,6 @@
   "settings.usage.toolsNone": "Keine",
   "settings.usage.toolsSummary": "Übersicht",
   "settings.usage.windowDays": "{count} Tage",
-  "settings.voice.android.unavailable": "Sprachfunktionen sind in der Android-App nicht verfügbar.",
   "settings.voice.conversation.classic": "Klassisch",
   "settings.voice.conversation.confirmationRequired": "Bestätigung beim Start erforderlich",
   "settings.voice.conversation.engine": "Gesprächs-Engine",

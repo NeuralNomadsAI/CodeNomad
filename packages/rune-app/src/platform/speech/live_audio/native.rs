@@ -11,11 +11,20 @@ use codenomad_host_process::audio::{
 };
 
 use super::super::CaptureError;
-#[cfg(target_os = "macos")]
-use super::macos::{OutputStreamCmd, stream_pcm16_mono_input, stream_pcm16_mono_output};
+#[cfg(not(target_os = "android"))]
+use super::echo::Echo;
 use super::{
-    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, echo::Echo, pcm16_rms, send_event,
-    zero_pcm_base64,
+    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, pcm16_rms, send_event, zero_pcm_base64,
+};
+#[cfg(target_os = "android")]
+use super::{
+    OutputStreamCmd,
+    android::{Echo, stream_pcm16_mono_input, stream_pcm16_mono_output},
+};
+#[cfg(target_os = "macos")]
+use super::{
+    OutputStreamCmd,
+    macos::{stream_pcm16_mono_input, stream_pcm16_mono_output},
 };
 
 pub(super) fn start(

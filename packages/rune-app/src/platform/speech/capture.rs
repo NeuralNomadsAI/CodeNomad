@@ -2,14 +2,18 @@
 //! Never simulates recording when hardware or permissions are absent.
 use codenomad_client::{Receiver, Wake};
 
+#[cfg(all(target_os = "android", not(test)))]
+mod android;
 #[cfg(all(target_os = "macos", not(test)))]
 mod macos;
-#[cfg(any(test, all(unix, not(mobile))))]
+#[cfg(any(test, all(unix, not(target_os = "ios"))))]
 mod pcm;
 #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
 #[allow(unsafe_code)]
 pub(crate) mod unix;
 
+#[cfg(all(target_os = "android", not(test)))]
+use android::{available as platform_microphone_available, start as platform_start_capture};
 #[cfg(all(target_os = "macos", not(test)))]
 use macos::{available as platform_microphone_available, start as platform_start_capture};
 #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
@@ -291,12 +295,12 @@ fn platform_start_capture(
     })
 }
 
-#[cfg(all(mobile, not(test)))]
+#[cfg(all(target_os = "ios", not(test)))]
 fn platform_microphone_available() -> bool {
     false
 }
 
-#[cfg(all(mobile, not(test)))]
+#[cfg(all(target_os = "ios", not(test)))]
 fn platform_start_capture(_: u32, _: usize, _: Wake) -> Result<CaptureHandle, CaptureError> {
     Err(CaptureError::Unavailable)
 }

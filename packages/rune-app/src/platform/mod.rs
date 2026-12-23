@@ -201,11 +201,11 @@ pub(crate) fn desktop_window_title() -> &'static str {
     }
 }
 
-/// The note a phone shows where voice is unavailable.
-pub(crate) const VOICE_UNAVAILABLE: &str = if cfg!(target_os = "android") {
-    "settings.voice.android.unavailable"
+/// What the app shows where it has no voice features.
+pub(crate) const VOICE_UNAVAILABLE: Option<&str> = if cfg!(target_os = "ios") {
+    Some("settings.voice.unavailable")
 } else {
-    "settings.voice.unavailable"
+    None
 };
 
 pub fn attachment_export_available() -> bool {

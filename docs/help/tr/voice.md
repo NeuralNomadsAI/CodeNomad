@@ -1,12 +1,12 @@
 # Dikte, oynatma ve sesli sohbet
 
-Ses özelliklerini masaüstünde veya desteklenen tarayıcıda kullanın. Android ve iPhone/iPad uygulamalarında bu özellikler yoktur.
+Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya Android uygulamasında kullanın. iPhone/iPad uygulamasında yoktur.
 
 ## Ses ayarlarını yapılandırın {#configure}
 
 **Ayarlar → Ses** bölümünü açın. Masaüstünde, kayıtlı uzak projelerde de yerel ayar penceresi açılır. Tarayıcıda ayarlar ana görünümdedir ve mikrofon kaydı güvenli bağlam gerektirir. **Dikte**, **Oynatma** ve **Sohbet** kartları durumlarını gösterir.
 
-1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı API’yi kullanır.
+1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı ve Android uygulaması API’yi kullanır.
 2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
 3. **Oynatma** kartı **Sağlayıcı** bilgisini gösterir. **Varsayılan ses**, **Oynatma modu** ve **Çıktı formatı** seçeneklerini ayarlayıp **Kaydet** düğmesine basın.
 
@@ -84,7 +84,7 @@ OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın ip
 
 ### Doğrudan içinden arama {#direct-call}
 
-**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Google veya OpenAI, oturum bilgileri yerine doğrudan ileti dizilerinizin başlıklarını ve mesajlarını alır. Android uygulaması arama sunmaz.
+**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Google veya OpenAI, oturum bilgileri yerine doğrudan ileti dizilerinizin başlıklarını ve mesajlarını alır. Android uygulamasında arama sırasında ekran açık kalır; telefonu kilitlemek veya başka bir uygulamaya geçmek aramayı duraklatır.
 
 ## Veri akışı ve gizlilik {#privacy}
 

@@ -3405,7 +3405,6 @@
   "settings.usage.toolsNone": "Aucun",
   "settings.usage.toolsSummary": "Résumé",
   "settings.usage.windowDays": "{count} jours",
-  "settings.voice.android.unavailable": "Les fonctions vocales sont indisponibles dans l’application Android.",
   "settings.voice.conversation.classic": "Classique",
   "settings.voice.conversation.confirmationRequired": "Confirmation requise au démarrage",
   "settings.voice.conversation.engine": "Moteur de conversation",

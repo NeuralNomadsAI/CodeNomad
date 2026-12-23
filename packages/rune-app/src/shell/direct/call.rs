@@ -159,10 +159,7 @@ fn start(s: &mut State, backend: &Backend, engine: LiveVoiceEngine) {
 }
 
 pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
-    if cfg!(mobile)
-        || active_backend(s).is_none()
-        || !platform::speech::live_audio::live_audio_available()
-    {
+    if active_backend(s).is_none() || !platform::speech::live_audio::live_audio_available() {
         return None;
     }
     let active = active(s);

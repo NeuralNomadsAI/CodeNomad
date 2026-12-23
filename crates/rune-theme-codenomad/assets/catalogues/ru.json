@@ -3407,7 +3407,6 @@
   "settings.usage.toolsNone": "Нет",
   "settings.usage.toolsSummary": "Сводка",
   "settings.usage.windowDays": "{count} дн.",
-  "settings.voice.android.unavailable": "Голосовые функции недоступны в приложении для Android.",
   "settings.voice.conversation.classic": "Классический",
   "settings.voice.conversation.confirmationRequired": "Требуется подтверждение при запуске",
   "settings.voice.conversation.engine": "Движок разговора",

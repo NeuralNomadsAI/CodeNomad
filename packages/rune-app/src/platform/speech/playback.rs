@@ -1,4 +1,5 @@
-//! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, Unix native players).
+//! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, Android
+//! `AudioTrack`, Unix native players).
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -25,7 +26,7 @@ pub(crate) fn synthesize(
     mode: SpeechPlaybackMode,
     wake: Wake,
 ) -> (Sender<()>, Replies) {
-    // Native players require WAV on Unix and WAV or MP3 on Windows.
+    // Native players require WAV on Unix, Android included, and WAV or MP3 on Windows.
     let format = if cfg!(all(unix, not(target_arch = "wasm32")))
         || cfg!(target_os = "windows")
             && matches!(format, SpeechTtsFormat::Opus | SpeechTtsFormat::Aac)
@@ -425,12 +426,70 @@ fn platform_play_audio(
     })
 }
 
-#[cfg(all(mobile, not(test)))]
+#[cfg(all(target_os = "android", not(test)))]
+use super::android::available as platform_playback_available;
+
+#[cfg(target_os = "android")]
+fn platform_play_audio(bytes: Vec<u8>, _: String, wake: Wake) -> Result<PlaybackHandle, ()> {
+    use super::live_audio::OutputStreamCmd;
+    use std::{
+        cell::Cell,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    let wav = super::wav::parse_pcm16_wav(&bytes).ok_or(())?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let worker_stopped = stopped.clone();
+    let (tx, rx) = bounded(1);
+    std::thread::Builder::new()
+        .name("rune-tts-playback".into())
+        .spawn(move || {
+            // The first channel is enough for a voice.
+            let frame = usize::from(wav.channels) * 2;
+            let pcm = wav.pcm.chunks_exact(frame).flat_map(|f| [f[0], f[1]]);
+            let mut pcm = Some(pcm.collect());
+            let finished = Cell::new(false);
+            let played = super::android::stream_output(
+                wav.sample_rate,
+                false,
+                || {
+                    if finished.get()
+                        || worker_stopped.load(Ordering::Acquire)
+                        || super::is_shutting_down()
+                    {
+                        return OutputStreamCmd::Close;
+                    }
+                    pcm.take()
+                        .map_or(OutputStreamCmd::Idle, OutputStreamCmd::Chunk)
+                },
+                |playing| finished.set(!playing),
+                |_| {},
+            );
+            let _ = tx.try_send(match played {
+                Ok(()) => PlaybackOutcome::Finished,
+                Err(_) => PlaybackOutcome::Failed,
+            });
+            wake();
+        })
+        .map_err(|_| ())?;
+
+    Ok(PlaybackHandle {
+        done: rx,
+        stop_fn: Some(Box::new(move || {
+            stopped.store(true, Ordering::Release);
+        })),
+    })
+}
+
+#[cfg(all(target_os = "ios", not(test)))]
 fn platform_playback_available() -> bool {
     false
 }
 
-#[cfg(mobile)]
+#[cfg(target_os = "ios")]
 fn platform_play_audio(_: Vec<u8>, _: String, _: Wake) -> Result<PlaybackHandle, ()> {
     Err(())
 }

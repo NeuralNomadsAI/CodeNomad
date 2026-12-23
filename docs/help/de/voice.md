@@ -1,12 +1,12 @@
 # Diktat, Wiedergabe und Sprachgespräch
 
-Sprachfunktionen stehen auf dem Desktop und in unterstützten Browsern zur Verfügung. Die Android- und iPhone/iPad-Apps bieten sie nicht.
+Sprachfunktionen stehen auf dem Desktop, in unterstützten Browsern und in der Android-App zur Verfügung. Die iPhone/iPad-App hat keine.
 
 ## Sprache einrichten {#configure}
 
 Öffnen Sie **Einstellungen → Sprache**. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext. **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
 
-1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser verwenden die API.
+1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser und die Android-App verwenden die API.
 2. Öffnen Sie für API-Diktat und Wiedergabe **API-Zugangsdaten** auf einer der beiden Karten. Geben Sie den **API-Schlüssel** und optional **Basis-URL**, **Transkriptionsmodell** und **Sprachmodell (TTS)** ein. Für verschiedene Dienste aktivieren Sie **Getrennte Anbieter für Ein- und Ausgabe**, füllen deren Felder aus und wählen **Speichern**.
 3. **Wiedergabe** zeigt den **Anbieter**. Stellen Sie **Standardstimme**, **Wiedergabemodus** und **Ausgabeformat** ein und wählen Sie **Speichern**.
 
@@ -84,7 +84,7 @@ Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert d
 
 ### Anruf aus Direkt {#direct-call}
 
-Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent sagt Ihnen, was wartet, kündigt neue Nachrichten an, ohne Sie zu unterbrechen, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Er kann auch das Frageformular eines Agenten ausfüllen: Er stellt die Fragen einzeln und sendet Ihre Auswahl, sobald Sie sie bestätigt haben. Google oder OpenAI erhält statt der Sitzungsdaten die Titel und Nachrichten Ihrer Direkt-Threads. Die Android-App bietet keine Anrufe.
+Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent sagt Ihnen, was wartet, kündigt neue Nachrichten an, ohne Sie zu unterbrechen, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Er kann auch das Frageformular eines Agenten ausfüllen: Er stellt die Fragen einzeln und sendet Ihre Auswahl, sobald Sie sie bestätigt haben. Google oder OpenAI erhält statt der Sitzungsdaten die Titel und Nachrichten Ihrer Direkt-Threads. In der Android-App bleibt der Bildschirm während eines Anrufs an; das Sperren des Telefons oder der Wechsel zu einer anderen App unterbricht ihn.
 
 ## Datenfluss und Datenschutz {#privacy}
 

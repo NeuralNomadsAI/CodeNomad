@@ -1,12 +1,12 @@
 # Dictation, playback and voice conversation
 
-Use voice features in a desktop client or supported browser. The Android and iPhone/iPad apps omit them.
+Use voice features in a desktop client, a supported browser or the Android app. The iPhone/iPad app has none.
 
 ## Set up Voice {#configure}
 
 Open **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context. The **Dictation**, **Playback** and **Conversation** cards each show their status.
 
-1. In the desktop **Settings** window, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients use the API.
+1. In the desktop **Settings** window, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients and the Android app use the API.
 2. For API dictation and playback, open **API credentials** from either card. Enter the **API key** and optionally set the **Base URL**, **Transcription model** and **Speech model**. If the two directions need different services, enable **Separate providers for input and output**, fill their fields, then **Save**.
 3. **Playback** shows the **Provider**. Set **Default voice**, **Playback mode** and **Output format**, then **Save**.
 
@@ -84,7 +84,7 @@ With OpenAI Realtime, **Interrupt reply** stops playback and requests cancellati
 
 ### Call from Direct {#direct-call}
 
-In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant tells you what is waiting, announces new messages as they arrive without cutting you off, and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Classic** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. It can also fill in an agent's question form: it asks the questions one by one, then sends your choices once you confirm them. Google or OpenAI receives the titles and messages of your Direct threads instead of the session details. The Android app does not offer calls.
+In **Direct**, choose **Start a voice call** to go through your threads by voice: the assistant tells you what is waiting, announces new messages as they arrive without cutting you off, and sends the answers you dictate, without on-screen confirmation. The call uses the engine selected in **Conversation**, or the provider that has an API key when **Classic** is selected. It continues when you change tab or close **Direct**, until you choose **End the call** or a limit above is reached. It can also fill in an agent's question form: it asks the questions one by one, then sends your choices once you confirm them. Google or OpenAI receives the titles and messages of your Direct threads instead of the session details. In the Android app, the screen stays on during a call; locking the phone or switching to another app pauses it.
 
 ## Data flow and privacy {#privacy}
 
