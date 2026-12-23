@@ -265,23 +265,95 @@ async fn cleanup_locked_async(guard: Option<&appimage_stage::StageGuard>, active
     let _ = (guard, active_command);
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum InstalledEntry {
+    Absent,
+    Owned { target: Option<std::path::PathBuf> },
+}
+
+impl InstalledEntry {
+    pub(super) fn is_owned(&self) -> bool {
+        matches!(self, Self::Owned { .. })
+    }
+}
+
 trait LoginOwner {
-    async fn is_installed(&self) -> Result<bool, Failure>;
+    async fn entry(&self) -> Result<InstalledEntry, Failure>;
+    async fn is_installed(&self) -> Result<bool, Failure> {
+        Ok(self.entry().await?.is_owned())
+    }
     async fn install_launch(&self, launch: &Launch) -> Result<(), Failure>;
     async fn remove_owned(&self) -> Result<(), Failure>;
+}
+
+fn normalized_exe_path(path: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(canon) = dunce::canonicalize(path) {
+        return canon;
+    }
+    let mut out = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn same_exe_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let a = normalized_exe_path(a);
+    let b = normalized_exe_path(b);
+    if cfg!(windows) {
+        a.to_string_lossy().replace('/', "\\").to_lowercase() == b.to_string_lossy().replace('/', "\\").to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+fn should_refresh_target(
+    entry_target: Option<&std::path::Path>,
+    current_exe: &std::path::Path,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] appdir: Option<&std::ffi::OsStr>,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] xdg: Option<&std::ffi::OsStr>,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] home: Option<&std::ffi::OsStr>,
+) -> bool {
+    let Some(target) = entry_target else {
+        return false;
+    };
+    if same_exe_path(target, current_exe) {
+        return true;
+    }
+    if matches!(std::fs::metadata(target), Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    if appimage_stage::replaces_per_user_copy(target, current_exe, appdir, xdg, home) {
+        return true;
+    }
+    false
 }
 
 async fn refresh_server_locked<O: LoginOwner, F: std::future::Future<Output = Result<Launch, Failure>>>(
     server: &O,
     recheck: bool,
+    owns_target: &impl Fn(Option<&std::path::Path>) -> bool,
     build_launch: impl FnOnce() -> F,
 ) -> Option<Launch> {
-    if recheck && server.is_installed().await != Ok(true) {
-        return None;
+    if recheck {
+        let Ok(InstalledEntry::Owned { target }) = server.entry().await else { return None };
+        if !owns_target(target.as_deref()) {
+            return None;
+        }
     }
     let launch = build_launch().await.ok()?;
-    if recheck && server.is_installed().await != Ok(true) {
-        return None;
+    if recheck {
+        let Ok(InstalledEntry::Owned { target }) = server.entry().await else { return None };
+        if !owns_target(target.as_deref()) {
+            return None;
+        }
     }
     server.install_launch(&launch).await.ok().map(|()| launch)
 }
@@ -344,18 +416,32 @@ async fn refresh_desktop_daemon<
     server: &O,
     legacy: Option<&O>,
     recheck: bool,
+    owns_target: impl Fn(Option<&std::path::Path>) -> bool,
     acquire_guard: impl FnOnce() -> AG,
     build_launch: impl FnOnce(&G) -> BL,
     cleanup: impl FnOnce(G, String) -> CL,
 ) {
-    let server_on = server.is_installed().await == Ok(true);
+    let server_entry = match server.entry().await {
+        Ok(entry) => entry,
+        Err(_) => return,
+    };
+    let server_on = match server_entry {
+        InstalledEntry::Owned { target } => {
+            if !owns_target(target.as_deref()) {
+                return;
+            }
+            true
+        }
+        InstalledEntry::Absent => false,
+    };
     let legacy_on = if !server_on && let Some(leg) = legacy { leg.is_installed().await == Ok(true) } else { false };
     if !server_on && !legacy_on {
         return;
     }
     let Ok(stage_guard) = acquire_guard().await else { return };
     if server_on {
-        if let Some(launch) = refresh_server_locked(server, recheck, || build_launch(&stage_guard)).await {
+        if let Some(launch) = refresh_server_locked(server, recheck, &owns_target, || build_launch(&stage_guard)).await
+        {
             cleanup(stage_guard, launch.command).await;
             if let Some(legacy) = legacy
                 && legacy.is_installed().await == Ok(true)
@@ -494,11 +580,18 @@ pub(crate) fn refresh(app: &Shared) {
         let Some(server) = host_owner(SERVER_SPEC) else { return };
         tokio::spawn(async move {
             let _guard = SERIAL.clone().lock_owned().await;
+            let Ok(current_exe) = std::env::current_exe() else { return };
+            let appdir = std::env::var_os("APPDIR");
+            let xdg = std::env::var_os("XDG_DATA_HOME");
+            let home = std::env::var_os("HOME");
             let legacy = host_owner(OPENCODE_SPEC);
             refresh_desktop_daemon(
                 &server,
                 legacy.as_ref(),
                 cfg!(target_os = "linux"),
+                |target| {
+                    should_refresh_target(target, &current_exe, appdir.as_deref(), xdg.as_deref(), home.as_deref())
+                },
                 || acquire_stage_guard_async(appimage_stage::GuardMode::Opportunistic),
                 |g| server_launch_locked_async(g.as_ref()),
                 |g, cmd| async move {

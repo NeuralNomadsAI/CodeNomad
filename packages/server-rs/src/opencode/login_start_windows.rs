@@ -1,4 +1,4 @@
-use super::{Failure, Launch, Spec, command, install_file};
+use super::{Failure, InstalledEntry, Launch, Spec, command, install_file};
 use base64::Engine;
 use std::path::{Path, PathBuf};
 
@@ -78,7 +78,7 @@ impl Owner {
         command(cmd, 30).await
     }
 
-    async fn state(&self, effect: &str) -> Result<&'static str, Failure> {
+    async fn state(&self, effect: &str) -> Result<TaskState, Failure> {
         let task_name = self.spec.task_name;
         let description = self.spec.description;
         let script = format!(
@@ -87,24 +87,43 @@ impl Owner {
                 catch {{ if ($_.CategoryInfo.Category -ne 'ObjectNotFound') {{ throw }}; return 'absent' }}
                 if ($t.Description -cne '{description}') {{ return 'foreign' }}
                 if (!$t.Settings.Enabled -or [string]$t.State -eq 'Disabled') {{ return 'disabled' }}
-                'owned'
+                $a=''; if ($t.Actions -and $t.Actions.Count -gt 0 -and $null -ne $t.Actions[0].Arguments) {{ $a=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$t.Actions[0].Arguments)) }}
+                \"owned $a\"
             }};{effect}State"
         );
-        match self.powershell(&script).await?.as_str() {
-            "owned" => Ok("owned"),
-            "disabled" => Ok("disabled"),
-            "absent" => Ok("absent"),
-            "foreign" => Ok("foreign"),
+        let raw = self.powershell(&script).await?;
+        if let Some(rest) = raw.strip_prefix("owned")
+            && (rest.is_empty() || rest.starts_with(' '))
+        {
+            let encoded = rest.trim();
+            let target = (!encoded.is_empty())
+                .then(|| base64::engine::general_purpose::STANDARD.decode(encoded).ok())
+                .flatten()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|args| parse_task_target(&args, self.spec.supervise));
+            return Ok(TaskState::Owned { target });
+        }
+        match raw.as_str() {
+            "disabled" => Ok(TaskState::Disabled),
+            "absent" => Ok(TaskState::Absent),
+            "foreign" => Ok(TaskState::Foreign),
             _ => Err(Failure::Failed),
         }
     }
 
+    pub async fn entry(&self) -> Result<InstalledEntry, Failure> {
+        match self.state("").await? {
+            TaskState::Owned { target } => Ok(InstalledEntry::Owned { target }),
+            TaskState::Disabled | TaskState::Absent | TaskState::Foreign => Ok(InstalledEntry::Absent),
+        }
+    }
+
     pub async fn installed(&self) -> Result<bool, Failure> {
-        Ok(self.state("").await? == "owned")
+        Ok(self.entry().await?.is_owned())
     }
 
     pub async fn install(&self, launch: &Launch) -> Result<(), Failure> {
-        if self.state("").await? == "foreign" {
+        if matches!(self.state("").await?, TaskState::Foreign) {
             return Err(Failure::Failed);
         }
         let sid = self.powershell("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value").await?;
@@ -117,7 +136,7 @@ impl Owner {
             "if ((State) -eq 'foreign') {{ 'foreign'; exit 0 }};Register-ScheduledTask -TaskPath '\\' -TaskName '{task_name}' -Xml {} -Force | Out-Null;",
             literal(&xml)
         );
-        if self.state(&effect).await? != "owned" {
+        if !matches!(self.state(&effect).await?, TaskState::Owned { .. }) {
             return Err(Failure::Failed);
         }
         Ok(())
@@ -126,22 +145,29 @@ impl Owner {
     pub async fn remove(&self) -> Result<(), Failure> {
         let task_name = self.spec.task_name;
         let effect = format!(
-            "if ((State) -in 'owned','disabled') {{ Unregister-ScheduledTask -TaskPath '\\' -TaskName '{task_name}' -Confirm:$false }};"
+            "$s=State; if ($s -eq 'disabled' -or $s -like 'owned*') {{ Unregister-ScheduledTask -TaskPath '\\' -TaskName '{task_name}' -Confirm:$false }};"
         );
         match self.state(&effect).await? {
-            "owned" | "disabled" => Err(Failure::Failed),
-            "absent" => {
+            TaskState::Owned { .. } | TaskState::Disabled => Err(Failure::Failed),
+            TaskState::Absent => {
                 let _ = std::fs::remove_file(&self.launcher);
                 Ok(())
             }
-            _ => Ok(()),
+            TaskState::Foreign => Ok(()),
         }
     }
 }
 
+enum TaskState {
+    Owned { target: Option<PathBuf> },
+    Disabled,
+    Absent,
+    Foreign,
+}
+
 impl super::LoginOwner for Owner {
-    async fn is_installed(&self) -> Result<bool, Failure> {
-        self.installed().await
+    async fn entry(&self) -> Result<InstalledEntry, Failure> {
+        self.entry().await
     }
 
     async fn install_launch(&self, launch: &Launch) -> Result<(), Failure> {
@@ -151,6 +177,61 @@ impl super::LoginOwner for Owner {
     async fn remove_owned(&self) -> Result<(), Failure> {
         self.remove().await
     }
+}
+
+fn split_windows_args(input: &str) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut chars = input.chars().peekable();
+    loop {
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+        if chars.peek().is_none() {
+            return Some(args);
+        }
+        let mut token = String::new();
+        let mut in_quotes = false;
+        while let Some(ch) = chars.next() {
+            match ch {
+                c if !in_quotes && c.is_whitespace() => break,
+                '\\' => {
+                    let mut slashes = 1usize;
+                    while chars.peek() == Some(&'\\') {
+                        chars.next();
+                        slashes += 1;
+                    }
+                    if chars.peek() == Some(&'"') {
+                        token.extend(std::iter::repeat_n('\\', slashes / 2));
+                        if slashes % 2 == 1 {
+                            chars.next();
+                            token.push('"');
+                        }
+                    } else {
+                        token.extend(std::iter::repeat_n('\\', slashes));
+                    }
+                }
+                '"' => in_quotes = !in_quotes,
+                other => token.push(other),
+            }
+        }
+        if in_quotes {
+            return None;
+        }
+        args.push(token);
+    }
+}
+
+fn parse_task_target(arguments: &str, supervise: bool) -> Option<PathBuf> {
+    let args = split_windows_args(arguments)?;
+    let target = if supervise {
+        (args.first().map(String::as_str) == Some("--supervise") && args.get(1).map(String::as_str) == Some("--"))
+            .then(|| args.get(2))
+            .flatten()?
+    } else {
+        (args.first().map(String::as_str) == Some("--")).then(|| args.get(1)).flatten()?
+    };
+    let path = PathBuf::from(target);
+    (!target.is_empty() && path.is_absolute()).then_some(path)
 }
 
 fn literal(text: &str) -> String {
@@ -280,6 +361,62 @@ fn server_task_uses_supervised_launcher_and_desktop_daemon_flags() {
     .unwrap();
     assert!(artifact.contains("<Description>CodeNomad: start CodeNomad server at login</Description>"));
     assert!(artifact.contains(r#"--supervise -- &quot;C:\Program Files\CodeNomad\codenomad-rs.exe&quot; serve --desktop-daemon --host-from-config --start-opencode-on-boot"#));
+}
+
+#[test]
+fn task_target_parser_handles_spaces_quotes_and_accents() {
+    for raw in [
+        r"C:\CodeNomad\codenomad-rs.exe",
+        r"C:\Program Files\Café Nomad\v2\codenomad-rs.exe",
+        r#"C:\Users\Élodie\dir with "quotes"\codenomad-rs.exe"#,
+    ] {
+        let launch = super::server_launch_for(raw);
+        let args = ["--supervise", "--"]
+            .into_iter()
+            .chain(std::iter::once(launch.command.as_str()))
+            .chain(launch.args.iter().map(String::as_str))
+            .map(argument)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(parse_task_target(&args, true).as_deref(), Some(Path::new(raw)));
+        assert_eq!(parse_task_target(&format!("  {args}  "), true).as_deref(), Some(Path::new(raw)));
+    }
+    assert_eq!(parse_task_target(r#"--supervise -- "unterminated"#, true), None);
+    assert_eq!(parse_task_target(r#"--wrong-prefix C:\CodeNomad\codenomad-rs.exe"#, true), None);
+    assert_eq!(parse_task_target(r#"--supervise -- relative\codenomad-rs.exe"#, true), None);
+    assert_eq!(parse_task_target("   ", true), None);
+}
+
+#[tokio::test]
+async fn task_entry_reads_target_with_spaces_and_accents_in_single_probe() {
+    let Some(root) = crate::opencode::regression_daemon::sandbox().await else { return };
+    let mut owner = Owner::host_for(super::SERVER_SPEC).unwrap();
+    owner.modules = root.join("Modules");
+    let module = owner.modules.join("ScheduledTasks");
+    std::fs::create_dir_all(&module).unwrap();
+    std::fs::write(module.join("ScheduledTasks.psd1"), "@{RootModule='fake.psm1'; ModuleVersion='1.0'}").unwrap();
+    let expected = r"C:\Program Files\Café Nomad\codenomad-rs.exe";
+    let args = format!(r#"--supervise -- "{expected}" serve --desktop-daemon"#);
+    let desc = super::SERVER_SPEC.description;
+    // Windows PowerShell 5.1 reads UTF-8 module files reliably with a BOM.
+    std::fs::write(
+        module.join("fake.psm1"),
+        format!(
+            "\u{feff}function Get-ScheduledTask {{
+                param($TaskPath,$TaskName,$ErrorAction)
+                [pscustomobject]@{{
+                    Description={desc_lit};
+                    State='Ready';
+                    Settings=@{{Enabled=$true}};
+                    Actions=@([pscustomobject]@{{ Arguments={args_lit} }})
+                }}
+            }}",
+            desc_lit = literal(desc),
+            args_lit = literal(&args),
+        ),
+    )
+    .unwrap();
+    assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: Some(PathBuf::from(expected)) });
 }
 
 #[test]

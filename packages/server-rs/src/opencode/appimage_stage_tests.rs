@@ -316,6 +316,25 @@ fn lock_selection_covers_staged_exe_without_appdir_and_existing_server_root() {
 
     // Staged server running without APPDIR takes the lock.
     assert!(is_staged_exe(&staged, Some(xdg.as_os_str()), None));
+    assert!(is_per_user_appimage_copy(&staged, Some(xdg.as_os_str()), None));
+    assert!(!is_per_user_appimage_copy(&pkg_exe, Some(xdg.as_os_str()), None));
+    let legacy_bin = xdg.join("CodeNomad").join("bin").join(SERVER_BIN_NAME);
+    fs::create_dir_all(legacy_bin.parent().unwrap()).unwrap();
+    fs::write(&legacy_bin, b"old-appimage").unwrap();
+    assert!(is_per_user_appimage_copy(&legacy_bin, Some(xdg.as_os_str()), None));
+    // An AppImage update, another copy and a package install take a copy's entry over; a dev build does not.
+    let replaces = |target: &Path, exe: &Path, appdir: Option<&OsStr>| {
+        replaces_per_user_copy(target, exe, appdir, Some(xdg.as_os_str()), None)
+    };
+    let mount = Path::new("/tmp/.mount_new/usr/bin/codenomad-rs");
+    for copy in [&staged, &legacy_bin] {
+        assert!(replaces(copy, mount, None));
+        assert!(replaces(copy, &staged, None));
+        assert!(replaces(copy, Path::new("/usr/bin/codenomad-rs"), None));
+        assert!(replaces(copy, Path::new("/opt/CodeNomad/codenomad-rs"), None));
+        assert!(!replaces(copy, &root.join("target").join("debug").join(SERVER_BIN_NAME), None));
+    }
+    assert!(!replaces(&pkg_exe, mount, None));
     assert!(needs_stage_lock(&staged, None, Some(xdg.as_os_str()), None));
     // Package install moving away from AppImage takes the lock because CodeNomad/server exists.
     assert!(needs_stage_lock(&pkg_exe, None, Some(xdg.as_os_str()), None));
