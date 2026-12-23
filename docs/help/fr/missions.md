@@ -144,7 +144,7 @@ Retirer une tâche conserve son historique.
 
 ### Questions et décisions {#questions}
 
-Le coordinateur est invité à résoudre ce qu’il peut et à solliciter seulement les décisions, consentements ou identifiants qui restent nécessaires. Répondez dans le dock d’interruption. Sélectionnez une tâche de décision pour lire son résultat et le **Résumé**, ainsi que les **Prochaines étapes recommandées** et les **Preuves** si elles sont fournies. Une tâche terminée sans rapport actuel affiche **Terminée** et, si elle existe, une **Note du coordinateur**. Les [Scénarios](playbooks.md) détaillent ces modalités.
+Le coordinateur est invité à trancher lui-même les questions et à consigner ses choix. Il peut vous interroger une fois avant la première tâche d’une mission ponctuelle, puis seulement si votre objectif ou vos **Notes** le demandent. Répondez dans le dock d’interruption. Sélectionnez une tâche de décision pour lire son résultat et le **Résumé**, ainsi que les **Prochaines étapes recommandées** et les **Preuves** si elles sont fournies. Une tâche terminée sans rapport actuel affiche **Terminée** et, si elle existe, une **Note du coordinateur**. Les [Scénarios](playbooks.md) détaillent ces modalités.
 
 ### Avancement et résumé {#briefings}
 

@@ -144,7 +144,7 @@ Geri çekilen işin geçmişi tutulur.
 
 ### Sorular ve kararlar {#questions}
 
-Koordinatörden yapabildiği işleri çözmesi ve yalnızca kalan kararlar, onaylar veya kimlik bilgileri için size başvurması istenir. Kesinti panelinden yanıtlayın. Raporun sonucunu ve **Özet** bölümünü okumak için karar görevini seçin. Varsa **Önerilen sonraki adımlar** ve **Kanıt** bölümlerini de okuyabilirsiniz. Güncel raporu olmayan tamamlanmış bir görevde **Tamamlandı** ve varsa **Koordinatör notu** görünür. Bkz. [Rehberler](playbooks.md).
+Koordinatörden soruları kendisinin çözmesi ve seçimlerini kaydetmesi istenir. Tek seferlik bir görevin ilk işinden önce size bir kez sorabilir, sonrasında yalnızca hedefiniz veya **Notlar** bunu isterse sorar. Kesinti panelinden yanıtlayın. Raporun sonucunu ve **Özet** bölümünü okumak için karar görevini seçin. Varsa **Önerilen sonraki adımlar** ve **Kanıt** bölümlerini de okuyabilirsiniz. Güncel raporu olmayan tamamlanmış bir görevde **Tamamlandı** ve varsa **Koordinatör notu** görünür. Bkz. [Rehberler](playbooks.md).
 
 ### İlerleme ve özet {#briefings}
 

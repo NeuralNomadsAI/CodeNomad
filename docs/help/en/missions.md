@@ -144,7 +144,7 @@ Retiring a task keeps its history.
 
 ### Questions and decisions {#questions}
 
-The coordinator is instructed to resolve what it can and ask you only for remaining decisions, consent or credentials. Answer through the interruption dock. Select a decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done** and, if available, a **Coordinator note**. [Playbooks](playbooks.md) explains those workflows.
+The coordinator is instructed to settle questions itself and record its choices. It may ask you once before the first task of a one-time mission, then only if your objective or **Notes** request it. Answer through the interruption dock. Select a decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done** and, if available, a **Coordinator note**. [Playbooks](playbooks.md) explains those workflows.
 
 ### Progress and summary {#briefings}
 

@@ -40,13 +40,13 @@ These are instructions. What an agent can actually do is decided by OpenCode's p
 
 ### Questions to you {#questions}
 
-Only the coordinator asks you questions.
+The coordinator settles questions itself and records its choices in the notes. Before the first task of a one-time mission, it may ask you one group of questions. After that, it asks only if your objective or **Notes** request it. Tasks never ask you.
 
 Answer in the interruption dock, opened by selecting the red mission or task: only that counts as your answer. A reply typed in the chat is an ordinary message.
 
 ### Reports and the final report {#briefings}
 
-The coordinator records each task's result as a report, with the role's structured deliverable when its playbook asks for one, and finishes with a final report: what was delivered, what remains and what needs your decision. When progress requires your input, the coordinator asks and waits. A one-time mission finishes as completed, or failed when no path remains; each launch of a programmed mission finishes as completed or failed. Use [Mission controls](missions.md#controls-recovery) to stop work.
+The coordinator records each task's result as a report, with the role's structured deliverable when its playbook asks for one, and finishes with a final report: what was delivered, what remains and what needs your decision. If only you can provide something, the coordinator completes the rest and the final report states what is missing. A one-time mission finishes as completed, or failed when no path remains; each launch of a programmed mission finishes as completed or failed. Use [Mission controls](missions.md#controls-recovery) to stop work.
 
 ### What CodeNomad checks in every mission {#common-checks}
 
@@ -115,9 +115,9 @@ Only the [checks every mission has](#common-checks). The order of the steps, fre
 
 You get the diagnosis, the fix and its regression test in your working copy (uncommitted unless your objective or **Notes** explicitly ask for a commit), two reviews, the resolution, the validation and a final report. Pitfalls:
 
-- Give a reproducible symptom: the command, input or steps that show the bug. Without one, the mission stops at diagnosis and asks you.
+- Give a reproducible symptom: the command, input or steps that show the bug. Without one, the mission stops at diagnosis and reports what is missing.
 - Reviewers and validator start fresh, so their models read the change from scratch: choose capable models for them under **Agents and models**.
-- A check that already fails for an unrelated reason prevents a green validation; the coordinator asks you how to proceed.
+- A check that already fails for an unrelated reason prevents a green validation; the final report says so.
 - A project without tests, lint or build reports those checks as not configured, which weakens the proof.
 
 ## Exploration {#wayfinder}
@@ -137,16 +137,15 @@ A planning playbook for when the destination is clear but the route is not. The 
 | Cartographer | Name the destination and chart the current frontier, breadth first. |
 | Research scout | Resolve one external fact that blocks a decision. |
 | Prototype scout | Make a cheap, rough, reversible artifact that makes a discussion concrete. |
-| Decision guide | Prepare one product decision for you. |
+| Decision guide | Prepare one product decision for the coordinator. |
 | Decision worker | Prepare one sharp decision for the coordinator to settle. |
 
 ### Coordinator and questions {#wayfinder-coordinator}
 
-Workers never ask you; they return briefs and ready questions to the coordinator. The coordinator settles each decision in one of three ways:
+Workers never ask you; they return briefs to the coordinator. The coordinator settles each decision in one of two ways:
 
-- **Decides itself** when the evidence suffices and the choice is cheap to reverse.
-- **Defers** a decision not needed yet: it retires the task and keeps the question in the notes as fog.
-- **Asks you**, grouping pending decisions into one form, opened from the mission's red row, each question naming the decision it settles.
+- **Decides itself** from the evidence, preferring the choice that is easiest to reverse.
+- **Defers** a decision not needed yet, or one that needs your consent: it retires the task, keeps the question in the notes as fog and lists it in the final report.
 
 It never writes your answer itself or presents its own decision as yours. It records each outcome on its decision task, stating whether it or you decided: select the decision task to read its outcome and **Summary**.
 
@@ -170,7 +169,7 @@ Runs the work like a small software team, adapted from the NomadWorks Collective
 ### Steps and roles {#delivery-steps}
 
 1. **Classify** each request by complexity (tiny, standard, complex) and track (implementation, investigation, specification).
-2. **Specify**: a *Spec Change Request* (problem, proposed specification change, implementation direction, acceptance criteria) is required for any behavior or specification change, tiny included, for standard and complex implementation and for specification work. Tiny non-behavioral implementation and investigations may skip it. It is approved before delivery; an objective that already states the behavior change precisely counts as the approved request.
+2. **Specify**: a *Spec Change Request* (problem, proposed specification change, implementation direction, acceptance criteria) is required for any behavior or specification change, tiny included, for standard and complex implementation and for specification work. Tiny non-behavioral implementation and investigations may skip it. The coordinator approves it against your objective before delivery; an objective that already states the behavior change precisely counts as the approved request.
 3. **Pre-sync**: read-only readiness reviews by the specialists the complexity calls for, before any implementation.
 4. **Decompose** complex work into slices (foundation, core, logic, UI, polish, QA, docs) with the technical architect.
 5. **Deliver**: one implementation task at a time edits the working copy; investigation and specification tasks may run in parallel when their edits do not conflict.
@@ -190,7 +189,7 @@ Runs the work like a small software team, adapted from the NomadWorks Collective
 
 The coordinator acts as Product Manager: it classifies, routes, sequences and closes work, and never implements. A task is complete only when every relevant check passes, its acceptance criteria are covered by evidence and its documentation impact is resolved. Rework of the same scope replaces the unfinished task; continuing a specialist's context reuses its finished conversation.
 
-The approved Spec Change Request is the source of truth for delivery. When your objective already states the behavior change precisely (what changes, for whom and how to verify it), the coordinator treats it as the approved request and records that assumption. Otherwise it asks you to approve each request, batching pending approvals into one question. When a blocker needs you, it states exactly what is missing.
+The approved Spec Change Request is the source of truth for delivery. When your objective already states the behavior change precisely (what changes, for whom and how to verify it), the coordinator treats it as the approved request and records that assumption. Otherwise it approves each request itself against your objective and records its product choices, which you check in the final report. When a blocker needs you, it states exactly what is missing.
 
 ### What CodeNomad checks {#delivery-checks}
 
@@ -200,7 +199,7 @@ Only the [checks every mission has](#common-checks). Classification, Spec Change
 
 You get Spec Change Requests, readiness reviews, the implementation in your working copy (uncommitted unless your objective or **Notes** explicitly ask for a commit), tests, QA and tech lead verification, updated documentation and a final report. Pitfalls:
 
-- An objective that leaves the behavior open leads to an approval question before any code: state what changes, for whom and how to verify it if you want delivery to start directly.
+- An objective that leaves the behavior open lets the coordinator choose it: state what changes, for whom and how to verify it if you want a specific result.
 - Many specialists mean many conversations: choose models per role under **Agents and models**.
 - Even a tiny behavior change needs a Spec Change Request.
 - One implementation task at a time keeps the working copy consistent but serializes delivery.

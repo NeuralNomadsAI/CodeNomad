@@ -144,7 +144,7 @@ Zurückgezogene Aufgaben bleiben im Verlauf.
 
 ### Fragen und Entscheidungen {#questions}
 
-Der Koordinator soll selbst klären, was er kann, und Sie nur um noch nötige Entscheidungen, Einwilligungen oder Zugangsdaten bitten. Antworten Sie im Unterbrechungsdock. Wählen Sie eine Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt** und, falls vorhanden, **Hinweis des Koordinators**. Siehe [Playbooks](playbooks.md).
+Der Koordinator soll Fragen selbst klären und seine Entscheidungen festhalten. Er darf Sie einmal vor der ersten Aufgabe einer einmaligen Mission fragen, danach nur, wenn Ihr Ziel oder Ihre **Notizen** es verlangen. Antworten Sie im Unterbrechungsdock. Wählen Sie eine Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt** und, falls vorhanden, **Hinweis des Koordinators**. Siehe [Playbooks](playbooks.md).
 
 ### Fortschritt und Zusammenfassung {#briefings}
 

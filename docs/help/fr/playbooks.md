@@ -40,13 +40,13 @@ Ce sont des instructions. Ce qu’un agent peut réellement faire dépend des au
 
 ### Questions qui vous sont posées {#questions}
 
-Seul le coordinateur vous pose des questions.
+Le coordinateur tranche lui-même les questions et consigne ses choix dans les notes. Avant la première tâche d’une mission ponctuelle, il peut vous poser un seul groupe de questions. Ensuite, il ne vous interroge que si votre objectif ou vos **Notes** le demandent. Les tâches ne vous interrogent jamais.
 
 Répondez dans le dock d’interruption, ouvert en sélectionnant la mission ou la tâche en rouge : seule cette réponse compte comme la vôtre. Une réponse tapée dans le chat est un message ordinaire.
 
 ### Rapports et rapport final {#briefings}
 
-Le coordinateur consigne le résultat de chaque tâche sous forme de rapport, avec le livrable structuré du rôle quand son scénario en demande un, et termine par un rapport final : ce qui a été livré, ce qui reste et ce qui attend votre décision. Quand la suite demande votre réponse, le coordinateur pose la question et attend. Une mission ponctuelle se termine comme terminée, ou échouée lorsqu’aucune issue ne reste ; chaque lancement d’une mission programmée se termine comme terminée ou échouée. Utilisez les [commandes de mission](missions.md#controls-recovery) pour arrêter le travail.
+Le coordinateur consigne le résultat de chaque tâche sous forme de rapport, avec le livrable structuré du rôle quand son scénario en demande un, et termine par un rapport final : ce qui a été livré, ce qui reste et ce qui attend votre décision. Si vous seul pouvez fournir un élément, le coordinateur termine le reste et le rapport final indique ce qui manque. Une mission ponctuelle se termine comme terminée, ou échouée lorsqu’aucune issue ne reste ; chaque lancement d’une mission programmée se termine comme terminée ou échouée. Utilisez les [commandes de mission](missions.md#controls-recovery) pour arrêter le travail.
 
 ### Ce que CodeNomad vérifie dans chaque mission {#common-checks}
 
@@ -115,9 +115,9 @@ Uniquement les [vérifications de toute mission](#common-checks). L’ordre des 
 
 Vous obtenez le diagnostic, la correction et son test de régression dans votre copie de travail (non commités, sauf si votre objectif ou vos **Notes** demandent explicitement un commit), deux revues, la résolution, la validation et un rapport final. Pièges :
 
-- Donnez un symptôme reproductible : la commande, l’entrée ou les étapes qui montrent le bogue. Sans cela, la mission s’arrête au diagnostic et vous interroge.
+- Donnez un symptôme reproductible : la commande, l’entrée ou les étapes qui montrent le bogue. Sans cela, la mission s’arrête au diagnostic et indique ce qui manque.
 - Les réviseurs et le validateur partent de zéro, leurs modèles lisent donc la modification sans contexte : choisissez pour eux des modèles capables dans **Agents et modèles**.
-- Une vérification qui échoue déjà pour une raison sans rapport empêche une validation au vert ; le coordinateur vous demande comment poursuivre.
+- Une vérification qui échoue déjà pour une raison sans rapport empêche une validation au vert ; le rapport final l’indique.
 - Un projet sans tests, lint ni build signale ces vérifications comme non configurées, ce qui affaiblit la preuve.
 
 ## Exploration {#wayfinder}
@@ -137,16 +137,15 @@ Un scénario de planification pour quand la destination est claire mais pas le c
 | Cartographe | Nommer la destination et cartographier la frontière actuelle, en largeur d’abord. |
 | Éclaireur de recherche | Établir un fait externe qui bloque une décision. |
 | Éclaireur de prototypes | Réaliser un artefact peu coûteux, brut et réversible qui rend une discussion concrète. |
-| Guide de décision | Préparer une décision produit pour vous. |
+| Guide de décision | Préparer une décision produit pour le coordinateur. |
 | Responsable de décision | Préparer une décision nette que le coordinateur tranchera. |
 
 ### Coordinateur et questions {#wayfinder-coordinator}
 
-Les responsables ne vous interrogent jamais ; ils renvoient au coordinateur des notes et des questions prêtes. Le coordinateur tranche chaque décision de l’une de trois façons :
+Les responsables ne vous interrogent jamais ; ils renvoient leurs notes au coordinateur. Le coordinateur tranche chaque décision de l’une de deux façons :
 
-- **Il décide lui-même** quand les preuves suffisent et que le choix est peu coûteux à annuler.
-- **Il reporte** une décision dont on n’a pas encore besoin : il retire la tâche et garde la question dans les notes comme brouillard.
-- **Il vous la pose**, en regroupant les décisions en attente dans un seul formulaire, ouvert depuis la ligne rouge de la mission, chaque question nommant la décision qu’elle tranche.
+- **Il décide lui-même** d’après les preuves, en préférant le choix le plus facile à annuler.
+- **Il reporte** une décision dont on n’a pas encore besoin, ou qui demande votre consentement : il retire la tâche, garde la question dans les notes comme brouillard et la cite dans le rapport final.
 
 Il n’écrit jamais votre réponse lui-même et ne présente jamais sa propre décision comme la vôtre. Il consigne chaque issue sur sa tâche de décision, en précisant qui, de lui ou de vous, a décidé : sélectionnez la tâche de décision pour lire son résultat et son **Résumé**.
 
@@ -170,7 +169,7 @@ Mène le travail comme une petite équipe logicielle, d’après la méthode Nom
 ### Étapes et rôles {#delivery-steps}
 
 1. **Classer** chaque demande par complexité (minime, standard, complexe) et par piste (implémentation, investigation, spécification).
-2. **Spécifier** : une *demande de changement de spécification* (Spec Change Request : problème, changement de spécification proposé, orientation d’implémentation, critères d’acceptation) est obligatoire pour tout changement de comportement ou de spécification, même minime, pour une implémentation standard ou complexe et pour un travail de spécification. Une implémentation minime sans effet sur le comportement et les investigations peuvent s’en passer. Elle est approuvée avant la livraison ; un objectif qui décrit déjà précisément le changement de comportement vaut demande approuvée.
+2. **Spécifier** : une *demande de changement de spécification* (Spec Change Request : problème, changement de spécification proposé, orientation d’implémentation, critères d’acceptation) est obligatoire pour tout changement de comportement ou de spécification, même minime, pour une implémentation standard ou complexe et pour un travail de spécification. Une implémentation minime sans effet sur le comportement et les investigations peuvent s’en passer. Le coordinateur l’approuve au regard de votre objectif avant la livraison ; un objectif qui décrit déjà précisément le changement de comportement vaut demande approuvée.
 3. **Pré-synchronisation** : revues de préparation en lecture seule par les spécialistes qu’exige la complexité, avant toute implémentation.
 4. **Découper** le travail complexe en tranches (fondation, cœur, logique, interface, finition, QA, documentation) avec l’architecte technique.
 5. **Livrer** : une seule tâche d’implémentation à la fois modifie la copie de travail ; les tâches d’investigation et de spécification peuvent s’exécuter en parallèle si leurs modifications ne se chevauchent pas.
@@ -190,7 +189,7 @@ Mène le travail comme une petite équipe logicielle, d’après la méthode Nom
 
 Le coordinateur agit comme Product Manager : il classe, oriente, ordonne et clôt le travail, et n’implémente jamais. Une tâche n’est terminée que lorsque chaque vérification pertinente réussit, que ses critères d’acceptation sont couverts par des preuves et que son impact sur la documentation est traité. Une reprise du même périmètre remplace la tâche inachevée ; poursuivre le contexte d’un spécialiste réutilise sa conversation terminée.
 
-La demande de changement de spécification approuvée fait foi pour la livraison. Quand votre objectif décrit déjà précisément le changement de comportement (ce qui change, pour qui et comment le vérifier), le coordinateur le traite comme la demande approuvée et note cette hypothèse. Sinon, il vous demande d’approuver chaque demande, en regroupant les approbations en attente en une seule question. Quand un blocage nécessite votre intervention, il indique exactement ce qui manque.
+La demande de changement de spécification approuvée fait foi pour la livraison. Quand votre objectif décrit déjà précisément le changement de comportement (ce qui change, pour qui et comment le vérifier), le coordinateur le traite comme la demande approuvée et note cette hypothèse. Sinon, il approuve lui-même chaque demande au regard de votre objectif et consigne ses choix produit, que vous vérifiez dans le rapport final. Quand un blocage nécessite votre intervention, il indique exactement ce qui manque.
 
 ### Ce que CodeNomad vérifie {#delivery-checks}
 
@@ -200,7 +199,7 @@ Uniquement les [vérifications de toute mission](#common-checks). La classificat
 
 Vous obtenez les demandes de changement de spécification, les revues de préparation, l’implémentation dans votre copie de travail (non commitée, sauf si votre objectif ou vos **Notes** demandent explicitement un commit), les tests, la vérification QA et du responsable technique, la documentation mise à jour et un rapport final. Pièges :
 
-- Un objectif qui laisse le comportement ouvert entraîne une question d’approbation avant tout code : indiquez ce qui change, pour qui et comment le vérifier si vous voulez que la livraison démarre directement.
+- Un objectif qui laisse le comportement ouvert laisse le coordinateur le choisir : indiquez ce qui change, pour qui et comment le vérifier si vous voulez un résultat précis.
 - Beaucoup de spécialistes signifient beaucoup de conversations : choisissez les modèles par rôle dans **Agents et modèles**.
 - Même un changement de comportement minime exige une demande de changement de spécification.
 - Une seule tâche d’implémentation à la fois garde la copie de travail cohérente mais sérialise la livraison.

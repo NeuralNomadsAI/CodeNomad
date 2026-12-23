@@ -40,13 +40,13 @@ Das sind Anweisungen. Was ein Agent tatsächlich tun kann, bestimmen die OpenCod
 
 ### Fragen an Sie {#questions}
 
-Nur der Koordinator stellt Ihnen Fragen.
+Der Koordinator klärt Fragen selbst und hält seine Entscheidungen in den Notizen fest. Vor der ersten Aufgabe einer einmaligen Mission darf er Ihnen einmal gebündelte Fragen stellen. Danach fragt er nur, wenn Ihr Ziel oder Ihre **Notizen** es verlangen. Aufgaben fragen Sie nie.
 
 Antworten Sie im Unterbrechungsdock, das sich durch Auswahl der roten Mission oder Aufgabe öffnet: Nur das zählt als Ihre Antwort. Eine im Chat getippte Antwort ist eine gewöhnliche Nachricht.
 
 ### Berichte und Abschlussbericht {#briefings}
 
-Der Koordinator hält das Ergebnis jeder Aufgabe als Bericht fest, mit dem strukturierten Ergebnis der Rolle, wenn ihr Playbook eines vorsieht, und schließt mit einem Abschlussbericht: was geliefert wurde, was offen bleibt und was Ihre Entscheidung braucht. Wenn Ihre Eingabe für den Fortschritt nötig ist, fragt der Koordinator und wartet. Eine einmalige Mission endet als abgeschlossen, oder als fehlgeschlagen, wenn kein Weg mehr bleibt; jeder Start einer geplanten Mission endet als abgeschlossen oder fehlgeschlagen. Nutzen Sie die [Missionssteuerung](missions.md#controls-recovery), um die Arbeit zu stoppen.
+Der Koordinator hält das Ergebnis jeder Aufgabe als Bericht fest, mit dem strukturierten Ergebnis der Rolle, wenn ihr Playbook eines vorsieht, und schließt mit einem Abschlussbericht: was geliefert wurde, was offen bleibt und was Ihre Entscheidung braucht. Wenn nur Sie etwas bereitstellen können, erledigt der Koordinator alles Übrige, und der Abschlussbericht nennt, was fehlt. Eine einmalige Mission endet als abgeschlossen, oder als fehlgeschlagen, wenn kein Weg mehr bleibt; jeder Start einer geplanten Mission endet als abgeschlossen oder fehlgeschlagen. Nutzen Sie die [Missionssteuerung](missions.md#controls-recovery), um die Arbeit zu stoppen.
 
 ### Was CodeNomad in jeder Mission prüft {#common-checks}
 
@@ -115,9 +115,9 @@ Nur die [Prüfungen jeder Mission](#common-checks). Die Reihenfolge der Schritte
 
 Sie erhalten die Diagnose, die Korrektur und ihren Regressionstest in Ihrer Arbeitskopie (unkommittiert, sofern Ihr Ziel oder Ihre **Notizen** nicht ausdrücklich einen Commit verlangen), zwei Prüfungen, die Auflösung, die Validierung und einen Abschlussbericht. Fallstricke:
 
-- Geben Sie ein reproduzierbares Symptom an: den Befehl, die Eingabe oder die Schritte, die den Fehler zeigen. Ohne das endet die Mission bei der Diagnose und fragt Sie.
+- Geben Sie ein reproduzierbares Symptom an: den Befehl, die Eingabe oder die Schritte, die den Fehler zeigen. Ohne das endet die Mission bei der Diagnose und meldet, was fehlt.
 - Prüfer und Validator starten neu, ihre Modelle lesen die Änderung also von Grund auf: Wählen Sie für sie leistungsfähige Modelle unter **Agenten und Modelle**.
-- Eine Prüfung, die bereits aus einem anderen Grund fehlschlägt, verhindert eine grüne Validierung; der Koordinator fragt Sie, wie es weitergehen soll.
+- Eine Prüfung, die bereits aus einem anderen Grund fehlschlägt, verhindert eine grüne Validierung; der Abschlussbericht weist darauf hin.
 - Ein Projekt ohne Tests, Lint oder Build meldet diese Prüfungen als nicht konfiguriert, was den Beweis schwächt.
 
 ## Erkundung {#wayfinder}
@@ -137,16 +137,15 @@ Ein Planungs-Playbook für den Fall, dass das Ziel klar ist, der Weg aber nicht.
 | Kartograf | Das Ziel benennen und die aktuelle Front kartieren, in die Breite zuerst. |
 | Recherchekundschafter | Eine externe Tatsache klären, die eine Entscheidung blockiert. |
 | Prototypkundschafter | Ein billiges, grobes, umkehrbares Artefakt bauen, das eine Diskussion konkret macht. |
-| Entscheidungsbegleiter | Eine Produktentscheidung für Sie vorbereiten. |
+| Entscheidungsbegleiter | Eine Produktentscheidung für den Koordinator vorbereiten. |
 | Entscheidungsbearbeiter | Eine klare Entscheidung vorbereiten, die der Koordinator trifft. |
 
 ### Koordinator und Fragen {#wayfinder-coordinator}
 
-Die Bearbeiter fragen Sie nie; sie geben Papiere und fertige Fragen an den Koordinator zurück. Der Koordinator trifft jede Entscheidung auf eine von drei Arten:
+Die Bearbeiter fragen Sie nie; sie geben ihre Papiere an den Koordinator zurück. Der Koordinator behandelt jede Entscheidung auf eine von zwei Arten:
 
-- **Er entscheidet selbst**, wenn die Belege genügen und die Wahl leicht umkehrbar ist.
-- **Er stellt zurück**, was noch nicht nötig ist: Er zieht die Aufgabe zurück und hält die Frage als Nebel in den Notizen.
-- **Er fragt Sie** und bündelt offene Entscheidungen in einem Formular, das sich über die rote Zeile der Mission öffnet, wobei jede Frage die Entscheidung nennt, die sie klärt.
+- **Er entscheidet selbst** anhand der Belege und bevorzugt die am leichtesten umkehrbare Wahl.
+- **Er stellt zurück**, was noch nicht nötig ist oder Ihre Einwilligung braucht: Er zieht die Aufgabe zurück, hält die Frage als Nebel in den Notizen und nennt sie im Abschlussbericht.
 
 Er schreibt Ihre Antwort nie selbst und gibt seine eigene Entscheidung nie als Ihre aus. Er hält jedes Ergebnis an der jeweiligen Entscheidungsaufgabe fest und nennt, ob er oder Sie entschieden haben: Wählen Sie die Entscheidungsaufgabe, um ihr Ergebnis und die **Zusammenfassung** zu lesen.
 
@@ -170,7 +169,7 @@ Führt die Arbeit wie ein kleines Softwareteam, angelehnt an die Methode NomadWo
 ### Schritte und Rollen {#delivery-steps}
 
 1. **Einordnen**: jede Anfrage nach Komplexität (winzig, standard, komplex) und Spur (Implementierung, Untersuchung, Spezifikation).
-2. **Spezifizieren**: Ein *Spezifikationsänderungsantrag* (Spec Change Request: Problem, vorgeschlagene Spezifikationsänderung, Umsetzungsrichtung, Abnahmekriterien) ist Pflicht für jede Verhaltens- oder Spezifikationsänderung, auch winzige, für Standard- und komplexe Implementierung und für Spezifikationsarbeit. Winzige Implementierung ohne Verhaltensänderung und Untersuchungen dürfen ihn auslassen. Er wird vor der Lieferung genehmigt; ein Ziel, das die Verhaltensänderung bereits genau beschreibt, gilt als genehmigter Antrag.
+2. **Spezifizieren**: Ein *Spezifikationsänderungsantrag* (Spec Change Request: Problem, vorgeschlagene Spezifikationsänderung, Umsetzungsrichtung, Abnahmekriterien) ist Pflicht für jede Verhaltens- oder Spezifikationsänderung, auch winzige, für Standard- und komplexe Implementierung und für Spezifikationsarbeit. Winzige Implementierung ohne Verhaltensänderung und Untersuchungen dürfen ihn auslassen. Der Koordinator genehmigt ihn vor der Lieferung anhand Ihres Ziels; ein Ziel, das die Verhaltensänderung bereits genau beschreibt, gilt als genehmigter Antrag.
 3. **Pre-Sync**: nur lesende Bereitschaftsprüfungen durch die Spezialisten, die die Komplexität verlangt, vor jeder Implementierung.
 4. **Zerlegen**: komplexe Arbeit mit dem technischen Architekten in Teilstücke (Fundament, Kern, Logik, UI, Feinschliff, QA, Doku) aufteilen.
 5. **Liefern**: Nur eine Implementierungsaufgabe zur Zeit ändert die Arbeitskopie; Untersuchungs- und Spezifikationsaufgaben dürfen parallel laufen, wenn sich ihre Änderungen nicht überschneiden.
@@ -190,7 +189,7 @@ Führt die Arbeit wie ein kleines Softwareteam, angelehnt an die Methode NomadWo
 
 Der Koordinator handelt als Product Manager: Er ordnet ein, verteilt, reiht und schließt Arbeit ab und implementiert nie selbst. Eine Aufgabe ist erst abgeschlossen, wenn jede relevante Prüfung besteht, ihre Abnahmekriterien belegt sind und ihre Dokumentationsauswirkung geklärt ist. Nacharbeit am selben Umfang ersetzt die unfertige Aufgabe; den Kontext eines Spezialisten fortzusetzen, nutzt dessen beendete Unterhaltung erneut.
 
-Der genehmigte Spezifikationsänderungsantrag ist die verbindliche Grundlage der Lieferung. Wenn Ihr Ziel die Verhaltensänderung bereits genau beschreibt (was sich ändert, für wen und wie es zu prüfen ist), behandelt der Koordinator es als genehmigten Antrag und hält diese Annahme fest. Andernfalls bittet er Sie, jeden Antrag zu genehmigen, und bündelt offene Genehmigungen in einer Frage. Braucht eine Blockade Sie, nennt er genau, was fehlt.
+Der genehmigte Spezifikationsänderungsantrag ist die verbindliche Grundlage der Lieferung. Wenn Ihr Ziel die Verhaltensänderung bereits genau beschreibt (was sich ändert, für wen und wie es zu prüfen ist), behandelt der Koordinator es als genehmigten Antrag und hält diese Annahme fest. Andernfalls genehmigt er jeden Antrag selbst anhand Ihres Ziels und hält seine Produktentscheidungen fest, die Sie im Abschlussbericht prüfen. Braucht eine Blockade Sie, nennt er genau, was fehlt.
 
 ### Was CodeNomad prüft {#delivery-checks}
 
@@ -200,7 +199,7 @@ Nur die [Prüfungen jeder Mission](#common-checks). Einordnung, Spezifikationsä
 
 Sie erhalten Spezifikationsänderungsanträge, Bereitschaftsprüfungen, die Implementierung in Ihrer Arbeitskopie (unkommittiert, sofern Ihr Ziel oder Ihre **Notizen** nicht ausdrücklich einen Commit verlangen), Tests, die Verifizierung durch QA und Tech Lead, aktualisierte Dokumentation und einen Abschlussbericht. Fallstricke:
 
-- Ein Ziel, das das Verhalten offenlässt, führt vor jedem Code zu einer Genehmigungsfrage: Nennen Sie, was sich ändert, für wen und wie es zu prüfen ist, wenn die Lieferung direkt beginnen soll.
+- Ein Ziel, das das Verhalten offenlässt, überlässt dem Koordinator die Wahl: Nennen Sie, was sich ändert, für wen und wie es zu prüfen ist, wenn Sie ein bestimmtes Ergebnis wollen.
 - Viele Spezialisten bedeuten viele Unterhaltungen: Wählen Sie die Modelle je Rolle unter **Agenten und Modelle**.
 - Auch eine winzige Verhaltensänderung braucht einen Spezifikationsänderungsantrag.
 - Nur eine Implementierungsaufgabe zur Zeit hält die Arbeitskopie konsistent, macht die Lieferung aber sequenziell.
