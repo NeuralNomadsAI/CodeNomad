@@ -225,6 +225,31 @@ async fn a_step_end_in_a_native_workspace_starts_no_check() {
     assert!(h.state.lock().unwrap().calls.is_empty());
 }
 
+/// Puts `sessions` in a turn on the provider.
+fn at_work(h: &TestHarness, sessions: &[&str]) {
+    for id in sessions {
+        let started = json!({"sessionID": id, "model": {"providerID": "openai", "id": "model-1"}});
+        event(h, &format!("evt_start_{id}"), "session.step.started", started);
+    }
+}
+
+#[tokio::test]
+async fn three_conversations_at_work_lower_the_margin_for_both_accounts() {
+    let h = accounts([91.0, 92.0, 99.0]).await;
+    at_work(&h, &["ses_1", "ses_2"]);
+    assert_eq!(step(&h).await, "one");
+    at_work(&h, &["ses_3"]);
+    // "two" is past the lower margin too: moving there would trade back and forth.
+    assert_eq!(step(&h).await, "one");
+    meter(&h, "two", 89.0);
+    assert_eq!(step(&h).await, "two");
+
+    let h = accounts([91.0, 20.0, 20.0]).await;
+    at_work(&h, &["ses_1", "ses_2", "ses_3"]);
+    event(&h, "evt_done", "session.execution.succeeded", json!({"sessionID": "ses_3"}));
+    assert_eq!(step(&h).await, "one", "an ended turn no longer counts");
+}
+
 #[tokio::test]
 async fn missing_figures_change_nothing() {
     let h = accounts([96.0, 20.0, 20.0]).await;

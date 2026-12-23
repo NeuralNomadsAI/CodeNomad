@@ -18,7 +18,7 @@ use super::super::{
 use super::{
     accepts_method, adapter_for_provider, after_step, any_adapter_enabled_in_owner_map,
     native::{active_credential, active_identity, native_integration, native_provider, native_session},
-    quota::{Age, Fetched, ReadOutcome, ReadState},
+    quota::{self, Age, Fetched, ReadOutcome, ReadState},
     supports,
 };
 use crate::{App, Shared, shared::now_ms};
@@ -52,11 +52,17 @@ pub(in crate::provider_usage) struct ConnectionInner {
 impl ConnectionInner {
     /// Whether the user picked `id` while it was past the margin, which keeps it until it is full.
     /// A reading under the margin ends that: the account is then left like any other.
-    pub(in crate::provider_usage) fn holds(&mut self, integration_id: &str, id: &str, read: ReadOutcome) -> bool {
+    pub(in crate::provider_usage) fn holds(
+        &mut self,
+        integration_id: &str,
+        id: &str,
+        read: ReadOutcome,
+        margin: u8,
+    ) -> bool {
         if self.held.get(integration_id).is_none_or(|held| held != id) {
             return false;
         }
-        if read.state == ReadState::Available && !read.tight {
+        if read.state == ReadState::Available && read.peak < margin {
             self.held.remove(integration_id);
             return false;
         }
@@ -104,6 +110,11 @@ impl ConnectionState {
     pub(in crate::provider_usage) fn foreground(&self) -> Foreground<'_> {
         self.foreground.send_modify(|n| *n += 1);
         Foreground(&self.foreground)
+    }
+
+    /// The margin for a decision about `provider_id`, from the conversations at work on it.
+    pub(in crate::provider_usage) fn margin(&self, provider_id: &str) -> u8 {
+        quota::margin(self.inner.lock().unwrap().marks.at_work(provider_id, now_ms() as f64))
     }
 
     /// Resolves once a send or a refusal is there.
@@ -272,7 +283,9 @@ impl AccountService {
                 | "session.step.started"
                 | "session.step.ended"
                 | "session.step.failed"
+                | "session.execution.succeeded"
                 | "session.execution.failed"
+                | "session.execution.interrupted"
         ) {
             return;
         }
@@ -288,6 +301,11 @@ impl AccountService {
         }
         let created = event["created"].as_f64().filter(|n| n.is_finite()).unwrap_or_else(|| now_ms() as f64);
         let state = self.connection_state(endpoint);
+        if kind.starts_with("session.execution.")
+            && let Some(session_id) = event["data"]["sessionID"].as_str()
+        {
+            state.inner.lock().unwrap().marks.turn_ended(session_id);
+        }
         if kind == "credential.switched" {
             if let Some(integration_id) = event["data"]["integrationID"].as_str() {
                 let cred = match event["data"].get("credentialID") {

@@ -194,6 +194,7 @@ where
     };
     let Some(current) = build_credential(spec, current_entry, now_ms()) else { return Ok(()) };
     let current_scope = current.quota_scope(Some(model_id));
+    let margin = state.margin(provider_id);
     let read = credential_quota(&app.provider_usage, &current, http, Some(model_id), age).await.reconcile(
         &state,
         epoch,
@@ -218,6 +219,7 @@ where
         active_id: selected_id,
         active_identity: &current.identity,
         active_scope: &current_scope,
+        margin,
         dispatched,
     };
     if rotation.fenced() {
@@ -226,9 +228,9 @@ where
     let (marked, held) = {
         let mut inner = state.inner.lock().unwrap();
         let marked = inner.marks.has(integration_id, selected_id, &current_scope, now_ms());
-        (marked, inner.holds(integration_id, selected_id, read))
+        (marked, inner.holds(integration_id, selected_id, read, margin))
     };
-    let Some(why) = leave(read, marked, held) else { return Ok(()) };
+    let Some(why) = leave(read, marked, held, margin) else { return Ok(()) };
     // A send leaves only a spent account: the margin is for step ends, which nothing waits on.
     if why == Leave::Spare && age == Age::New {
         return Ok(());
