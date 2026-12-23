@@ -38,6 +38,29 @@ impl Auth {
         *self.attach_token.lock().unwrap() = None;
     }
 
+    /// Generates and registers a distinct loopback-only shutdown secret tied to
+    /// `<data>/runtime.json`. Remains valid even when a user password protects the server, and
+    /// authorizes only `POST /api/host/shutdown`.
+    pub fn install_shutdown_token(&self, runtime_path: PathBuf) -> Result<String, String> {
+        let secret = random_id().ok_or("Secure random source unavailable")?;
+        *self.shutdown_token.lock().unwrap() = Some(AttachToken { secret: secret.clone(), runtime_path });
+        Ok(secret)
+    }
+
+    pub fn clear_shutdown_token(&self) {
+        *self.shutdown_token.lock().unwrap() = None;
+    }
+
+    pub fn verify_shutdown_token(&self, supplied: &str) -> bool {
+        if supplied.is_empty() {
+            return false;
+        }
+        let slot = self.shutdown_token.lock().unwrap();
+        slot.as_ref().is_some_and(|token| {
+            token.runtime_path.is_file() && bool::from(token.secret.as_bytes().ct_eq(supplied.as_bytes()))
+        })
+    }
+
     pub(super) fn has_attach_token(&self) -> bool {
         self.attach_token.lock().unwrap().is_some()
     }

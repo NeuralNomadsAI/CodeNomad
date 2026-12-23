@@ -17,6 +17,7 @@ const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 const EXPECTED_SERVER_HEADER: &str = "X-CodeNomad-Expected-Server-Id";
+const SHUTDOWN_TOKEN_HEADER: &str = "X-CodeNomad-Shutdown-Token";
 
 fn valid_header_value(value: &str) -> bool {
     !value.is_empty() && !value.chars().any(char::is_control)
@@ -34,6 +35,7 @@ pub(crate) struct RuntimeRecord {
     pub(crate) server_version: String,
     pub(crate) cookie_name: String,
     pub(crate) attach_token: Option<String>,
+    pub(crate) shutdown_token: Option<String>,
 }
 
 fn is_link(meta: &fs::Metadata) -> bool {
@@ -122,6 +124,10 @@ pub(crate) fn read_verified(data_dir: &Path) -> Option<RuntimeRecord> {
         None | Some(serde_json::Value::Null) => None,
         Some(v) => Some(v.as_str().filter(|s| !s.is_empty())?.to_owned()),
     };
+    let shutdown_token = match value.get("shutdownToken") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_str().filter(|s| !s.is_empty())?.to_owned()),
+    };
     Some(RuntimeRecord {
         version,
         pid,
@@ -132,6 +138,7 @@ pub(crate) fn read_verified(data_dir: &Path) -> Option<RuntimeRecord> {
         server_version,
         cookie_name,
         attach_token,
+        shutdown_token,
     })
 }
 
@@ -298,8 +305,9 @@ pub(crate) fn exchange_attach_token(
 }
 
 /// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
-/// `POST /api/host/shutdown` (preferring an explicit human session cookie when available, else
-/// exchanging `attachToken` from `runtime.json`) and waits up to `grace` for exit.
+/// `POST /api/host/shutdown` (preferring `shutdownToken` from `runtime.json` so password-protected
+/// daemons shut down without a session, falling back to an explicit human session cookie or
+/// `attachToken` for older daemons) and waits up to `grace` for exit.
 pub(crate) fn request_graceful_shutdown_with_cookie(
     data_dir: &Path,
     session_cookie: Option<&str>,
@@ -309,14 +317,17 @@ pub(crate) fn request_graceful_shutdown_with_cookie(
         return !is_server_lock_held(data_dir);
     };
     let expected_id = record.server_id.as_deref();
-    let sent = if let Some(cookie) = session_cookie.filter(|c| !c.is_empty()) {
-        post_host_shutdown(record.port, cookie, expected_id)
-    } else {
-        false
-    } || record
-        .attach_token
+    let sent = record
+        .shutdown_token
         .as_deref()
-        .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
+        .is_some_and(|token| post_host_shutdown_with_token(record.port, token, expected_id))
+        || session_cookie
+            .filter(|c| !c.is_empty())
+            .is_some_and(|cookie| post_host_shutdown(record.port, cookie, expected_id))
+        || record
+            .attach_token
+            .as_deref()
+            .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
     if !sent {
         return !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir);
     }
@@ -342,6 +353,29 @@ fn wait_for_daemon_exit(data_dir: &Path, grace: Duration) -> bool {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn post_host_shutdown_with_token(
+    port: u16,
+    shutdown_token: &str,
+    expected_server_id: Option<&str>,
+) -> bool {
+    if !valid_header_value(shutdown_token) {
+        return false;
+    }
+    let Some(expected_header) = expected_server_header_line(expected_server_id) else {
+        return false;
+    };
+    let shutdown_req = format!(
+        "POST /api/host/shutdown HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         Origin: http://127.0.0.1:{port}\r\n\
+         {expected_header}\
+         {SHUTDOWN_TOKEN_HEADER}: {shutdown_token}\r\n\
+         Content-Length: 0\r\n\
+         Connection: close\r\n\r\n"
+    );
+    loopback_http_exchange(port, shutdown_req.as_bytes()).is_some_and(|res| http_status_ok(&res))
 }
 
 fn post_host_shutdown(port: u16, cookie_pair: &str, expected_server_id: Option<&str>) -> bool {
@@ -631,5 +665,45 @@ mod tests {
     fn decode_http_body_rejects_overflow_chunk_size() {
         let malformed = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n";
         assert!(decode_http_body(malformed).is_none());
+    }
+
+    #[test]
+    fn graceful_shutdown_uses_shutdown_token_without_cookie_or_attach_token() {
+        let dir = temp_dir("shutdown-token");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "startId": "start-pw-sd",
+            "url": format!("http://127.0.0.1:{port}"),
+            "serverId": "srv-pw-sd",
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": null,
+            "shutdownToken": "sd-secret-123"
+        });
+        let runtime_path = dir.join(RUNTIME_FILE);
+        fs::write(&runtime_path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+        let server_runtime = runtime_path.clone();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let n = s.read(&mut req).unwrap();
+            let text = String::from_utf8_lossy(&req[..n]);
+            assert!(text.starts_with("POST /api/host/shutdown HTTP/1.1"));
+            assert!(text.contains("X-CodeNomad-Expected-Server-Id: srv-pw-sd\r\n"));
+            assert!(text.contains("X-CodeNomad-Shutdown-Token: sd-secret-123\r\n"));
+            assert!(!text.contains("Cookie:"));
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+            let _ = fs::remove_file(&server_runtime);
+        });
+
+        assert!(request_graceful_shutdown(&dir, Duration::from_secs(2)));
+        assert!(!runtime_path.exists());
+        server.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

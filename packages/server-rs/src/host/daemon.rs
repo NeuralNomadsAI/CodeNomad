@@ -131,6 +131,8 @@ pub struct RuntimeInfo {
     pub server_version: String,
     pub cookie_name: String,
     pub attach_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutdown_token: Option<String>,
 }
 
 /// Atomically published `<data>/runtime.json`, removed cleanly on graceful shutdown or drop.
@@ -260,6 +262,7 @@ mod tests {
             server_version: "2.0.7".into(),
             cookie_name: "codenomad_session".into(),
             attach_token: Some("secret-token".into()),
+            shutdown_token: Some("shutdown-secret".into()),
         }
     }
 
