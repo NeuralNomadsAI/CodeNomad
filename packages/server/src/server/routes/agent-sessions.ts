@@ -9,6 +9,8 @@ const CreateSchema = z.object({
   agent: z.string().trim().min(1).max(100),
   prompt: z.string().min(1),
   metadata: z.record(z.unknown()).optional(),
+  /** Folder of a project that is open in CodeNomad. Without it, the first open one is used. */
+  workspace: z.string().trim().min(1).max(1_000).optional(),
 })
 
 function audit(logger: Logger, fields: Record<string, unknown>): void {
@@ -71,9 +73,9 @@ export function registerAgentSessionRoutes(app: FastifyInstance, deps: { dispatc
       reply.code(403).send({ error: "agent not allowed for this key" }); return
     }
     try {
-      const record = deps.dispatcher.create(parsed.data.agent, parsed.data.prompt, parsed.data.metadata)
+      const record = deps.dispatcher.create(parsed.data.agent, parsed.data.prompt, parsed.data.metadata, key.id)
       audit(deps.logger, { action: "create", keyId: key.id, keyLabel: key.label, agent: parsed.data.agent, sessionId: record.sessionId, status: record.status, outcome: "accepted", threadId: record.metadata.threadId, requestedBy: record.metadata.requestedBy })
-      deps.dispatcher.enqueue(record, parsed.data.agent, parsed.data.prompt)
+      deps.dispatcher.enqueue(record, parsed.data.agent, parsed.data.prompt, parsed.data.workspace)
       reply.code(200).send({ sessionId: record.sessionId, status: "queued" })
     } catch {
       audit(deps.logger, { action: "create", keyId: key.id, keyLabel: key.label, agent: parsed.data.agent, outcome: "queue_failure", ...safeMetadata(parsed.data.metadata) })
@@ -85,7 +87,7 @@ export function registerAgentSessionRoutes(app: FastifyInstance, deps: { dispatc
     const key = await requireKey(request, reply, "session:read", deps.logger, "read", deps.lookup)
     if (!key) return
     const record = deps.dispatcher.get(request.params.id)
-    if (!record) {
+    if (!record || record.ownerKeyId !== key.id) {
       audit(deps.logger, { action: "read", keyId: key.id, keyLabel: key.label, sessionId: request.params.id, outcome: "unknown_session" })
       reply.code(404).send({ error: "Agent session not found" }); return
     }
