@@ -115,7 +115,7 @@ impl Target {
         let done = pins.windows.request("developer.execute", params, deadline).await.map_err(|error| {
             // The action itself can close the window, which then cannot answer.
             Failure::Action(if error == channel::DETACHED_ERROR {
-                "The window closed before answering: the action may have run. Check the open windows before repeating it"
+                "The window closed or disconnected before answering. An action may have run: check the open windows first"
                     .into()
             } else {
                 error
