@@ -5,25 +5,24 @@ use codenomad_client::{
     bounded,
     direct::MessageKind,
     live_voice::{LiveVoiceClientMessage, LiveVoiceEngine, LiveVoiceSocket},
-    settings::speech::SpeechCapabilitiesOutcome,
 };
 use rune::Runtime;
 
 use super::{
     read::Source,
     talk::{self, Talk},
+    talk_engine::send_win_h,
     tests::{agent_msg, desktop_runtime, make_thread},
     *,
 };
 use crate::{
     composer::live_voice::{self, LivePhase, Owner},
     platform::speech::{
-        DictationRoute, SystemDictation,
+        SystemDictation,
         capture::mock_capture,
+        choice::Listener,
         live_audio::{self, LiveAudioEvent, test_mock},
-        mock_dictation_route, mock_system_dictation,
         playback::mock_playback,
-        voice_typing_requests,
     },
 };
 
@@ -126,34 +125,35 @@ fn only_messages_after_the_tap_are_read_and_speaking_stops_them() {
 }
 
 #[test]
-fn windows_voice_typing_is_asked_once_and_the_talk_takes_no_microphone() {
-    let _route = mock_dictation_route(DictationRoute::System);
-    let _system = mock_system_dictation(SystemDictation::VoiceTyping);
+fn voice_typing_is_opened_once_and_only_in_the_window_of_the_tap() {
+    for (front, sends) in [(Some(7), 1), (Some(8), 0), (None, 0)] {
+        let sent = std::cell::Cell::new(0);
+        let send = || {
+            sent.set(sent.get() + 1);
+            Some(true)
+        };
+        let done = platform::block_on(send_win_h(Some(7), || front, send));
+        assert_eq!((done, sent.get()), (sends == 1, sends), "{front:?}");
+    }
+}
+
+#[test]
+fn the_talk_ends_with_an_error_when_voice_typing_cannot_be_opened() {
     let mut rt = desktop_runtime((1100.0, 800.0));
-    let (answer, setup) = bounded(1);
-    answer
-        .try_send(SpeechCapabilitiesOutcome::Unsupported)
-        .unwrap();
-    rt.poll = Some(|s, _now, tx| poll(s, tx));
+    let (done, sent) = bounded(1);
+    done.try_send(false).unwrap();
     rt.update(|s, _| {
         s.shell.direct.opened = true;
         s.shell.direct.view = View::Thread(THREAD.into());
-        s.shell
-            .direct
-            .details
-            .insert(THREAD.into(), thread(&["before"]));
         let mut talk = Talk::new(THREAD.into());
-        talk.setup = Some(setup);
+        talk.listener = Some(Listener::System(SystemDictation::VoiceTyping));
+        talk.win_h = Some(sent);
         s.shell.direct.talk = Some(Box::new(talk));
     });
-    for _ in 0..30 {
-        rt.frame(0.02);
-    }
-    assert_eq!(voice_typing_requests(), 1);
-    assert_eq!(rt.state.shell.direct.send_error, None);
-    assert!(rt.state.shell.direct.drafts[THREAD].focused);
-    let talk = rt.state.shell.direct.talk.as_ref().unwrap();
-    assert!(talk.audio.is_none());
+    rt.update_if(poll);
+    assert!(rt.state.shell.direct.talk.is_none());
+    let error = rt.state.shell.direct.send_error.as_ref().unwrap();
+    assert_eq!(error.1, "promptInput.voiceInput.error.transcribe");
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn nothing_is_read_over_unsent_text_while_windows_types() {
             .drafts
             .insert(THREAD.into(), TextEdit::new("unsent"));
         let mut talk = Talk::new(THREAD.into());
-        talk.typing = true;
+        talk.listener = Some(Listener::System(SystemDictation::VoiceTyping));
         talk.reading.voice = Some(Source::Device);
         talk.reading.pcm = vec![0; 640];
         s.shell.direct.talk = Some(Box::new(talk));

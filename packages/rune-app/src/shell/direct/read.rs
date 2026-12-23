@@ -138,7 +138,13 @@ impl Reading {
 
     /// The speaker still plays, and a microphone may hear it.
     pub(super) fn audible(&self) -> bool {
-        self.playing.is_some() || self.ends.is_some_and(|ends| Instant::now() < ends + TAIL)
+        self.playing.is_some() || self.tail_left().is_some()
+    }
+
+    /// How long the audio handed to the live stream is still heard.
+    pub(super) fn tail_left(&self) -> Option<Duration> {
+        let left = (self.ends? + TAIL).saturating_duration_since(Instant::now());
+        (!left.is_zero()).then_some(left)
     }
 
     pub(super) fn pending(&self) -> bool {

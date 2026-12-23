@@ -74,43 +74,35 @@ pub(crate) fn mock_system_dictation(engine: SystemDictation) -> MockReset {
     MockReset(|| SYSTEM_DICTATION.set(None))
 }
 
-/// The first answers about the device's voice and recorded recognizer are slow, and kept: asked
-/// off the async workers, before a view needs them.
+/// Asks the device about its voice and recorded recognizer, off the async workers and before a
+/// view needs the answers: asking is slow.
 pub(crate) async fn probe_engines() {
     #[cfg(not(target_arch = "wasm32"))]
     let _ = tokio::task::spawn_blocking(|| {
+        #[cfg(target_os = "android")]
+        android::probe();
+        // Windows keeps its own first answer.
+        #[cfg(windows)]
         system_voice::available();
-        recorded::available();
     })
     .await;
 }
 
 /// Sends Windows' voice typing shortcut, see `codenomad_host_process::open_voice_typing`.
-pub(crate) fn open_voice_typing(window: Option<isize>) -> Option<bool> {
+pub(crate) fn open_voice_typing() -> Option<bool> {
     #[cfg(all(windows, not(test)))]
-    return codenomad_host_process::open_voice_typing(window);
-    // Tests never send keys: they count the requests.
-    #[cfg(test)]
-    {
-        let _ = window;
-        VOICE_TYPING_REQUESTS.set(VOICE_TYPING_REQUESTS.get() + 1);
-        Some(true)
-    }
-    #[cfg(all(not(windows), not(test)))]
-    {
-        let _ = window;
-        Some(false)
-    }
+    return codenomad_host_process::open_voice_typing();
+    // Tests never send keys.
+    #[cfg(not(all(windows, not(test))))]
+    Some(false)
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static VOICE_TYPING_REQUESTS: std::cell::Cell<u32> = Default::default();
-}
-
-#[cfg(test)]
-pub(crate) fn voice_typing_requests() -> u32 {
-    VOICE_TYPING_REQUESTS.get()
+/// This app's window in front on Windows, see `codenomad_host_process::foreground_window`.
+pub(crate) fn front_window() -> Option<isize> {
+    #[cfg(all(windows, not(test)))]
+    return codenomad_host_process::foreground_window();
+    #[cfg(not(all(windows, not(test))))]
+    None
 }
 
 /// Authoritative dictation routing decision based on this device's `choice.json` preference.

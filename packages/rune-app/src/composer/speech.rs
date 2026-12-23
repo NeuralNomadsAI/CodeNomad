@@ -26,7 +26,6 @@ pub(crate) use recovery::{
 };
 pub(crate) use transcribe::Transcriber;
 pub(crate) use view::{button, error_notice, mode_items, recovery_banner};
-pub(crate) use voice_typing::{Request as VoiceTyping, Step as VoiceTypingStep};
 
 use std::rc::Rc;
 
@@ -137,7 +136,7 @@ pub(crate) struct Voice {
     /// When the press that started the recording went down: released late, it stops it.
     pressed_at: Option<Instant>,
     shortcut: Option<gesture::ShortcutKey>,
-    typing: Option<(DictationScope, VoiceTyping)>,
+    typing: Option<voice_typing::Request>,
     recovered: Option<RecoveredTranscript>,
     error_key: Option<&'static str>,
     error_occurrence: Rc<()>,

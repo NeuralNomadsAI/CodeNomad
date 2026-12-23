@@ -91,12 +91,11 @@ pub(in crate::platform::speech) fn listen(
 /// `RecordedRecognizer` runs one transcription at a time, and leaves the microphone free.
 static RECORDED: Mutex<()> = Mutex::new(());
 
+pub(super) static RECORDED_AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+/// Never asks the device: unavailable until [`super::probe`] has its answer.
 pub(in crate::platform::speech) fn recorded_available() -> bool {
-    // As for synthesis: a failed question counts as no.
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *AVAILABLE.get_or_init(|| {
-        with_device(|device| device.ask(c"recordedAvailable")).is_ok_and(|answer| answer == 1)
-    })
+    RECORDED_AVAILABLE.get().copied().unwrap_or(false)
 }
 
 /// The words of `pcm`, mono signed 16-bit little-endian; `language` is empty to follow the system.
