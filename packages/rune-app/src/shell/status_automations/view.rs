@@ -107,6 +107,17 @@ fn render_row(
         (paused, toggle_label, handler)
     });
 
+    let edit_action = (panel.can_edit && item.draft().is_some()).then(|| {
+        let target_id = id.clone();
+        let scope_edit = s.input_scope.clone();
+        let handler: Box<dyn Fn(&mut State, &mut Tx)> = Box::new(move |s: &mut State, tx| {
+            if s.current_scope(&scope_edit) {
+                s.status_services.automations.open_edit(&target_id, tx);
+            }
+        });
+        (t("instanceShell.automations.actions.edit"), handler)
+    });
+
     let delete_id = id.clone();
     let scope_del = s.input_scope.clone();
     let on_delete = move |s: &mut State, _tx: &mut Tx| {
@@ -127,6 +138,7 @@ fn render_row(
         on_detail,
         run_action,
         pause_action,
+        edit_action,
         t("instanceShell.automations.actions.delete"),
         on_delete,
     )

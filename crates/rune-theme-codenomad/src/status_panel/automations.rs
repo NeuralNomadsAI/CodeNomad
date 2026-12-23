@@ -2,6 +2,7 @@ use super::{PAUSE, PLAY, TRASH_2, compact_ghost_button, compact_ghost_danger_but
 use crate::{
     Length, Space, TextRole,
     layout::{self, Layout},
+    shell::icons::PENCIL,
     tokens,
 };
 use rune::{El, TextStyle, Tx, col, row, text};
@@ -50,7 +51,8 @@ pub fn automations_block(label: &str, children: impl IntoIterator<Item = El>) ->
         .children(children)
 }
 
-/// Single automation row with status badge, title, schedule/run count, optional run now, pause/resume, delete.
+/// Single automation row with status badge, title, schedule/run count, optional run now, pause/resume and edit,
+/// delete.
 #[allow(clippy::too_many_arguments)]
 pub fn automation_row<S: 'static>(
     id: &str,
@@ -64,6 +66,7 @@ pub fn automation_row<S: 'static>(
     on_detail: impl Fn(&mut S, &mut Tx) + 'static,
     run_action: Option<(&str, Box<dyn Fn(&mut S, &mut Tx)>)>,
     pause_action: Option<(bool, &str, Box<dyn Fn(&mut S, &mut Tx)>)>,
+    edit_action: Option<(&str, Box<dyn Fn(&mut S, &mut Tx)>)>,
     delete_label: &str,
     on_delete: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
@@ -151,6 +154,14 @@ pub fn automation_row<S: 'static>(
         actions = actions.child(
             compact_ghost_button(glyph, toggle_label, busy, move |s, tx| on_toggle(s, tx))
                 .key(format!("automation-toggle-{id}")),
+        );
+    }
+
+    if let Some((edit_label, on_edit)) = edit_action {
+        let on_edit = Rc::new(on_edit);
+        actions = actions.child(
+            compact_ghost_button(&PENCIL, edit_label, busy, move |s, tx| on_edit(s, tx))
+                .key(format!("automation-edit-{id}")),
         );
     }
 
