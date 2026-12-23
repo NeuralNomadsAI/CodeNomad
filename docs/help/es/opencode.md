@@ -23,13 +23,13 @@ La tarjeta **Versión de OpenCode** muestra **Servicio en ejecución** por separ
 
 ## Equipo, WSL y ámbito del servicio compartido {#execution-host}
 
-En Windows, el servicio compartido requiere un ejecutable de Windows y la tarjeta **Binario de OpenCode** rechaza las rutas de WSL. **Iniciar al arrancar** puede ejecutar un binario de WSL en su distribución si su ruta ya está configurada en `server.opencodeBinary`.
+En Windows, el servicio compartido requiere un ejecutable de Windows y la tarjeta **Binario de OpenCode** rechaza las rutas de WSL. En un [servidor autónomo](server.md), **Iniciar al arrancar** puede ejecutar un binario de WSL en su distribución si su ruta ya está configurada en `server.opencodeBinary`.
 
 Al cerrar una pestaña de proyecto, se desvincula de inmediato y CodeNomad intenta eliminar en segundo plano su registro de espacio de trabajo en el servidor. **Restaurar el estado anterior** vuelve a abrir las pestañas a partir del estado guardado en el cliente; al salir de la página del navegador pueden liberarse los registros antiguos. El servicio compartido de OpenCode sigue en ejecución aunque se apague el backend de CodeNomad. Vuelve a abrir el proyecto para encontrar sus sesiones. Consulta [Proyectos](projects.md).
 
 ## Iniciar al arrancar {#login-start}
 
-En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema operativo inicie el servidor de CodeNomad (y OpenCode) en segundo plano al iniciar sesión, incluso con la ventana de CodeNomad cerrada. Está desactivado hasta que lo actives, surte efecto en el próximo inicio de sesión y se aplica a tu cuenta en el equipo que ejecuta el servidor de CodeNomad. Al actualizar CodeNomad el registro se actualiza automáticamente.
+En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema operativo inicie el servidor de CodeNomad (y OpenCode) en segundo plano al iniciar sesión, incluso con la ventana de CodeNomad cerrada. Está desactivado hasta que lo actives, surte efecto en el próximo inicio de sesión y se aplica a tu cuenta en el equipo que ejecuta el servidor de CodeNomad. Al actualizar CodeNomad el registro se actualiza automáticamente. En un [servidor autónomo](server.md) solo se inicia OpenCode, y Windows no lo reinicia tras un fallo.
 
 | Sistema | Qué inicia CodeNomad | Tras un fallo |
 | --- | --- | --- |

@@ -23,13 +23,13 @@ PATH üzerinde önce eski bir OpenCode geliyorsa, sunulan eylem nasıl kurulduğ
 
 ## Ana bilgisayar, WSL ve paylaşılan hizmet kapsamı {#execution-host}
 
-Windows'ta paylaşılan hizmet bir Windows yürütülebilir dosyası gerektirir ve **OpenCode İkili Dosyası** kartı WSL yollarını reddeder. Bir WSL yürütülebilir dosyasının yolu `server.opencodeBinary` içinde önceden ayarlanmışsa **Başlangıçta başlat** bu dosyayı kendi dağıtımında çalıştırabilir.
+Windows'ta paylaşılan hizmet bir Windows yürütülebilir dosyası gerektirir ve **OpenCode İkili Dosyası** kartı WSL yollarını reddeder. [Bağımsız bir sunucuda](server.md), bir WSL yürütülebilir dosyasının yolu `server.opencodeBinary` içinde önceden ayarlanmışsa **Başlangıçta başlat** bu dosyayı kendi dağıtımında çalıştırabilir.
 
 Proje sekmesi kapatıldığında bağlantısı hemen kesilir ve CodeNomad sunucudaki çalışma alanı kaydını arka planda silmeye çalışır. **Önceki durumu geri yükle**, istemcide kaydedilen durumdan sekmeleri yeniden açar; tarayıcı sayfasından ayrılırken eski kayıtlar bırakılabilir. CodeNomad arka ucu kapansa bile paylaşılan OpenCode hizmeti çalışmaya devam eder. Oturumları bulmak için projeyi yeniden açın. Bkz. [Projeler](projects.md).
 
 ## Başlangıçta başlat {#login-start}
 
-**Ayarlar → OpenCode** altındaki **Başlangıçta başlat**, CodeNomad penceresi kapalı olsa bile oturum açtığınızda işletim sisteminin CodeNomad sunucusunu (ve OpenCode’u) arka planda başlatmasını sağlar. Varsayılan olarak kapalıdır, bir sonraki oturum açılışında devreye girer ve CodeNomad sunucusunun çalıştığı bilgisayardaki hesabınız için geçerlidir. CodeNomad güncellendiğinde kayıt otomatik olarak yenilenir.
+**Ayarlar → OpenCode** altındaki **Başlangıçta başlat**, CodeNomad penceresi kapalı olsa bile oturum açtığınızda işletim sisteminin CodeNomad sunucusunu (ve OpenCode’u) arka planda başlatmasını sağlar. Varsayılan olarak kapalıdır, bir sonraki oturum açılışında devreye girer ve CodeNomad sunucusunun çalıştığı bilgisayardaki hesabınız için geçerlidir. CodeNomad güncellendiğinde kayıt otomatik olarak yenilenir. [Bağımsız bir sunucuda](server.md) yalnızca OpenCode başlatılır ve Windows onu çökmeden sonra yeniden başlatmaz.
 
 | Sistem | CodeNomad’ı ne başlatır | Çökme sonrası |
 | --- | --- | --- |
