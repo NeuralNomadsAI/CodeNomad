@@ -25,7 +25,7 @@ pub(super) const WINDOW_WAIT: Duration = Duration::from_secs(3);
 /// The longest one proof lasts, write and read together: a lost answer or a read stuck on the disk would
 /// otherwise keep every later request on it.
 pub(super) const PROOF_LIMIT: Duration = Duration::from_secs(30);
-const NO_ROUTE: &str = "proof_route_missing";
+pub(super) const NO_ROUTE: &str = "proof_route_missing";
 
 type Outcome = Result<(), &'static str>;
 type Target = (EndpointKey, PathBuf, FileIdentity);
@@ -110,7 +110,7 @@ async fn prove(native: &Native, daemon: &Arc<Endpoint>, path: &Path, file_id: &F
     let mut overtaken = false;
     loop {
         let value = uuid::Uuid::new_v4().to_string();
-        let revision = write(native, daemon, &value).await?;
+        let revision = write(native, daemon, KEY, &value).await?;
         let (connection, endpoint) = (native.clone(), Arc::clone(daemon));
         let (file, id) = (path.to_path_buf(), file_id.clone());
         let cancel = CancellationToken::new();
@@ -118,7 +118,7 @@ async fn prove(native: &Native, daemon: &Arc<Endpoint>, path: &Path, file_id: &F
         // A dropped proof stops its read.
         let _guard = InterruptGuard { cancel: cancel.clone(), handle: Arc::clone(&interrupt) };
         let row = tokio::task::spawn_blocking(move || {
-            in_snapshot(&connection, &endpoint, &file, &id, &cancel, &interrupt, |conn| Ok(stored(conn)))
+            in_snapshot(&connection, &endpoint, &file, &id, &cancel, &interrupt, |conn| Ok(stored(conn, KEY)))
         })
         .await
         .map_err(|_| "proof_join")?
@@ -135,8 +135,8 @@ async fn prove(native: &Native, daemon: &Arc<Endpoint>, path: &Path, file_id: &F
     }
 }
 
-/// Has the daemon store `value` in its database, and returns the revision it gave it.
-async fn write(native: &Native, endpoint: &Endpoint, value: &str) -> Result<i64, &'static str> {
+/// Has the daemon store `value` under `key` in its database, and returns the revision it gave it.
+pub(super) async fn write(native: &Native, endpoint: &Endpoint, key: &str, value: &str) -> Result<i64, &'static str> {
     const FAILED: &str = "proof_write_failed";
     let mut url = endpoint.url.clone();
     url.path_segments_mut().map_err(|()| FAILED)?.clear().extend(["api", "experimental", "space", "write"]);
@@ -144,7 +144,7 @@ async fn write(native: &Native, endpoint: &Endpoint, value: &str) -> Result<i64,
         .client_for(endpoint)
         .post(url)
         .basic_auth("opencode", Some(&endpoint.password))
-        .json(&json!({ "changes": [{ "space": SPACE, "key": KEY, "value": value }] }))
+        .json(&json!({ "changes": [{ "space": SPACE, "key": key, "value": value }] }))
         .send()
         .await
         .map_err(|_| FAILED)?;
@@ -158,11 +158,16 @@ async fn write(native: &Native, endpoint: &Endpoint, value: &str) -> Result<i64,
     reply["spaces"][0]["revision"].as_i64().ok_or(FAILED)
 }
 
-fn stored(conn: &rusqlite::Connection) -> Option<(Option<String>, i64)> {
+fn stored(conn: &rusqlite::Connection, key: &str) -> Option<(Option<String>, i64)> {
     conn.query_row(
         r#"SELECT "value", "revision" FROM "space" WHERE "space" = ?1 AND "key" = ?2"#,
-        [SPACE, KEY],
+        [SPACE, key],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .ok()
+}
+
+/// Whether `conn` holds what [`write`] had stored.
+pub(super) fn holds(conn: &rusqlite::Connection, key: &str, value: &str, revision: i64) -> bool {
+    stored(conn, key).is_some_and(|(found, at)| at == revision && found.as_deref() == Some(value))
 }

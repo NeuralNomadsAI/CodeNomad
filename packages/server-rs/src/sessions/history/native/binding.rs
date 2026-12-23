@@ -64,9 +64,16 @@ pub(super) struct BindingCache {
     endpoint_states: VecDeque<(EndpointKey, CachedCandidate)>,
     /// Daemons without the route the proof writes through. It says nothing about their database path.
     without_proof_route: VecDeque<EndpointKey>,
+    /// The first file proven at each path, which a later proof at that path does not replace.
+    first_proven: VecDeque<CachedBinding>,
 }
 
 impl BindingCache {
+    /// Whether another file than the first proven one now sits at `path` under the same daemon.
+    pub(super) fn replaced(&self, endpoint: &EndpointKey, path: &Path, file_id: &FileIdentity) -> bool {
+        self.first_proven.iter().any(|e| &e.endpoint == endpoint && e.path == path && &e.file_id != file_id)
+    }
+
     pub(super) fn lacks_proof_route(&self, endpoint: &EndpointKey) -> bool {
         self.without_proof_route.contains(endpoint)
     }
@@ -107,6 +114,16 @@ impl BindingCache {
         self.entries.retain(|e| !(&e.endpoint == &endpoint && e.path == path));
         while self.entries.len() >= MAX_CACHED_BINDINGS {
             self.entries.pop_front();
+        }
+        if !self.first_proven.iter().any(|e| e.endpoint == endpoint && e.path == path) {
+            while self.first_proven.len() >= MAX_CACHED_BINDINGS {
+                self.first_proven.pop_front();
+            }
+            self.first_proven.push_back(CachedBinding {
+                endpoint: endpoint.clone(),
+                path: path.clone(),
+                file_id: file_id.clone(),
+            });
         }
         self.entries.push_back(CachedBinding { endpoint, path, file_id });
     }

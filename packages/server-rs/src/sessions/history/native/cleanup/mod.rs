@@ -5,6 +5,10 @@
 //! No route calls it yet: they switch once the server also writes.
 #![cfg_attr(not(test), allow(dead_code))]
 
+mod audit;
+mod gate;
+#[cfg(test)]
+mod gate_tests;
 #[cfg(test)]
 mod tests;
 mod trim;

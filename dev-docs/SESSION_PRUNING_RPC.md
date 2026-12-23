@@ -42,7 +42,11 @@ generic RPC access closed.
 The server holds a read-only copy of `preview`, `planPrune` and the trim walk in
 `packages/server-rs/src/sessions/history/native/cleanup/`, which no route calls
 yet. Change both sides together; its expected values are the plugin's answers on
-`cleanup/fixture.sql`.
+`cleanup/fixture.sql`. `cleanup/gate.rs` is the server's only write path: it
+proves the database with a value written for that write and holds it and the
+`claim-fence.ts` checks under `BEGIN IMMEDIATE`. `cleanup/audited_*.sql` are the
+triggers and derived objects it accepts, generated from the plugin's
+`search-index.fixture.ts`.
 - `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file
   assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
   `assets` lists references from blob sizes and omits missing blobs. `assetRead`
