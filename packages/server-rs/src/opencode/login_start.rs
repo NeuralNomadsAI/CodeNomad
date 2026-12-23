@@ -146,26 +146,18 @@ fn server_launch_for(command: &str) -> Launch {
     }
 }
 
-fn server_launch() -> Result<Launch, Failure> {
+fn server_launch_locked(versions_dir: Option<&std::path::Path>) -> Result<Launch, Failure> {
     let exe = std::env::current_exe().map_err(|_| Failure::Failed)?;
-    let path = if cfg!(target_os = "linux")
-        && appimage_stage::is_appimage_exe(
-            &exe,
-            std::env::var_os("APPIMAGE").as_deref(),
-            std::env::var_os("APPDIR").as_deref(),
-        ) {
-        appimage_stage::stage_linux_appimage_payload(
-            &exe,
-            std::env::var_os("XDG_DATA_HOME").as_deref(),
-            std::env::var_os("HOME").as_deref(),
-        )
-        .map_err(|err| {
-            eprintln!("[login-start] failed to stage AppImage server payload: {err}");
-            Failure::Failed
-        })?
-    } else {
-        exe
-    };
+    let path =
+        if cfg!(target_os = "linux") && appimage_stage::is_appimage_exe(&exe, std::env::var_os("APPDIR").as_deref()) {
+            let versions_dir = versions_dir.ok_or(Failure::Failed)?;
+            appimage_stage::stage_payload_in(&exe, versions_dir).map_err(|err| {
+                eprintln!("[login-start] failed to stage AppImage server payload: {err}");
+                Failure::Failed
+            })?
+        } else {
+            exe
+        };
     if !path.is_absolute()
         || (cfg!(windows) && !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
         || !path.is_file()
@@ -183,44 +175,59 @@ fn server_launch() -> Result<Launch, Failure> {
     Ok(server_launch_for(command))
 }
 
-async fn server_launch_async() -> Result<Launch, Failure> {
-    tokio::task::spawn_blocking(server_launch).await.map_err(|_| Failure::Failed)?
-}
-
-async fn cleanup_after_server_install(command: &str) {
+async fn acquire_stage_guard_async(include_existing_root: bool) -> Result<Option<appimage_stage::StageGuard>, Failure> {
     #[cfg(target_os = "linux")]
     {
-        let active = std::path::PathBuf::from(command);
-        let xdg = std::env::var_os("XDG_DATA_HOME");
-        let home = std::env::var_os("HOME");
-        if appimage_stage::is_staged_exe(&active, xdg.as_deref(), home.as_deref()) {
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = appimage_stage::cleanup_unused(Some(&active), xdg.as_deref(), home.as_deref());
+        tokio::task::spawn_blocking(move || {
+            let Ok(exe) = std::env::current_exe() else { return Ok(None) };
+            let appdir = std::env::var_os("APPDIR");
+            let xdg = std::env::var_os("XDG_DATA_HOME");
+            let home = std::env::var_os("HOME");
+            if !appimage_stage::needs_stage_lock(
+                &exe,
+                appdir.as_deref(),
+                xdg.as_deref(),
+                home.as_deref(),
+                include_existing_root,
+            ) {
+                return Ok(None);
+            }
+            appimage_stage::StageGuard::acquire_default().map(Some).map_err(|err| {
+                eprintln!("[login-start] failed to acquire AppImage staging lock: {err}");
+                Failure::Failed
             })
-            .await;
-        }
+        })
+        .await
+        .map_err(|_| Failure::Failed)?
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = command;
+    {
+        let _ = include_existing_root;
+        Ok(None)
+    }
 }
 
-async fn cleanup_after_server_remove() {
+async fn server_launch_locked_async(guard: Option<&appimage_stage::StageGuard>) -> Result<Launch, Failure> {
+    let versions_dir = guard.map(|g| g.versions_dir.clone());
+    tokio::task::spawn_blocking(move || server_launch_locked(versions_dir.as_deref()))
+        .await
+        .map_err(|_| Failure::Failed)?
+}
+
+async fn cleanup_locked_async(guard: Option<&appimage_stage::StageGuard>, active_command: Option<&str>) {
     #[cfg(target_os = "linux")]
-    {
-        let Ok(exe) = std::env::current_exe() else { return };
-        let xdg = std::env::var_os("XDG_DATA_HOME");
-        let home = std::env::var_os("HOME");
-        let appimage = std::env::var_os("APPIMAGE");
-        let appdir = std::env::var_os("APPDIR");
-        if appimage_stage::is_appimage_exe(&exe, appimage.as_deref(), appdir.as_deref())
-            || appimage_stage::is_staged_exe(&exe, xdg.as_deref(), home.as_deref())
-        {
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = appimage_stage::cleanup_unused(None, xdg.as_deref(), home.as_deref());
-            })
-            .await;
-        }
+    if let Some(guard) = guard {
+        let base = guard.base.clone();
+        let active = active_command.map(std::path::PathBuf::from);
+        let unit_file =
+            appimage_stage::default_systemd_unit_file(std::env::var_os("HOME").as_deref(), SERVER_SPEC.systemd_unit);
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = appimage_stage::cleanup_unused_in(&base, unit_file.as_deref(), active.as_deref());
+        })
+        .await;
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (guard, active_command);
 }
 
 trait LoginOwner {
@@ -267,11 +274,22 @@ pub(super) async fn read() -> Result<Json<Value>, Error> {
         let Some(server) = host_owner(SERVER_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
         let _guard = SERIAL.lock().await;
         let on = if let Some(legacy) = host_owner(OPENCODE_SPEC) {
-            let (installed, fresh) = migrate_owners_async(&legacy, &server, server_launch_async).await?;
-            if let Some(launch) = fresh {
-                cleanup_after_server_install(&launch.command).await;
+            if server.installed().await? {
+                if legacy.installed().await == Ok(true) {
+                    let _ = legacy.remove().await;
+                }
+                true
+            } else if legacy.installed().await == Ok(true) {
+                let stage_guard = acquire_stage_guard_async(false).await.ok().flatten();
+                let (installed, fresh) =
+                    migrate_owners_async(&legacy, &server, || server_launch_locked_async(stage_guard.as_ref())).await?;
+                if let Some(launch) = fresh {
+                    cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
+                }
+                installed
+            } else {
+                false
             }
-            installed
         } else {
             server.installed().await?
         };
@@ -302,15 +320,17 @@ pub(super) async fn set(
         let _guard = SERIAL.lock().await;
         principal.live()?;
         if input.enabled {
-            let launch = server_launch_async().await?;
+            let stage_guard = acquire_stage_guard_async(false).await?;
+            let launch = server_launch_locked_async(stage_guard.as_ref()).await?;
             server.install(&launch).await?;
-            cleanup_after_server_install(&launch.command).await;
+            cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
             if let Some(legacy) = host_owner(OPENCODE_SPEC) {
                 let _ = legacy.remove().await;
             }
         } else {
+            let stage_guard = acquire_stage_guard_async(true).await?;
             server.remove().await?;
-            cleanup_after_server_remove().await;
+            cleanup_locked_async(stage_guard.as_ref(), None).await;
             if let Some(legacy) = host_owner(OPENCODE_SPEC) {
                 legacy.remove().await?;
             }
@@ -334,18 +354,28 @@ pub(crate) fn refresh(app: &Shared) {
         let Some(server) = host_owner(SERVER_SPEC) else { return };
         tokio::spawn(async move {
             let _guard = SERIAL.lock().await;
-            let (installed, fresh) = if let Some(legacy) = host_owner(OPENCODE_SPEC) {
-                migrate_owners_async(&legacy, &server, server_launch_async).await.unwrap_or((false, None))
+            let legacy = host_owner(OPENCODE_SPEC);
+            let server_on = server.installed().await == Ok(true);
+            let legacy_on =
+                if !server_on && let Some(leg) = &legacy { leg.installed().await == Ok(true) } else { false };
+            if !server_on && !legacy_on {
+                return;
+            }
+            let Ok(stage_guard) = acquire_stage_guard_async(false).await else { return };
+            let (installed, fresh) = if let Some(legacy) = legacy {
+                migrate_owners_async(&legacy, &server, || server_launch_locked_async(stage_guard.as_ref()))
+                    .await
+                    .unwrap_or((false, None))
             } else {
                 (server.installed().await == Ok(true), None)
             };
             if let Some(launch) = fresh {
-                cleanup_after_server_install(&launch.command).await;
+                cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
             } else if installed
-                && let Ok(launch) = server_launch_async().await
+                && let Ok(launch) = server_launch_locked_async(stage_guard.as_ref()).await
                 && server.install(&launch).await.is_ok()
             {
-                cleanup_after_server_install(&launch.command).await;
+                cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
             }
         });
         return;
