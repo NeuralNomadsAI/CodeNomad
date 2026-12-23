@@ -430,6 +430,12 @@ pub(crate) fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEn
     insert_admitted(admin.join("config.worktree"))?;
 
     if !env.no_system() {
+        // Apple's Git also reads the file bundled with its developer tools, even when
+        // `GIT_CONFIG_SYSTEM` is set. Limit: tools selected elsewhere re-run `git config`.
+        #[cfg(target_os = "macos")]
+        for tools in ["/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"] {
+            insert_admitted(Path::new(tools).join("usr/share/git-core/gitconfig"))?;
+        }
         match env.system.as_deref() {
             Some(val) if val.is_empty() => {}
             Some(val) => {
