@@ -341,7 +341,6 @@ pub(super) async fn await_codenomad_tools(
     app: &Shared,
     endpoint: &Arc<opencode_wire::Endpoint>,
     principal: &Principal,
-    session: &str,
     dir: &str,
 ) {
     let deadline = tokio::time::Instant::now() + crate::bundled_plugins::readiness::WAIT;
@@ -353,7 +352,7 @@ pub(super) async fn await_codenomad_tools(
             crate::sessions::prepare_location(app, endpoint, dir, deadline, || principal.live().is_ok()).await;
         }
     });
-    let _ = tokio::join!(plugin, crate::tool_link::before_send(app, session, dir, deadline));
+    let _ = tokio::join!(plugin, crate::tool_link::before_send(app, dir, deadline));
 }
 
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
@@ -390,7 +389,7 @@ pub async fn deliver_reply(
     }
     // Before `send_guarded`: the wait must not hold the cleanup and worktree fences.
     if let Some(dir) = record["location"]["directory"].as_str() {
-        await_codenomad_tools(app, &endpoint, principal, &thread.target.session_id, dir).await;
+        await_codenomad_tools(app, &endpoint, principal, dir).await;
     }
 
     let payload = json!({

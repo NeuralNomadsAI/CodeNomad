@@ -61,7 +61,7 @@ pub struct App {
     /// Conversations that started to work since the tool links last looked where they are.
     pub link_callers: Lock<HashSet<String>>,
     /// Folders where a conversation worked, as the tool links remember them (`tool_link::Place`).
-    pub(crate) link_places: tokio::sync::Mutex<std::collections::HashMap<String, crate::tool_link::Place>>,
+    pub(crate) link_places: Lock<std::collections::HashMap<String, crate::tool_link::Place>>,
     /// The server gives tools: conversations at work are noted, to link their folders.
     pub link_served: std::sync::atomic::AtomicBool,
     /// A send found its folder without them.

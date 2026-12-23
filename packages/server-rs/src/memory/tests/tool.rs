@@ -234,11 +234,12 @@ async fn a_send_waits_for_the_tools_of_its_folder_only_while_they_are_being_link
     let app = memory_app(&base, crate::opencode::Native::test_connection(address));
     app.link_served.store(true, Ordering::Relaxed);
     let mut links = Links::publishing(crate::agent_tools::server(Vec::new()), app.link_listed.clone());
+    open_memory_project(&app, base.clone());
     let directory = base.to_str().unwrap().to_owned();
     let send = |directory: String| {
         let app = app.clone();
         let until = tokio::time::Instant::now() + Duration::from_secs(60);
-        tokio::spawn(async move { tool_link::before_send(&app, "ses_memory", &directory, until).await })
+        tokio::spawn(async move { tool_link::before_send(&app, &directory, until).await })
     };
     let soon = |sent| tokio::time::timeout(Duration::from_secs(20), sent);
 
@@ -253,8 +254,10 @@ async fn a_send_waits_for_the_tools_of_its_folder_only_while_they_are_being_link
     soon(first).await.expect("the tools are listed").unwrap();
     soon(send(directory.clone())).await.expect("a linked folder").unwrap();
 
-    // An OpenCode that cannot be linked holds no send.
+    // Neither a folder that is gone nor an OpenCode that cannot be linked holds a send.
+    soon(send(base.join("gone").to_str().unwrap().to_owned())).await.expect("a folder that is gone").unwrap();
     app.native.replace_test_endpoint("127.0.0.1:1".parse().unwrap());
+    fs::create_dir(base.join("other")).unwrap();
     let other = base.join("other").to_str().unwrap().to_owned();
     links.keep(&app, &[&other].into(), &stop);
     soon(send(other)).await.expect("a folder that cannot be linked").unwrap();

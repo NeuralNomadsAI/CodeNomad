@@ -171,14 +171,11 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         Box::pin(fence::acquire_permission_rules_lock(recheck, flags.session_patch, input.as_ref())).await?;
     // A turn should find the tools of this server. Before the fences, which a wait must not hold, and for at most a
     // quarter of what is left of the send's own time.
-    if send_input
-        && !shell
-        && let Some(session) = recheck.session
-    {
+    if send_input && !shell && recheck.session.is_some() {
         let now = tokio::time::Instant::now();
         let left = recheck.proof_budget.deadline.saturating_duration_since(now);
         let until = now + crate::bundled_plugins::readiness::WAIT.min(left / 4);
-        crate::tool_link::before_send(recheck.app, session, recheck.directory, until).await;
+        crate::tool_link::before_send(recheck.app, recheck.directory, until).await;
     }
     let mutation = Box::pin(fence::enter_mutation_fence(fence::FenceContext {
         recheck,

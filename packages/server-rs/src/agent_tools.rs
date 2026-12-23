@@ -29,11 +29,26 @@ pub async fn run(app: Shared, stop: CancellationToken) {
                 app.link_callers.lock().unwrap().clear();
             }
         } else if let Some(endpoint) = app.native.endpoint() {
+            // What is noted is linked first: a send waits for its folder, not for the conversations read below.
+            links.add(&app, &tool_link::lately(&app).iter().collect(), &stop);
             // A linked folder stays loaded in OpenCode: without Missions, only those at work lately are held.
-            let mut places = tool_link::recent(&app, &endpoint, &stop).await;
-            if missions {
-                places.extend(tool_link::places(&app, &endpoint, &stop).await);
-            }
+            let look = async {
+                let mut places = tool_link::recent(&app, &endpoint, &stop).await;
+                if missions {
+                    places.extend(tool_link::places(&app, &endpoint, &stop).await);
+                }
+                places
+            };
+            tokio::pin!(look);
+            let mut places = loop {
+                tokio::select! {
+                    biased;
+                    _ = app.link_wake.notified() => links.add(&app, &tool_link::lately(&app).iter().collect(), &stop),
+                    places = &mut look => break places,
+                }
+            };
+            // Noted while the others were read.
+            places.extend(tool_link::lately(&app));
             links.keep(&app, &places.iter().collect(), &stop);
         }
         tokio::select! {

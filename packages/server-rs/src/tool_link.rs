@@ -90,6 +90,11 @@ impl Links {
         self.live.retain(|directory, _| directories.contains(directory));
         // After those links are stopped: a stopped one writes no more.
         self.listed.send_modify(|folders| folders.retain(|directory, _| self.live.contains_key(directory)));
+        self.add(app, directories, stop);
+    }
+
+    /// Links these directories too.
+    pub(crate) fn add(&mut self, app: &Shared, directories: &HashSet<&String>, stop: &CancellationToken) {
         for directory in directories {
             if self.live.contains_key(*directory) {
                 continue;
@@ -141,21 +146,42 @@ impl Folder {
     }
 }
 
-/// Before a send that starts a turn: links the folder of its conversation and waits until `until` for OpenCode to
-/// list the tools. Nothing waits for a linked folder, for one that cannot be linked, or when no tool is served. The send
-/// goes out either way.
-pub(crate) async fn before_send(app: &App, session: &str, directory: &str, until: Instant) {
+/// Before a send that starts a turn: links its folder and waits until `until` for OpenCode to list the tools. Nothing
+/// waits for a linked folder, for one that cannot be linked, or when no tool is served. The send goes out either way.
+pub(crate) async fn before_send(app: &App, directory: &str, until: Instant) {
     if !app.link_served.load(Ordering::Relaxed) {
         return;
     }
-    // The next look finds its folder, or keeps it recent.
-    app.link_callers.lock().unwrap().insert(session.to_owned());
-    let mut folders = app.link_listed.subscribe();
-    if folders.borrow().contains_key(directory) {
-        return;
+    // Without OpenCode, nothing is linked.
+    let Some(endpoint) = app.native.endpoint() else { return };
+    let linked = async {
+        let Some(place) = place(app, directory).await else { return };
+        // Noted here: the send does not wait for the other conversations at work to be read.
+        app.link_places.lock().unwrap().insert(directory.to_owned(), place);
+        let mut folders = app.link_listed.subscribe();
+        if folders.borrow().contains_key(directory) {
+            return;
+        }
+        app.link_wake.notify_one();
+        tokio::select! {
+            _ = app.native.wait_retired(&endpoint) => {}
+            _ = folders.wait_for(|folders| folders.contains_key(directory)) => {}
+        }
+    };
+    let _ = tokio::time::timeout_at(until, linked).await;
+}
+
+/// `directory` with a conversation at work now. `None` when it is gone or this server does not serve it.
+async fn place(app: &App, directory: &str) -> Option<Place> {
+    if !tokio::fs::try_exists(directory).await.unwrap_or(false) {
+        return None;
     }
-    app.link_wake.notify_one();
-    let _ = tokio::time::timeout_at(until, folders.wait_for(|folders| folders.contains_key(directory))).await;
+    let known = app.link_places.lock().unwrap().get(directory).and_then(|place| place.window);
+    let window = match known {
+        Some(window) => Some(window),
+        None => ownership::resolve_session_target(app, directory).await?.0.map(|window| window.id),
+    };
+    Some(Place { window, worked: Instant::now() })
 }
 
 /// The next request can come from a conversation at work. The event does not say where it is.
@@ -189,7 +215,7 @@ pub(crate) struct Place {
 /// server started.
 pub(crate) async fn places(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashSet<String> {
     let windows = look(app, endpoint, stop).await;
-    let known = app.link_places.lock().await;
+    let known = app.link_places.lock().unwrap();
     let inside = known.iter().filter(|(_, place)| place.window.is_some()).map(|(folder, _)| folder.clone());
     inside.chain(windows.into_values().flatten()).collect()
 }
@@ -197,7 +223,12 @@ pub(crate) async fn places(app: &App, endpoint: &Endpoint, stop: &CancellationTo
 /// The folders where a conversation worked lately, in an open project or not.
 pub(crate) async fn recent(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashSet<String> {
     look(app, endpoint, stop).await;
-    let known = app.link_places.lock().await;
+    lately(app)
+}
+
+/// [`recent`] without looking again.
+pub(crate) fn lately(app: &App) -> HashSet<String> {
+    let known = app.link_places.lock().unwrap();
     let lately = known.iter().filter(|(_, place)| place.worked.elapsed() < RECENT);
     lately.map(|(folder, _)| folder.clone()).collect()
 }
@@ -222,15 +253,8 @@ async fn look(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashM
             app.link_callers.lock().unwrap().insert(session);
             continue;
         };
-        let window = app.link_places.lock().await.get(&folder).and_then(|place| place.window);
-        let window = match window {
-            Some(window) => Some(window),
-            None => match ownership::resolve_session_target(app, &folder).await {
-                Some((window, _)) => window.map(|window| window.id),
-                None => continue,
-            },
-        };
-        app.link_places.lock().await.insert(folder, Place { window, worked: Instant::now() });
+        let Some(place) = place(app, &folder).await else { continue };
+        app.link_places.lock().unwrap().insert(folder, place);
     }
     let windows: HashMap<uuid::Uuid, Option<String>> = {
         let inner = app.inner.lock().unwrap();
@@ -238,7 +262,7 @@ async fn look(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashM
         inner.workspaces.iter().map(|window| (window.id, root(window))).collect()
     };
     // The disk is read with `link_places` free: a slow one must hold neither Missions nor memory.
-    let known = app.link_places.lock().await.clone();
+    let known = app.link_places.lock().unwrap().clone();
     let mut gone = HashMap::new();
     for (folder, place) in known {
         let wanted = match place.window {
@@ -250,7 +274,7 @@ async fn look(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashM
         }
     }
     // An entry refreshed meanwhile stays.
-    app.link_places.lock().await.retain(|folder, place| gone.get(folder) != Some(&place.worked));
+    app.link_places.lock().unwrap().retain(|folder, place| gone.get(folder) != Some(&place.worked));
     windows
 }
 
@@ -262,9 +286,9 @@ async fn serve(app: Shared, server: Arc<Server>, folder: Folder) {
     loop {
         // Linking a directory loads it in OpenCode, which would hold a worktree that is being deleted.
         let checkout = fence::checkout_root(&app.scope, std::path::Path::new(directory));
-        if let Some(endpoint) = app.native.endpoint()
-            && !fence::is_deleting_root(&fence::identity(&checkout))
-        {
+        if fence::is_deleting_root(&fence::identity(&checkout)) {
+            folder.set(Some(false));
+        } else if let Some(endpoint) = app.native.endpoint() {
             let connected = tokio::select! {
                 biased;
                 _ = stop.cancelled() => return,
