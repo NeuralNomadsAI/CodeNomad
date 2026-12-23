@@ -129,7 +129,9 @@ pub(crate) fn read_verified(data_dir: &Path) -> Option<RuntimeRecord> {
 /// expected version (ignoring optional leading `v` and surrounding whitespace).
 #[allow(dead_code)]
 pub(crate) fn versions_match(record: &RuntimeRecord, expected_version: &str) -> bool {
-    let normalize = |raw: &str| raw.trim().trim_start_matches('v');
+    fn normalize(raw: &str) -> &str {
+        raw.trim().trim_start_matches('v')
+    }
     let left = normalize(&record.server_version);
     let right = normalize(expected_version);
     !left.is_empty() && left == right
