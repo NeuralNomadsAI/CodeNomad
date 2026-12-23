@@ -1,5 +1,5 @@
 //! Folders inside a checkout, answered from the filesystem without awaiting Git.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{
     OwnedProof,
@@ -22,28 +22,40 @@ async fn canonical(app: &App, w: &Workspace, directory: &str) -> Option<PathBuf>
     .flatten()
 }
 
+/// The canonical path of a plain folder inside a checkout of the opened repository, with what
+/// `read` saw of it before the check: a folder swapped in afterwards does not match it.
+async fn checked_subfolder<T: Send + 'static>(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+    read: fn(&Path) -> Option<T>,
+) -> Option<(PathBuf, T)> {
+    let path = canonical(app, w, directory).await?;
+    let (scope, opened) = (app.scope.clone(), w.path.clone());
+    tokio::task::spawn_blocking(move || {
+        let seen = read(&path)?;
+        (path.starts_with(&scope) && ownership::plain_subfolder(&scope, &opened, &path)).then_some((path, seen))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Whether `directory` is a plain folder inside a checkout of the opened repository.
 pub(crate) async fn plain_subfolder(app: &App, w: &Workspace, directory: &str) -> bool {
-    let Some(path) = canonical(app, w, directory).await else { return false };
-    let (scope, opened) = (app.scope.clone(), w.path.clone());
-    tokio::task::spawn_blocking(move || path.starts_with(&scope) && ownership::plain_subfolder(&scope, &opened, &path))
-        .await
-        .unwrap_or(false)
+    checked_subfolder(app, w, directory, |_| Some(())).await.is_some()
 }
 
 /// `owns_proof` for the actions of one conversation, which a plain subfolder also offers.
 pub(crate) async fn conversation_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
-    if !plain_subfolder(app, w, directory).await {
-        return super::owns_proof(app, w, directory).await;
+    // The opened folder is no subfolder: it costs no extra look at the disk.
+    if w.location["directory"] != directory
+        && let Some((path, identity)) =
+            checked_subfolder(app, w, directory, |path| crate::fs_util::directory_identity(path).ok()).await
+    {
+        return Ok(Some(OwnedProof::Root { directory: directory.to_owned(), path, identity }));
     }
-    let directory = directory.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let path = crate::fs_util::paths::canonicalize(&directory).map_err(|_| ())?;
-        let identity = crate::fs_util::directory_identity(&path).map_err(|_| ())?;
-        Ok(Some(OwnedProof::Root { directory, path, identity }))
-    })
-    .await
-    .map_err(|_| ())?
+    super::owns_proof(app, w, directory).await
 }
 
 /// A request location settled before the exact Git proof: `Some(false)` refuses it,
