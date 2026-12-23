@@ -171,6 +171,19 @@ pub(crate) async fn before_send(app: &App, directory: &str, until: Instant) {
     let _ = tokio::time::timeout_at(until, linked).await;
 }
 
+/// A client opens a conversation of `directory`: its folder is linked ahead of the next send, as after work there.
+pub(crate) fn shown(app: &Shared, directory: &str) {
+    if app.link_served.load(Ordering::Relaxed) {
+        let (app, directory) = (app.clone(), directory.to_owned());
+        tokio::spawn(async move {
+            if let Some(place) = place(&app, &directory).await {
+                app.link_places.lock().unwrap().insert(directory, place);
+                app.link_wake.notify_one();
+            }
+        });
+    }
+}
+
 /// `directory` with a conversation at work now. `None` when it is gone or this server does not serve it.
 async fn place(app: &App, directory: &str) -> Option<Place> {
     if !tokio::fs::try_exists(directory).await.unwrap_or(false) {
