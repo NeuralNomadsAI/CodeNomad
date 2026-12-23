@@ -1,7 +1,9 @@
 //! Steps of a plan: their versions and the links between them.
-use super::{Error, Result, json};
-use crate::model::Step;
+use super::{Error, Result, json, live_attempts, set_plan};
+use crate::agent::latest;
+use crate::model::{AttemptState, Pass, Step, StepKind};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashSet;
 
 pub(super) fn read_plan(db: &Connection, mission: &str, revision: i64) -> Result<Vec<Step>> {
     let mut statement = db.prepare(
@@ -24,15 +26,17 @@ pub(super) fn revise(
     plan: i64,
     now: i64,
 ) -> Result<()> {
-    let current: Option<Option<String>> = db
+    // What a fresh launch cleared can come back: the results under that key belong to an earlier launch.
+    let current: Option<(Option<String>, bool)> = db
         .query_row(
-            "SELECT spec FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
+            "SELECT spec, at <= (SELECT coalesce(max(started), -1) FROM pass WHERE mission = ?1 AND fresh)
+             FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
             [mission, key],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
     match (&current, &spec) {
-        (Some(None), _) => {
+        (Some((None, cleared)), _) if !cleared || spec.is_none() => {
             return Err(Error::Conflict(format!(
                 "Step {key} was retired; add a new one"
             )));
@@ -96,4 +100,39 @@ pub(super) fn check_links(steps: &[Step]) -> Result<()> {
         }
         left = blocked;
     }
+}
+
+/// Clears the plan of what earlier launches finished, so a fresh one only finds what they left to do. Their attempts
+/// keep the whole story.
+pub(super) fn clear_finished(db: &Connection, mission: &str, last: &Pass, now: i64) -> Result<()> {
+    let mut plan: i64 = db.query_row("SELECT plan FROM mission WHERE id = ?1", [mission], |r| {
+        r.get(0)
+    })?;
+    let attempts = live_attempts(db, mission, last)?;
+    let latest = latest(&attempts);
+    let succeeded = |step: &&Step| {
+        let attempt = latest.get(step.key.as_str());
+        attempt.is_some_and(|attempt| attempt.state == AttemptState::Succeeded)
+    };
+    let steps = read_plan(db, mission, plan)?;
+    // The parts of a Mission stay, whatever they did last time.
+    let tasks = steps
+        .iter()
+        .filter(|step| matches!(step.kind, StepKind::Task { .. }));
+    let done: HashSet<String> = tasks
+        .filter(succeeded)
+        .map(|step| step.key.clone())
+        .collect();
+    for mut step in steps {
+        let links = step.blocked_by.len();
+        step.blocked_by.retain(|key| !done.contains(key));
+        let spec = match done.contains(&step.key) {
+            true => None,
+            false if step.blocked_by.len() == links => continue,
+            false => Some(serde_json::to_string(&step)?),
+        };
+        plan += 1;
+        revise(db, mission, &step.key, spec, plan, now)?;
+    }
+    set_plan(db, mission, plan, now)
 }

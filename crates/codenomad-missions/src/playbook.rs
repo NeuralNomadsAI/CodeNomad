@@ -81,7 +81,7 @@ pub fn opening(mission: &Mission, pass: &Pass) -> String {
         lines.push("It is a part of a larger Mission, whose coordinator launched it and receives the summary you finish with.".into());
     }
     if pass.fresh {
-        lines.push("Do the whole objective again: the steps stand ready, without the results of earlier launches.".into());
+        lines.push("Do the whole objective again. The plan only holds what earlier launches left unfinished: check whether it still matters, then plan this launch.".into());
         lines.extend(
             pass.note
                 .as_ref()

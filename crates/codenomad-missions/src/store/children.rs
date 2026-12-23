@@ -2,7 +2,7 @@
 use super::plan::{check_links, read_plan, revise};
 use super::{
     Error, Result, Store, begin, calendar, close, insert, launch, manage, read_mission, read_pass,
-    set_status, tag,
+    set_plan, set_status, tag,
 };
 use crate::agent::{latest, waiting};
 use crate::model::*;
@@ -297,12 +297,4 @@ pub(super) fn unlink(db: &Connection, child: &Mission, now: i64) -> Result<()> {
     }
     check_links(&read_plan(db, &parent.id, plan)?)?;
     set_plan(db, &parent.id, plan, now)
-}
-
-pub(super) fn set_plan(db: &Connection, mission: &str, plan: i64, now: i64) -> Result<()> {
-    db.execute(
-        "UPDATE mission SET plan = ?2, updated = ?3 WHERE id = ?1",
-        params![mission, plan, now],
-    )?;
-    Ok(())
 }
