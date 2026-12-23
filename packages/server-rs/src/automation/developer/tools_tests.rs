@@ -1,4 +1,4 @@
-//! `inspect` and `screenshot` as a tool call reaches them: the real bridge and pins, before a fake application.
+//! `inspect`, `act` and `screenshot` as a tool call reaches them: the real bridge and pins, before a fake application.
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -49,6 +49,13 @@ fn application(method: &str, params: &Value) -> Result<Value, String> {
                     assert_eq!(params["document"], window.0, "the inspected page");
                     json!({ "image": { "data": window.0, "mime": "image/png" } })
                 }
+                "click" => {
+                    assert_eq!(params["document"], window.0, "the inspected page");
+                    assert_eq!(params["command"], json!({ "action": "click", "ref": "e1" }));
+                    json!({})
+                }
+                "type" => json!({ "value": params["command"]["text"] }),
+                "press" => json!({ "error": "Key input was sent, but the current focus could not be read" }),
                 other => panic!("unexpected action {other}"),
             }
         }
@@ -155,6 +162,14 @@ async fn a_conversation_inspects_and_captures_the_window_it_chose() {
             assert!(words(&inspected).starts_with(expected), "{inspected}");
             let part = call(&app, "ses_shown", "inspect", json!({ "ref": "e1" })).await;
             assert!(words(&part).contains("\n- e1\n"), "{part}");
+            let clicked = call(&app, "ses_shown", "act", json!({ "action": "click", "ref": "e1" })).await;
+            assert_eq!(clicked["content"], json!([{ "type": "text", "text": " {}" }]));
+            let typed = call(&app, "ses_shown", "act", json!({ "action": "type", "ref": "e1", "text": "a" })).await;
+            assert_eq!(words(&typed), " {\n  \"value\": \"a\"\n}");
+            let failed = call(&app, "ses_shown", "act", json!({ "action": "press", "key": "Enter" })).await;
+            assert_eq!(words(&failed), "Key input was sent, but the current focus could not be read");
+            let invalid = call(&app, "ses_shown", "act", json!({ "action": "click" })).await;
+            assert_eq!(words(&invalid), "click requires ref: a ref from the latest inspection");
             let shot = call(&app, "ses_shown", "screenshot", json!({})).await;
             assert_eq!(
                 shot["content"],
@@ -189,6 +204,8 @@ async fn a_conversation_inspects_and_captures_the_window_it_chose() {
             assert_eq!(shot["content"][1]["data"], "settings");
             let other = call(&app, "ses_other", "screenshot", json!({})).await;
             assert!(words(&other).starts_with("inspect-required: "), "{other}");
+            let blind = call(&app, "ses_other", "act", json!({ "action": "click", "ref": "e1" })).await;
+            assert!(words(&blind).starts_with("inspect-required: "), "{blind}");
 
             let gone = call(&app, "ses_shown", "inspect", json!({ "target": "rune:fixture/run/closed/c1" })).await;
             assert_eq!(words(&gone), "target-gone: The selected window is unavailable; list the targets again");
@@ -230,5 +247,6 @@ async fn a_cancelled_choice_is_forgotten_and_the_oldest_inspections_too() {
 fn the_definitions_are_those_the_plugin_registers() {
     let definitions = super::definitions();
     assert_eq!(definitions["inspect"]["name"], "inspect");
+    assert_eq!(definitions["act"]["inputSchema"]["required"], json!(["action"]));
     assert_eq!(definitions["screenshot"]["inputSchema"]["additionalProperties"], false);
 }
