@@ -60,11 +60,31 @@ use tokio_util::sync::CancellationToken;
 use app::{App, Error, Shared, Workspace, error, error_silent, not_found, now, unavailable};
 use shared::{data_owner, panic_guard};
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    diagnostics::install();
-    bench::panic_on_start();
+struct RunOutcome {
+    complete: bool,
+    /// Read at each exit decision, so a stop received until then wins over a restart.
+    intent: host::relaunch::ShutdownIntent,
+    ports: host::relaunch::BoundPorts,
+    data: std::path::PathBuf,
+    restart_mode: Option<host::relaunch::RestartMode>,
+    runtime_record: Option<host::daemon::RuntimeRecord>,
+    server_lock: Option<host::daemon::ServerLock>,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    // Capture startup snapshot and strip internal CNRS_RELAUNCH_* / CNRS_SUPERVISED_LAUNCHER
+    // variables while the process is strictly single-threaded, before any runtime threads start.
+    let startup_wait = host::relaunch::begin_startup(&args);
+    diagnostics::install();
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async_main(args, startup_wait))
+}
+
+async fn async_main(
+    args: Vec<String>,
+    startup_wait: host::relaunch::StartupWait,
+) -> Result<(), Box<dyn std::error::Error>> {
+    bench::panic_on_start();
     if args.first().is_some_and(|a| a == "opencode") {
         std::process::exit(opencode::install::command(&args[1..]).await);
     }
@@ -101,31 +121,59 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let serve = launch.serve;
     host::log_file::init(&launch);
-    let complete = match run(launch, from_config).await {
-        Ok(complete) => complete,
+    #[cfg(windows)]
+    if let host::relaunch::StartupWait::TimedOut { pid } = startup_wait {
+        host::log_file::warn("app", &format!("Timed out waiting for previous server pid={pid} to exit"));
+    }
+    #[cfg(not(windows))]
+    let _ = startup_wait;
+    let outcome = match run(launch, from_config).await {
+        Ok(outcome) => outcome,
         Err(err) => {
             host::log_file::error("app", &format!("CLI server crashed err={err}"));
             return Err(err);
         }
     };
     if serve {
-        if !host::native_parent::available() && host::upgrade::restart_requested() {
-            let status = if complete { "complete" } else { "incomplete" };
-            host::log_file::info(
-                "app",
-                &format!("Restart requested (shutdown {status}); exiting with code 75 for service supervisor"),
-            );
-            host::line(&format!("CODENOMAD_SHUTDOWN_STATUS:{status}"));
-            std::process::exit(75);
+        if let Some(mode) = outcome.restart_mode.filter(|_| outcome.intent.restart_requested()) {
+            host::relaunch::save_ports(&outcome.data, outcome.ports);
+            match mode {
+                host::relaunch::RestartMode::SelfRelaunch => {
+                    host::relaunch::relaunch(
+                        &outcome.data,
+                        outcome.complete,
+                        outcome.runtime_record,
+                        outcome.server_lock,
+                    );
+                }
+                host::relaunch::RestartMode::SupervisorExit => {
+                    let status = if outcome.complete { "complete" } else { "incomplete" };
+                    host::log_file::info(
+                        "app",
+                        &format!("Restart requested (shutdown {status}); exiting with code 75 for service supervisor"),
+                    );
+                    host::line(&format!("CODENOMAD_SHUTDOWN_STATUS:{status}"));
+                    host::relaunch::release_desktop_handles(outcome.runtime_record, outcome.server_lock);
+                    std::process::exit(75);
+                }
+            }
         }
-        host::finish(complete);
+        host::relaunch::release_desktop_handles(outcome.runtime_record, outcome.server_lock);
+        // The supervised Windows launcher restarts any non-zero exit, so a requested stop leaves
+        // with 0 even when its drain timed out.
+        if !outcome.complete && outcome.intent.shutdown_requested() && host::relaunch::supervised_launcher() {
+            host::log_file::error("app", "Shutdown incomplete");
+            std::process::exit(0);
+        }
+        host::finish(outcome.complete);
     }
+    host::relaunch::release_desktop_handles(outcome.runtime_record, outcome.server_lock);
     host::log_file::info("app", "Shutdown complete");
     Ok(())
 }
 
-/// Serves until a stop request; true when every listener and task stopped cleanly.
-async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dyn std::error::Error>> {
+/// Serves until a stop request; reports whether every listener and task stopped cleanly.
+async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, Box<dyn std::error::Error>> {
     let allowed_origins = config::allowed_origins()?;
     if launch.serve {
         config::set_serve();
@@ -157,7 +205,10 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     let (identity, data) = (launch.identity.as_deref(), launch.data);
     fs::create_dir_all(&data)?;
     data_owner::protect(&data)?;
-    let _server_lock = if launch.desktop_daemon { Some(host::daemon::ServerLock::acquire(&data)?) } else { None };
+    let server_lock = if launch.desktop_daemon { Some(host::daemon::ServerLock::acquire(&data)?) } else { None };
+    // Read under `server.lock`, so a desktop daemon takes only what its predecessor left.
+    let remembered = if launch.serve { host::relaunch::take_remembered_ports(&data) } else { Default::default() };
+    let data_dir = data.clone();
     git::empty_hooks(&data.join("git-empty-hooks"))?;
     let identity_ok = match identity {
         Some(path) => match data_owner::foreign(path) {
@@ -182,10 +233,16 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     };
     let settings =
         host::listen_config::open_settings(launch.settings, &mut launch.https, &mut launch.http, from_config)?;
+    let requested_http = launch.http.port;
+    let requested_https = launch.https.as_ref().map(|tls| tls.bind.port);
+    let remembered_https = host::relaunch::apply_remembered_ports(&mut launch.http, &mut launch.https, remembered);
     let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
     host::log_file::info("app", &format!("Binding server host={host}"));
-    // Reserve fixed ports before an ephemeral bind (including fallback from a busy default).
-    let https_first = launch.https.as_ref().is_some_and(|tls| !tls.bind.fallback && tls.bind.port != 0);
+    // Reserve fixed, remembered, or yielded-against HTTPS ports before an ephemeral bind.
+    let https_first = launch
+        .https
+        .as_ref()
+        .is_some_and(|tls| tls.bind.port != 0 && (!tls.bind.fallback || remembered_https || launch.http.port == 0));
     let http = if https_first { None } else { Some(launch.http.listen().await?) };
     let tls = match launch.https {
         Some(settings) => Some(auth::tls::Listener::open(settings, &allowed_origins).await?),
@@ -196,6 +253,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         None => launch.http.listen().await?,
     };
     let port = listener.local_addr()?.port();
+    let https_port = tls.as_ref().and_then(|tls| tls.socket.local_addr().ok().map(|addr| addr.port()));
     let devices = Some(auth::devices::open(&data, tls.as_ref())?);
     let server_id = if identity_ok {
         match settings.server_id() {
@@ -241,14 +299,15 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     ));
 
     let shutdown = CancellationToken::new();
-    let routes = shared_routes(&shutdown);
+    let intent = host::relaunch::ShutdownIntent::new();
+    let routes = shared_routes(&shutdown, &intent);
 
-    service::stop_on_terminate(shutdown.clone());
+    service::stop_on_terminate(shutdown.clone(), intent.clone());
     // One stdin reader serves the stop command and native responses (also under a bench host).
     if launch.serve || host::native_parent::available() {
         let stdin_stop = shutdown.clone();
         let stdin_app = state.clone();
-        host::read_stdin(shutdown.clone(), move |text| {
+        host::read_stdin(shutdown.clone(), intent.clone(), move |text| {
             auth::managed::handle_control_if(text, &stdin_app.auth, || !stdin_stop.is_cancelled(), host::line);
         });
     } else {
@@ -378,7 +437,12 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     .await;
     shutdown.cancel();
     state.auth.clear_attach_token();
-    if let Some(mut record) = runtime_record.take() {
+    // On an ordinary stop, remove `runtime.json` right away (no delay). On a restart, keep
+    // `runtime.json` and `server.lock` until right before replacement starts so a newly opened
+    // desktop window sees the lock held and waits instead of spawning a competing server.
+    if !intent.restart_requested()
+        && let Some(mut record) = runtime_record.take()
+    {
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             tokio::task::spawn_blocking(move || {
@@ -484,22 +548,49 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         if !missions_engine_ok {
             return Err("Missions engine did not stop cleanly".into());
         }
-        return Ok(true);
+        let ports = host::relaunch::BoundPorts {
+            http: host::relaunch::PortCarryover { requested: requested_http, bound: port },
+            https: requested_https
+                .zip(https_port)
+                .map(|(requested, bound)| host::relaunch::PortCarryover { requested, bound }),
+        };
+        return Ok(RunOutcome {
+            complete: true,
+            intent,
+            ports,
+            data: data_dir,
+            restart_mode: None,
+            runtime_record,
+            server_lock,
+        });
     }
-    Ok(served.is_ok()
-        && remote.is_ok()
-        && remote_control_ok
-        && bridge_ok
-        && plugins_ok
-        && previews_ok
-        && telegram_ok
-        && discord_ok
-        && slack_ok
-        && missions_engine_ok)
+    Ok(RunOutcome {
+        complete: served.is_ok()
+            && remote.is_ok()
+            && remote_control_ok
+            && bridge_ok
+            && plugins_ok
+            && previews_ok
+            && telegram_ok
+            && discord_ok
+            && slack_ok
+            && missions_engine_ok,
+        intent,
+        ports: host::relaunch::BoundPorts {
+            http: host::relaunch::PortCarryover { requested: requested_http, bound: port },
+            https: requested_https
+                .zip(https_port)
+                .map(|(requested, bound)| host::relaunch::PortCarryover { requested, bound }),
+        },
+        data: data_dir,
+        restart_mode: host::relaunch::drained_restart_mode(),
+        runtime_record,
+        server_lock,
+    })
 }
 
 /// Routes served by both the local listener and the paired-device listeners, behind their own gates.
-fn shared_routes(shutdown: &CancellationToken) -> Router<Shared> {
+fn shared_routes(shutdown: &CancellationToken, intent: &host::relaunch::ShutdownIntent) -> Router<Shared> {
     Router::new()
         .merge(meta::routes())
         .merge(auth::routes())
@@ -535,6 +626,6 @@ fn shared_routes(shutdown: &CancellationToken) -> Router<Shared> {
         .merge(opencode::routes())
         .merge(opencode_proxy::routes())
         .merge(opencode::install::routes())
-        .merge(host::upgrade::routes(shutdown.clone()))
-        .merge(service::shutdown_routes(shutdown.clone()))
+        .merge(host::upgrade::routes(shutdown.clone(), intent.clone()))
+        .merge(service::shutdown_routes(shutdown.clone(), intent.clone()))
 }

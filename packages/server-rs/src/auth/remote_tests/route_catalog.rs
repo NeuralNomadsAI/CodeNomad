@@ -64,7 +64,7 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             .route("/api/remote-control", axum::routing::delete(|| async { Status::OK }))
             .route("/sidecars/sc_1", axum::routing::get(|| async { Status::OK }))
             .route("/api/push/register", axum::routing::post(|| async { Status::OK }));
-        let router = crate::shared_routes(&CancellationToken::new())
+        let router = crate::shared_routes(&CancellationToken::new(), &crate::host::relaunch::ShutdownIntent::new())
             .merge(auth::remote_routes())
             .merge(host_only_probe)
             .layer(from_fn_with_state((app.clone(), None), admit))

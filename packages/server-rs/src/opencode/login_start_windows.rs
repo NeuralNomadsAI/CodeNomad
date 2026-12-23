@@ -437,6 +437,77 @@ fn embedded_launcher_uses_the_gui_subsystem() {
     assert_eq!(&LAUNCHER_BYTES[pe + 0x5c..pe + 0x5e], &2u16.to_le_bytes());
 }
 
+#[test]
+fn launcher_stub_child() {
+    use std::io::Write;
+    let Some(state_path) = std::env::var_os("CNRS_LAUNCHER_STUB_STATE") else { return };
+    let path = PathBuf::from(state_path);
+    let run = std::fs::read_to_string(&path).unwrap_or_default().lines().count() + 1;
+    let supervised = std::env::var("CNRS_SUPERVISED_LAUNCHER").unwrap_or_else(|_| "-".into());
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
+    writeln!(file, "run={run} supervised={supervised}").unwrap();
+    drop(file); // `exit` runs no destructor, and the parent test removes this folder.
+    // Six restart requests in a row, one more than `MAX_QUICK_CRASHES`, then a clean exit.
+    std::process::exit(if run <= 6 { 75 } else { 0 });
+}
+
+#[test]
+fn supervised_launcher_restarts_immediately_on_75_and_exits_on_0() {
+    use std::{os::windows::process::CommandExt, process::Command, time::Instant};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let dir = crate::shared::test_dir("windows-launcher-supervise");
+    let launcher = dir.join("server-login-launcher.exe");
+    std::fs::write(&launcher, LAUNCHER_BYTES).unwrap();
+    let stub = std::env::current_exe().unwrap();
+
+    // 1. Supervised mode: 6 immediate restarts on exit 75, then clean exit 0.
+    let state = dir.join("runs.txt");
+    let started = Instant::now();
+    let status = Command::new(&launcher)
+        .args([
+            "--supervise",
+            "--",
+            stub.to_str().unwrap(),
+            "--exact",
+            "opencode::login_start::platform::launcher_stub_child",
+            "--nocapture",
+        ])
+        .env("CNRS_LAUNCHER_STUB_STATE", &state)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(status.success(), "launcher must exit 0 once child exits 0, got {status:?}");
+    assert!(elapsed < std::time::Duration::from_secs(10), "exit 75 must not sleep crash backoff (took {elapsed:?})");
+    let lines: Vec<String> = std::fs::read_to_string(&state).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(lines.len(), 7, "expected 6 restarts + 1 final run, got {lines:?}");
+    assert!(lines.iter().all(|line| line.ends_with(" supervised=1")), "{lines:?}");
+
+    // 2. One-shot mode: must never set CNRS_SUPERVISED_LAUNCHER.
+    let oneshot_state = dir.join("oneshot.txt");
+    let oneshot_status = Command::new(&launcher)
+        .args(["--", stub.to_str().unwrap(), "--exact", "opencode::login_start::platform::launcher_stub_child"])
+        .env("CNRS_LAUNCHER_STUB_STATE", &oneshot_state)
+        .env("CNRS_SUPERVISED_LAUNCHER", "1")
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .unwrap();
+    assert!(oneshot_status.success());
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let oneshot_text = loop {
+        if let Ok(text) = std::fs::read_to_string(&oneshot_state)
+            && text.ends_with('\n')
+        {
+            break text;
+        }
+        assert!(Instant::now() < deadline, "one-shot stub did not write state");
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    assert_eq!(oneshot_text.trim(), "run=1 supervised=-");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn replace_launcher(target: &Path, bytes: &[u8]) -> Result<(), Failure> {
     if let Some(dir) = target.parent()
         && let Ok(entries) = std::fs::read_dir(dir)

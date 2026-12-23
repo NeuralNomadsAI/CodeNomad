@@ -92,7 +92,6 @@ mod tests {
             (Method::PUT, "/api/remote-control/previews"),
             (Method::GET, "/api/server/update"),
             (Method::POST, "/api/server/update"),
-            (Method::POST, "/api/server/restart"),
         ] {
             assert!(
                 is_local_server_admin_relay(&method, path, false),
@@ -103,6 +102,8 @@ mod tests {
                 "remote caller must never chain {method} {path} through a host"
             );
         }
+        assert!(super::super::relay::allowed(&Method::POST, "/api/server/restart"));
+        assert!(!is_local_server_admin_relay(&Method::POST, "/api/server/restart", false));
         assert!(!is_local_server_admin_relay(&Method::POST, "/api/remote-control/start", false));
         assert!(!is_local_server_admin_relay(&Method::POST, "/api/remote-control/stop", false));
         assert!(!is_local_server_admin_relay(&Method::PUT, "/api/remote-control/direct", false));
@@ -184,7 +185,8 @@ mod tests {
                     }))
                 }),
             )
-            .route("/api/server/update", get(|| async { Json(json!({ "supported": true })) }));
+            .route("/api/server/update", get(|| async { Json(json!({ "supported": true })) }))
+            .route("/api/server/restart", post(|| async { Json(json!({ "ok": true, "restarting": true })) }));
         let tls_task = tokio::spawn(async move {
             while let Ok((socket, _)) = peer.accept().await {
                 let acceptor = acceptor.clone();
@@ -250,7 +252,7 @@ mod tests {
         let remote_origin = format!("https://host-a.example:{}", remote_addr.port());
         let remote_channel = crate::auth::tls::Channel {
             origin: remote_origin.clone(),
-            origins: Arc::from(vec![remote_origin]),
+            origins: Arc::from(vec![remote_origin.clone()]),
             ingress: true,
             socket: CancellationToken::new(),
             principal: Arc::new(std::sync::Mutex::new(None)),
@@ -308,7 +310,8 @@ mod tests {
             .unwrap();
         assert_eq!(local_upd.status(), Status::OK);
 
-        // 3. Remote HTTPS browser receives stripped `/api/backends/{id}/api/meta` through `endpoints::metadata`.
+        // 3. Remote HTTPS browser receives `/api/backends/{id}/api/meta` through `endpoints::metadata`,
+        // keeping `server-restart` (true for Server B) while stripping self-update metadata.
         let remote_meta_res = client
             .get(format!("{remote_base}/api/backends/saved-b/api/meta"))
             .header(super::super::PROOF, &proof)
@@ -320,7 +323,8 @@ mod tests {
         let remote_meta: Value = remote_meta_res.json().await.unwrap();
         assert!(remote_meta.get("serverSelfUpdate").is_none());
         let remote_caps = remote_meta["capabilities"].as_array().unwrap();
-        assert!(!remote_caps.iter().any(|c| c == "server-self-update" || c == "server-restart"));
+        assert!(!remote_caps.iter().any(|c| c == "server-self-update"));
+        assert!(remote_caps.iter().any(|c| c == "server-restart"));
         assert!(remote_caps.iter().any(|c| c == "workspaces"));
 
         // 4. Remote HTTPS browser receives projected `/api/backends/{id}/api/remote-control/status`.
@@ -341,7 +345,18 @@ mod tests {
             assert!(remote_status.get(key).is_none(), "remote relayed status leaked {key}");
         }
 
-        // 5. Remote HTTPS browser is refused on ServerAdmin routes.
+        // 5. Remote HTTPS browser can restart Server B through the relay, while ServerAdmin routes remain refused.
+        let remote_restart = client
+            .post(format!("{remote_base}/api/backends/saved-b/api/server/restart"))
+            .header(header::ORIGIN, &remote_origin)
+            .header(super::super::PROOF, &remote_proof)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remote_restart.status(), Status::OK);
+        let remote_restart_body: Value = remote_restart.json().await.unwrap();
+        assert_eq!(remote_restart_body["restarting"], true);
+
         let remote_upd = client
             .get(format!("{remote_base}/api/backends/saved-b/api/server/update"))
             .header(super::super::PROOF, &remote_proof)

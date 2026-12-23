@@ -15,6 +15,8 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
 const QUICK_CRASH_WINDOW: Duration = Duration::from_secs(10);
 const MAX_QUICK_CRASHES: u32 = 5;
+const RESTART_EXIT_CODE: i32 = 75;
+const SUPERVISED_ENV: &str = "CNRS_SUPERVISED_LAUNCHER";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -37,22 +39,25 @@ fn main() -> ExitCode {
     let child_args: Vec<OsString> = args.collect();
     if !supervise {
         // One-shot mode: exit as soon as the console-free daemon is launched.
-        return if spawn_hidden(&program, &child_args).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        return if spawn_hidden(&program, &child_args, false).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
 
-    // Supervised crash-recovery mode: restart on unexpected non-zero exit with bounded backoff;
-    // exit cleanly on exit code 0 (Quit completely, update, sign-out). No Job Object is assigned
-    // so independent processes such as the shared OpenCode daemon survive launcher exit.
+    // Supervised crash-recovery mode: restart at once on exit code 75 (requested restart) and on
+    // unexpected non-zero exit with bounded backoff; exit cleanly on exit code 0 (Quit completely,
+    // update, sign-out). No Job Object is assigned so independent processes such as the shared
+    // OpenCode daemon survive launcher exit.
     let mut backoff = INITIAL_BACKOFF;
     let mut quick_crashes = 0u32;
     loop {
         let started = Instant::now();
-        let clean_exit = match spawn_hidden(&program, &child_args) {
-            Ok(mut child) => child.wait().ok().is_some_and(|status| status.success()),
-            Err(_) => false,
-        };
-        if clean_exit {
+        let code = spawn_hidden(&program, &child_args, true).and_then(|mut child| child.wait()).ok();
+        let code = code.and_then(|status| status.code());
+        if code == Some(0) {
             return ExitCode::SUCCESS;
+        }
+        if code == Some(RESTART_EXIT_CODE) {
+            backoff = INITIAL_BACKOFF;
+            continue;
         }
         let elapsed = started.elapsed();
         if elapsed >= HEALTHY_RUN {
@@ -69,12 +74,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn spawn_hidden(program: &OsStr, args: &[OsString]) -> std::io::Result<std::process::Child> {
-    Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
+fn spawn_hidden(program: &OsStr, args: &[OsString], supervised: bool) -> std::io::Result<std::process::Child> {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if supervised {
+        command.env(SUPERVISED_ENV, "1");
+    } else {
+        command.env_remove(SUPERVISED_ENV);
+    }
+    command.creation_flags(CREATE_NO_WINDOW).spawn()
 }
