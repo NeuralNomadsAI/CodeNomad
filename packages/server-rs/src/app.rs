@@ -261,7 +261,7 @@ impl App {
             slack,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
-            wake_lock: Default::default(),
+            wake_lock: crate::host::wake_lock::ActivityWakeLock::new(settings.keep_computer_awake()),
             auth,
             port,
             data,

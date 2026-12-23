@@ -39,7 +39,7 @@ Si los colores se vuelven difíciles de leer, elige **Contraste → Activado**. 
 
 ## Mantener el ordenador activo {#keep-computer-awake}
 
-En la aplicación de escritorio local, **Configuración → General → Mantener el ordenador activo mientras CodeNomad esté en ejecución** está desactivada de forma predeterminada. Actívala para impedir la suspensión del sistema en Windows, macOS y Linux mientras haya una ventana local de CodeNomad abierta, incluso minimizada. Si está desactivada o todas las ventanas de CodeNomad están cerradas, las sesiones activas, las Misiones en curso y un shell en segundo plano en la conversación visible siguen impidiendo la suspensión; cuando termina el trabajo, el sistema entra en suspensión con normalidad. La pantalla puede apagarse en cualquier caso.
+En la aplicación de escritorio local, **Configuración → General → Mantener el ordenador activo mientras CodeNomad esté en ejecución** está desactivada de forma predeterminada. Actívala para impedir la suspensión del sistema en Windows, macOS y Linux mientras el servidor de escritorio local esté en ejecución, incluso con todas las ventanas cerradas o tras iniciarse al iniciar sesión, hasta que cierres el servidor por completo. Si está desactivada, las sesiones activas, las Misiones en curso y un shell en segundo plano en la conversación visible siguen impidiendo la suspensión; cuando termina el trabajo, el sistema entra en suspensión con normalidad. La pantalla puede apagarse en cualquier caso.
 
 ## Permisos autónomos para conversaciones nuevas {#new-conversation-permissions}
 
