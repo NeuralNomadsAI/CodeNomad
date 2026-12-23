@@ -1,9 +1,10 @@
 use std::{
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
@@ -14,8 +15,9 @@ use super::super::{
     quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
 };
 use super::{
-    accepts_method, adapter_for_provider, any_adapter_enabled_in_owner_map,
+    accepts_method, adapter_for_provider, after_step, any_adapter_enabled_in_owner_map,
     native::{active_credential, active_identity, native_integration, native_provider, native_session},
+    quota::{Fetched, ReadOutcome, ReadState},
     supports,
 };
 use crate::{App, Shared, shared::now_ms};
@@ -23,12 +25,36 @@ use crate::{App, Shared, shared::now_ms};
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(15);
 const MARK_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MARK_SETTLE: Duration = Duration::from_millis(500);
+/// How long a step check reuses an account's reading.
+const READING_TTL: Duration = Duration::from_secs(60);
+const MAX_READINGS: usize = 64;
 
 #[derive(Default)]
 pub(in crate::provider_usage) struct ConnectionInner {
     pub(in crate::provider_usage) epoch: u64,
     pub(in crate::provider_usage) manual: usize,
     pub(in crate::provider_usage) marks: QuotaMarks,
+    /// The account last picked outside this service, by integration.
+    held: HashMap<String, String>,
+}
+
+impl ConnectionInner {
+    /// Whether the user picked `id` while it was past the margin, which keeps it until it is full.
+    /// A reading under the margin ends that: the account is then left like any other.
+    pub(in crate::provider_usage) fn holds(&mut self, integration_id: &str, id: &str, read: ReadOutcome) -> bool {
+        if self.held.get(integration_id).is_none_or(|held| held != id) {
+            return false;
+        }
+        if read.state == ReadState::Available && !read.tight {
+            self.held.remove(integration_id);
+            return false;
+        }
+        true
+    }
+
+    pub(in crate::provider_usage) fn release(&mut self, integration_id: &str) {
+        self.held.remove(integration_id);
+    }
 }
 
 #[derive(Default)]
@@ -37,6 +63,7 @@ pub(crate) struct ConnectionState {
     pub(in crate::provider_usage) activate_gate: Arc<AsyncMutex<()>>,
     observer_gate: Arc<AsyncMutex<()>>,
     observer_pending: AtomicUsize,
+    step_checks: AtomicUsize,
     pub(in crate::provider_usage) inner: Mutex<ConnectionInner>,
 }
 
@@ -58,6 +85,7 @@ pub(crate) struct AccountService {
     policy_revision: AtomicU64,
     connections: Mutex<Vec<(Weak<Endpoint>, Arc<ConnectionState>)>>,
     dedupe: Mutex<EventDedupe>,
+    readings: Mutex<VecDeque<(String, Instant, Arc<Fetched>)>>,
     mark_settle: Duration,
     pub(in crate::provider_usage) preflight_timeout: Duration,
 }
@@ -74,9 +102,31 @@ impl AccountService {
             policy_revision: AtomicU64::new(0),
             connections: Mutex::new(Vec::new()),
             dedupe: Mutex::new(EventDedupe::default()),
+            readings: Mutex::new(VecDeque::new()),
             mark_settle,
             preflight_timeout,
         }
+    }
+
+    pub(super) fn recent_reading(&self, identity: &str) -> Option<Arc<Fetched>> {
+        let readings = self.readings.lock().unwrap();
+        let (_, at, fetched) = readings.iter().find(|(key, ..)| key == identity)?;
+        (at.elapsed() < READING_TTL).then(|| Arc::clone(fetched))
+    }
+
+    /// Stands for the minute passing.
+    #[cfg(test)]
+    pub(in crate::provider_usage) fn expire_readings(&self) {
+        self.readings.lock().unwrap().clear();
+    }
+
+    pub(super) fn keep_reading(&self, identity: &str, fetched: Arc<Fetched>) {
+        let mut readings = self.readings.lock().unwrap();
+        readings.retain(|(key, ..)| key != identity);
+        if readings.len() >= MAX_READINGS {
+            readings.pop_front();
+        }
+        readings.push_back((identity.to_owned(), Instant::now(), fetched));
     }
 
     #[cfg(test)]
@@ -144,13 +194,17 @@ impl AccountService {
         any_adapter_enabled_in_owner_map(&owner)
     }
 
-    /// Synchronous, bounded native event hook called when an `instance.event` is routed to an
-    /// owned workspace. Attribution reads run off the relay per connection.
+    /// Synchronous, bounded hook on every native event, open project or not.
+    /// Attribution reads and step checks run off the event stream.
     pub(crate) fn observe_event(&self, app: &Shared, endpoint: &Arc<Endpoint>, event: &Value) {
         let Some(kind) = event["type"].as_str() else { return };
         if !matches!(
             kind,
-            "credential.switched" | "session.step.started" | "session.step.failed" | "session.execution.failed"
+            "credential.switched"
+                | "session.step.started"
+                | "session.step.ended"
+                | "session.step.failed"
+                | "session.execution.failed"
         ) {
             return;
         }
@@ -169,15 +223,43 @@ impl AccountService {
                     Some(Value::Null) => Some(None),
                     _ => None,
                 };
-                state.inner.lock().unwrap().marks.switched(integration_id, created, cred);
+                let mut inner = state.inner.lock().unwrap();
+                // This service records its own target before activating it, so any other one was
+                // picked by the user (or by another client, which is treated the same).
+                if let Some(Some(id)) = &cred
+                    && inner.marks.switched_to(integration_id) != Some(id.as_str())
+                {
+                    inner.held.insert(integration_id.to_owned(), id.clone());
+                }
+                inner.marks.switched(integration_id, created, cred);
             }
+            return;
+        }
+        if kind == "session.step.ended" {
+            let Some(session_id) = event["data"]["sessionID"].as_str().map(str::to_owned) else { return };
+
+            if state
+                .step_checks
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_PENDING).then_some(n + 1))
+                .is_err()
+            {
+                return;
+            }
+            let app = Arc::clone(app);
+            let endpoint = Arc::clone(endpoint);
+            tokio::spawn(async move {
+                let _pending = PendingGuard(&state.step_checks);
+                after_step(&app, &endpoint, &session_id).await;
+            });
             return;
         }
         if kind == "session.step.started" {
             if let Some(session_id) = event["data"]["sessionID"].as_str() {
                 let provider_id = event["data"]["model"]["providerID"].as_str().map(str::to_owned);
                 let model_id = event["data"]["model"]["id"].as_str().map(str::to_owned);
-                state.inner.lock().unwrap().marks.step_started(session_id, created, provider_id, model_id);
+                // The request left before this event: a switch in between does not make it the new account's.
+                let sent = event["data"]["started"].as_f64().filter(|n| n.is_finite()).unwrap_or(created);
+                state.inner.lock().unwrap().marks.step_started(session_id, sent, provider_id, model_id);
             }
             return;
         }

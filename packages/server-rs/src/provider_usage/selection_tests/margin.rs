@@ -1,0 +1,199 @@
+//! Leaving an account before its limit, at send admission and at the end of each step.
+use super::super::{
+    quota_recovery::decide_retry,
+    selection::{after_step, before_send},
+};
+use super::*;
+
+const ACCOUNTS: [&str; 3] = ["one", "two", "three"];
+
+/// Three Codex accounts, "one" active, with auto-select on and `used` percent of their window spent.
+async fn accounts(used: [f64; 3]) -> TestHarness {
+    let entries = ACCOUNTS.iter().map(|id| codex_entry(id, *id == "one", "default")).collect();
+    let h = setup_harness("openai", "openai", entries).await;
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "providerAccounts",
+        json!({"autoSelect": {"openai": true}}),
+    )
+    .map_err(|e| e.message())
+    .unwrap();
+    for (id, used) in ACCOUNTS.into_iter().zip(used) {
+        meter(&h, id, used);
+    }
+    h
+}
+
+fn meter(h: &TestHarness, id: &str, used: f64) {
+    let payload = codex_usage_payload(used, 3_600_000);
+    h.state.lock().unwrap().quota_responses.insert(format!("acct-{id}"), (200, payload));
+}
+
+fn active(h: &TestHarness) -> String {
+    h.state.lock().unwrap().order[0].clone()
+}
+
+/// A step end more than a minute after the previous one.
+async fn step(h: &TestHarness) -> String {
+    h.app.provider_usage.accounts.expire_readings();
+    after_step(&h.app, &h.endpoint, "ses_1").await;
+    active(h)
+}
+
+fn event(h: &TestHarness, id: &str, kind: &str, data: Value) {
+    h.app.provider_usage.accounts.observe_event(
+        &h.app,
+        &h.endpoint,
+        &json!({"id": id, "type": kind, "created": crate::shared::now_ms(), "data": data}),
+    );
+}
+
+/// The user, in any client, makes `id` the active account.
+fn pick_by_hand(h: &TestHarness, event_id: &str, id: &str) {
+    {
+        let mut s = h.state.lock().unwrap();
+        s.order.retain(|item| item != id);
+        s.order.insert(0, id.into());
+        for entry in &mut s.entries {
+            entry["active"] = json!(entry["id"] == id);
+        }
+    }
+    event(h, event_id, "credential.switched", json!({"integrationID": "openai", "credentialID": id}));
+}
+
+#[tokio::test]
+async fn an_account_past_the_margin_is_left_for_one_under_it() {
+    let h = accounts([96.0, 97.0, 20.0]).await;
+    assert_eq!(step(&h).await, "three");
+    // OpenCode reporting that switch back is not a choice of the user's.
+    event(&h, "evt_own", "credential.switched", json!({"integrationID": "openai", "credentialID": "three"}));
+    meter(&h, "three", 96.0);
+    meter(&h, "one", 20.0);
+    assert_eq!(step(&h).await, "one");
+}
+
+#[tokio::test]
+async fn a_send_follows_the_same_rule() {
+    let h = accounts([95.0, 20.0, 20.0]).await;
+    before_send(&h.app, &h.endpoint, &h.principal, "ses_1", |_| async { true }).await.unwrap();
+    assert_eq!(active(&h), "two");
+
+    let h = accounts([94.0, 20.0, 20.0]).await;
+    before_send(&h.app, &h.endpoint, &h.principal, "ses_1", |_| async { true }).await.unwrap();
+    assert_eq!(active(&h), "one");
+}
+
+#[tokio::test]
+async fn accounts_past_the_margin_are_used_up_and_never_traded_back() {
+    let h = accounts([96.0, 97.0, 99.0]).await;
+    assert_eq!(step(&h).await, "one");
+    meter(&h, "one", 100.0);
+    assert_eq!(step(&h).await, "two", "first usable account in native order");
+    meter(&h, "two", 99.0);
+    assert_eq!(step(&h).await, "two");
+    meter(&h, "two", 100.0);
+    assert_eq!(step(&h).await, "three");
+}
+
+#[tokio::test]
+async fn two_nearly_full_accounts_do_not_swap() {
+    let h = accounts([96.0, 20.0, 99.0]).await;
+    assert_eq!(step(&h).await, "two");
+    meter(&h, "two", 97.0);
+    for _ in 0..3 {
+        assert_eq!(step(&h).await, "two");
+    }
+}
+
+#[tokio::test]
+async fn a_full_account_prefers_a_later_one_with_room() {
+    let h = accounts([100.0, 97.0, 20.0]).await;
+    assert_eq!(step(&h).await, "three");
+}
+
+#[tokio::test]
+async fn missing_figures_change_nothing() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    h.state.lock().unwrap().quota_responses.remove("acct-two");
+    h.state.lock().unwrap().quota_responses.remove("acct-three");
+    assert_eq!(step(&h).await, "one");
+}
+
+#[tokio::test]
+async fn a_user_choice_past_the_margin_is_kept_until_the_account_is_full() {
+    let h = accounts([20.0, 97.0, 20.0]).await;
+    pick_by_hand(&h, "evt_two", "two");
+    assert_eq!(step(&h).await, "two");
+    meter(&h, "two", 99.0);
+    assert_eq!(step(&h).await, "two");
+    meter(&h, "two", 100.0);
+    assert_eq!(step(&h).await, "one");
+
+    // Chosen while it had room, the account is left at the margin like any other.
+    meter(&h, "two", 20.0);
+    pick_by_hand(&h, "evt_two_again", "two");
+    assert_eq!(step(&h).await, "two");
+    meter(&h, "two", 97.0);
+    assert_eq!(step(&h).await, "one");
+}
+
+#[tokio::test]
+async fn a_running_turn_reads_each_account_once_a_minute() {
+    let h = accounts([96.0, 97.0, 98.0]).await;
+    after_step(&h.app, &h.endpoint, "ses_1").await;
+    after_step(&h.app, &h.endpoint, "ses_1").await;
+    let mut calls = h.state.lock().unwrap().quota_calls.clone();
+    calls.sort();
+    assert_eq!(calls, vec!["acct-one", "acct-three", "acct-two"]);
+}
+
+#[tokio::test]
+async fn nothing_is_read_with_auto_select_off() {
+    let h = setup_harness("openai", "openai", vec![codex_entry("one", true, "default")]).await;
+    event(&h, "evt_end", "session.step.ended", json!({"sessionID": "ses_1", "finish": "tool-calls"}));
+    after_step(&h.app, &h.endpoint, "ses_1").await;
+    assert!(h.state.lock().unwrap().calls.is_empty());
+    assert!(h.state.lock().unwrap().quota_calls.is_empty());
+}
+
+#[tokio::test]
+async fn a_step_end_event_switches_with_every_project_closed() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    h.app.inner.lock().unwrap().workspaces.clear();
+    event(&h, "evt_end", "session.step.ended", json!({"sessionID": "ses_1", "finish": "tool-calls"}));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while active(&h) != "two" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_step_sent_before_the_switch_does_not_switch_again() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    let sent = crate::shared::now_ms();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert_eq!(step(&h).await, "two");
+    // Reported after the switch, but dispatched before it.
+    let started = json!({"sessionID": "ses_1", "started": sent, "model": {"providerID": "openai", "id": "model-1"}});
+    event(&h, "evt_start", "session.step.started", started);
+    let session = json!({
+        "id": "ses_1",
+        "location": {"directory": h.directory},
+        "model": {"providerID": "openai", "id": "model-1"}
+    });
+    let decision = decide_retry(
+        &h.app,
+        &h.endpoint,
+        "ses_1",
+        &session,
+        &json!({"error": {"type": "provider.quota", "status": 429}}),
+        h.app.provider_usage.http(),
+    )
+    .await;
+    assert_eq!(decision["decision"], "retry");
+    assert_eq!(active(&h), "two");
+}

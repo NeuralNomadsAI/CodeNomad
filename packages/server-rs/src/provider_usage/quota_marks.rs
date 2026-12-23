@@ -400,6 +400,10 @@ impl QuotaMarks {
         }
     }
 
+    pub(super) fn switched_to(&self, integration_id: &str) -> Option<&str> {
+        self.switches.get(&integration_id.to_owned())?.credential_id.as_ref()?.as_deref()
+    }
+
     /// A failed or ambiguous activation: the active credential is no longer known.
     pub(super) fn active_unknown(&mut self, integration_id: &str) {
         if let Some(existing) = self.switches.entries.get_mut(integration_id) {

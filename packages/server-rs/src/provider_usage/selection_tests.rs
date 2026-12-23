@@ -17,6 +17,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod margin;
 mod policy_and_routes;
 mod quota_and_contracts;
 mod rotation_and_fences;
