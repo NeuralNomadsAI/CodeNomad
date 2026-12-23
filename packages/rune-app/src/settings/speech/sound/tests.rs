@@ -32,6 +32,10 @@ fn a_typed_key_names_the_url_shown_beside_it_and_a_new_url_keeps_no_key() {
         )
     );
 
+    let mut slashed = Form::edit(&local());
+    typed(&mut slashed, Field::BaseUrl, "https://a.test/v1/");
+    assert!(slashed.keeps_key());
+
     // Without a key the server drops the stored one, and the form stops saying it is kept.
     let mut moved = Form::edit(&local());
     typed(&mut moved, Field::BaseUrl, "https://b.test/v1");

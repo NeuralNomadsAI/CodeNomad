@@ -42,6 +42,12 @@ impl SoundProvider {
     }
 }
 
+/// Whether two base URLs name the same endpoint, as the server compares them.
+pub fn same_base_url(left: &str, right: &str) -> bool {
+    let parse = |url: &str| reqwest::Url::parse(&format!("{}/", url.trim_end_matches('/'))).ok();
+    left == right || parse(left).is_some_and(|left| parse(right) == Some(left))
+}
+
 pub(super) fn parse_sound_providers(value: Option<&Value>) -> Vec<SoundProvider> {
     let entries = value.and_then(Value::as_array).into_iter().flatten();
     entries

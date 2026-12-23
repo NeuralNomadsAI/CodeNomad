@@ -12,7 +12,7 @@ pub use capabilities::{
 };
 pub use providers::{
     DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER, SYSTEM_PROVIDER,
-    SoundKey, SoundProvider,
+    SoundKey, SoundProvider, same_base_url,
 };
 pub use voice_conversation::{
     VoiceConversationCapabilities, VoiceConversationEngine, VoiceConversationProvider,

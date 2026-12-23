@@ -7,7 +7,7 @@ use codenomad_client::{
     runtime::{SystemTime, UNIX_EPOCH},
     settings::speech::{
         DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, GEMINI_PROVIDER, OPENAI_PROVIDER, SoundKey,
-        SoundProvider, js_trim,
+        SoundProvider, js_trim, same_base_url,
     },
 };
 use rune::TextEdit;
@@ -131,7 +131,11 @@ impl Form {
 
     /// The saved key stays with the URL it was saved for.
     fn keeps_key(&self) -> bool {
-        self.has_key && self.value(Field::BaseUrl) == self.opened[Field::BaseUrl as usize]
+        self.has_key
+            && same_base_url(
+                self.value(Field::BaseUrl),
+                &self.opened[Field::BaseUrl as usize],
+            )
     }
 
     pub(in crate::settings) fn patch(&self) -> Option<Value> {
