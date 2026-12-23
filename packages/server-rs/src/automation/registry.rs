@@ -94,6 +94,19 @@ fn publisher(path: &Path) -> Option<u64> {
     valid.then(|| positive("pid")).flatten()
 }
 
+/// Whether no other running server advertises a bridge. An unreadable registry does not say so.
+pub fn alone(dir: &Path) -> bool {
+    let own = u64::from(std::process::id());
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => return err.kind() == io::ErrorKind::NotFound,
+    };
+    !entries
+        .flatten()
+        .filter(|entry| name(&entry.file_name().to_string_lossy()).is_some())
+        .any(|entry| publisher(&entry.path()).is_some_and(|pid| pid != own && alive(pid)))
+}
+
 fn prune(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     let mut files: Vec<_> = entries

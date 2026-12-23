@@ -50,11 +50,15 @@ The remote gate (`packages/server-rs/src/auth/remote.rs`) admits paired browsers
 
 Agent lists return `{ entries }` with headers; reads return `{ entry }` with `entry: null` for a miss. Human lists additionally return `scopeKey`, `observedAt` captured before the read, and `cleanupWritable`. A human list with project context, including a global-scope list, separately authorizes and rechecks the context to return `cleanupDirectory`, the canonical execution-host directory. Lists, reads and delete acknowledgements recheck namespace, ownership and applicable enablement after storage work. Saves acknowledge the Git result for the target authorized under the repository lock, even if the session subsequently moves. Human global reads, saves and deletes use the global namespace independently of any supplied project context. The dedicated preference write merges the current server owner on disk and can disable memory even if a scope is malformed.
 
-## Bundled native tool
+## Native tool
+
+`tools.codenomad.memory` reaches OpenCode by two paths with one definition (`packages/opencode-plugins/src/memory/tool.json`), one set of errors and one storage service: the bundled plugin, and the server itself over `client-mcp`. While both serve a folder, OpenCode keeps one registration.
+
+The server's path is `packages/server-rs/src/agent_tools.rs` on `tool_link.rs`. While memory is enabled and no other running server advertises an automation bridge, it links the folder of each open project and each of their folders where a conversation worked since the server started, under the name `codenomad`. The calling conversation is the one in `_meta["ai.opencode/sessionID"]`; its arguments cannot name one. Calls run four at a time per folder. A call OpenCode cancels gets no answer: a change not yet journaled is not made. The result is the plugin's JSON after one space, so that OpenCode hands a script a text and not an object. OpenCode asks the `codenomad_memory` permission for this path.
 
 `packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts` supplies `tools.codenomad.memory` (`list`, `read`, `save`, `delete`) in Code Mode under namespace `codenomad` while a live backend lease requests memory. `packages/server-rs/src/bundled_plugins/lifecycle/lease.rs` publishes that request when the automation bridge is published and memory is enabled. The plugin reloads its tool registration on request changes; runtimes without tool reload keep the registration and let execution enforce enablement.
 
-Every action requires `scope: "global" | "project"`. Read takes `query`; save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. The tool nests the save fields in `content` when constructing the bridge operation.
+Every action requires `scope: "global" | "project"`. Read takes `query`; save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. Both paths nest the save fields in `content` when constructing the operation.
 
 `packages/opencode-plugins/src/opencode/automation-plugin.ts` probes the authenticated loopback bridge for exactly one backend that owns the session. The Rust bridge in `packages/server-rs/src/memory/routes.rs` checks ownership for `memory-probe` and again for the actual operation. Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write.
 

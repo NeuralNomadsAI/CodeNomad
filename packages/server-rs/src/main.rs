@@ -1,6 +1,7 @@
 //! CodeNomad server in Rust: `codenomad-rs serve [options]` as Tauri launches the reference,
 //! the bench's positional launch, or `codenomad-rs opencode …` (OpenCode installation). Start-up, then every domain's routes behind the loopback
 //! password session and, with HTTPS configured, behind the paired-device admission.
+mod agent_tools;
 mod app;
 mod auth;
 mod auth_types;
@@ -47,6 +48,7 @@ mod storage;
 mod subagent_depth;
 mod telegram;
 mod temporary_workspaces;
+mod tool_link;
 mod usage;
 mod workspace_clone;
 mod workspaces;
@@ -329,6 +331,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     let discord = tokio::spawn(discord::run(state.clone(), shutdown.clone()));
     let slack = tokio::spawn(slack::run(state.clone(), shutdown.clone()));
     let missions_engine = tokio::spawn(missions::engine::run(state.clone(), shutdown.clone()));
+    let agent_tools = tokio::spawn(agent_tools::run(state.clone(), shutdown.clone()));
     let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
     let remote_url = tls.as_ref().map(|tls| tls.origin.clone());
@@ -459,6 +462,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     state.automation_pins.close_channel();
     state.wake_lock.clear_all();
     browser_holds.await?;
+    agent_tools.await?;
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and
     // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).
