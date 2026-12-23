@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "Отправка не подтверждена",
   "missionsPanel.action.resume": "Возобновить",
   "missionsPanel.action.start": "Запустить",
+  "missionsPanel.nodeView": "Схема узлов",
+  "missionsPanel.nodeView.empty": "Задач пока нет",
   "missionsPanel.overview": "Сводка",
   "missionsPanel.pages.changed": "Список изменился.",
   "missionsPanel.pages.controlPending": "Ожидающие действия",

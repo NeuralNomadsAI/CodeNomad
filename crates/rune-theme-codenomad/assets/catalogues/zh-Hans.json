@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "发送未确认",
   "missionsPanel.action.resume": "继续",
   "missionsPanel.action.start": "开始",
+  "missionsPanel.nodeView": "节点视图",
+  "missionsPanel.nodeView.empty": "暂无任务",
   "missionsPanel.overview": "摘要",
   "missionsPanel.pages.changed": "列表已更改。",
   "missionsPanel.pages.controlPending": "待处理操作",

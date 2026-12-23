@@ -1,5 +1,6 @@
 mod body_fetching;
 mod coordinator_goals;
+mod node_view;
 mod runtime_views;
 
 use crate::{

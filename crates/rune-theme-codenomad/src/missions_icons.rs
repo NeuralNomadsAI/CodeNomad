@@ -10,6 +10,12 @@ pub static COMPASS: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></g>"#,
 };
 
+pub static WORKFLOW: Icon = Icon {
+    name: "lucide-workflow",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></g>"#,
+};
+
 pub static PAUSE_CIRCLE: Icon = Icon {
     name: "lucide-circle-pause",
     view: 24.0,

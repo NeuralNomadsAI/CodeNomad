@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "पठाइएको पुष्टि भएन",
   "missionsPanel.action.resume": "पुनः सुरु गर्नुहोस्",
   "missionsPanel.action.start": "सुरु गर्नुहोस्",
+  "missionsPanel.nodeView": "नोड दृश्य",
+  "missionsPanel.nodeView.empty": "अहिलेसम्म कुनै कार्य छैन",
   "missionsPanel.overview": "सारांश",
   "missionsPanel.pages.changed": "यो सूची बदलिएको छ।",
   "missionsPanel.pages.controlPending": "बाँकी कार्यहरू",

@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "Envoi non confirmé",
   "missionsPanel.action.resume": "Reprendre",
   "missionsPanel.action.start": "Démarrer",
+  "missionsPanel.nodeView": "Vue nodale",
+  "missionsPanel.nodeView.empty": "Aucune tâche pour l’instant",
   "missionsPanel.overview": "Résumé",
   "missionsPanel.pages.changed": "Cette liste a changé.",
   "missionsPanel.pages.controlPending": "Actions en attente",

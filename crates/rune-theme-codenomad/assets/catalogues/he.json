@@ -1777,6 +1777,8 @@
   "missionsPanel.action.requestUpdateUncertain": "השליחה לא אושרה",
   "missionsPanel.action.resume": "המשך",
   "missionsPanel.action.start": "התחלה",
+  "missionsPanel.nodeView": "תצוגת צמתים",
+  "missionsPanel.nodeView.empty": "אין עדיין משימות",
   "missionsPanel.overview": "סיכום",
   "missionsPanel.pages.changed": "הרשימה השתנתה.",
   "missionsPanel.pages.controlPending": "פעולות ממתינות",

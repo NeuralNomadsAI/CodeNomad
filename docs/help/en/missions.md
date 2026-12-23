@@ -119,6 +119,8 @@ The chevron expands or collapses a Mission's tasks. Clicking a row selects the M
 
 The eye toggles **Summary** in the central reader and follows your selection while pressed. Select the mission and choose **Open conversation** for its coordinator, or select a task and choose **Open the task's conversation** when available. Conversation mode also follows your selection. Each mode turns the other off. Click the active button again to stop following. **More actions** (⋯) contains the applicable interruption, save-configuration and edit commands.
 
+At the top of the reader, **Node view** shows the Mission as a graph: one node per task, with an arrow from each task to those that depend on it. Tasks linked to no other come last. Nodes appear and change state as the Mission runs. Click a node to read its task, or a sub-Mission node to see its own graph. From a task, **Node view** brings you back to the graph. The view changes nothing in the Mission.
+
 Selection, expanded sections and the reader belong to each project tab and restore with it. Duplicate tabs can read different reports or keep a report in one and the conversation, a file or a web preview in another. Opening or closing a reader changes only that tab; Mission work and completion acknowledgements remain shared within the window.
 
 Missions and the selected Mission’s tasks load automatically. If a refresh fails, the last list stays visible. Choose **Retry** to refresh it.
