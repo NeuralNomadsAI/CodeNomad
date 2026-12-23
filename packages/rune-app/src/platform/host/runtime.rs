@@ -25,7 +25,7 @@ pub(crate) struct RuntimeRecord {
     pub(crate) start_id: String,
     pub(crate) url: String,
     pub(crate) port: u16,
-    pub(crate) server_id: String,
+    pub(crate) server_id: Option<String>,
     pub(crate) server_version: String,
     pub(crate) cookie_name: String,
     pub(crate) attach_token: Option<String>,
@@ -45,7 +45,7 @@ fn is_link(meta: &fs::Metadata) -> bool {
 
 fn parse_canonical_loopback_port(url: &str) -> Option<u16> {
     let rest = url.strip_prefix("http://127.0.0.1:")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+    if rest.is_empty() || rest.starts_with('0') || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     rest.parse::<u16>().ok().filter(|&port| port != 0)
@@ -59,7 +59,23 @@ pub(crate) fn read_verified(data_dir: &Path) -> Option<RuntimeRecord> {
     if !meta.is_file() || is_link(&meta) || meta.len() > MAX_RUNTIME_BYTES {
         return None;
     }
-    let bytes = fs::read(&path).ok()?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(&path).ok()?;
+    let opened_meta = file.metadata().ok()?;
+    if !opened_meta.is_file() || is_link(&opened_meta) || opened_meta.len() > MAX_RUNTIME_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RUNTIME_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.len() as u64 > MAX_RUNTIME_BYTES {
         return None;
     }
@@ -78,11 +94,10 @@ pub(crate) fn read_verified(data_dir: &Path) -> Option<RuntimeRecord> {
         .to_owned();
     let url = value.get("url")?.as_str()?.to_owned();
     let port = parse_canonical_loopback_port(&url)?;
-    let server_id = value
-        .get("serverId")?
-        .as_str()
-        .filter(|s| !s.is_empty())?
-        .to_owned();
+    let server_id = match value.get("serverId") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_str().filter(|s| !s.is_empty())?.to_owned()),
+    };
     let server_version = value
         .get("serverVersion")?
         .as_str()
@@ -295,13 +310,34 @@ mod tests {
         let rec = read_verified(&dir).unwrap();
         assert_eq!(rec.pid, 1234);
         assert_eq!(rec.port, 9899);
+        assert_eq!(rec.server_id.as_deref(), Some("srv-1"));
         assert!(versions_match(&rec, "2.0.8"));
         assert!(versions_match(&rec, "v2.0.8"));
         assert!(!versions_match(&rec, "2.0.9"));
 
+        let null_server_id = serde_json::json!({
+            "version": 1,
+            "pid": 1234,
+            "startId": "start-1",
+            "url": "http://127.0.0.1:9899",
+            "serverId": null,
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": null
+        });
+        fs::write(
+            dir.join(RUNTIME_FILE),
+            serde_json::to_vec(&null_server_id).unwrap(),
+        )
+        .unwrap();
+        let rec_null = read_verified(&dir).unwrap();
+        assert_eq!(rec_null.server_id, None);
+        assert_eq!(rec_null.attach_token, None);
+
         for bad in [
             serde_json::json!({"version": 2, "pid": 1, "startId": "s", "url": "http://127.0.0.1:9899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
             serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://127.0.0.1:0", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
+            serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://127.0.0.1:09899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
             serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://localhost:9899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
             serde_json::json!({"version": 1, "pid": 1, "startId": "s", "url": "http://127.0.0.1:9899/path", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),
             serde_json::json!({"version": 1, "pid": 0, "startId": "s", "url": "http://127.0.0.1:9899", "serverId": "a", "serverVersion": "1.0.0", "cookieName": "c"}),

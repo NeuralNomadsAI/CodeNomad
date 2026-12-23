@@ -3,9 +3,10 @@
 //! Never touches OpenCode (`opencode.exe`) or any Scheduled Task whose description does not match
 //! CodeNomad's own login-start definitions.
 
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -104,10 +106,23 @@ fn candidate_data_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(config) = std::env::var_os("CLI_CONFIG") {
         let path = PathBuf::from(config);
-        if path.is_absolute()
-            && let Some(parent) = path.parent()
-        {
-            dirs.push(parent.to_path_buf());
+        if path.is_absolute() {
+            let is_config_file = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("yaml")
+                        || ext.eq_ignore_ascii_case("yml")
+                        || ext.eq_ignore_ascii_case("json")
+                });
+            let data_dir = if is_config_file {
+                path.parent().map(Path::to_path_buf)
+            } else {
+                Some(path)
+            };
+            if let Some(dir) = data_dir {
+                dirs.push(dir);
+            }
         }
     }
     if let Some(home) = crate::folders::profile() {
@@ -126,23 +141,39 @@ fn launcher_path(spec: &LoginSpec) -> Option<PathBuf> {
     Some(local.join(spec.launcher_dir).join(spec.launcher_name))
 }
 
+fn is_reparse_or_link(meta: &std::fs::Metadata) -> bool {
+    meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
 fn remove_launcher_in(launcher: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(launcher) else {
         return false;
     };
-    if meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return false;
-    }
-    if !meta.is_file() {
+    if is_reparse_or_link(&meta) || !meta.is_file() {
         return false;
     }
     let removed = std::fs::remove_file(launcher).is_ok();
-    if let Some(dir) = launcher.parent() {
+    if let Some(dir) = launcher.parent()
+        && let Ok(dir_meta) = std::fs::symlink_metadata(dir)
+        && dir_meta.is_dir()
+        && !is_reparse_or_link(&dir_meta)
+    {
+        let backup_prefix = launcher
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|name| format!("{name}.old."));
         // Also clean up any `.old.*` backup launchers left by in-place updates.
-        if let Ok(entries) = std::fs::read_dir(dir) {
+        if let Some(prefix) = backup_prefix.as_deref()
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
             for entry in entries.flatten() {
-                if entry.file_name().to_string_lossy().contains(".old.") {
-                    let _ = std::fs::remove_file(entry.path());
+                let path = entry.path();
+                if entry.file_name().to_string_lossy().starts_with(prefix)
+                    && let Ok(m) = std::fs::symlink_metadata(&path)
+                    && m.is_file()
+                    && !is_reparse_or_link(&m)
+                {
+                    let _ = std::fs::remove_file(&path);
                 }
             }
         }
@@ -196,14 +227,26 @@ fn remove_scheduled_task_if_owned(task_name: &str, description: &str) -> bool {
 fn read_runtime_record(data_dir: &Path) -> Option<RuntimeRecord> {
     let path = data_dir.join("runtime.json");
     let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file()
-        || meta.file_type().is_symlink()
-        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || meta.len() > MAX_RUNTIME_BYTES
-    {
+    if !meta.is_file() || is_reparse_or_link(&meta) || meta.len() > MAX_RUNTIME_BYTES {
         return None;
     }
-    let text = std::fs::read_to_string(&path).ok()?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&path)
+        .ok()?;
+    let opened = file.metadata().ok()?;
+    if !opened.is_file() || is_reparse_or_link(&opened) || opened.len() > MAX_RUNTIME_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RUNTIME_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_RUNTIME_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
     parse_runtime_record(&text)
 }
 
@@ -226,7 +269,7 @@ fn parse_runtime_record(text: &str) -> Option<RuntimeRecord> {
 
 fn parse_canonical_loopback_port(url: &str) -> Option<u16> {
     let rest = url.strip_prefix("http://127.0.0.1:")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+    if rest.is_empty() || rest.starts_with('0') || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     rest.parse::<u16>().ok().filter(|&port| port != 0)
@@ -247,11 +290,18 @@ fn find_json_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 
 fn extract_json_u64(text: &str, key: &str) -> Option<u64> {
     let value = find_json_field(text, key)?;
-    let digits: String = value.chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() {
+    let end = value
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(value.len());
+    if end == 0 {
         return None;
     }
-    digits.parse().ok()
+    if let Some(next) = value[end..].chars().next()
+        && !matches!(next, ',' | '}' | ' ' | '\t' | '\r' | '\n')
+    {
+        return None;
+    }
+    value[..end].parse().ok()
 }
 
 fn extract_json_string(text: &str, key: &str) -> Option<String> {
