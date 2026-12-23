@@ -341,11 +341,14 @@ fn resolves_candidate_paths_and_refuses_non_local_rooted_or_bad_channels() {
     }
 
     // Rooted, drive-relative, UNC, WSL, and :memory: OPENCODE_DB must refuse, never join onto data.
-    for bad_db in [":memory:", r"\rooted.db", "/rooted.db", "C:drive-rel.db", r"\\server\share\a.db", r"\\wsl$\U\a.db"]
-    {
+    for bad_db in [":memory:", r"\rooted.db", "C:drive-rel.db", r"\\server\share\a.db", r"\\wsl$\U\a.db"] {
         let e = vec![("XDG_DATA_HOME".into(), root.into()), ("OPENCODE_DB".into(), bad_db.into())];
         assert_eq!(database_path_from_env(&e, "latest"), None, "must refuse OPENCODE_DB={bad_db}");
     }
+    // A leading slash is only rooted on Windows, but a full absolute path on Unix.
+    let slash_db = vec![("XDG_DATA_HOME".into(), root.into()), ("OPENCODE_DB".into(), "/rooted.db".into())];
+    let expected = (!cfg!(windows)).then(|| PathBuf::from("/rooted.db"));
+    assert_eq!(database_path_from_env(&slash_db, "latest"), expected);
     let rel_db = vec![("XDG_DATA_HOME".into(), root.into()), ("OPENCODE_DB".into(), "custom.db".into())];
     assert_eq!(database_path_from_env(&rel_db, "latest"), Some(PathBuf::from(root).join("opencode").join("custom.db")));
     assert!(!is_local_absolute_str("relative/opencode.db"));
