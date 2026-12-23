@@ -11,6 +11,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -46,36 +47,57 @@ object VoiceAudio {
     /** Another call or application took the audio over, or the user closed CodeNomad. */
     @Volatile private var microphoneLost = false
     @Volatile private var speakerLost = false
+    /** A call pauses while the audio is away for a moment or Android silences its recorder. */
+    @Volatile private var focusAway = false
+    @Volatile private var silenced = false
 
     @Volatile private var inCall = false
     private var microphone: AudioRecord? = null
+    @Volatile private var recordingSession = 0
+    /** Only the microphone's thread uses it: the call still has to come back from a pause. */
+    private var paused = false
     private var canceler: AcousticEchoCanceler? = null
     private var speaker: AudioTrack? = null
+    private var callSpeaker = false
 
     private val callVoice = speech(AudioAttributes.USAGE_VOICE_COMMUNICATION)
     private val spokenReply = speech(AudioAttributes.USAGE_ASSISTANT)
-    private val microphoneFocus = focus(callVoice) { microphoneLost = true }
-    private val speakerFocus = focus(spokenReply) { speakerLost = true }
+    private val microphoneFocus = focus(callVoice) { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> focusAway = false
+            AudioManager.AUDIOFOCUS_LOSS -> microphoneLost = true
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                // A call waits for the audio to come back; a dictation ends.
+                if (inCall) focusAway = true else microphoneLost = true
+            }
+        }
+    }
+    private val speakerFocus = focus(spokenReply) { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS ||
+            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        ) {
+            speakerLost = true
+        }
+    }
 
     private fun speech(usage: Int) = AudioAttributes.Builder()
         .setUsage(usage)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
-    private fun focus(attributes: AudioAttributes, onLost: () -> Unit) =
+    private fun focus(attributes: AudioAttributes, onChange: (Int) -> Unit) =
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attributes)
-            .setOnAudioFocusChangeListener(
-                { change ->
-                    if (change == AudioManager.AUDIOFOCUS_LOSS ||
-                        change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                    ) {
-                        onLost()
-                    }
-                },
-                main,
-            )
+            .setOnAudioFocusChangeListener({ change -> onChange(change) }, main)
             .build()
+
+    /** Android silences a recorder while another application records. */
+    private val recordings = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+            silenced = Build.VERSION.SDK_INT >= 29 &&
+                configs.any { it.clientAudioSessionId == recordingSession && it.isClientSilenced }
+        }
+    }
 
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = reroute()
@@ -141,6 +163,9 @@ object VoiceAudio {
     @Suppress("unused")
     fun openMicrophone(rate: Int, call: Boolean): Int = attempt {
         microphoneLost = false
+        focusAway = false
+        silenced = false
+        paused = false
         // Refused while the phone is ringing or in a phone call.
         if (audio.requestAudioFocus(microphoneFocus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             return@attempt FAILED
@@ -164,6 +189,10 @@ object VoiceAudio {
             maxOf(size, rate / 5 * 2),
         )
         microphone = record
+        if (call) {
+            recordingSession = record.audioSessionId
+            audio.registerAudioRecordingCallback(recordings, main)
+        }
         if (call && AcousticEchoCanceler.isAvailable()) {
             canceler = AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
         }
@@ -171,10 +200,33 @@ object VoiceAudio {
         if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) 0 else FAILED
     }
 
-    /** Waits for `size` bytes of the user's voice. */
+    /** Waits for `size` bytes of the user's voice. A paused call hands over none. */
     @Suppress("unused")
     fun readMicrophone(pcm: ByteBuffer, size: Int): Int = attempt {
-        if (microphoneLost) FAILED else microphone?.read(pcm, size) ?: FAILED
+        val record = microphone
+        if (microphoneLost || record == null) return@attempt FAILED
+        if (focusAway) {
+            // Leaves the microphone to whoever has the audio.
+            if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
+            paused = true
+            Thread.sleep(20)
+            return@attempt 0
+        }
+        if (paused && !silenced) {
+            paused = false
+            // The interruption may have changed the phone's mode and route.
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            route()
+        }
+        if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) record.startRecording()
+        val read = record.read(pcm, size)
+        // A silenced recorder keeps running: Android only then tells when it can be heard again.
+        if (silenced && read >= 0) {
+            paused = true
+            0
+        } else {
+            read
+        }
     }
 
     @Suppress("unused")
@@ -186,6 +238,7 @@ object VoiceAudio {
         if (inCall) {
             keepScreenOn(false)
             audio.unregisterAudioDeviceCallback(devices)
+            audio.unregisterAudioRecordingCallback(recordings)
             unroute()
             audio.mode = AudioManager.MODE_NORMAL
         }
@@ -215,9 +268,10 @@ object VoiceAudio {
             .setBufferSizeInBytes(maxOf(size, rate / 10 * 2))
             .build()
         speaker = track
+        callSpeaker = call
         // Before Android 12, a track only starts once its buffer is full: the native side fills it.
         if (Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(1)
-        track.play()
+        playUnlessPaused(track)
         track.bufferSizeInFrames * 2
     }
 
@@ -227,9 +281,17 @@ object VoiceAudio {
         speaker?.write(pcm, size, AudioTrack.WRITE_NON_BLOCKING) ?: FAILED
     }
 
-    /** Frames played since the speaker was opened or flushed. */
+    /**
+     * Frames played since the speaker was opened or flushed. The native side keeps asking, which
+     * pauses and resumes a call's speaker on its own thread.
+     */
     @Suppress("unused")
-    fun playedFrames(): Int = attempt { speaker?.playbackHeadPosition ?: FAILED }
+    fun playedFrames(): Int = attempt {
+        speaker?.run {
+            playUnlessPaused(this)
+            playbackHeadPosition
+        } ?: FAILED
+    }
 
     /** 1 once something else took the audio over. */
     @Suppress("unused")
@@ -240,7 +302,7 @@ object VoiceAudio {
         speaker?.run {
             pause()
             flush()
-            play()
+            playUnlessPaused(this)
         }
         0
     }
@@ -251,6 +313,16 @@ object VoiceAudio {
         speaker = null
         audio.abandonAudioFocusRequest(speakerFocus)
         0
+    }
+
+    /** A paused track keeps what it was given and takes more until it is full. */
+    private fun playUnlessPaused(track: AudioTrack) {
+        val playing = track.playState == AudioTrack.PLAYSTATE_PLAYING
+        if (callSpeaker && (focusAway || silenced)) {
+            if (playing) track.pause()
+        } else if (!playing) {
+            track.play()
+        }
     }
 
     private fun keepScreenOn(on: Boolean) {
