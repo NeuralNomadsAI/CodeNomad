@@ -1,8 +1,8 @@
 //! Sub-Missions. A step of the parent launches one, and how it ends is the result of that step.
 use super::plan::{check_links, read_plan, revise};
 use super::{
-    Error, Result, Store, begin, calendar, close, insert, launch, manage, read_mission, read_pass,
-    set_plan, set_status, tag,
+    AT_WORK, Error, Result, Store, begin, calendar, close, insert, launch, manage, read_mission,
+    read_pass, set_plan, set_status, tag,
 };
 use crate::agent::{latest, waiting};
 use crate::model::*;
@@ -122,10 +122,10 @@ impl Store {
         let mut statement = self.db.prepare(
             "SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
              WHERE pass.guided AND pass.ended IS NOT NULL AND mission.session IS NOT NULL AND mission.session NOT IN (
-               SELECT mission.session FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
-               WHERE mission.session IS NOT NULL)",
+               SELECT session FROM mission WHERE session IS NOT NULL AND status = ?1)",
         )?;
-        let stale = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let stale =
+            statement.query_map([tag(&Status::Running)?], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(stale.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -178,7 +178,8 @@ pub(super) fn ended(db: &Connection, pass: &Pass, now: i64) -> Result<()> {
 
 pub(super) fn stop(db: &Connection, pass: &str, now: i64) -> Result<()> {
     close(db, pass, PassOutcome::Stopped, "", Status::Stopped, now)?;
-    db.execute("UPDATE pass SET halt = 1 WHERE id = ?1", [pass])?;
+    let halt = format!("UPDATE pass SET halt = {AT_WORK} WHERE id = ?1");
+    db.execute(&halt, [pass])?;
     Ok(())
 }
 
@@ -193,7 +194,7 @@ pub(super) fn pause(db: &Connection, pass: &str, graceful: bool, now: i64) -> Re
         if mission.status == Status::Running || finishing {
             set_status(db, &mission.id, Status::Paused, now)?;
             db.execute(
-                "UPDATE pass SET paused = ?2, halt = ?3 WHERE id = ?1",
+                &format!("UPDATE pass SET paused = ?2, halt = ?3 AND {AT_WORK} WHERE id = ?1"),
                 params![child, tag(&PauseReason::Parent)?, !graceful],
             )?;
         }

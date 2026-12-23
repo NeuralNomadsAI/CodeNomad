@@ -10,6 +10,7 @@ use crate::model::*;
 use crate::playbook::opening;
 use crate::turn::message_id;
 pub use calendar::{Look, Scheduled, TickOutcome};
+pub use manage::Removed;
 use plan::{check_links, clear_finished, read_plan, revise};
 use rows::*;
 use rusqlite::{
@@ -163,17 +164,22 @@ impl Store {
         read_plan(&self.db, mission, revision)
     }
 
-    /// The Mission with an open pass that the conversation `session` coordinates.
+    /// The Mission the conversation `session` works for, or the last one paused there.
     pub fn coordinated(&self, session: &str) -> Result<(Mission, Pass)> {
-        let found: Option<(String, String)> = self
-            .db
-            .query_row(
-                "SELECT mission.id, pass.id FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
-                 WHERE mission.session = ?1",
-                [session],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
+        let mut running = self.running()?.into_iter();
+        let mut found = running
+            .find(|run| run.session.as_deref() == Some(session))
+            .map(|run| (run.mission, run.pass));
+        if found.is_none() {
+            let last = "SELECT mission.id, pass.id FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+                 WHERE mission.session = ?1 ORDER BY mission.status = ?2 DESC, coalesce(resumed, started) DESC LIMIT 1";
+            found = self
+                .db
+                .query_row(last, params![session, tag(&Status::Running)?], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+        }
         let (mission, pass) = found.ok_or_else(|| {
             Error::NotFound("An open Mission coordinated by this conversation".into())
         })?;
@@ -183,7 +189,8 @@ impl Store {
         ))
     }
 
-    /// Missions the server has to keep moving, oldest first.
+    /// Missions the server has to keep moving, oldest first. Those that share a conversation take turns: one waits for
+    /// the pass before it to end or pause, except while that one only waits for its sub-Missions.
     pub fn running(&self) -> Result<Vec<Running>> {
         let recent = "FROM turn WHERE turn.pass = pass.id AND prepared > max(
             coalesce(resumed, pass.started),
@@ -195,7 +202,7 @@ impl Store {
                coalesce((SELECT failures {recent} ORDER BY prepared DESC, rowid DESC LIMIT 1), 0),
                EXISTS (SELECT 1 FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL)
              FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
-             WHERE mission.status = ?1 ORDER BY pass.started, pass.id",
+             WHERE mission.status = ?1 ORDER BY coalesce(resumed, pass.started), pass.started, pass.id",
         ))?;
         let running = statement.query_map([tag(&Status::Running)?], |r| {
             Ok(Running {
@@ -212,7 +219,22 @@ impl Store {
         for run in &mut running {
             run.waits = self.waits(&run.mission, &run.pass)?;
         }
+        let mut taken = HashSet::new();
+        running.retain(|run| match &run.session {
+            Some(session) if !run.waits => taken.insert(session.clone()),
+            _ => true,
+        });
         Ok(running)
+    }
+
+    /// Whether interrupting the conversation of this pass stops its own work, not that of another Mission there.
+    pub fn at_work(&self, pass: &str) -> Result<bool> {
+        let find = format!("SELECT {AT_WORK} FROM pass WHERE id = ?1");
+        Ok(self
+            .db
+            .query_row(&find, [pass], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false))
     }
 
     /// Conversations that coordinate an open pass, paused or not.
@@ -489,6 +511,10 @@ impl Store {
 
 const ATTEMPT: &str = "SELECT id, pass, step, number, plan, session, effect, state, verdict, summary, evidence, started, ended, artifact FROM attempt";
 const TURN: &str = "SELECT message, pass, session, text, sent FROM turn";
+/// Whether the last turn of its conversation is one of this `pass`.
+const AT_WORK: &str = "coalesce((SELECT turn.pass FROM turn
+    WHERE turn.session = (SELECT session FROM mission WHERE mission.id = pass.mission)
+    ORDER BY prepared DESC, turn.rowid DESC LIMIT 1) = pass.id, 1)";
 
 /// The attempts that tell where the plan stands, in order: those since the last fresh pass, and work left open before it.
 fn live_attempts(db: &Connection, mission: &str, pass: &Pass) -> Result<Vec<Attempt>> {
@@ -621,17 +647,6 @@ fn launch(
         return Err(Error::Conflict(format!(
             "Mission {mission} is already running"
         )));
-    }
-    // Each of them would send its own turns.
-    if db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
-         WHERE mission.session = (SELECT session FROM mission WHERE id = ?1))",
-        [mission],
-        |r| r.get(0),
-    )? {
-        return Err(Error::Conflict(
-            "This conversation already coordinates a running Mission".into(),
-        ));
     }
     let id = new_id(db, "run")?;
     db.execute(

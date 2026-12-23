@@ -101,19 +101,14 @@ impl Store {
                     kind: "schedule".into(),
                     cause: Some(format!("{}@{at}", current.rule.id)),
                 };
-                match launch(
+                pass = launch(
                     &tx,
                     &current.mission,
                     &trigger,
                     Some(note(&current.rule, event)),
                     true,
                     now,
-                ) {
-                    Ok(opened) => pass = opened,
-                    // Another Mission runs in the same conversation.
-                    Err(Error::Conflict(_)) => {}
-                    Err(err) => return Err(err),
-                }
+                )?;
                 match pass {
                     Some(_) => (TickOutcome::Fired, Some(seen)),
                     None => (TickOutcome::Skipped, None),

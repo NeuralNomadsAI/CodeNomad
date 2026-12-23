@@ -22,7 +22,7 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 
 A launch carries on from what the Mission already did. A launch by its calendar is `fresh`: the steps that earlier launches finished leave the plan, and the coordinator plans the new launch. What they left undone or open stays.
 
-Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
+Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. Several Missions can share a conversation. They take turns there: a pass waits until the one before it ends or pauses, one that resumes goes last, and pausing or stopping one never interrupts the work of another.
 
 An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. An effect that succeeded is refused again until the next pass: a daily report has the same name every day. `failed` and `cancelled` state that the effect did not happen.
 

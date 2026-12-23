@@ -244,11 +244,6 @@ impl Request<'_> {
         let start = input.start.unwrap_or(!scheduled);
         let id = self
             .with(move |store| {
-                if let Some(other) = new.session.as_deref().map(|session| store.drives(session)).transpose()?.flatten() {
-                    return Err(codenomad_missions::Error::Conflict(format!(
-                        "Mission {other} already uses this conversation"
-                    )));
-                }
                 let mission = store.create(&new, now())?;
                 if start {
                     let parent = mission.parent.as_ref().map(|parent| store.current_pass(parent)).transpose()?.flatten();
@@ -312,8 +307,9 @@ impl Request<'_> {
                     store.suspend(&id, true, now())?;
                     return Ok(None);
                 };
+                let at_work = store.at_work(&pass.id)?;
                 store.pause(&pass.id, reason, None, now())?;
-                Ok(Some(mission.session.unwrap_or_else(|| session_id(&pass.id))))
+                Ok(at_work.then(|| mission.session.unwrap_or_else(|| session_id(&pass.id))))
             })
             .await?;
         // Paused first: from here the engine sends nothing, and what follows only stops what already runs.
@@ -373,12 +369,16 @@ impl Request<'_> {
 
     async fn stop(&self, mission: Mission) -> Reply {
         let (seen, id) = (self.seen, mission.id.clone());
-        self.with(move |store| {
-            store.at_revision(&id, seen)?;
-            store.stop(&id, now())
-        })
-        .await?;
-        if let Some(session) = mission.session.as_deref().filter(|_| busy(&mission)) {
+        let at_work = self
+            .with(move |store| {
+                store.at_revision(&id, seen)?;
+                let pass = store.current_pass(&id)?;
+                let at_work = pass.map(|pass| store.at_work(&pass.id)).transpose()?;
+                store.stop(&id, now())?;
+                Ok(at_work == Some(true))
+            })
+            .await?;
+        if let Some(session) = mission.session.as_deref().filter(|_| at_work) {
             interrupt(self.app, &self.opened.endpoint, session, self.asker).await?;
         }
         self.affected(mission.id).await
@@ -394,24 +394,24 @@ impl Request<'_> {
             })
             .await?;
         let endpoint = &self.opened.endpoint;
-        for (mission, made) in &removed {
-            let Some(session) = &mission.session else { continue };
-            // Another Mission took it over.
+        for gone in &removed {
+            let Some(session) = &gone.mission.session else { continue };
             let other = session.clone();
-            if self.with(move |store| store.drives(&other)).await?.is_some() {
-                continue;
-            }
+            let shared = self.with(move |store| store.drives(&other)).await?.is_some();
             // Only a conversation created for the Mission goes with it.
-            if sessions && *made && !self.asker.contains(session) {
+            if sessions && gone.made && !shared && !self.asker.contains(session) {
                 let _ = send(self.app, endpoint, Method::DELETE, &format!("/api/session/{session}")).await;
                 continue;
             }
-            if busy(mission) {
+            if gone.at_work {
                 let _ = interrupt(self.app, endpoint, session, self.asker).await;
+            }
+            if shared {
+                continue;
             }
             let _ = send(self.app, endpoint, Method::DELETE, &guide::path(session)).await;
         }
-        Ok(json!({ "affectedIDs": removed.iter().map(|(mission, _)| &mission.id).collect::<Vec<_>>() }))
+        Ok(json!({ "affectedIDs": removed.iter().map(|gone| &gone.mission.id).collect::<Vec<_>>() }))
     }
 }
 
@@ -436,10 +436,6 @@ fn manual() -> Trigger {
 fn check_conditions(rules: &[Rule]) -> Result<(), Error> {
     let mut conditions = rules.iter().flat_map(|rule| &rule.conditions);
     conditions.try_for_each(|condition| signals::check(condition).map_err(|why| error(Status::BAD_REQUEST, &why)))
-}
-
-fn busy(mission: &Mission) -> bool {
-    matches!(mission.status, State::Running | State::Paused)
 }
 
 fn refused(err: codenomad_missions::Error) -> Error {

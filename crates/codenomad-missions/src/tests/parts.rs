@@ -280,7 +280,68 @@ fn a_mission_joins_and_leaves_a_plan() {
 
     // Deleting one that runs gives its parent an answer.
     let removed = store.remove(&a, 10).unwrap();
-    assert!(removed[0].0.id == a && !removed[0].1);
+    assert!(removed[0].mission.id == a && !removed[0].made);
     assert_eq!(keys(&plan(&store)), ["b", "c"]);
     assert_eq!(store.remove(&mission.id, 11).unwrap().len(), 2);
+}
+
+/// The user can give several Missions to one conversation: they take turns there, and none stops the work of another.
+#[test]
+fn missions_take_turns_in_one_conversation() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mut launch = |store: &mut Store, at: i64| {
+        let mission = store.create(&new, at).unwrap().id;
+        let pass = store
+            .open_pass(&mission, &manual(), at)
+            .unwrap()
+            .unwrap()
+            .id;
+        (mission, pass)
+    };
+    let (first, one) = launch(&mut store, 1);
+    let (second, two) = launch(&mut store, 2);
+    let turn = |store: &Store| {
+        let running = store.running().unwrap();
+        assert_eq!(running.len(), 1);
+        let (mission, pass) = store.coordinated("ses_1").unwrap();
+        assert_eq!(
+            (&running[0].mission, &running[0].pass),
+            (&mission.id, &pass.id)
+        );
+        mission.id
+    };
+    assert_eq!(turn(&store), first);
+    store.prepare_opening(&one, "ses_1", "stop", 3).unwrap();
+    assert!(store.at_work(&one).unwrap());
+    assert!(
+        !store.at_work(&two).unwrap(),
+        "Pausing the one that waits leaves the other at work"
+    );
+
+    store.pause(&one, PauseReason::User, None, 4).unwrap();
+    assert_eq!(turn(&store), second);
+    store.prepare_opening(&two, "ses_1", "stop", 5).unwrap();
+    // Resumed in the middle of the work of another, it waits in its turn.
+    store.resume(&one, None, 6).unwrap();
+    assert_eq!(turn(&store), second);
+    try_call(
+        &mut store,
+        "ses_1",
+        "finish",
+        json!({ "outcome": "completed", "summary": "TWO" }),
+        7,
+    )
+    .unwrap();
+    assert_eq!(store.mission(&second).unwrap().status, Status::Completed);
+    assert_eq!(turn(&store), first);
+
+    // A paused agent answers for the Mission it paused last.
+    store.pause(&one, PauseReason::User, None, 8).unwrap();
+    assert_eq!(store.coordinated("ses_1").unwrap().0.id, first);
+    let removed = store.remove(&second, 9).unwrap();
+    assert!(!removed[0].at_work);
 }

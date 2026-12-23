@@ -17,7 +17,7 @@ pub use model::{
     PauseReason, Profiles, Running, Settlement, Status, Step, StepKind, Trigger, Turn,
 };
 pub use playbook::{check, instructions};
-pub use store::{Error, Look, Result, Scheduled, Store, TickOutcome};
+pub use store::{Error, Look, Removed, Result, Scheduled, Store, TickOutcome};
 pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move, session_id};
 
 #[cfg(test)]
