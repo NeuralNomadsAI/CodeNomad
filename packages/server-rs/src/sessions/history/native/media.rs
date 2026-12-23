@@ -137,6 +137,26 @@ pub(super) fn base64_len(bytes: u64) -> u64 {
     bytes.div_ceil(3).saturating_mul(4)
 }
 
+/// The decoded length of canonical standard base64, checked without decoding it.
+pub(super) fn base64_decoded_len(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let padding = bytes.iter().rev().take(2).take_while(|&&b| b == b'=').count();
+    let body = &bytes[..bytes.len() - padding];
+    if !body.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/') {
+        return None;
+    }
+    // The bits that padding leaves unused in the last character must be zero.
+    let zeroed: &[u8] = match padding {
+        0 => return Some(bytes.len() / 4 * 3),
+        1 => b"AEIMQUYcgkosw048",
+        _ => b"AQgw",
+    };
+    zeroed.contains(body.last()?).then(|| bytes.len() / 4 * 3 - padding)
+}
+
 fn unavailable_text(mime: &str, name: Option<&Value>) -> String {
     match name.and_then(Value::as_str) {
         Some(n) => format!("[media unavailable: {n} ({mime})]"),

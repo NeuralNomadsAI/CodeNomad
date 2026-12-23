@@ -3,8 +3,8 @@
 //! `user-file-reference.ts`.
 use super::{
     media::{
-        BlobSource, BlobStorage, DiskBlobRead, MediaError, OwnedBlobOutcome, check_and_normalize_json,
-        owned_media_blob, read_disk_blob, ref_hash,
+        BlobSource, BlobStorage, DiskBlobRead, MediaError, OwnedBlobOutcome, base64_decoded_len,
+        check_and_normalize_json, owned_media_blob, read_disk_blob, ref_hash,
     },
     project::ReadError,
     storage::BEFORE_REVERT,
@@ -28,7 +28,8 @@ const USER_FILES_SQL: &str = "SELECT f.type AS kind, substr(json_extract(m.data,
        substr(json_extract(m.data,f.fullkey||'.mime'),1,256) AS mime, \
        substr(json_extract(m.data,f.fullkey||'.uri'),1,71) AS uri, \
        substr(json_extract(m.data,f.fullkey||'.source.type'),1,16) AS source, \
-       json_extract(m.data,f.fullkey||'.data') AS inline \
+       CASE WHEN length(json_extract(m.data,f.fullkey||'.data'))>? THEN x'' ELSE json_extract(m.data,f.fullkey||'.data') END \
+         AS inline \
      FROM session_message m, json_each(\
        CASE WHEN octet_length(m.data)<=? AND json_type(m.data,'$.files')='array' THEN m.data END,'$.files'\
      ) f WHERE m.session_id=? AND m.id=? AND m.type='user'";
@@ -198,16 +199,17 @@ pub(super) fn project_stored_user_files(
             };
         }
     };
-    let mut rows = match stmt.query(rusqlite::params![USER_MESSAGE_INPUT, session_id, message_id]) {
-        Ok(r) => r,
-        Err(_) => {
-            return if cancelled() {
-                UserFilesProjection::Cancelled
-            } else {
-                UserFilesProjection::Fallback("user_files_each_query")
-            };
-        }
-    };
+    let mut rows =
+        match stmt.query(rusqlite::params![USER_FILE_BASE64 as i64, USER_MESSAGE_INPUT, session_id, message_id]) {
+            Ok(r) => r,
+            Err(_) => {
+                return if cancelled() {
+                    UserFilesProjection::Cancelled
+                } else {
+                    UserFilesProjection::Fallback("user_files_each_query")
+                };
+            }
+        };
 
     let mut files = Vec::with_capacity(file_count as usize);
     let mut decode_buf = Vec::new();
@@ -360,7 +362,7 @@ pub(super) fn read_stored_user_file(
     }
     let mut stmt = conn.prepare(&format!("{USER_FILES_SQL} AND f.key=?")).map_err(|_| failed("attachment_prepare"))?;
     let mut rows = stmt
-        .query(params![USER_MESSAGE_INPUT, session_id, message_id, index])
+        .query(params![USER_FILE_BASE64 as i64, USER_MESSAGE_INPUT, session_id, message_id, index])
         .map_err(|_| failed("attachment_query"))?;
     let Some(row) = rows.next().map_err(|_| failed("attachment_step"))? else {
         return missing();
@@ -370,6 +372,8 @@ pub(super) fn read_stored_user_file(
     }
 
     let uri = column(row, 3)?.map(|uri| Value::String(uri.to_owned()));
+    // A confirmation only checks the file: it neither encodes nor copies it.
+    let confirm = input["confirm"] == true;
     let data = if let Some(hash) = ref_hash(uri.as_ref()) {
         if hash != sha {
             return missing();
@@ -382,34 +386,35 @@ pub(super) fn read_stored_user_file(
         if sha256_hex_digest(Sha256::digest(&bytes)) != sha {
             return missing();
         }
-        STANDARD.encode(bytes)
+        (!confirm).then(|| STANDARD.encode(bytes))
     } else {
         if column(row, 4)? == Some("uri") {
             return missing();
         }
+        // In characters, as the plugin counts. SQLite keeps a longer text to itself and gives a
+        // blob, which JSON never yields.
+        if matches!(row.get_ref(5), Ok(ValueRef::Blob(_))) {
+            return too_large();
+        }
         let Some(inline) = column(row, 5)? else {
             return missing();
         };
-        if inline.len() > USER_FILE_BASE64 {
-            // The plugin counts characters; only ASCII can be a stored file.
-            if !inline.is_ascii() {
-                return Err(ReadError::Fallback("attachment_inline_non_ascii"));
-            }
-            return too_large();
-        }
         match hash_canonical_inline_user_file(inline, &mut Vec::new(), &mut String::new()) {
-            Some(digest) if digest == sha => inline.to_owned(),
+            Some(digest) if digest == sha => (!confirm).then(|| inline.to_owned()),
             Some(_) => return missing(),
-            // The plugin refuses the size before it looks at the encoding.
-            None if STANDARD.decode(inline).is_ok_and(|bytes| bytes.len() as u64 > USER_FILE_BYTES) => {
+            // The plugin decodes leniently before it measures: only it reads other characters.
+            None if !inline.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) => {
+                return Err(ReadError::Fallback("attachment_inline_alphabet"));
+            }
+            None if base64_decoded_len(inline).is_some_and(|size| size as u64 > USER_FILE_BYTES) => {
                 return too_large();
             }
             None => return missing(),
         }
     };
-    if input["confirm"] == true {
+    let Some(data) = data else {
         return Ok(json!({ "status": "current" }));
-    }
+    };
     // Moved in: `json!` would copy the payload.
     let mut answer = json!({ "status": "file" });
     answer["data"] = Value::String(data);

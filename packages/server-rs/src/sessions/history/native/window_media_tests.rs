@@ -1,5 +1,5 @@
 use super::{
-    media::{BlobSource, BlobStorage, MediaError},
+    media::{BlobSource, BlobStorage, MediaError, base64_decoded_len},
     media_stream::write_message_with_media,
     preview::{OutlinePreviewRequest, read_outline_previews_in_tx},
     project::ReadError,
@@ -262,4 +262,23 @@ fn hash_canonical_inline_user_file_matches_plugin_contract() {
     assert_eq!(check("AAAA\nAAAA", &mut decode_buf, &mut encode_buf), None);
     assert_eq!(check("AAA\nAAAA", &mut decode_buf, &mut encode_buf), None);
     assert_eq!(check("AA\nAA", &mut decode_buf, &mut encode_buf), None);
+}
+
+/// A wrong answer here would refuse or serve a file without any sign of it.
+#[test]
+fn base64_lengths_are_the_decoder_s() {
+    const ALPHABET: &[u8] = b"AEIQUYgw8B+/=-_ ";
+    let mut quantum = [0usize; 4];
+    for _ in 0..ALPHABET.len().pow(4) {
+        let tail: String = quantum.iter().map(|&at| ALPHABET[at] as char).collect();
+        for text in [format!("QUJD{tail}"), tail.clone(), tail[..3].to_owned()] {
+            assert_eq!(base64_decoded_len(&text), STANDARD.decode(&text).ok().map(|bytes| bytes.len()), "{text:?}");
+        }
+        for digit in &mut quantum {
+            *digit = (*digit + 1) % ALPHABET.len();
+            if *digit != 0 {
+                break;
+            }
+        }
+    }
 }
