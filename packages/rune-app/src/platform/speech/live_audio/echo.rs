@@ -10,7 +10,7 @@ use std::{
 
 use sonora::{
     AudioProcessing, Config, StreamConfig,
-    config::{EchoCanceller, EchoCanceller3Config, TransparentModeType},
+    config::{EchoCanceller, TransparentModeType},
 };
 
 /// The canceller works on frames of 10 ms.
@@ -40,17 +40,14 @@ struct State {
 impl Echo {
     pub(super) fn new(input_rate: u32, output_rate: u32) -> Self {
         let config = Config {
-            // The default mode takes six seconds of the assistant's voice to notice a headset.
+            // Notices a headset, which returns no echo, within four seconds of the assistant's
+            // voice. The default mode never did over a user who speaks early.
             echo_canceller: Some(EchoCanceller {
                 transparent_mode: TransparentModeType::Hmm,
                 ..Default::default()
             }),
             ..Default::default()
         };
-        // Until it knows the echo, the canceller expects one as loud as the speaker and erases a
-        // headset user. This starts from a weak one; a loud one is learnt within a second.
-        let mut tuning = EchoCanceller3Config::default();
-        tuning.ep_strength.default_gain = 0.1;
         let (input, output) = (
             StreamConfig::new(input_rate, 1),
             StreamConfig::new(output_rate, 1),
@@ -58,7 +55,6 @@ impl Echo {
         Self(Arc::new(Mutex::new(State {
             canceller: AudioProcessing::builder()
                 .config(config)
-                .echo_canceller3_config(tuning)
                 .capture_config(input)
                 .render_config(output)
                 .build(),
@@ -265,8 +261,10 @@ mod tests {
 
     #[test]
     fn the_assistant_is_not_heard_through_the_microphone() {
-        let (mic, clean) = call(LOUDSPEAKER, None, 6);
-        assert!(clean < mic * 0.1, "echo {mic:.0}, left {clean:.0}");
+        for from in [0, 6] {
+            let (mic, clean) = call(LOUDSPEAKER, None, from);
+            assert!(clean < mic * 0.1, "{from} s: {mic:.0}, left {clean:.0}");
+        }
     }
 
     #[test]
@@ -281,9 +279,11 @@ mod tests {
     }
 
     #[test]
-    fn a_headset_user_can_interrupt_the_first_sentence() {
-        let (mic, clean) = call(HEADSET, Some(2), 2);
-        assert!(clean > mic * 0.4, "spoke {mic:.0}, kept {clean:.0}");
+    fn a_headset_user_is_heard_over_the_assistant_after_four_seconds() {
+        for from in [0, 2, 4] {
+            let (mic, clean) = call(HEADSET, Some(from), 4);
+            assert!(clean > mic * 0.7, "{from} s: {mic:.0}, kept {clean:.0}");
+        }
     }
 
     #[test]
