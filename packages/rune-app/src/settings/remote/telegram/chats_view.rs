@@ -84,7 +84,7 @@ impl TelegramBridge {
                 move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = pair_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
+                    if let Some(backend) = state.active_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
                         state
@@ -104,7 +104,7 @@ impl TelegramBridge {
                     move |s: &mut S| {
                         let Some(state) = access(s) else { return };
                         let prefs = cancel_shared.borrow();
-                        if let Some(backend) = state.local_backend(&prefs).cloned()
+                        if let Some(backend) = state.active_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
@@ -337,7 +337,7 @@ impl TelegramBridge {
                             move |s: &mut S| {
                                 let Some(state) = access(s) else { return };
                                 let prefs = unpair_shared.borrow();
-                                if let Some(backend) = state.local_backend(&prefs).cloned()
+                                if let Some(backend) = state.active_backend(&prefs).cloned()
                                     && let Some(wake) =
                                         prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                                 {

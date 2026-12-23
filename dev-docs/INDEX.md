@@ -36,9 +36,9 @@ start at the last result you can confirm.
 - Prompt history: [recall a rejected prompt while keeping a new draft](PROMPT_DELIVERY.md#recalling-a-rejected-prompt) and [trace a delayed write to its project](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.
 - [Direct channel](DIRECT_CHANNEL.md): canonical session-bound threads, idempotent round-trip delivery, typed client contract and `tools.codenomad.direct`.
-- [Native Telegram bridge](TELEGRAM_BRIDGE.md): host-only Bot API adapter, one-time pairing codes, per-chat revocable principals and bidirectional Direct thread mirroring.
-- [Native Discord bridge](DISCORD_BRIDGE.md): host-only Gateway/REST Bot adapter, one-time pairing codes, per-channel revocable principals and bidirectional Direct thread mirroring.
-- [Native Slack bridge](SLACK_BRIDGE.md): host-only Socket Mode and Web API adapter, dual OS-protected credentials, one-time DM pairing, per-DM revocable principals and Slack-thread Direct mirroring.
+- [Native Telegram bridge](TELEGRAM_BRIDGE.md): Bot API adapter, one-time pairing codes, per-chat revocable principals and bidirectional Direct thread mirroring.
+- [Native Discord bridge](DISCORD_BRIDGE.md): Gateway/REST Bot adapter, one-time pairing codes, per-channel revocable principals and bidirectional Direct thread mirroring.
+- [Native Slack bridge](SLACK_BRIDGE.md): Socket Mode and Web API adapter, dual OS-protected credentials, one-time DM pairing, per-DM revocable principals and Slack-thread Direct mirroring.
 - [Web Push](WEB_PUSH.md): principal-bound VAPID / `aes128gcm` push alerts, opaque route tokens, SSRF-hardened delivery and instant device revocation.
 - [Session recovery](SESSION_RECOVERY.md): reconciling saved activity with native state and [restoring drafts and attachments across desktop windows](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
 - [Cache refresh conventions](CACHE_REFRESH_CONVENTIONS.md): display snapshots, invalidation and authoritative mutation reads.

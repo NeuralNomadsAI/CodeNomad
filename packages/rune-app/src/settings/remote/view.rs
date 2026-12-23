@@ -32,6 +32,8 @@ impl Remote {
             && self
                 .active_backend(&prefs)
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
+        // Every connected client manages the bridges, with or without host controls.
+        let bridges_available = prefs.can_retry() && self.active_backend(&prefs).is_some();
         let approval_available = is_local
             && prefs.can_retry()
             && !prefs.transport_lost()
@@ -78,7 +80,7 @@ impl Remote {
         let refresh_shared = shared.clone();
         let refresh = chrome::refresh_icon_button(
             t("remoteControl.refresh"),
-            !(available || approval_available) || busy,
+            !(available || approval_available || bridges_available) || busy,
             move |s: &mut S| {
                 if is_local && approval_access(s).is_some() {
                     let mut prefs = refresh_shared.borrow_mut();
@@ -87,10 +89,18 @@ impl Remote {
                         wake();
                     }
                 }
+                let prefs = refresh_shared.borrow();
+                if let Some(state) = approval_access(s)
+                    && let Some(backend) = state.active_backend(&prefs).cloned()
+                    && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                {
+                    state.telegram.explicit_refresh(&prefs, &backend, wake);
+                    state.discord.explicit_refresh(&prefs, &backend, wake);
+                    state.slack.explicit_refresh(&prefs, &backend, wake);
+                }
                 let Some(state) = access(s).filter(|_| host_ready) else {
                     return;
                 };
-                let prefs = refresh_shared.borrow();
                 let Some(backend) = state.active_backend(&prefs).cloned() else {
                     return;
                 };
@@ -98,11 +108,6 @@ impl Remote {
                     return;
                 };
                 state.start(&prefs, &backend, wake, Action::Refresh { explicit: true });
-                if is_local {
-                    state.telegram.explicit_refresh(&prefs, &backend, wake);
-                    state.discord.explicit_refresh(&prefs, &backend, wake);
-                    state.slack.explicit_refresh(&prefs, &backend, wake);
-                }
             },
         )
         .key("remote-control-refresh");
@@ -442,18 +447,24 @@ impl Remote {
                 (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
             )
             .children(
-                (is_local && available)
-                    .then(|| self.telegram.view(shared, available, layers, access, edit))
+                bridges_available
+                    .then(|| {
+                        self.telegram
+                            .view(shared, true, layers, approval_access, edit)
+                    })
                     .flatten(),
             )
             .children(
-                (is_local && available)
-                    .then(|| self.discord.view(shared, available, layers, access, edit))
+                bridges_available
+                    .then(|| {
+                        self.discord
+                            .view(shared, true, layers, approval_access, edit)
+                    })
                     .flatten(),
             )
             .children(
-                (is_local && available)
-                    .then(|| self.slack.view(shared, available, layers, access, edit))
+                bridges_available
+                    .then(|| self.slack.view(shared, true, layers, approval_access, edit))
                     .flatten(),
             )
     }

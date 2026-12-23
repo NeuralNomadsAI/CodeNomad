@@ -661,22 +661,21 @@ pub(super) async fn call_dc_route(
 }
 
 #[tokio::test]
-async fn config_verifies_token_masks_secret_never_leaks_and_blocks_remote_callers() {
+async fn config_verifies_token_masks_secret_never_leaks_and_serves_paired_servers() {
     let h = setup("config").await;
     let principal = Principal(CancellationToken::new());
 
-    // 1. Path classification and host-only remote gate invariants.
+    // 1. Path classification and remote catalog.
     assert!(crate::auth_types::is_discord_path("/api/discord/status"));
     assert!(crate::auth_types::is_discord_path("/api/%64iscord/config;v=1"));
     assert!(crate::auth_types::is_bridge_path("/api/discord/pairing"));
     assert!(crate::auth_types::is_bridge_path("/api/telegram/status"));
     assert!(!crate::auth_types::is_discord_path("/api/direct/threads"));
-    assert!(!crate::auth::remote::in_catalog(&Method::GET, "/api/discord/status"));
-    assert!(!crate::auth::remote::is_server_admin_route(&Method::GET, "/api/discord/status"));
+    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/discord/status"));
 
-    // 2. Relayed server header is refused with 404 + no-store.
+    // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_dc_route(&h.app, Method::GET, "/api/discord/status", principal.clone(), true, None).await;
-    assert_eq!(st, Status::NOT_FOUND);
+    assert_eq!(st, Status::OK);
     assert_eq!(cc.as_deref(), Some("no-store"));
 
     // 3. Invalid token rejected by /users/@me is never persisted and never echoed in error body.

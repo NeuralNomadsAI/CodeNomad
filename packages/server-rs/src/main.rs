@@ -241,40 +241,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     ));
 
     let shutdown = CancellationToken::new();
-    let routes = Router::new()
-        .merge(meta::routes())
-        .merge(auth::routes())
-        .merge(temporary_workspaces::routes())
-        .merge(workspaces::routes())
-        .merge(files::routes())
-        .merge(search::routes())
-        .merge(git::routes())
-        .merge(worktrees::routes())
-        .merge(storage::routes())
-        .merge(settings::routes())
-        .merge(memory::routes())
-        .merge(direct::routes())
-        .merge(subagent_depth::routes())
-        .merge(opencode_settings::routes())
-        .merge(plugin_controls::routes())
-        .merge(integrations::routes())
-        .merge(sessions::routes(shutdown.clone()))
-        .merge(events::routes())
-        .merge(extensions::routes())
-        .merge(missions::routes())
-        .merge(sidecars::routes())
-        .merge(speech::routes())
-        .merge(usage::routes())
-        .merge(provider_usage::routes())
-        .merge(previews::routes())
-        .merge(push::routes())
-        .merge(native_browser::routes())
-        .merge(automation::developer_routes())
-        .merge(opencode::routes())
-        .merge(opencode_proxy::routes())
-        .merge(opencode::install::routes())
-        .merge(host::upgrade::routes(shutdown.clone()))
-        .merge(service::shutdown_routes(shutdown.clone()));
+    let routes = shared_routes(&shutdown);
 
     service::stop_on_terminate(shutdown.clone());
     // One stdin reader serves the stop command and native responses (also under a bench host).
@@ -326,9 +293,6 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     tokio::spawn(sidecars::probe(state.clone()));
     let local = routes
         .merge(auth::local_routes())
-        .merge(telegram::routes())
-        .merge(discord::routes())
-        .merge(slack::routes())
         .merge(sidecars::proxy::routes(ui.clone()))
         .fallback({
             let ui = ui.clone();
@@ -532,4 +496,45 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         && discord_ok
         && slack_ok
         && missions_engine_ok)
+}
+
+/// Routes served by both the local listener and the paired-device listeners, behind their own gates.
+fn shared_routes(shutdown: &CancellationToken) -> Router<Shared> {
+    Router::new()
+        .merge(meta::routes())
+        .merge(auth::routes())
+        .merge(temporary_workspaces::routes())
+        .merge(workspaces::routes())
+        .merge(files::routes())
+        .merge(search::routes())
+        .merge(git::routes())
+        .merge(worktrees::routes())
+        .merge(storage::routes())
+        .merge(settings::routes())
+        .merge(memory::routes())
+        .merge(direct::routes())
+        .merge(telegram::routes())
+        .merge(discord::routes())
+        .merge(slack::routes())
+        .merge(subagent_depth::routes())
+        .merge(opencode_settings::routes())
+        .merge(plugin_controls::routes())
+        .merge(integrations::routes())
+        .merge(sessions::routes(shutdown.clone()))
+        .merge(events::routes())
+        .merge(extensions::routes())
+        .merge(missions::routes())
+        .merge(sidecars::routes())
+        .merge(speech::routes())
+        .merge(usage::routes())
+        .merge(provider_usage::routes())
+        .merge(previews::routes())
+        .merge(push::routes())
+        .merge(native_browser::routes())
+        .merge(automation::developer_routes())
+        .merge(opencode::routes())
+        .merge(opencode_proxy::routes())
+        .merge(opencode::install::routes())
+        .merge(host::upgrade::routes(shutdown.clone()))
+        .merge(service::shutdown_routes(shutdown.clone()))
 }

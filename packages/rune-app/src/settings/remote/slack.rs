@@ -1,4 +1,4 @@
-//! State model for the host-only native Slack bridge card inside Settings -> Remote Access.
+//! State model for the native Slack bridge card inside Settings -> Remote Access.
 mod channels_view;
 mod sync;
 mod threads_view;
@@ -287,6 +287,14 @@ impl SlackBridge {
         self.status_verified && self.status.is_some() && !self.busy()
     }
 
+    pub(super) fn awaits_pairing(&self) -> bool {
+        self.status_verified
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|s| s.active_pairing.is_some())
+    }
+
     #[cfg(test)]
     pub(super) fn is_hidden(&self) -> bool {
         self.hidden_unavailable && !self.busy()
@@ -319,12 +327,10 @@ pub(super) fn error_key_for_config(err: slack::Error, had_tokens: bool) -> &'sta
         slack::Error::Invalid if had_tokens => "remoteControl.slack.error.invalidTokens",
         slack::Error::Invalid => "remoteControl.slack.error.invalidRequest",
         slack::Error::BadGateway => "remoteControl.slack.error.verifyFailed",
-        slack::Error::Unauthorized | slack::Error::Forbidden => {
-            "remoteControl.slack.error.hostOnly"
-        }
-        slack::Error::NotFound | slack::Error::Unavailable => {
-            "remoteControl.slack.error.saveFailed"
-        }
+        slack::Error::Unauthorized
+        | slack::Error::Forbidden
+        | slack::Error::NotFound
+        | slack::Error::Unavailable => "remoteControl.slack.error.saveFailed",
     }
 }
 
@@ -332,11 +338,9 @@ pub(super) fn error_key_for_action(err: slack::Error) -> &'static str {
     match err {
         slack::Error::Invalid => "remoteControl.slack.error.invalidRequest",
         slack::Error::BadGateway => "remoteControl.slack.error.verifyFailed",
-        slack::Error::Unauthorized | slack::Error::Forbidden => {
-            "remoteControl.slack.error.hostOnly"
-        }
-        slack::Error::NotFound | slack::Error::Unavailable => {
-            "remoteControl.slack.error.actionFailed"
-        }
+        slack::Error::Unauthorized
+        | slack::Error::Forbidden
+        | slack::Error::NotFound
+        | slack::Error::Unavailable => "remoteControl.slack.error.actionFailed",
     }
 }

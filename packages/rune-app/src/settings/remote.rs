@@ -29,6 +29,25 @@ fn connecting_poll_delay(consecutive_errors: u32) -> Duration {
     CONNECTING_POLL_DELAY.saturating_mul(1u32 << consecutive_errors.min(4))
 }
 
+/// Dropping the sender cancels the wait.
+type Recheck = (Sender<()>, Receiver<()>);
+
+fn recheck_timer(delay: Duration, wake: &Waker) -> Recheck {
+    let (cancel, cancelled) = bounded(1);
+    let (out, ready) = bounded(1);
+    let wake = wake.clone();
+    platform::spawn(async move {
+        if platform::reads::cancellable(&cancelled, platform::sleep(delay))
+            .await
+            .is_some()
+            && out.send(()).await.is_ok()
+        {
+            wake();
+        }
+    });
+    (cancel, ready)
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum ErrorText {
     Key(&'static str),
@@ -69,7 +88,8 @@ pub(super) struct Remote {
     start_pairing: Option<remote::StartResponse>,
     detached_mutations: Vec<(String, Option<String>, Receiver<Reply>)>,
     pending_refresh: bool,
-    recheck: Option<(Sender<()>, Receiver<()>)>,
+    recheck: Option<Recheck>,
+    bridge_recheck: Option<Recheck>,
     consecutive_poll_errors: u32,
     error: Option<ErrorText>,
     mutation_error: Option<(MutationOutcome, ErrorText)>,
@@ -387,22 +407,10 @@ impl Remote {
         if self.recheck.is_some() || self.flight.is_some() {
             return;
         }
-        let (cancel, cancelled) = bounded(1);
-        let (out, ready) = bounded(1);
-        self.recheck = Some((cancel, ready));
         let mut delay = connecting_poll_delay(self.consecutive_poll_errors);
         if !connecting {
             delay = delay.max(Duration::from_secs(15));
         }
-        let wake = wake.clone();
-        platform::spawn(async move {
-            if platform::reads::cancellable(&cancelled, platform::sleep(delay))
-                .await
-                .is_some()
-                && out.send(()).await.is_ok()
-            {
-                wake();
-            }
-        });
+        self.recheck = Some(recheck_timer(delay, wake));
     }
 }

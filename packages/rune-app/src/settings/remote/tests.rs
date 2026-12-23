@@ -16,6 +16,7 @@ mod direct_access;
 mod discord;
 mod pairing;
 mod reopen_and_recovery;
+mod saved_server_bridges;
 mod slack;
 mod telegram;
 mod telegram_threads;

@@ -1,4 +1,4 @@
-//! Shared flight guards, display helpers, and state classifiers for host-only Direct bridge
+//! Shared flight guards, display helpers, and state classifiers for Direct bridge
 //! disclosures (Discord and Slack) inside Settings -> Remote Access.
 use super::Preferences;
 use crate::backend::Backend;
@@ -79,9 +79,13 @@ pub(super) fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightSta
     )
 }
 
+/// Until then every read would come back stale: cards wait instead of asking again.
+pub(super) fn can_read(prefs: &Preferences, backend: &Backend) -> bool {
+    !prefs.transport_lost() && crate::settings::ServerOwner::backend_verified(backend)
+}
+
 pub(super) fn stamp_matches(prefs: &Preferences, backend: &Backend, stamp: &FlightStamp) -> bool {
-    !prefs.transport_lost()
-        && crate::settings::ServerOwner::backend_verified(backend)
+    can_read(prefs, backend)
         && stamp.0 == backend.client_id
         && stamp.1.as_deref() == backend.client.server_identity()
         && stamp.2 == backend.client.drop_generation()

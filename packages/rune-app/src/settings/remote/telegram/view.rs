@@ -1,4 +1,4 @@
-//! View builder for the host-only native Telegram bridge disclosure inside Settings -> Remote Access.
+//! View builder for the native Telegram bridge disclosure inside Settings -> Remote Access.
 use super::{
     Action, Confirm, Preferences, Remote, TelegramBridge, bridge_state,
     chats_view::chat_picker_label,
@@ -153,7 +153,7 @@ impl TelegramBridge {
             move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = refresh_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.telegram.explicit_refresh(&prefs, &backend, wake);
@@ -344,7 +344,7 @@ impl TelegramBridge {
                 .confirm_danger(t("remoteControl.telegram.bot.remove"), move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = delete_shared.borrow();
-                    if let Some(backend) = state.local_backend(&prefs).cloned()
+                    if let Some(backend) = state.active_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
                         state
@@ -405,7 +405,7 @@ impl TelegramBridge {
                 }
                 let Some(state) = access(s) else { return };
                 let prefs = submit_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.telegram.submit_token(&prefs, &backend, wake);
@@ -431,7 +431,7 @@ impl TelegramBridge {
                         move |s: &mut S| {
                             let Some(state) = access(s) else { return };
                             let prefs = save_shared.borrow();
-                            if let Some(backend) = state.local_backend(&prefs).cloned()
+                            if let Some(backend) = state.active_backend(&prefs).cloned()
                                 && let Some(wake) =
                                     prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                             {
@@ -459,7 +459,7 @@ impl TelegramBridge {
             .on_toggle(move |s: &mut S| {
                 let Some(state) = access(s) else { return };
                 let prefs = enable_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.telegram.start(
@@ -486,7 +486,7 @@ impl TelegramBridge {
         .on_toggle(move |s: &mut S| {
             let Some(state) = access(s) else { return };
             let prefs = auto_shared.borrow();
-            if let Some(backend) = state.local_backend(&prefs).cloned()
+            if let Some(backend) = state.active_backend(&prefs).cloned()
                 && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
             {
                 state.telegram.start(
@@ -564,7 +564,7 @@ impl TelegramBridge {
                     return;
                 };
                 let prefs = pick_shared.borrow();
-                if let Some(backend) = state.local_backend(&prefs).cloned()
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
                     state.telegram.start(

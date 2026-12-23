@@ -24,13 +24,6 @@ impl Remote {
         self.server.dismiss_picker() || closed_telegram || closed_discord || closed_slack
     }
 
-    pub(super) fn local_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
-        self.server
-            .is_local()
-            .then(|| self.active_backend(prefs))
-            .flatten()
-    }
-
     pub(super) fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
         let filter = |b: &&Backend| {
             prefs.can_retry() && !prefs.transport_lost() && ServerOwner::backend_verified(b)

@@ -266,8 +266,11 @@ impl Panel {
             | (self.shown
                 && paired
                 && self.section == Section::Remote
-                && self.remote_ready(prefs)
-                && self.remote.poll(prefs, wake))
+                && if self.remote_ready(prefs) {
+                    self.remote.poll(prefs, wake)
+                } else {
+                    self.remote.poll_bridges(prefs, wake)
+                })
     }
 
     fn poll_notification_permission(&self) -> bool {

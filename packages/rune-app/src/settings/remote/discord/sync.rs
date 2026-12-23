@@ -6,7 +6,10 @@ use super::{
 use crate::{
     backend::Backend,
     platform,
-    settings::{Preferences, remote::bridge_common::BridgeFlightGuard},
+    settings::{
+        Preferences,
+        remote::bridge_common::{BridgeFlightGuard, can_read},
+    },
 };
 use codenomad_client::{
     bounded, direct,
@@ -235,12 +238,19 @@ impl DiscordBridge {
         }
         changed |= self.copy.poll();
         if let Some(backend) = backend
-            && (self.status_verified || self.hidden_unavailable)
             && !self.matches_backend(prefs, backend)
         {
-            self.on_unverified();
-            self.refresh(prefs, backend, wake);
-            changed = true;
+            let loaded = self.status_verified || self.hidden_unavailable;
+            if can_read(prefs, backend) {
+                if loaded || !self.has_write_in_flight() {
+                    self.on_unverified();
+                    self.refresh(prefs, backend, wake);
+                    changed = true;
+                }
+            } else if loaded {
+                self.on_unverified();
+                changed = true;
+            }
         }
         if prefs.take_discord_dirty() && !self.hidden_unavailable {
             self.pending_refresh = true;
@@ -287,10 +297,15 @@ impl DiscordBridge {
                     let stamp = stamp.clone();
                     self.read_flight = None;
                     let valid = backend.is_some_and(|b| Self::stamp_matches(prefs, b, &stamp));
-                    if valid {
+                    if valid && matches!(reply, Reply::Stale) {
+                        // The connection holds but the server didn't confirm its identity.
+                        self.on_unverified();
+                        self.read_error = Some(error_key_for_action(discord::Error::Unavailable));
+                    } else if valid {
                         self.apply_reply(reply, prefs, backend, wake);
                     } else {
                         self.on_unverified();
+                        self.pending_refresh = true;
                     }
                     changed = true;
                 }
@@ -306,6 +321,7 @@ impl DiscordBridge {
             && !self.busy()
             && !self.hidden_unavailable
             && let Some(backend) = backend
+            && can_read(prefs, backend)
         {
             self.pending_refresh = false;
             self.start(prefs, backend, wake, Action::Refresh);

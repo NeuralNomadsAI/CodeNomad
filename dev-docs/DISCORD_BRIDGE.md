@@ -2,7 +2,7 @@
 
 The native Discord bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bidirectionally with paired Discord DMs or private text channels through a single centralized Bot/Gateway adapter in `packages/server-rs/src/discord/`.
 
-## Storage, secrets and host-only administration
+## Storage, secrets and administration
 
 - The [store](../packages/server-rs/src/discord/store/mod.rs) writes `<data>/discord-bridge.json` atomically through [private file I/O](../packages/server-rs/src/fs_util/private_io.rs). The 512 KiB limit includes the lookup tables for mirrored messages and interaction tokens. Compaction discards the oldest records first.
 - Bot token storage is protected by the operating system through the shared [Direct bridge credential store](../packages/server-rs/src/direct/secret.rs) via the Discord scope in [secret.rs](../packages/server-rs/src/discord/secret.rs):
@@ -10,8 +10,8 @@ The native Discord bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bi
   - **macOS**: User login Keychain (`kSecClassGenericPassword`, service `ai.neuralnomads.codenomad.discord`, per-write unique account key). Only the `(service, account)` reference (`botTokenProtected: { scheme: "macos-keychain", service, account }`) is written to `discord-bridge.json`.
   - **Linux / other Unix**: The token stays in the owner-only `0600` file inside the `0700` private data directory; foreign DPAPI/Keychain records fail closed without overwriting disk.
   - **Migration and fail-closed recovery**: Loading a plaintext `botToken` on Windows or macOS validates, protects, and rewrites the file atomically without `botToken` while preserving paired channels and bindings. Failed decryption or foreign schemes surface an explicit `503` error without losing disk state, block gateway startup and non-token mutations, retry unlocking on refresh, and allow recovery via token replacement or `DELETE /api/discord/config`.
-- On token save, the local server validates the token format (32..=256 ASCII graphic characters), verifies it via `GET /api/v10/users/@me` and `GET /api/v10/gateway/bot` (`Authorization: Bot <token>`), and sanitizes transport and API errors. Status responses expose only `maskedToken` (`<prefix>:***`), `botId`, and `botUsername`.
-- HTTP administration routes (`/api/discord/*` in `packages/server-rs/src/discord/routes.rs`) mount strictly on the local loopback listener, carry `Cache-Control: no-store` across local, preview-host, and remote middlewares (`auth_types::is_bridge_path` / `is_discord_path`), and remain host-only (`LOCAL_ONLY_PREFIXES` in `auth/remote_admin.rs`):
+- On token save, the server validates the token format (32..=256 ASCII graphic characters), verifies it via `GET /api/v10/users/@me` and `GET /api/v10/gateway/bot` (`Authorization: Bot <token>`), and sanitizes transport and API errors. Status responses expose only `maskedToken` (`<prefix>:***`), `botId`, and `botUsername`.
+- HTTP administration routes (`/api/discord/*` in `packages/server-rs/src/discord/routes.rs`) serve the host and paired devices, and carry `Cache-Control: no-store` across local, preview-host, and remote middlewares (`auth_types::is_bridge_path` / `is_discord_path`):
   - `GET /api/discord/status`: configuration mask, runtime state, paired channels, active pairing preview (`expiresAt`, `remainingAttempts`), and thread bindings.
   - `PUT /api/discord/config`: verifies a new `botToken`, toggles `enabled` / `autoMirrorNewThreads` (defaults to `false` on fresh/deleted configs), or sets/clears `defaultChannelId`. Switching to a different `botId` clears existing paired channels, bindings, and `defaultChannelId`.
   - `DELETE /api/discord/config`: wipes the stored token, disables the bridge, revokes all active channel principals, and clears pairings and bindings.
@@ -21,7 +21,7 @@ The native Discord bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads bi
   - `POST /api/discord/test`: sends a synthetic connectivity ping to a bound thread's exact `channelId` (`404` when unbound, `400` on mismatched `channelId`, never falling back to `defaultChannelId`) or to an explicit paired/default channel when `threadId` is omitted.
 - State mutations and Gateway ready/failure transitions emit `discord.statusUpdated` SSE events (`configured`, `enabled`, `running`, `pairedCount`), routed through `WorkspaceEvent::DiscordStatusUpdated` and `PreferencesWatch::take_discord_status_updated`.
 - `crates/codenomad-client/src/discord.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
-- `packages/rune-app/src/settings/remote/discord.rs` (and `discord/{sync,view,channels_view,threads_view}.rs`) renders the host-only **Settings → Remote Access → Discord** disclosure (three-step setup, pairing code copy, thread linking, per-destination test receipt reconciled on `discord.statusUpdated` SSE, and collapsed **Advanced** controls).
+- `packages/rune-app/src/settings/remote/discord.rs` (and `discord/{sync,view,channels_view,threads_view}.rs`) renders the **Settings → Remote Access → Discord** disclosure (three-step setup, pairing code copy, thread linking, per-destination test receipt reconciled on `discord.statusUpdated` SSE, and collapsed **Advanced** controls).
 
 ## Gateway lifecycle, pairing and sender authorization
 

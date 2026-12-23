@@ -1,4 +1,4 @@
-//! Typed client contract for the host-only native Discord bridge (`/api/discord/*`),
+//! Typed client contract for the native Discord bridge (`/api/discord/*`),
 //! shared across desktop, mobile, and WebAssembly (`wasm32`) clients.
 use crate::backend::Backend;
 use reqwest::{Response, StatusCode};

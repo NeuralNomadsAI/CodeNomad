@@ -579,20 +579,19 @@ pub(super) async fn call_slack_route(
 }
 
 #[tokio::test]
-async fn config_verifies_both_tokens_masks_secrets_never_leaks_and_blocks_remote_callers() {
+async fn config_verifies_both_tokens_masks_secrets_never_leaks_and_serves_paired_servers() {
     let h = setup("sl-config").await;
     let principal = Principal(CancellationToken::new());
 
-    // 1. Path classification and host-only remote gate invariants.
+    // 1. Path classification and remote catalog.
     assert!(crate::auth_types::is_slack_path("/api/slack/status"));
     assert!(crate::auth_types::is_slack_path("/api/%73lack/config;v=1"));
     assert!(!crate::auth_types::is_slack_path("/api/direct/threads"));
-    assert!(!crate::auth::remote::in_catalog(&Method::GET, "/api/slack/status"));
-    assert!(!crate::auth::remote::is_server_admin_route(&Method::GET, "/api/slack/status"));
+    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/slack/status"));
 
-    // 2. Relayed server header is refused with no-store.
+    // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_slack_route(&h.app, Method::GET, "/api/slack/status", principal.clone(), true, None).await;
-    assert_eq!(st, Status::NOT_FOUND);
+    assert_eq!(st, Status::OK);
     assert_eq!(cc.as_deref(), Some("no-store"));
 
     // 3. Initial config with only botToken (missing appToken) is rejected BEFORE calling auth.test.

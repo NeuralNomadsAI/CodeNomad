@@ -1,5 +1,5 @@
-//! Host-only HTTP administration routes (`/api/discord/*`) with `Cache-Control: no-store`.
-//! Mounted strictly on the local loopback listener (and blocked by `is_host_only_path` on remote).
+//! HTTP administration routes (`/api/discord/*`) with `Cache-Control: no-store`.
+//! Served to the host and to paired devices.
 use axum::{
     Extension, Json, Router,
     body::Bytes,
@@ -38,14 +38,6 @@ async fn apply_no_store(req: Request, next: Next) -> Response {
     let mut response = next.run(req).await;
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
-}
-
-fn require_local_caller(principal: &Principal, headers: &HeaderMap) -> Result<(), Error> {
-    principal.live()?;
-    if headers.contains_key("x-codenomad-server-request") {
-        return Err(crate::error(Status::NOT_FOUND, "Not found"));
-    }
-    Ok(())
 }
 
 fn map_store_error(err: StoreError) -> Error {
@@ -89,9 +81,8 @@ fn parse_json_body<T: for<'de> Deserialize<'de>>(headers: &HeaderMap, bytes: &By
 async fn get_status(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
-    headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     let status = app.discord.status(now_ms()).map_err(map_store_error)?;
     Ok(Json(json!(status)))
 }
@@ -124,7 +115,7 @@ async fn put_config(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     let body: PutConfigBody = parse_json_body(&headers, &bytes)?;
 
     let validated_default_channel = match body.default_channel_id {
@@ -163,9 +154,8 @@ async fn put_config(
 async fn delete_config(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
-    headers: HeaderMap,
 ) -> Result<Response, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     app.discord.delete_config().map_err(map_store_error)?;
     emit_status_updated(&app);
     Ok(Status::NO_CONTENT.into_response())
@@ -174,9 +164,8 @@ async fn delete_config(
 async fn post_pairing(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
-    headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     let (challenge, status) = app.discord.issue_pairing_code(now_ms()).map_err(map_store_error)?;
     emit_status_updated(&app);
     Ok(Json(json!({
@@ -189,9 +178,8 @@ async fn post_pairing(
 async fn delete_pairing(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
-    headers: HeaderMap,
 ) -> Result<Response, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     app.discord.cancel_pairing().map_err(map_store_error)?;
     emit_status_updated(&app);
     Ok(Status::NO_CONTENT.into_response())
@@ -201,9 +189,8 @@ async fn delete_channel(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
     Path(raw_channel_id): Path<String>,
-    headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     let channel_id = validate_channel_id(&raw_channel_id).map_err(|m| crate::error(Status::BAD_REQUEST, m))?;
     let status = app.discord.unpair_channel(&channel_id, now_ms()).map_err(map_store_error)?;
     emit_status_updated(&app);
@@ -223,7 +210,7 @@ async fn put_binding(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     if !valid_thread_id(&thread_id) {
         return Err(crate::error(Status::BAD_REQUEST, "Invalid direct thread ID"));
     }
@@ -241,9 +228,8 @@ async fn delete_binding(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
     Path(thread_id): Path<String>,
-    headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     if !valid_thread_id(&thread_id) {
         return Err(crate::error(Status::BAD_REQUEST, "Invalid direct thread ID"));
     }
@@ -267,7 +253,7 @@ async fn post_test(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, Error> {
-    require_local_caller(&principal, &headers)?;
+    principal.live()?;
     let body: TestBody = if bytes.is_empty() { TestBody::default() } else { parse_json_body(&headers, &bytes)? };
     if let Some(ref tid) = body.thread_id
         && !valid_thread_id(tid)
