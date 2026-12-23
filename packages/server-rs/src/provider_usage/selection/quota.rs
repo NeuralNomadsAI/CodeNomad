@@ -15,7 +15,7 @@ use super::{
 };
 use crate::shared::now_ms;
 
-/// The margin: an account with a window this full is left for one that is under it.
+/// The margin: at a step end, an account with a window this full is left for one that is under it.
 const SPARE_AT: f64 = 95.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

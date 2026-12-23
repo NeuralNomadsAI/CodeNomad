@@ -4,7 +4,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use axum::http::StatusCode as Status;
@@ -20,9 +19,6 @@ use super::{
 use crate::{
     App, Error, Shared, auth::Principal, error, shared::now_ms, worktrees::ownership::resolve_session_directory,
 };
-
-/// What a send waits for a spare account while its own can still serve.
-const SPARE_WAIT: Duration = Duration::from_secs(2);
 
 fn selection_failed() -> Error {
     error(Status::BAD_GATEWAY, "PROVIDER_ACCOUNT_SELECTION_FAILED")
@@ -102,7 +98,7 @@ where
     }
 }
 
-/// The same decision at the end of a step of a running turn, off the event stream.
+/// The same decision at the end of each step of a turn, off the event stream, margin included.
 pub(in crate::provider_usage) async fn after_step(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str) {
     let service = &app.provider_usage.accounts;
     if !service.any_enabled(app) {
@@ -233,13 +229,11 @@ where
         (marked, inner.holds(integration_id, selected_id, read))
     };
     let Some(why) = leave(read, marked, held) else { return Ok(()) };
-    let search = rotation.pick(why, age == Age::Recent, |_| {});
-    let picked = if why == Leave::Spare && age == Age::New {
-        tokio::time::timeout(SPARE_WAIT, search).await.unwrap_or(Ok(None))
-    } else {
-        search.await
-    };
-    let Ok(Some(candidate)) = picked else { return Ok(()) };
+    // A send leaves only a spent account: the margin is for step ends, which nothing waits on.
+    if why == Leave::Spare && age == Age::New {
+        return Ok(());
+    }
+    let Ok(Some(candidate)) = rotation.pick(why, age == Age::Recent, |_| {}).await else { return Ok(()) };
     match rotation.activate(candidate, validate, live).await? {
         Activation::Unconfirmed => Err(selection_failed()),
         Activation::Done | Activation::Abandoned => Ok(()),

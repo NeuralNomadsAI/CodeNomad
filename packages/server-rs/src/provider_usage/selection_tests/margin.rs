@@ -1,4 +1,4 @@
-//! Leaving an account before its limit, at send admission and at the end of each step.
+//! Leaving an account before its limit at the end of each step, and a full one at send admission too.
 use super::super::{
     quota_recovery::decide_retry,
     selection::{after_step, before_send},
@@ -104,14 +104,20 @@ async fn an_account_past_the_margin_is_left_for_one_under_it() {
 }
 
 #[tokio::test]
-async fn a_send_follows_the_same_rule() {
-    let h = accounts([95.0, 20.0, 20.0]).await;
-    send(&h).await;
-    assert_eq!(active(&h), "two");
-
-    let h = accounts([94.0, 20.0, 20.0]).await;
-    send(&h).await;
+async fn a_send_does_not_act_on_the_margin() {
+    let h = accounts([96.0, 20.0, 20.0]).await;
+    // Neither a silent spare account nor an unconfirmed activation can touch this send.
+    hang(&h, "two");
+    h.state.lock().unwrap().activate_status = Status::ACCEPTED;
+    promptly(send(&h)).await;
     assert_eq!(active(&h), "one");
+    assert_eq!(h.state.lock().unwrap().quota_calls, vec!["acct-one"]);
+}
+
+#[tokio::test]
+async fn a_step_end_leaves_the_account_at_the_margin_exactly() {
+    assert_eq!(step(&accounts([95.0, 20.0, 20.0]).await).await, "two");
+    assert_eq!(step(&accounts([94.0, 20.0, 20.0]).await).await, "one");
 }
 
 #[tokio::test]
@@ -163,7 +169,7 @@ async fn stuck_check(h: &TestHarness) {
 
 #[tokio::test]
 async fn a_send_does_not_wait_for_a_step_check() {
-    let h = accounts([96.0, 20.0, 20.0]).await;
+    let h = accounts([100.0, 20.0, 20.0]).await;
     stuck_check(&h).await;
     promptly(send(&h)).await;
     assert_eq!(active(&h), "two");
@@ -175,14 +181,6 @@ async fn a_refusal_does_not_wait_for_a_step_check() {
     stuck_check(&h).await;
     assert_eq!(promptly(refusal(&h)).await["decision"], "retry");
     assert_eq!(active(&h), "two");
-}
-
-#[tokio::test]
-async fn a_send_gives_up_on_a_spare_account_that_never_answers() {
-    let h = accounts([96.0, 20.0, 20.0]).await;
-    hang(&h, "two");
-    promptly(send(&h)).await;
-    assert_eq!(active(&h), "one");
 }
 
 #[tokio::test]
