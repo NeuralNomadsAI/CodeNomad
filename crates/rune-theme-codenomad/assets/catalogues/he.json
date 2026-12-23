@@ -3405,7 +3405,7 @@
   "settings.usage.toolsNone": "ללא",
   "settings.usage.toolsSummary": "סיכום",
   "settings.usage.windowDays": "{count} ימים",
-  "settings.voice.android.unavailable": "תכונות קוליות אינן זמינות באפליקציה ל-Android.",
+  "settings.voice.android.unavailable": "לא זמין באפליקציה ל-Android.",
   "settings.voice.conversation.classic": "קלאסי",
   "settings.voice.conversation.confirmationRequired": "נדרש אישור בתחילת השיחה",
   "settings.voice.conversation.engine": "מנוע שיחה",

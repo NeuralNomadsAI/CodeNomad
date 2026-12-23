@@ -1,6 +1,6 @@
 # Dictée, lecture et conversation vocale
 
-Les fonctions vocales sont disponibles sur ordinateur et dans les navigateurs compatibles. Les applications Android et iPhone/iPad n’en disposent pas.
+Les fonctions vocales sont disponibles sur ordinateur et dans les navigateurs compatibles. L’application Android propose seulement les conversations vocales en direct (Gemini Live ou OpenAI Realtime) et les appels ; l’application iPhone/iPad n’a pas de fonctions vocales.
 
 ## Configurer la voix {#configure}
 
@@ -84,7 +84,7 @@ Avec OpenAI Realtime, **Interrompre la réponse** coupe la lecture et demande l�
 
 ### Appeler depuis le Fil direct {#direct-call}
 
-Dans **Fil direct**, choisissez **Démarrer un appel vocal** pour traiter vos fils à la voix : l’assistant vous dit ce qui attend, annonce les nouveaux messages à leur arrivée sans vous couper la parole et envoie les réponses que vous dictez, sans confirmation à l’écran. L’appel utilise le moteur choisi dans **Conversation**, ou le fournisseur qui a une clé API si **Classique** est sélectionné. Il continue quand vous changez d’onglet ou fermez **Fil direct**, jusqu’à **Raccrocher** ou à l’une des limites ci-dessus. Il peut aussi remplir le formulaire de question d’un agent : il pose les questions une par une, puis envoie vos choix une fois que vous les avez confirmés. Google ou OpenAI reçoit les titres et les messages de vos fils directs au lieu des informations de session. L’application Android ne propose pas les appels.
+Dans **Fil direct**, choisissez **Démarrer un appel vocal** pour traiter vos fils à la voix : l’assistant vous dit ce qui attend, annonce les nouveaux messages à leur arrivée sans vous couper la parole et envoie les réponses que vous dictez, sans confirmation à l’écran. L’appel utilise le moteur choisi dans **Conversation**, ou le fournisseur qui a une clé API si **Classique** est sélectionné. Il continue quand vous changez d’onglet ou fermez **Fil direct**, jusqu’à **Raccrocher** ou à l’une des limites ci-dessus. Il peut aussi remplir le formulaire de question d’un agent : il pose les questions une par une, puis envoie vos choix une fois que vous les avez confirmés. Google ou OpenAI reçoit les titres et les messages de vos fils directs au lieu des informations de session. Dans l’application Android, l’écran reste allumé pendant l’appel ; verrouiller le téléphone ou passer à une autre application le met en pause.
 
 ## Flux de données et confidentialité {#privacy}
 

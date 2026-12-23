@@ -1,6 +1,6 @@
 # Diktat, Wiedergabe und Sprachgespräch
 
-Sprachfunktionen stehen auf dem Desktop und in unterstützten Browsern zur Verfügung. Die Android- und iPhone/iPad-Apps bieten sie nicht.
+Sprachfunktionen stehen auf dem Desktop und in unterstützten Browsern zur Verfügung. Die Android-App bietet nur Live-Sprachgespräche (Gemini Live oder OpenAI Realtime) und Anrufe; die iPhone/iPad-App hat keine Sprachfunktionen.
 
 ## Sprache einrichten {#configure}
 
@@ -84,7 +84,7 @@ Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert d
 
 ### Anruf aus Direkt {#direct-call}
 
-Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent sagt Ihnen, was wartet, kündigt neue Nachrichten an, ohne Sie zu unterbrechen, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Er kann auch das Frageformular eines Agenten ausfüllen: Er stellt die Fragen einzeln und sendet Ihre Auswahl, sobald Sie sie bestätigt haben. Google oder OpenAI erhält statt der Sitzungsdaten die Titel und Nachrichten Ihrer Direkt-Threads. Die Android-App bietet keine Anrufe.
+Wählen Sie in **Direkt** **Sprachanruf starten**, um Ihre Threads per Sprache zu bearbeiten: Der Assistent sagt Ihnen, was wartet, kündigt neue Nachrichten an, ohne Sie zu unterbrechen, und sendet die diktierten Antworten ohne Bestätigung auf dem Bildschirm. Der Anruf nutzt die gewählte Konversations-Engine oder, wenn die klassische ausgewählt ist, den Anbieter mit API-Schlüssel. Er läuft weiter, wenn Sie den Tab wechseln oder **Direkt** schließen, bis Sie **Auflegen** wählen oder eine der obigen Grenzen erreicht ist. Er kann auch das Frageformular eines Agenten ausfüllen: Er stellt die Fragen einzeln und sendet Ihre Auswahl, sobald Sie sie bestätigt haben. Google oder OpenAI erhält statt der Sitzungsdaten die Titel und Nachrichten Ihrer Direkt-Threads. In der Android-App bleibt der Bildschirm während eines Anrufs an; das Sperren des Telefons oder der Wechsel zu einer anderen App unterbricht ihn.
 
 ## Datenfluss und Datenschutz {#privacy}
 

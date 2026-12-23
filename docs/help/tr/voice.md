@@ -1,6 +1,6 @@
 # Dikte, oynatma ve sesli sohbet
 
-Ses özelliklerini masaüstünde veya desteklenen tarayıcıda kullanın. Android ve iPhone/iPad uygulamalarında bu özellikler yoktur.
+Ses özelliklerini masaüstünde veya desteklenen tarayıcıda kullanın. Android uygulamasında yalnızca canlı sesli sohbet (Gemini Live veya OpenAI Realtime) ve aramalar vardır; iPhone/iPad uygulamasında ses özelliği yoktur.
 
 ## Ses ayarlarını yapılandırın {#configure}
 
@@ -84,7 +84,7 @@ OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın ip
 
 ### Doğrudan içinden arama {#direct-call}
 
-**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Google veya OpenAI, oturum bilgileri yerine doğrudan ileti dizilerinizin başlıklarını ve mesajlarını alır. Android uygulaması arama sunmaz.
+**Doğrudan** içinde **Sesli arama başlat** seçeneğiyle ileti dizilerinizi sesle yönetin: asistan bekleyenleri söyler, yeni mesajları sözünüzü kesmeden duyurur ve söylediğiniz yanıtları ekranda onay istemeden gönderir. Arama, seçili konuşma motorunu veya klasik motor seçiliyse API anahtarı olan sağlayıcıyı kullanır. Sekme değiştirseniz ya da **Doğrudan** bölümünü kapatsanız bile, **Aramayı bitir** seçilene veya yukarıdaki sınırlardan birine ulaşılana kadar sürer. Bir ajanın soru formunu da doldurabilir: soruları tek tek sorar, seçimlerinizi siz onayladıktan sonra gönderir. Google veya OpenAI, oturum bilgileri yerine doğrudan ileti dizilerinizin başlıklarını ve mesajlarını alır. Android uygulamasında arama sırasında ekran açık kalır; telefonu kilitlemek veya başka bir uygulamaya geçmek aramayı duraklatır.
 
 ## Veri akışı ve gizlilik {#privacy}
 

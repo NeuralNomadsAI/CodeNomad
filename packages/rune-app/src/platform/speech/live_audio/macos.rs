@@ -1,17 +1,13 @@
 //! The macOS side of [`super::native`], with the same contract as `codenomad_host_process::audio`.
 use std::{cell::RefCell, time::Duration};
 
-use super::super::{
-    CaptureError,
-    core_audio::{Input, Output, ensure_permission},
+use super::{
+    super::{
+        CaptureError,
+        core_audio::{Input, Output, ensure_permission},
+    },
+    native::OutputStreamCmd,
 };
-
-pub(super) enum OutputStreamCmd {
-    Chunk(Vec<u8>),
-    Flush,
-    Idle,
-    Close,
-}
 
 /// Streams the microphone until `on_chunk` returns `false`. An empty chunk only asks whether to
 /// go on.

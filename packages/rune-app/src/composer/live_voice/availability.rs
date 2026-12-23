@@ -169,10 +169,11 @@ pub(super) fn live_unavailable_key(
 }
 
 pub(crate) fn conversation_unavailable_reason(s: &State) -> Option<(&'static str, bool)> {
-    if cfg!(mobile) {
-        return Some((crate::platform::VOICE_UNAVAILABLE, false));
+    let engine = LiveVoiceEngine::from_conversation(s.composer.live_voice.engine);
+    if cfg!(mobile) && (engine.is_none() || !live_audio_available()) {
+        return Some((crate::platform::VOICE_UNAVAILABLE, live_audio_available()));
     }
-    match LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) {
+    match engine {
         Some(engine) => live_unavailable_key(s, engine),
         None => classic_unavailable_key(s),
     }
