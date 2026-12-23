@@ -94,6 +94,7 @@ pub(super) fn agent_msg(
         device_id: None,
         created_at: 1_700_000_060_000,
         delivery: None,
+        form: None,
     }
 }
 
@@ -285,6 +286,7 @@ fn choice_reply_preserves_source_ref_and_failed_retry_reuses_client_message_id()
                     error: Some("offline".into()),
                     attempts: 1,
                 }),
+                form: None,
             },
         ],
     );
@@ -858,6 +860,7 @@ fn round2_read_error_latch_backend_reset_unfocused_escape_stale_read_unbound_and
                 delivered_at: None,
                 error: Some("drop".into()),
             }),
+            form: None,
         };
         let mut t_failed = t_a.clone();
         t_failed.messages.push(failed_msg.clone());

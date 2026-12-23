@@ -78,6 +78,27 @@ pub struct DeliveryState {
     pub attempts: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FormStatus {
+    Pending,
+    Answered,
+    Cancelled,
+}
+
+/// A native question form, answered under its own ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormCard {
+    pub id: String,
+    pub session_id: String,
+    pub title: String,
+    pub fields: Vec<serde_json::Value>,
+    pub status: FormStatus,
+    #[serde(default)]
+    pub answer: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
@@ -101,6 +122,8 @@ pub struct DirectMessage {
     pub created_at: u64,
     #[serde(default)]
     pub delivery: Option<DeliveryState>,
+    #[serde(default)]
+    pub form: Option<FormCard>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,13 +201,20 @@ struct ReadRequest<'a> {
 }
 
 pub fn valid_thread_id(id: &str) -> bool {
-    id.strip_prefix("dth_").is_some_and(|rest| {
-        !rest.is_empty()
-            && rest.len() <= 60
-            && rest
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    })
+    id.strip_prefix("dth_")
+        .is_some_and(|rest| valid_token(rest, 60))
+}
+
+fn valid_form_id(id: &str) -> bool {
+    valid_token(id, 120)
+}
+
+fn valid_token(id: &str, max: usize) -> bool {
+    !id.is_empty()
+        && id.len() <= max
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 fn map_status(status: StatusCode) -> Result<(), Error> {
@@ -261,6 +291,33 @@ pub async fn send_reply(
         .await
         .map_err(|_| Error::Unavailable)?;
     decode_json(response).await
+}
+
+/// Answers a question form, or dismisses it without an `answer`.
+pub async fn settle_form(
+    backend: &Backend,
+    thread_id: &str,
+    form_id: &str,
+    answer: Option<&serde_json::Value>,
+) -> Result<DirectThread, Error> {
+    if !valid_thread_id(thread_id) || !valid_form_id(form_id) {
+        return Err(Error::Invalid);
+    }
+    let url = format!(
+        "{}{ROOT}/{thread_id}/forms/{form_id}",
+        backend.base.trim_end_matches('/')
+    );
+    let request = match answer {
+        Some(answer) => backend
+            .client
+            .post(format!("{url}/reply"))
+            .json(&serde_json::json!({ "answer": answer })),
+        None => backend.client.delete(url),
+    };
+    let response = request.send().await.map_err(|_| Error::Unavailable)?;
+    decode_json::<ThreadEnvelope>(response)
+        .await
+        .map(|env| env.thread)
 }
 
 pub async fn mark_read(

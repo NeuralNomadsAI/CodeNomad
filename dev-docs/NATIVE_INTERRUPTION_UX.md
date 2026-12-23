@@ -497,7 +497,8 @@ to assistant rows, outside tool rendering; the session-level disclosure holds
 unanchored receipts. Message copy, search and speech use native message bodies
 and parts, separate from the annotations
 (`packages/rune-app/src/chat/reading/anchor.rs`).
-Other Forms are presented through the request dock.
+Other Forms are presented through the request dock. Session questions also get a
+card in [Direct](DIRECT_CHANNEL.md#answering-a-native-question).
 
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and settlements
 in atomic per-request records under `permission-receipts`. The namespace hashes

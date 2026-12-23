@@ -57,6 +57,8 @@ pub enum Editor {
     Reason(String),
     Form((String, String)),
     Custom((String, String)),
+    DirectForm((String, String)),
+    DirectCustom((String, String)),
 }
 pub fn edit(scope: &Rc<()>, target: Editor) -> impl Fn(&mut State) -> &mut TextEdit + 'static {
     let scope = scope.clone();
@@ -229,6 +231,21 @@ impl State {
                             d.custom_editor()
                         })
                 }),
+            Editor::DirectForm(id) => {
+                let forms = &mut self.shell.direct.forms;
+                (!forms.is_sending(&id.0))
+                    .then(|| forms.draft_mut(&id))
+                    .flatten()
+                    .map(|d| d.editor())
+            }
+            Editor::DirectCustom(id) => {
+                let forms = &mut self.shell.direct.forms;
+                (!forms.is_sending(&id.0))
+                    .then(|| forms.custom_draft_mut(&id))
+                    .flatten()
+                    .filter(|d| !d.oversized_multiselect_default)
+                    .map(|d| d.custom_editor())
+            }
         };
         edit.unwrap_or(&mut self.rejected_edit)
     }

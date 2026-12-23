@@ -7,19 +7,19 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode as Status, header},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    delivery,
+    delivery, forms,
     model::{
         Choice, DirectThread, MAX_CLIENT_MESSAGE_ID_CHARS, MAX_LABEL_CHARS, MAX_TEXT_CHARS, MAX_TITLE_CHARS,
         MessageKind, SourceRef, now_ms, sanitize_line, sanitize_text, valid_message_id, valid_mission_id,
         valid_thread_id, valid_token, validate_choices, validate_source_ref,
     },
-    store::{PublishInput, ReplyInput, StoreError},
+    store::{PublishInput, PublishOutcome, ReplyInput, StoreError},
 };
 use crate::{
     Error, Shared,
@@ -36,6 +36,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/direct/threads/{id}", get(get_thread).fallback(unavailable))
         .route("/api/direct/threads/{id}/replies", post(post_reply).fallback(unavailable))
         .route("/api/direct/threads/{id}/read", post(post_read).fallback(unavailable))
+        .route("/api/direct/threads/{id}/forms/{form}/reply", post(post_form_reply).fallback(unavailable))
+        .route("/api/direct/threads/{id}/forms/{form}", delete(delete_form).fallback(unavailable))
         .layer(middleware::from_fn(apply_no_store))
 }
 
@@ -45,7 +47,7 @@ async fn apply_no_store(req: Request, next: Next) -> Response {
     response
 }
 
-fn map_store_error(err: StoreError) -> Error {
+pub(super) fn map_store_error(err: StoreError) -> Error {
     match err {
         StoreError::NotFound(msg) => crate::error(Status::NOT_FOUND, msg),
         StoreError::Forbidden(msg) => crate::error(Status::FORBIDDEN, msg),
@@ -58,7 +60,7 @@ fn map_store_error(err: StoreError) -> Error {
     }
 }
 
-fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
+pub(super) fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
     app.emit(json!({
         "type": "direct.threadUpdated",
         "threadId": thread.id,
@@ -66,6 +68,21 @@ fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
         "unreadCount": thread.unread_count,
         "needsReply": thread.needs_reply,
     }));
+}
+
+/// Tells every client, device and messenger about a new agent message.
+///
+/// Messengers skip question forms: a chat reply there is a message, not an answer to the form.
+pub(super) fn announce_agent_message(app: &Shared, outcome: &PublishOutcome) {
+    let (thread, message) = (&outcome.thread, &outcome.message);
+    emit_thread_updated(app, thread);
+    crate::push::notify_direct_message(app, &thread.id, &thread.target.session_id, &message.id);
+    if message.form.is_some() {
+        return;
+    }
+    app.telegram.notify_direct_message(thread.id.clone(), message.id.clone());
+    app.discord.notify_direct_message(thread.id.clone(), message.id.clone());
+    app.slack.notify_direct_message(thread.id.clone(), message.id.clone());
 }
 
 async fn list_threads(
@@ -230,6 +247,35 @@ async fn post_reply(
         "message": outcome.message,
         "deduplicated": outcome.deduplicated,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormReplyBody {
+    answer: serde_json::Map<String, Value>,
+}
+
+async fn post_form_reply(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path((id, form)): Path<(String, String)>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Value>, Error> {
+    let invalid = || crate::error(Status::BAD_REQUEST, "Invalid question reply");
+    let Some(fastify::Body::Json(raw)) = fastify::body(&headers, &bytes)? else { return Err(invalid()) };
+    let body: FormReplyBody = serde_json::from_value(raw).map_err(|_| invalid())?;
+    let thread = forms::respond(&app, &principal, &id, &form, Some(Value::Object(body.answer))).await?;
+    Ok(Json(json!({ "thread": thread })))
+}
+
+async fn delete_form(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path((id, form)): Path<(String, String)>,
+) -> Result<Json<Value>, Error> {
+    let thread = forms::respond(&app, &principal, &id, &form, None).await?;
+    Ok(Json(json!({ "thread": thread })))
 }
 
 #[derive(Deserialize, Default)]
@@ -405,21 +451,13 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                         choices,
                         source_ref,
                         client_message_id,
+                        form: None,
                     },
                     now_ms(),
                 )
                 .map_err(map_store_error)?;
             if !outcome.deduplicated {
-                emit_thread_updated(app, &outcome.thread);
-                crate::push::notify_direct_message(
-                    app,
-                    &outcome.thread.id,
-                    &outcome.thread.target.session_id,
-                    &outcome.message.id,
-                );
-                app.telegram.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
-                app.discord.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
-                app.slack.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
+                announce_agent_message(app, &outcome);
             }
             Ok(Json(json!({
                 "result": {

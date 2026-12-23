@@ -93,6 +93,27 @@ pub struct DeliveryState {
     pub attempts: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FormStatus {
+    Pending,
+    Answered,
+    Cancelled,
+}
+
+/// A native OpenCode question form shown as a card. OpenCode owns its state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormCard {
+    pub id: String,
+    pub session_id: String,
+    pub title: String,
+    pub fields: Vec<serde_json::Value>,
+    pub status: FormStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
@@ -116,6 +137,19 @@ pub struct DirectMessage {
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<DeliveryState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<FormCard>,
+}
+
+impl DirectMessage {
+    /// Whether an unseen message still deserves the user's attention.
+    pub fn counts_as_unread(&self) -> bool {
+        self.sender == Sender::Agent && self.form.as_ref().is_none_or(|form| form.status == FormStatus::Pending)
+    }
+
+    pub fn has_pending_form(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.status == FormStatus::Pending)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
