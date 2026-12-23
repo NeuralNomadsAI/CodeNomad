@@ -1,5 +1,5 @@
 // The Rust Missions engine against a real OpenCode: the server is killed again and again, around deliveries and at
-// random moments. Each stop of the agent must still get exactly one turn, and an agent that works with the Mission tools
+// random moments. Missions start and are controlled through the routes of the application. Each stop of the agent must still get exactly one turn, and an agent that works with the Mission tools
 // must still do each step once.
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
@@ -40,6 +40,7 @@ let toolCalls = 0, toolErrors = 0, lastToolError = ""
 await withCodenomadRs({
   cli: process.argv[2],
   deferBackend: true,
+  missions: true,
   prepare: () => ({ update: "disable", snapshots: false }),
   observeNativeRequest(method, route) {
     if (method !== "POST" || !route.endsWith("/synthetic")) return
@@ -77,25 +78,35 @@ await withCodenomadRs({
   db.exec("BEGIN IMMEDIATE"); db.exec(schema); db.exec("COMMIT")
   backend = await fixture.startBackend()
   assert.equal(backend.data, data)
-  await backend.openWorkspace()
-  const start = async mode => {
-    const now = Date.now()
-    db.query(`INSERT INTO mission (id, project, title, objective, notes, playbook, profiles, directory, status, created, updated)
-      VALUES (?1, 'p', ?1, ?2, '', '', ?3, ?4, 'running', ?5, ?5)`)
-      .run(`msn_${mode}`, `MODE_${mode}_END`, JSON.stringify({ coordinator: { model } }), fixture.root, now)
-    db.query("INSERT INTO pass (id, mission, number, trigger_kind, started) VALUES (?1, ?2, 1, 'manual', ?3)")
-      .run(`run_${mode}`, `msn_${mode}`, now)
-    const session = () => db.query("SELECT session FROM mission WHERE id = ?1").get(`msn_${mode}`).session
-    return mode === "KILL" ? session : await until(session, "the conversation", 30_000, fixture.signal)
+  let workspace = (await backend.openWorkspace()).id
+  const ids = {}
+  const call = async (method, route, body) => {
+    const reply = await backend.fetch(`/api/workspaces/${workspace}/missions${route}`, {
+      method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    const answer = await reply.text()
+    assert(reply.ok, `${method} ${route}: ${reply.status} ${answer}`)
+    return JSON.parse(answer)
   }
-  const paused = mode => db.query("SELECT paused FROM pass WHERE id = ?1").get(`run_${mode}`).paused
+  const start = async mode => {
+    const body = { title: mode, objective: `MODE_${mode}_END`, profiles: { coordinator: { model } }, start: true, requestId: `req-${mode}` }
+    const created = await call("POST", "", body)
+    ids[mode] = created.missionID
+    return created.coordinatorSessionId
+  }
+  const read = async mode => (await call("GET", `/v3/${ids[mode]}`)).mission
+  const control = async (mode, action) => {
+    const { revision } = await read(mode)
+    return call("POST", `/${ids[mode]}/control`, { requestId: `${action}-${mode}`, action, expectedRevision: revision })
+  }
+  const paused = mode => db.query("SELECT paused FROM pass WHERE mission = ?1").get(ids[mode]).paused
   const turns = async sessionID => (await (await fixture.fetchNative(
     `/api/session/${sessionID}/message?type=synthetic&limit=100&order=asc`)).json()).data
   const restart = async () => {
     await killTask
     killTask = undefined
     backend = await backend.restart()
-    await backend.openWorkspace()
+    workspace = (await backend.openWorkspace()).id
     dead = false
   }
 
@@ -111,10 +122,10 @@ await withCodenomadRs({
   }
   if (dead) await restart()
   killOnSend = 0
-  const delivered = await turns(killed())
+  const delivered = await turns(killed)
   const sessions = (await (await fixture.fetchNative("/api/session?limit=100")).json()).data
-  assert.equal(sessions.filter(session => session.title === "msn_KILL").length, 1, "One conversation per launch")
-  const unconfirmed = db.query("SELECT count(*) AS n FROM turn WHERE pass = 'run_KILL' AND sent IS NULL").get().n
+  assert.equal(sessions.filter(session => session.title === "KILL").length, 1, "One conversation per launch")
+  const unconfirmed = db.query("SELECT count(*) AS n FROM turn WHERE sent IS NULL").get().n
   assert.equal(paused("KILL"), "stalled")
   assert.equal(sendKills, 2, "Expected both in-flight send kills to fire")
   assert.equal(new Set(delivered.map(turn => turn.id)).size, delivered.length)
@@ -123,11 +134,11 @@ await withCodenomadRs({
   assert(delivered.length >= 5 && delivered.length <= 5 + unconfirmed, `${delivered.length} turns (${unconfirmed} unconfirmed)`)
   assert.equal(calls.get("KILL"), delivered.length, "One model call per turn")
   assert.equal(delivered.filter(turn => turn.text.includes("MODE_KILL_END")).length, 1, "One opening")
-  assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => "msn_KILL"))
+  assert.deepEqual(delivered.map(turn => turn.metadata?.missionID), delivered.map(() => ids.KILL))
   console.log(`PASS ${kills} random kills and ${sendKills} during a send: ${sends} sends, ${delivered.length} turns, none lost or repeated`)
 
   await start("WORK")
-  const status = () => db.query("SELECT status FROM mission WHERE id = 'msn_WORK'").get().status
+  const status = () => db.query("SELECT status FROM mission WHERE id = ?1").get(ids.WORK).status
   kills = 0
   const workEnd = Date.now() + 240_000
   while (status() === "running") {
@@ -142,6 +153,9 @@ await withCodenomadRs({
   const ended = calls.get("WORK")
   await delay(7_000, undefined, { signal: fixture.signal })
   assert.equal(calls.get("WORK"), ended, "A finished Mission gets no turn")
+  const done = await read("WORK")
+  assert.deepEqual([done.status, done.nodes.map(node => [node.key, node.status, node.stage])],
+    ["completed", [["review", "completed", "review"], ["fix", "completed", "fix"]]])
   console.log(`PASS a Mission planned, done and ended with its tools across ${kills} kills: ${toolCalls} calls, ${toolErrors} retried`)
 
   const interrupted = await start("STOP")
@@ -152,6 +166,20 @@ await withCodenomadRs({
   assert.deepEqual([paused("STOP"), paused("FAIL")], ["interrupted", "failed"])
   assert.deepEqual([(await turns(interrupted)).length, (await turns(failed)).length], [1, 1])
   console.log("PASS an interrupted or failed agent pauses its Mission and gets no other turn")
+
+  await control("STOP", "resume")
+  await until(() => calls.get("STOP") === 2, "the turn after the resume", 30_000, fixture.signal)
+  const { mission } = await control("STOP", "pause")
+  assert.equal(mission.runState, "paused")
+  const active = async () => (await (await fixture.fetchNative("/api/session/active")).json()).data
+  await until(async () => !(interrupted in await active()), "the interruption", 15_000, fixture.signal)
+  await delay(7_000, undefined, { signal: fixture.signal })
+  assert.deepEqual([paused("STOP"), calls.get("STOP")], ["user", 2])
+  await call("DELETE", `/${ids.STOP}`, { requestId: "delete-STOP", expectedRevision: (await read("STOP")).revision, deleteManagedSessions: true })
+  assert.equal((await fixture.fetchNative(`/api/session/${interrupted}`)).status, 404)
+  const { missions } = await call("GET", "/v3")
+  assert.deepEqual(missions.map(item => item.mission.title).sort(), ["FAIL", "KILL", "WORK"])
+  console.log("PASS the application resumes, pauses and deletes a Mission with its conversation")
   } finally {
     killOnSend = 0
     try {

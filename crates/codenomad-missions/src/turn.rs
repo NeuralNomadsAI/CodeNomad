@@ -67,7 +67,7 @@ pub fn continue_text(stalled: i64) -> &'static str {
     if stalled >= 2 {
         "No step advanced. Change strategy, record concrete results, or end the Mission as failed, naming what is missing."
     } else {
-        "Continue the Mission from its current plan. Record the result of each step, and end the Mission when it is done."
+        "Read the Mission, then continue from its current plan. Record the result of each step, and end the Mission when it is done."
     }
 }
 

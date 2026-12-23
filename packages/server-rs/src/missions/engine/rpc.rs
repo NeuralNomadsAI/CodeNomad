@@ -1,0 +1,500 @@
+//! Answers the application for the Missions of this server, with the methods and shapes of the plugin's RPC
+//! contract (`missions-v3/rpc.ts`), so every route and view works with both engines.
+use std::sync::Arc;
+
+use axum::http::{Method, StatusCode as Status};
+use codenomad_missions::{
+    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Status as State, Store, Trigger, check, continue_text,
+    document, session_id,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Record, changes, now, observe, with};
+use crate::{
+    App, Error, error,
+    missions::v3_rpc::OpenedWorkspace,
+    opencode_wire::{self, Endpoint},
+    worktrees::fence,
+};
+
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const PAGE: usize = 50;
+
+type Reply = Result<Value, Error>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Create {
+    title: String,
+    objective: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    profiles: Profiles,
+    #[serde(rename = "sessionID")]
+    session: Option<String>,
+    start: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Update {
+    title: Option<String>,
+    objective: Option<String>,
+    notes: Option<String>,
+    template: Option<String>,
+    profiles: Option<Profiles>,
+}
+
+pub(in crate::missions) async fn call(
+    app: &App,
+    record: &Record,
+    opened: &OpenedWorkspace,
+    method: &str,
+    input: Value,
+) -> Reply {
+    let request = Request { app, record, opened, seen: input["expectedRevision"].as_i64() };
+    let reply = request.answer(method, input).await;
+    changes::publish(app, record).await;
+    reply
+}
+
+struct Request<'a> {
+    app: &'a App,
+    record: &'a Record,
+    opened: &'a OpenedWorkspace,
+    /// The revision the user decided from.
+    seen: Option<i64>,
+}
+
+impl Request<'_> {
+    async fn answer(&self, method: &str, input: Value) -> Reply {
+        // Neither engine may accept what it would then ignore.
+        for (field, name) in [("parentID", "Sub-Missions"), ("schedules", "Calendars"), ("scheduleEnabled", "Calendars")] {
+            if matches!(method, "create" | "update") && !input[field].is_null() && input[field] != json!([]) {
+                return Err(error(Status::BAD_REQUEST, &format!("{name} are not available yet")));
+            }
+        }
+        match method {
+            "inventory" => self.inventory(&input).await,
+            "list" => {
+                let documents = self.documents().await?;
+                let missions: Vec<_> = documents
+                    .iter()
+                    .map(|mission| json!({ "mission": mission, "rollup": rollup(&mission["id"], &documents) }))
+                    .collect();
+                Ok(json!({ "missions": missions }))
+            }
+            "create" => self.create(parse(input)?).await,
+            _ => {
+                let id = input["missionID"].as_str().unwrap_or_default().to_owned();
+                // Refuses a Mission of another project before anything else.
+                let mission = self.owned(&id).await?;
+                match method {
+                    "document" => self.told(mission).await,
+                    "get" => {
+                        let documents = self.documents().await?;
+                        let tree = tree(&mission.id, &documents);
+                        Ok(json!({
+                            "mission": self.read(mission.id.clone()).await?,
+                            "tree": tree,
+                            "rollup": rollup(&json!(mission.id), &documents),
+                        }))
+                    }
+                    "update" => self.update(id, parse(input)?).await,
+                    "delete" => self.delete(mission, input["deleteManagedSessions"] == true || input["deleteSessions"] == true).await,
+                    "control" => match input["action"].as_str() {
+                        Some("start") => self.start(id).await,
+                        Some("pause") => self.pause(mission, input["graceful"] == true).await,
+                        Some("resume") => self.resume(mission).await,
+                        Some("stop") => self.stop(mission).await,
+                        _ => Err(error(Status::BAD_REQUEST, "Invalid Mission control action")),
+                    },
+                    _ => Err(error(Status::NOT_FOUND, "Unknown Mission operation")),
+                }
+            }
+        }
+    }
+
+    async fn with<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Store) -> codenomad_missions::Result<T> + Send + 'static,
+    ) -> Result<T, Error> {
+        with(self.record, work).await.map_err(refused)
+    }
+
+    async fn owned(&self, id: &str) -> Result<Mission, Error> {
+        let (id, ours) = (id.to_owned(), ours(self.opened));
+        self.with(move |store| {
+            let mission = store.mission(&id)?;
+            if !ours(&mission.project, &mission.directory) {
+                return Err(codenomad_missions::Error::NotFound(format!("Mission {id}")));
+            }
+            Ok(mission)
+        })
+        .await
+    }
+
+    async fn read(&self, id: String) -> Reply {
+        let canonical = self.opened.canonical.clone();
+        self.with(move |store| document(store, &store.mission(&id)?, &canonical)).await
+    }
+
+    async fn documents(&self) -> Result<Vec<Value>, Error> {
+        let (project, canonical, ours) = (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
+        self.with(move |store| {
+            let missions = store.missions(&project)?;
+            let missions = missions.iter().filter(|mission| ours(&mission.project, &mission.directory));
+            missions.map(|mission| document(store, mission, &canonical)).collect()
+        })
+        .await
+    }
+
+    /// One Mission, with what its coordinator conversation used so far.
+    async fn told(&self, mission: Mission) -> Reply {
+        let mut document = self.read(mission.id).await?;
+        if document.get("autonomy").is_some() {
+            let tokens = match &mission.session {
+                Some(session) => self.tokens(session).await,
+                None => None,
+            };
+            match tokens {
+                Some(tokens) => document["autonomy"]["tokens"] = json!(tokens),
+                // An unknown use is not zero.
+                None => drop(document.as_object_mut().and_then(|fields| fields.remove("autonomy"))),
+            }
+        }
+        Ok(json!({ "mission": document }))
+    }
+
+    async fn tokens(&self, session: &str) -> Option<u64> {
+        let record = self.session(session).await.ok()?;
+        let tokens = &record["tokens"];
+        let count = |value: &Value| value.as_f64().map(|n| n as u64);
+        Some(count(&tokens["input"])? + count(&tokens["output"])? + count(&tokens["reasoning"]).unwrap_or(0))
+    }
+
+    async fn session(&self, session: &str) -> Reply {
+        crate::opencode::session_record_with_timeout_at(self.app, &self.opened.endpoint, session, TIMEOUT).await
+    }
+
+    async fn inventory(&self, input: &Value) -> Reply {
+        let calendars = input["view"] == "calendars";
+        let mut documents = self.documents().await?;
+        documents.retain(|mission| {
+            input["missionID"].as_str().is_none_or(|id| mission["id"] == id)
+                && !(calendars && mission["schedules"].as_array().is_none_or(Vec::is_empty))
+        });
+        // The newest first.
+        documents.reverse();
+        let order: Vec<_> = documents.iter().map(|mission| json!([mission["id"], mission["revision"]])).collect();
+        let offset = input["offset"].as_u64().unwrap_or(0) as usize;
+        let total = documents.len();
+        let missions: Vec<_> = documents.into_iter().skip(offset).take(PAGE).map(row).collect();
+        Ok(json!({
+            "order": crate::missions::v2_compat::utf16_digest(&json!(order).to_string()),
+            "total": total,
+            "missions": missions,
+        }))
+    }
+
+    async fn create(&self, input: Create) -> Reply {
+        let playbook = input.template.unwrap_or_else(|| "custom".to_owned());
+        check(&playbook, &input.profiles).map_err(refused)?;
+        if let Some(session) = &input.session {
+            let (_, _, record) =
+                crate::direct::delivery::verify_owned_session_at(self.app, &self.opened.endpoint, session).await?;
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            if !ours(self.opened)(&text(&record["projectID"]), &text(&record["location"]["directory"])) {
+                return Err(error(Status::BAD_REQUEST, "This conversation belongs to another project"));
+            }
+            // A subagent could not delegate its steps.
+            if record["parentID"].is_string() {
+                return Err(error(Status::BAD_REQUEST, "A subagent conversation cannot coordinate a Mission"));
+            }
+        }
+        let new = NewMission {
+            project: self.opened.project.clone(),
+            parent: None,
+            title: input.title,
+            objective: input.objective,
+            notes: input.notes,
+            playbook,
+            profiles: input.profiles,
+            directory: self.opened.dir.clone(),
+            session: input.session,
+        };
+        let start = input.start.unwrap_or(true);
+        let id = self
+            .with(move |store| {
+                if let Some(other) = new.session.as_deref().map(|session| store.drives(session)).transpose()?.flatten() {
+                    return Err(codenomad_missions::Error::Conflict(format!(
+                        "Mission {other} already uses this conversation"
+                    )));
+                }
+                let mission = store.create(&new, now())?;
+                if start {
+                    store.open_pass(&mission.id, &manual(), now())?;
+                }
+                Ok(mission.id)
+            })
+            .await?;
+        self.read(id).await
+    }
+
+    async fn update(&self, id: String, input: Update) -> Reply {
+        let seen = self.seen;
+        let changed = id.clone();
+        self.with(move |store| {
+            let mission = store.mission(&changed)?;
+            let playbook = input.template.as_ref().unwrap_or(&mission.playbook);
+            check(playbook, input.profiles.as_ref().unwrap_or(&mission.profiles))?;
+            let edit = Edit {
+                title: input.title,
+                objective: input.objective,
+                notes: input.notes,
+                playbook: input.template,
+                profiles: input.profiles,
+            };
+            store.edit(&changed, seen, &edit, now())
+        })
+        .await?;
+        self.read(id).await
+    }
+
+    async fn affected(&self, id: String) -> Reply {
+        Ok(json!({ "affectedIDs": [id.clone()], "mission": self.read(id).await? }))
+    }
+
+    async fn start(&self, id: String) -> Reply {
+        let (seen, started) = (self.seen, id.clone());
+        self.with(move |store| {
+            store.at_revision(&started, seen)?;
+            store.open_pass(&started, &manual(), now())
+        })
+        .await?;
+        self.affected(id).await
+    }
+
+    async fn pause(&self, mission: Mission, graceful: bool) -> Reply {
+        let (seen, id) = (self.seen, mission.id.clone());
+        let reason = if graceful { PauseReason::Graceful } else { PauseReason::User };
+        let session = self
+            .with(move |store| {
+                store.at_revision(&id, seen)?;
+                let pass = open(store, &id)?;
+                store.pause(&pass.id, reason, None, now())?;
+                Ok(mission.session.unwrap_or_else(|| session_id(&pass.id)))
+            })
+            .await?;
+        // Paused first: from here the engine sends nothing, and what follows only stops what already runs.
+        if !graceful {
+            self.interrupt(&session).await?;
+        }
+        self.affected(mission.id).await
+    }
+
+    async fn resume(&self, mission: Mission) -> Reply {
+        // The stop that follows the pause would pause the Mission again: the turn owed for it is saved with the resume.
+        let stop = match &mission.session {
+            Some(session) => {
+                let stop = tokio_util::sync::CancellationToken::new();
+                match observe::latest_stop(self.app, &self.opened.endpoint, &stop, session).await {
+                    Ok(stop) => stop,
+                    // The engine then closes the pass and says so.
+                    Err(observe::Unread::Gone) => None,
+                    Err(_) => return Err(error(Status::SERVICE_UNAVAILABLE, "OpenCode unavailable")),
+                }
+            }
+            None => None,
+        };
+        let (seen, id, session) = (self.seen, mission.id.clone(), mission.session);
+        self.with(move |store| {
+            store.at_revision(&id, seen)?;
+            let pass = open(store, &id)?;
+            let owed = stop.as_ref().zip(session.as_ref()).map(|(stop, session)| Owed {
+                session,
+                stop: &stop.id,
+                text: continue_text(0),
+            });
+            store.resume(&pass.id, owed.as_ref(), now())
+        })
+        .await?;
+        self.affected(mission.id).await
+    }
+
+    async fn stop(&self, mission: Mission) -> Reply {
+        let (seen, id) = (self.seen, mission.id.clone());
+        self.with(move |store| {
+            store.at_revision(&id, seen)?;
+            store.stop(&id, now())
+        })
+        .await?;
+        if let Some(session) = mission.session.as_deref().filter(|_| busy(&mission)) {
+            self.interrupt(session).await?;
+        }
+        self.affected(mission.id).await
+    }
+
+    /// Removes the Mission first: whatever fails next, no engine sends its agent anything anymore.
+    async fn delete(&self, mission: Mission, sessions: bool) -> Reply {
+        let (seen, id) = (self.seen, mission.id.clone());
+        let removed = self
+            .with(move |store| {
+                store.at_revision(&id, seen)?;
+                let mut made = Vec::new();
+                for pass in store.passes(&id)? {
+                    made.push(session_id(&pass.id));
+                }
+                Ok((store.remove(&id)?, made))
+            })
+            .await?;
+        let (removed, made) = removed;
+        for mission in &removed {
+            let Some(session) = &mission.session else { continue };
+            // Only a conversation created for the Mission goes with it.
+            if sessions && made.contains(session) {
+                let _ = self.send(Method::DELETE, &format!("/api/session/{session}")).await;
+            } else if busy(mission) {
+                let _ = self.interrupt(session).await;
+            }
+        }
+        Ok(json!({ "affectedIDs": removed.iter().map(|mission| &mission.id).collect::<Vec<_>>() }))
+    }
+
+    /// Stops the coordinator, then the background work it and its subagents started.
+    async fn interrupt(&self, session: &str) -> Result<(), Error> {
+        if !opencode_wire::valid_id(session) {
+            return Ok(());
+        }
+        self.send(Method::POST, &format!("/api/session/{session}/interrupt")).await?;
+        let jobs = format!("/api/experimental/job?sessionID={session}&descendants=true&status=running");
+        let jobs = self.send(Method::GET, &jobs).await?;
+        for job in jobs["data"].as_array().into_iter().flatten().filter(|job| job["status"] == "running") {
+            if let Some(id) = job["id"].as_str().filter(|id| opencode_wire::valid_id(id)) {
+                self.send(Method::POST, &format!("/api/experimental/job/{id}/cancel?quiet=true")).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A conversation that does not exist has nothing to stop.
+    async fn send(&self, method: Method, path: &str) -> Reply {
+        let endpoint: &Arc<Endpoint> = &self.opened.endpoint;
+        let failed = || error(Status::SERVICE_UNAVAILABLE, "OpenCode unavailable");
+        let response =
+            self.app.native.request_at(endpoint, method, path).timeout(TIMEOUT).send().await.map_err(|_| failed())?;
+        let status = response.status();
+        if status == Status::NO_CONTENT || status == Status::NOT_FOUND {
+            return Ok(Value::Null);
+        }
+        if !status.is_success() {
+            return Err(failed());
+        }
+        opencode_wire::read_json(response, 1024 * 1024).await.map_err(|_| failed())
+    }
+}
+
+/// Whether what belongs to this project ID and is in this folder belongs to the open project. OpenCode up to 2.4 gave
+/// every folder without a Git commit the ID `global`.
+fn ours(opened: &OpenedWorkspace) -> impl Fn(&str, &str) -> bool + Send + use<> {
+    let (project, canonical) = (opened.project.clone(), fence::normalize(&opened.canonical));
+    move |id, directory| match id {
+        "global" => fence::contains(&canonical, &fence::normalize(directory)),
+        _ => id == project,
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(input: Value) -> Result<T, Error> {
+    serde_json::from_value(input).map_err(|err| error(Status::BAD_REQUEST, &err.to_string()))
+}
+
+fn manual() -> Trigger {
+    Trigger { kind: "manual".into(), cause: None }
+}
+
+fn open(store: &Store, id: &str) -> codenomad_missions::Result<codenomad_missions::Pass> {
+    let missing = || codenomad_missions::Error::Conflict(format!("Mission {id} is not running"));
+    store.current_pass(id)?.ok_or_else(missing)
+}
+
+fn busy(mission: &Mission) -> bool {
+    matches!(mission.status, State::Running | State::Paused)
+}
+
+fn refused(err: codenomad_missions::Error) -> Error {
+    use codenomad_missions::Error as E;
+    let message = err.to_string();
+    let coded = |status, code: &str| (status, axum::Json(json!({ "error": message, "code": code })));
+    match err {
+        E::Stale => coded(Status::CONFLICT, "revision-conflict"),
+        E::NotFound(_) => coded(Status::NOT_FOUND, "mission-not-found"),
+        E::Conflict(_) => error(Status::CONFLICT, &message),
+        E::Invalid(_) => error(Status::BAD_REQUEST, &message),
+        E::Newer(_) | E::Sqlite(_) | E::Json(_) => error(Status::BAD_GATEWAY, &message),
+    }
+}
+
+/// A Mission and its descendants.
+fn tree<'a>(root: &str, documents: &'a [Value]) -> Vec<&'a Value> {
+    let mut found: Vec<&Value> = documents.iter().filter(|mission| mission["id"] == root).collect();
+    let mut next = 0;
+    while let Some(parent) = found.get(next).map(|mission| &mission["id"]) {
+        let children: Vec<_> = documents.iter().filter(|mission| mission["parentID"] == *parent).collect();
+        found.extend(children);
+        next += 1;
+    }
+    found
+}
+
+fn rollup(root: &Value, documents: &[Value]) -> Value {
+    let tree = tree(root.as_str().unwrap_or_default(), documents);
+    let missions = |status: &str| tree.iter().filter(|mission| mission["status"] == status).count();
+    let tasks: Vec<&Value> = tree
+        .iter()
+        .flat_map(|mission| mission["nodes"].as_array().into_iter().flatten())
+        .filter(|node| node["kind"] == "task")
+        .collect();
+    let steps = |status: &str| tasks.iter().filter(|node| node["status"] == status).count();
+    let scheduled = tree
+        .iter()
+        .flat_map(|mission| mission["schedules"].as_array().into_iter().flatten())
+        .filter(|schedule| schedule["enabled"] == true)
+        .count();
+    json!({
+        "missionID": root,
+        "totalMissions": tree.len(),
+        "activeMissions": missions("running"),
+        "idleMissions": missions("idle"),
+        "pausedMissions": missions("paused"),
+        "completedMissions": missions("completed"),
+        "failedMissions": missions("failed"),
+        "totalTasks": tasks.len(),
+        "runningTasks": steps("running"),
+        "blockedTasks": steps("blocked"),
+        "completedTasks": steps("completed"),
+        "failedTasks": steps("failed"),
+        "scheduledCount": scheduled,
+    })
+}
+
+/// What a list shows: no body of a step, no report.
+fn row(mut mission: Value) -> Value {
+    let nodes = mission["nodes"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let sessions: std::collections::HashSet<&str> =
+        nodes.iter().chain([&mission]).filter_map(|actor| actor["sessionID"].as_str()).collect();
+    let (tasks, actors) = (nodes.len(), sessions.len());
+    let scheduled = mission["schedules"].as_array().is_some_and(|schedules| !schedules.is_empty());
+    if let Some(fields) = mission.as_object_mut() {
+        for field in ["nodes", "reports", "autonomy"] {
+            fields.remove(field);
+        }
+    }
+    mission["taskCount"] = json!(tasks);
+    mission["actorCount"] = json!(actors);
+    mission["scheduled"] = json!(scheduled);
+    mission
+}

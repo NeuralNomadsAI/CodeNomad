@@ -11,6 +11,8 @@ CREATE TABLE mission (
   session TEXT,
   status TEXT NOT NULL,
   plan INTEGER NOT NULL DEFAULT 0,
+  -- Moves with every visible change, whatever table it touches.
+  revision INTEGER NOT NULL DEFAULT 1,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 ) STRICT;
@@ -23,6 +25,7 @@ CREATE TABLE step (
   key TEXT NOT NULL,
   plan INTEGER NOT NULL,
   spec TEXT,
+  at INTEGER NOT NULL,
   PRIMARY KEY (mission, key, plan)
 ) STRICT, WITHOUT ROWID;
 
@@ -71,5 +74,14 @@ CREATE TABLE turn (
   sent INTEGER
 ) STRICT;
 CREATE INDEX turn_pass ON turn(pass, prepared);
+
+CREATE TRIGGER mission_changed AFTER UPDATE OF parent, title, objective, notes, playbook, profiles, session, status, plan ON mission
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.id; END;
+CREATE TRIGGER pass_changed AFTER UPDATE ON pass
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = NEW.mission; END;
+CREATE TRIGGER attempt_opened AFTER INSERT ON attempt
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = (SELECT mission FROM pass WHERE id = NEW.pass); END;
+CREATE TRIGGER attempt_changed AFTER UPDATE ON attempt
+BEGIN UPDATE mission SET revision = revision + 1 WHERE id = (SELECT mission FROM pass WHERE id = NEW.pass); END;
 
 PRAGMA user_version = 1;

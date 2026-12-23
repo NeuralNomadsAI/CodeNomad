@@ -1,0 +1,179 @@
+//! What the user does to a Mission from the application, and what the application reads of it.
+use super::{Error, Result, Store, read_mission, set_status, tag};
+use crate::model::*;
+use rusqlite::{OptionalExtension, params};
+use std::collections::HashMap;
+
+impl Store {
+    /// The Missions of a project, oldest first.
+    pub fn missions(&self, project: &str) -> Result<Vec<Mission>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT id FROM mission WHERE project = ?1 ORDER BY created, id")?;
+        let ids = statement
+            .query_map([project], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ids.iter().map(|id| read_mission(&self.db, id)).collect()
+    }
+
+    /// The Missions that changed since the last call, or since the record was opened, with their root and revision.
+    pub fn changes(&mut self) -> Result<Vec<(String, String, i64)>> {
+        let now = self.revisions()?;
+        let before = std::mem::replace(&mut self.told, now.clone());
+        let removed = before
+            .iter()
+            .filter(|(id, _)| !now.contains_key(*id))
+            .map(|(id, (root, revision))| (id.clone(), root.clone(), revision + 1));
+        let changed = now
+            .iter()
+            .filter(|(id, state)| before.get(*id) != Some(*state))
+            .map(|(id, (root, revision))| (id.clone(), root.clone(), *revision));
+        Ok(changed.chain(removed).collect())
+    }
+
+    pub(super) fn revisions(&self) -> Result<HashMap<String, (String, i64)>> {
+        let mut statement = self.db.prepare(
+            "WITH RECURSIVE tree(id, root, revision) AS (
+               SELECT id, id, revision FROM mission WHERE parent IS NULL
+               UNION ALL SELECT mission.id, tree.root, mission.revision FROM mission JOIN tree ON mission.parent = tree.id)
+             SELECT id, root, revision FROM tree",
+        )?;
+        let rows = statement.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn root(&self, mission: &str) -> Result<String> {
+        Ok(self.db.query_row(
+            "WITH RECURSIVE up(id, parent) AS (
+               SELECT id, parent FROM mission WHERE id = ?1
+               UNION ALL SELECT mission.id, mission.parent FROM mission JOIN up ON mission.id = up.parent)
+             SELECT id FROM up WHERE parent IS NULL",
+            [mission],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Every pass of a Mission, in order.
+    pub fn passes(&self, mission: &str) -> Result<Vec<Pass>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT id FROM pass WHERE mission = ?1 ORDER BY number")?;
+        let ids = statement
+            .query_map([mission], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ids.iter()
+            .map(|id| super::read_pass(&self.db, id))
+            .collect()
+    }
+
+    /// When each step was added and last changed.
+    pub fn step_times(&self, mission: &str) -> Result<HashMap<String, (i64, i64)>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT key, min(at), max(at) FROM step WHERE mission = ?1 GROUP BY key")?;
+        let rows = statement.query_map([mission], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn sent_turns(&self, pass: &str) -> Result<i64> {
+        let count = "SELECT count(*) FROM turn WHERE pass = ?1 AND sent IS NOT NULL";
+        Ok(self.db.query_row(count, [pass], |r| r.get(0))?)
+    }
+
+    /// The Mission, if it is still the one the caller saw.
+    pub fn at_revision(&self, mission: &str, seen: Option<i64>) -> Result<Mission> {
+        let mission = read_mission(&self.db, mission)?;
+        if seen.is_some_and(|seen| seen != mission.revision) {
+            return Err(Error::Stale);
+        }
+        Ok(mission)
+    }
+
+    pub fn edit(
+        &mut self,
+        mission: &str,
+        seen: Option<i64>,
+        edit: &Edit,
+        now: i64,
+    ) -> Result<Mission> {
+        let mission = self.at_revision(mission, seen)?;
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE mission SET title = coalesce(?2, title), objective = coalesce(?3, objective),
+               notes = coalesce(?4, notes), playbook = coalesce(?5, playbook), profiles = coalesce(?6, profiles),
+               updated = ?7
+             WHERE id = ?1",
+            params![
+                mission.id,
+                edit.title,
+                edit.objective,
+                edit.notes,
+                edit.playbook,
+                edit.profiles.as_ref().map(serde_json::to_string).transpose()?,
+                now
+            ],
+        )?;
+        let edited = read_mission(&tx, &mission.id)?;
+        tx.commit()?;
+        Ok(edited)
+    }
+
+    /// Stops a Mission for good, whether a pass is open or not.
+    pub fn stop(&mut self, mission: &str, now: i64) -> Result<Mission> {
+        match self.current_pass(mission)? {
+            Some(pass) => {
+                self.close_pass(&pass.id, PassOutcome::Stopped, "", Status::Stopped, now)?;
+            }
+            None => set_status(&self.db, mission, Status::Stopped, now)?,
+        }
+        self.mission(mission)
+    }
+
+    /// The coordinator conversation was deleted. The pass fails, and the next one gets a new conversation.
+    pub fn lose_session(&mut self, pass: &str, now: i64) -> Result<()> {
+        let lost = "The conversation of this Mission was deleted.";
+        let closed = self.close_pass(pass, PassOutcome::Failed, lost, Status::Failed, now)?;
+        self.db.execute(
+            "UPDATE mission SET session = NULL WHERE id = ?1",
+            [closed.mission],
+        )?;
+        Ok(())
+    }
+
+    /// Removes a Mission and its children. Returns them, children first.
+    pub fn remove(&mut self, mission: &str) -> Result<Vec<Mission>> {
+        let tx = self.write()?;
+        read_mission(&tx, mission)?;
+        let tree = {
+            let mut statement = tx.prepare(
+                "WITH RECURSIVE down(id, depth) AS (
+                   SELECT ?1, 0 UNION ALL SELECT mission.id, depth + 1 FROM mission JOIN down ON mission.parent = down.id)
+                 SELECT id FROM down ORDER BY depth DESC",
+            )?;
+            statement
+                .query_map([mission], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut removed = Vec::new();
+        for id in tree {
+            removed.push(read_mission(&tx, &id)?);
+            tx.execute("DELETE FROM mission WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Another Mission already drives this conversation, running or not.
+    pub fn drives(&self, session: &str) -> Result<Option<String>> {
+        let find =
+            "SELECT id FROM mission WHERE session = ?1 AND status NOT IN (?2, ?3, ?4) LIMIT 1";
+        let ended = [Status::Completed, Status::Failed, Status::Stopped].map(|status| tag(&status));
+        let [completed, failed, stopped] = ended;
+        Ok(self
+            .db
+            .query_row(find, params![session, completed?, failed?, stopped?], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+}

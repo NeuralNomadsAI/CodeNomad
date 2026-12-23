@@ -17,6 +17,10 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 | Attempt | One execution of one step, with the plan revision it followed. Once final, it never changes. |
 | Turn | A message owed to a coordinator, saved before it is sent. |
 
+`revision` moves with every visible change of a Mission, whatever table it touches (triggers in `schema.sql`). The application sends the one it read, and a decision taken from an older state is refused.
+
+A launch carries on from what the Mission already did. A launch by its calendar starts the whole plan again, except for work an earlier pass left open.
+
 Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
 
 An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. `failed` and `cancelled` state that the effect did not happen.
@@ -65,6 +69,16 @@ A Mission without a conversation gets one on its first launch. Its OpenCode ID d
 
 `direct::delivery::send_guarded` sends the turn to `POST /api/session/:id/synthetic` (`delivery: queue`) behind the same gates as a Direct reply: the conversation belongs to an open project, no cleanup, move or worktree deletion is under way, and its environment and permissions are current. A Mission whose project is closed therefore waits. After a refusal or a lost answer, the saved turn waits 30 seconds, then the conversation is read again.
 
-A deleted coordinator conversation pauses the Mission.
+When the coordinator conversation was deleted, the pass fails and the next launch gets a new conversation.
+
+## For the application
+
+`engine/rpc.rs` answers the routes of the application with the methods and shapes of the plugin's RPC contract, so the same views show Missions of both engines. `document.rs` in the crate writes that shape. One server uses one engine: its own as soon as `missions.sqlite` exists, the plugin otherwise. While that file exists but is not open, Mission requests fail rather than reach the plugin.
+
+A pause is recorded before the conversation is interrupted and its background jobs are cancelled, so the engine sends nothing in between. A graceful pause only stops the next turns. Resume saves the turn owed for the interruption it caused. Deletion removes the record first; with `deleteManagedSessions`, only conversations created for the Mission are deleted.
+
+`changes.rs` publishes `rpc.codenomad.missions.changed` to every open window after each request and each check of the engine.
+
+Sub-Missions and calendars are refused.
 
 `scripts/test-missions-engine-native.mjs` (`test:native:missions-engine`) exercises the server loop against a private OpenCode daemon while killing and restarting `codenomad-rs`.

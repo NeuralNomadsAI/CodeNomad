@@ -303,9 +303,14 @@ fn a_paused_mission_starts_nothing() {
     store
         .change_plan(&mission.id, &[task("a", &[])], &[], 3)
         .unwrap();
+    store
+        .pause(&pass.id, PauseReason::Graceful, None, 4)
+        .unwrap();
+    let before = store.mission(&mission.id).unwrap().revision;
     store.pause(&pass.id, PauseReason::User, None, 4).unwrap();
+    assert!(store.mission(&mission.id).unwrap().revision > before);
     // A late engine pause does not overwrite an existing pause reason.
-    store.pause(&pass.id, PauseReason::Gone, None, 4).unwrap();
+    store.pause(&pass.id, PauseReason::Failed, None, 4).unwrap();
     assert_eq!(
         store.current_pass(&mission.id).unwrap().unwrap().paused,
         Some(PauseReason::User)
@@ -705,7 +710,11 @@ fn a_later_pass_settles_what_an_earlier_one_left_open() {
     store
         .close_pass(&first.id, PassOutcome::Failed, "", Status::Failed, 5)
         .unwrap();
-    store.open_pass(&mission.id, &manual(), 6).unwrap();
+    let tick = Trigger {
+        kind: "schedule".into(),
+        cause: None,
+    };
+    store.open_pass(&mission.id, &tick, 6).unwrap();
     let mut call = |tool: &str, arguments: serde_json::Value| {
         let action =
             serde_json::from_value(json!({ "tool": tool, "arguments": arguments })).unwrap();
@@ -751,4 +760,84 @@ fn a_pass_opens_once_before_anything_else() {
     store.confirm_turn(&first.message, 8).unwrap();
     let run = store.running().unwrap().remove(0);
     assert_eq!((run.session, run.opened), (Some(session), true));
+}
+
+/// A relaunched Mission carries on from its results; a calendar starts the whole plan again.
+#[test]
+fn only_a_scheduled_pass_starts_the_plan_again() {
+    let mut store = Store::in_memory().unwrap();
+    let (mission, pass) = running(&mut store);
+    store
+        .change_plan(&mission.id, &[task("a", &[]), task("b", &["a"])], &[], 3)
+        .unwrap();
+    let a = store.start_attempt(&pass.id, "a", None, None, 4).unwrap();
+    store
+        .settle(a.id, &ended(AttemptState::Succeeded, Some("pass")), 5)
+        .unwrap();
+    store
+        .close_pass(&pass.id, PassOutcome::Failed, "", Status::Failed, 6)
+        .unwrap();
+    let states = |store: &Store| -> Vec<String> {
+        let mission = store.mission(&mission.id).unwrap();
+        let read = document(store, &mission, "/project").unwrap();
+        let nodes = read["nodes"].as_array().unwrap();
+        nodes
+            .iter()
+            .map(|node| node["status"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let second = store.open_pass(&mission.id, &manual(), 7).unwrap().unwrap();
+    assert_eq!(states(&store), ["completed", "ready"]);
+    store
+        .close_pass(&second.id, PassOutcome::Completed, "", Status::Idle, 8)
+        .unwrap();
+    let tick = Trigger {
+        kind: "schedule".into(),
+        cause: Some("tick-1".into()),
+    };
+    store.open_pass(&mission.id, &tick, 9).unwrap();
+    assert_eq!(states(&store), ["ready", "pending"]);
+}
+
+/// The application refuses a decision taken from an older state, so every visible change must move the revision.
+#[test]
+fn every_visible_change_moves_the_revision() {
+    let mut store = Store::in_memory().unwrap();
+    let mission = store.create(&NewMission::default(), 1).unwrap();
+    let mut last = mission.revision;
+    let mut moved = |store: &Store, change: &str| {
+        let revision = store.mission(&mission.id).unwrap().revision;
+        assert!(revision > last, "{change}");
+        last = revision;
+    };
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    moved(&store, "launch");
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 3)
+        .unwrap();
+    moved(&store, "plan");
+    let a = store.start_attempt(&pass.id, "a", None, None, 4).unwrap();
+    moved(&store, "start");
+    store.link_session(a.id, "ses_2").unwrap();
+    moved(&store, "conversation");
+    store
+        .settle(a.id, &ended(AttemptState::Succeeded, None), 5)
+        .unwrap();
+    moved(&store, "report");
+    let title = Edit {
+        title: Some("T".into()),
+        ..Default::default()
+    };
+    store.edit(&mission.id, None, &title, 6).unwrap();
+    moved(&store, "edit");
+    assert!(matches!(
+        store.edit(&mission.id, Some(mission.revision), &title, 7),
+        Err(Error::Stale)
+    ));
+    store.pause(&pass.id, PauseReason::User, None, 8).unwrap();
+    moved(&store, "pause");
+    store.resume(&pass.id, None, 9).unwrap();
+    moved(&store, "resume");
+    store.stop(&mission.id, 10).unwrap();
+    moved(&store, "stop");
 }

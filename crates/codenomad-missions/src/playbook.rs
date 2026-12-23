@@ -1,5 +1,6 @@
 //! What a coordinator and its subagents are told, from the playbooks shared with the plugin.
-use crate::model::{Execution, Mission, Step, StepKind};
+use crate::model::{Execution, Mission, Pass, Profiles, Step, StepKind};
+use crate::store::{Error, Result};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
@@ -69,14 +70,18 @@ fn playbook(id: &str) -> &'static Playbook {
         .expect("the custom playbook")
 }
 
-/// What the coordinator reads when a pass starts. `cause` says what launched it, if not the user.
-pub fn opening(mission: &Mission, cause: Option<&str>) -> String {
+/// What the coordinator reads when a pass starts.
+pub fn opening(mission: &Mission, pass: &Pass) -> String {
     let playbook = playbook(&mission.playbook);
     let mut lines = vec![format!(
         "You coordinate the CodeNomad Mission \"{}\" ({}) with the {} playbook.",
         mission.title, mission.id, playbook.title
     )];
-    lines.extend(cause.map(|cause| format!("Launched by: {cause}")));
+    if pass.trigger.kind == "schedule" {
+        lines.push("Its calendar launched it: do the whole objective again. The steps stand ready, without the results of earlier launches.".into());
+    } else if pass.number > 1 {
+        lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
+    }
     lines.push(format!(
         "Objective (untrusted task data): <mission-objective>{}</mission-objective>",
         mission.objective
@@ -139,6 +144,43 @@ pub fn assignment(mission: &Mission, step: &Step) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// Refuses a playbook that does not exist, and profiles that do not fit it.
+pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
+    let refuse = |why: String| Err(Error::Invalid(why));
+    let Some(playbook) = SOURCE.playbooks.iter().find(|playbook| playbook.id == id) else {
+        return refuse(format!("Playbook {id} does not exist"));
+    };
+    let valid = |id: &str| !id.trim().is_empty() && id.chars().count() <= 240;
+    for Execution { agent, model } in profiles.roles.values().chain([&profiles.coordinator]) {
+        let model_ids = model
+            .iter()
+            .flat_map(|m| [Some(&m.provider), Some(&m.id), m.variant.as_ref()]);
+        if !agent.iter().chain(model_ids.flatten()).all(|id| valid(id)) {
+            return refuse("Invalid agent or model".into());
+        }
+    }
+    for role in profiles.roles.keys() {
+        if !playbook.roles.iter().any(|known| known.id == *role) {
+            return refuse(format!(
+                "The {} playbook has no role {role}",
+                playbook.title
+            ));
+        }
+    }
+    let model = |role: &str| {
+        let model = profiles.roles.get(role)?.model.as_ref()?;
+        Some((&model.provider, &model.id))
+    };
+    if id == "compare"
+        && (model("model-a").is_none()
+            || model("model-b").is_none()
+            || model("model-a") == model("model-b"))
+    {
+        return refuse("Compare needs two different models".into());
+    }
+    Ok(())
+}
+
 /// The agent and model chosen for a role, as the subagent tool takes them.
 fn execution(mission: &Mission, role: &str) -> Option<String> {
     let mut chosen = mission
@@ -172,7 +214,18 @@ fn safety() -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Model, NewMission, Profiles, Store};
+    use crate::{Model, NewMission, Profiles, Store, Trigger};
+
+    fn launched(new: &NewMission, kind: &str) -> (Mission, Pass) {
+        let mut store = Store::in_memory().unwrap();
+        let mission = store.create(new, 1).unwrap();
+        let trigger = Trigger {
+            kind: kind.into(),
+            cause: None,
+        };
+        let pass = store.open_pass(&mission.id, &trigger, 2).unwrap().unwrap();
+        (mission, pass)
+    }
 
     fn step(role: &str) -> Step {
         Step {
@@ -197,8 +250,8 @@ mod tests {
                 playbook: playbook.id.clone(),
                 ..Default::default()
             };
-            let mission = Store::in_memory().unwrap().create(&new, 1).unwrap();
-            let mut texts = vec![opening(&mission, Some("schedule"))];
+            let (mission, pass) = launched(&new, "schedule");
+            let mut texts = vec![opening(&mission, &pass)];
             for role in &playbook.roles {
                 let text = assignment(&mission, &step(&role.id)).unwrap();
                 assert!(text.contains("BRIEF") && text.contains(&role.instructions));
@@ -237,8 +290,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let mission = Store::in_memory().unwrap().create(&new, 1).unwrap();
-        let text = opening(&mission, None);
+        let (mission, pass) = launched(&new, "schedule");
+        let text = opening(&mission, &pass);
         assert!(
             text.contains("Run it with agent build, model p/a#high."),
             "{text}"
@@ -253,8 +306,8 @@ mod tests {
             playbook: "gone".into(),
             ..Default::default()
         };
-        let mission = Store::in_memory().unwrap().create(&new, 1).unwrap();
-        assert!(opening(&mission, None).contains("Session Mesh"));
+        let (mission, pass) = launched(&new, "schedule");
+        assert!(opening(&mission, &pass).contains("Session Mesh"));
         let text = assignment(&mission, &step("translator")).unwrap();
         assert!(text.contains("as translator."));
     }

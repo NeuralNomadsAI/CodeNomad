@@ -54,6 +54,8 @@ pub struct App {
     pub file_watches: Lock<watch::Watches>,
     pub file_reader: Semaphore,
     pub mission_reads: bool,
+    /// The record of the Missions the server runs itself, once open.
+    pub missions: std::sync::OnceLock<crate::missions::engine::Record>,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
@@ -284,6 +286,7 @@ impl App {
             file_watches: Lock::new(watches),
             file_reader: Semaphore::new(1),
             mission_reads: crate::config::serve() || crate::bench::missions_read(),
+            missions: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
             linked_authority_changed: Notify::new(),
