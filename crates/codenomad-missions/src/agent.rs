@@ -164,7 +164,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                     "Step {step} is a child Mission: it records its own result"
                 )));
             }
-            let attempts = store.live_attempts(&mission.id, &pass.id)?;
+            let attempts = store.live_attempts(&mission.id, &pass)?;
             let latest = latest(&attempts);
             // The agent lost the answer, or now knows the conversation: it is the same attempt.
             let running = latest.get(step.as_str()).filter(|a| {
@@ -198,7 +198,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
             evidence,
             artifact,
         } => {
-            let attempts = store.live_attempts(&mission.id, &pass.id)?;
+            let attempts = store.live_attempts(&mission.id, &pass)?;
             let attempt = match latest(&attempts).get(step.as_str()) {
                 Some(attempt) if !attempt.state.is_final() => attempt.id,
                 Some(attempt) => {
@@ -241,7 +241,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
 
 /// Steps without a final result in this pass, and open attempts, including at retired steps.
 fn unresolved(store: &Store, mission: &Mission, pass: &Pass) -> Result<Vec<String>> {
-    let attempts = store.live_attempts(&mission.id, &pass.id)?;
+    let attempts = store.live_attempts(&mission.id, pass)?;
     let latest = latest(&attempts);
     let plan = store.plan(&mission.id, mission.plan)?;
     let mut open: Vec<_> = plan
@@ -260,7 +260,7 @@ fn unresolved(store: &Store, mission: &Mission, pass: &Pass) -> Result<Vec<Strin
 
 fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
     let mission = store.mission(mission)?;
-    let attempts = store.live_attempts(&mission.id, &pass.id)?;
+    let attempts = store.live_attempts(&mission.id, pass)?;
     let latest = latest(&attempts);
     let mut steps = Vec::new();
     for step in store.plan(&mission.id, mission.plan)? {
@@ -290,14 +290,14 @@ fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
 }
 
 /// The attempt that tells where each step stands. `attempts` are in order.
-fn latest(attempts: &[Attempt]) -> HashMap<&str, &Attempt> {
+pub(crate) fn latest(attempts: &[Attempt]) -> HashMap<&str, &Attempt> {
     attempts
         .iter()
         .map(|attempt| (attempt.step.as_str(), attempt))
         .collect()
 }
 
-fn waiting<'a>(step: &'a Step, latest: &HashMap<&str, &Attempt>) -> Vec<&'a str> {
+pub(crate) fn waiting<'a>(step: &'a Step, latest: &HashMap<&str, &Attempt>) -> Vec<&'a str> {
     let done = |key: &str| {
         latest
             .get(key)

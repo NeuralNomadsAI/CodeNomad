@@ -256,7 +256,9 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
     let Some(canonical) = resolved["project"]["canonical"].as_str().map(str::to_owned) else {
         return Err(error(Status::FORBIDDEN, "Workspace canonical path unavailable"));
     };
-    check_plugin_active(app, &endpoint, &dir).await?;
+    if super::engine::record(app)?.is_none() {
+        check_plugin_active(app, &endpoint, &dir).await?;
+    }
     let opened = OpenedWorkspace { workspace, dir, project, canonical, endpoint, initial, display };
     opened.verify_fence(app, workspace_id)?;
     cache().remember(
@@ -324,6 +326,9 @@ pub(super) async fn call_opened_rpc(
 ) -> Result<Value, Error> {
     if mutation {
         opened.verify_fence(app, workspace_id)?;
+    }
+    if let Some(record) = super::engine::record(app)? {
+        return super::engine::rpc::call(app, record, opened, method, input).await;
     }
     let timeout = if mutation { RPC_MUTATION_TIMEOUT } else { RPC_READ_TIMEOUT };
     let max = if mutation { RPC_MUTATION_MAX } else { RPC_READ_MAX };

@@ -1,4 +1,5 @@
 //! SQLite record of Missions. Every method is one transaction: after a crash, a change is either whole or absent.
+mod manage;
 mod plan;
 
 use crate::model::*;
@@ -10,7 +11,11 @@ use rusqlite::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
 
 const VERSION: i64 = 1;
 
@@ -20,6 +25,11 @@ pub enum Error {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("{0}")]
+    Invalid(String),
+    /// The caller decided from an older state of the Mission.
+    #[error("The Mission changed")]
+    Stale,
     #[error("Missions were saved by a newer CodeNomad (format {0})")]
     Newer(i64),
     #[error(transparent)]
@@ -32,6 +42,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 pub struct Store {
     db: Connection,
+    /// Root and revision of each Mission at the last `changes`.
+    told: HashMap<String, (String, i64)>,
 }
 
 impl Store {
@@ -51,13 +63,17 @@ impl Store {
         db.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
         )?;
-        let mut store = Self { db };
+        let mut store = Self {
+            db,
+            told: HashMap::new(),
+        };
         let tx = store.write()?;
         // Read again under the lock: another server may have just created or upgraded the record.
         if version(&tx)? == 0 {
             tx.execute_batch(include_str!("schema.sql"))?;
         }
         tx.commit()?;
+        store.told = store.revisions()?;
         Ok(store)
     }
 
@@ -101,7 +117,7 @@ impl Store {
         let mut plan = read_mission(&tx, mission)?.plan;
         for key in retire {
             plan += 1;
-            revise(&tx, mission, key, None, plan)?;
+            revise(&tx, mission, key, None, plan, now)?;
         }
         for step in set {
             plan += 1;
@@ -111,6 +127,7 @@ impl Store {
                 &step.key,
                 Some(serde_json::to_string(step)?),
                 plan,
+                now,
             )?;
         }
         check_links(&read_plan(&tx, mission, plan)?)?;
@@ -286,7 +303,9 @@ impl Store {
             Some(stop) => find_turn(&tx, pass, stop)?.is_some(),
             None => false,
         };
-        let mission = if current.status == Status::Running && !resumed {
+        // The user no longer waits for the turn under way.
+        let now_only = reason == PauseReason::User && open.paused == Some(PauseReason::Graceful);
+        let mission = if current.status == Status::Running && !resumed || now_only {
             set_status(&tx, &open.mission, Status::Paused, now)?;
             tx.execute(
                 "UPDATE pass SET paused = ?2 WHERE id = ?1",
@@ -349,10 +368,7 @@ impl Store {
             Some(saved) => saved,
             None => {
                 let mission = read_mission(&tx, &open.mission)?;
-                let text = opening(
-                    &mission,
-                    (open.trigger.kind != "manual").then_some(&open.trigger.kind),
-                );
+                let text = opening(&mission, &open);
                 let owed = Owed {
                     session,
                     stop,
@@ -451,13 +467,15 @@ impl Store {
         Ok(attempts.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The attempts of a pass, and those an earlier pass left open when it started, in order.
-    pub fn live_attempts(&self, mission: &str, pass: &str) -> Result<Vec<Attempt>> {
+    /// The attempts that tell where the plan stands, in order. A scheduled pass starts the plan again, except for work
+    /// an earlier pass left open when it started; any other pass carries on from what the Mission already did.
+    pub fn live_attempts(&self, mission: &str, pass: &Pass) -> Result<Vec<Attempt>> {
         let mut statement = self.db.prepare(&format!(
             "{ATTEMPT} WHERE pass = ?2 OR (pass IN (SELECT id FROM pass WHERE mission = ?1)
-               AND (ended IS NULL OR ended > (SELECT started FROM pass WHERE id = ?2))) ORDER BY id"
+               AND (?3 OR ended IS NULL OR ended > (SELECT started FROM pass WHERE id = ?2))) ORDER BY id"
         ))?;
-        let attempts = statement.query_map([mission, pass], attempt)?;
+        let carries_on = pass.trigger.kind != "schedule";
+        let attempts = statement.query_map(params![mission, pass.id, carries_on], attempt)?;
         Ok(attempts.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -496,7 +514,7 @@ fn version(db: &Connection) -> Result<i64> {
 
 fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
     db.query_row(
-        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated, profiles, directory
+        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated, profiles, directory, revision
          FROM mission WHERE id = ?1",
         [id],
         |r| {
@@ -515,6 +533,7 @@ fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
                 updated: r.get(11)?,
                 profiles: json(r, 12)?,
                 directory: r.get(13)?,
+                revision: r.get(14)?,
             })
         },
     )

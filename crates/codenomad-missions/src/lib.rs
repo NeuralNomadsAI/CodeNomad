@@ -2,16 +2,19 @@
 //! It knows neither HTTP nor OpenCode: the server observes sessions and delivers the turns prepared here.
 //! Contract: `dev-docs/MISSIONS_ENGINE.md`.
 mod agent;
+mod document;
 mod model;
 mod playbook;
 mod store;
 mod turn;
 
 pub use agent::{Action, act, tools};
+pub use document::document;
 pub use model::{
-    Attempt, AttemptState, Execution, Mission, Model, NewMission, Owed, Pass, PassOutcome,
+    Attempt, AttemptState, Edit, Execution, Mission, Model, NewMission, Owed, Pass, PassOutcome,
     PauseReason, Profiles, Running, Settlement, Status, Step, StepKind, Trigger, Turn,
 };
+pub use playbook::check;
 pub use store::{Error, Result, Store};
 pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move, session_id};
 

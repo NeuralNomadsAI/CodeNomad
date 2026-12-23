@@ -22,6 +22,7 @@ pub(super) fn revise(
     key: &str,
     spec: Option<String>,
     plan: i64,
+    now: i64,
 ) -> Result<()> {
     let current: Option<Option<String>> = db
         .query_row(
@@ -47,8 +48,8 @@ pub(super) fn revise(
         )));
     }
     db.execute(
-        "INSERT INTO step (mission, key, plan, spec) VALUES (?1, ?2, ?3, ?4)",
-        params![mission, key, plan, spec],
+        "INSERT INTO step (mission, key, plan, spec, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![mission, key, plan, spec, now],
     )?;
     Ok(())
 }

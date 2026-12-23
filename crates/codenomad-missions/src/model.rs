@@ -32,8 +32,19 @@ pub struct Mission {
     pub status: Status,
     /// Current plan revision; 0 before the first step.
     pub plan: i64,
+    pub revision: i64,
     pub created: i64,
     pub updated: i64,
+}
+
+/// What the user changes in a Mission. What is absent stays.
+#[derive(Clone, Debug, Default)]
+pub struct Edit {
+    pub title: Option<String>,
+    pub objective: Option<String>,
+    pub notes: Option<String>,
+    pub playbook: Option<String>,
+    pub profiles: Option<Profiles>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,14 +150,14 @@ pub struct Pass {
 pub enum PauseReason {
     /// The user paused the Mission.
     User,
+    /// The user paused it and let the work under way finish.
+    Graceful,
     /// The agent was interrupted: only the user resumes it.
     Interrupted,
     /// The agent's last turn failed.
     Failed,
     /// Several turns in a row started and settled nothing.
     Stalled,
-    /// The coordinator conversation no longer exists.
-    Gone,
 }
 
 /// A running Mission and the conversation that drives it, once it has one.

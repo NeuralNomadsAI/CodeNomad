@@ -267,7 +267,8 @@ pub(super) async fn dispatch_control(
     };
     if !applied
         || doc["id"] != id
-        || before["sessionID"].is_string() && doc["sessionID"] != before["sessionID"]
+        // One stopped before its conversation was created has none.
+        || before["sessionID"].is_string() && doc["sessionID"].is_string() && doc["sessionID"] != before["sessionID"]
         || !doc["revision"].as_u64().is_some_and(|r| r > revision && r <= JS_MAX)
     {
         return Err(error(Status::BAD_GATEWAY, "Mission control unconfirmed"));
@@ -316,7 +317,9 @@ pub(super) async fn control(
             action
         };
         let out = dispatch_control(&app, &wid, &opened, &before_doc, rpc_action, graceful).await?;
-        (out, before_doc["sessionID"].is_null().then(|| coordinator_session_id(&before_doc)))
+        // The caller knows the coordinator it saw, which can appear or go with this change.
+        let changed = before_doc["sessionID"].is_null() || out["mission"]["sessionID"].is_null();
+        (out, changed.then(|| coordinator_session_id(&before_doc)))
     };
     let response = build_control_response(
         &out["mission"],

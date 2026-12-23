@@ -1,8 +1,10 @@
 //! Keeps the Missions recorded in `missions.sqlite` moving: reads where each coordinator stopped, then sends the turn
 //! it is owed. Decisions and durable state live in `codenomad-missions`; contract in `dev-docs/MISSIONS_ENGINE.md`.
+mod changes;
 mod link;
 mod observe;
 mod open;
+pub(super) mod rpc;
 #[cfg(test)]
 mod tests;
 
@@ -17,9 +19,16 @@ use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Shared, auth::Principal, host::log_file, opencode_wire::Endpoint, shared::panic_guard::Lock};
+use axum::http::StatusCode as Status;
+
+use crate::{
+    App, Error, Shared, auth::Principal, error, host::log_file, opencode_wire::Endpoint, shared::panic_guard::Lock,
+};
 use link::Links;
 use observe::Unread;
+
+/// One lock for the engine, the tools of the agents and the application: a decision and its change are one step.
+pub type Record = Arc<Lock<Store>>;
 
 const FILE: &str = "missions.sqlite";
 const TICK: Duration = Duration::from_secs(3);
@@ -31,11 +40,6 @@ pub async fn run(app: Shared, stop: CancellationToken) -> bool {
     let mut engine: Option<Engine> = None;
     let mut open_held: Option<(String, Instant)> = None;
     loop {
-        tokio::select! {
-            biased;
-            _ = stop.cancelled() => return true,
-            _ = tokio::time::sleep(TICK) => {}
-        }
         if engine.is_none()
             && open_held.as_ref().is_none_or(|(_, until)| Instant::now() >= *until)
             && tokio::fs::try_exists(&path).await.unwrap_or(false)
@@ -43,7 +47,9 @@ pub async fn run(app: Shared, stop: CancellationToken) -> bool {
             let path = path.clone();
             match tokio::task::spawn_blocking(move || Store::open(&path)).await {
                 Ok(Ok(store)) => {
-                    engine = Some(Engine::new(store, stop.clone()));
+                    let record = Arc::new(Lock::new(store));
+                    let _ = app.missions.set(record.clone());
+                    engine = Some(Engine::new(record, stop.clone()));
                     open_held = None;
                 }
                 Ok(Err(err @ codenomad_missions::Error::Newer(_))) => {
@@ -65,12 +71,39 @@ pub async fn run(app: Shared, stop: CancellationToken) -> bool {
         }
         if let Some(engine) = &mut engine {
             engine.tick(&app).await;
+            changes::publish(&app, &engine.store).await;
+        }
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => return true,
+            _ = tokio::time::sleep(TICK) => {}
         }
     }
 }
 
+/// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.
+pub(super) fn record(app: &App) -> Result<Option<&Record>, Error> {
+    match app.missions.get() {
+        Some(record) => Ok(Some(record)),
+        None if app.data.join(FILE).exists() => {
+            Err(error(Status::SERVICE_UNAVAILABLE, "Missions are not open yet"))
+        }
+        None => Ok(None),
+    }
+}
+
+async fn with<T: Send + 'static>(
+    record: &Record,
+    work: impl FnOnce(&mut Store) -> codenomad_missions::Result<T> + Send + 'static,
+) -> Result<T, codenomad_missions::Error> {
+    let record = record.clone();
+    tokio::task::spawn_blocking(move || work(&mut record.lock().unwrap()))
+        .await
+        .unwrap_or_else(|_| Err(codenomad_missions::Error::Conflict("The Missions record failed".into())))
+}
+
 struct Engine {
-    store: Arc<Lock<Store>>,
+    store: Record,
     principal: Principal,
     /// Missions whose last attempt failed, with its error and when to try again.
     held: HashMap<String, (String, Instant)>,
@@ -80,8 +113,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(store: Store, stop: CancellationToken) -> Self {
-        let store = Arc::new(Lock::new(store));
+    fn new(store: Record, stop: CancellationToken) -> Self {
         let links = Links::new(store.clone());
         Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), links }
     }
@@ -141,7 +173,7 @@ impl Engine {
         let stop = match observe::latest_stop(app, &endpoint, &self.principal.0, &session).await {
             Ok(stop) => stop,
             Err(Unread::Stopped) => return Ok(()),
-            Err(Unread::Gone) => return self.pause(run, PauseReason::Gone, None).await,
+            Err(Unread::Gone) => return self.lose(run).await,
             Err(Unread::Failed(err)) => return Err(err),
         };
         if !run.opened {
@@ -166,7 +198,7 @@ impl Engine {
         let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, stop).await {
             Ok(seen) => seen,
             Err(Unread::Stopped) => return Ok(()),
-            Err(Unread::Gone) => return self.pause(run, PauseReason::Gone, None).await,
+            Err(Unread::Gone) => return self.lose(run).await,
             Err(Unread::Failed(err)) => return Err(err),
         };
         if self.principal.live().is_err() {
@@ -231,6 +263,11 @@ impl Engine {
         self.record(move |store| store.confirm_turn(&turn.message, now())).await
     }
 
+    async fn lose(&self, run: &Running) -> Result<(), String> {
+        let pass = run.pass.clone();
+        self.record(move |store| store.lose_session(&pass, now())).await
+    }
+
     async fn pause(&self, run: &Running, reason: PauseReason, stop: Option<String>) -> Result<(), String> {
         let pass = run.pass.clone();
         self.record(move |store| store.pause(&pass, reason, stop.as_deref(), now()).map(drop)).await
@@ -241,11 +278,7 @@ impl Engine {
         &self,
         work: impl FnOnce(&mut Store) -> codenomad_missions::Result<T> + Send + 'static,
     ) -> Result<T, String> {
-        let store = self.store.clone();
-        tokio::task::spawn_blocking(move || work(&mut store.lock().unwrap()))
-            .await
-            .map_err(|_| "the Missions record failed".to_owned())?
-            .map_err(|err| err.to_string())
+        with(&self.store, work).await.map_err(|err| err.to_string())
     }
 }
 
