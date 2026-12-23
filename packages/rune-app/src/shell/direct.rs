@@ -2,10 +2,14 @@
 pub(crate) mod call;
 #[cfg(test)]
 mod call_tests;
+mod card;
+#[cfg(test)]
+mod chat_tests;
 pub(crate) mod forms;
 #[cfg(test)]
 mod forms_tests;
 mod listen;
+mod prompt;
 mod push_conversation;
 #[cfg(test)]
 mod push_tests;
