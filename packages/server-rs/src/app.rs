@@ -60,8 +60,10 @@ pub struct App {
     pub missions_held: Lock<Option<String>>,
     /// Conversations that started to work since the tool links last looked where they are.
     pub link_callers: Lock<HashSet<String>>,
-    /// Folders where a conversation worked since the server started, and the window of their project.
-    pub link_places: tokio::sync::Mutex<std::collections::HashMap<String, uuid::Uuid>>,
+    /// Folders where a conversation worked since the server started.
+    pub(crate) link_places: tokio::sync::Mutex<std::collections::HashMap<String, crate::tool_link::Place>>,
+    /// Memory links folders: conversations at work are noted for it.
+    pub link_memory: std::sync::atomic::AtomicBool,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
@@ -296,6 +298,7 @@ impl App {
             missions_held: Default::default(),
             link_callers: Default::default(),
             link_places: Default::default(),
+            link_memory: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
             linked_authority_changed: Notify::new(),

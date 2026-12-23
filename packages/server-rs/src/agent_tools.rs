@@ -1,6 +1,6 @@
 //! The `codenomad` tools that OpenCode's models get from this server, under the names the plugin gives them. While
 //! both are there, OpenCode keeps one of them, and either reaches the same service.
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -17,11 +17,19 @@ const AT_ONCE: usize = 4;
 pub async fn run(app: Shared, stop: CancellationToken) {
     let mut links = Links::new(server());
     loop {
-        // With another server running, only the plugin finds which one owns a conversation.
-        if !(crate::memory::enabled(&app).unwrap_or(false) && crate::automation::alone()) {
+        let (wanted, missions) = wanted(&app).await;
+        app.link_memory.store(wanted, Ordering::Relaxed);
+        if !wanted {
             links.live.clear();
+            if app.missions.get().is_none() {
+                app.link_callers.lock().unwrap().clear();
+            }
         } else if let Some(endpoint) = app.native.endpoint() {
-            let places = tool_link::places(&app, &endpoint, &stop).await;
+            // A linked folder stays loaded in OpenCode: memory alone holds only those at work lately.
+            let mut places = tool_link::recent(&app, &endpoint, &stop).await;
+            if missions {
+                places.extend(tool_link::places(&app, &endpoint, &stop).await);
+            }
             links.keep(&app, &places.iter().collect(), &stop);
         }
         tokio::select! {
@@ -30,6 +38,18 @@ pub async fn run(app: Shared, stop: CancellationToken) {
             _ = tokio::time::sleep(TICK) => {}
         }
     }
+}
+
+/// Whether memory is to be linked, and whether Missions link their folders too.
+async fn wanted(app: &Shared) -> (bool, bool) {
+    let app = app.clone();
+    // Settings and the bridge registry are files.
+    let read = tokio::task::spawn_blocking(move || {
+        // With another server running, only the plugin finds which one owns a conversation.
+        let memory = crate::memory::enabled(&app).unwrap_or(false) && crate::automation::alone();
+        (memory, memory && app.missions.get().is_some() && crate::mission_files::switched_on(&app))
+    });
+    read.await.unwrap_or_default()
 }
 
 pub(crate) fn server() -> Server {

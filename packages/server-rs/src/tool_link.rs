@@ -14,7 +14,11 @@ use axum::http::StatusCode as Status;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
+use tokio::{
+    net::TcpStream,
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
     tungstenite::{Message, client::IntoClientRequest, http::header, protocol::WebSocketConfig},
@@ -34,8 +38,10 @@ const CLOSE: Duration = Duration::from_millis(250);
 const READ: Duration = Duration::from_secs(5);
 const RETRY: std::ops::RangeInclusive<Duration> = Duration::from_millis(500)..=Duration::from_secs(10);
 const MAX_BYTES: usize = 1024 * 1024;
-/// Calls of one link waiting for their turn; beyond, the socket is left unread.
+/// Calls of one link waiting for their turn; one more is refused.
 const WAITING: usize = 64;
+/// How long a folder stays recent after work was seen in it.
+pub(crate) const RECENT: Duration = Duration::from_secs(30 * 60);
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Call = Box<dyn Fn(Shared, Value, CancellationToken) -> BoxFuture<'static, Value> + Send + Sync>;
@@ -99,28 +105,49 @@ impl Links {
 
 /// The next request can come from a conversation at work. The event does not say where it is.
 pub(crate) fn seen(app: &App, kind: &str, event: &Value) {
-    if matches!(kind, "session.created" | "session.execution.started")
+    // Kept only while Missions or memory look. Steps and ends keep a long turn recent.
+    if (app.missions.get().is_some() || app.link_memory.load(Ordering::Relaxed))
+        && matches!(
+            kind,
+            "session.created"
+                | "session.step.started"
+                | "session.execution.started"
+                | "session.execution.succeeded"
+                | "session.execution.failed"
+                | "session.execution.interrupted"
+        )
         && let Some(session) = event["data"]["sessionID"].as_str()
     {
         app.link_callers.lock().unwrap().insert(session.to_owned());
     }
 }
 
-/// The folders to link: those of the open projects, and those of them where a conversation worked since the server
-/// started.
+/// A folder where a conversation worked: the window of its project if one is open, and when.
+pub(crate) struct Place {
+    window: Option<uuid::Uuid>,
+    worked: Instant,
+}
+
+/// The folders Missions link: those of the open projects, and those of them where a conversation worked since the
+/// server started.
 pub(crate) async fn places(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashSet<String> {
-    // Held throughout: whoever looks second sees what the first one found.
-    let mut known = app.link_places.lock().await;
-    let windows: HashMap<uuid::Uuid, Option<String>> = {
-        let inner = app.inner.lock().unwrap();
-        let place = |window: &crate::Workspace| window.location["directory"].as_str().map(str::to_owned);
-        inner.workspaces.iter().map(|window| (window.id, place(window))).collect()
-    };
-    for (place, window) in std::mem::take(&mut *known) {
-        if windows.contains_key(&window) && tokio::fs::try_exists(&place).await.unwrap_or(false) {
-            known.insert(place, window);
-        }
-    }
+    let windows = look(app, endpoint, stop).await;
+    let known = app.link_places.lock().await;
+    let inside = known.iter().filter(|(_, place)| place.window.is_some()).map(|(folder, _)| folder.clone());
+    inside.chain(windows.into_values().flatten()).collect()
+}
+
+/// The folders where a conversation worked lately, in an open project or not.
+pub(crate) async fn recent(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashSet<String> {
+    look(app, endpoint, stop).await;
+    let known = app.link_places.lock().await;
+    let lately = known.iter().filter(|(_, place)| place.worked.elapsed() < RECENT);
+    lately.map(|(folder, _)| folder.clone()).collect()
+}
+
+/// Finds where the conversations seen since the last look are and forgets the folders that went. Gives the open
+/// windows. `link_places` is not held while OpenCode is read.
+async fn look(app: &App, endpoint: &Endpoint, stop: &CancellationToken) -> HashMap<uuid::Uuid, Option<String>> {
     let callers = std::mem::take(&mut *app.link_callers.lock().unwrap());
     for session in callers {
         let record = tokio::select! {
@@ -128,28 +155,45 @@ pub(crate) async fn places(app: &App, endpoint: &Endpoint, stop: &CancellationTo
             _ = stop.cancelled() => break,
             record = crate::opencode::session_record_with_timeout_at(app, endpoint, &session, READ) => record,
         };
-        let place = match record {
+        let folder = match record {
             Ok(record) => record["location"]["directory"].as_str().map(str::to_owned),
             // Deleted, or not a conversation.
             Err((Status::NOT_FOUND | Status::BAD_REQUEST, _)) => continue,
             Err(_) => None,
         };
-        let Some(place) = place else {
+        let Some(folder) = folder else {
             app.link_callers.lock().unwrap().insert(session);
             continue;
         };
-        if !known.contains_key(&place)
-            && let Some((window, _)) = ownership::resolve_session_ownership(app, &place).await
-        {
-            known.insert(place, window.id);
+        let window = app.link_places.lock().await.get(&folder).and_then(|place| place.window);
+        let window = match window {
+            Some(window) => Some(window),
+            None => match ownership::resolve_session_target(app, &folder).await {
+                Some((window, _)) => window.map(|window| window.id),
+                None => continue,
+            },
+        };
+        app.link_places.lock().await.insert(folder, Place { window, worked: Instant::now() });
+    }
+    let windows: HashMap<uuid::Uuid, Option<String>> = {
+        let inner = app.inner.lock().unwrap();
+        let root = |window: &crate::Workspace| window.location["directory"].as_str().map(str::to_owned);
+        inner.workspaces.iter().map(|window| (window.id, root(window))).collect()
+    };
+    let mut known = app.link_places.lock().await;
+    for (folder, place) in std::mem::take(&mut *known) {
+        let open = place.window.is_none_or(|window| windows.contains_key(&window));
+        if open && tokio::fs::try_exists(&folder).await.unwrap_or(false) {
+            known.insert(folder, place);
         }
     }
-    known.keys().cloned().chain(windows.into_values().flatten()).collect()
+    windows
 }
 
 async fn serve(app: Shared, server: Arc<Server>, directory: String, ready: Arc<AtomicBool>, stop: CancellationToken) {
     let mut delay = *RETRY.start();
     let mut last = String::new();
+    let slots = Arc::new(Semaphore::new(server.at_once));
     loop {
         // Linking a directory loads it in OpenCode, which would hold a worktree that is being deleted.
         let checkout = fence::checkout_root(&app.scope, std::path::Path::new(&directory));
@@ -163,7 +207,7 @@ async fn serve(app: Shared, server: Arc<Server>, directory: String, ready: Arc<A
             };
             let ended = match connected {
                 Ok(socket) => tokio::select! {
-                    ended = answer(&app, &server, socket, &ready, &stop) => ended,
+                    ended = answer(&app, &server, socket, &ready, &stop, &slots) => ended,
                     // The next connection goes to the OpenCode that replaced it.
                     _ = app.native.wait_retired(&endpoint) => Ok(()),
                 },
@@ -208,7 +252,8 @@ async fn connect(endpoint: &Endpoint, directory: &str, name: &str) -> Result<Soc
     }
 }
 
-type Done = (Value, CancellationToken, Value);
+/// The number of a started call, its MCP id, its cancellation and its result.
+type Done = (u64, Value, CancellationToken, Value);
 type Received = Option<Result<Message, tokio_tungstenite::tungstenite::Error>>;
 
 /// The `tools/call` requests of one socket.
@@ -216,51 +261,57 @@ type Received = Option<Result<Message, tokio_tungstenite::tungstenite::Error>>;
 struct Calls {
     waiting: VecDeque<(Value, Value)>,
     running: FuturesUnordered<BoxFuture<'static, Done>>,
-    cancels: Vec<(Value, CancellationToken)>,
+    /// By number: a client can give two calls one id.
+    cancels: Vec<(u64, Value, CancellationToken)>,
+    started: u64,
 }
 
 impl Calls {
-    fn start(&mut self, app: &Shared, server: &Server) {
-        while self.running.len() < server.at_once
-            && let Some((id, params)) = self.waiting.pop_front()
-        {
-            let cancel = CancellationToken::new();
-            self.cancels.push((id.clone(), cancel.clone()));
-            let call = (server.call)(app.clone(), params, cancel.clone());
-            self.running.push(Box::pin(async move { (id, cancel, call.await) }));
-        }
+    /// Starts the next waiting call, which keeps `slot` until it ends.
+    fn start(&mut self, app: &Shared, server: &Server, slot: OwnedSemaphorePermit) {
+        let Some((id, params)) = self.waiting.pop_front() else { return };
+        self.started += 1;
+        let (number, cancel) = (self.started, CancellationToken::new());
+        self.cancels.push((number, id.clone(), cancel.clone()));
+        let call = (server.call)(app.clone(), params, cancel.clone());
+        self.running.push(Box::pin(async move {
+            let result = call.await;
+            drop(slot);
+            (number, id, cancel, result)
+        }));
     }
 
     fn cancel(&mut self, gone: &Value) {
         self.waiting.retain(|(id, _)| id != gone);
-        self.cancels.iter().filter(|(id, _)| id == gone).for_each(|(_, cancel)| cancel.cancel());
+        self.cancels.iter().filter(|(_, id, _)| id == gone).for_each(|(_, _, cancel)| cancel.cancel());
     }
 
     /// Answers a finished call, unless it was cancelled.
-    async fn reply(&mut self, socket: &mut Socket, (id, cancel, result): Done) -> Result<(), String> {
-        self.cancels.retain(|(other, _)| *other != id);
+    async fn reply(&mut self, socket: &mut Socket, (number, id, cancel, result): Done) -> Result<(), String> {
+        self.cancels.retain(|(other, _, _)| *other != number);
         if cancel.is_cancelled() {
             return Ok(());
         }
         send(socket, &id, json!({ "result": result })).await
     }
 
-    /// What started always finishes. A link closed on purpose also answers it, and says what never ran.
-    async fn finish(mut self, mut socket: Socket, closing: bool) {
-        if closing {
-            for (id, _) in std::mem::take(&mut self.waiting) {
-                let not_run = refusal("Not run: CodeNomad closed its tools");
-                let _ = send(&mut socket, &id, json!({ "result": not_run })).await;
+    /// For a link closed on purpose: says what never ran, and answers what did.
+    async fn close(mut self, mut socket: Socket) {
+        let not_run = json!({ "result": refusal("Not run: CodeNomad closed its tools") });
+        let waiting = std::mem::take(&mut self.waiting);
+        // One deadline for all: a server that stopped reading must not hold them.
+        let _ = tokio::time::timeout(CLOSE, async {
+            for (id, _) in waiting {
+                if send(&mut socket, &id, not_run.clone()).await.is_err() {
+                    break;
+                }
             }
-        }
+        })
+        .await;
         while let Some(done) = self.running.next().await {
-            if closing {
-                let _ = self.reply(&mut socket, done).await;
-            }
+            let _ = self.reply(&mut socket, done).await;
         }
-        if closing {
-            let _ = tokio::time::timeout(CLOSE, socket.close(None)).await;
-        }
+        let _ = tokio::time::timeout(CLOSE, socket.close(None)).await;
     }
 }
 
@@ -285,10 +336,10 @@ async fn answer(
     mut socket: Socket,
     ready: &AtomicBool,
     stop: &CancellationToken,
+    slots: &Arc<Semaphore>,
 ) -> Result<(), String> {
     let mut calls = Calls::default();
     let ended = loop {
-        calls.start(app, server);
         let message = tokio::select! {
             biased;
             _ = stop.cancelled() => break Ok(()),
@@ -298,7 +349,12 @@ async fn answer(
                 }
                 continue;
             }
-            message = socket.next(), if calls.waiting.len() < WAITING => message,
+            // The calls a lost socket left running keep their slots: the next ones wait for them.
+            Ok(slot) = slots.clone().acquire_owned(), if !calls.waiting.is_empty() => {
+                calls.start(app, server, slot);
+                continue;
+            }
+            message = socket.next() => message,
         };
         let text = match read(message) {
             Ok(Some(text)) => text,
@@ -315,20 +371,29 @@ async fn answer(
             }
             continue;
         }
-        if method == "tools/call" {
-            calls.waiting.push_back((id, request["params"].take()));
-            continue;
-        }
-        if let Err(err) = send(&mut socket, &id, respond(server, &method, &request["params"])).await {
+        let reply = match method.as_str() {
+            "tools/call" if calls.waiting.len() < WAITING => {
+                calls.waiting.push_back((id, request["params"].take()));
+                continue;
+            }
+            // The socket is always read: a cancellation, a ping or a close must be seen.
+            "tools/call" => json!({ "result": refusal("Not run: too many calls are waiting") }),
+            _ => respond(server, &method, &request["params"]),
+        };
+        if let Err(err) = send(&mut socket, &id, reply).await {
             break Err(err);
         }
         if method == "tools/list" {
             ready.store(true, Ordering::Release);
         }
     };
-    let closing = stop.is_cancelled();
-    calls.finish(socket, closing).await;
-    if closing { Ok(()) } else { ended }
+    if stop.is_cancelled() {
+        calls.close(socket).await;
+        return Ok(());
+    }
+    // What started still finishes, without delaying the next connection.
+    tokio::spawn(calls.running.collect::<Vec<_>>());
+    ended
 }
 
 async fn send(socket: &mut Socket, id: &Value, mut reply: Value) -> Result<(), String> {

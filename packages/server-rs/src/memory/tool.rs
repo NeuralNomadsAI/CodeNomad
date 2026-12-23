@@ -8,6 +8,7 @@ use super::service::{self, Target};
 use crate::Shared;
 
 const DEFINITION: &str = include_str!("../../../opencode-plugins/src/memory/tool.json");
+/// Both and the words below: keep in step with `opencode/memory/desktop-plugin.ts`.
 const MAX_RESULT: usize = 512 * 1024;
 
 pub fn definition() -> Value {

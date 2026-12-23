@@ -17,7 +17,7 @@ mod text;
 mod tool;
 mod yaml;
 
-pub(crate) use lock::confirmed_absent;
+pub(crate) use lock::{confirmed_absent, started_after};
 pub(crate) use routes::{KEY as INSTRUCTION_KEY, SyncState, sync_with_enabled};
 pub use routes::{bridge, lease_requested};
 pub(crate) use service::enabled;

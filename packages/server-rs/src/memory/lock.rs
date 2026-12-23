@@ -123,6 +123,30 @@ pub(crate) fn confirmed_absent(pid: i64) -> bool {
     }
 }
 
+/// Whether the process that holds `pid` is known to have started after `unix_ms`, a minute aside for a corrected
+/// clock. Windows and Linux tell.
+pub(crate) fn started_after(pid: i64, unix_ms: u64) -> bool {
+    let State::Live(identity) = lookup(pid) else { return false };
+    started_ms(&identity).is_some_and(|started| started > unix_ms.saturating_add(60_000))
+}
+
+fn started_ms(identity: &str) -> Option<u64> {
+    if let Some(ticks) = identity.strip_prefix("win32:") {
+        // .NET ticks of 100 ns; this many at the Unix epoch.
+        return Some(ticks.parse::<u64>().ok()?.checked_sub(621_355_968_000_000_000)? / 10_000);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(since_boot) = identity.strip_prefix("linux:") {
+        let ticks: u64 = since_boot.rsplit(':').next()?.parse().ok()?;
+        let stat = fs::read_to_string("/proc/stat").ok()?;
+        let boot: u64 = stat.lines().find_map(|line| line.strip_prefix("btime "))?.trim().parse().ok()?;
+        // SAFETY: sysconf only reads a constant of the system.
+        let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok().filter(|n| *n > 0)?;
+        return Some((boot + ticks / per_second) * 1000);
+    }
+    None
+}
+
 fn self_state() -> &'static str {
     static SELF: OnceLock<String> = OnceLock::new();
     SELF.get_or_init(|| match lookup(std::process::id() as i64) {
