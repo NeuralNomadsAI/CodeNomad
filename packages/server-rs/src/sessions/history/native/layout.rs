@@ -254,19 +254,25 @@ pub(super) fn non_assistant_entry(id: String, seq: i64, kind: String) -> Outline
     }
 }
 
+/// The message types the reader knows.
+pub(super) fn message_type(kind: &str) -> Option<&'static str> {
+    [
+        "user",
+        "assistant",
+        "system",
+        "synthetic",
+        "skill",
+        "shell",
+        "compaction",
+        "idle",
+        "agent-switched",
+        "model-switched",
+        "location-switched",
+    ]
+    .into_iter()
+    .find(|known| *known == kind)
+}
+
 pub(super) fn valid_message_type(kind: &str) -> bool {
-    matches!(
-        kind,
-        "user"
-            | "assistant"
-            | "system"
-            | "synthetic"
-            | "skill"
-            | "shell"
-            | "compaction"
-            | "idle"
-            | "agent-switched"
-            | "model-switched"
-            | "location-switched"
-    )
+    message_type(kind).is_some()
 }

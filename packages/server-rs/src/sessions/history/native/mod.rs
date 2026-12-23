@@ -6,6 +6,9 @@ pub(crate) mod binding;
 pub(crate) mod layout;
 pub(crate) mod media;
 pub(crate) mod media_stream;
+mod outline_cache;
+#[cfg(test)]
+mod outline_cache_tests;
 pub(crate) mod parse;
 pub(crate) mod parse_fields;
 pub(crate) mod preview;
@@ -33,7 +36,7 @@ use binding::{
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
-use project::{ReadError, read_outline_in_tx};
+use project::{ReadError, read_outline_held};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -431,22 +434,24 @@ pub(super) async fn execute(
 
     let native_conn = app.native.clone();
     let endpoint_arc = Arc::clone(endpoint);
-    let path_for_worker = plan.canonical_path.clone();
     let blobs_dir = plan.blobs_dir;
-    let expected_file_id = plan.file_id.clone();
     let witness = plan.witness;
     let head_witness = plan.head_witness;
     let label = plan.req.label();
     let req = plan.req;
+    let source = outline_cache::Source {
+        endpoint: plan.endpoint_key.clone(),
+        path: plan.canonical_path.clone(),
+        file_id: plan.file_id.clone(),
+    };
 
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn_blocking(move || {
         let result = run_blocking(
             &native_conn,
             &endpoint_arc,
-            &path_for_worker,
+            source,
             blobs_dir.as_deref(),
-            &expected_file_id,
             &witness,
             head_witness.as_ref(),
             &req,
@@ -482,6 +487,7 @@ pub(super) async fn execute(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .invalidate(&plan.endpoint_key, &plan.canonical_path);
+            outline_cache::forget(&plan.endpoint_key, &plan.canonical_path);
             record_fallback(&plan.endpoint_key, label, cause);
             NativeOutcome::Fallback { mem }
         }
@@ -501,6 +507,7 @@ pub(super) fn confirm_after_read(
     if !check_after_updated(db_time_updated, newest_session) {
         cache.invalidate(&ticket.endpoint_key, &ticket.canonical_path);
         drop(cache);
+        outline_cache::forget(&ticket.endpoint_key, &ticket.canonical_path);
         log_fallback_once(generation, action, "session_after_bound_mismatch");
         return false;
     }
@@ -519,9 +526,8 @@ enum BlockingError {
 fn run_blocking(
     native_conn: &crate::opencode::Native,
     endpoint: &Arc<crate::opencode::Endpoint>,
-    path: &Path,
+    source: outline_cache::Source,
     blobs_dir: Option<&Path>,
-    expected_file_id: &FileIdentity,
     witness: &SessionWitness,
     head_witness: Option<&MessageHeadWitness>,
     req: &NativeRequest,
@@ -538,9 +544,10 @@ fn run_blocking(
     {
         return Err(BlockingError::Fallback("daemon_not_alive"));
     }
-    let conn = open_readonly(path).map_err(|_| BlockingError::Fallback("sqlite_open_error"))?;
-    let current_id = FileIdentity::read(path).map_err(|_| BlockingError::Fallback("file_identity_post_open"))?;
-    if &current_id != expected_file_id {
+    let conn = open_readonly(&source.path).map_err(|_| BlockingError::Fallback("sqlite_open_error"))?;
+    let current_id =
+        FileIdentity::read(&source.path).map_err(|_| BlockingError::Fallback("file_identity_post_open"))?;
+    if current_id != source.file_id {
         return Err(BlockingError::Fallback("file_identity_changed"));
     }
 
@@ -557,7 +564,7 @@ fn run_blocking(
             BlockingError::Fallback("sqlite_begin_error")
         })
     } else {
-        let res = run_in_tx(&conn, blobs_dir, witness, head_witness, req, &|| cancel.is_cancelled());
+        let res = run_in_tx(&conn, source, blobs_dir, witness, head_witness, req, &|| cancel.is_cancelled());
         let _ = conn.execute_batch("ROLLBACK");
         res
     };
@@ -569,6 +576,7 @@ fn run_blocking(
 
 fn run_in_tx(
     conn: &rusqlite::Connection,
+    source: outline_cache::Source,
     blobs_dir: Option<&Path>,
     witness: &SessionWitness,
     head_witness: Option<&MessageHeadWitness>,
@@ -612,7 +620,10 @@ fn run_in_tx(
 
     let bytes = match req {
         NativeRequest::Outline(r) => {
-            let result = read_outline_in_tx(conn, r, boundary.as_deref(), split, cancelled).map_err(map_read_err)?;
+            let result = outline_cache::with_held(source, &r.session_id, r.mode, |held| {
+                read_outline_held(conn, r, boundary.as_deref(), split, held, cancelled)
+            })
+            .map_err(map_read_err)?;
             if cancelled() {
                 return Err(BlockingError::Cancelled);
             }
