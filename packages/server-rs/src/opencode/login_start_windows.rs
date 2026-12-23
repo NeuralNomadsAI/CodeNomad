@@ -288,8 +288,12 @@ fn task_for(spec: Spec, sid: &str, launcher: &Path, home: &Path, launch: &Launch
     if !sid_pattern.is_match(sid) || !sid.is_ascii() {
         return Err(Failure::Failed);
     }
+    let words = task_words(spec, launch);
+    if words.iter().any(|word| word.chars().any(char::is_control)) {
+        return Err(Failure::Failed);
+    }
     let xml = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let args = task_words(spec, launch).iter().map(|word| argument(word)).collect::<Vec<_>>().join(" ");
+    let args = words.iter().map(|word| argument(word)).collect::<Vec<_>>().join(" ");
     let launcher = xml(&launcher.to_string_lossy());
     let home = xml(&home.to_string_lossy());
     let args = xml(&args);
@@ -354,6 +358,8 @@ fn task_is_user_scoped_and_does_not_interpret_the_command() {
         expected["windows"].as_str().unwrap()
     );
     assert!(task_for(super::OPENCODE_SPEC, "not-a-sid", Path::new("x"), Path::new("y"), &launch,).is_err());
+    let broken = Launch { command: "C:\\a\nb.exe".into(), args: Vec::new() };
+    assert!(task_for(super::OPENCODE_SPEC, "S-1-5-21-1234", Path::new("x"), Path::new("y"), &broken).is_err());
     assert_eq!(literal("a'’b"), "'a''’’b'");
 }
 

@@ -52,6 +52,7 @@ fn is_serve_command_matches_only_serve_invocations() {
     assert!(!is_serve_command(&args(&["-v"])));
     assert!(!is_serve_command(&args(&["serve", "--upgrade"])));
     assert!(!is_serve_command(&args(&["serve", "--upgrade=preview"])));
+    assert!(!is_serve_command(&args(&["--remove-login-entry", "/tmp/folder"])));
 }
 
 #[test]

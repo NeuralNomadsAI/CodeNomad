@@ -1,7 +1,7 @@
 //! Graceful desktop daemon shutdown and owned login-start cleanup for Windows install/uninstall.
 //!
-//! Never touches OpenCode (`opencode.exe`) or any Scheduled Task whose description does not match
-//! CodeNomad's own login-start definitions.
+//! Never touches OpenCode (`opencode.exe`), a Scheduled Task whose description does not match
+//! CodeNomad's own login-start definitions, or another installation's server task.
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
@@ -11,6 +11,10 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
+
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::UI::Shell::CommandLineToArgvW;
+use windows::core::PCWSTR;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -71,62 +75,163 @@ pub(crate) fn request_graceful_shutdown(running_pids: &[u32]) {
     }
 }
 
-/// Stops the resident supervised server login launchers before force-terminating a stubborn
-/// `codenomad-rs.exe` under an install root so they cannot respawn the server during a folder swap.
-pub(crate) fn stop_server_login_launcher() {
-    for launcher in launchers(&SERVER_LOGIN_SPEC) {
-        if launcher.is_file() {
-            let _ = crate::process::close_executable(&launcher, Duration::from_secs(2));
-        }
+/// Stops the login launchers supervising the server installed under `root` before a stubborn
+/// `codenomad-rs.exe` is force-terminated, so they cannot respawn it during a folder swap. When the
+/// Scheduled Tasks cannot be read, no launcher is stopped: whose they are is unknown.
+pub(crate) fn stop_server_login_launcher(root: &Path) {
+    for task in owned_server_tasks(root) {
+        close_launcher(&SERVER_LOGIN_SPEC, &task);
     }
 }
 
-/// The launcher of `spec` and, beside it, one `<name>-<folder>.exe` per other configuration folder.
-fn launchers(spec: &LoginSpec) -> Vec<PathBuf> {
-    launcher_path(spec).map_or_else(Vec::new, |launcher| launchers_beside(&launcher))
-}
-
-fn launchers_beside(launcher: &Path) -> Vec<PathBuf> {
-    let mut found = vec![launcher.to_path_buf()];
-    let named = launcher
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .map(|stem| format!("{stem}-"));
-    if let Some(named) = named
-        && let Some(entries) = launcher
-            .parent()
-            .and_then(|dir| std::fs::read_dir(dir).ok())
-    {
-        found.extend(entries.flatten().map(|entry| entry.path()).filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&named) && name.ends_with(".exe"))
-        }));
-    }
-    found
-}
-
-/// Removes CodeNomad's owned Windows login-start Scheduled Tasks and helper launchers during
-/// uninstall, never touching foreign tasks or OpenCode itself.
-pub(crate) fn remove_owned_login_tasks() -> Vec<String> {
+/// Removes the Windows login-start Scheduled Tasks and helper launchers during uninstall: the server
+/// ones that start the install at `root`, and the OpenCode one. Never touches foreign tasks or
+/// OpenCode itself.
+pub(crate) fn remove_owned_login_tasks(root: &Path) -> Vec<String> {
     let mut done = Vec::new();
-    for spec in [&SERVER_LOGIN_SPEC, &OPENCODE_LOGIN_SPEC] {
-        let launchers = launchers(spec);
-        for launcher in &launchers {
-            if launcher.is_file() {
-                let _ = crate::process::close_executable(launcher, Duration::from_secs(2));
-            }
+    for task in owned_server_tasks(root) {
+        let launcher = close_launcher(&SERVER_LOGIN_SPEC, &task);
+        // The name passed `owned_server_task`: nothing in it to quote, and no wildcard.
+        if powershell(&format!(
+            "Unregister-ScheduledTask -TaskPath '\\' -TaskName '{task}' -Confirm:$false"
+        ))
+        .is_none()
+        {
+            continue;
         }
-        if remove_scheduled_task_if_owned(spec.task_name, spec.description) {
-            done.push(format!("removed scheduled task {}", spec.task_name));
+        done.push(format!("removed scheduled task {task}"));
+        if let Some(launcher) = launcher
+            && remove_launcher_in(&launcher)
+        {
+            done.push(format!("removed {}", launcher.display()));
         }
-        for launcher in &launchers {
-            if remove_launcher_in(launcher) {
-                done.push(format!("removed {}", launcher.display()));
-            }
-        }
+    }
+    let spec = &OPENCODE_LOGIN_SPEC;
+    let launcher = close_launcher(spec, spec.task_name);
+    if remove_scheduled_task_if_owned(spec.task_name, spec.description) {
+        done.push(format!("removed scheduled task {}", spec.task_name));
+    }
+    if let Some(launcher) = launcher
+        && remove_launcher_in(&launcher)
+    {
+        done.push(format!("removed {}", launcher.display()));
     }
     done
+}
+
+/// Closes the launcher of `task`, one of `spec`'s, and returns its path.
+fn close_launcher(spec: &LoginSpec, task: &str) -> Option<PathBuf> {
+    let suffix = task.strip_prefix(spec.task_name)?;
+    let launcher = launcher_path(spec)?;
+    let stem = launcher.file_stem()?.to_str()?;
+    let launcher = launcher.with_file_name(format!("{stem}{suffix}.exe"));
+    if launcher.is_file() {
+        let _ = crate::process::close_executable(&launcher, Duration::from_secs(2));
+    }
+    Some(launcher)
+}
+
+/// The names of the server login tasks that start the install at `root`.
+fn owned_server_tasks(root: &Path) -> Vec<String> {
+    // The arguments travel as hexadecimal UTF-8, whatever the console's code page.
+    let script = format!(
+        "try {{ $all=Get-ScheduledTask -TaskPath '\\' -TaskName '{}*' -ErrorAction Stop }} \
+         catch {{ exit 0 }};\
+         foreach ($t in $all) {{ $a=''; \
+           if ($t.Actions -and $t.Actions.Count -gt 0) {{ $a=[string]$t.Actions[0].Arguments }}; \
+           $hex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($a)).Replace('-',''); \
+           Write-Output ($hex + ' ' + $t.TaskName + [char]9 + $t.Description) }}",
+        SERVER_LOGIN_SPEC.task_name
+    );
+    powershell(&script)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (hex, rest) = line.split_once(' ')?;
+            let (name, description) = rest.split_once('\t')?;
+            let arguments = decode_hex(hex)?;
+            owned_server_task(name, description, &arguments, root).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+fn decode_hex(hex: &str) -> Option<String> {
+    let bytes = hex
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Whether this task is a server login entry of the install at `root`: CodeNomad's name, alone or
+/// with a configuration folder's 16 lowercase hexadecimal digits, its description, and a launcher
+/// command that starts a program under `root`.
+fn owned_server_task(name: &str, description: &str, arguments: &str, root: &Path) -> bool {
+    let named = name
+        .strip_prefix(SERVER_LOGIN_SPEC.task_name)
+        .is_some_and(|rest| {
+            rest.is_empty()
+                || rest.strip_prefix('-').is_some_and(|hex| {
+                    hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+        });
+    let prefix = format!(
+        "{}\\",
+        crate::root::real_plain(root)
+            .trim_end_matches('\\')
+            .to_lowercase()
+    );
+    named
+        && description == SERVER_LOGIN_SPEC.description
+        && launched_program(arguments).is_some_and(|program| {
+            crate::root::real_plain(&program)
+                .to_lowercase()
+                .starts_with(&prefix)
+        })
+}
+
+/// The program in a launcher's arguments: `[--supervise [--env NAME=VALUE]...] -- program ...`.
+fn launched_program(arguments: &str) -> Option<PathBuf> {
+    let mut words = split_arguments(arguments)?.into_iter();
+    let mut word = words.next()?;
+    if word == "--supervise" {
+        word = words.next()?;
+        while word == "--env" {
+            words.next()?;
+            word = words.next()?;
+        }
+    }
+    if word != "--" {
+        return None;
+    }
+    let program = PathBuf::from(words.next()?);
+    program.is_absolute().then_some(program)
+}
+
+/// Splits a command line's arguments as Windows does for the launcher.
+fn split_arguments(arguments: &str) -> Option<Vec<String>> {
+    // The program name Windows reads first follows other quoting rules: give it a plain one.
+    let line: Vec<u16> = format!("launcher {arguments}")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut count = 0;
+    // SAFETY: a terminated string that outlives the call.
+    let words = unsafe { CommandLineToArgvW(PCWSTR(line.as_ptr()), &mut count) };
+    if words.is_null() {
+        return None;
+    }
+    // SAFETY: Windows returned `count` terminated strings in one block, freed once, after use.
+    unsafe {
+        let result = std::slice::from_raw_parts(words, usize::try_from(count).unwrap_or(0))
+            .iter()
+            .skip(1)
+            .map(|word| word.to_string().ok())
+            .collect();
+        LocalFree(Some(HLOCAL(words.cast())));
+        result
+    }
 }
 
 fn candidate_data_dirs() -> Vec<PathBuf> {
@@ -210,6 +315,19 @@ fn remove_launcher_in(launcher: &Path) -> bool {
 }
 
 fn remove_scheduled_task_if_owned(task_name: &str, description: &str) -> bool {
+    let script = format!(
+        "try {{ $all=Get-ScheduledTask -TaskPath '\\' -TaskName '{task_name}*' -ErrorAction Stop }} \
+         catch {{ exit 0 }};\
+         foreach ($t in $all) {{ if ($t.Description -ceq '{description}') {{ \
+           Unregister-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName -Confirm:$false; \
+           Write-Output 'removed' \
+         }} }}"
+    );
+    powershell(&script).is_some_and(|out| out.contains("removed"))
+}
+
+/// Runs `script` with the ScheduledTasks module; its output, or `None` when it failed.
+fn powershell(script: &str) -> Option<String> {
     let system =
         std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
     let root = system.join(r"System32\WindowsPowerShell\v1.0");
@@ -218,16 +336,8 @@ fn remove_scheduled_task_if_owned(task_name: &str, description: &str) -> bool {
     let module = modules.join(r"ScheduledTasks\ScheduledTasks.psd1");
     let script = format!(
         "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';\
-         Import-Module '{}';\
-         try {{ $all=Get-ScheduledTask -TaskPath '\\' -TaskName '{}*' -ErrorAction Stop }} \
-         catch {{ exit 0 }};\
-         foreach ($t in $all) {{ if ($t.Description -ceq '{}') {{ \
-           Unregister-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName -Confirm:$false; \
-           Write-Output 'removed' \
-         }} }}",
-        module.to_string_lossy().replace('\'', "''"),
-        task_name,
-        description
+         Import-Module '{}';{script}",
+        module.to_string_lossy().replace('\'', "''")
     );
     let output = Command::new(powershell)
         .env("PSModulePath", &modules)
@@ -244,10 +354,12 @@ fn remove_scheduled_task_if_owned(task_name: &str, description: &str) -> bool {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    output.ok().is_some_and(|out| {
-        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("removed")
-    })
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn read_runtime_record(data_dir: &Path) -> Option<RuntimeRecord> {
@@ -530,20 +642,40 @@ mod tests {
     }
 
     #[test]
-    fn launchers_of_other_folders_are_found_beside_the_default_one() {
-        let dir = std::env::temp_dir().join(format!("codenomad-win-named-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let launcher = dir.join("server-login-launcher.exe");
-        let named = dir.join("server-login-launcher-0123456789abcdef.exe");
-        for file in [
-            &launcher,
-            &named,
-            &dir.join("server-login-launcher.exe.old.1"),
+    fn only_the_server_tasks_that_start_this_install_are_owned() {
+        let root = Path::new(r"C:\Users\Élodie Test\Programs\CodeNomad");
+        let own =
+            r#"--supervise -- "C:\Users\Élodie Test\Programs\CodeNomad\codenomad-rs.exe" serve"#;
+        let named = r#"--supervise --env "CLI_CONFIG=D:\a b\config.yaml" -- "c:\users\élodie test\programs\codenomad\codenomad-rs.exe" serve"#;
+        let other = r#"--supervise -- "D:\Portable\codenomad-rs.exe" serve"#;
+        let sibling =
+            r#"--supervise -- "C:\Users\Élodie Test\Programs\CodeNomad 2\codenomad-rs.exe" serve"#;
+        let task = "CodeNomad-Server-Login";
+        let folder = "CodeNomad-Server-Login-0123456789abcdef";
+        let owned = |name: &str, arguments: &str| {
+            owned_server_task(name, SERVER_LOGIN_SPEC.description, arguments, root)
+        };
+        assert!(owned(task, own));
+        assert!(owned(folder, named));
+        assert!(!owned(task, other));
+        assert!(!owned(task, sibling));
+        for unreadable in [
+            "",
+            "--supervise --",
+            r#"--supervise -- relative.exe"#,
+            "--env x",
         ] {
-            std::fs::write(file, b"exe").unwrap();
+            assert!(!owned(task, unreadable), "{unreadable}");
         }
-        assert_eq!(launchers_beside(&launcher), [launcher, named]);
-        let _ = std::fs::remove_dir_all(&dir);
+        for unrelated in [
+            "CodeNomad-Server-Login-Test",
+            "CodeNomad-Server-Login-0123456789ABCDEF",
+            "CodeNomad-Server-Login2",
+            "CodeNomad-OpenCode-Login",
+        ] {
+            assert!(!owned(unrelated, own), "{unrelated}");
+        }
+        assert!(!owned_server_task(task, "foreign", own, root));
     }
 
     #[test]

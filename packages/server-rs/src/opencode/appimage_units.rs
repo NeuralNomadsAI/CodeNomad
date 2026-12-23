@@ -72,31 +72,35 @@ pub fn parse_owned_unit_exe(text: &str) -> Option<PathBuf> {
 }
 
 /// The copies the server units start: `unit_file` is the default configuration folder's, and each other
-/// folder has its own beside it. `None` when one of them cannot be read or parsed (abort cleanup).
+/// folder has its own beside it. `None` when one of them cannot be read or parsed (abort cleanup); a
+/// readable file beside the default one without our description is not one of them.
 pub fn read_unit_protected_exes(unit_file: Option<&Path>) -> Option<Vec<PathBuf>> {
     let Some(unit_file) = unit_file else { return Some(Vec::new()) };
     let named = format!("{}-", unit_file.file_stem()?.to_str()?);
-    let mut units = vec![unit_file.to_path_buf()];
+    let mut exes = read_unit_exe(unit_file, false)?;
     match fs::read_dir(unit_file.parent()?) {
         Ok(entries) => {
             for entry in entries {
                 let entry = entry.ok()?;
-                if entry.file_name().to_str().is_some_and(|n| n.starts_with(&named) && n.ends_with(".service")) {
-                    units.push(entry.path());
+                let name = entry.file_name();
+                let suffix = name.to_str().and_then(|n| n.strip_prefix(&named)?.strip_suffix(".service"));
+                if suffix.is_some_and(is_folder_suffix) {
+                    exes.extend(read_unit_exe(&entry.path(), true)?);
                 }
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return None,
     }
-    let mut exes = Vec::new();
-    for unit in units {
-        exes.extend(read_unit_exe(&unit)?);
-    }
     Some(exes)
 }
 
-fn read_unit_exe(unit_file: &Path) -> Option<Vec<PathBuf>> {
+/// A configuration folder's suffix in its entry's names: 16 lowercase hexadecimal digits.
+fn is_folder_suffix(suffix: &str) -> bool {
+    suffix.len() == 16 && suffix.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn read_unit_exe(unit_file: &Path, skip_foreign: bool) -> Option<Vec<PathBuf>> {
     let meta = match fs::symlink_metadata(unit_file) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
@@ -106,5 +110,8 @@ fn read_unit_exe(unit_file: &Path) -> Option<Vec<PathBuf>> {
         return None;
     }
     let text = fs::read_to_string(unit_file).ok()?;
+    if skip_foreign && !text.contains(SERVER_UNIT_DESCRIPTION) {
+        return Some(Vec::new());
+    }
     parse_owned_unit_exe(&text).map(|exe| canonical_path_variants(&exe))
 }

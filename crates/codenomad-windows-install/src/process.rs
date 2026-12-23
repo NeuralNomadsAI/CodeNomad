@@ -148,17 +148,22 @@ pub fn running_under(root: &Path) -> Vec<u32> {
 /// windows), requests graceful shutdown for any matching desktop daemon via its verified loopback
 /// `runtime.json`, and ends those still running after `grace`. True once none runs.
 pub fn close_running(root: &Path, grace: Duration) -> bool {
-    close_matching(|| under(root), grace, true)
+    close_matching(|| under(root), grace, Some(root))
 }
 
 /// Asks every process running the exact executable `exe` to close, leaving sibling processes in
 /// the same folder (such as `opencode-bun`) untouched.
 pub fn close_executable(exe: &Path, grace: Duration) -> bool {
     let target = crate::root::real_plain(exe).to_lowercase();
-    close_matching(|| matching(|program| program == target), grace, false)
+    close_matching(|| matching(|program| program == target), grace, None)
 }
 
-fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration, graceful_daemon: bool) -> bool {
+/// `daemon_root` is the install whose desktop daemon is among the processes, asked to shut down.
+fn close_matching(
+    find: impl Fn() -> Vec<Running>,
+    grace: Duration,
+    daemon_root: Option<&Path>,
+) -> bool {
     let running = find();
     if running.is_empty() {
         return true;
@@ -168,7 +173,7 @@ fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration, graceful_dae
         // SAFETY: posts a message to a window; a window that went meanwhile just fails the call.
         _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
-    if graceful_daemon {
+    if daemon_root.is_some() {
         crate::daemon::request_graceful_shutdown(&pids);
     }
     let deadline = Instant::now() + grace;
@@ -177,7 +182,7 @@ fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration, graceful_dae
         if !process.exited(deadline.saturating_duration_since(Instant::now()))
             && let Some(control) = process.control
         {
-            if graceful_daemon
+            if let Some(root) = daemon_root
                 && !stopped_launcher
                 && image(process.query).is_some_and(|program| {
                     Path::new(&program)
@@ -186,7 +191,7 @@ fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration, graceful_dae
                         .is_some_and(|n| n.eq_ignore_ascii_case(crate::daemon::SERVER_EXE))
                 })
             {
-                crate::daemon::stop_server_login_launcher();
+                crate::daemon::stop_server_login_launcher(root);
                 stopped_launcher = true;
             }
             // SAFETY: ends the process held open since its program was checked.

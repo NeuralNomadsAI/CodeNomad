@@ -288,6 +288,15 @@ fn cleanup_respects_unit_referenced_version_running_servers_and_foreign_files() 
     assert!(v2_dir.is_dir(), "another folder's version must survive cleanup");
     fs::remove_file(&other_unit).unwrap();
 
+    // A folder's unit that cannot be parsed stops the cleanup; other files named alike do not.
+    fs::write(root.join("missing-backup.service"), "garbage").unwrap();
+    fs::write(root.join("missing-0123456789abcdef.service"), "[Unit]\nDescription=other\n").unwrap();
+    let broken = root.join("missing-fedcba9876543210.service");
+    fs::write(&broken, format!("[Unit]\n{SERVER_UNIT_DESCRIPTION}")).unwrap();
+    cleanup_unused_locked_with(&guard.base, Some(&root.join("missing.service")), None, |_| false).unwrap();
+    assert!(v2_dir.is_dir(), "an unparsed unit of ours must stop the cleanup");
+    fs::remove_file(&broken).unwrap();
+
     // Cleanup with no unit file removes all idle versions and legacy binary, keeping foreign files.
     let missing_unit = root.join("missing.service");
     cleanup_unused_locked_with(&guard.base, Some(&missing_unit), None, |_| false).unwrap();

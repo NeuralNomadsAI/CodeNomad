@@ -19,7 +19,12 @@ fn server_spec(location: &Location, default: &Location, var: impl Fn(&str) -> Op
     let set = |name: &str| var(name).filter(|value| !value.is_empty());
     // What a login-started server needs to run like this one. None of it is a secret.
     let mut env: Vec<(&'static str, &'static str)> = Vec::new();
-    if set("CLI_CONFIG").is_some() || location.config != default.config {
+    // The desktop sets `CLI_CONFIG` for the default file too: only another file has to be passed.
+    let file = |location: &Location| {
+        let name = location.config.file_name().unwrap_or_default().to_string_lossy();
+        (identity(&location.base), Style::host().fold(&name))
+    };
+    if file(location) != file(default) {
         env.push(("CLI_CONFIG", leak(location.config.to_str()?.to_owned())));
     }
     // The desktop's profile identity: it selects where this server keeps its Desktop Voice choices.
@@ -50,6 +55,8 @@ pub(super) fn for_folder(spec: Spec, folder: &Path, default: &Path) -> Spec {
 
 /// The canonical folder, case-folded on Windows. A deleted folder keeps its identity.
 fn identity(folder: &Path) -> String {
+    // Without its trailing separator; a root keeps its own.
+    let folder = folder.components().as_path();
     let real = canonical_or_ancestor(folder).unwrap_or_else(|| folder.to_path_buf());
     let style = Style::host();
     style.fold(&style.normalize(&real.to_string_lossy()))
@@ -80,7 +87,7 @@ mod tests {
             .unwrap()
         };
 
-        let plain = spec(&default, &[]);
+        let plain = spec(&default, &[("CLI_CONFIG", default.config.to_str().unwrap())]);
         assert_eq!(names(plain), names(SERVER_SPEC));
         assert!(plain.env.is_empty() && plain.is_default_folder());
         // Whatever profile runs it, and whichever file of the folder it reads.
@@ -102,6 +109,7 @@ mod tests {
             let upper = Location::resolve(&custom.config.to_str().unwrap().to_uppercase());
             assert_eq!(names(spec(&upper, &[])), names(own));
         }
+        assert_eq!(identity(Path::new("relative/folder/")), identity(Path::new("relative/folder")));
         // Once its folder is deleted, the same entry is still the one to remove.
         std::fs::remove_dir_all(&custom.base).unwrap();
         assert_eq!(names(for_folder(SERVER_SPEC, &custom.base, &default.base)), names(own));

@@ -163,10 +163,14 @@ fn legacy_owner(spec: Spec) -> Option<platform::Owner> {
 /// Removes the login entry of a configuration folder that was deleted.
 pub(crate) async fn remove_folder_entry(deleted: &std::path::Path) -> bool {
     let spec = folder::for_folder(SERVER_SPEC, deleted, &crate::settings::document::Location::resolve("").base);
-    match host_owner(spec) {
-        Some(owner) if !spec.is_default_folder() => owner.remove().await.is_ok(),
-        _ => true,
+    let Some(owner) = host_owner(spec).filter(|_| !spec.is_default_folder()) else { return true };
+    let stage_guard = acquire_stage_guard_async(appimage_stage::GuardMode::Disable).await;
+    let removed = owner.remove().await.is_ok();
+    // Best effort: without the staging lock the copy stays until a later cleanup.
+    if removed && let Ok(stage_guard) = stage_guard {
+        cleanup_locked_async(stage_guard.as_ref(), None).await;
     }
+    removed
 }
 
 fn server_launch_for(command: &str) -> Launch {
