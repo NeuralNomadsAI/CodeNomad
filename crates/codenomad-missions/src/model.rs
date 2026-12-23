@@ -58,8 +58,18 @@ pub struct Step {
     pub title: String,
     #[serde(default)]
     pub blocked_by: Vec<String>,
+    /// The part of the work this step belongs to. Steps that repeat it share its name and differ by `round`.
+    #[serde(default)]
+    pub stage: Option<String>,
+    /// Which time around the loop, from 1. Parallel steps of one round share it.
+    #[serde(default = "first_round")]
+    pub round: u32,
     #[serde(flatten)]
     pub kind: StepKind,
+}
+
+fn first_round() -> u32 {
+    1
 }
 
 /// Why a pass starts. `cause` names the exact occurrence (a schedule tick, an event), so it launches once.

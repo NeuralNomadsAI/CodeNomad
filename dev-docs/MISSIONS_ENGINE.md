@@ -12,6 +12,7 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 |---|---|
 | Plan revision | Every step change opens one. An earlier revision stays readable. |
 | Step | Stable key, dependencies and a kind: a delegated task or a child Mission. A retired key never comes back. |
+| Stage and round | The part of the work a step belongs to, and which time around the loop it is. Each round adds its own steps, with their own brief and result; parallel steps share a round. |
 | Pass | One execution. Its `cause` names the exact tick or event, which launches once. One pass per Mission can be open. |
 | Attempt | One execution of one step, with the plan revision it followed. Once final, it never changes. |
 | Turn | A message owed to a coordinator, saved before it is sent. |

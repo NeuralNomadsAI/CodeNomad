@@ -6,6 +6,8 @@ fn task(key: &str, blocked_by: &[&str]) -> Step {
         key: key.into(),
         title: key.to_uppercase(),
         blocked_by: blocked_by.iter().map(|k| k.to_string()).collect(),
+        stage: None,
+        round: 1,
         kind: StepKind::Task {
             role: "implementer".into(),
             brief: format!("Do {key}"),
@@ -105,6 +107,26 @@ fn history_survives_later_plan_changes() {
         store.set_step(&mission.id, &task("c", &[]), 13),
         Err(Error::Conflict(_))
     ));
+}
+
+#[test]
+fn each_round_of_a_loop_keeps_its_own_steps() {
+    let mut store = Store::in_memory().unwrap();
+    let mission = store.create(&NewMission::default(), 1).unwrap();
+    let review = |round: u32, blocked_by: &[&str]| Step {
+        stage: Some("review".into()),
+        round,
+        ..task(&format!("review-{round}"), blocked_by)
+    };
+    let steps = [review(1, &[]), review(2, &["review-1"])];
+    for step in &steps {
+        store.set_step(&mission.id, step, 2).unwrap();
+    }
+    assert_eq!(store.plan(&mission.id, 2).unwrap(), steps);
+
+    let bare = r#"{"key":"a","title":"A","kind":"task","role":"implementer","brief":"Do a"}"#;
+    let bare: Step = serde_json::from_str(bare).unwrap();
+    assert_eq!((bare.stage, bare.round), (None, 1));
 }
 
 #[test]
