@@ -2,8 +2,8 @@
 //! message, part, content index and URI digest.
 use super::{
     media::{
-        BlobStorage, DiskBlobRead, DiskBlobStat, MediaError, is_hex64, is_tool_file_ref, read_disk_blob, ref_hash,
-        settled_tool_content, stat_disk_blob,
+        BlobStorage, DiskBlobRead, DiskBlobStat, MediaError, base64_decoded_len, is_hex64, is_tool_file_ref,
+        read_disk_blob, ref_hash, settled_tool_content, stat_disk_blob,
     },
     project::ReadError,
     storage::{BEFORE_REVERT, MESSAGE_LIMIT},
@@ -45,14 +45,14 @@ fn is_mime(mime: &str) -> bool {
     mime.len() <= 128 && mime.split_once('/').is_some_and(|(kind, sub)| token(kind) && token(sub))
 }
 
-/// `isEmbeddedAsset`: a canonical base64 data URI of `mime`, within the limit.
+/// `isEmbeddedAsset`: a non-empty canonical base64 data URI of `mime`, within the limit.
 fn is_embedded(mime: &str, uri: &str) -> bool {
     uri.len() <= ASSET_URI_LIMIT
         && uri
             .strip_prefix("data:")
             .and_then(|rest| rest.strip_prefix(mime))
             .and_then(|rest| rest.strip_prefix(";base64,"))
-            .is_some_and(|body| !body.is_empty() && STANDARD.decode(body).is_ok())
+            .is_some_and(|body| !body.is_empty() && base64_decoded_len(body).is_some())
 }
 
 /// `mediaBlobBase64` in `media-blob.ts`: the blob under `hash`, whoever owns it, of at most `limit`
@@ -168,7 +168,7 @@ pub(super) fn read_gallery_image(
     let session_id = input["sessionID"].as_str().ok_or(ReadError::Fallback("image_input"))?;
     let target = read_target(input).ok_or(ReadError::Fallback("image_input"))?;
     let blocked = |reason: &str| Ok(json!({ "status": "blocked", "reason": reason }));
-    let message = match stored_message(conn, split, session_id, target.message, boundary, cancelled)? {
+    let mut message = match stored_message(conn, split, session_id, target.message, boundary, cancelled)? {
         Ok(message) => message,
         Err(reason) => return blocked(reason),
     };
@@ -189,22 +189,29 @@ pub(super) fn read_gallery_image(
         return blocked("not-gallery");
     }
     let linked = settled_tool_content(tool).is_some() && is_tool_file_ref(file);
-    let uri = match ref_hash(file.get("uri")).filter(|_| linked) {
+    let hash = ref_hash(file.get("uri")).filter(|_| linked).map(str::to_owned);
+    let embedded = hash.is_none() && is_embedded(mime, uri);
+    let mime = mime.to_owned();
+    let uri = match hash {
+        // Encoded here from the blob: canonical and within the limit, unless it is empty.
         Some(hash) => {
             let mut uri = format!("data:{mime};base64,");
             let room = (ASSET_URI_LIMIT - uri.len()) / 4 * 3;
-            blob_by_hash(conn, blobs_dir, hash, room as u64, cancelled)?.map(|bytes| {
-                STANDARD.encode_string(bytes, &mut uri);
-                uri
-            })
+            blob_by_hash(conn, blobs_dir, &hash, room as u64, cancelled)?.filter(|bytes| !bytes.is_empty()).map(
+                |bytes| {
+                    STANDARD.encode_string(bytes, &mut uri);
+                    Value::String(uri)
+                },
+            )
         }
-        None => Some(uri.to_owned()),
+        // Moved out of the message: the image is not copied.
+        None => embedded.then(|| message["content"][target.part]["state"]["content"][target.index]["uri"].take()),
     };
-    let Some(uri) = uri.filter(|uri| is_embedded(mime, uri)) else {
+    let Some(uri) = uri else {
         return blocked("unavailable");
     };
     // Moved in: `json!` would copy the image.
     let mut answer = json!({ "status": "asset", "mime": mime });
-    answer["uri"] = Value::String(uri);
+    answer["uri"] = uri;
     Ok(answer)
 }

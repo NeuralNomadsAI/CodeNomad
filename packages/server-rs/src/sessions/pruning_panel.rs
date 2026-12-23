@@ -33,12 +33,17 @@ pub(crate) async fn panel_method(
     limit: usize,
     timeout: Duration,
 ) -> Result<Value, ()> {
-    let (directory, _, session) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
+    // One deadline for finding the folder, reading natively and asking the plugin.
+    let deadline = Instant::now() + timeout;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let (directory, _, session) =
+        tokio::time::timeout_at(deadline, panel_target(app, workspace, endpoint, session_id, timeout))
+            .await
+            .map_err(|_| ())??;
     // Read from the local database when that gives the plugin's answer, else ask the plugin.
     if method == "imageRead"
         && let Some(session) = &session
     {
-        let deadline = Instant::now() + timeout;
         let native = crate::sessions::history::native_image_read(app, endpoint, session, input, deadline);
         if let Some(output) = tokio::time::timeout_at(deadline, native).await.map_err(|_| ())? {
             return Ok(output);
@@ -56,7 +61,7 @@ pub(crate) async fn panel_method(
         }
     }
     let output =
-        panel_output(send_panel_rpc(app, endpoint, &directory, method, &payload, timeout).await?, limit).await?;
+        panel_output(send_panel_rpc(app, endpoint, &directory, method, &payload, remaining()).await?, limit).await?;
     if let Some(block) = root_permissions
         && output["created"] == true
     {
