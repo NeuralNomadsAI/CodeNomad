@@ -37,17 +37,17 @@ pub(super) async fn text(
     Query(wanted): Query<Wanted>,
 ) -> Result<Json<Value>, Error> {
     let step = wanted.step.as_deref().map(task_key);
-    let mut input = json!({ "panel": true });
-    if let Some(step) = &step {
-        input["briefKey"] = json!(step);
-    }
-    let (_, doc) = read_document(&app, &wid, &mission, input).await?;
     let kind = match (&step, &wanted.result) {
         (None, None) => "mission",
         (Some(_), None) => "task",
         (None, Some(_)) => "report",
         _ => return Err(error(Status::BAD_REQUEST, "Ask for a step or a result, not both")),
     };
+    let mut input = json!({ "panel": true });
+    if let Some(step) = &step {
+        input["briefKey"] = json!(step);
+    }
+    let (_, doc) = read_document(&app, &wid, &mission, input).await?;
     let (text, structured) = resolve_body(&doc, kind, &wanted.field, step.as_deref(), wanted.result.as_deref())
         .ok_or_else(|| error(Status::NOT_FOUND, "Mission text not found"))?;
     let content = if structured { serde_json::from_str(&text).unwrap_or_default() } else { json!(text) };
@@ -60,7 +60,7 @@ fn project(doc: &Value) -> Value {
     copy(
         doc,
         &mut mission,
-        &["template", "profiles", "schedules", "autonomy", "stopPending", "gracefulPause", "createdAt"],
+        &["template", "profiles", "schedules", "autonomy", "stopPending", "gracefulPause", "createdAt", "projectCanonical"],
     );
     mission["scheduled"] = json!(!list("schedules").is_empty());
     mission["steps"] = json!(list("nodes").len());
