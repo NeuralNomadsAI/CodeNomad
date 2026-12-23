@@ -2,8 +2,8 @@
 use super::{View, active_backend};
 use crate::{
     State,
-    agent::form_view,
     agent_api::{Form, FormKind, FormOwner},
+    agent_form_view,
     agent_forms::{self, Draft, Drafts},
     platform, screen,
     strings::t,
@@ -97,7 +97,8 @@ pub(super) fn keep_settled(thread: &mut DirectThread, known: &DirectThread) {
         .filter_map(|m| m.form.as_ref())
         .filter(|card| card.status != FormStatus::Pending)
         .collect();
-    for card in thread.messages.iter_mut().filter_map(|m| m.form.as_mut()) {
+    let cards = thread.messages.iter_mut().filter_map(|m| m.form.as_mut());
+    for card in cards.filter(|card| card.status == FormStatus::Pending) {
         if let Some(settled) = known.iter().find(|known| known.id == card.id) {
             *card = (*settled).clone();
         }
@@ -197,7 +198,7 @@ pub(super) fn view(s: &State, thread: &str, card: &FormCard, scope: &Rc<()>) -> 
     let forms = &s.shell.direct.forms;
     let form = forms.pending.iter().find(|form| form.id == card.id)?;
     let sending = forms.is_sending(&form.id);
-    let (fields, can_answer) = form_view::direct_fields(scope, form, &forms.drafts, sending);
+    let (fields, can_answer) = agent_form_view::direct_fields(scope, form, &forms.drafts, sending);
     let act = |dismiss: bool| {
         let (thread, id) = (thread.to_owned(), form.id.clone());
         screen::action_tx(scope, move |s, tx| submit(s, &thread, &id, dismiss, tx))

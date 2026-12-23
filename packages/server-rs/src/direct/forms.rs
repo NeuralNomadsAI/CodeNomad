@@ -102,8 +102,12 @@ async fn publish(app: &Shared, endpoint: &Arc<Endpoint>, card: FormCard) {
         Err(err) => eprintln!("direct question card failed: {err:?}"),
     }
     // The answer may have landed between the first read and the publication.
-    if let Ok((status, answer)) = read_state(app, endpoint, &session, &form).await {
-        settle(app, &form, status, answer);
+    for _ in 0..3 {
+        if let Ok((status, answer)) = read_state(app, endpoint, &session, &form).await {
+            settle(app, &form, status, answer);
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
