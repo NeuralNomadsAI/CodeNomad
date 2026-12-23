@@ -3403,7 +3403,6 @@
   "settings.usage.toolsNone": "None",
   "settings.usage.toolsSummary": "Summary",
   "settings.usage.windowDays": "{count} days",
-  "settings.voice.android.unavailable": "Unavailable in the Android app.",
   "settings.voice.conversation.classic": "Classic",
   "settings.voice.conversation.confirmationRequired": "Confirmation required on start",
   "settings.voice.conversation.engine": "Conversation engine",

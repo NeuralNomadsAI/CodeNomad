@@ -1,4 +1,7 @@
 //! Platform speech boundary: microphone capture, TTS playback, live audio, and desktop local Hex engine.
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)]
+mod android;
 pub(crate) mod capture;
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -300,6 +303,10 @@ mod route_cache {
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) fn dictation_route() -> DictationRoute {
+    // Hex runs on computers only.
+    if cfg!(mobile) {
+        return DictationRoute::Api;
+    }
     route_cache::read()
 }
 
@@ -317,7 +324,7 @@ pub(crate) fn update_cached_dictation_route(route: DictationRoute) {
 /// Matches `useDeviceDictation.ts`'s `authorizeApi()` privacy guarantee.
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) fn authorize_api_upload() -> bool {
-    matches!(hex::read_selected_engine(), Ok(hex::DictationEngine::Api))
+    cfg!(mobile) || matches!(hex::read_selected_engine(), Ok(hex::DictationEngine::Api))
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]

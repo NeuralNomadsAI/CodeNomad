@@ -6,7 +6,7 @@ use super::{
         CaptureError,
         core_audio::{Input, Output, ensure_permission},
     },
-    native::OutputStreamCmd,
+    OutputStreamCmd,
 };
 
 /// Streams the microphone until `on_chunk` returns `false`. An empty chunk only asks whether to

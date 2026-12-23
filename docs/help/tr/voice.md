@@ -1,12 +1,12 @@
 # Dikte, oynatma ve sesli sohbet
 
-Ses özelliklerini masaüstünde veya desteklenen tarayıcıda kullanın. Android uygulamasında yalnızca canlı sesli sohbet (Gemini Live veya OpenAI Realtime) ve aramalar vardır; iPhone/iPad uygulamasında ses özelliği yoktur.
+Ses özelliklerini masaüstünde, desteklenen tarayıcıda veya Android uygulamasında kullanın. iPhone/iPad uygulamasında yoktur.
 
 ## Ses ayarlarını yapılandırın {#configure}
 
 **Ayarlar → Ses** bölümünü açın. Masaüstünde, kayıtlı uzak projelerde de yerel ayar penceresi açılır. Tarayıcıda ayarlar ana görünümdedir ve mikrofon kaydı güvenli bağlam gerektirir. **Dikte**, **Oynatma** ve **Sohbet** kartları durumlarını gösterir.
 
-1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı API’yi kullanır.
+1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı ve Android uygulaması API’yi kullanır.
 2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
 3. **Oynatma** kartı **Sağlayıcı** bilgisini gösterir. **Varsayılan ses**, **Oynatma modu** ve **Çıktı formatı** seçeneklerini ayarlayıp **Kaydet** düğmesine basın.
 

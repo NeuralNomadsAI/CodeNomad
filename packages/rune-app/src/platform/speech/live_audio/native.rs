@@ -11,23 +11,21 @@ use codenomad_host_process::audio::{
 };
 
 use super::super::CaptureError;
-#[cfg(target_os = "android")]
-use super::android::{Echo, stream_pcm16_mono_input, stream_pcm16_mono_output};
 #[cfg(not(target_os = "android"))]
 use super::echo::Echo;
-#[cfg(target_os = "macos")]
-use super::macos::{stream_pcm16_mono_input, stream_pcm16_mono_output};
 use super::{
     LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, pcm16_rms, send_event, zero_pcm_base64,
 };
-
-#[cfg(not(windows))]
-pub(super) enum OutputStreamCmd {
-    Chunk(Vec<u8>),
-    Flush,
-    Idle,
-    Close,
-}
+#[cfg(target_os = "android")]
+use super::{
+    OutputStreamCmd,
+    android::{Echo, stream_pcm16_mono_input, stream_pcm16_mono_output},
+};
+#[cfg(target_os = "macos")]
+use super::{
+    OutputStreamCmd,
+    macos::{stream_pcm16_mono_input, stream_pcm16_mono_output},
+};
 
 pub(super) fn start(
     input_rate: u32,

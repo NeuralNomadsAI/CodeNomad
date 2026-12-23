@@ -2,7 +2,6 @@
 //! (Windows `winmm`, macOS AudioToolbox, Android `AudioRecord` and `AudioTrack`, Linux recorder and
 //! player pipes, Web `AudioContext`, and test mock).
 #[cfg(target_os = "android")]
-#[allow(unsafe_code)]
 mod android;
 #[cfg(any(target_os = "windows", all(unix, not(mobile))))]
 mod echo;
@@ -41,6 +40,14 @@ pub enum LiveAudioEvent {
 pub(crate) enum LiveOutputCommand {
     Chunk { generation: u64, bytes: Vec<u8> },
     Flush,
+    Close,
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
+pub(super) enum OutputStreamCmd {
+    Chunk(Vec<u8>),
+    Flush,
+    Idle,
     Close,
 }
 
@@ -154,10 +161,6 @@ fn send_event(tx: &Sender<LiveAudioEvent>, event: LiveAudioEvent) {
 }
 
 pub fn live_audio_available() -> bool {
-    #[cfg(target_os = "android")]
-    {
-        return android::available();
-    }
     #[cfg(all(unix, not(any(target_os = "macos", mobile, test))))]
     {
         return super::microphone_available() && super::playback_available() && unix::available();

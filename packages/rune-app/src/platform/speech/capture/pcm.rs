@@ -13,10 +13,10 @@ pub(super) fn byte_limit(rate: u32, requested: usize) -> usize {
     requested.min(rate as usize * 2 * wav::MAX_RECORDING_SECONDS) & !1
 }
 
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(any(test, all(unix, not(any(target_os = "macos", mobile)))))]
 pub(super) const WORKER_READY: u8 = 1;
 
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(any(test, all(unix, not(any(target_os = "macos", mobile)))))]
 pub(super) fn worker_payload(chunk: &[u8]) -> Result<&[u8], CaptureError> {
     match chunk.split_first() {
         Some((&WORKER_READY, pcm)) => Ok(pcm),

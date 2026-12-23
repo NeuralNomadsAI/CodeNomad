@@ -22,14 +22,15 @@ import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 
 /**
- * Microphone and speaker of a voice call. The native side (`live_audio/android.rs`) calls it from
- * its two audio threads, one per device; every method returns an `Int`, negative when it failed.
+ * Microphone and speaker of calls, dictation and spoken replies. The native side
+ * (`platform/speech/android.rs`) calls it from one thread per open device; every method returns an
+ * `Int`, negative when it failed.
  *
- * The call lasts as long as the microphone is open: the phone is then in communication mode, whose
+ * A call lasts as long as its microphone is open: the phone is then in communication mode, whose
  * hardware removes the assistant's voice from the microphone. The screen stays on, because Rune
  * stops the app's updates, and with them the call, when it locks.
  */
-object VoiceCall {
+object VoiceAudio {
 
     private const val ASKING = 0
     private const val GRANTED = 1
@@ -43,30 +44,38 @@ object VoiceCall {
 
     @Volatile private var permission = ASKING
     /** Another call or application took the audio over, or the user closed CodeNomad. */
-    @Volatile private var lost = false
+    @Volatile private var microphoneLost = false
+    @Volatile private var speakerLost = false
 
+    private var inCall = false
     private var microphone: AudioRecord? = null
     private var canceler: AcousticEchoCanceler? = null
     private var speaker: AudioTrack? = null
 
-    private val speech = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+    private val callVoice = speech(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+    private val spokenReply = speech(AudioAttributes.USAGE_ASSISTANT)
+    private val microphoneFocus = focus(callVoice) { microphoneLost = true }
+    private val speakerFocus = focus(spokenReply) { speakerLost = true }
+
+    private fun speech(usage: Int) = AudioAttributes.Builder()
+        .setUsage(usage)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-        .setAudioAttributes(speech)
-        .setOnAudioFocusChangeListener(
-            { change ->
-                if (change == AudioManager.AUDIOFOCUS_LOSS ||
-                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                ) {
-                    lost = true
-                }
-            },
-            main,
-        )
-        .build()
+    private fun focus(attributes: AudioAttributes, onLost: () -> Unit) =
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attributes)
+            .setOnAudioFocusChangeListener(
+                { change ->
+                    if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                        change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                    ) {
+                        onLost()
+                    }
+                },
+                main,
+            )
+            .build()
 
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = route()
@@ -88,7 +97,10 @@ object VoiceCall {
     fun onDestroy(activity: Activity) {
         if (this.activity?.get() !== activity) return
         this.activity = null
-        if (activity.isFinishing) lost = true
+        if (activity.isFinishing) {
+            microphoneLost = true
+            speakerLost = true
+        }
     }
 
     fun onPermission(granted: Boolean) {
@@ -118,22 +130,29 @@ object VoiceCall {
     fun permission(): Int = permission
 
     @Suppress("unused")
-    fun openMicrophone(rate: Int): Int = attempt {
-        lost = false
-        audio.mode = AudioManager.MODE_IN_COMMUNICATION
-        audio.requestAudioFocus(focus)
-        audio.registerAudioDeviceCallback(devices, main)
-        keepScreenOn(true)
+    fun openMicrophone(rate: Int, call: Boolean): Int = attempt {
+        microphoneLost = false
+        inCall = call
+        audio.requestAudioFocus(microphoneFocus)
+        if (call) {
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            audio.registerAudioDeviceCallback(devices, main)
+            keepScreenOn(true)
+        }
         val size = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, PCM)
         val record = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            if (call) {
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            } else {
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
+            },
             rate,
             AudioFormat.CHANNEL_IN_MONO,
             PCM,
             maxOf(size, rate / 5 * 2),
         )
         microphone = record
-        if (AcousticEchoCanceler.isAvailable()) {
+        if (call && AcousticEchoCanceler.isAvailable()) {
             canceler = AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
         }
         record.startRecording()
@@ -143,7 +162,7 @@ object VoiceCall {
     /** Waits for `size` bytes of the user's voice. */
     @Suppress("unused")
     fun readMicrophone(pcm: ByteBuffer, size: Int): Int = attempt {
-        if (lost) FAILED else microphone?.read(pcm, size) ?: FAILED
+        if (microphoneLost) FAILED else microphone?.read(pcm, size) ?: FAILED
     }
 
     @Suppress("unused")
@@ -152,24 +171,29 @@ object VoiceCall {
         canceler = null
         microphone?.release()
         microphone = null
-        keepScreenOn(false)
-        audio.unregisterAudioDeviceCallback(devices)
-        if (Build.VERSION.SDK_INT >= 31) {
-            audio.clearCommunicationDevice()
-        } else {
-            @Suppress("DEPRECATION")
-            audio.isSpeakerphoneOn = false
+        if (inCall) {
+            keepScreenOn(false)
+            audio.unregisterAudioDeviceCallback(devices)
+            if (Build.VERSION.SDK_INT >= 31) {
+                audio.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                audio.isSpeakerphoneOn = false
+            }
+            audio.mode = AudioManager.MODE_NORMAL
         }
-        audio.abandonAudioFocusRequest(focus)
-        audio.mode = AudioManager.MODE_NORMAL
+        audio.abandonAudioFocusRequest(microphoneFocus)
         0
     }
 
     @Suppress("unused")
-    fun openSpeaker(rate: Int): Int = attempt {
+    fun openSpeaker(rate: Int, call: Boolean): Int = attempt {
+        speakerLost = false
+        // During a call, the microphone holds the focus for both.
+        if (!call) audio.requestAudioFocus(speakerFocus)
         val size = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, PCM)
         val track = AudioTrack.Builder()
-            .setAudioAttributes(speech)
+            .setAudioAttributes(if (call) callVoice else spokenReply)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(PCM)
@@ -177,7 +201,7 @@ object VoiceCall {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build(),
             )
-            .setBufferSizeInBytes(size)
+            .setBufferSizeInBytes(maxOf(size, rate / 10 * 2))
             .build()
         speaker = track
         track.play()
@@ -194,6 +218,10 @@ object VoiceCall {
     @Suppress("unused")
     fun playedFrames(): Int = attempt { speaker?.playbackHeadPosition ?: FAILED }
 
+    /** 1 once something else took the audio over. */
+    @Suppress("unused")
+    fun speakerLost(): Int = if (speakerLost) 1 else 0
+
     @Suppress("unused")
     fun flushSpeaker(): Int = attempt {
         speaker?.run {
@@ -208,6 +236,7 @@ object VoiceCall {
     fun closeSpeaker(): Int = attempt {
         speaker?.release()
         speaker = null
+        audio.abandonAudioFocusRequest(speakerFocus)
         0
     }
 
@@ -232,7 +261,7 @@ object VoiceCall {
         }
     }
 
-    /** The devices belong to other apps too: whatever they refuse ends the call, not the app. */
+    /** The devices belong to other apps too: whatever they refuse ends the sound, not the app. */
     private inline fun attempt(step: () -> Int): Int = try {
         step()
     } catch (_: RuntimeException) {

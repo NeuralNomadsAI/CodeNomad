@@ -15,13 +15,13 @@ use std::{cell::RefCell, rc::Rc};
 
 impl Speech {
     pub(super) fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
-        if cfg!(mobile) {
-            return t(crate::platform::VOICE_UNAVAILABLE);
+        if let Some(key) = platform::VOICE_UNAVAILABLE {
+            return t(key);
         }
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         {
             if self.device.read_failed {
                 return t("settings.voice.unavailable");
@@ -102,59 +102,67 @@ impl Speech {
             .busy(pending)
             .key("behavior-showPromptVoiceInput");
 
+        // Hex runs on computers only.
+        let api_row = || {
+            let engine_value = text(t("settings.speech.device.api"))
+                .text_role(TextRole::Small)
+                .key("speech-device-engine");
+            chrome::setting_row(t("settings.speech.device.engine"), engine_value)
+        };
         let engine_row = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let api_label = t("settings.speech.device.api");
-                let hex_key = self.device.hex_label_key();
-                let hex_label = t(hex_key);
-                let hex_selectable = hex_key == "settings.speech.device.hex";
-                let engine_options = [api_label, hex_label];
-                let current_label = match self.device.engine {
-                    DeviceEngine::Api => api_label,
-                    DeviceEngine::Hex => hex_label,
-                };
-                let disabled_flags = [false, !hex_selectable];
-                let picker_disabled = !self.device.can_change();
-                let engine_picker = chrome::build_stacked_picker(
-                    chrome::picker(
-                        "speech-device-engine",
-                        t("settings.speech.device.engine"),
-                        &engine_options,
-                    )
-                    .current(Some(current_label))
-                    .disabled(picker_disabled)
-                    .disabled_options(&disabled_flags)
-                    .open(self.open_picker == Some(Picker::DeviceEngine) && !picker_disabled)
-                    .on_toggle(move |s: &mut S| {
-                        let sp = access(s);
-                        sp.open_picker = (sp.open_picker != Some(Picker::DeviceEngine))
-                            .then_some(Picker::DeviceEngine);
-                    })
-                    .on_close(move |s: &mut S| access(s).open_picker = None)
-                    .on_choose(move |s: &mut S, chosen, _| {
-                        let sp = access(s);
-                        sp.open_picker = None;
-                        let Some(wake) = sp.wake.clone() else {
-                            return;
-                        };
-                        if chosen == api_label {
-                            sp.select_device_engine(DeviceEngine::Api, &wake);
-                        } else if chosen == hex_label {
-                            sp.select_device_engine(DeviceEngine::Hex, &wake);
-                        }
-                    }),
-                    layers,
-                );
-                chrome::picker_row(t("settings.speech.device.engine"), None, engine_picker)
+                if cfg!(mobile) {
+                    api_row()
+                } else {
+                    let api_label = t("settings.speech.device.api");
+                    let hex_key = self.device.hex_label_key();
+                    let hex_label = t(hex_key);
+                    let hex_selectable = hex_key == "settings.speech.device.hex";
+                    let engine_options = [api_label, hex_label];
+                    let current_label = match self.device.engine {
+                        DeviceEngine::Api => api_label,
+                        DeviceEngine::Hex => hex_label,
+                    };
+                    let disabled_flags = [false, !hex_selectable];
+                    let picker_disabled = !self.device.can_change();
+                    let engine_picker = chrome::build_stacked_picker(
+                        chrome::picker(
+                            "speech-device-engine",
+                            t("settings.speech.device.engine"),
+                            &engine_options,
+                        )
+                        .current(Some(current_label))
+                        .disabled(picker_disabled)
+                        .disabled_options(&disabled_flags)
+                        .open(self.open_picker == Some(Picker::DeviceEngine) && !picker_disabled)
+                        .on_toggle(move |s: &mut S| {
+                            let sp = access(s);
+                            sp.open_picker = (sp.open_picker != Some(Picker::DeviceEngine))
+                                .then_some(Picker::DeviceEngine);
+                        })
+                        .on_close(move |s: &mut S| access(s).open_picker = None)
+                        .on_choose(move |s: &mut S, chosen, _| {
+                            let sp = access(s);
+                            sp.open_picker = None;
+                            let Some(wake) = sp.wake.clone() else {
+                                return;
+                            };
+                            if chosen == api_label {
+                                sp.select_device_engine(DeviceEngine::Api, &wake);
+                            } else if chosen == hex_label {
+                                sp.select_device_engine(DeviceEngine::Hex, &wake);
+                            }
+                        }),
+                        layers,
+                    );
+                    chrome::picker_row(t("settings.speech.device.engine"), None, engine_picker)
+                }
             }
             #[cfg(target_arch = "wasm32")]
             {
                 let _ = layers;
-                let engine_value = text(t("settings.speech.device.api"))
-                    .text_role(TextRole::Small)
-                    .key("speech-device-engine");
-                chrome::setting_row(t("settings.speech.device.engine"), engine_value)
+                api_row()
             }
         };
 

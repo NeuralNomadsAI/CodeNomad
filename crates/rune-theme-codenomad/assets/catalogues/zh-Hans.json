@@ -3401,7 +3401,6 @@
   "settings.usage.toolsNone": "无",
   "settings.usage.toolsSummary": "摘要",
   "settings.usage.windowDays": "{count} 天",
-  "settings.voice.android.unavailable": "在 Android 应用中不可用。",
   "settings.voice.conversation.classic": "经典",
   "settings.voice.conversation.confirmationRequired": "开始时需要确认",
   "settings.voice.conversation.engine": "对话引擎",

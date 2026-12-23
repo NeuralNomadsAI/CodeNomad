@@ -1,12 +1,12 @@
 # Dictation, playback and voice conversation
 
-Use voice features in a desktop client or supported browser. The Android app offers only live voice conversations (Gemini Live or OpenAI Realtime) and calls; the iPhone/iPad app has no voice features.
+Use voice features in a desktop client, a supported browser or the Android app. The iPhone/iPad app has none.
 
 ## Set up Voice {#configure}
 
 Open **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context. The **Dictation**, **Playback** and **Conversation** cards each show their status.
 
-1. In the desktop **Settings** window, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients use the API.
+1. In the desktop **Settings** window, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients and the Android app use the API.
 2. For API dictation and playback, open **API credentials** from either card. Enter the **API key** and optionally set the **Base URL**, **Transcription model** and **Speech model**. If the two directions need different services, enable **Separate providers for input and output**, fill their fields, then **Save**.
 3. **Playback** shows the **Provider**. Set **Default voice**, **Playback mode** and **Output format**, then **Save**.
 

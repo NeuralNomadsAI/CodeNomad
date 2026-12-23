@@ -40,11 +40,8 @@ impl VoiceConversation {
         let config = normalize_voice_conversation_config(prefs.saved(Owner::Server));
 
         let speech_saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let status = if cfg!(mobile)
-            && (self.engine.provider().is_none()
-                || !platform::speech::live_audio::live_audio_available())
-        {
-            t(crate::platform::VOICE_UNAVAILABLE)
+        let status = if let Some(key) = platform::VOICE_UNAVAILABLE {
+            t(key)
         } else if speech.cap_state() == CapState::Unsupported {
             t("settings.voice.unavailable")
         } else if unavailable {

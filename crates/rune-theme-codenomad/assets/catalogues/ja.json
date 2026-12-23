@@ -3401,7 +3401,6 @@
   "settings.usage.toolsNone": "なし",
   "settings.usage.toolsSummary": "概要",
   "settings.usage.windowDays": "{count}日間",
-  "settings.voice.android.unavailable": "Android アプリでは利用できません。",
   "settings.voice.conversation.classic": "クラシック",
   "settings.voice.conversation.confirmationRequired": "開始時に確認が必要です",
   "settings.voice.conversation.engine": "会話エンジン",

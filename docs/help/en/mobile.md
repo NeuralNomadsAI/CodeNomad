@@ -8,7 +8,7 @@ Continue work from the Android or iPhone/iPad app or from a mobile browser. Proj
 2. To pair, paste the host’s link into **Server address or link** or scan its QR code with the button beside that field. The QR button also works when you need to pair again.
 3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Install and restart** when a newer signed release is available. The first time, allow CodeNomad to install apps when Android asks; on Android 12 and later, later updates usually install without confirmation. Some phones, such as Xiaomi with HyperOS, open Android's installer instead, which asks you to confirm each update. The app closes once the update is installed; open it again.
 
-Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews open inside an Android WebView. Live voice conversations and [voice calls](voice.md) work in the Android app. Dictation, spoken playback and system notifications are unavailable; in-app notifications and notification history remain available.
+Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews open inside an Android WebView. Dictation, spoken playback, live voice conversations and [voice calls](voice.md) work in the Android app. System notifications are unavailable; in-app notifications and notification history remain available.
 
 ## iPhone and iPad app {#ios-app}
 
@@ -57,7 +57,7 @@ The composer keeps Agent, Model and Thinking in its footer. The field is sized r
 | Pairing and updates | Built-in QR scanner beside **Server address or link**; signed APK updates via **Settings → Info → Updates → Install and restart**. | Pair via system camera/link; UI updates are served from the connected host. |
 | Browser preview | Embedded Android WebView preview (no desktop browser-automation tools or viewport presets). | Browser iframe fallback (dimensions only; no native guest-browser capabilities). |
 | SideCar content and WebSockets | Host loopback only. | Host loopback, or direct HTTPS with the [host opt-in](browser-sidecars.md#register-sidecar). |
-| Voice and system notifications | Live voice conversations and calls work; dictation, spoken playback and system notifications are unavailable. In-app notifications and history still work. | Microphone, clipboard and notifications depend on browser/OS support, secure context and user permissions. |
+| Voice and system notifications | Voice features work; dictation uses the API provider. System notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard and notifications depend on browser/OS support, secure context and user permissions. |
 | Native desktop windows and offline work | No local backend, desktop windows or offline workspace; projects, credentials and agent execution stay on the host. | A home-screen shortcut opens the same site in the browser. Workspaces and agent execution require a connection to the host. |
 
 Keep the backend reachable. Check whether an action completed before retrying it. Closing the desktop window or browser keeps the CodeNomad server running in the background; **File → Quit Completely** or **Settings → Info → Stop server** stops the desktop server and takes Remote Control offline until the next launch.

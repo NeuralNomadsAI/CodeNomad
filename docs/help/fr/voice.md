@@ -1,12 +1,12 @@
 # Dictée, lecture et conversation vocale
 
-Les fonctions vocales sont disponibles sur ordinateur et dans les navigateurs compatibles. L’application Android propose seulement les conversations vocales en direct (Gemini Live ou OpenAI Realtime) et les appels ; l’application iPhone/iPad n’a pas de fonctions vocales.
+Les fonctions vocales sont disponibles sur ordinateur, dans les navigateurs compatibles et dans l’application Android. L’application iPhone/iPad n’en a pas.
 
 ## Configurer la voix {#configure}
 
 Ouvrez **Paramètres → Voix**. Sur ordinateur, la fenêtre de paramètres native s’ouvre aussi pour un projet distant enregistré. Dans le navigateur, les paramètres sont dans la vue principale et le microphone exige un contexte sécurisé. Les cartes **Dictée**, **Lecture** et **Conversation** affichent leur état.
 
-1. Dans la fenêtre de bureau **Paramètres**, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur utilise l’API.
+1. Dans la fenêtre de bureau **Paramètres**, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur et l’application Android utilisent l’API.
 2. Pour la dictée par API et la lecture, ouvrez **Identifiants API** depuis l’une des deux cartes. Renseignez **Clé API** et, si besoin, **URL de base**, **Modèle de transcription** et **Modèle vocal**. Pour utiliser deux services, activez **Fournisseurs séparés pour l'entrée et la sortie**, remplissez leurs champs et cliquez sur **Enregistrer**.
 3. **Lecture** indique le **Fournisseur**. Réglez **Voix par défaut**, **Mode de lecture** et **Format de sortie**, puis cliquez sur **Enregistrer**.
 

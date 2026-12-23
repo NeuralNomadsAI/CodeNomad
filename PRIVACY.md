@@ -27,9 +27,10 @@ you pair them with:
   paired to that same server until revoked).
 - **Camera (optional)**: used only on demand to scan a server pairing QR code.
   Camera frames are processed on device and never saved or uploaded.
-- **Microphone (optional, Android)**: used only during a voice conversation or
-  call you start. The audio goes through your paired CodeNomad server to the
-  provider you selected there (Google or OpenAI) and is not saved by CodeNomad.
+- **Microphone (optional, Android)**: used only while you dictate or during
+  a voice conversation or call you start. The audio goes through your paired
+  CodeNomad server to the speech service you configured there and is not saved
+  by CodeNomad.
 - **App updates**: builds distributed through Google Play and the App Store are
   updated by those stores and do not check GitHub for app updates. Direct APK
   builds distributed on GitHub check `api.github.com` for newer releases.
