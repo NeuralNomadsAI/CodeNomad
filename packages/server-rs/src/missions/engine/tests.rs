@@ -633,7 +633,7 @@ async fn a_conversation_at_work_brings_the_tools_to_its_directory() {
     std::fs::create_dir_all(&place).unwrap();
     *f.fake.place.lock().unwrap() = place.clone();
     let event = json!({ "data": { "sessionID": SESSION } });
-    super::manage::seen(&f.app, "session.execution.started", &event);
+    crate::tool_link::seen(&f.app, "session.execution.started", &event);
     f.engine.tick(&f.app).await;
     assert!(f.engine.links.live.contains_key(place.to_str().unwrap()));
     f.app.inner.lock().unwrap().workspaces.clear();

@@ -20,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -38,6 +38,9 @@ CREATE TABLE session_message(
   time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL
 );
 CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+CREATE TABLE space(
+  space TEXT NOT NULL, key TEXT NOT NULL, value TEXT, revision INTEGER NOT NULL, PRIMARY KEY(space, key)
+);
 ";
 
 struct TempDir(PathBuf);
@@ -62,16 +65,31 @@ struct SessionReply {
 
 struct MockState {
     root: String,
+    /// Every plugin call, whichever the method.
+    rpc_calls: AtomicUsize,
     filtered_rpc_calls: AtomicUsize,
     window_rpc_calls: AtomicUsize,
     session_get_calls: AtomicUsize,
     /// Sequence of `GET /api/session/ses_1` replies; last entry repeats once exhausted.
     session_replies: Mutex<Vec<SessionReply>>,
+    /// The database `POST space/write` stores into.
+    db: PathBuf,
+    proof_writes: AtomicUsize,
+    /// The daemon writes another database than the candidate.
+    writes_elsewhere: AtomicBool,
+    /// An OpenCode older than the route.
+    route_missing: AtomicBool,
 }
 
 async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Response {
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
+    if path.starts_with("/api/rpc/") {
+        state.rpc_calls.fetch_add(1, Relaxed);
+    }
+    if method == Method::POST && path == "/api/worktree/refresh" {
+        return Status::NO_CONTENT.into_response();
+    }
     if method == Method::GET && path == "/api/location" {
         return Json(json!({
             "directory": state.root,
@@ -100,8 +118,30 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Res
         }
         return Json(json!({ "data": data })).into_response();
     }
-    if method == Method::GET && path == "/api/session/ses_1/message" {
-        return Json(json!({ "data": [{ "id": "m2", "type": "assistant" }] })).into_response();
+    if method == Method::POST && path == "/api/experimental/space/write" {
+        let revision = state.proof_writes.fetch_add(1, Relaxed) as i64 + 1;
+        if state.route_missing.load(Relaxed) {
+            return Status::NOT_FOUND.into_response();
+        }
+        let body = axum::body::to_bytes(req.into_body(), 4096).await.unwrap();
+        let change = serde_json::from_slice::<Value>(&body).unwrap()["changes"][0].clone();
+        if !state.writes_elsewhere.load(Relaxed) {
+            Connection::open(&state.db)
+                .unwrap()
+                .execute(
+                    "INSERT OR REPLACE INTO space VALUES(?1, ?2, ?3, ?4)",
+                    rusqlite::params![
+                        change["space"].as_str(),
+                        change["key"].as_str(),
+                        change["value"].as_str(),
+                        revision
+                    ],
+                )
+                .unwrap();
+        }
+        // Long enough for a second first read to arrive: unless it waits, its write replaces this one.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        return Json(json!({ "spaces": [{ "space": change["space"], "revision": revision }] })).into_response();
     }
     if method == Method::GET && path == "/api/plugin" {
         return Json(json!({
@@ -155,6 +195,7 @@ struct RouteHarness {
     client: reqwest::Client,
     ep_key: EndpointKey,
     canonical_db: PathBuf,
+    app: Arc<App>,
     server_task: JoinHandle<()>,
     native_task: JoinHandle<()>,
 }
@@ -181,10 +222,15 @@ impl RouteHarness {
 
         let state = Arc::new(MockState {
             root: root_str.clone(),
+            rpc_calls: AtomicUsize::new(0),
             filtered_rpc_calls: AtomicUsize::new(0),
             window_rpc_calls: AtomicUsize::new(0),
             session_get_calls: AtomicUsize::new(0),
             session_replies: Mutex::new(replies),
+            db: canonical_db.clone(),
+            proof_writes: AtomicUsize::new(0),
+            writes_elsewhere: AtomicBool::new(false),
+            route_missing: AtomicBool::new(false),
         });
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native_addr = native_listener.local_addr().unwrap();
@@ -257,11 +303,16 @@ impl RouteHarness {
         });
         let router = Router::new()
             .route("/api/workspaces/{id}/session-history/{action}", axum::routing::post(sessions::history::handle))
+            .route(
+                "/api/workspaces/{id}/session-attachment/{session}/{message}/{index}/{sha}",
+                axum::routing::get(sessions::history::attachment),
+            )
+            .merge(crate::extensions::routes())
             .layer(from_fn_with_state(app.clone(), |mut req: Request, next: axum::middleware::Next| async move {
                 req.extensions_mut().insert(auth::Principal(CancellationToken::new()));
                 next.run(req).await
             }))
-            .with_state(app);
+            .with_state(app.clone());
         let server_task = tokio::spawn(async move {
             axum::serve(server_listener, router).await.unwrap();
         });
@@ -273,6 +324,7 @@ impl RouteHarness {
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             ep_key,
             canonical_db,
+            app,
             server_task,
             native_task,
         }
@@ -374,6 +426,142 @@ async fn windows_filtered_or_not_and_previews_are_answered_natively() {
     assert_eq!(filt_resp["messages"][1]["hiddenTechnicalAfter"], 1);
     assert_eq!(h.state.filtered_rpc_calls.load(Relaxed), 0);
     assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+}
+
+/// `seed_default`, then `shot.png` generated in the location, its completion notice and its read.
+fn seed_gallery(conn: &Connection, root_str: &str) {
+    seed_default(conn, root_str);
+    let file = std::path::Path::new(root_str).join("shot.png").to_string_lossy().into_owned();
+    // A generation records its path without the extension.
+    let stem = &file[..file.len() - ".png".len()];
+    let png = format!("data:image/png;base64,{}", STANDARD.encode(b"\x89PNG\r\n\x1a\n"));
+    let generated = json!({ "time": { "created": 110, "completed": 112 }, "content": [{
+        "type": "tool", "id": "g1", "name": "generate_image", "time": { "ran": 110, "completed": 111 },
+        "state": { "status": "completed", "input": { "prompt": "a shot" },
+            "metadata": { "jobID": "job_1", "path": stem }, "content": [] }
+    }] });
+    let notice = json!({
+        "time": { "created": 120 },
+        "text": format!("Saved image: {file} (model)"),
+        "metadata": { "source": "generate_image", "jobID": "job_1", "state": "completed", "path": stem }
+    });
+    let read = json!({ "time": { "created": 130, "completed": 132 }, "content": [{
+        "type": "tool", "id": "t2", "name": "read", "time": { "ran": 130, "completed": 131 },
+        "state": { "status": "completed",
+            "content": [{ "type": "file", "mime": "image/png", "uri": png, "name": "shot.png" }] }
+    }] });
+    for (id, kind, seq, time, data) in
+        [("m3", "assistant", 3, 110, generated), ("m4", "synthetic", 4, 120, notice), ("m5", "assistant", 5, 130, read)]
+    {
+        conn.execute(
+            "INSERT INTO session_message VALUES(?1,'ses_1',?2,?3,?4,?4,?5)",
+            rusqlite::params![id, kind, seq, time, data.to_string()],
+        )
+        .unwrap();
+    }
+}
+
+/// A wrong routing would stay invisible behind the plugin, which answers the same: there is none here.
+#[tokio::test]
+async fn attachment_image_gallery_and_reference_routes_are_answered_natively() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h =
+        RouteHarness::start("lookups-native", seed_gallery, vec![SessionReply { updated: 200, revert: None }]).await;
+    let digest = "a".repeat(64);
+    let panel = json!({ "version": 1, "records": [{
+        "manifest": {
+            "id": "fixture.images", "name": "Fixture Images", "version": "1.0.0", "apiVersion": 1,
+            "author": "Fixture", "license": "MIT", "repository": "https://github.com/fixture/images",
+            "permissions": ["session.images.read", "composer.prefill"]
+        },
+        "files": { "init.js": "module.exports = {};" },
+        "digest": digest,
+        "enabled": true
+    }] });
+    fs::write(h.app.data.join("panel-scripts.json"), panel.to_string()).unwrap();
+    // A navigation read proves the database with the whole deadline; the single reads reuse the proof.
+    let window = h.client.post(format!("{}/window", h.base));
+    let window = window.json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }));
+    assert_eq!(window.send().await.unwrap().status(), Status::OK);
+
+    let workspace = h.app.inner.lock().unwrap().workspaces[0].id;
+    let origin = h.base.split("/api/").next().unwrap();
+    let sha = crate::sessions::user_files::digest(b"abc");
+    let attachment = h
+        .client
+        .get(format!("{origin}/api/workspaces/{workspace}/session-attachment/ses_1/m1/0/{sha}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(attachment.status(), Status::OK);
+    assert_eq!(attachment.bytes().await.unwrap().as_ref(), b"abc");
+
+    let panel_call = async |method: &str, input: Value| -> Value {
+        let body = json!({
+            "instanceId": workspace.to_string(), "digest": digest, "method": method, "sessionID": "ses_1",
+            "input": input
+        });
+        let request = h.client.post(format!("{origin}/api/panel-scripts/fixture.images/call")).json(&body);
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), Status::OK, "{method}");
+        response.json().await.unwrap()
+    };
+    let page = panel_call("images.list", Value::Null).await;
+    assert_eq!(page["status"], "page");
+    assert_eq!(page["entries"][0]["origin"], "proven", "{page}");
+    let target = page["entries"][0]["target"].clone();
+    let image = panel_call("images.read", json!({ "target": target })).await;
+    assert_eq!(image["status"], "asset", "{image}");
+    let references = panel_call("composer.references", json!([target])).await;
+    assert_eq!(references, json!({ "paths": ["shot.png"] }));
+    assert_eq!(h.state.rpc_calls.load(Relaxed), 0);
+}
+
+#[tokio::test]
+async fn only_the_database_the_daemon_writes_is_read_and_it_is_proven_once() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = RouteHarness::start("proof", seed_default, vec![SessionReply { updated: 200, revert: None }]).await;
+    let window = || async {
+        let request = h.client.post(format!("{}/window", h.base)).json(&json!({
+            "sessionID": "ses_1", "target": { "kind": "latest" }
+        }));
+        request.send().await.unwrap().json::<Value>().await.unwrap()["messages"][0]["text"].clone()
+    };
+    let preview = || async {
+        let request = h.client.post(format!("{}/outlinePreview", h.base)).json(&json!({
+            "sessionID": "ses_1", "messageIDs": ["m1"]
+        }));
+        request.send().await.unwrap().json::<Value>().await.unwrap()["entries"][0]["text"].clone()
+    };
+
+    // A file that matches the session in everything but does not receive the write.
+    h.state.writes_elsewhere.store(true, Relaxed);
+    assert_eq!(window().await, "from-plugin-fallback");
+
+    // Refusals are retried, concurrent first reads share one write, later reads make none.
+    h.state.writes_elsewhere.store(false, Relaxed);
+    let (first, second) = tokio::join!(window(), preview());
+    assert_eq!((first, second), (json!("hello native"), json!("hello native")));
+    assert_eq!(window().await, "hello native");
+    assert_eq!(h.state.proof_writes.load(Relaxed), 2);
+}
+
+#[tokio::test]
+async fn an_opencode_without_the_route_is_asked_once_and_keeps_its_database_path() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = RouteHarness::start("no-route", seed_default, vec![SessionReply { updated: 200, revert: None }]).await;
+    h.state.route_missing.store(true, Relaxed);
+    for _ in 0..2 {
+        let request = h.client.post(format!("{}/window", h.base)).json(&json!({
+            "sessionID": "ses_1", "target": { "kind": "latest" }
+        }));
+        let reply = request.send().await.unwrap().json::<Value>().await.unwrap();
+        assert_eq!(reply["messages"][0]["text"], "from-plugin-fallback");
+    }
+    assert_eq!(h.state.proof_writes.load(Relaxed), 1);
+    // The Missions import of the plugin's files reads this path.
+    let endpoint = h.app.native.endpoint().unwrap();
+    assert_eq!(super::database(&h.app, &endpoint).await, Ok(h.canonical_db.clone()));
 }
 
 #[tokio::test]

@@ -658,3 +658,40 @@ fn bind_title_update_bumps_sessions_revision_and_invalidates_projection_cache() 
         rev_after_linked
     );
 }
+
+#[test]
+fn title_search_ignores_latin_accents_only() {
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let l = s.screen.launcher_mut().unwrap();
+    l.connection = Some(test_backend(&project.id, "ses_accent"));
+    l.show_search = true;
+    l.sessions = [
+        ("ses_accent", "Réunion — élève"),
+        ("ses_dash", "Reunion — eleve"),
+        // U+0958, a letter of its own although Unicode takes it apart into U+0915 and a dot.
+        ("ses_letter", "\u{958}"),
+    ]
+    .map(|(id, title)| Session {
+        id: id.into(),
+        title: title.into(),
+    })
+    .into();
+    let ids = |s: &crate::State| {
+        visible_rows_with_options(s, s.screen.launcher().unwrap(), &[])
+            .0
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>()
+    };
+
+    strings::with_locale("en", || {
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("\u{915}");
+        assert!(ids(&s).is_empty());
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("reunion");
+        assert_eq!(ids(&s), ["ses_accent", "ses_dash"]);
+        // OpenCode returned nothing: only the title it could not fold is still listed.
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert_eq!(ids(&s), ["ses_accent"]);
+    });
+}

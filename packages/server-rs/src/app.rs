@@ -58,8 +58,12 @@ pub struct App {
     pub missions: std::sync::OnceLock<crate::missions::engine::Record>,
     /// Why the Missions the plugin paused for this server are not in its record yet.
     pub missions_held: Lock<Option<String>>,
-    /// Conversations that started to work since the engine last looked where they are.
-    pub mission_callers: Lock<HashSet<String>>,
+    /// Conversations that started to work since the tool links last looked where they are.
+    pub link_callers: Lock<HashSet<String>>,
+    /// Folders where a conversation worked, as the tool links remember them (`tool_link::Place`).
+    pub(crate) link_places: tokio::sync::Mutex<std::collections::HashMap<String, crate::tool_link::Place>>,
+    /// Memory links folders: conversations at work are noted for it.
+    pub link_memory: std::sync::atomic::AtomicBool,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
@@ -292,7 +296,9 @@ impl App {
             mission_reads: crate::config::serve() || crate::bench::missions_read(),
             missions: Default::default(),
             missions_held: Default::default(),
-            mission_callers: Default::default(),
+            link_callers: Default::default(),
+            link_places: Default::default(),
+            link_memory: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
             linked_authority_changed: Notify::new(),

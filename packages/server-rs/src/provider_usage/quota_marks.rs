@@ -20,6 +20,8 @@ const MAX_MARK_TTL_MS: u64 = 24 * HOUR_MS;
 const AUTO_SWITCH_PING_PONG_MS: f64 = 15_000.0;
 /// Attribution window when the failing step's start was not observed (e.g. after reconnect).
 const UNOBSERVED_STEP_MS: f64 = 60_000.0;
+/// A turn silent for this long no longer counts as at work, in case its end was missed.
+const AT_WORK_MS: f64 = 600_000.0;
 
 #[derive(Clone, Debug)]
 struct SwitchRecord {
@@ -41,6 +43,8 @@ struct StepRecord {
     provider_id: Option<String>,
     model_id: Option<String>,
     after_seq: Option<u64>,
+    /// The turn has not ended.
+    running: bool,
 }
 
 struct BoundedMap<K, V> {
@@ -438,7 +442,23 @@ impl QuotaMarks {
         if !at.is_finite() {
             return;
         }
-        self.steps.insert(session_id.to_owned(), StepRecord { at, provider_id, model_id, after_seq: None }, MAX_STEPS);
+        let step = StepRecord { at, provider_id, model_id, after_seq: None, running: true };
+        self.steps.insert(session_id.to_owned(), step, MAX_STEPS);
+    }
+
+    /// The step stays: a failure is still attributed to it.
+    pub(super) fn turn_ended(&mut self, session_id: &str) {
+        if let Some(step) = self.steps.entries.get_mut(session_id) {
+            step.running = false;
+        }
+    }
+
+    /// Conversations in a turn that last sent their request to `provider_id`.
+    pub(super) fn at_work(&self, provider_id: &str, now: f64) -> usize {
+        let at_work = |step: &&StepRecord| {
+            step.running && step.provider_id.as_deref() == Some(provider_id) && now - step.at < AT_WORK_MS
+        };
+        self.steps.entries.values().filter(at_work).count()
     }
 
     /// Marks the start of a retry on a rotated account at the current switch watermark,
@@ -454,7 +474,8 @@ impl QuotaMarks {
             return;
         }
         let after_seq = Some(self.sequence);
-        self.steps.insert(session_id.to_owned(), StepRecord { at, provider_id, model_id, after_seq }, MAX_STEPS);
+        let step = StepRecord { at, provider_id, model_id, after_seq, running: true };
+        self.steps.insert(session_id.to_owned(), step, MAX_STEPS);
     }
 
     pub(super) fn step_for(&self, session_id: &str, failed_at: f64) -> (f64, Option<String>, Option<String>) {

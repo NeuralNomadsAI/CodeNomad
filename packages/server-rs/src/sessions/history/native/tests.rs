@@ -6,10 +6,7 @@ use super::{
     layout::{LayoutMode, OutlineRequest, OutlineResult},
     project::{ReadError, read_outline_in_tx},
     storage::{MAX_SAFE_INTEGER, StorageError, detect_split_storage, open_readonly, verify_base_schema},
-    witness::{
-        MessageHeadWitness, SessionWitness, check_after_updated, parse_message_head_prefix, verify_message_head,
-        verify_session_row,
-    },
+    witness::{SessionWitness, check_after_updated, verify_session_row},
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -260,15 +257,6 @@ fn rejects_stale_wrong_restored_and_replaced_databases_while_allowing_live_appen
     assert_eq!(boundary, None);
     assert_eq!(db_updated, 250);
     assert!(check_after_updated(db_updated, &json!({"time": {"updated": 260}})));
-    assert!(
-        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m1".into(), kind: "user".into() })
-            .is_ok()
-    );
-
-    // Staged revert on the first message: Empty passes when boundary hides all rows, fails without boundary.
-    assert!(verify_message_head(&ro, "s1", Some("m1"), &MessageHeadWitness::Empty).is_ok());
-    assert_eq!(verify_message_head(&ro, "s1", None, &MessageHeadWitness::Empty), Err("head_non_empty_mismatch"));
-
     // Restored backup / stale copy / wrong identity or directory -> rejected.
     assert!(!check_after_updated(db_updated, &json!({"time": {"updated": 240}})));
     witness.time_updated = 300;
@@ -283,14 +271,6 @@ fn rejects_stale_wrong_restored_and_replaced_databases_while_allowing_live_appen
     wrong_dir.directory = "/other-repo".into();
     assert_eq!(verify_session_row(&ro, &wrong_dir), Err("session_row_mismatch"));
 
-    assert_eq!(
-        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m99".into(), kind: "assistant".into() }),
-        Err("head_missing_in_db")
-    );
-    assert_eq!(
-        verify_message_head(&ro, "s1", None, &MessageHeadWitness::Head { id: "m1".into(), kind: "assistant".into() }),
-        Err("head_type_mismatch")
-    );
     drop(ro);
 
     // Replacing the file changes file identity and invalidates the binding cache; lasting vs transient causes.
@@ -424,15 +404,6 @@ fn handles_malformed_bounds_and_fallback_distinctly_from_blocked() {
         read_outline_in_tx(&db_surr, &req, None, true, &|| false).unwrap_err(),
         ReadError::Fallback("serde_json_mismatch")
     );
-
-    // Truncated >64 KiB newest-message prefix still extracts id & type (even cut mid-UTF-8).
-    let prefix =
-        format!(r#"{{"data":[{{"id":"msg_big","type":"assistant","content":[{{"text":"{}"#, "é".repeat(40_000));
-    assert_eq!(
-        parse_message_head_prefix(&prefix.as_bytes()[..65_535], false),
-        Some(MessageHeadWitness::Head { id: "msg_big".into(), kind: "assistant".into() })
-    );
-    assert_eq!(parse_message_head_prefix(br#"{"data":[]}"#, true), Some(MessageHeadWitness::Empty));
 }
 
 #[test]

@@ -239,10 +239,11 @@ row before CodeNomad has downloaded anything.
 **User attachment.** The [client fixture](../crates/codenomad-client/src/prompt_tests.rs)
 reads a history page with three references. Selecting `part-1.bin` fetches
 only ordinal `1` through [`session-attachment`](../crates/codenomad-client/src/attachments.rs).
-The [server](../packages/server-rs/src/sessions/history/mod.rs) calls
-[`sessionAttachment`](../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts)
-with the session, message, file index and digest. It verifies the returned
-bytes and asks the plugin to confirm the same reference is current before
+The [server](../packages/server-rs/src/sessions/history/attachment.rs) reads
+the session, message, file index and digest
+[natively](SESSION_HISTORY_NAVIGATION.md#native-history-reads), or through
+[`sessionAttachment`](../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts).
+It verifies the returned bytes and confirms the same reference is current before
 serving `application/octet-stream`. The client bounds the download at 8 MiB.
 
 **Tool image.** Follow the message order in the

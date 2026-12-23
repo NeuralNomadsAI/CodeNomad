@@ -16,6 +16,7 @@ mod selection_tests;
 mod shared;
 mod special;
 mod subscriptions;
+mod turn_recovery;
 mod windows;
 mod xai;
 

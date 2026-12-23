@@ -58,6 +58,7 @@ async fn decision(h: &Harness, error: Value) -> Value {
         &h.session_record("ses_test"),
         &json!({"error":error}),
         h.app.provider_usage.http(),
+        Ask::Hook,
     )
     .await
 }

@@ -14,8 +14,30 @@ use std::{
     hash::{Hash, Hasher},
     rc::Rc,
 };
+use unicode_normalization::UnicodeNormalization;
 pub(super) use worktree::{WorktreeOption, worktree_filter_options, worktree_matches_dir};
 use worktree::{build_worktree_label_map, hash_worktree_options, worktree_label_for_dir};
+
+/// Lower case without Latin accents, to match what was typed against a title. Only a Latin
+/// letter is taken apart: が, क़, שׁ and й are letters of their own.
+fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let accent = |c: char| ('\u{300}'..='\u{36f}').contains(&c);
+    let mut latin = false;
+    let mut bare = String::with_capacity(text.len());
+    for c in text.chars() {
+        if latin && accent(c) {
+            continue;
+        }
+        let mut parts = c.nfd();
+        let base = parts.next().unwrap_or(c);
+        latin = base.is_ascii_alphabetic() && parts.all(accent);
+        bare.push(if latin { base } else { c });
+    }
+    bare.to_lowercase()
+}
 
 #[derive(PartialEq, Eq)]
 struct SearchProjectionKey {
@@ -285,8 +307,11 @@ fn collect_filter_candidates(
             trimmed
         };
         let exempt_untitled = trimmed.is_empty() && title_pass_only_complete;
-        ((!local_id_only || exempt_untitled) && display.to_lowercase().contains(filter))
-            || id.to_lowercase().contains(filter)
+        let folded = fold(display);
+        // OpenCode's title search does not fold accents: its silence says nothing about a title
+        // that folding changes.
+        let listed = !local_id_only || exempt_untitled || folded != display.to_lowercase();
+        (listed && folded.contains(filter)) || id.to_lowercase().contains(filter)
     };
     if archive_ok
         && worktree_ok
@@ -531,7 +556,7 @@ fn compute_visible_rows(
         return (rows, 0);
     }
 
-    let filter = l.search.text.trim().to_lowercase();
+    let filter = fold(l.search.text.trim());
     let searching = !filter.is_empty();
     let untitled = t("sessionList.session.untitled");
     let raw_wt_filter = session_actions::worktree_filter(s);

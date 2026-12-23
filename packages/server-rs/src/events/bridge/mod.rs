@@ -372,7 +372,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 app.wake_lock.observe_event(&kind, &event["data"]);
                 // Here rather than after routing: quota is followed with every window closed.
                 app.provider_usage.accounts.observe_event(&app, &endpoint, &event);
-                crate::missions::engine::manage::seen(&app, &kind, &event);
+                crate::tool_link::seen(&app, &kind, &event);
                 let (raw_event, bytes) = match routing_payload(&mut event, raw) {
                     Ok(payload) => payload,
                     Err(limit) => {
