@@ -49,6 +49,8 @@ pub struct Edit {
     pub calendar: Option<Vec<Rule>>,
     /// Suspends the calendar, or resumes it.
     pub suspended: Option<bool>,
+    /// Makes it a part of another Mission, or of none.
+    pub parent: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,6 +150,8 @@ pub struct Pass {
     pub summary: Option<String>,
     /// What the calendar adds to the opening.
     pub note: Option<String>,
+    /// Does the whole plan again, whatever earlier passes did.
+    pub fresh: bool,
     /// Why the pass is paused.
     pub paused: Option<PauseReason>,
 }
@@ -159,6 +163,8 @@ pub enum PauseReason {
     User,
     /// The user paused it and let the work under way finish.
     Graceful,
+    /// The Mission it is a part of was paused, and resumes it.
+    Parent,
     /// The agent was interrupted: only the user resumes it.
     Interrupted,
     /// The agent's last turn failed.
@@ -177,6 +183,8 @@ pub struct Running {
     pub opened: bool,
     /// Turns sent since the pass last started or settled an attempt, or was resumed.
     pub stalled: i64,
+    /// Only its sub-Missions can move it on.
+    pub waits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

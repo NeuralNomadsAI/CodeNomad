@@ -5,7 +5,7 @@ use axum::http::{Method, StatusCode as Status, header};
 use codenomad_missions::{Running, session_id, tools};
 use serde_json::json;
 
-use super::{Engine, link};
+use super::{Engine, link, observe};
 use crate::{
     Shared,
     opencode_wire::{self, Endpoint},
@@ -26,7 +26,18 @@ impl Engine {
     ) -> Result<String, String> {
         let id = run.mission.clone();
         let mission = self.record(move |store| store.mission(&id)).await?;
-        let (_, owned) = ownership::resolve_session_ownership(app, &mission.directory)
+        // Like a subagent, a sub-Mission starts where its parent works now.
+        let parent = mission.parent.clone();
+        let parent = self
+            .record(move |store| parent.map(|id| store.mission(&id)).transpose())
+            .await?
+            .and_then(|parent| parent.session);
+        let directory = match parent {
+            Some(parent) => observe::directory(app, endpoint, &self.principal.0, &parent).await.ok(),
+            None => None,
+        };
+        let directory = directory.unwrap_or(mission.directory);
+        let (_, owned) = ownership::resolve_session_ownership(app, &directory)
             .await
             .ok_or_else(|| "its project is not open".to_owned())?;
         let _fence = fence::admit(&[fence::identity(&owned.checkout)])
@@ -41,7 +52,7 @@ impl Engine {
         let mut body = json!(mission.profiles.coordinator);
         body["id"] = json!(session);
         body["title"] = json!(mission.title);
-        body["location"] = json!({ "directory": mission.directory });
+        body["location"] = json!({ "directory": directory });
         // Each tool by its name: subagents inherit these, and a pattern would also open tools of the user.
         let tools = tools();
         let names = tools.as_array().into_iter().flatten().filter_map(|tool| tool["name"].as_str());

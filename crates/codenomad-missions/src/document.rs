@@ -27,7 +27,13 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
             .get(&step.key)
             .copied()
             .unwrap_or((mission.created, mission.created));
-        nodes.push(node(&step, &latest, times));
+        let mut node = node(&step, &latest, times);
+        if let StepKind::Mission { id } = &step.kind
+            && let Ok(Some(session)) = store.mission(id).map(|child| child.session)
+        {
+            node["sessionID"] = json!(session);
+        }
+        nodes.push(node);
     }
     let coordinator = mission
         .session
@@ -75,7 +81,7 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
     if let Some(pass) = open {
         document["autonomy"] = json!({
             "phase": match pass.paused {
-                None | Some(PauseReason::User | PauseReason::Graceful) => "working",
+                None | Some(PauseReason::User | PauseReason::Graceful | PauseReason::Parent) => "working",
                 Some(PauseReason::Interrupted) => "interrupted",
                 Some(PauseReason::Stalled) => "stalled",
                 Some(PauseReason::Failed) => "error",

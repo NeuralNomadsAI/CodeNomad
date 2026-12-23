@@ -6,6 +6,7 @@ mod link;
 mod observe;
 mod open;
 pub(super) mod rpc;
+mod stop;
 #[cfg(test)]
 mod tests;
 
@@ -130,6 +131,9 @@ impl Engine {
         };
         self.homes.retain(|session, _| coordinators.contains(session));
         self.settle_homes(app, coordinators).await;
+        if let Some(endpoint) = app.native.endpoint() {
+            self.halt(app, &endpoint).await;
+        }
         self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
         for run in running {
             if self.principal.live().is_err() {
@@ -214,7 +218,7 @@ impl Engine {
         let Some(run) = running.iter().find(|open| open.pass == run.pass) else {
             return Ok(());
         };
-        match next_move(turn.as_ref(), run.stalled, &seen) {
+        match next_move(turn.as_ref(), run, &seen) {
             Move::Wait => return Ok(()),
             Move::Pause(reason) => return self.pause(run, reason, Some(stop_id)).await,
             Move::Continue => {}

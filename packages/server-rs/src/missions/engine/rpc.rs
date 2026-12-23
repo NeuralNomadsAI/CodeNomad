@@ -1,7 +1,5 @@
 //! Answers the application for the Missions of this server, with the methods and shapes of the plugin's RPC
 //! contract (`missions-v3/rpc.ts`), so every route and view works with both engines.
-use std::sync::Arc;
-
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
     Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Status as State, Store, Trigger, check, continue_text,
@@ -10,12 +8,15 @@ use codenomad_missions::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Record, changes, now, observe, with};
+use super::{
+    Record, changes, now, observe,
+    stop::{interrupt, send},
+    with,
+};
 use crate::{
     App, Error, error,
     git::signals,
     missions::v3_rpc::OpenedWorkspace,
-    opencode_wire::{self, Endpoint},
     worktrees::fence,
 };
 
@@ -37,6 +38,8 @@ struct Create {
     profiles: Profiles,
     #[serde(rename = "sessionID")]
     session: Option<String>,
+    #[serde(rename = "parentID")]
+    parent: Option<String>,
     start: Option<bool>,
     #[serde(default)]
     schedules: Vec<Rule>,
@@ -77,10 +80,6 @@ struct Request<'a> {
 
 impl Request<'_> {
     async fn answer(&self, method: &str, input: Value) -> Reply {
-        // Neither engine may accept what it would then ignore.
-        if matches!(method, "create" | "update") && !input["parentID"].is_null() {
-            return Err(error(Status::BAD_REQUEST, "Sub-Missions are not available yet"));
-        }
         match method {
             "inventory" => self.inventory(&input).await,
             "list" => {
@@ -107,7 +106,11 @@ impl Request<'_> {
                             "rollup": rollup(&json!(mission.id), &documents),
                         }))
                     }
-                    "update" => self.update(id, parse(input)?).await,
+                    "update" => {
+                        // Absent keeps the parent, null leaves it.
+                        let parent = input.get("parentID").map(|parent| parent.as_str().map(str::to_owned));
+                        self.update(id, parent, parse(input)?).await
+                    }
                     "delete" => self.delete(mission, input["deleteManagedSessions"] == true || input["deleteSessions"] == true).await,
                     "control" => match input["action"].as_str() {
                         Some("start") => self.start(id).await,
@@ -224,7 +227,7 @@ impl Request<'_> {
         }
         let new = NewMission {
             project: self.opened.project.clone(),
-            parent: None,
+            parent: input.parent,
             title: input.title,
             objective: input.objective,
             notes: input.notes,
@@ -234,7 +237,8 @@ impl Request<'_> {
             session: input.session,
             calendar: input.schedules,
         };
-        let start = input.start.unwrap_or_else(|| !new.calendar.iter().any(|rule| rule.enabled));
+        let scheduled = new.calendar.iter().any(|rule| rule.enabled);
+        let start = input.start.unwrap_or(!scheduled);
         let id = self
             .with(move |store| {
                 if let Some(other) = new.session.as_deref().map(|session| store.drives(session)).transpose()?.flatten() {
@@ -244,7 +248,12 @@ impl Request<'_> {
                 }
                 let mission = store.create(&new, now())?;
                 if start {
-                    store.open_pass(&mission.id, &manual(), now())?;
+                    let parent = mission.parent.as_ref().map(|parent| store.current_pass(parent)).transpose()?.flatten();
+                    match parent.filter(|pass| pass.paused.is_none() && !scheduled) {
+                        // Its parent is at work, and gets the result.
+                        Some(pass) => drop(store.start_child(&pass.id, &mission.id, &mission.id, now())?),
+                        None => drop(store.open_pass(&mission.id, &manual(), now())?),
+                    }
                 }
                 Ok(mission.id)
             })
@@ -252,7 +261,7 @@ impl Request<'_> {
         self.read(id).await
     }
 
-    async fn update(&self, id: String, input: Update) -> Reply {
+    async fn update(&self, id: String, parent: Option<Option<String>>, input: Update) -> Reply {
         check_conditions(input.schedules.as_deref().unwrap_or_default())?;
         let seen = self.seen;
         let changed = id.clone();
@@ -268,6 +277,7 @@ impl Request<'_> {
                 profiles: input.profiles,
                 calendar: input.schedules,
                 suspended: input.schedule_enabled.map(|enabled| !enabled),
+                parent,
             };
             store.edit(&changed, seen, &edit, now())
         })
@@ -305,37 +315,54 @@ impl Request<'_> {
             .await?;
         // Paused first: from here the engine sends nothing, and what follows only stops what already runs.
         if let Some(session) = session.filter(|_| !graceful) {
-            self.interrupt(&session).await?;
+            interrupt(self.app, &self.opened.endpoint, &session).await?;
         }
         self.affected(mission.id).await
     }
 
+    /// Resumes a Mission, and the sub-Missions paused with it.
     async fn resume(&self, mission: Mission) -> Reply {
-        // The stop that follows the pause would pause the Mission again: the turn owed for it is saved with the resume.
-        let stop = match &mission.session {
-            Some(session) => {
-                let stop = tokio_util::sync::CancellationToken::new();
-                match observe::latest_stop(self.app, &self.opened.endpoint, &stop, session).await {
-                    Ok(stop) => stop,
-                    // The engine then closes the pass and says so.
-                    Err(observe::Unread::Gone) => None,
-                    Err(_) => return Err(error(Status::SERVICE_UNAVAILABLE, "OpenCode unavailable")),
-                }
-            }
-            None => None,
-        };
         let (seen, id, session) = (self.seen, mission.id.clone(), mission.session);
+        let known = id.clone();
+        let mut passes = self
+            .with(move |store| match store.current_pass(&known)? {
+                Some(pass) => Ok([store.held(&pass.id)?, vec![(pass.id, session)]].concat()),
+                None => Ok(vec![]),
+            })
+            .await?;
+        // The stop that follows the pause would pause each of them again: the turn owed for it is saved with the resume.
+        let mut stops = Vec::new();
+        for (pass, session) in passes.drain(..) {
+            let stop = match &session {
+                Some(session) => {
+                    let cancel = tokio_util::sync::CancellationToken::new();
+                    match observe::latest_stop(self.app, &self.opened.endpoint, &cancel, session).await {
+                        Ok(stop) => stop,
+                        // The engine then closes the pass and says so.
+                        Err(observe::Unread::Gone) => None,
+                        Err(_) => return Err(error(Status::SERVICE_UNAVAILABLE, "OpenCode unavailable")),
+                    }
+                }
+                None => None,
+            };
+            stops.push((pass, session, stop));
+        }
         self.with(move |store| {
             store.at_revision(&id, seen)?;
-            let Some(pass) = store.current_pass(&id)? else {
+            let Some(open) = store.current_pass(&id)? else {
                 return store.suspend(&id, false, now());
             };
-            let owed = stop.as_ref().zip(session.as_ref()).map(|(stop, session)| Owed {
-                session,
-                stop: &stop.id,
-                text: continue_text(0),
-            });
-            store.resume(&pass.id, owed.as_ref(), now()).map(drop)
+            // The Mission comes last: after a crash it is still paused, and resuming it again finishes the job.
+            let held = store.held(&open.id)?;
+            for (pass, session, stop) in &stops {
+                if *pass != open.id && !held.iter().any(|(held, _)| held == pass) {
+                    continue;
+                }
+                let owed = stop.as_ref().zip(session.as_ref());
+                let owed = owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0) });
+                store.resume(pass, owed.as_ref(), now())?;
+            }
+            Ok(())
         })
         .await?;
         self.affected(mission.id).await
@@ -349,67 +376,31 @@ impl Request<'_> {
         })
         .await?;
         if let Some(session) = mission.session.as_deref().filter(|_| busy(&mission)) {
-            self.interrupt(session).await?;
+            interrupt(self.app, &self.opened.endpoint, session).await?;
         }
         self.affected(mission.id).await
     }
 
     /// Removes the Mission first: whatever fails next, no engine sends its agent anything anymore.
     async fn delete(&self, mission: Mission, sessions: bool) -> Reply {
-        let (seen, id) = (self.seen, mission.id.clone());
+        let (seen, id) = (self.seen, mission.id);
         let removed = self
             .with(move |store| {
                 store.at_revision(&id, seen)?;
-                let mut made = Vec::new();
-                for pass in store.passes(&id)? {
-                    made.push(session_id(&pass.id));
-                }
-                Ok((store.remove(&id)?, made))
+                store.remove(&id, now())
             })
             .await?;
-        let (removed, made) = removed;
-        for mission in &removed {
+        let endpoint = &self.opened.endpoint;
+        for (mission, made) in &removed {
             let Some(session) = &mission.session else { continue };
             // Only a conversation created for the Mission goes with it.
-            if sessions && made.contains(session) {
-                let _ = self.send(Method::DELETE, &format!("/api/session/{session}")).await;
+            if sessions && *made {
+                let _ = send(self.app, endpoint, Method::DELETE, &format!("/api/session/{session}")).await;
             } else if busy(mission) {
-                let _ = self.interrupt(session).await;
+                let _ = interrupt(self.app, endpoint, session).await;
             }
         }
-        Ok(json!({ "affectedIDs": removed.iter().map(|mission| &mission.id).collect::<Vec<_>>() }))
-    }
-
-    /// Stops the coordinator, then the background work it and its subagents started.
-    async fn interrupt(&self, session: &str) -> Result<(), Error> {
-        if !opencode_wire::valid_id(session) {
-            return Ok(());
-        }
-        self.send(Method::POST, &format!("/api/session/{session}/interrupt")).await?;
-        let jobs = format!("/api/experimental/job?sessionID={session}&descendants=true&status=running");
-        let jobs = self.send(Method::GET, &jobs).await?;
-        for job in jobs["data"].as_array().into_iter().flatten().filter(|job| job["status"] == "running") {
-            if let Some(id) = job["id"].as_str().filter(|id| opencode_wire::valid_id(id)) {
-                self.send(Method::POST, &format!("/api/experimental/job/{id}/cancel?quiet=true")).await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// A conversation that does not exist has nothing to stop.
-    async fn send(&self, method: Method, path: &str) -> Reply {
-        let endpoint: &Arc<Endpoint> = &self.opened.endpoint;
-        let failed = || error(Status::SERVICE_UNAVAILABLE, "OpenCode unavailable");
-        let response =
-            self.app.native.request_at(endpoint, method, path).timeout(TIMEOUT).send().await.map_err(|_| failed())?;
-        let status = response.status();
-        if status == Status::NO_CONTENT || status == Status::NOT_FOUND {
-            return Ok(Value::Null);
-        }
-        if !status.is_success() {
-            return Err(failed());
-        }
-        opencode_wire::read_json(response, 1024 * 1024).await.map_err(|_| failed())
+        Ok(json!({ "affectedIDs": removed.iter().map(|(mission, _)| &mission.id).collect::<Vec<_>>() }))
     }
 }
 

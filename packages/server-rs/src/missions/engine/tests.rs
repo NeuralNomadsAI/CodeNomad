@@ -546,7 +546,7 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     let (status, stopped) = http(Method::POST, format!("/{}/control", early["missionID"].as_str().unwrap()), body).await;
     assert_eq!((status, &stopped["mission"]["coordinatorSessionId"]), (Status::OK, &early["coordinatorSessionId"]), "{stopped}");
 
-    f.engine.store.lock().unwrap().remove(&f.mission).unwrap();
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
     f.stop("", "");
     f.tick().await;
     assert_eq!((f.fake.created.lock().unwrap()[0]["id"].as_str(), f.sends()), (Some(session.as_str()), 1));

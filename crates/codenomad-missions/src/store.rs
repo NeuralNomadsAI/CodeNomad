@@ -1,5 +1,6 @@
 //! SQLite record of Missions. Every method is one transaction: after a crash, a change is either whole or absent.
 mod calendar;
+mod children;
 mod manage;
 mod plan;
 
@@ -87,16 +88,8 @@ impl Store {
 
     pub fn create(&mut self, new: &NewMission, now: i64) -> Result<Mission> {
         let tx = self.write()?;
-        let id = new_id(&tx, "msn")?;
-        tx.execute(
-            "INSERT INTO mission (id, project, parent, title, objective, notes, playbook, profiles, directory, session, status, created, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
-            params![
-                id, new.project, new.parent, new.title, new.objective, new.notes, new.playbook,
-                serde_json::to_string(&new.profiles)?, new.directory, new.session,
-                tag(&Status::Draft)?, now
-            ],
-        )?;
+        let id = insert(&tx, new, now)?;
+        children::link(&tx, &read_mission(&tx, &id)?, now)?;
         calendar::save(&tx, &id, &new.calendar, now)?;
         if calendar::alive(&tx, &id)? {
             set_status(&tx, &id, Status::Idle, now)?;
@@ -119,28 +112,45 @@ impl Store {
         retire: &[String],
         now: i64,
     ) -> Result<i64> {
+        let set = set.iter().map(|step| (step.clone(), None)).collect();
+        self.change_parts(mission, set, retire, now)
+    }
+
+    /// `change_plan`, where a step done by a sub-Mission can come with what to change in it. A step without the ID of
+    /// its sub-Mission creates it.
+    pub(crate) fn change_parts(
+        &mut self,
+        mission: &str,
+        set: Vec<(Step, Option<Edit>)>,
+        retire: &[String],
+        now: i64,
+    ) -> Result<i64> {
         let tx = self.write()?;
-        let mut plan = read_mission(&tx, mission)?.plan;
+        let owner = read_mission(&tx, mission)?;
+        let mut plan = owner.plan;
         for key in retire {
             plan += 1;
             revise(&tx, mission, key, None, plan, now)?;
         }
-        for step in set {
+        for (mut step, part) in set {
             plan += 1;
+            if let (StepKind::Mission { id }, Some(part)) = (&mut step.kind, &part) {
+                match id.is_empty() {
+                    true => *id = children::add(&tx, &owner, part, now)?,
+                    false => children::change(&tx, id, part, now)?,
+                }
+            }
             revise(
                 &tx,
                 mission,
                 &step.key,
-                Some(serde_json::to_string(step)?),
+                Some(serde_json::to_string(&step)?),
                 plan,
                 now,
             )?;
         }
         check_links(&read_plan(&tx, mission, plan)?)?;
-        tx.execute(
-            "UPDATE mission SET plan = ?2, updated = ?3 WHERE id = ?1",
-            params![mission, plan, now],
-        )?;
+        children::set_plan(&tx, mission, plan, now)?;
         tx.commit()?;
         Ok(plan)
     }
@@ -188,9 +198,14 @@ impl Store {
                 session: r.get(2)?,
                 stalled: r.get(3)?,
                 opened: r.get(4)?,
+                waits: false,
             })
         })?;
-        Ok(running.collect::<rusqlite::Result<_>>()?)
+        let mut running = running.collect::<rusqlite::Result<Vec<Running>>>()?;
+        for run in &mut running {
+            run.waits = self.waits(&run.mission, &run.pass)?;
+        }
+        Ok(running)
     }
 
     /// Conversations that coordinate an open pass, paused or not.
@@ -221,17 +236,14 @@ impl Store {
         now: i64,
     ) -> Result<Option<Pass>> {
         let tx = self.write()?;
-        let current = read_mission(&tx, mission)?.status;
-        let pass = launch(&tx, mission, trigger, None, now)?;
-        // Its calendar was inactive: what it missed since is not due.
-        if pass.is_some() && !matches!(current, Status::Idle | Status::Running) {
-            calendar::rearm(&tx, mission, now)?;
-        }
+        let fresh = trigger.kind == "schedule";
+        let pass = launch(&tx, mission, trigger, None, fresh, now)?;
         tx.commit()?;
         Ok(pass)
     }
 
-    /// Ends the open pass and leaves the Mission in `status`, or idle until the next launch of its calendar. Open work is cancelled, unsent turns are dropped.
+    /// Ends the open pass and leaves the Mission in `status`, or idle until the next launch of its calendar. Open work
+    /// is cancelled, its sub-Missions stop, unsent turns are dropped.
     pub fn close_pass(
         &mut self,
         pass: &str,
@@ -246,25 +258,7 @@ impl Store {
             )));
         }
         let tx = self.write()?;
-        let open = read_open_pass(&tx, pass)?;
-        tx.execute(
-            "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4 WHERE id = ?1",
-            params![pass, now, tag(&outcome)?, summary],
-        )?;
-        // Ending the pass does not tell whether an external effect happened: it stays open, to be checked.
-        tx.execute(
-            "UPDATE attempt SET state = iif(effect IS NULL, 'cancelled', 'unconfirmed'), ended = iif(effect IS NULL, ?2, NULL)
-             WHERE pass = ?1 AND state = 'running'",
-            params![pass, now],
-        )?;
-        tx.execute("DELETE FROM turn WHERE pass = ?1 AND sent IS NULL", [pass])?;
-        let ended = matches!(status, Status::Completed | Status::Failed);
-        let status = match ended && calendar::alive(&tx, &open.mission)? {
-            true => Status::Idle,
-            false => status,
-        };
-        set_status(&tx, &open.mission, status, now)?;
-        let closed = read_pass(&tx, pass)?;
+        let closed = close(&tx, pass, outcome, summary, status, now)?;
         tx.commit()?;
         Ok(closed)
     }
@@ -293,6 +287,9 @@ impl Store {
                 "UPDATE pass SET paused = ?2 WHERE id = ?1",
                 params![pass, tag(&reason)?],
             )?;
+            if matches!(reason, PauseReason::User | PauseReason::Graceful) {
+                children::pause(&tx, pass, reason == PauseReason::Graceful, now)?;
+            }
             read_mission(&tx, &open.mission)?
         } else {
             current
@@ -308,7 +305,7 @@ impl Store {
         let open = read_open_pass(&tx, pass)?;
         set_status(&tx, &open.mission, Status::Running, now)?;
         tx.execute(
-            "UPDATE pass SET paused = NULL, resumed = ?2 WHERE id = ?1",
+            "UPDATE pass SET paused = NULL, resumed = ?2, halt = 0 WHERE id = ?1",
             params![pass, now],
         )?;
         // A coordinator that never received its opening still gets that first.
@@ -374,33 +371,7 @@ impl Store {
         now: i64,
     ) -> Result<Attempt> {
         let tx = self.write()?;
-        let open = running_pass(&tx, pass)?;
-        let planned: Option<Option<String>> = tx
-            .query_row(
-                "SELECT spec FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
-                [open.mission.as_str(), step],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if planned.flatten().is_none() {
-            return Err(Error::NotFound(format!("Step {step}")));
-        }
-        let blocked = "SELECT EXISTS (
-            SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass WHERE pass.mission = ?1 AND (
-              (attempt.step = ?2 AND attempt.ended IS NULL)
-              OR (attempt.effect = ?3 AND attempt.state NOT IN ('failed', 'cancelled'))))";
-        if tx.query_row(blocked, params![open.mission, step, effect], |r| r.get(0))? {
-            return Err(Error::Conflict(format!(
-                "Step {step} is still open, or its effect may already have happened"
-            )));
-        }
-        tx.execute(
-            "INSERT INTO attempt (pass, step, number, plan, session, effect, state, started)
-             SELECT ?1, ?2, coalesce(max(number), 0) + 1, (SELECT plan FROM mission WHERE id = ?3), ?4, ?5, ?6, ?7
-             FROM attempt WHERE pass = ?1 AND step = ?2",
-            params![pass, step, open.mission, session, effect, tag(&AttemptState::Running)?, now],
-        )?;
-        let attempt = read_attempt(&tx, tx.last_insert_rowid())?;
+        let attempt = begin(&tx, pass, step, session, effect, now)?;
         tx.commit()?;
         Ok(attempt)
     }
@@ -427,6 +398,17 @@ impl Store {
                 "Attempt {attempt} is already settled"
             )));
         }
+        let child = children::doing(&tx, attempt)?;
+        let given_up = matches!(
+            settlement.state,
+            AttemptState::Failed | AttemptState::Cancelled
+        );
+        if child.is_some() && !given_up {
+            return Err(Error::Conflict(
+                "A sub-Mission records its own result. To give it up, report the step cancelled"
+                    .into(),
+            ));
+        }
         tx.execute(
             "UPDATE attempt SET state = ?2, verdict = ?3, summary = ?4, evidence = ?5, ended = ?6, artifact = ?7 WHERE id = ?1",
             params![
@@ -435,6 +417,9 @@ impl Store {
                 settlement.artifact.as_ref().map(Value::to_string)
             ],
         )?;
+        if let Some(child) = child {
+            children::stop(&tx, &child, now)?;
+        }
         let settled = read_attempt(&tx, attempt)?;
         tx.commit()?;
         Ok(settled)
@@ -449,15 +434,14 @@ impl Store {
         Ok(attempts.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The attempts that tell where the plan stands, in order. A scheduled pass starts the plan again, except for work
-    /// an earlier pass left open when it started; any other pass carries on from what the Mission already did.
+    /// The attempts that tell where the plan stands, in order. A fresh pass starts the plan again, except for work an
+    /// earlier pass left open when it started; any other pass carries on from what the Mission already did.
     pub fn live_attempts(&self, mission: &str, pass: &Pass) -> Result<Vec<Attempt>> {
         let mut statement = self.db.prepare(&format!(
             "{ATTEMPT} WHERE pass = ?2 OR (pass IN (SELECT id FROM pass WHERE mission = ?1)
                AND (?3 OR ended IS NULL OR ended > (SELECT started FROM pass WHERE id = ?2))) ORDER BY id"
         ))?;
-        let carries_on = pass.trigger.kind != "schedule";
-        let attempts = statement.query_map(params![mission, pass.id, carries_on], attempt)?;
+        let attempts = statement.query_map(params![mission, pass.id, !pass.fresh], attempt)?;
         Ok(attempts.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -486,11 +470,95 @@ impl Store {
 const ATTEMPT: &str = "SELECT id, pass, step, number, plan, session, effect, state, verdict, summary, evidence, started, ended, artifact FROM attempt";
 const TURN: &str = "SELECT message, pass, session, text, sent FROM turn";
 
+fn insert(db: &Connection, new: &NewMission, now: i64) -> Result<String> {
+    let id = new_id(db, "msn")?;
+    db.execute(
+        "INSERT INTO mission (id, project, parent, title, objective, notes, playbook, profiles, directory, session, status, created, updated)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+        params![
+            id, new.project, new.parent, new.title, new.objective, new.notes, new.playbook,
+            serde_json::to_string(&new.profiles)?, new.directory, new.session,
+            tag(&Status::Draft)?, now
+        ],
+    )?;
+    Ok(id)
+}
+
+fn close(
+    db: &Connection,
+    pass: &str,
+    outcome: PassOutcome,
+    summary: &str,
+    status: Status,
+    now: i64,
+) -> Result<Pass> {
+    let open = read_open_pass(db, pass)?;
+    db.execute(
+        "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4 WHERE id = ?1",
+        params![pass, now, tag(&outcome)?, summary],
+    )?;
+    // Ending the pass does not tell whether an external effect happened: it stays open, to be checked.
+    db.execute(
+        "UPDATE attempt SET state = iif(effect IS NULL, 'cancelled', 'unconfirmed'), ended = iif(effect IS NULL, ?2, NULL)
+         WHERE pass = ?1 AND state = 'running'",
+        params![pass, now],
+    )?;
+    db.execute("DELETE FROM turn WHERE pass = ?1 AND sent IS NULL", [pass])?;
+    let ended = matches!(status, Status::Completed | Status::Failed);
+    let status = match ended && calendar::alive(db, &open.mission)? {
+        true => Status::Idle,
+        false => status,
+    };
+    set_status(db, &open.mission, status, now)?;
+    let closed = read_pass(db, pass)?;
+    children::ended(db, &closed, now)?;
+    Ok(closed)
+}
+
+/// Opens an attempt, unless the Mission still has one open for this step or its effect may already have happened.
+fn begin(
+    db: &Connection,
+    pass: &str,
+    step: &str,
+    session: Option<&str>,
+    effect: Option<&str>,
+    now: i64,
+) -> Result<Attempt> {
+    let open = running_pass(db, pass)?;
+    let planned: Option<Option<String>> = db
+        .query_row(
+            "SELECT spec FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
+            [open.mission.as_str(), step],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if planned.flatten().is_none() {
+        return Err(Error::NotFound(format!("Step {step}")));
+    }
+    let blocked = "SELECT EXISTS (
+        SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass WHERE pass.mission = ?1 AND (
+          (attempt.step = ?2 AND attempt.ended IS NULL)
+          OR (attempt.effect = ?3 AND attempt.state NOT IN ('failed', 'cancelled'))))";
+    if db.query_row(blocked, params![open.mission, step, effect], |r| r.get(0))? {
+        return Err(Error::Conflict(format!(
+            "Step {step} is still open, or its effect may already have happened"
+        )));
+    }
+    db.execute(
+        "INSERT INTO attempt (pass, step, number, plan, session, effect, state, started)
+         SELECT ?1, ?2, coalesce(max(number), 0) + 1, (SELECT plan FROM mission WHERE id = ?3), ?4, ?5, ?6, ?7
+         FROM attempt WHERE pass = ?1 AND step = ?2",
+        params![pass, step, open.mission, session, effect, tag(&AttemptState::Running)?, now],
+    )?;
+    read_attempt(db, db.last_insert_rowid())
+}
+
 fn launch(
     db: &Connection,
     mission: &str,
     trigger: &Trigger,
     note: Option<String>,
+    fresh: bool,
     now: i64,
 ) -> Result<Option<Pass>> {
     let known = "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND trigger_kind = ?2 AND cause = ?3)";
@@ -521,10 +589,20 @@ fn launch(
     }
     let id = new_id(db, "run")?;
     db.execute(
-        "INSERT INTO pass (id, mission, number, trigger_kind, cause, started, note)
-         SELECT ?1, ?2, coalesce(max(number), 0) + 1, ?3, ?4, ?5, ?6 FROM pass WHERE mission = ?2",
-        params![id, mission, trigger.kind, trigger.cause, now, note],
+        "INSERT INTO pass (id, mission, number, trigger_kind, cause, started, note, fresh)
+         SELECT ?1, ?2, coalesce(max(number), 0) + 1, ?3, ?4, ?5, ?6, ?7 FROM pass WHERE mission = ?2",
+        params![id, mission, trigger.kind, trigger.cause, now, note, fresh],
     )?;
+    // Interrupting its conversation, even for another Mission that used it, would now stop this pass.
+    db.execute(
+        "UPDATE pass SET halt = 0 WHERE mission = ?1 OR mission IN (
+           SELECT id FROM mission WHERE session = (SELECT session FROM mission WHERE id = ?1))",
+        [mission],
+    )?;
+    // Its calendar was inactive: what it missed since is not due.
+    if read_mission(db, mission)?.status != Status::Idle {
+        calendar::rearm(db, mission, now)?;
+    }
     set_status(db, mission, Status::Running, now)?;
     let pass = read_pass(db, &id)?;
     Ok(Some(pass))
@@ -569,7 +647,7 @@ fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
 
 fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
     db.query_row(
-        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused, note
+        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused, note, fresh
          FROM pass WHERE id = ?1",
         [id],
         |r| {
@@ -587,6 +665,7 @@ fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
                 summary: r.get(8)?,
                 paused: untag_option(r, 9)?,
                 note: r.get(10)?,
+                fresh: r.get(11)?,
             })
         },
     )
