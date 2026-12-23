@@ -32,6 +32,8 @@ pub(super) fn handle_hold(s: &mut State, event: VoiceHoldEvent) -> bool {
             return false;
         }
         s.composer.voice.hold = Some(hold);
+        // One shortcut for a double click: the second would close what the first opened.
+        s.composer.voice.typing = None;
         return true;
     }
     if s.composer.voice.hold != Some(hold) {

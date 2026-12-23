@@ -295,11 +295,18 @@ pub(super) fn handle_hold(
     bound: &std::cell::RefCell<Option<Rc<()>>>,
     recording_button: bool,
 ) -> bool {
-    if !recording_button
-        && !s.composer.voice.is_recording()
-        && system_engine(s) == Some(SystemDictation::VoiceTyping)
-    {
-        return voice_typing::handle_hold(s, event);
+    if !recording_button && !s.composer.voice.is_recording() {
+        let typing = system_engine(s) == Some(SystemDictation::VoiceTyping);
+        // The engine may change while the button is down: that press still ends here.
+        let pressed =
+            s.composer.voice.hold.is_some() && s.composer.voice.dictation_occurrence().is_none();
+        if typing || pressed {
+            let handled = voice_typing::handle_hold(s, event);
+            if !typing {
+                s.composer.voice.typing = None;
+            }
+            return handled;
+        }
     }
     let matches_bound = |s: &State| {
         bound
