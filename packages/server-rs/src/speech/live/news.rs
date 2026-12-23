@@ -8,7 +8,10 @@ use tokio::{
 };
 
 use super::contract::{LIVE_VOICE_OUTPUT_RATE, pcm_bytes};
-use crate::{Shared, direct::voice};
+use crate::{
+    Shared,
+    direct::voice::{self, DirectTool},
+};
 
 /// Silence kept before the assistant speaks on its own.
 pub(super) const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 3_000 });
@@ -74,6 +77,19 @@ impl News {
                 },
                 () = sleep_until(silence), if pause.is_some() && !self.waiting.is_empty() => return,
             }
+        }
+    }
+
+    /// The model reads this with a tool, so announcing it again would only make it repeat itself.
+    pub(super) fn told(&mut self, tool: &DirectTool) {
+        while let Some(Ok(thread)) = self.arrivals.as_mut().map(broadcast::Receiver::try_recv) {
+            self.waiting.retain(|known| *known != thread);
+            self.waiting.push(thread);
+        }
+        match tool {
+            DirectTool::List => self.waiting.clear(),
+            DirectTool::Read { thread_id } => self.waiting.retain(|known| known != thread_id),
+            _ => {}
         }
     }
 

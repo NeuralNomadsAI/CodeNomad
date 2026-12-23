@@ -1,5 +1,6 @@
 //! Live voice WebSocket gateway (`/api/speech/conversation/live`),
 //! matching `packages/server/src/speech/live-voice-gateway.ts`.
+mod budget;
 pub(crate) mod contract;
 mod dictation;
 mod gemini;
@@ -15,7 +16,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use axum::{
@@ -53,6 +54,7 @@ use crate::{
 use super::config::{
     VoiceConversationProvider, VoiceConversationProviderSettings, resolve_voice_conversation_provider,
 };
+use budget::Budget;
 use contract::{
     LIVE_VOICE_CLIENT_BYTES, LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS, LIVE_VOICE_PROVIDER_BYTES,
     LiveVoiceClientMessage, LiveVoiceEndReason, LiveVoiceEngine, LiveVoiceScope, pcm_bytes_str, read_client_message,
@@ -151,28 +153,6 @@ impl Drop for CallGuard {
         if running.get(&self.identity).is_some_and(|call| Arc::ptr_eq(call, &self.replaced)) {
             running.remove(&self.identity);
         }
-    }
-}
-
-struct Budget {
-    capacity: f64,
-    per_second: f64,
-    tokens: f64,
-    last: Instant,
-}
-
-impl Budget {
-    fn new(capacity: f64, per_second: f64) -> Self {
-        Self { capacity, per_second, tokens: capacity, last: Instant::now() }
-    }
-
-    fn consume(&mut self, cost: f64) -> bool {
-        let now = Instant::now();
-        let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
-        self.tokens = (self.tokens + elapsed * self.per_second).min(self.capacity);
-        self.last = now;
-        self.tokens -= cost;
-        self.tokens >= 0.0
     }
 }
 
@@ -777,6 +757,7 @@ async fn run_session(
                     }
                 }
                 ProtocolAction::RunTool { id, tool } => {
+                    news.told(&tool);
                     let (app, principal, device) = (app.clone(), principal.clone(), device.clone());
                     let (done, open) = (tool_done.clone(), open.clone().flatten());
                     tokio::spawn(async move {
