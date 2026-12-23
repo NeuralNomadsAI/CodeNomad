@@ -1,39 +1,55 @@
-//! Async read/write reconciliation and SSE live refresh for the Slack bridge card.
-use super::{
-    Action, Confirm, Reply, SlackBridge, TestedDestination, error_key_for_action,
-    error_key_for_config,
-};
+//! Async read/write reconciliation and SSE live refresh of the bridge cards.
+use super::{Action, Bridge, Confirm, Failure, Reply, Service};
 use crate::{
     backend::Backend,
     platform,
     settings::{
         Preferences,
-        remote::bridge_common::{BridgeFlightGuard, can_read},
+        remote::bridge_common::{BridgeFlightGuard, can_read, current_stamp, stamp_matches},
     },
 };
-use codenomad_client::{
-    bounded, direct,
-    slack::{self, SlackStatus, UpdateConfigRequest},
-};
+use codenomad_client::{TryRecvError, bounded, direct};
 use rune::Waker;
 
 #[cfg(mobile)]
-fn is_uncertain_write_reply(reply: &Reply) -> bool {
+fn is_uncertain_write_reply<S: Service>(reply: &Reply<S>) -> bool {
     matches!(
         reply,
         Reply::Stale
-            | Reply::Updated(Err(slack::Error::Unavailable), _)
-            | Reply::Deleted(Err(slack::Error::Unavailable))
-            | Reply::Paired(Err(slack::Error::Unavailable))
-            | Reply::PairingCancelled(Err(slack::Error::Unavailable))
-            | Reply::Unpaired(Err(slack::Error::Unavailable))
-            | Reply::BindingUpdated(Err(slack::Error::Unavailable))
+            | Reply::Updated(Err(Failure::Unavailable), _)
+            | Reply::Deleted(Err(Failure::Unavailable))
+            | Reply::Paired(Err(Failure::Unavailable))
+            | Reply::PairingCancelled(Err(Failure::Unavailable))
+            | Reply::Unpaired(Err(Failure::Unavailable))
+            | Reply::BindingUpdated(Err(Failure::Unavailable))
     )
 }
 
-impl SlackBridge {
-    pub fn refresh(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
-        if self.read_flight.is_some() || self.has_write_in_flight() {
+fn action_error<S: Service>(failure: Failure) -> &'static str {
+    match failure {
+        Failure::Invalid => S::ERRORS.invalid_request,
+        Failure::BadGateway => S::ERRORS.verify_failed,
+        Failure::Unauthorized | Failure::Refused | Failure::Unavailable => S::ERRORS.action_failed,
+    }
+}
+
+fn config_error<S: Service>(failure: Failure, had_token: bool) -> &'static str {
+    match failure {
+        Failure::Invalid if had_token => S::ERRORS.invalid_token,
+        Failure::Invalid => S::ERRORS.invalid_request,
+        Failure::BadGateway => S::ERRORS.verify_failed,
+        Failure::Unauthorized | Failure::Refused | Failure::Unavailable => S::ERRORS.save_failed,
+    }
+}
+
+impl<S: Service> Bridge<S> {
+    pub(in crate::settings::remote) fn refresh(
+        &mut self,
+        prefs: &Preferences,
+        backend: &Backend,
+        wake: &Waker,
+    ) {
+        if self.busy() {
             self.pending_refresh = true;
             return;
         }
@@ -41,74 +57,42 @@ impl SlackBridge {
         self.start(prefs, backend, wake, Action::Refresh);
     }
 
-    pub fn explicit_refresh(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
+    pub(in crate::settings::remote) fn explicit_refresh(
+        &mut self,
+        prefs: &Preferences,
+        backend: &Backend,
+        wake: &Waker,
+    ) {
         self.error = None;
         self.read_error = None;
         self.test_sent_for = None;
         self.refresh(prefs, backend, wake);
     }
 
-    pub(super) fn submit_tokens(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
-        if self.has_write_in_flight()
-            || self.read_flight.is_some()
-            || !self.status_verified
-            || self.needs_read
-            || !self.matches_backend(prefs, backend)
-        {
-            return;
-        }
-        let configured = self.status.as_ref().is_some_and(|s| s.configured);
-        let bot = self.bot_token.text.trim().to_owned();
-        let app = self.app_token.text.trim().to_owned();
-        if (!configured && (bot.is_empty() || app.is_empty()))
-            || (configured && bot.is_empty() && app.is_empty())
-        {
-            self.token_error = Some("remoteControl.slack.error.invalidTokens");
-            return;
-        }
-        self.token_error = None;
-        self.start(
-            prefs,
-            backend,
-            wake,
-            Action::UpdateConfig(UpdateConfigRequest {
-                bot_token: (!bot.is_empty()).then_some(bot),
-                app_token: (!app.is_empty()).then_some(app),
-                enabled: (!configured).then_some(true),
-                ..UpdateConfigRequest::default()
-            }),
-        );
-    }
-
-    pub(super) fn start(
+    pub(in crate::settings::remote) fn start(
         &mut self,
         prefs: &Preferences,
         backend: &Backend,
         wake: &Waker,
-        action: Action,
+        action: Action<S>,
     ) {
         let is_read = matches!(action, Action::Refresh);
         if is_read {
-            if self.read_flight.is_some() || self.has_write_in_flight() {
+            if self.busy() {
                 self.pending_refresh = true;
                 return;
             }
         } else {
-            if self.has_write_in_flight()
-                || self.read_flight.is_some()
-                || !self.status_verified
-                || self.needs_read
-                || !self.matches_backend(prefs, backend)
-            {
+            if !self.accepts_write(prefs, backend) {
                 return;
             }
             self.confirm = None;
-            self.default_channel_open = false;
+            self.default_picker_open = false;
             self.thread_picker_open = false;
             self.test_sent_for = None;
             self.error = None;
         }
-        let stamp = Self::current_stamp(prefs, backend);
+        let stamp = current_stamp(prefs, backend);
         if is_read {
             self.owner = Some(stamp.0.clone());
             self.owner_server = stamp.1.clone();
@@ -128,16 +112,16 @@ impl SlackBridge {
                     if !guard.attest().await {
                         return Reply::Stale;
                     }
-                    let status = slack::status(&backend).await;
+                    let status = S::status(&backend).await;
                     let threads = match &status {
-                        Ok(s) if s.configured => direct::list_threads(&backend).await.ok(),
+                        Ok(s) if S::configured(s) => direct::list_threads(&backend).await.ok(),
                         Ok(_) => Some(Vec::new()),
                         Err(_) => None,
                     };
                     if !guard.attest().await {
                         return Reply::Stale;
                     }
-                    Reply::Status(status, threads)
+                    Reply::<S>::Status(status, threads)
                 })
                 .await
                 else {
@@ -150,42 +134,17 @@ impl SlackBridge {
         } else {
             self.write_flight = Some((stamp, rx));
             platform::spawn(async move {
-                let raw = if !guard.prepare_write().await {
-                    Reply::Stale
-                } else {
-                    match action {
-                        Action::Refresh => Reply::Stale,
-                        Action::UpdateConfig(req) => {
-                            let had_tokens = req.bot_token.is_some() || req.app_token.is_some();
-                            Reply::Updated(slack::update_config(&backend, &req).await, had_tokens)
-                        }
-                        Action::DeleteConfig => {
-                            Reply::Deleted(slack::delete_config(&backend).await)
-                        }
-                        Action::CreatePairing => {
-                            Reply::Paired(slack::create_pairing(&backend).await)
-                        }
-                        Action::CancelPairing => {
-                            Reply::PairingCancelled(slack::cancel_pairing(&backend).await)
-                        }
-                        Action::UnpairChannel(channel_id) => {
-                            Reply::Unpaired(slack::unpair_channel(&backend, &channel_id).await)
-                        }
-                        Action::SetBinding { thread_id, request } => Reply::BindingUpdated(
-                            slack::set_binding(&backend, &thread_id, &request).await,
-                        ),
-                        Action::RemoveBinding(thread_id) => {
-                            Reply::BindingUpdated(slack::remove_binding(&backend, &thread_id).await)
-                        }
-                        Action::SendTest(req) => {
-                            let thread_id = req.thread_id.clone();
-                            Reply::TestSent(slack::send_test(&backend, &req).await, thread_id)
-                        }
+                let reply = if guard.prepare_write().await {
+                    let raw = S::write(&backend, action).await;
+                    if guard.attest().await {
+                        raw
+                    } else {
+                        Reply::Stale
                     }
-                };
-                let reply = if guard.attest().await {
-                    raw
                 } else {
+                    if S::ATTESTS_REFUSED_WRITE {
+                        guard.attest().await;
+                    }
                     Reply::Stale
                 };
                 if tx.send(reply).await.is_ok() {
@@ -211,8 +170,8 @@ impl SlackBridge {
                     }
                     let _ = reply;
                 }
-                Err(codenomad_client::TryRecvError::Empty) => remaining.push(rx),
-                Err(codenomad_client::TryRecvError::Closed) => {
+                Err(TryRecvError::Empty) => remaining.push(rx),
+                Err(TryRecvError::Closed) => {
                     settled = true;
                     #[cfg(mobile)]
                     {
@@ -228,11 +187,16 @@ impl SlackBridge {
         settled
     }
 
-    pub fn poll(&mut self, prefs: &Preferences, backend: Option<&Backend>, wake: &Waker) -> bool {
+    pub(in crate::settings::remote) fn poll(
+        &mut self,
+        prefs: &Preferences,
+        backend: Option<&Backend>,
+        wake: &Waker,
+    ) -> bool {
         let mut changed = self.drain_detached_writes();
         let owner = backend.map(|b| b.client_id.as_str());
         if self.owner.as_deref() != owner {
-            let _ = prefs.take_slack_dirty();
+            let _ = S::take_dirty(prefs);
             self.close();
             self.owner = owner.map(str::to_owned);
             if let Some(backend) = backend {
@@ -256,7 +220,7 @@ impl SlackBridge {
                 changed = true;
             }
         }
-        if prefs.take_slack_dirty() && !self.hidden_unavailable {
+        if S::take_dirty(prefs) && !self.hidden_unavailable {
             self.pending_refresh = true;
             changed = true;
         }
@@ -265,7 +229,7 @@ impl SlackBridge {
                 Ok(reply) => {
                     let stamp = stamp.clone();
                     self.write_flight = None;
-                    let valid = backend.is_some_and(|b| Self::stamp_matches(prefs, b, &stamp));
+                    let valid = backend.is_some_and(|b| stamp_matches(prefs, b, &stamp));
                     if valid {
                         #[cfg(mobile)]
                         if is_uncertain_write_reply(&reply) {
@@ -282,14 +246,14 @@ impl SlackBridge {
                     }
                     changed = true;
                 }
-                Err(codenomad_client::TryRecvError::Empty) => {}
-                Err(codenomad_client::TryRecvError::Closed) => {
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Closed) => {
                     self.write_flight = None;
                     #[cfg(mobile)]
                     {
                         self.unconfirmed = true;
                     }
-                    self.error = Some("remoteControl.slack.error.actionFailed");
+                    self.error = Some(S::ERRORS.action_failed);
                     self.pending_refresh = true;
                     changed = true;
                 }
@@ -300,11 +264,11 @@ impl SlackBridge {
                 Ok(reply) => {
                     let stamp = stamp.clone();
                     self.read_flight = None;
-                    let valid = backend.is_some_and(|b| Self::stamp_matches(prefs, b, &stamp));
+                    let valid = backend.is_some_and(|b| stamp_matches(prefs, b, &stamp));
                     if valid && matches!(reply, Reply::Stale) {
                         // The connection holds but the server didn't confirm its identity.
                         self.on_unverified();
-                        self.read_error = Some(error_key_for_action(slack::Error::Unavailable));
+                        self.read_error = Some(action_error::<S>(Failure::Unavailable));
                     } else if valid {
                         self.apply_reply(reply, prefs, backend, wake);
                     } else {
@@ -313,8 +277,8 @@ impl SlackBridge {
                     }
                     changed = true;
                 }
-                Err(codenomad_client::TryRecvError::Empty) => {}
-                Err(codenomad_client::TryRecvError::Closed) => {
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Closed) => {
                     self.read_flight = None;
                     self.status_verified = false;
                     changed = true;
@@ -334,36 +298,25 @@ impl SlackBridge {
         changed
     }
 
-    fn apply_status(&mut self, status: SlackStatus, clear_action_error: bool) {
-        let keep_code = status.configured
-            && self.pairing_code.as_ref().is_some_and(|(_, exp)| {
-                status
-                    .active_pairing
-                    .as_ref()
-                    .is_some_and(|active| active.expires_at == *exp)
-            });
+    fn apply_status(&mut self, status: S::Status, clear_action_error: bool) {
+        let keep_code = S::configured(&status)
+            && self
+                .pairing_code
+                .as_ref()
+                .is_some_and(|(_, exp)| S::pairing_expiry(&status) == Some(*exp));
         if !keep_code {
             self.pairing_code = None;
         }
-        if let Some(Confirm::UnpairChannel(id)) = &self.confirm
-            && !status.paired_channels.iter().any(|c| c.channel_id == *id)
+        if let Some(Confirm::Unpair(id)) = &self.confirm
+            && !S::is_paired(&status, id)
         {
             self.confirm = None;
         }
-        let was_configured = self.status.as_ref().is_some_and(|s| s.configured);
-        if was_configured && !status.configured {
-            self.advanced_open = false;
-            self.token_form_open = false;
-            self.confirm = None;
-            self.wipe_token_fields();
-        } else if !self.advanced_open && status.configured && status.last_error.is_none() {
-            self.token_form_open = false;
-            self.wipe_token_fields();
-        }
+        S::settle_form(self, &status);
         if self
             .test_sent_for
             .as_ref()
-            .is_some_and(|dest| !dest.matches_status(&status))
+            .is_some_and(|dest| !S::still_tested(dest, &status))
         {
             self.test_sent_for = None;
         }
@@ -383,7 +336,7 @@ impl SlackBridge {
 
     fn apply_reply(
         &mut self,
-        reply: Reply,
+        reply: Reply<S>,
         prefs: &Preferences,
         backend: Option<&Backend>,
         wake: &Waker,
@@ -396,7 +349,7 @@ impl SlackBridge {
                 self.reconcile_selected_thread(&status);
                 self.apply_status(status, false);
             }
-            Reply::Status(Err(slack::Error::Forbidden | slack::Error::NotFound), _) => {
+            Reply::Status(Err(Failure::Refused), _) => {
                 self.hidden_unavailable = true;
                 self.status = None;
                 self.direct_threads.clear();
@@ -406,15 +359,15 @@ impl SlackBridge {
                 self.test_sent_for = None;
                 self.error = None;
                 self.read_error = None;
-                self.wipe_token_fields();
+                self.wipe_tokens();
             }
             Reply::Status(Err(err), _) => {
                 self.status_verified = false;
-                self.read_error = Some(error_key_for_action(err));
+                self.read_error = Some(action_error::<S>(err));
             }
-            Reply::Updated(Ok(status), had_tokens) => {
-                if had_tokens {
-                    self.wipe_token_fields();
+            Reply::Updated(Ok(status), had_token) => {
+                if had_token {
+                    self.wipe_tokens();
                     self.token_form_open = false;
                     self.disclosure_override = Some(true);
                     self.pending_refresh = true;
@@ -422,9 +375,9 @@ impl SlackBridge {
                 self.reconcile_selected_thread(&status);
                 self.apply_status(status, true);
             }
-            Reply::Updated(Err(err), had_tokens) => {
-                let key = error_key_for_config(err, had_tokens);
-                if had_tokens {
+            Reply::Updated(Err(err), had_token) => {
+                let key = config_error::<S>(err, had_token);
+                if had_token {
                     self.token_error = Some(key);
                 } else {
                     self.error = Some(key);
@@ -432,7 +385,7 @@ impl SlackBridge {
                 self.pending_refresh = true;
             }
             Reply::Deleted(Ok(())) => {
-                self.wipe_token_fields();
+                self.wipe_tokens();
                 self.token_form_open = false;
                 self.advanced_open = false;
                 self.pairing_code = None;
@@ -449,7 +402,7 @@ impl SlackBridge {
                 }
             }
             Reply::Deleted(Err(err)) => {
-                self.error = Some(error_key_for_action(err));
+                self.error = Some(action_error::<S>(err));
                 self.pending_refresh = true;
             }
             Reply::Paired(Ok(challenge)) => {
@@ -459,13 +412,13 @@ impl SlackBridge {
                 self.apply_status(challenge.status, true);
             }
             Reply::Paired(Err(err)) => {
-                self.error = Some(error_key_for_action(err));
+                self.error = Some(action_error::<S>(err));
                 self.pending_refresh = true;
             }
             Reply::PairingCancelled(Ok(())) => {
                 self.pairing_code = None;
                 if let Some(status) = &mut self.status {
-                    status.active_pairing = None;
+                    S::end_pairing(status);
                 }
                 self.error = None;
                 self.read_error = None;
@@ -474,18 +427,18 @@ impl SlackBridge {
                 }
             }
             Reply::PairingCancelled(Err(err)) => {
-                self.error = Some(error_key_for_action(err));
+                self.error = Some(action_error::<S>(err));
                 self.pending_refresh = true;
             }
             Reply::Unpaired(Ok(status)) => {
                 self.confirm = None;
                 self.token_form_open = false;
-                self.wipe_token_fields();
+                self.wipe_tokens();
                 self.reconcile_selected_thread(&status);
                 self.apply_status(status, true);
             }
             Reply::Unpaired(Err(err)) => {
-                self.error = Some(error_key_for_action(err));
+                self.error = Some(action_error::<S>(err));
                 self.pending_refresh = true;
             }
             Reply::BindingUpdated(Ok(status)) => {
@@ -493,27 +446,21 @@ impl SlackBridge {
                 self.apply_status(status, true);
             }
             Reply::BindingUpdated(Err(err)) => {
-                self.error = Some(error_key_for_action(err));
+                self.error = Some(action_error::<S>(err));
                 self.pending_refresh = true;
             }
-            Reply::TestSent(Ok(resp), thread_id) => {
+            Reply::TestSent(Ok(receipt), thread_id) => {
                 self.error = None;
-                let dest = TestedDestination {
-                    bot_id: self.status.as_ref().and_then(|s| s.bot_id.clone()),
-                    team_id: self.status.as_ref().and_then(|s| s.team_id.clone()),
-                    thread_id,
-                    channel_id: resp.channel_id,
-                    thread_ts: resp.thread_ts,
-                };
+                let dest = S::tested(self.status.as_ref(), thread_id, receipt);
                 self.test_sent_for = self
                     .status
                     .as_ref()
-                    .is_some_and(|status| dest.matches_status(status))
+                    .is_some_and(|status| S::still_tested(&dest, status))
                     .then_some(dest);
             }
             Reply::TestSent(Err(err), _) => {
                 self.test_sent_for = None;
-                self.error = Some(error_key_for_action(err));
+                self.error = Some(action_error::<S>(err));
                 self.pending_refresh = true;
             }
             Reply::Stale => {
@@ -523,8 +470,8 @@ impl SlackBridge {
         }
     }
 
-    fn reconcile_selected_thread(&mut self, status: &SlackStatus) {
-        let is_unbound = |id: &str| !status.bindings.iter().any(|b| b.thread_id == id);
+    fn reconcile_selected_thread(&mut self, status: &S::Status) {
+        let is_unbound = |id: &str| !S::is_bound(status, id);
         let keep = self
             .selected_thread_id
             .as_deref()

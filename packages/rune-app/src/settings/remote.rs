@@ -8,6 +8,7 @@ use rune::{Waker, edit::TextEdit};
 use std::time::Duration;
 
 pub(super) mod approval;
+mod bridge;
 mod bridge_common;
 mod device_actions;
 mod direct;

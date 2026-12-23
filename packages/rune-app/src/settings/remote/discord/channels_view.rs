@@ -1,6 +1,6 @@
 //! Pairing challenge (`!pair <CODE>`) and paired Discord channels management inside
 //! Settings -> Remote Access -> Discord.
-use super::{Action, Confirm, DiscordBridge, Preferences, Remote};
+use super::{Action, Confirm, DiscordBridge, Preferences, Remote, bridge::on_backend};
 use crate::strings::t;
 use codenomad_client::discord::{DiscordStatus, PairedChannel};
 use rune::{El, col};
@@ -44,8 +44,7 @@ impl DiscordBridge {
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let busy = self.busy();
-        let ready = available && !busy && self.status_verified && !self.needs_read;
+        let ready = self.ready(available);
         let card = col()
             .full_width()
             .separate(Space::Sm)
@@ -65,24 +64,15 @@ impl DiscordBridge {
         ready: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let pair_shared = shared.clone();
-        let cancel_shared = shared.clone();
-
         let mut pair_actions = layout::action_row().child(
             chrome::primary_action(
                 t("remoteControl.discord.pairing.create"),
                 !ready || !status.enabled,
-                move |s: &mut S| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = pair_shared.borrow();
-                    if let Some(backend) = state.active_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
-                        state
-                            .discord
-                            .start(&prefs, &backend, wake, Action::CreatePairing);
-                    }
-                },
+                on_backend(shared, access, |state, prefs, backend, wake| {
+                    state
+                        .discord
+                        .start(prefs, backend, wake, Action::CreatePairing)
+                }),
             )
             .key("remote-discord-pair-create"),
         );
@@ -92,18 +82,11 @@ impl DiscordBridge {
                 chrome::secondary_action(
                     t("remoteControl.discord.pairing.cancel"),
                     !ready,
-                    move |s: &mut S| {
-                        let Some(state) = access(s) else { return };
-                        let prefs = cancel_shared.borrow();
-                        if let Some(backend) = state.active_backend(&prefs).cloned()
-                            && let Some(wake) =
-                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                        {
-                            state
-                                .discord
-                                .start(&prefs, &backend, wake, Action::CancelPairing);
-                        }
-                    },
+                    on_backend(shared, access, |state, prefs, backend, wake| {
+                        state
+                            .discord
+                            .start(prefs, backend, wake, Action::CancelPairing)
+                    }),
                 )
                 .key("remote-discord-pair-cancel"),
             );
@@ -201,9 +184,7 @@ impl DiscordBridge {
                     !ready,
                     move |s: &mut S| {
                         if let Some(state) = access(s) {
-                            state.discord.token_form_open = false;
-                            state.discord.wipe_token_field();
-                            state.discord.confirm = Some(Confirm::UnpairChannel(unpair_id.clone()));
+                            state.discord.ask(Confirm::Unpair(unpair_id.clone()));
                         }
                     },
                 )
@@ -228,8 +209,7 @@ impl DiscordBridge {
                     false,
                     unpair_btn,
                 ));
-                if self.confirm.as_ref() == Some(&Confirm::UnpairChannel(channel_id.clone())) {
-                    let unpair_shared = shared.clone();
+                if self.confirm.as_ref() == Some(&Confirm::Unpair(channel_id.clone())) {
                     let confirm_id = channel_id.clone();
                     block = block.child(
                         InlineConfirm::new(
@@ -253,21 +233,10 @@ impl DiscordBridge {
                         .cancel_key(format!("remote-discord-unpair-cancel-{channel_id}"))
                         .confirm_danger(
                             t("remoteControl.discord.channels.unpair"),
-                            move |s: &mut S| {
-                                let Some(state) = access(s) else { return };
-                                let prefs = unpair_shared.borrow();
-                                if let Some(backend) = state.active_backend(&prefs).cloned()
-                                    && let Some(wake) =
-                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                                {
-                                    state.discord.start(
-                                        &prefs,
-                                        &backend,
-                                        wake,
-                                        Action::UnpairChannel(confirm_id.clone()),
-                                    );
-                                }
-                            },
+                            on_backend(shared, access, move |state, prefs, backend, wake| {
+                                let action = Action::Unpair(confirm_id.clone());
+                                state.discord.start(prefs, backend, wake, action);
+                            }),
                         )
                         .confirm_key(format!("remote-discord-unpair-apply-{channel_id}"))
                         .confirm_disabled(!ready)
