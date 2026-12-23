@@ -14,8 +14,17 @@ use std::{
     hash::{Hash, Hasher},
     rc::Rc,
 };
+use unicode_normalization::UnicodeNormalization;
 pub(super) use worktree::{WorktreeOption, worktree_filter_options, worktree_matches_dir};
 use worktree::{build_worktree_label_map, hash_worktree_options, worktree_label_for_dir};
+
+/// Lower case without accents, to match what was typed against a title.
+fn fold(text: &str) -> String {
+    text.nfd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
 
 #[derive(PartialEq, Eq)]
 struct SearchProjectionKey {
@@ -285,7 +294,9 @@ fn collect_filter_candidates(
             trimmed
         };
         let exempt_untitled = trimmed.is_empty() && title_pass_only_complete;
-        ((!local_id_only || exempt_untitled) && display.to_lowercase().contains(filter))
+        // OpenCode's title search does not fold accents: its silence says nothing about these.
+        ((!local_id_only || exempt_untitled || !display.is_ascii())
+            && fold(display).contains(filter))
             || id.to_lowercase().contains(filter)
     };
     if archive_ok
@@ -531,7 +542,7 @@ fn compute_visible_rows(
         return (rows, 0);
     }
 
-    let filter = l.search.text.trim().to_lowercase();
+    let filter = fold(l.search.text.trim());
     let searching = !filter.is_empty();
     let untitled = t("sessionList.session.untitled");
     let raw_wt_filter = session_actions::worktree_filter(s);
@@ -733,3 +744,10 @@ pub(in crate::shell) fn visible_session_titles(
 
 #[cfg(test)]
 mod worktree_label_tests;
+
+#[cfg(test)]
+#[test]
+fn a_title_matches_with_or_without_its_accents() {
+    assert!(fold("Évaluation de l'idée").contains(&fold("evaluation de l'idee")));
+    assert!(fold("Reunion eleve").contains(&fold("Réunion élève")));
+}
