@@ -122,8 +122,8 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
             if switched_on(&app) {
                 engine.tick(&app).await;
             } else {
-                engine.links.live.clear();
-                if !app.link_memory.load(std::sync::atomic::Ordering::Relaxed) {
+                engine.links.clear();
+                if !app.link_served.load(std::sync::atomic::Ordering::Relaxed) {
                     app.link_callers.lock().unwrap().clear();
                 }
             }

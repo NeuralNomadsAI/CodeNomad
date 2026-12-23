@@ -334,24 +334,26 @@ async fn put_session_environment(
     Ok(())
 }
 
-/// A cold Location registers `tools.codenomad.*` after a turn can already start: waits for them on the
-/// history path's readiness check, at most `readiness::WAIT`, and lets the caller send either way.
+/// A cold Location registers `tools.codenomad.*` after a turn can already start: waits for them, those of the plugin on
+/// the history path's readiness check and those of this server on its link, at most `readiness::WAIT` for both, and
+/// lets the caller send either way.
 pub(super) async fn await_codenomad_tools(
     app: &Shared,
     endpoint: &Arc<opencode_wire::Endpoint>,
     principal: &Principal,
+    session: &str,
     dir: &str,
 ) {
     let deadline = tokio::time::Instant::now() + crate::bundled_plugins::readiness::WAIT;
-    let _ = tokio::time::timeout_at(deadline, async {
+    let plugin = tokio::time::timeout_at(deadline, async {
         app.prepare_extensions(endpoint).await;
         if crate::bundled_plugins::lifecycle::provisioning_active(endpoint)
             && !crate::bundled_plugins::lifecycle::check_cached_ready(app, endpoint, dir).await
         {
             crate::sessions::prepare_location(app, endpoint, dir, deadline, || principal.live().is_ok()).await;
         }
-    })
-    .await;
+    });
+    let _ = tokio::join!(plugin, crate::tool_link::before_send(app, session, dir, deadline));
 }
 
 /// Delivers a persisted Direct reply to its thread's canonical OpenCode session at most once.
@@ -388,7 +390,7 @@ pub async fn deliver_reply(
     }
     // Before `send_guarded`: the wait must not hold the cleanup and worktree fences.
     if let Some(dir) = record["location"]["directory"].as_str() {
-        await_codenomad_tools(app, &endpoint, principal, dir).await;
+        await_codenomad_tools(app, &endpoint, principal, &thread.target.session_id, dir).await;
     }
 
     let payload = json!({

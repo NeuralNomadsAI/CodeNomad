@@ -62,8 +62,12 @@ pub struct App {
     pub link_callers: Lock<HashSet<String>>,
     /// Folders where a conversation worked, as the tool links remember them (`tool_link::Place`).
     pub(crate) link_places: tokio::sync::Mutex<std::collections::HashMap<String, crate::tool_link::Place>>,
-    /// Memory links folders: conversations at work are noted for it.
-    pub link_memory: std::sync::atomic::AtomicBool,
+    /// The server gives tools: conversations at work are noted, to link their folders.
+    pub link_served: std::sync::atomic::AtomicBool,
+    /// A send found its folder without them.
+    pub link_wake: Notify,
+    /// How the folders linked for them stand (`tool_link::Listed`).
+    pub(crate) link_listed: std::sync::Arc<crate::tool_link::Listed>,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
@@ -298,7 +302,9 @@ impl App {
             missions_held: Default::default(),
             link_callers: Default::default(),
             link_places: Default::default(),
-            link_memory: Default::default(),
+            link_served: Default::default(),
+            link_wake: Notify::new(),
+            link_listed: Default::default(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
             linked_authority_changed: Notify::new(),
