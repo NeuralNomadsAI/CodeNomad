@@ -386,7 +386,7 @@ pub(super) fn poll_pending_prefetch(s: &mut State, tx: &mut rune::Tx) -> bool {
     };
     let snapshot = match ready {
         Ready::Window(page) => {
-            if page.rows.is_empty() && page.older.is_some() {
+            if page.rows.is_empty() && (page.older.is_some() || page.newer.is_some()) {
                 return false;
             }
             let filter_header = s

@@ -1,9 +1,9 @@
-#[cfg(not(target_arch = "wasm32"))]
-use super::disk;
 use super::{
-    Cache, DESKTOP_WARM_MAX_BYTES, DESKTOP_WARM_MIN_BYTES, MAX_DISK_SESSIONS, MAX_SESSIONS,
+    Cache, DESKTOP_WARM_MAX_BYTES, DESKTOP_WARM_MIN_BYTES, MAX_SESSIONS,
     MAX_WARM_BYTES_PER_SESSION, MAX_WARM_ROWS, Scope, warm_bytes_for_desktop_ram, warm_weight,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use super::{MAX_DISK_SESSIONS, disk};
 use crate::{Message, backend::Backend, history::Row};
 
 fn scope(root: &str, session: &str) -> Scope {

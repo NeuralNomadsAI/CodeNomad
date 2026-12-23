@@ -179,6 +179,7 @@ fn process_private_bytes() -> Option<(usize, usize)> {
     (ok != 0).then_some((counters.private_usage, counters.working_set_size))
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn synthetic_heavy_conversation(seed: usize) -> Vec<crate::history::Row> {
     // 48 rows: user prompts, assistant prose, reasoning blocks, and tool calls with JSON
     // inputs, metadata and outputs. Decoding bounds the large outputs.
@@ -245,6 +246,7 @@ fn synthetic_heavy_conversation(seed: usize) -> Vec<crate::history::Row> {
 }
 
 /// Compares the size estimate with process memory, so it has to run alone.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[test]
 #[ignore = "memory measurement: run alone, see scripts/rune/QUALIFICATION.md"]
 fn fifty_heavy_synthetic_conversations_fit_and_release_memory_on_eviction_and_close() {
@@ -252,6 +254,7 @@ fn fifty_heavy_synthetic_conversations_fit_and_release_memory_on_eviction_and_cl
     // The production budgets of this host.
     let ram = codenomad_host_process::total_physical_memory_bytes();
     let max_warm = crate::chat::session_cache::warm_bytes_for_desktop_ram(ram);
+    #[cfg(windows)]
     let global_limit = Limits::for_desktop_ram(ram).global_bytes;
     *s.session_snapshots = crate::chat::session_cache::Cache::with_limits(None, max_warm);
 
@@ -284,8 +287,8 @@ fn fifty_heavy_synthetic_conversations_fit_and_release_memory_on_eviction_and_cl
         "retained bytes ({estimated_50}) must stay within warm budget ({max_warm})"
     );
 
-    // Enforce a 64 MiB ceiling: oldest warm snapshots must evict down to budget.
-    let target_limit = 64 * 1024 * 1024;
+    // Halve the budget: the oldest warm snapshots must evict down to it.
+    let target_limit = estimated_50 / 2;
     let after_evict = enforce_with(
         &mut s,
         Limits {
@@ -297,7 +300,7 @@ fn fifty_heavy_synthetic_conversations_fit_and_release_memory_on_eviction_and_cl
     let estimated_after_evict = s.session_snapshots.retained_bytes();
     assert!(
         after_evict.total() <= target_limit,
-        "enforcing 64 MiB ceiling must evict warm snapshots ({} <= {target_limit})",
+        "the halved budget must evict warm snapshots ({} <= {target_limit})",
         after_evict.total()
     );
     assert!(estimated_after_evict < estimated_50);
@@ -326,7 +329,7 @@ fn fifty_heavy_synthetic_conversations_fit_and_release_memory_on_eviction_and_cl
             eprintln!(
                 "[warm-memory-measure] max_warm={:.1} MiB global_limit={:.1} MiB count={count_50} \
                  estimated_50={:.1} MiB private_delta_50={:.1} MiB (ratio={ratio:.2}x) \
-                 ws_delta_50={:.1} MiB | after_64MiB_evict: est={:.1} MiB priv_delta={:.1} MiB \
+                 ws_delta_50={:.1} MiB | after_half_evict: est={:.1} MiB priv_delta={:.1} MiB \
                  | after_close: est=0 MiB priv_delta={:.1} MiB ws_delta={:.1} MiB",
                 max_warm as f64 / (1024.0 * 1024.0),
                 global_limit as f64 / (1024.0 * 1024.0),
