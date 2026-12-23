@@ -1,9 +1,10 @@
 //! Native read-only SQLite history reader for `POST /api/workspaces/:id/session-history/`
 //! (`outline`, `outlinePreview`, `window`, `windowUserFilesV1` and `windowFilteredV1`), and the
-//! plugin's history searches ([`search`]), `sessionAttachment` download and `imageRead` ([`lookup`]).
+//! plugin's history searches ([`search`]), `sessionAttachment` download and image gallery ([`lookup`]).
 //! Opens a single read-only transaction and falls back silently to the bundled plugin on any
 //! binding doubt, unknown schema, SQLite busy/I/O error, size-limit ambiguity or unexpected shape.
 pub(crate) mod binding;
+mod gallery;
 mod gallery_image;
 pub(crate) mod layout;
 mod lookup;
@@ -48,7 +49,7 @@ use binding::{
 };
 use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
 pub(super) use lookup::attachment;
-pub(crate) use lookup::image_read;
+pub(crate) use lookup::images;
 use lookup::{proven, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};

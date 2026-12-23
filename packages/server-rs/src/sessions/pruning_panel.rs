@@ -41,10 +41,10 @@ pub(crate) async fn panel_method(
             .await
             .map_err(|_| ())??;
     // Read from the local database when that gives the plugin's answer, else ask the plugin.
-    if method == "imageRead"
+    if matches!(method, "images" | "imageRead")
         && let Some(session) = &session
     {
-        let native = crate::sessions::history::native_image_read(app, endpoint, session, input, deadline);
+        let native = crate::sessions::history::native_images(app, endpoint, session, method, input, deadline);
         if let Some(output) = tokio::time::timeout_at(deadline, native).await.map_err(|_| ())? {
             return Ok(output);
         }
