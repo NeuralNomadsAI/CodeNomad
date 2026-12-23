@@ -24,6 +24,8 @@ pub(super) struct DispatchContext {
     pub endpoint: Arc<Endpoint>,
     pub principal: crate::auth_types::Principal,
     pub upstream: reqwest::RequestBuilder,
+    /// The same request again, for one that OpenCode recognises if it already has it.
+    pub replay: Option<reqwest::RequestBuilder>,
     pub method: String,
     pub route: String,
     pub opened: String,
@@ -66,6 +68,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         endpoint,
         principal,
         upstream,
+        replay,
         method,
         route,
         opened,
@@ -288,6 +291,19 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 } else {
                     None
                 };
+            let sent = async {
+                match (crate::opencode::send_idempotent_with_retry(upstream).await, replay) {
+                    // The connection dropped without an answer: send it once more.
+                    (Err(err), Some(replay))
+                        if crate::opencode::is_stale_reused_socket_error(&err)
+                            && !principal.0.is_cancelled()
+                            && app.native.current(&endpoint) =>
+                    {
+                        replay.send().await
+                    }
+                    (sent, _) => sent,
+                }
+            };
             // Undici's default headers deadline for the TypeScript runtime transport;
             // `/api/session/active` shares one end-to-end deadline across acquisition, headers, filtering, and publication.
             let response = tokio::select! {
@@ -295,7 +311,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 _ = principal.0.cancelled(), if !dispatched_mutation => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(&endpoint), if !dispatched_mutation => return Err(upstream_error()),
                 _ = ws_closed_headers, if !dispatched_mutation && !message_list => return Err(not_found()),
-                response = tokio::time::timeout_at(headers_deadline, crate::opencode::send_idempotent_with_retry(upstream)) => match response {
+                response = tokio::time::timeout_at(headers_deadline, sent) => match response {
                     Ok(Ok(response)) => response,
                     Ok(Err(err)) => {
                         app.native.handle_transport_error(&endpoint, &err);

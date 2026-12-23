@@ -465,6 +465,12 @@ pub(super) async fn prepare_relay(
     if principal.0.is_cancelled() {
         return Ok(PreparedRelay::Response(crate::auth_types::unauthorized_before_dispatch()));
     }
+    // OpenCode answers a repeated prompt ID with the message it already holds.
+    // Shell, command and the other writes have no such identity: they are sent once.
+    let replay =
+        (send_input && route.ends_with("/prompt") && input.as_ref().is_some_and(|input| input["id"].is_string()))
+            .then(|| upstream.try_clone())
+            .flatten();
     if send_input
         && command
         && let Some(Value::Object(input)) = &input
@@ -507,6 +513,7 @@ pub(super) async fn prepare_relay(
         endpoint,
         principal,
         upstream,
+        replay,
         method: method_str,
         route,
         opened,

@@ -1,4 +1,5 @@
 //! Tests for MCP/plugin control routes, prompt dispatch gates, and `POST /api/session/:id/shell`.
+mod lost_answer_tests;
 mod mcp_plugin_tests;
 mod prompt_dispatch_tests;
 mod prompt_relay_dedup_tests;

@@ -81,6 +81,10 @@ still blocks another creation. An explicit directory refresh clears that hold.
    before `gate.try_dispatch()`. Once dispatch wins, [the write can continue](../packages/server-rs/src/opencode_proxy/proxy_write.rs)
    even if the caller disconnects. The environment PUT and the prompt POST are
    separate writes. Count the POST when investigating duplicate prompts.
+   If the connection to OpenCode closes before the answer, the proxy sends a prompt
+   carrying an `id` [once more](../packages/server-rs/src/opencode_proxy/shell_proxy_tests/lost_answer_tests.rs):
+   OpenCode answers a repeated ID with the message it already holds. Never repeat an
+   input without that identity (no `id`, command, Shell).
 
 ### Which attachment limit applies?
 
