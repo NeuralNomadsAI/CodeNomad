@@ -48,7 +48,7 @@ pub fn run_if_asked(p: &Product) {
             return Err("a running copy did not close".into());
         }
         if p.id == crate::APP_ID {
-            let _ = crate::daemon::remove_owned_login_tasks();
+            let _ = crate::daemon::remove_owned_login_tasks(&root);
         }
         remove(&root, || {
             crate::unregister(p, &root);

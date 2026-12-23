@@ -222,16 +222,19 @@ fn split_windows_args(input: &str) -> Option<Vec<String>> {
 }
 
 fn parse_task_target(arguments: &str, supervise: bool) -> Option<PathBuf> {
-    let args = split_windows_args(arguments)?;
-    let target = if supervise {
-        (args.first().map(String::as_str) == Some("--supervise") && args.get(1).map(String::as_str) == Some("--"))
-            .then(|| args.get(2))
-            .flatten()?
-    } else {
-        (args.first().map(String::as_str) == Some("--")).then(|| args.get(1)).flatten()?
-    };
-    let path = PathBuf::from(target);
-    (!target.is_empty() && path.is_absolute()).then_some(path)
+    let mut args = split_windows_args(arguments)?.into_iter();
+    if supervise && args.next()? != "--supervise" {
+        return None;
+    }
+    loop {
+        match args.next()?.as_str() {
+            "--env" => args.next()?,
+            "--" => break,
+            _ => return None,
+        };
+    }
+    let path = PathBuf::from(args.next()?);
+    path.is_absolute().then_some(path)
 }
 
 fn literal(text: &str) -> String {
@@ -266,21 +269,31 @@ fn argument(value: &str) -> String {
     output
 }
 
+/// The launcher's arguments: its mode, the variables of the started process, then the command.
+fn task_words(spec: Spec, launch: &Launch) -> Vec<String> {
+    let mut words = Vec::new();
+    if spec.supervise {
+        words.push("--supervise".to_owned());
+    }
+    for (name, value) in spec.env {
+        words.extend(["--env".to_owned(), format!("{name}={value}")]);
+    }
+    words.extend(["--".to_owned(), launch.command.clone()]);
+    words.extend(launch.args.iter().cloned());
+    words
+}
+
 fn task_for(spec: Spec, sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<String, Failure> {
     let sid_pattern = regex::Regex::new(r"^S-1-\d+(?:-\d+)+$").unwrap();
     if !sid_pattern.is_match(sid) || !sid.is_ascii() {
         return Err(Failure::Failed);
     }
+    let words = task_words(spec, launch);
+    if words.iter().any(|word| word.chars().any(char::is_control)) {
+        return Err(Failure::Failed);
+    }
     let xml = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let prefix: &[&str] = if spec.supervise { &["--supervise", "--"] } else { &["--"] };
-    let args = prefix
-        .iter()
-        .copied()
-        .chain(std::iter::once(launch.command.as_str()))
-        .chain(launch.args.iter().map(String::as_str))
-        .map(argument)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let args = words.iter().map(|word| argument(word)).collect::<Vec<_>>().join(" ");
     let launcher = xml(&launcher.to_string_lossy());
     let home = xml(&home.to_string_lossy());
     let args = xml(&args);
@@ -345,6 +358,8 @@ fn task_is_user_scoped_and_does_not_interpret_the_command() {
         expected["windows"].as_str().unwrap()
     );
     assert!(task_for(super::OPENCODE_SPEC, "not-a-sid", Path::new("x"), Path::new("y"), &launch,).is_err());
+    let broken = Launch { command: "C:\\a\nb.exe".into(), args: Vec::new() };
+    assert!(task_for(super::OPENCODE_SPEC, "S-1-5-21-1234", Path::new("x"), Path::new("y"), &broken).is_err());
     assert_eq!(literal("a'’b"), "'a''’’b'");
 }
 
@@ -381,6 +396,16 @@ fn task_target_parser_handles_spaces_quotes_and_accents() {
         assert_eq!(parse_task_target(&args, true).as_deref(), Some(Path::new(raw)));
         assert_eq!(parse_task_target(&format!("  {args}  "), true).as_deref(), Some(Path::new(raw)));
     }
+    let spec = Spec {
+        env: &[("CLI_CONFIG", r#"C:\Users\Élodie "é"\my config\config.yaml"#), ("CODENOMAD_UPDATE_CHANNEL", "work")],
+        ..super::SERVER_SPEC
+    };
+    let own = r"C:\Program Files\Café Nomad\codenomad-rs.exe";
+    let words = task_words(spec, &super::server_launch_for(own));
+    let line = words.iter().map(|word| argument(word)).collect::<Vec<_>>().join(" ");
+    assert_eq!(split_windows_args(&line), Some(words.clone()));
+    assert_eq!(words[2], format!("CLI_CONFIG={}", spec.env[0].1));
+    assert_eq!(parse_task_target(&line, true).as_deref(), Some(Path::new(own)));
     assert_eq!(parse_task_target(r#"--supervise -- "unterminated"#, true), None);
     assert_eq!(parse_task_target(r#"--wrong-prefix C:\CodeNomad\codenomad-rs.exe"#, true), None);
     assert_eq!(parse_task_target(r#"--supervise -- relative\codenomad-rs.exe"#, true), None);
@@ -417,6 +442,69 @@ async fn task_entry_reads_target_with_spaces_and_accents_in_single_probe() {
     )
     .unwrap();
     assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: Some(PathBuf::from(expected)) });
+}
+
+#[tokio::test]
+async fn install_and_remove_act_on_an_owned_task_and_leave_a_foreign_one() {
+    let Some(root) = crate::opencode::regression_daemon::sandbox().await else { return };
+    // A task name, launcher and task store of the test's own: nothing here can reach a real entry.
+    let spec = Spec { task_name: "CodeNomad-Test-Login", ..super::SERVER_SPEC };
+    let mut owner = Owner::host_for(spec).unwrap();
+    owner.modules = root.join("Modules");
+    owner.launcher = root.join("launcher").join("launcher.exe");
+    let module = owner.modules.join("ScheduledTasks");
+    std::fs::create_dir_all(&module).unwrap();
+    std::fs::write(module.join("ScheduledTasks.psd1"), "@{RootModule='fake.psm1'; ModuleVersion='1.0'}").unwrap();
+    let task = root.join("task.txt");
+    std::fs::write(
+        module.join("fake.psm1"),
+        format!(
+            "\u{feff}$file = {file}
+            function Get-ScheduledTask {{
+                param($TaskPath,$TaskName,$ErrorAction)
+                if (![IO.File]::Exists($file)) {{
+                    throw [Management.Automation.ErrorRecord]::new([Exception]::new('none'),'none','ObjectNotFound',$null)
+                }}
+                $description,$arguments = [IO.File]::ReadAllLines($file)
+                [pscustomobject]@{{ Description=$description; State='Ready'; Settings=@{{Enabled=$true}}
+                    Actions=@([pscustomobject]@{{ Arguments=$arguments }}) }}
+            }}
+            function Register-ScheduledTask {{
+                param($TaskPath,$TaskName,$Xml,[switch]$Force)
+                $task = ([xml]$Xml).Task
+                [IO.File]::WriteAllLines($file, [string[]]@($task.RegistrationInfo.Description, $task.Actions.Exec.Arguments))
+            }}
+            function Unregister-ScheduledTask {{
+                param($TaskPath,$TaskName,[switch]$Confirm)
+                [IO.File]::Delete($file)
+            }}",
+            file = literal(&task.to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let seed = |description: &str| {
+        std::fs::write(&task, format!("{description}\n--supervise -- C:\\Other\\codenomad-rs.exe serve\n")).unwrap();
+    };
+    let own = r"C:\Program Files\Café Nomad\codenomad-rs.exe";
+    let launch = super::server_launch_for(own);
+
+    // Turning the option on takes over another copy's entry.
+    seed(spec.description);
+    owner.install(&launch).await.unwrap();
+    assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: Some(PathBuf::from(own)) });
+
+    // Turning it off unregisters the task and drops the launcher.
+    assert!(owner.launcher.is_file());
+    owner.remove().await.unwrap();
+    assert!(!task.exists());
+    assert!(!owner.launcher.exists());
+
+    // A task someone else owns is neither replaced nor removed.
+    seed("foreign");
+    let foreign = std::fs::read(&task).unwrap();
+    assert_eq!(owner.install(&launch).await, Err(Failure::Failed));
+    owner.remove().await.unwrap();
+    assert_eq!(std::fs::read(&task).unwrap(), foreign);
 }
 
 #[test]

@@ -144,7 +144,9 @@ fn is_serve_command(args: &[String]) -> bool {
         return false;
     }
     for arg in args.iter().take_while(|a| a.as_str() != "--") {
-        if matches!(arg.as_str(), "-v" | "--version" | "-h" | "--help" | "--upgrade") || arg.starts_with("--upgrade=") {
+        if matches!(arg.as_str(), "-v" | "--version" | "-h" | "--help" | "--upgrade" | "--remove-login-entry")
+            || arg.starts_with("--upgrade=")
+        {
             return false;
         }
     }

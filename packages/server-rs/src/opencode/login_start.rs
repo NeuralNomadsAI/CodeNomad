@@ -10,6 +10,8 @@ use crate::{Error, Shared, auth_types::Principal, error};
 
 #[path = "appimage_stage.rs"]
 mod appimage_stage;
+#[path = "login_start_folder.rs"]
+mod folder;
 #[cfg(windows)]
 #[path = "login_start_windows.rs"]
 mod platform;
@@ -28,6 +30,15 @@ struct Spec {
     pub systemd_unit: &'static str,
     pub supervise: bool,
     pub condition_path_exists: bool,
+    /// Variables the started process gets; never a secret.
+    pub env: &'static [(&'static str, &'static str)],
+}
+
+impl Spec {
+    /// Only the default configuration folder's server takes over the OpenCode entry.
+    fn is_default_folder(&self) -> bool {
+        self.task_name == SERVER_SPEC.task_name
+    }
 }
 
 const OPENCODE_SPEC: Spec = Spec {
@@ -39,6 +50,7 @@ const OPENCODE_SPEC: Spec = Spec {
     systemd_unit: "codenomad-opencode-login.service",
     supervise: false,
     condition_path_exists: false,
+    env: &[],
 };
 
 const SERVER_SPEC: Spec = Spec {
@@ -50,6 +62,7 @@ const SERVER_SPEC: Spec = Spec {
     systemd_unit: "codenomad-server-login.service",
     supervise: true,
     condition_path_exists: true,
+    env: &[],
 };
 
 static SERIAL: std::sync::LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> =
@@ -140,6 +153,24 @@ fn status(on: bool) -> Json<Value> {
 
 fn host_owner(spec: Spec) -> Option<platform::Owner> {
     if cfg!(test) || crate::bench::isolated_opencode() { None } else { platform::Owner::host_for(spec) }
+}
+
+/// The old OpenCode entry, for the server that takes it over.
+fn legacy_owner(spec: Spec) -> Option<platform::Owner> {
+    spec.is_default_folder().then(|| host_owner(OPENCODE_SPEC)).flatten()
+}
+
+/// Removes the login entry of a configuration folder that was deleted.
+pub(crate) async fn remove_folder_entry(deleted: &std::path::Path) -> bool {
+    let spec = folder::for_folder(SERVER_SPEC, deleted, &crate::settings::document::Location::resolve("").base);
+    let Some(owner) = host_owner(spec).filter(|_| !spec.is_default_folder()) else { return true };
+    let stage_guard = acquire_stage_guard_async(appimage_stage::GuardMode::Disable).await;
+    let removed = owner.remove().await.is_ok();
+    // Best effort: without the staging lock the copy stays until a later cleanup.
+    if removed && let Ok(stage_guard) = stage_guard {
+        cleanup_locked_async(stage_guard.as_ref(), None).await;
+    }
+    removed
 }
 
 fn server_launch_for(command: &str) -> Launch {
@@ -473,11 +504,14 @@ async fn migrate_owners<O: LoginOwner>(
     .await
 }
 
-pub(super) async fn read() -> Result<Json<Value>, Error> {
+pub(super) async fn read(State(app): State<Shared>) -> Result<Json<Value>, Error> {
     if crate::config::desktop_daemon() {
-        let Some(server) = host_owner(SERVER_SPEC) else { return Ok(Json(json!({"state":"unavailable"}))) };
+        let spec = folder::current(&app);
+        let Some((spec, server)) = spec.and_then(|spec| host_owner(spec).map(|server| (spec, server))) else {
+            return Ok(Json(json!({"state":"unavailable"})));
+        };
         return run_serialized(SERIAL.clone(), async move {
-            let on = if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+            let on = if let Some(legacy) = legacy_owner(spec) {
                 if server.installed().await? {
                     if legacy.installed().await == Ok(true) {
                         let _ = legacy.remove().await;
@@ -536,7 +570,8 @@ pub(super) async fn set(
     }
     let enabled = input.enabled;
     if crate::config::desktop_daemon() {
-        let server = host_owner(SERVER_SPEC).ok_or(Failure::Unavailable)?;
+        let spec = folder::current(&app).ok_or(Failure::Unavailable)?;
+        let server = host_owner(spec).ok_or(Failure::Unavailable)?;
         return run_serialized(SERIAL.clone(), async move {
             principal.live()?;
             if enabled {
@@ -545,7 +580,7 @@ pub(super) async fn set(
                 server.install(&launch).await?;
                 cleanup_locked_async(stage_guard.as_ref(), Some(&launch.command)).await;
                 drop(stage_guard);
-                if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                if let Some(legacy) = legacy_owner(spec) {
                     let _ = legacy.remove().await;
                 }
             } else {
@@ -553,7 +588,7 @@ pub(super) async fn set(
                 server.remove().await?;
                 cleanup_locked_async(stage_guard.as_ref(), None).await;
                 drop(stage_guard);
-                if let Some(legacy) = host_owner(OPENCODE_SPEC) {
+                if let Some(legacy) = legacy_owner(spec) {
                     legacy.remove().await?;
                 }
             }
@@ -577,14 +612,15 @@ pub(super) async fn set(
 
 pub(crate) fn refresh(app: &Shared) {
     if crate::config::desktop_daemon() {
-        let Some(server) = host_owner(SERVER_SPEC) else { return };
+        let Some(spec) = folder::current(app) else { return };
+        let Some(server) = host_owner(spec) else { return };
         tokio::spawn(async move {
             let _guard = SERIAL.clone().lock_owned().await;
             let Ok(current_exe) = std::env::current_exe() else { return };
             let appdir = std::env::var_os("APPDIR");
             let xdg = std::env::var_os("XDG_DATA_HOME");
             let home = std::env::var_os("HOME");
-            let legacy = host_owner(OPENCODE_SPEC);
+            let legacy = legacy_owner(spec);
             refresh_desktop_daemon(
                 &server,
                 legacy.as_ref(),

@@ -10,7 +10,7 @@ Three independent notions:
 
 OpenCode sessions and messages live in the shared OpenCode daemon and are the same in every profile. Server configuration (`CLI_CONFIG`, default `~/.config/codenomad/config.yaml`) is also independent of the profile; a non-default config file gets its own scope.
 
-**Launch at startup** belongs to the OS account, outside data profiles; changing or deleting a profile preserves it ([runtime setup](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login)).
+**Launch at startup** has one OS entry per configuration folder, shared by the profiles that use it; deleting a profile removes an entry only when its configuration folder goes with it ([runtime setup](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login)).
 
 ## Selecting a profile
 

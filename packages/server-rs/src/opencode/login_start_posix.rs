@@ -182,20 +182,25 @@ fn launch_words(launch: &Launch) -> impl Iterator<Item = &str> {
     std::iter::once(launch.command.as_str()).chain(launch.args.iter().map(String::as_str))
 }
 
+/// `PATH` as the writer has it, then the entry's own variables.
+fn variables(spec: Spec, path: Option<&str>) -> impl Iterator<Item = (&str, &str)> {
+    path.map(|path| ("PATH", path)).into_iter().chain(spec.env.iter().copied())
+}
+
 fn plist_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
     if launch_words(launch)
-        .chain(path)
+        .chain(variables(spec, path).map(|(_, value)| value))
         .any(|s| s.chars().any(|c| matches!(c, '\u{0}'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')))
     {
         return Err(Failure::Failed);
     }
     let xml = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let argv: String = launch_words(launch).map(|word| format!("<string>{}</string>", xml(word))).collect();
-    let path = path
-        .map(|path| {
-            format!("\n  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{}</string></dict>", xml(path))
-        })
-        .unwrap_or_default();
+    let dict: String = variables(spec, path)
+        .map(|(name, value)| format!("<key>{name}</key><string>{}</string>", xml(value)))
+        .collect();
+    let environment =
+        if dict.is_empty() { dict } else { format!("\n  <key>EnvironmentVariables</key><dict>{dict}</dict>") };
     let label = spec.macos_label;
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -203,7 +208,7 @@ fn plist_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, 
 <plist version="1.0">
 <dict>
   <key>Label</key><string>{label}</string>
-  <key>ProgramArguments</key><array>{argv}</array>{path}
+  <key>ProgramArguments</key><array>{argv}</array>{environment}
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
 </dict>
@@ -213,13 +218,15 @@ fn plist_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, 
 }
 
 fn unit_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
-    if launch_words(launch).chain(path).any(|s| s.contains(['\r', '\n', '\0'])) {
+    if launch_words(launch).chain(variables(spec, path).map(|(_, value)| value)).any(|s| s.contains(['\r', '\n', '\0']))
+    {
         return Err(Failure::Failed);
     }
     let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
     let argv =
         launch_words(launch).map(|s| format!("\"{}\"", escape(s).replace('$', "$$"))).collect::<Vec<_>>().join(" ");
-    let path = path.map(|s| format!("Environment=\"PATH={}\"\n", escape(s))).unwrap_or_default();
+    let environment: String =
+        variables(spec, path).map(|(name, value)| format!("Environment=\"{name}={}\"\n", escape(value))).collect();
     let condition = if spec.condition_path_exists && launch.command.starts_with('/') {
         format!("ConditionPathExists={}\n", launch.command.replace('%', "%%"))
     } else {
@@ -227,7 +234,7 @@ fn unit_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, F
     };
     let description = spec.description;
     Ok(format!(
-        "[Unit]\nDescription={description}\n{condition}\n[Service]\nType=simple\n{path}ExecStart={argv}\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+        "[Unit]\nDescription={description}\n{condition}\n[Service]\nType=simple\n{environment}ExecStart={argv}\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
     ))
 }
 
@@ -362,6 +369,20 @@ fn systemd_unit_round_trips_special_characters_and_spaces() {
     let unit = unit_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
     let parsed = super::appimage_stage::parse_owned_unit_exe(&unit);
     assert_eq!(parsed.as_deref(), Some(std::path::Path::new(command)));
+}
+
+#[test]
+fn units_and_agents_pass_the_profile_context_escaped() {
+    let spec =
+        Spec { env: &[("CLI_CONFIG", "/home/josé user/a & <b> 100% $x \"y\"/config.yaml")], ..super::SERVER_SPEC };
+    let launch = super::server_launch_for("/opt/codenomad-rs");
+    let linux = unit_for(spec, &launch, None).unwrap();
+    assert!(linux.contains("\nEnvironment=\"CLI_CONFIG=/home/josé user/a & <b> 100%% $x \\\"y\\\"/config.yaml\"\n"));
+    let macos = plist_for(spec, &launch, Some("/usr/bin")).unwrap();
+    assert!(macos.contains(
+        "<key>PATH</key><string>/usr/bin</string><key>CLI_CONFIG</key><string>/home/josé user/a &amp; &lt;b&gt; 100% $x \"y\"/config.yaml</string>"
+    ));
+    assert_eq!(parse_plist_target(&macos).as_deref(), Some(std::path::Path::new("/opt/codenomad-rs")));
 }
 
 #[tokio::test]

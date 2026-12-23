@@ -63,6 +63,8 @@ pub enum Command {
     Serve(Box<Launch>),
     ServeFromConfig(Box<Launch>),
     Pair(Location, Operation),
+    /// `--remove-login-entry <folder>`: the desktop app deleted that configuration folder.
+    RemoveLoginEntry(PathBuf),
     /// `--upgrade [stable|preview|alpha]`: self-update standalone `codenomad-rs`.
     Upgrade(super::upgrade::Options),
     /// `--version` or `--help`: printed, exit 0.
@@ -111,6 +113,10 @@ fn parse_with_env(
             "-v" | "--version" => return Ok(Command::Print(crate::config::VERSION.into())),
             "-h" | "--help" => return Ok(Command::Print(help())),
             word if !pair && (!word.starts_with('-') || word == "-") => continue,
+            "--remove-login-entry" if !pair => {
+                let folder = rest.next().ok_or_else(|| format!("option '{arg} <value>' argument missing"))?;
+                return Ok(Command::RemoveLoginEntry(folder.into()));
+            }
             _ => {}
         }
         let unknown = || format!("unknown option '{arg}'");

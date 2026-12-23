@@ -109,6 +109,10 @@ async fn async_main(
                 }
                 return Ok(());
             }
+            Ok(host::cli::Command::RemoveLoginEntry(folder)) => {
+                let removed = opencode::login_start::remove_folder_entry(&folder).await;
+                std::process::exit(i32::from(!removed));
+            }
             Ok(host::cli::Command::Upgrade(opts)) => std::process::exit(host::upgrade::command(opts).await),
             Ok(host::cli::Command::Print(text)) => return Ok(println!("{text}")),
             Err(message) => {
