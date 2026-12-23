@@ -1,9 +1,12 @@
 //! Admission of the session's own directory: identity, proofs and placement.
+use std::path::PathBuf;
+
 use axum::http::StatusCode as Status;
 
-use super::super::guards::{foreign, same_directory};
-use super::Admission;
-use crate::{Error, error};
+use super::super::guards::{directory_identity, foreign, same_directory};
+use super::{Admission, ListSlot};
+use crate::opencode::{pre_dispatch_unavailable, upstream_error};
+use crate::{Error, error, not_found};
 
 /// The directory a prompt or instruction entry says it was composed for.
 pub(super) fn bound_directory(cx: Admission<'_>, native_directory: Option<&str>) -> Result<Option<String>, Error> {
@@ -31,5 +34,63 @@ pub(super) fn bound_directory(cx: Admission<'_>, native_directory: Option<&str>)
         }
     } else {
         None
+    })
+}
+
+/// Physical identity of the session's own directory, and its checkout root for a mutation.
+pub(super) async fn session_identity(
+    cx: Admission<'_>,
+    allow_subfolder: bool,
+    native_directory: Option<&str>,
+    list_admission_slot: &ListSlot,
+) -> Result<(Option<(PathBuf, PathBuf, String)>, Option<PathBuf>), Error> {
+    let Admission { app, workspace, endpoint, principal, list_deadline, send_input, message_list, .. } = cx;
+    Ok(if message_list {
+        let identity = if let Some(raw) = native_directory {
+            let (scope, ws_anchor, raw) = (app.scope.clone(), workspace.path.clone(), raw.to_owned());
+            let held_slot = list_admission_slot.clone();
+            tokio::select! {
+                biased;
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
+                res = tokio::time::timeout_at(
+                    list_deadline,
+                    tokio::task::spawn_blocking(move || {
+                        let _slot = held_slot;
+                        crate::worktrees::ownership::resolve_media_path(&scope, Some(&ws_anchor), &raw).and_then(
+                            |(resolved, anchor)| {
+                                let identity = crate::fs_util::directory_identity(&anchor).ok()?;
+                                Some((resolved, anchor, identity))
+                            },
+                        )
+                    }),
+                ) => res.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?,
+            }
+        } else {
+            None
+        };
+        (identity, None)
+    } else if allow_subfolder && let Some(raw) = native_directory {
+        let (scope, ws_anchor, raw) = (app.scope.clone(), workspace.path.clone(), raw.to_owned());
+        let resolved = tokio::select! {
+            biased;
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+            _ = app.native.wait_retired(endpoint) => {
+                return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+            }
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
+            res = tokio::task::spawn_blocking(move || {
+                let id = directory_identity(&scope, &ws_anchor, Some(&raw), false)?;
+                let checkout_root = crate::worktrees::fence::checkout_root(&scope, &id.1);
+                Some((id, checkout_root))
+            }) => res.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })?,
+        };
+        match resolved {
+            Some((id, checkout_root)) => (Some(id), Some(checkout_root)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
     })
 }

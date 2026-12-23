@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
-use super::guards::{directory_identity, foreign, same_directory_off_thread};
+use super::guards::{foreign, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{
     Endpoint, SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, upstream_error,
@@ -165,54 +165,8 @@ pub(super) async fn admit_location_and_session(
     }
     .unwrap_or(opened.as_str())
     .to_owned();
-    let (initial_identity, initial_checkout_root) = if message_list {
-        let identity = if let Some(raw) = native_directory {
-            let (scope, ws_anchor, raw) = (app.scope.clone(), workspace.path.clone(), raw.to_owned());
-            let held_slot = list_admission_slot.clone();
-            tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-                res = tokio::time::timeout_at(
-                    list_deadline,
-                    tokio::task::spawn_blocking(move || {
-                        let _slot = held_slot;
-                        crate::worktrees::ownership::resolve_media_path(&scope, Some(&ws_anchor), &raw).and_then(
-                            |(resolved, anchor)| {
-                                let identity = crate::fs_util::directory_identity(&anchor).ok()?;
-                                Some((resolved, anchor, identity))
-                            },
-                        )
-                    }),
-                ) => res.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?,
-            }
-        } else {
-            None
-        };
-        (identity, None)
-    } else if allow_subfolder && let Some(raw) = native_directory {
-        let (scope, ws_anchor, raw) = (app.scope.clone(), workspace.path.clone(), raw.to_owned());
-        let resolved = tokio::select! {
-            biased;
-            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-            _ = app.native.wait_retired(endpoint) => {
-                return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
-            }
-            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-            res = tokio::task::spawn_blocking(move || {
-                let id = directory_identity(&scope, &ws_anchor, Some(&raw), false)?;
-                let checkout_root = crate::worktrees::fence::checkout_root(&scope, &id.1);
-                Some((id, checkout_root))
-            }) => res.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })?,
-        };
-        match resolved {
-            Some((id, checkout_root)) => (Some(id), Some(checkout_root)),
-            None => (None, None),
-        }
-    } else {
-        (None, None)
-    };
+    let (initial_identity, initial_checkout_root) =
+        Box::pin(session::session_identity(cx, allow_subfolder, native_directory, &list_admission_slot)).await?;
     // Always verify the session's own resolved location freshly after `session.get` so an
     // alias retargeted between query validation and `session.get` cannot reuse a stale proof.
     let input_checkout = if message_list {
