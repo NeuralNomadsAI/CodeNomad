@@ -197,7 +197,16 @@ pub(crate) fn is_open(s: &State) -> bool {
 }
 
 pub(crate) fn stop_talking(s: &mut State) {
-    s.shell.direct.talk = None;
+    talk::end(s);
+}
+
+/// Clears the delivered `sent` from the field, keeping what was added after it meanwhile.
+fn clear_sent(draft: &mut TextEdit, sent: &str) {
+    if let Some(rest) = draft.text.trim().strip_prefix(sent)
+        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        *draft = TextEdit::new(rest.trim_start());
+    }
 }
 
 pub(crate) fn is_talking(s: &State) -> bool {
@@ -406,10 +415,8 @@ impl Host {
                 let sent_text = pending.text.clone();
                 let delivered = status != Some(DeliveryStatus::Failed);
                 self.pending_retry_client_id.remove(thread_id);
-                if let Some(draft) = self.drafts.get_mut(thread_id)
-                    && draft.text.trim() == sent_text.as_str()
-                {
-                    *draft = TextEdit::new("");
+                if let Some(draft) = self.drafts.get_mut(thread_id) {
+                    clear_sent(draft, &sent_text);
                 }
                 if delivered
                     && self

@@ -91,7 +91,7 @@ OpenAI Realtime’da **Yanıtı kes** oynatmayı durdurur ve mevcut yanıtın ip
 
 ### Doğrudan ileti dizisinde konuşun {#direct-talk}
 
-**Doğrudan** içinde bir ileti dizisi açın, yanıt alanındaki mikrofona dokunun ve konuşun. Kısa bir sessizlikten sonra sözleriniz söylediğiniz gibi ajana gönderilir ve dizinin her yeni mesajı yüksek sesle okunur; okumayı durdurmak için konuşun. Bitirmek için mikrofona yeniden dokunun. Diziden çıkmak veya arama dahil başka bir ses özelliğini başlatmak da bunu bitirir. `Escape` önce henüz gönderilmemiş sözleri atar, sonra okumayı durdurur. Windows sesle yazma için aşağıya bakın.
+**Doğrudan** içinde bir ileti dizisi açın, yanıt alanındaki mikrofona dokunun ve konuşun. Kısa bir sessizlikten sonra sözleriniz söylediğiniz gibi ajana gönderilir ve dizinin her yeni mesajı yüksek sesle okunur; konuştuğunuzda okuma duraklar. Yalnızca bir gürültüyse okuma sürer; sözleriniz okunan mesajın kalanını atlar ve sonraki mesajlar sözleriniz gönderilene kadar bekler. Bitirmek için mikrofona yeniden dokunun. Diziden çıkmak veya arama dahil başka bir ses özelliğini başlatmak da bunu bitirir; henüz gönderilmemiş sözler dizinin yanıt alanında kalır. `Escape` önce henüz gönderilmemiş sözleri atar, sonra okumayı durdurur. Windows sesle yazma için aşağıya bakın.
 
 Konuşma motoru kullanılmaz. Sözlerinizi, ileti kutusunda olduğu gibi [dikte motorunuz](#desktop-dictation) alır; **Sistem** diktesinde telefonda Android 13 veya üzeri gerekir. Mesajlar sunucunun [oynatma](#playback) sesiyle, sunucuda yoksa Windows ve Android’de cihazın sesiyle okunur. Sözlerinizi alabilecek bir şey yoksa Ses ayarları açılır.
 

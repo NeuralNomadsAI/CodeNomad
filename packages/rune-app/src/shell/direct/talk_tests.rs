@@ -9,7 +9,7 @@ use codenomad_client::{
 use rune::Runtime;
 
 use super::{
-    read::Source,
+    read::{Piece, Source},
     talk::{self, Talk},
     talk_engine::send_win_h,
     tests::{agent_msg, desktop_runtime, make_thread},
@@ -98,8 +98,8 @@ fn nothing_is_sent_after_escape() {
 }
 
 #[test]
-fn only_messages_after_the_tap_are_read_and_speaking_stops_them() {
-    let (mut rt, _guard, mock) = talking();
+fn only_messages_after_the_tap_are_read() {
+    let (mut rt, _guard, _mock) = talking();
     rt.update(|s, _| {
         s.shell
             .direct
@@ -107,21 +107,97 @@ fn only_messages_after_the_tap_are_read_and_speaking_stops_them() {
             .insert(THREAD.into(), thread(&["before", "after"]));
     });
     rt.update_if(poll);
-    let reading = &mut rt.state.shell.direct.talk.as_mut().unwrap().reading;
+    let reading = &rt.state.shell.direct.talk.as_ref().unwrap().reading;
     assert_eq!(reading.queue, [("after".to_owned(), "after".to_owned())]);
+}
 
-    reading.ends = Some(codenomad_client::runtime::Instant::now());
-    for _ in 0..20 {
-        let chunk = LiveAudioEvent::InputPcm {
-            pcm_base64: STANDARD.encode([0; 640]),
-            rms: 0.5,
-        };
-        mock.event_tx.try_send(chunk).unwrap();
+/// Two seconds of audio.
+fn piece(message: &str) -> Piece {
+    Piece {
+        message: message.into(),
+        pcm: vec![0; 96_000],
+        sent: 0,
     }
-    rt.update_if(poll);
-    assert_eq!(mock.flush_count.load(Ordering::Acquire), 1);
+}
+
+/// The piece at the head of the reading, and whether it is being heard.
+fn head(rt: &Runtime<State>) -> Option<(&str, bool)> {
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
-    assert!(talk.reading.queue.is_empty());
+    let current = talk.reading.current.as_ref();
+    current.map(|piece| (piece.message.as_str(), piece.sent > 0))
+}
+
+#[test]
+fn a_noise_resumes_the_reading_and_words_drop_only_the_message_heard() {
+    for (transcript, resumed) in [("...", "first"), ("stop", "second")] {
+        let (mut rt, _guard, mock) = talking();
+        rt.update(|s, _| {
+            let talk = s.shell.direct.talk.as_mut().unwrap();
+            talk.reading.current = Some(piece("first"));
+            talk.reading.next = Some(piece("second"));
+        });
+        rt.update_if(poll);
+        assert_eq!(head(&rt), Some(("first", true)));
+
+        for _ in 0..20 {
+            let chunk = LiveAudioEvent::InputPcm {
+                pcm_base64: STANDARD.encode([0; 640]),
+                rms: 0.5,
+            };
+            mock.event_tx.try_send(chunk).unwrap();
+        }
+        rt.update_if(poll);
+        assert_eq!(mock.flush_count.load(Ordering::Acquire), 1);
+        assert_eq!(head(&rt), Some(("first", false)));
+
+        let (cancel, _) = bounded(1);
+        let (done, replies) = bounded(1);
+        done.try_send(Ok(transcript.to_owned())).unwrap();
+        rt.update(|s, _| {
+            let talk = s.shell.direct.talk.as_mut().unwrap();
+            talk.detector.discard();
+            talk.transcription = Some((cancel, replies));
+        });
+        rt.update_if(poll);
+        if resumed == "second" {
+            // Not started while the words are on their way.
+            assert_eq!(rt.state.shell.direct.test_reply_requests.len(), 1);
+            assert_eq!(head(&rt), Some(("second", false)));
+            rt.update(|s, _| s.shell.direct.send_in_flight.clear());
+            rt.update_if(poll);
+        }
+        assert_eq!(head(&rt), Some((resumed, true)));
+    }
+}
+
+#[test]
+fn words_not_sent_stay_in_their_thread_unless_escape_dropped_them() {
+    for (escape, field) in [(false, "typed ship it"), (true, "typed")] {
+        let (mut rt, _guard, _mock) = talking();
+        say(&mut rt, "ship it");
+        rt.update(|s, _| {
+            *s.shell.direct.active_draft_mut() = TextEdit::new("typed");
+            if escape {
+                assert!(talk::escape(s));
+            }
+        });
+        rt.update(back_to_inbox);
+        rt.update_if(poll);
+        assert_eq!(rt.state.shell.direct.drafts[THREAD].text, field);
+    }
+}
+
+#[test]
+fn delivery_clears_what_was_sent_and_keeps_what_was_added() {
+    for (field, left) in [
+        ("ship it", ""),
+        ("ship it and test it", "and test it"),
+        ("ship items", "ship items"),
+    ] {
+        let mut draft = TextEdit::new(field);
+        clear_sent(&mut draft, "ship it");
+        assert_eq!(draft.text, left);
+    }
 }
 
 #[test]
@@ -170,7 +246,7 @@ fn nothing_is_read_over_unsent_text_while_windows_types() {
         let mut talk = Talk::new(THREAD.into());
         talk.listener = Some(Listener::System(SystemDictation::VoiceTyping));
         talk.reading.voice = Some(Source::Device);
-        talk.reading.pcm = vec![0; 640];
+        talk.reading.current = Some(piece("unread"));
         s.shell.direct.talk = Some(Box::new(talk));
     });
     let playing = |rt: &mut Runtime<State>| {
