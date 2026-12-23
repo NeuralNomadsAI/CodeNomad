@@ -194,7 +194,7 @@ Troubleshooting's **Restart OpenCode service** runs immediately on click and can
 
 Reload is a separate, capability-checked native `POST /api/location/reload`. It rebuilds loaded Locations, cancels pending Forms and permissions, closes interactive PTY terminals and preserves session history. In OpenCode 2.4.5, background Shell commands owned by the persistent process daemon survive reload. Reload tears down Location-owned commands, including fallback spawns when that daemon is unavailable ([OpenCode `shell.ts` teardown](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L692-L721) and [spawn paths](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L947-L961)). Never use reload as an automatic watcher fallback or restart as part of a status check.
 
-The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A selected WSL executable can be launched at login by the separate [Windows login-start adapter](#start-opencode-at-login).
+The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A standalone server can launch a selected WSL executable at login through the separate [Windows login-start adapter](#start-opencode-at-login).
 
 #### Reload OpenCode configuration is missing
 
@@ -287,11 +287,22 @@ either stage.
 
 ## Start OpenCode at login
 
-Settings → OpenCode → **Launch at startup** owns one OS artifact per account. `GET /api/opencode/login-start` reports `on`, `off` or `unavailable`; `POST` takes `{ enabled }` and requires authentication to be enabled and the caller's principal to be live. The remote catalog admits that POST for paired server devices (`packages/server-rs/src/auth/mod.rs`, `packages/server-rs/src/auth/remote.rs`). `packages/server-rs/src/opencode/login_start.rs` serializes reads and writes, resolves the selected command to `serve --service` and refreshes an enabled artifact after executable selection or a successful update. Updating the artifact leaves a running daemon in place.
+Settings → OpenCode → **Launch at startup** owns one OS artifact per account. `GET /api/opencode/login-start` reports `on`, `off` or `unavailable`; `POST` takes `{ enabled }` and requires authentication to be enabled and the caller's principal to be live. The remote catalog admits that POST for paired server devices (`packages/server-rs/src/auth/mod.rs`, `packages/server-rs/src/auth/remote.rs`). `packages/server-rs/src/opencode/login_start.rs` serializes reads and writes. Updating the artifact leaves a running daemon in place.
 
-- **Windows** (`login_start_windows.rs`): the current user's least-privilege `CodeNomad-OpenCode-Login` task runs a hidden launcher from `%LOCALAPPDATA%\CodeNomadOpenCodeLogin`. The Rust server build compiles and embeds the GUI launcher (`packages/server-rs/build.rs`). A native selection, including a wrapper, must resolve to an absolute, existing `.exe`; an unresolved `.cmd` or `.ps1` returns HTTP 422 `login-start-unsupported-binary` (`packages/server-rs/src/opencode/login_start.rs`). The task records the command and arguments, or `wsl.exe --distribution … --exec …` for an explicit WSL binary. The task's exact description marks ownership.
-- **macOS** (`login_start_posix.rs`): `~/Library/LaunchAgents/org.codenomad.opencode-login.plist` specifies `RunAtLoad` and `KeepAlive` for crashes. Changes take effect at login.
-- **Linux** (`login_start_posix.rs`): `~/.config/systemd/user/codenomad-opencode-login.service` is enabled for `default.target` with `Restart=on-abnormal` and `RestartPreventExitStatus=SIGKILL`. The user manager must be available; WSL is excluded. Enable and disable leave the current process untouched.
+The server that receives the request decides what starts at login:
+
+- **Desktop server** (`--desktop-daemon`): the entry starts `codenomad-rs` with `--start-opencode-on-boot`, which then starts OpenCode from a host executable; a selected WSL executable is refused. The server refreshes an enabled entry each time it starts and replaces an OpenCode entry that CodeNomad owns. On Linux, an AppImage copies its server binary to `<XDG_DATA_HOME or ~/.local/share>/CodeNomad/bin/codenomad-rs` so the entry keeps a stable path.
+- **Standalone server**: the entry starts the selected OpenCode command with `serve --service` and is refreshed after executable selection or a successful update.
+
+| System | Desktop server entry | OpenCode entry |
+| --- | --- | --- |
+| Windows (`login_start_windows.rs`) | `CodeNomad-Server-Login` task, launcher in `%LOCALAPPDATA%\CodeNomadServerLogin` | `CodeNomad-OpenCode-Login` task, launcher in `%LOCALAPPDATA%\CodeNomadOpenCodeLogin` |
+| macOS (`login_start_posix.rs`) | `org.codenomad.server-login.plist` in `~/Library/LaunchAgents` | `org.codenomad.opencode-login.plist` in the same folder |
+| Linux (`login_start_posix.rs`) | `codenomad-server-login.service` in `~/.config/systemd/user` | `codenomad-opencode-login.service` in the same folder |
+
+- **Windows**: the current user's least-privilege task runs a hidden launcher, compiled and embedded by the server build (`packages/server-rs/build.rs`). The launcher supervises the desktop server: it restarts it after a failure with a growing delay, stops after five quick crashes and ends when the server exits cleanly. A native OpenCode selection, including a wrapper, must resolve to an absolute, existing `.exe`; an unresolved `.cmd` or `.ps1` returns HTTP 422 `login-start-unsupported-binary`. The OpenCode task records the command and arguments, or `wsl.exe --distribution … --exec …` for an explicit WSL binary. The task's exact description marks ownership.
+- **macOS**: the agent specifies `RunAtLoad` and `KeepAlive` for crashes. Changes take effect at login.
+- **Linux**: the unit is enabled for `default.target` with `Restart=on-abnormal` and `RestartPreventExitStatus=SIGKILL`. The user manager must be available; WSL is excluded. Enable and disable leave the current process untouched.
 
 The POSIX artifact carries only the backend's `PATH` as an environment override. Profile environment overrides stay out of the login-start artifacts on both Windows and POSIX. Keep the executable's selected stable path and preserve foreign artifacts.
 

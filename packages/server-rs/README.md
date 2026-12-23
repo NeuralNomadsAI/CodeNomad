@@ -4,7 +4,7 @@ Rust server for CodeNomad: it serves Rune's HTTP/SSE/WebSocket API and connects 
 
 ## Desktop host
 
-Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with the launch contract below and owns its lifetime. `CNRS_FIXTURE_PANIC=1` (fixtures only) panics at startup to check the backtrace the host logs.
+Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve --desktop-daemon` with the launch contract below, or attaches to the one already running. The server outlives the windows until **File → Quit Completely**; see [architecture](../../dev-docs/architecture.md#from-a-desktop-launch-to-a-connected-window). `CNRS_FIXTURE_PANIC=1` (fixtures only) panics at startup to check the backtrace the host logs.
 
 ## Launch
 
