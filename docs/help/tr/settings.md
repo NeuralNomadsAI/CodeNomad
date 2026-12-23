@@ -39,7 +39,7 @@ Renklerin okunması zorlaşırsa **Kontrast → Açık** seçin. Yerleşik bir p
 
 ## Bilgisayarı uyanık tutma {#keep-computer-awake}
 
-Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken bilgisayarı uyanık tut** varsayılan olarak kapalıdır. Yerel bir CodeNomad penceresi açıkken (simge durumuna küçültülmüş olsa bile) Windows, macOS ve Linux’ta sistem uykusunu önlemek için açın. Kapalıyken veya tüm CodeNomad pencereleri kapalıyken etkin ajan oturumları, çalışan görevler ve görüntülenen konuşmadaki arka plan kabuğu sistem uykusunu yine önler; iş bittiğinde sistem normal şekilde uykuya geçer. Ekran her iki durumda da kapanabilir.
+Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken bilgisayarı uyanık tut** varsayılan olarak kapalıdır. Tüm pencereler kapalıyken veya oturum açıldığında başlatıldıktan sonra bile yerel masaüstü sunucusu tamamen kapatılana kadar çalıştığı sürece Windows, macOS ve Linux’ta sistem uykusunu önlemek için açın. Kapalıyken etkin ajan oturumları, çalışan görevler ve görüntülenen konuşmadaki arka plan kabuğu sistem uykusunu yine önler; iş bittiğinde sistem normal şekilde uykuya geçer. Ekran her iki durumda da kapanabilir.
 
 ## Yeni konuşmalar için özerk izinler {#new-conversation-permissions}
 

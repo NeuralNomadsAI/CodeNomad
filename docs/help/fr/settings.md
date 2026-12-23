@@ -39,7 +39,7 @@ Si les couleurs deviennent difficiles à lire, choisissez **Contraste → Activ�
 
 ## Garder l’ordinateur éveillé {#keep-computer-awake}
 
-Dans l’application de bureau locale, **Paramètres → Général → Garder l’ordinateur éveillé tant que CodeNomad tourne** est désactivé par défaut. Activez-le pour empêcher la mise en veille du système sur Windows, macOS et Linux tant qu’une fenêtre locale CodeNomad est ouverte, même minimisée. Lorsqu’il est désactivé ou lorsque toutes les fenêtres CodeNomad sont fermées, les sessions actives, les Missions en cours et un shell en arrière-plan dans la conversation affichée empêchent toujours la mise en veille ; dès que le travail se termine, le système se met en veille normalement. L’écran peut s’éteindre dans tous les cas.
+Dans l’application de bureau locale, **Paramètres → Général → Garder l’ordinateur éveillé tant que CodeNomad tourne** est désactivé par défaut. Activez-le pour empêcher la mise en veille du système sur Windows, macOS et Linux tant que le serveur de bureau local tourne, même toutes fenêtres fermées ou après un démarrage à l’ouverture de session, jusqu’à ce que vous quittiez complètement le serveur. Lorsqu’il est désactivé, les sessions actives, les Missions en cours et un shell en arrière-plan dans la conversation affichée empêchent toujours la mise en veille ; dès que le travail se termine, le système se met en veille normalement. L’écran peut s’éteindre dans tous les cas.
 
 ## Permissions autonomes des nouvelles conversations {#new-conversation-permissions}
 

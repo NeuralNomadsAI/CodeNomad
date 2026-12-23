@@ -39,7 +39,7 @@ If colors become hard to read, set **Contrast → On**. You can also select a bu
 
 ## Keep the computer awake {#keep-computer-awake}
 
-In the local desktop app, **Settings → General → Keep the computer awake while CodeNomad is running** is off by default. Turn it on to prevent system sleep on Windows, macOS, and Linux while a local CodeNomad window is open, even when minimized. With it off, or when all CodeNomad windows are closed, active agent sessions, running Missions, and a background shell in the displayed conversation still prevent system sleep; once work finishes, the system sleeps normally. The screen can turn off in either case.
+In the local desktop app, **Settings → General → Keep the computer awake while CodeNomad is running** is off by default. Turn it on to prevent system sleep on Windows, macOS, and Linux for as long as the local desktop server runs, even with all windows closed or after starting at login, until you quit the server completely. With it off, active agent sessions, running Missions, and a background shell in the displayed conversation still prevent system sleep; once work finishes, the system sleeps normally. The screen can turn off in either case.
 
 ## Autonomous permissions for new conversations {#new-conversation-permissions}
 

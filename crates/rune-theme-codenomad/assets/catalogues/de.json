@@ -2888,7 +2888,7 @@
   "settings.behavior.followUpBehavior.title": "Gesendete Prompts in die Warteschlange stellen",
   "settings.behavior.holdLongAssistantReplies.subtitle": "Automatisches Folgen beenden, wenn eine laufende Antwort über das Ansichtsfenster hinausgeht.",
   "settings.behavior.holdLongAssistantReplies.title": "Lange Assistentenantworten anhalten",
-  "settings.behavior.keepComputerAwake.info": "Verhindert den Ruhezustand, solange ein lokales CodeNomad-Fenster geöffnet ist (auch minimiert); der Bildschirm kann sich weiterhin ausschalten. Wenn deaktiviert oder bei geschlossenen Fenstern, hält CodeNomad den Computer nur wach, während eine Sitzung, eine Mission oder eine Hintergrund-Shell arbeitet.",
+  "settings.behavior.keepComputerAwake.info": "Verhindert den Ruhezustand, solange der lokale CodeNomad-Server läuft, auch wenn alle Fenster geschlossen sind; der Bildschirm kann sich weiterhin ausschalten. Wenn deaktiviert, hält CodeNomad den Computer nur wach, während eine Sitzung, eine Mission oder eine Hintergrund-Shell arbeitet.",
   "settings.behavior.keepComputerAwake.title": "Computer wach halten, solange CodeNomad läuft",
   "settings.behavior.keepUnseenSubagentIdle.subtitle": "Statusanzeigen von Unteragenten sichtbar lassen, bis sie angesehen wurden.",
   "settings.behavior.keepUnseenSubagentIdle.title": "Statusanzeigen von Unteragenten beibehalten",

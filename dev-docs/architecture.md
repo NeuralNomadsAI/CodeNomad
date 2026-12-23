@@ -71,9 +71,11 @@ stops the server. OpenCode runs as a separate service and survives both.
 
 The server reads its listening mode, HTTPS port, certificates and environment
 when it starts. Reopening a window does not apply a change to them; quitting
-completely and reopening does. While a session works, the server
+completely and reopening does. While `ui.settings.keepComputerAwake` is enabled or a session works, the
+desktop server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs), even
-with no window open.
+with no window open, observing config changes live and releasing the lock on
+stop.
 
 `BootPlan::Isolated`, selected by an explicit `RUNE_SERVER_BIN`,
 `RUNE_HOST_ROOT` and a `CODENOMAD_PROFILE` starting with `trial-`, runs the

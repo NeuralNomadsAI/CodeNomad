@@ -10,6 +10,18 @@ impl Settings {
             .and_then(|ui| ui.get("settings")?.get("respectGitignore")?.as_bool())
             .unwrap_or(false)
     }
+
+    /// Whether `ui.settings.keepComputerAwake` is enabled (defaults to `false`).
+    pub fn keep_computer_awake(&self) -> bool {
+        self.raw_config_owner("ui")
+            .ok()
+            .and_then(|ui| ui.get("settings")?.get("keepComputerAwake")?.as_bool())
+            .unwrap_or(false)
+    }
+}
+
+fn keep_computer_awake_in_ui(ui: &Value) -> bool {
+    ui.get("settings").and_then(|settings| settings.get("keepComputerAwake")).and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// `SettingsService.publish` for an owner write.
@@ -20,6 +32,7 @@ pub(super) fn publish(app: &App, kind: Kind, name: &str, value: Value) {
 pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_order: &[String]) {
     if kind == Kind::Config && name == "ui" {
         crate::search::invalidate_all();
+        app.wake_lock.set_keep_awake(keep_computer_awake_in_ui(&value));
     }
     if kind == Kind::Config
         && name == "server"
