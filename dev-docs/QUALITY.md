@@ -31,9 +31,9 @@ These tools read the source only and answer in seconds. Run the ones that match 
 | Did a file grow too large, or two domains start depending on each other? | `bun run check:structure` |
 | Does every caller follow a changed signature? | `git grep -n <name>` on the branch merged with the current `dev`. Two branches can merge without a conflict and no longer compile together. |
 | Is the code copied, unused or more complex? | `jscpd`, `cargo machete` and `scc`, with the commands [below](#choose-a-measurement); `rust-code-analysis-cli -m -p <file> -O json` for the complexity of each function |
-| Did a changed `Cargo.toml` or `Cargo.lock` bring a vulnerable, withdrawn or duplicate crate? | `cargo +1.99.1 deny --locked check advisories bans sources` and `cargo +1.99.1 tree --locked -d`, at the root and with `--manifest-path packages/server-rs/Cargo.toml` (before `check`). An older toolchain can fail with `no matching package named rune`. |
+| Did a changed `Cargo.toml` or `Cargo.lock` bring a vulnerable, withdrawn or duplicate crate? | `cargo +1.99.1 deny --locked check advisories bans sources` and `cargo +1.99.1 tree --locked -d`, at the root and with `--manifest-path packages/server-rs/Cargo.toml` (before `check`). Both print warnings on an unchanged `dev` (Git sources, duplicates): look for new ones. An older toolchain can fail with `no matching package named rune`. |
 
-They do not prove that the code compiles. The [Rune workflow](../.github/workflows/rune-native.yml) builds `dev` and runs its tests on Windows, macOS and Linux after merges. The author of the change repairs what it breaks. Compile locally to reproduce a bug, measure a cost or try the application, once per attempt.
+The [Rune workflow](../.github/workflows/rune-native.yml) builds `dev` and runs its tests on Windows, macOS and Linux after merges. The author of the change repairs what it breaks. Compile locally to reproduce a bug, measure a cost or try the application, once per attempt.
 
 ## What the structure check counts
 
