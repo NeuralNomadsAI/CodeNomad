@@ -397,7 +397,8 @@ impl Request<'_> {
         for gone in &removed {
             let Some(session) = &gone.mission.session else { continue };
             let other = session.clone();
-            let shared = self.with(move |store| store.drives(&other)).await?.is_some();
+            let used = self.with(move |store| Ok((store.drives(&other)?.is_some(), store.coordinators()?.contains(&other))));
+            let (shared, open) = used.await?;
             // Only a conversation created for the Mission goes with it.
             if sessions && gone.made && !shared && !self.asker.contains(session) {
                 let _ = send(self.app, endpoint, Method::DELETE, &format!("/api/session/{session}")).await;
@@ -406,7 +407,7 @@ impl Request<'_> {
             if gone.at_work {
                 let _ = interrupt(self.app, endpoint, session, self.asker).await;
             }
-            if shared {
+            if open {
                 continue;
             }
             let _ = send(self.app, endpoint, Method::DELETE, &guide::path(session)).await;

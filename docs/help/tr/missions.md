@@ -103,7 +103,7 @@ Formda oluşturulan yalnızca olay tabanlı zamanlamalar baştaki tetikleyiciler
 
 ### Sayaçlar ve geçmiş {#scheduling-limits}
 
-**Koordinatör oturumu** varsayılanı **Yeni oturum** seçeneğidir. Programlanmış görev, her başlatmada aynı konuşmayı kullanır. **Mevcut oturum** seçeneğiyle açık çalışma kopyasından uygun bir kök konuşma seçin; görev o konuşmanın Location konumunu kullanır. Her başlatma koordinatör profilini kullanır ve konuşma geçmişiyle izinleri korur. Görev denetimleri o konuşmada zaten süren işi de etkiler. Birden çok görev aynı konuşmayı kullanabilir: orada sırayla çalışırlar.
+**Koordinatör oturumu** varsayılanı **Yeni oturum** seçeneğidir. Programlanmış görev, her başlatmada aynı konuşmayı kullanır. **Mevcut oturum** seçeneğiyle açık çalışma kopyasından uygun bir kök konuşma seçin; görev o konuşmanın Location konumunu kullanır. Her başlatma koordinatör profilini kullanır ve konuşma geçmişiyle izinleri korur. Görev denetimleri o konuşmada zaten süren işi de etkiler. Birden çok görev aynı konuşmayı kullanabilir: orada sırayla çalışırlar. Önceki başlatma hâlâ çalışırken veya duraklatılmışken yeni bir başlatmanın zamanı gelirse, onun bitmesini bekler.
 
 Bir ajandan zamanlamayı kendi geçerli kök konuşmasıyla hazırlamasını isteyebilirsiniz. Geçişler, konuşma boşta kalana kadar bekler.
 

@@ -122,10 +122,10 @@ impl Store {
         let mut statement = self.db.prepare(
             "SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
              WHERE pass.guided AND pass.ended IS NOT NULL AND mission.session IS NOT NULL AND mission.session NOT IN (
-               SELECT session FROM mission WHERE session IS NOT NULL AND status = ?1)",
+               SELECT mission.session FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+               WHERE mission.session IS NOT NULL)",
         )?;
-        let stale =
-            statement.query_map([tag(&Status::Running)?], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let stale = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(stale.collect::<rusqlite::Result<_>>()?)
     }
 

@@ -103,7 +103,7 @@ Im Formular erstellte reine Ereignis-Zeitpläne prüfen führende Ereignisse all
 
 ### Zähler und Verlauf {#scheduling-limits}
 
-Unter **Koordinator-Sitzung** ist **Neue Sitzung** die Vorgabe. Eine programmierte Mission nutzt bei jedem Start dasselbe Gespräch. Unter **Vorhandene Sitzung** wählen Sie ein geeignetes Hauptgespräch aus dem geöffneten Checkout aus; die Mission verwendet die Location dieses Gesprächs. Jeder Start verwendet das Koordinatorprofil und behält Verlauf und Berechtigungen bei. Die Missionssteuerung wirkt auch auf bereits laufende Arbeit in diesem Gespräch. Mehrere Missionen können dasselbe Gespräch nutzen: Sie arbeiten dort nacheinander.
+Unter **Koordinator-Sitzung** ist **Neue Sitzung** die Vorgabe. Eine programmierte Mission nutzt bei jedem Start dasselbe Gespräch. Unter **Vorhandene Sitzung** wählen Sie ein geeignetes Hauptgespräch aus dem geöffneten Checkout aus; die Mission verwendet die Location dieses Gesprächs. Jeder Start verwendet das Koordinatorprofil und behält Verlauf und Berechtigungen bei. Die Missionssteuerung wirkt auch auf bereits laufende Arbeit in diesem Gespräch. Mehrere Missionen können dasselbe Gespräch nutzen: Sie arbeiten dort nacheinander. Wird ein Start fällig, während der vorherige noch arbeitet oder pausiert ist, wartet er auf dessen Ende.
 
 Sie können einen Agenten bitten, den Zeitplan mit seiner aktuellen Stamm-Unterhaltung vorzubereiten. Die Durchläufe warten, bis die Unterhaltung inaktiv ist.
 

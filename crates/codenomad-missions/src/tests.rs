@@ -925,6 +925,7 @@ fn run(stalled: i64) -> Running {
         stalled,
         failures: 0,
         waits: false,
+        own: true,
     }
 }
 

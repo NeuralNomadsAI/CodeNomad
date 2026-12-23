@@ -164,33 +164,30 @@ impl Store {
         read_plan(&self.db, mission, revision)
     }
 
-    /// The Mission the conversation `session` works for, or the last one paused there.
+    /// The Mission the conversation `session` works for: the one that gave it its last turn, even when another waits for
+    /// the agent to stop.
     pub fn coordinated(&self, session: &str) -> Result<(Mission, Pass)> {
-        let mut running = self.running()?.into_iter();
-        let mut found = running
-            .find(|run| run.session.as_deref() == Some(session))
-            .map(|run| (run.mission, run.pass));
-        if found.is_none() {
-            let last = "SELECT mission.id, pass.id FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
-                 WHERE mission.session = ?1 ORDER BY mission.status = ?2 DESC, coalesce(resumed, started) DESC LIMIT 1";
-            found = self
-                .db
-                .query_row(last, params![session, tag(&Status::Running)?], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .optional()?;
-        }
-        let (mission, pass) = found.ok_or_else(|| {
+        let last = "SELECT mission FROM pass WHERE id =
+            (SELECT pass FROM turn WHERE session = ?1 ORDER BY prepared DESC, rowid DESC LIMIT 1)";
+        let open = "SELECT mission.id FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+            WHERE session = ?1 ORDER BY status = 'running' DESC, started LIMIT 1";
+        let find = |sql: &str| self.db.query_row(sql, [session], |r| r.get(0)).optional();
+        let mission: Option<String> = match find(last)? {
+            None => find(open)?,
+            found => found,
+        };
+        let pass = match &mission {
+            Some(mission) => self.current_pass(mission)?,
+            None => None,
+        };
+        let pass = pass.ok_or_else(|| {
             Error::NotFound("An open Mission coordinated by this conversation".into())
         })?;
-        Ok((
-            read_mission(&self.db, &mission)?,
-            read_pass(&self.db, &pass)?,
-        ))
+        Ok((read_mission(&self.db, &pass.mission)?, pass))
     }
 
-    /// Missions the server has to keep moving, oldest first. Those that share a conversation take turns: one waits for
-    /// the pass before it to end or pause, except while that one only waits for its sub-Missions.
+    /// Missions the server has to keep moving, oldest first. Those that share a conversation take turns: the one that gave
+    /// it its last turn keeps it until it ends, pauses, or only waits for its sub-Missions.
     pub fn running(&self) -> Result<Vec<Running>> {
         let recent = "FROM turn WHERE turn.pass = pass.id AND prepared > max(
             coalesce(resumed, pass.started),
@@ -200,7 +197,8 @@ impl Store {
             "SELECT mission.id, pass.id, mission.session,
                (SELECT count(*) {recent} AND sent IS NOT NULL AND failures = 0),
                coalesce((SELECT failures {recent} ORDER BY prepared DESC, rowid DESC LIMIT 1), 0),
-               EXISTS (SELECT 1 FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL)
+               EXISTS (SELECT 1 FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL),
+               {AT_WORK}
              FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
              WHERE mission.status = ?1 ORDER BY coalesce(resumed, pass.started), pass.started, pass.id",
         ))?;
@@ -212,6 +210,7 @@ impl Store {
                 stalled: r.get(3)?,
                 failures: r.get(4)?,
                 opened: r.get(5)?,
+                own: r.get(6)?,
                 waits: false,
             })
         })?;
@@ -219,11 +218,16 @@ impl Store {
         for run in &mut running {
             run.waits = self.waits(&run.mission, &run.pass)?;
         }
+        let mut first: Vec<&Running> = running.iter().collect();
+        first.sort_by_key(|run| (run.waits, !run.own));
         let mut taken = HashSet::new();
-        running.retain(|run| match &run.session {
-            Some(session) if !run.waits => taken.insert(session.clone()),
-            _ => true,
+        first.retain(|run| {
+            run.session
+                .as_ref()
+                .is_none_or(|session| taken.insert(session))
         });
+        let first: HashSet<String> = first.into_iter().map(|run| run.pass.clone()).collect();
+        running.retain(|run| first.contains(&run.pass));
         Ok(running)
     }
 
@@ -337,10 +341,13 @@ impl Store {
             "UPDATE pass SET paused = NULL, resumed = ?2, halt = 0 WHERE id = ?1",
             params![pass, now],
         )?;
-        // A coordinator that never received its opening still gets that first.
-        let opened = "SELECT EXISTS (SELECT 1 FROM turn WHERE pass = ?1 AND sent IS NOT NULL)";
+        // A coordinator that never received its opening still gets that first. When another Mission used the conversation
+        // since, that stop is not its own.
+        let opened = format!(
+            "SELECT EXISTS (SELECT 1 FROM turn WHERE pass = ?1 AND sent IS NOT NULL) AND {AT_WORK} FROM pass WHERE id = ?1"
+        );
         if let Some(owed) = owed
-            && tx.query_row(opened, [pass], |r| r.get(0))?
+            && tx.query_row(&opened, [pass], |r| r.get(0))?
         {
             save_turn(&tx, pass, owed, now)?;
         }
@@ -654,12 +661,7 @@ fn launch(
          SELECT ?1, ?2, coalesce(max(number), 0) + 1, ?3, ?4, ?5, ?6, ?7 FROM pass WHERE mission = ?2",
         params![id, mission, trigger.kind, trigger.cause, now, note, fresh],
     )?;
-    // Interrupting its conversation, even for another Mission that used it, would now stop this pass.
-    db.execute(
-        "UPDATE pass SET halt = 0 WHERE mission = ?1 OR mission IN (
-           SELECT id FROM mission WHERE session = (SELECT session FROM mission WHERE id = ?1))",
-        [mission],
-    )?;
+    db.execute("UPDATE pass SET halt = 0 WHERE mission = ?1", [mission])?;
     // Its calendar was inactive: what it missed since is not due.
     if read_mission(db, mission)?.status != Status::Idle {
         calendar::rearm(db, mission, now)?;
@@ -689,6 +691,11 @@ fn save_turn(db: &Connection, pass: &str, owed: &Owed, now: i64) -> Result<Turn>
     db.execute(
         "INSERT INTO turn (message, pass, session, text, failures, prepared) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
         params![message_id(pass, owed.stop), pass, owed.session, owed.text, owed.failures, now],
+    )?;
+    // Interrupting the conversation, even for another Mission that used it, would now stop this turn.
+    db.execute(
+        "UPDATE pass SET halt = 0 WHERE halt AND mission IN (SELECT id FROM mission WHERE session = ?1)",
+        [owed.session],
     )?;
     find_turn(db, pass, owed.stop)?
         .ok_or_else(|| Error::NotFound(format!("Turn for {}", owed.stop)))

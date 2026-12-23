@@ -35,6 +35,13 @@ pub struct Observed {
     pub now: i64,
 }
 
+impl Observed {
+    /// The agent stopped, and nothing is left to start it again.
+    pub fn at_rest(&self) -> bool {
+        !self.active && self.jobs == 0 && self.inbox == 0 && self.stop == self.stop_again
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Wait,
@@ -50,15 +57,20 @@ pub fn next_move(turn: Option<&Turn>, run: &Running, seen: &Observed) -> Move {
         return Move::Wait;
     };
     let answered = turn.is_some_and(|turn| turn.sent.is_some());
+    // How the work of another Mission ended tells nothing about this one.
+    let ending = match run.own {
+        true => stop.ending,
+        false => Ending::Succeeded,
+    };
     if answered || seen.active || seen.stop != seen.stop_again {
         Move::Wait
-    } else if stop.ending == Ending::Interrupted && turn.is_none() {
+    } else if ending == Ending::Interrupted && turn.is_none() {
         Move::Pause(PauseReason::Interrupted)
     } else if seen.jobs > 0 || seen.inbox > 0 {
         Move::Wait
     } else if turn.is_some() {
         Move::Continue
-    } else if stop.ending == Ending::Failed {
+    } else if ending == Ending::Failed {
         match RETRIES.get(run.failures as usize) {
             Some(wait) if seen.now - stop.at >= *wait => Move::Continue,
             Some(_) => Move::Wait,

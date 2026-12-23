@@ -70,7 +70,7 @@ pub(super) async fn rest(
     endpoint: &Endpoint,
     cancel: &CancellationToken,
     session: &str,
-    stop: Stop,
+    stop: Option<Stop>,
 ) -> Result<Observed, Unread> {
     let jobs_path = format!("/api/experimental/job?sessionID={session}&descendants=true&status=running");
     let jobs = read(app, endpoint, cancel, session, &jobs_path)
@@ -90,7 +90,7 @@ pub(super) async fn rest(
     let active = read(app, endpoint, cancel, session, path).await?;
     let active = active.as_object().ok_or_else(|| unexpected(path))?.contains_key(session);
     let stop_again = latest_stop(app, endpoint, cancel, session).await?;
-    Ok(Observed { stop: Some(stop), jobs, inbox, active, stop_again, now: super::now() })
+    Ok(Observed { stop, jobs, inbox, active, stop_again, now: super::now() })
 }
 
 async fn read(

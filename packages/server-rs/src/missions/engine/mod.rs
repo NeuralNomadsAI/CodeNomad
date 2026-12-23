@@ -239,8 +239,19 @@ impl Engine {
             Err(Unread::Gone) => return self.lose(run).await,
             Err(Unread::Failed(err)) => return Err(err),
         };
-        self.guide(app, &endpoint, run, &session).await?;
+        if run.own {
+            self.guide(app, &endpoint, run, &session).await?;
+        }
         if !run.opened {
+            // The agent first finishes what it does for the Mission before this one.
+            if !run.own {
+                match observe::rest(app, &endpoint, &self.principal.0, &session, stop.clone()).await {
+                    Ok(seen) if seen.at_rest() => self.guide(app, &endpoint, run, &session).await?,
+                    Ok(_) | Err(Unread::Stopped) => return Ok(()),
+                    Err(Unread::Gone) => return self.lose(run).await,
+                    Err(Unread::Failed(err)) => return Err(err),
+                }
+            }
             if !self.tools_ready(app, &endpoint, &session).await? {
                 return Ok(());
             }
@@ -258,8 +269,8 @@ impl Engine {
         if turn.as_ref().is_some_and(|turn| turn.sent.is_some()) {
             return Ok(());
         }
-        let (stop_id, failed) = (stop.id.clone(), stop.ending == Ending::Failed);
-        let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, stop).await {
+        let (stop_id, failed) = (stop.id.clone(), run.own && stop.ending == Ending::Failed);
+        let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, Some(stop)).await {
             Ok(seen) => seen,
             Err(Unread::Stopped) => return Ok(()),
             Err(Unread::Gone) => return self.lose(run).await,
@@ -277,6 +288,9 @@ impl Engine {
             Move::Wait => return Ok(()),
             Move::Pause(reason) => return self.pause(run, reason, Some(stop_id)).await,
             Move::Continue => {}
+        }
+        if !run.own {
+            self.guide(app, &endpoint, run, &session).await?;
         }
         if !self.tools_ready(app, &endpoint, &session).await? {
             return Ok(());

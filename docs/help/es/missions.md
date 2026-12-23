@@ -103,7 +103,7 @@ Las programaciones solo de eventos creadas en el formulario comprueban los event
 
 ### Contadores e historial {#scheduling-limits}
 
-En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Cada lanzamiento de una misión programada reutiliza la misma conversación. Selecciona **Sesión existente** para elegir una conversación principal apta de la copia de trabajo abierta; la misión usa la Location de esa conversación. Cada lanzamiento usa el perfil del coordinador y conserva el historial y los permisos. Los controles de misión también afectan al trabajo que ya esté en marcha en esa conversación. Varias misiones pueden usar la misma conversación: trabajan en ella de una en una.
+En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Cada lanzamiento de una misión programada reutiliza la misma conversación. Selecciona **Sesión existente** para elegir una conversación principal apta de la copia de trabajo abierta; la misión usa la Location de esa conversación. Cada lanzamiento usa el perfil del coordinador y conserva el historial y los permisos. Los controles de misión también afectan al trabajo que ya esté en marcha en esa conversación. Varias misiones pueden usar la misma conversación: trabajan en ella de una en una. Si llega la hora de un lanzamiento mientras el anterior sigue trabajando o está en pausa, espera a que termine.
 
 Puedes pedir a un agente que prepare la programación con su conversación raíz actual. Los pases esperan a que la conversación esté inactiva.
 
