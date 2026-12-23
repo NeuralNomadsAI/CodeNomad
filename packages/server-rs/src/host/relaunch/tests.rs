@@ -12,34 +12,23 @@ fn sample_tls(port: u16, fallback: bool) -> TlsSettings {
 }
 
 #[test]
-fn restart_mode_distinguishes_standalone_self_relaunch_supervised_and_missing_exe() {
+fn only_the_windows_launcher_is_trusted_to_start_the_server_again() {
     let root = crate::shared::test_dir("relaunch-modes");
-    let desktop_dir = root.join("desktop-app");
-    let standalone_dir = root.join("standalone");
-    std::fs::create_dir_all(&desktop_dir).unwrap();
-    std::fs::create_dir_all(&standalone_dir).unwrap();
-    std::fs::write(desktop_dir.join("CodeNomad"), b"bin").unwrap();
-    let desktop_exe = desktop_dir.join("codenomad-rs");
-    let standalone_exe = standalone_dir.join("codenomad-rs");
-    let missing_exe = standalone_dir.join("missing-codenomad-rs");
-    std::fs::write(&desktop_exe, b"bin").unwrap();
-    std::fs::write(&standalone_exe, b"bin").unwrap();
+    let exe = root.join("codenomad-rs");
+    let missing_exe = root.join("missing-codenomad-rs");
+    std::fs::write(&exe, b"bin").unwrap();
 
-    assert_eq!(restart_mode_for(false, false, false, false, Some(&standalone_exe)), Err("not_standalone"));
-    assert_eq!(restart_mode_for(true, true, false, false, Some(&standalone_exe)), Err("desktop_managed"));
-    assert_eq!(restart_mode_for(true, true, true, false, Some(&desktop_exe)), Err("desktop_managed"));
-    assert_eq!(restart_mode_for(true, false, true, false, None), Err("exe_unavailable"));
-    assert_eq!(restart_mode_for(true, false, false, false, None), Err("exe_unavailable"));
-    assert_eq!(restart_mode_for(true, false, true, false, Some(&missing_exe)), Err("exe_unavailable"));
-    assert_eq!(restart_mode_for(true, false, false, false, Some(&missing_exe)), Err("exe_unavailable"));
-    assert_eq!(restart_mode_for(true, false, true, false, Some(&standalone_exe)), Ok(RestartMode::SelfRelaunch));
-    assert_eq!(restart_mode_for(true, false, false, false, Some(&desktop_exe)), Ok(RestartMode::SelfRelaunch));
-    assert_eq!(restart_mode_for(true, false, false, false, Some(&standalone_exe)), Ok(RestartMode::SupervisorExit));
-    // Supervised Windows login launcher always uses SupervisorExit (exit 75), even for desktop daemons.
-    assert_eq!(restart_mode_for(true, false, true, true, Some(&desktop_exe)), Ok(RestartMode::SupervisorExit));
-    assert_eq!(restart_mode_for(true, false, true, true, Some(&missing_exe)), Err("exe_unavailable"));
-    // Once drained, a missing executable keeps the mode so the supervisor still sees exit 75.
-    assert_eq!(exit_mode_for(true, false, false, false, Some(&missing_exe)), Ok(RestartMode::SupervisorExit));
+    assert_eq!(restart_mode_for(false, false, false, Some(&exe)), Err("not_standalone"));
+    assert_eq!(restart_mode_for(true, true, false, Some(&exe)), Err("desktop_managed"));
+    assert_eq!(restart_mode_for(true, false, false, None), Err("exe_unavailable"));
+    assert_eq!(restart_mode_for(true, false, false, Some(&missing_exe)), Err("exe_unavailable"));
+    assert_eq!(restart_mode_for(true, false, true, Some(&missing_exe)), Err("exe_unavailable"));
+    // A shell, a container or a foreign service manager may never start it again.
+    assert_eq!(restart_mode_for(true, false, false, Some(&exe)), Ok(RestartMode::SelfRelaunch));
+    assert_eq!(restart_mode_for(true, false, true, Some(&exe)), Ok(RestartMode::SupervisorExit));
+    // Once drained, a missing executable keeps the mode: the restart fails loudly, never exits 0.
+    assert_eq!(exit_mode_for(true, false, false, Some(&missing_exe)), Ok(RestartMode::SelfRelaunch));
+    assert_eq!(exit_mode_for(true, false, true, Some(&missing_exe)), Ok(RestartMode::SupervisorExit));
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -378,7 +367,28 @@ fn saved_ports_are_read_once_and_ignored_when_old_or_unreadable() {
     assert_eq!(take_remembered_ports(&data), RememberedPorts::default());
     assert!(!file.exists());
 
+    // A failed relaunch leaves nothing for a later start.
+    save_ports(&data, ports);
+    forget_ports(&data);
+    assert!(!file.exists());
+
     let _ = fs::remove_dir_all(&data);
+}
+
+#[test]
+fn a_remembered_port_of_zero_is_ignored() {
+    let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 9899, fallback: true };
+    let mut https = Some(sample_tls(9898, true));
+    let applied = apply_remembered_ports(
+        &mut http,
+        &mut https,
+        RememberedPorts {
+            http: Some(PortCarryover { requested: 9899, bound: 0 }),
+            https: Some(PortCarryover { requested: 9898, bound: 0 }),
+        },
+    );
+    assert!(!applied);
+    assert_eq!((http.port, https.unwrap().bind.port), (9899, 9898));
 }
 
 #[test]

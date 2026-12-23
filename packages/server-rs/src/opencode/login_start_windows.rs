@@ -446,6 +446,7 @@ fn launcher_stub_child() {
     let supervised = std::env::var("CNRS_SUPERVISED_LAUNCHER").unwrap_or_else(|_| "-".into());
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
     writeln!(file, "run={run} supervised={supervised}").unwrap();
+    drop(file); // `exit` runs no destructor, and the parent test removes this folder.
     // Six restart requests in a row, one more than `MAX_QUICK_CRASHES`, then a clean exit.
     std::process::exit(if run <= 6 { 75 } else { 0 });
 }
@@ -495,7 +496,7 @@ fn supervised_launcher_restarts_immediately_on_75_and_exits_on_0() {
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let oneshot_text = loop {
         if let Ok(text) = std::fs::read_to_string(&oneshot_state)
-            && !text.trim().is_empty()
+            && text.ends_with('\n')
         {
             break text;
         }

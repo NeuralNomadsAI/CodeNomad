@@ -1,4 +1,4 @@
-//! Self-relaunch lifecycle for desktop daemons and servers running from the desktop app's folder.
+//! Restart lifecycle of a `serve` server: it relaunches itself unless our Windows launcher does it.
 //!
 //! Captures the original executable path, arguments, working directory and environment at startup,
 //! carries bound HTTP/HTTPS ports across restarts, waits for the predecessor to exit on Windows
@@ -39,9 +39,9 @@ static SUPERVISED_LAUNCHER: OnceLock<bool> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestartMode {
-    /// Standalone `serve` server supervised externally (exits with code 75).
+    /// Under the Windows login launcher (`--supervise`), which starts it again on exit code 75.
     SupervisorExit,
-    /// Desktop daemon or binary colocated with desktop app (relaunches itself after `run()`).
+    /// Every other server relaunches itself after `run()`: nothing else is known to start it again.
     SelfRelaunch,
 }
 
@@ -232,6 +232,7 @@ pub fn release_desktop_handles(
 pub fn apply_remembered_ports(http: &mut Bind, https: &mut Option<TlsSettings>, remembered: RememberedPorts) -> bool {
     if let Some(prev) = remembered.http
         && http.port == prev.requested
+        && prev.bound != 0
     {
         if http.port == 0 {
             http.port = prev.bound;
@@ -243,6 +244,7 @@ pub fn apply_remembered_ports(http: &mut Bind, https: &mut Option<TlsSettings>, 
     let mut https_applied = false;
     if let (Some(tls), Some(prev)) = (https.as_mut(), remembered.https)
         && tls.bind.port == prev.requested
+        && prev.bound != 0
     {
         if tls.bind.port == 0 {
             tls.bind.port = prev.bound;
@@ -261,11 +263,10 @@ pub fn apply_remembered_ports(http: &mut Bind, https: &mut Option<TlsSettings>, 
 pub(crate) fn restart_mode_for(
     serve: bool,
     native_parent: bool,
-    desktop_daemon: bool,
     supervised_launcher: bool,
     exe: Option<&Path>,
 ) -> Result<RestartMode, &'static str> {
-    let mode = exit_mode_for(serve, native_parent, desktop_daemon, supervised_launcher, exe)?;
+    let mode = exit_mode_for(serve, native_parent, supervised_launcher, exe)?;
     if !exe.is_some_and(Path::is_file) {
         return Err("exe_unavailable");
     }
@@ -275,7 +276,6 @@ pub(crate) fn restart_mode_for(
 fn exit_mode_for(
     serve: bool,
     native_parent: bool,
-    desktop_daemon: bool,
     supervised_launcher: bool,
     exe: Option<&Path>,
 ) -> Result<RestartMode, &'static str> {
@@ -285,37 +285,18 @@ fn exit_mode_for(
     if native_parent {
         return Err("desktop_managed");
     }
-    let exe_dir = exe.and_then(Path::parent).ok_or("exe_unavailable")?;
-    if supervised_launcher {
-        Ok(RestartMode::SupervisorExit)
-    } else if desktop_daemon || super::upgrade::desktop_managed_dir(exe_dir) {
-        Ok(RestartMode::SelfRelaunch)
-    } else {
-        Ok(RestartMode::SupervisorExit)
-    }
+    exe.ok_or("exe_unavailable")?;
+    Ok(if supervised_launcher { RestartMode::SupervisorExit } else { RestartMode::SelfRelaunch })
 }
 
 pub(crate) fn restart_mode() -> Result<RestartMode, &'static str> {
-    restart_mode_for(
-        crate::config::serve(),
-        super::native_parent::available(),
-        crate::config::desktop_daemon(),
-        supervised_launcher(),
-        startup_exe(),
-    )
+    restart_mode_for(crate::config::serve(), super::native_parent::available(), supervised_launcher(), startup_exe())
 }
 
 /// The mode of an accepted restart once the server has drained. A missing executable no longer
-/// cancels it: exit 75 or a failed relaunch still reaches the supervisor, a clean exit would not.
+/// cancels it: exit 75 or a failed relaunch still ends with a failure code, a clean exit would not.
 pub(crate) fn drained_restart_mode() -> Option<RestartMode> {
-    exit_mode_for(
-        crate::config::serve(),
-        super::native_parent::available(),
-        crate::config::desktop_daemon(),
-        supervised_launcher(),
-        startup_exe(),
-    )
-    .ok()
+    exit_mode_for(crate::config::serve(), super::native_parent::available(), supervised_launcher(), startup_exe()).ok()
 }
 
 fn resolve_relaunch_cwd(captured: Option<&Path>, exe: &Path) -> Option<PathBuf> {
@@ -348,9 +329,15 @@ fn build_relaunch_command(snapshot: &StartupSnapshot, wait_token: Option<&str>) 
     Ok(command)
 }
 
+/// Drops what `save_ports` left when no next server will read it.
+fn forget_ports(data: &Path) {
+    let _ = fs::remove_file(data.join(PORTS_FILE));
+}
+
 /// Replaces or relaunches this server after `run()` has released listeners and plugin leases,
 /// releasing `runtime.json` and `server.lock` immediately before replacement starts. Never returns.
 pub fn relaunch(
+    data: &Path,
     complete: bool,
     runtime_record: Option<super::daemon::RuntimeRecord>,
     server_lock: Option<super::daemon::ServerLock>,
@@ -362,74 +349,68 @@ pub fn relaunch(
         "app",
         &format!("Restart requested (shutdown {status}); relaunching server executable={exe_display}"),
     );
+    let err = replace_server(snapshot, runtime_record, server_lock);
+    forget_ports(data);
+    super::log_file::error("app", &format!("Failed to relaunch server executable={exe_display}: {err}"));
+    eprintln!("Failed to relaunch server ({exe_display}): {err}");
+    std::process::exit(1);
+}
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        match build_relaunch_command(snapshot, None) {
-            Ok(mut command) => {
-                release_desktop_handles(runtime_record, server_lock);
-                let err = command.exec();
-                super::log_file::error("app", &format!("Failed to relaunch server executable={exe_display}: {err}"));
-                eprintln!("Failed to relaunch server ({exe_display}): {err}");
-                std::process::exit(1);
-            }
-            Err(err) => {
-                release_desktop_handles(runtime_record, server_lock);
-                super::log_file::error("app", &format!("Failed to relaunch server executable={exe_display}: {err}"));
-                eprintln!("Failed to relaunch server ({exe_display}): {err}");
-                std::process::exit(1);
-            }
+/// `exec` keeps the PID, so a shell, service manager or container sees the same process.
+/// Returns only on failure.
+#[cfg(unix)]
+fn replace_server(
+    snapshot: &StartupSnapshot,
+    runtime_record: Option<super::daemon::RuntimeRecord>,
+    server_lock: Option<super::daemon::ServerLock>,
+) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    let command = build_relaunch_command(snapshot, None);
+    release_desktop_handles(runtime_record, server_lock);
+    match command {
+        Ok(mut command) => command.exec(),
+        Err(err) => err,
+    }
+}
+
+/// Spawns a detached successor that waits for this process, then exits. Returns only on failure.
+#[cfg(windows)]
+fn replace_server(
+    snapshot: &StartupSnapshot,
+    runtime_record: Option<super::daemon::RuntimeRecord>,
+    server_lock: Option<super::daemon::ServerLock>,
+) -> io::Error {
+    use std::{os::windows::process::CommandExt, process::Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+    let command = build_relaunch_command(snapshot, current_wait_token().as_deref());
+    release_desktop_handles(runtime_record, server_lock);
+    let spawned = command.and_then(|mut command| {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+    });
+    match spawned {
+        Ok(child) => {
+            super::log_file::info("app", &format!("Spawned replacement server pid={}", child.id()));
+            std::process::exit(0);
         }
+        Err(err) => err,
     }
+}
 
-    #[cfg(windows)]
-    {
-        use std::{os::windows::process::CommandExt, process::Stdio};
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-
-        let wait_token = current_wait_token();
-        match build_relaunch_command(snapshot, wait_token.as_deref()) {
-            Ok(mut command) => {
-                command
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-                release_desktop_handles(runtime_record, server_lock);
-                match command.spawn() {
-                    Ok(child) => {
-                        let pid = child.id();
-                        super::log_file::info("app", &format!("Spawned replacement server pid={pid}"));
-                        drop(child);
-                        std::process::exit(0);
-                    }
-                    Err(err) => {
-                        super::log_file::error(
-                            "app",
-                            &format!("Failed to relaunch server executable={exe_display}: {err}"),
-                        );
-                        eprintln!("Failed to relaunch server ({exe_display}): {err}");
-                        std::process::exit(1);
-                    }
-                }
-            }
-            Err(err) => {
-                release_desktop_handles(runtime_record, server_lock);
-                super::log_file::error("app", &format!("Failed to relaunch server executable={exe_display}: {err}"));
-                eprintln!("Failed to relaunch server ({exe_display}): {err}");
-                std::process::exit(1);
-            }
-        }
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        release_desktop_handles(runtime_record, server_lock);
-        super::log_file::error("app", "Self-relaunch is unsupported on this platform");
-        std::process::exit(1);
-    }
+#[cfg(not(any(unix, windows)))]
+fn replace_server(
+    _snapshot: &StartupSnapshot,
+    runtime_record: Option<super::daemon::RuntimeRecord>,
+    server_lock: Option<super::daemon::ServerLock>,
+) -> io::Error {
+    release_desktop_handles(runtime_record, server_lock);
+    io::ErrorKind::Unsupported.into()
 }
 
 #[cfg(windows)]

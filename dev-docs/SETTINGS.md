@@ -543,19 +543,19 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    when the startup executable file is missing. Once accepted, the server
    schedules shutdown after 250 ms, drains listeners and plugin leases, and
    releases `runtime.json` and `server.lock` immediately before the replacement
-   starts. A standalone `serve` server or a Windows desktop daemon under
-   `server-login-launcher.exe --supervise` [exits with code 75](../packages/server-rs/src/main.rs)
-   for its supervisor; the Windows login launcher restarts it at once, outside
-   its crash count. Under that launcher a requested stop exits with code 0 even
-   when a drain times out. Another desktop daemon (`--desktop-daemon`) or a server
-   running from the desktop app's folder
-   [relaunches itself](../packages/server-rs/src/host/relaunch.rs): `exec` of
-   the startup executable path on Unix, a no-window spawn on Windows that waits
-   for its predecessor. In every mode the exiting server writes its requested
-   and bound ports to `restart-ports.json` in the data folder. The next server
-   reads and deletes that file at startup (a desktop daemon once it holds
-   `server.lock`), ignores it after five minutes, and keeps a bound port when
-   the requested one is unchanged.
+   starts. Only a Windows desktop daemon under
+   `server-login-launcher.exe --supervise` [exits with code 75](../packages/server-rs/src/main.rs):
+   that launcher restarts it at once, outside its crash count, and a requested
+   stop leaves it with code 0 even when a drain times out. Every other `serve`
+   server [relaunches itself](../packages/server-rs/src/host/relaunch.rs):
+   `exec` of the startup executable path on Unix, which keeps the PID for a
+   shell, service manager or container, and a no-window spawn on Windows that
+   waits for its predecessor. A self-update installs the new version at that
+   same path. The exiting server writes its requested and bound ports to
+   `restart-ports.json` in the data folder and deletes it if the relaunch fails.
+   The next server reads and deletes that file at startup (a desktop daemon once
+   it holds `server.lock`), ignores it after five minutes, and keeps a bound
+   port when the requested one is unchanged.
    Servers with `CODENOMAD_NATIVE_PARENT=1` omit `server-restart`. Info waits
    three seconds after acknowledgement before requesting fresh metadata. Check
    the returned server version to confirm the upgrade, especially if the

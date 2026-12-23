@@ -62,8 +62,8 @@ use shared::{data_owner, panic_guard};
 
 struct RunOutcome {
     complete: bool,
-    restart: bool,
-    stop_requested: bool,
+    /// Read at each exit decision, so a stop received until then wins over a restart.
+    intent: host::relaunch::ShutdownIntent,
     ports: host::relaunch::BoundPorts,
     data: std::path::PathBuf,
     restart_mode: Option<host::relaunch::RestartMode>,
@@ -135,11 +135,16 @@ async fn async_main(
         }
     };
     if serve {
-        if let Some(mode) = outcome.restart_mode.filter(|_| outcome.restart) {
+        if let Some(mode) = outcome.restart_mode.filter(|_| outcome.intent.restart_requested()) {
             host::relaunch::save_ports(&outcome.data, outcome.ports);
             match mode {
                 host::relaunch::RestartMode::SelfRelaunch => {
-                    host::relaunch::relaunch(outcome.complete, outcome.runtime_record, outcome.server_lock);
+                    host::relaunch::relaunch(
+                        &outcome.data,
+                        outcome.complete,
+                        outcome.runtime_record,
+                        outcome.server_lock,
+                    );
                 }
                 host::relaunch::RestartMode::SupervisorExit => {
                     let status = if outcome.complete { "complete" } else { "incomplete" };
@@ -156,7 +161,7 @@ async fn async_main(
         host::relaunch::release_desktop_handles(outcome.runtime_record, outcome.server_lock);
         // The supervised Windows launcher restarts any non-zero exit, so a requested stop leaves
         // with 0 even when its drain timed out.
-        if !outcome.complete && outcome.stop_requested && host::relaunch::supervised_launcher() {
+        if !outcome.complete && outcome.intent.shutdown_requested() && host::relaunch::supervised_launcher() {
             host::log_file::error("app", "Shutdown incomplete");
             std::process::exit(0);
         }
@@ -551,8 +556,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
         };
         return Ok(RunOutcome {
             complete: true,
-            restart: false,
-            stop_requested: intent.shutdown_requested(),
+            intent,
             ports,
             data: data_dir,
             restart_mode: None,
@@ -571,8 +575,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
             && discord_ok
             && slack_ok
             && missions_engine_ok,
-        restart: intent.restart_requested(),
-        stop_requested: intent.shutdown_requested(),
+        intent,
         ports: host::relaunch::BoundPorts {
             http: host::relaunch::PortCarryover { requested: requested_http, bound: port },
             https: requested_https

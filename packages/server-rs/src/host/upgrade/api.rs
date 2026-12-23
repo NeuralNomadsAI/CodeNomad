@@ -532,7 +532,7 @@ mod tests {
                 "{sibling} must refuse standalone self-update"
             );
             assert_eq!(
-                crate::host::relaunch::restart_mode_for(true, false, false, false, Some(&exe)),
+                crate::host::relaunch::restart_mode_for(true, false, false, Some(&exe)),
                 Ok(crate::host::relaunch::RestartMode::SelfRelaunch),
                 "{sibling} must allow self-relaunch restart"
             );
@@ -544,7 +544,7 @@ mod tests {
         assert!(desktop_managed_dir(&macos));
         assert_eq!(crate::config::with_serve_for_test(|| standalone_mode_in(&macos)), Err("desktop_managed"));
         assert_eq!(
-            crate::host::relaunch::restart_mode_for(true, false, false, false, Some(&macos_exe)),
+            crate::host::relaunch::restart_mode_for(true, false, false, Some(&macos_exe)),
             Ok(crate::host::relaunch::RestartMode::SelfRelaunch)
         );
 
@@ -556,8 +556,8 @@ mod tests {
         if !crate::host::native_parent::available() {
             assert_eq!(crate::config::with_serve_for_test(|| standalone_mode_in(&standalone)), Ok(()));
             assert_eq!(
-                crate::host::relaunch::restart_mode_for(true, false, false, false, Some(&standalone_exe)),
-                Ok(crate::host::relaunch::RestartMode::SupervisorExit)
+                crate::host::relaunch::restart_mode_for(true, false, false, Some(&standalone_exe)),
+                Ok(crate::host::relaunch::RestartMode::SelfRelaunch)
             );
         }
         let _ = std::fs::remove_dir_all(&root);
