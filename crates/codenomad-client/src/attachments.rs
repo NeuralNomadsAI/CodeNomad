@@ -1,6 +1,6 @@
 use crate::{
     backend::{Backend, read_json_limited},
-    content::{Picture, PictureSource, Reference},
+    content::{Picture, PictureSource, Reference, decode_user_file},
     history::{Result, valid_id},
 };
 use futures_lite::StreamExt;
@@ -28,26 +28,21 @@ impl Backend {
             .error_for_status()?;
         // The route returns the message's files inline.
         let body = read_json_limited(response, 2 * crate::prompt::MAX_BODY_BYTES).await?;
-        let row = &body["data"];
+        let row = body.get("data").unwrap_or(&body);
         if row["type"] != "user" || row["id"] != message {
             return Err("unexpected message".into());
         }
-        let files = row["files"].as_array().into_iter().flatten();
-        Ok(files
-            .map(|file| {
-                let mut picture = Picture {
-                    name: file["name"].as_str().map(str::to_owned),
-                    mime: file["mime"].as_str().unwrap_or_default().into(),
-                    source: PictureSource::Unavailable,
-                };
-                if picture.is_image()
-                    && let Some(data) = file["data"].as_str()
-                {
-                    picture.source = PictureSource::Inline(data.into());
-                }
-                picture
+        let files = row["files"].as_array().into_iter().flatten().enumerate();
+        files
+            .map(|(index, value)| {
+                let file = decode_user_file(message, index, value)?;
+                Ok(Picture {
+                    name: file.name,
+                    mime: file.mime,
+                    source: file.picture.unwrap_or(PictureSource::Unavailable),
+                })
             })
-            .collect())
+            .collect()
     }
 
     pub async fn attachment_bytes(&self, reference: &Reference) -> Result<Arc<Vec<u8>>> {

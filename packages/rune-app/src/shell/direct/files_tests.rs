@@ -31,7 +31,13 @@ fn two_threads() -> Runtime<State> {
 }
 
 fn offer(name: &str) -> Offer {
-    document_offer(rune::file_dialog::FileHandle::from_bytes(name, b"a"))
+    // An image is held only with a header the decoder accepts.
+    let bytes: &[u8] = if name.ends_with(".png") {
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01"
+    } else {
+        b"a"
+    };
+    document_offer(rune::file_dialog::FileHandle::from_bytes(name, bytes))
 }
 
 /// Attaches `name` to `thread`, then runs `meanwhile` before the file has been read.

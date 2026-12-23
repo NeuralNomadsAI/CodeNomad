@@ -12,7 +12,9 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use codenomad_client::{
     Receiver, Sender, bounded,
+    content::is_image,
     direct::{DeliveryStatus, DirectMessage, MessageFile},
+    files::images::transcript_raster,
 };
 use rune::El;
 use rune_theme_codenomad::attachment;
@@ -41,27 +43,30 @@ impl Images {
         if self.messages.contains_key(message) {
             return;
         }
-        let files = sent
-            .iter()
-            .filter_map(|file| {
-                let Attachment::Device {
-                    name, mime, bytes, ..
-                } = file
-                else {
+        let files = sent.iter().map(|file| {
+            let Attachment::Device {
+                name, mime, bytes, ..
+            } = file
+            else {
+                return None;
+            };
+            let mut picture = Picture {
+                name: Some(name.clone()),
+                mime: mime.clone(),
+                source: PictureSource::Unavailable,
+            };
+            if picture.is_image() {
+                // OpenCode may re-encode what is too large to show here: read its copy later.
+                if !transcript_raster(bytes) {
                     return None;
-                };
-                let mut picture = Picture {
-                    name: Some(name.clone()),
-                    mime: mime.clone(),
-                    source: PictureSource::Unavailable,
-                };
-                if picture.is_image() {
-                    picture.source = PictureSource::Inline(STANDARD.encode(bytes).into());
                 }
-                Some(picture)
-            })
-            .collect();
-        self.keep(message.to_owned(), thread.to_owned(), files);
+                picture.source = PictureSource::Inline(STANDARD.encode(bytes).into());
+            }
+            Some(picture)
+        });
+        if let Some(files) = files.collect() {
+            self.keep(message.to_owned(), thread.to_owned(), files);
+        }
     }
 
     /// Over the bound, other threads' images go first.
@@ -128,13 +133,9 @@ pub(super) fn file(
     scope: &Rc<()>,
 ) -> El {
     let key = format!("direct-file-{}-{index}", msg.id);
-    let row = attachment::tool_file(&file.name, &file.mime, None).key(key.clone());
-    let Some(delivery) = msg
-        .delivery
-        .as_ref()
-        .filter(|_| file.mime.starts_with("image/"))
-    else {
-        return row;
+    let row = attachment::tool_file(&file.name, &file.mime, None);
+    let Some(delivery) = msg.delivery.as_ref().filter(|_| is_image(&file.mime)) else {
+        return row.key(key);
     };
     let images = &s.shell.direct.images;
     let message = &delivery.opencode_message_id;
@@ -150,7 +151,7 @@ pub(super) fn file(
         );
     }
     if delivery.status != DeliveryStatus::Delivered || images.messages.contains_key(message) {
-        return row;
+        return row.key(key);
     }
     let (thread, message, scope) = (msg.thread_id.clone(), message.clone(), scope.clone());
     // A key of its own: an element already on screen is not told again that it is.

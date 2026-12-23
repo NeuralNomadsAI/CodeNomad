@@ -45,6 +45,8 @@ pub(crate) fn open_inbox(s: &mut State, tx: &mut Tx) {
     let was_open = s.shell.direct.opened;
     if !was_open {
         s.shell.direct.opened = true;
+        // Closing leaves the viewer behind; other ways back open a thread, which drops it.
+        s.shell.direct.images.pictures.dismiss_overlays();
         let has_backend = active_backend(s).is_some();
         if has_backend && (!s.shell.direct.list_loaded || s.shell.direct.list_error) {
             s.shell.direct.list_dirty = true;

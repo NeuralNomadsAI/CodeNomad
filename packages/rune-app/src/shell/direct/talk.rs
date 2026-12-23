@@ -33,7 +33,10 @@ use crate::{
         speech::{
             CaptureError, HEX_PCM_RATE, SystemDictation,
             choice::{self, Listener, Voice},
-            live_audio::{LiveAudioEvent, LiveAudioHandle, start_live_audio},
+            live_audio::{
+                LiveAudioEvent, LiveAudioHandle, live_audio_available, live_audio_supported,
+                start_live_audio,
+            },
         },
     },
     screen,
