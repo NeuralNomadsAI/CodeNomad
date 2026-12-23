@@ -335,7 +335,7 @@ pub fn job_row<S: 'static>(job: JobRow<'_>, stop: Option<El>) -> El {
             .border(1.0, subtle_border_color(dark))
             .border_layout()
             .focusable(true)
-            .role(if stop.is_some() { "group" } else { "listitem" })
+            .role("listitem")
             .label(a11y_label)
             .description(a11y_description)
             .child(top_row)
@@ -360,7 +360,8 @@ pub fn job_row<S: 'static>(job: JobRow<'_>, stop: Option<El>) -> El {
             .items_center()
             .gap(t.space(Space::Xs).px())
             .role("listitem")
-            .child(summary)
+            // Named after the summary's press handler, which makes a "group" a "button".
+            .child(summary.role("group"))
             .child(stop),
     }
 }
