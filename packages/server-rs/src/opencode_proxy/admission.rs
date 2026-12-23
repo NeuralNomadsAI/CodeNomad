@@ -45,7 +45,13 @@ struct Admission<'a> {
     endpoint: &'a Arc<Endpoint>,
     principal: &'a crate::auth_types::Principal,
     list_deadline: Instant,
+    send_input: bool,
     message_list: bool,
+    resolved_location_route: bool,
+    inbox_or_background: bool,
+    instruction_entry: bool,
+    location_read: bool,
+    session_row_write: bool,
 }
 
 /// The permit `message.list` holds through its whole admission.
@@ -95,82 +101,26 @@ pub(super) async fn admit_location_and_session(
         && matches!(head.method, axum::http::Method::PATCH | axum::http::Method::DELETE)
         && route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'));
 
-    let cx = Admission { app, workspace, endpoint, principal, list_deadline, message_list };
+    let cx = Admission {
+        app,
+        workspace,
+        endpoint,
+        principal,
+        list_deadline,
+        send_input,
+        message_list,
+        resolved_location_route,
+        inbox_or_background,
+        instruction_entry,
+        location_read,
+        session_row_write,
+    };
     let list_admission_slot = Box::pin(location::list_slot(cx)).await?;
-    // TS checks every client-supplied directory and ambient context before session lookup or relay
-    // (`http-server.ts:1248-1269`).
-    let mut requested_checkout = None;
-    let mut requested_identity: Option<(PathBuf, PathBuf, String)> = None;
-    let mut verified_media_dirs: Vec<(String, PathBuf, Option<DirectoryAuthority>)> = Vec::new();
-    let mut extra_mutation_dirs: Vec<(String, PathBuf, String, DirectoryProof)> = Vec::new();
     let admission_work = Box::pin(async {
-        for req_dir in requested_dirs.iter() {
-            if message_list {
-                let Some((resolved, anchor)) = resolve_media_path_async(
-                    app.scope.clone(),
-                    workspace.path.clone(),
-                    req_dir.clone(),
-                    list_admission_slot.clone(),
-                )
-                .await
-                else {
-                    return Err(foreign());
-                };
-                let proof = Box::pin(crate::worktrees::ownership::media_directory_with_slot(
-                    app,
-                    workspace,
-                    endpoint,
-                    &resolved,
-                    &anchor,
-                    false,
-                    list_admission_slot.clone(),
-                ))
-                .await?
-                .ok_or_else(foreign)?;
-                verified_media_dirs.push((req_dir.clone(), resolved, proof.authority));
-            } else if send_input || inbox_or_background {
-                let (scope, ws_anchor, req_owned) = (app.scope.clone(), workspace.path.clone(), req_dir.clone());
-                let Some((resolved, physical, dir_id)) = tokio::task::spawn_blocking(move || {
-                    directory_identity(&scope, &ws_anchor, Some(&req_owned), false)
-                })
-                .await
-                .map_err(|_| input_proof_error(send_input, upstream_error()))?
-                else {
-                    return Err(foreign());
-                };
-                if resolved != physical {
-                    return Err(foreign());
-                }
-                let proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
-                    app, workspace, &physical, true,
-                ))
-                .await
-                .map_err(|err| input_proof_error(send_input, err))?
-                .ok_or_else(foreign)?;
-                if inbox_or_background {
-                    extra_mutation_dirs.push((req_dir.clone(), physical, dir_id, proof));
-                } else if requested_checkout.is_none() {
-                    requested_identity = Some((resolved, physical, dir_id));
-                    requested_checkout = Some(proof);
-                }
-            } else if !instruction_entry && !resolved_location_route {
-                let settled =
-                    crate::worktrees::settle_location(app, workspace, req_dir, location_read, session_row_write);
-                match settled.await {
-                    Some(true) => continue,
-                    Some(false) => return Err(foreign()),
-                    None => {}
-                }
-                match Box::pin(crate::worktrees::owns_checked(app, workspace, req_dir)).await {
-                    Ok(true) => {}
-                    Ok(false) => return Err(foreign()),
-                    Err(()) => return Err(upstream_error()),
-                }
-            }
-        }
+        let mut checked = Box::pin(location::requested_directories(cx, requested_dirs, &list_admission_slot)).await?;
         if message_list && let Some(ctx_dir) = parsed_location_context.as_ref().and_then(|v| v["directory"].as_str()) {
             let ctx_resolved =
-                if let Some((_, resolved, _)) = verified_media_dirs.iter().find(|(raw, _, _)| raw == ctx_dir) {
+                if let Some((_, resolved, _)) = checked.verified_media_dirs.iter().find(|(raw, _, _)| raw == ctx_dir) {
                     resolved.clone()
                 } else {
                     let Some((resolved, anchor)) = resolve_media_path_async(
@@ -194,11 +144,12 @@ pub(super) async fn admit_location_and_session(
                     ))
                     .await?
                     .ok_or_else(foreign)?;
-                    verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
+                    checked.verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
                     resolved
                 };
             if requested_dirs.iter().any(|req_dir| {
-                verified_media_dirs
+                checked
+                    .verified_media_dirs
                     .iter()
                     .find(|(raw, _, _)| raw == req_dir)
                     .is_none_or(|(_, resolved, _)| *resolved != ctx_resolved)
@@ -247,9 +198,9 @@ pub(super) async fn admit_location_and_session(
         } else {
             (None, None)
         };
-        Ok::<_, Error>((actual, pending_env))
+        Ok::<_, Error>((checked, actual, pending_env))
     });
-    let (actual, pending_env) = if message_list {
+    let (mut checked, actual, pending_env) = if message_list {
         tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
@@ -381,9 +332,9 @@ pub(super) async fn admit_location_and_session(
         }
     } else if send_input
         && requested.as_deref().is_some_and(|req_dir| Some(req_dir) == native_directory)
-        && requested_identity == initial_identity
+        && checked.requested_identity == initial_identity
     {
-        requested_checkout.take()
+        checked.requested_checkout.take()
     } else if let Some((_, physical, _)) = &initial_identity {
         tokio::select! {
             biased;
@@ -492,8 +443,8 @@ pub(super) async fn admit_location_and_session(
         input_checkout,
         verified_placement,
         list_slug,
-        verified_media_dirs,
-        extra_mutation_dirs,
+        verified_media_dirs: checked.verified_media_dirs,
+        extra_mutation_dirs: checked.extra_mutation_dirs,
         pending_env,
     })
 }
