@@ -273,3 +273,23 @@ async fn migration_from_legacy_opencode_agent_is_idempotent_and_preserves_foreig
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn old_appimage_bin_systemd_unit_is_owned_and_rewrites_to_versioned_stage() {
+    let old_launch = super::server_launch_for("/home/u/.local/share/CodeNomad/bin/codenomad-rs");
+    let old_unit = unit_for(super::SERVER_SPEC, &old_launch, Some("/usr/bin")).unwrap();
+    let owner = Owner {
+        spec: super::SERVER_SPEC,
+        file: PathBuf::from("/tmp/unused.service"),
+        wanted: Some(PathBuf::from("/tmp/unused.wants")),
+    };
+    assert!(owner.owns(&old_unit));
+
+    let new_path = "/home/u/.local/share/CodeNomad/server/versions/v-0123456789abcdef0123456789abcdef/codenomad-rs";
+    let new_launch = super::server_launch_for(new_path);
+    let new_unit = unit_for(super::SERVER_SPEC, &new_launch, Some("/usr/bin")).unwrap();
+    assert!(owner.owns(&new_unit));
+    assert!(new_unit.contains(&format!("ConditionPathExists={new_path}\n")));
+    assert!(new_unit.contains(&format!("ExecStart=\"{new_path}\"")));
+    assert!(!new_unit.contains("/CodeNomad/bin/codenomad-rs"));
+}

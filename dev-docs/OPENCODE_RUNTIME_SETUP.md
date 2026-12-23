@@ -291,7 +291,7 @@ Settings → OpenCode → **Launch at startup** owns one OS artifact per account
 
 The server that receives the request decides what starts at login:
 
-- **Desktop server** (`--desktop-daemon`): the entry starts `codenomad-rs` with `--start-opencode-on-boot`, which then starts OpenCode from a host executable; a selected WSL executable is refused. The server refreshes an enabled entry each time it starts and replaces an OpenCode entry that CodeNomad owns. On Linux, an AppImage copies its server binary to `<XDG_DATA_HOME or ~/.local/share>/CodeNomad/bin/codenomad-rs` so the entry keeps a stable path.
+- **Desktop server** (`--desktop-daemon`): the entry starts `codenomad-rs` with `--start-opencode-on-boot`, which then starts OpenCode from a host executable; a selected WSL executable is refused. The server refreshes an enabled entry each time it starts and replaces an OpenCode entry that CodeNomad owns. On Linux, an AppImage stages its complete server payload (`codenomad-rs`, `public/` and `plugins/`) atomically into a versioned private directory under `<XDG_DATA_HOME or ~/.local/share>/CodeNomad/server/versions/` so the entry stays self-contained across AppImage moves and updates, removing unused older versions and any unused `CodeNomad/bin/codenomad-rs` file once no server uses them.
 - **Standalone server**: the entry starts the selected OpenCode command with `serve --service` and is refreshed after executable selection or a successful update.
 
 | System | Desktop server entry | OpenCode entry |
