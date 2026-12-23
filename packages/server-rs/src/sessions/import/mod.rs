@@ -52,7 +52,7 @@ async fn present(app: &Shared, workspace: &Workspace, endpoint: &Endpoint, id: &
         Err(_) => return Err(unavailable()),
     };
     Ok(Some(match ordinary_session_scope(id, &record) {
-        Ok((directory, _)) => matches!(worktrees::owns_proof(app, workspace, &directory).await, Ok(Some(_))),
+        Ok((directory, _)) => matches!(worktrees::conversation_proof(app, workspace, &directory).await, Ok(Some(_))),
         Err(_) => false,
     }))
 }

@@ -1,7 +1,10 @@
 //! Folders inside a checkout, answered from the filesystem without awaiting Git.
 use std::path::PathBuf;
 
-use super::ownership::{self, FastPlacement};
+use super::{
+    OwnedProof,
+    ownership::{self, FastPlacement},
+};
 use crate::{App, Workspace};
 
 async fn canonical(app: &App, w: &Workspace, directory: &str) -> Option<PathBuf> {
@@ -26,6 +29,21 @@ pub(crate) async fn plain_subfolder(app: &App, w: &Workspace, directory: &str) -
     tokio::task::spawn_blocking(move || path.starts_with(&scope) && ownership::plain_subfolder(&scope, &opened, &path))
         .await
         .unwrap_or(false)
+}
+
+/// `owns_proof` for the actions of one conversation, which a plain subfolder also offers.
+pub(crate) async fn conversation_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
+    if !plain_subfolder(app, w, directory).await {
+        return super::owns_proof(app, w, directory).await;
+    }
+    let directory = directory.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let path = crate::fs_util::paths::canonicalize(&directory).map_err(|_| ())?;
+        let identity = crate::fs_util::directory_identity(&path).map_err(|_| ())?;
+        Ok(Some(OwnedProof::Root { directory, path, identity }))
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 /// A request location settled before the exact Git proof: `Some(false)` refuses it,

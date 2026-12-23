@@ -168,7 +168,7 @@ async fn admit_session(
         Some(endpoint),
         principal,
         deadline,
-        worktrees::owns_proof(app, workspace, &directory),
+        worktrees::conversation_proof(app, workspace, &directory),
     )
     .await?;
     let proof = match proof_res {
