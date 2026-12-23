@@ -79,7 +79,7 @@ target entry before an install can be offered. Staging verifies the artifact's
 minisign signature and any SHA-256 declared in the manifest
 (`crates/codenomad-desktop-updater/src/lib.rs`, `stage.rs`). On eligible desktop
 installations, Rune stages a verified update before gracefully closing its
-windows and embedded backend (`packages/rune-app/src/platform/updater.rs`).
+windows and desktop server (`packages/rune-app/src/platform/updater.rs`).
 Windows uses the registered per-user install; macOS requires a writable `.app`
 and parent, Linux a writable AppImage directory and valid target. A release
 page is available for unsupported desktop installs. Windows package distribution

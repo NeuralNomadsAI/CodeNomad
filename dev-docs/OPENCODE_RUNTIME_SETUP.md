@@ -194,7 +194,7 @@ Troubleshooting's **Restart OpenCode service** runs immediately on click and can
 
 Reload is a separate, capability-checked native `POST /api/location/reload`. It rebuilds loaded Locations, cancels pending Forms and permissions, closes interactive PTY terminals and preserves session history. In OpenCode 2.4.5, background Shell commands owned by the persistent process daemon survive reload. Reload tears down Location-owned commands, including fallback spawns when that daemon is unavailable ([OpenCode `shell.ts` teardown](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L692-L721) and [spawn paths](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell.ts#L947-L961)). Never use reload as an automatic watcher fallback or restart as part of a status check.
 
-The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A selected WSL executable can be launched at login by the separate [Windows login-start adapter](#start-opencode-at-login).
+The Rust daemon lifecycle requires a host CLI and rejects WSL executables before invoking lifecycle commands (`packages/server-rs/src/opencode/daemon.rs`). Global log discovery also requires the host CLI. A standalone server can launch a selected WSL executable at login through the separate [Windows login-start adapter](#start-opencode-at-login).
 
 #### Reload OpenCode configuration is missing
 
@@ -291,7 +291,7 @@ Settings → OpenCode → **Launch at startup** owns one OS artifact per account
 
 The server that receives the request decides what starts at login:
 
-- **Desktop server** (`--desktop-daemon`): the entry starts `codenomad-rs` with `--start-opencode-on-boot`, which then starts OpenCode. The server refreshes an enabled entry each time it starts and replaces an OpenCode entry that CodeNomad owns. On Linux, an AppImage copies its server binary to `<XDG_DATA_HOME or ~/.local/share>/CodeNomad/bin/codenomad-rs` so the entry keeps a stable path.
+- **Desktop server** (`--desktop-daemon`): the entry starts `codenomad-rs` with `--start-opencode-on-boot`, which then starts OpenCode from a host executable; a selected WSL executable is refused. The server refreshes an enabled entry each time it starts and replaces an OpenCode entry that CodeNomad owns. On Linux, an AppImage copies its server binary to `<XDG_DATA_HOME or ~/.local/share>/CodeNomad/bin/codenomad-rs` so the entry keeps a stable path.
 - **Standalone server**: the entry starts the selected OpenCode command with `serve --service` and is refreshed after executable selection or a successful update.
 
 | System | Desktop server entry | OpenCode entry |

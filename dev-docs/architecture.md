@@ -21,7 +21,7 @@ On daemon connection in `serve` mode, [`bundled_plugins`](../packages/server-rs/
 
 `packages/server-rs/src/opencode/{mod,daemon,launch,admission,update}.rs` uses the selected host CLI's `service status`, `service start` and `service get password` commands. It authenticates the loopback endpoint and qualifies its API before use. The minimum is 2.4.2 and the recommendation is 2.6.7; unfamiliar version labels receive an authenticated contract check. Acquisitions after the 30-second recheck interval rediscover the daemon. A failed discovery can retain a working connection; a different authenticated endpoint supersedes it, and relay or stream failures can retire it. Only an explicit service action stops or restarts the daemon. The installer in `opencode/install/` downloads and installs verified artifacts directly.
 
-On Windows, `packages/server-rs/src/opencode/login_start_windows.rs` can register **Launch at startup** for a WSL executable by running `wsl.exe --distribution … --exec … serve --service` for the selected distribution. The daemon acquisition and service-action routes require a host executable.
+On Windows, a standalone server (`packages/server-rs/src/opencode/login_start_windows.rs`) can register **Launch at startup** for a WSL executable by running `wsl.exe --distribution … --exec … serve --service` for the selected distribution. The daemon acquisition and service-action routes require a host executable.
 
 OpenCode owns its service database and startup environment. When starting a missing daemon, `opencode/launch.rs` applies allowed `server.environmentVariables` from the configuration while preserving the ambient `NODE_EXTRA_CA_CERTS`. `opencode/session_environment.rs` applies the admitted profile snapshot before prompt, command and Shell sends. `OPENCODE_DB` and `XDG_STATE_HOME` are excluded. See [session environment](SESSION_ENVIRONMENT.md).
 
@@ -29,7 +29,7 @@ OpenCode owns its service database and startup environment. When starting a miss
 
 ## Native Profiles, Windows, And Client State
 
-`packages/rune-app/src/platform/data_profiles/selection.rs` selects the data profile from `choices.json`. `platform/launch.rs` coordinates one desktop owner and managed backend per profile/config identity. With `focusExistingWindowOnSecondLaunch` enabled, a second launch can focus an eligible local window. It opens a new window when the existing one is an attached secondary or connected to a remote server. `--new-window` bypasses the focus handoff. `platform/storage/native/windows.rs` maintains the profile's `windows-v1.json` registry. `platform/window_restore.rs` and `workspace/persistence.rs` restore per-window placement, zoom, tabs and drafts. The persistence reader can seed a fresh Rune snapshot from a compatible saved desktop snapshot for the same profile and configuration; clearing startup state disables import. See [desktop profiles](DESKTOP_DATA_PROFILES.md).
+`packages/rune-app/src/platform/data_profiles/selection.rs` selects the data profile from `choices.json`. `platform/launch.rs` coordinates window focus per profile/config identity; the desktop server is shared per configuration directory. With `focusExistingWindowOnSecondLaunch` enabled, a second launch can focus an eligible local window. It opens a new window when the existing one is an attached secondary or connected to a remote server. `--new-window` bypasses the focus handoff. `platform/storage/native/windows.rs` maintains the profile's `windows-v1.json` registry. `platform/window_restore.rs` and `workspace/persistence.rs` restore per-window placement, zoom, tabs and drafts. The persistence reader can seed a fresh Rune snapshot from a compatible saved desktop snapshot for the same profile and configuration; clearing startup state disables import. See [desktop profiles](DESKTOP_DATA_PROFILES.md).
 
 `packages/rune-app/src/preview/` owns session preview targets. `crates/codenomad-desktop-webview` supplies WebView2, WKWebView, WebKitGTK (X11 or XWayland), and Android WebView hosts. The WebAssembly client uses sandboxed preview frames and a source-checked bridge for element comments. Native right-panel extensions use the permission-scoped `crates/codenomad-panel-script` runtime (`packages/rune-app/src/panel_scripts/`). The signed desktop and Android update path is in `crates/codenomad-desktop-updater` ([updates](TAURI_UPDATER.md#rune)).
 
@@ -72,8 +72,8 @@ completely and reopening does. While a session works, the server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs), even
 with no window open.
 
-`BootPlan::Isolated`, selected by an explicit `RUNE_SERVER_BIN` and
-`RUNE_HOST_ROOT`, runs the backend as a [child process](../packages/rune-app/src/platform/host/lifecycle.rs) that
+`BootPlan::Isolated`, selected by an explicit `RUNE_SERVER_BIN`,
+`RUNE_HOST_ROOT` and a `CODENOMAD_PROFILE` starting with `trial-`, runs the backend as a [child process](../packages/rune-app/src/platform/host/lifecycle.rs) that
 stops with its owner.
 
 ## API Boundaries
@@ -353,7 +353,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 
 `packages/server-rs/src/host/log_file.rs` writes timestamped `logs/server.log` by default, rotating to `server.previous.log` at 5 MiB. `--log-level` sets its threshold; `--log-destination` chooses another file or `stdout` to disable file logging. `host/ui.rs` serves the selected bundle or local development proxy.
 
-On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, removes `runtime.json`, drains listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake. OpenCode and its Mission execution stay running.
+On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake. OpenCode and its Mission execution stay running.
 
 ## Implementation Map
 
