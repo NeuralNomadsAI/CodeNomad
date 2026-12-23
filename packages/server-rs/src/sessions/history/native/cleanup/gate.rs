@@ -9,17 +9,22 @@ use super::{
     },
     Target, audit,
 };
-use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, config::DbConfig, params};
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
+    sync::{
+        Arc,
+        mpsc::{self, RecvTimeoutError},
+    },
+    time::{Duration, Instant},
 };
 
 /// Beside the reads' key, so a read proving meanwhile does not replace the value.
 const KEY: &str = "write";
 /// Waiting for OpenCode's lock blocks nobody; a longer one means it is busy.
 const BUSY: Duration = Duration::from_secs(1);
+/// How long a write may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
+const HELD: Duration = Duration::from_secs(1);
 
 /// The value OpenCode stored for one write.
 pub(super) struct Marker {
@@ -77,7 +82,7 @@ fn fence(conn: &Connection, marker: &Marker, target: &Target<'_>) -> Result<(), 
 }
 
 /// Runs `job` under the write lock once the fence passes, and commits what it did only when it
-/// succeeds.
+/// succeeds within [`HELD`].
 pub(super) fn locked<T>(
     conn: &Connection,
     marker: &Marker,
@@ -86,14 +91,31 @@ pub(super) fn locked<T>(
 ) -> Result<T, &'static str> {
     audit::references().map_err(reason)?;
     conn.execute_batch("BEGIN IMMEDIATE").map_err(reason)?;
-    let done = fence(conn, marker, target).and_then(|()| job(conn)).and_then(|value| {
+    let started = Instant::now();
+    let done = std::thread::scope(|scope| {
+        let (finished, wait) = mpsc::channel::<()>();
+        let interrupt = conn.get_interrupt_handle();
+        // Stops a statement still running at the limit; the check below covers the rest of the job.
+        scope.spawn(move || {
+            if wait.recv_timeout(HELD) == Err(RecvTimeoutError::Timeout) {
+                interrupt.interrupt();
+            }
+        });
+        let done = fence(conn, marker, target).and_then(|()| job(conn));
+        drop(finished);
+        done
+    });
+    let done = done.and_then(|value| {
+        if started.elapsed() >= HELD {
+            return Err("maintenance_required");
+        }
         conn.execute_batch("COMMIT").map_err(reason)?;
         Ok(value)
     });
     if !conn.is_autocommit() {
         let _ = conn.execute_batch("ROLLBACK");
     }
-    done
+    if done.is_err() && started.elapsed() >= HELD { Err("maintenance_required") } else { done }
 }
 
 /// Opens the proven database for a write, never creating it.
@@ -104,8 +126,32 @@ fn open(path: &Path, file_id: &FileIdentity) -> Result<Connection, &'static str>
         return Err("unavailable");
     }
     conn.busy_timeout(BUSY).map_err(reason)?;
-    // Removed messages take their split parts with them.
-    conn.execute_batch("PRAGMA foreign_keys=ON").map_err(reason)?;
+    // Removed messages take their split parts with them. `NORMAL`, as OpenCode itself commits, so
+    // no commit waits for the disk while holding the lock.
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL").map_err(reason)?;
+    // A checkpoint on close takes the database exclusively. After a commit, SQLite's passive one
+    // is kept: it takes no write lock, and spares OpenCode doing it in its own next commit.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).map_err(reason)?;
+    Ok(conn)
+}
+
+/// [`open`], then holds the daemon to the first file it was seen writing at this path.
+pub(super) fn opened(
+    path: &Path,
+    file_id: &FileIdentity,
+    endpoint: &EndpointKey,
+    marker: &Marker,
+) -> Result<Connection, &'static str> {
+    let conn = open(path, file_id)?;
+    // Only a file holding the value is recorded: another one must not take its place.
+    if !proof::holds(&conn, KEY, &marker.value, marker.revision) {
+        return Err("maintenance_required");
+    }
+    // On macOS and Linux a main file replaced under a running daemon is read through its old log,
+    // which passes the proof.
+    if !binding_cache().lock().unwrap_or_else(|e| e.into_inner()).pin(endpoint, path, file_id) {
+        return Err("unsupported_storage");
+    }
     Ok(conn)
 }
 
@@ -136,11 +182,7 @@ pub(super) async fn write<T: Send + 'static>(
     };
     let (path, blobs_dir, file_id): (PathBuf, Option<PathBuf>, FileIdentity) =
         resolve_or_cached_candidate(app, endpoint, &endpoint_key).await.map_err(|_| "unsupported_storage")?;
-    // On macOS and Linux a main file replaced under a running daemon is read through its old log,
-    // which passes the proof: refuse once another file was proven at this path.
-    if binding_cache().lock().unwrap_or_else(|e| e.into_inner()).replaced(&endpoint_key, &path, &file_id) {
-        return Err("unsupported_storage");
-    }
+
     let one = ONE.lock().await;
     let value = uuid::Uuid::new_v4().to_string();
     let revision = tokio::time::timeout(proof::PROOF_LIMIT, proof::write(&app.native, endpoint, KEY, &value))
@@ -149,7 +191,7 @@ pub(super) async fn write<T: Send + 'static>(
         .map_err(|cause| if cause == proof::NO_ROUTE { "unsupported_storage" } else { "unavailable" })?;
     let marker = Marker { value, revision };
     let (native, daemon) = (app.native.clone(), Arc::clone(endpoint));
-    // Not interrupted once it starts: the transaction commits or rolls back whole.
+    // Not cancelled with the request: the transaction commits or rolls back whole.
     tokio::task::spawn_blocking(move || {
         let _one = one;
         if !native.current(&daemon)
@@ -157,7 +199,7 @@ pub(super) async fn write<T: Send + 'static>(
         {
             return Err("unavailable");
         }
-        let conn = open(&path, &file_id)?;
+        let conn = opened(&path, &file_id, &endpoint_key, &marker)?;
         let target = Target { session: &owner.session, directory: &owner.directory, project: &owner.project };
         locked(&conn, &marker, &target, |conn| job(conn, blobs_dir.as_deref()))
     })
