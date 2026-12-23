@@ -16,19 +16,35 @@ use std::{
 const STREAM_RAW_CHUNK: usize = 49_152;
 const STREAM_B64_CHUNK: usize = (STREAM_RAW_CHUNK / 3) * 4;
 
-/// Grows `out` in 512 KiB steps above 256 KiB (capped at `max_len`) so incremental writes stay
-/// O(N) while a 24 MiB output buffer never doubles to 32 MiB.
-pub(super) fn reserve_tight(out: &mut Vec<u8>, extra: usize, max_len: usize) {
-    let target = out.len().saturating_add(extra).min(max_len);
-    if out.capacity() >= target {
-        return;
+/// Computes the capacity `reserve_tight` would allocate for `len + extra`, capped at `max_len`.
+pub(super) fn target_capacity(current_cap: usize, len: usize, extra: usize, max_len: usize) -> usize {
+    let target = len.saturating_add(extra).min(max_len);
+    if current_cap >= target {
+        return current_cap;
     }
-    let desired = if target > 256 * 1024 {
+    if target > 256 * 1024 {
         target.next_multiple_of(512 * 1024).min(max_len)
     } else {
         target.next_power_of_two().min(max_len)
-    };
-    out.reserve_exact(desired.saturating_sub(out.len()));
+    }
+}
+
+/// Grows `out` in 512 KiB steps above 256 KiB (capped at `max_len`) so incremental writes stay
+/// O(N) while a 24 MiB output buffer never doubles to 32 MiB.
+pub(super) fn reserve_tight(out: &mut Vec<u8>, extra: usize, max_len: usize) {
+    let desired = target_capacity(out.capacity(), out.len(), extra, max_len);
+    if out.capacity() < desired {
+        out.reserve_exact(desired.saturating_sub(out.len()));
+    }
+}
+
+pub(super) fn push_bytes_bounded(out: &mut Vec<u8>, bytes: &[u8], max_len: usize) -> Result<(), &'static str> {
+    if out.len().saturating_add(bytes.len()) > max_len {
+        return Err("window_wire_exceeds_limit");
+    }
+    reserve_tight(out, bytes.len(), max_len);
+    out.extend_from_slice(bytes);
+    Ok(())
 }
 
 struct BoundedSliceWriter<'a> {

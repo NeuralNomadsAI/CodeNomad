@@ -139,8 +139,11 @@ pub(super) fn read_outline_previews_in_tx(
         let env = match parse_preview_envelope(raw_data) {
             Ok(env) => env,
             Err(()) => {
-                // Invalid JSON blocks as unsupported_storage; valid SQLite JSON that serde_json
-                // rejects (such as lone surrogates) falls back to the plugin.
+                // The plugin evaluates `json_valid(raw.data)` only when the message has split parts;
+                // without parts `JSON.parse` throws, so fall back rather than answering unsupported_storage.
+                if !has_parts {
+                    return Err(ReadError::Fallback("preview_json_parse"));
+                }
                 return match sqlite_json_valid(conn, raw_data) {
                     Ok(false) => Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
                     Ok(true) => Err(ReadError::Fallback("preview_json_parse")),

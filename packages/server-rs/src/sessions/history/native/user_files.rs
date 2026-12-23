@@ -17,28 +17,47 @@ pub(super) const USER_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const USER_FILE_COUNT: i64 = 128;
 pub(super) const USER_FILE_BASE64: usize = (USER_FILE_BYTES as usize).div_ceil(3) * 4;
 
-fn sha256_hex(bytes: &[u8]) -> String {
+fn sha256_hex_digest(digest: impl AsRef<[u8]>) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for &b in &digest {
+    let bytes = digest.as_ref();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
         out.push(HEX[(b >> 4) as usize] as char);
         out.push(HEX[(b & 0xf) as usize] as char);
     }
     out
 }
 
-/// Mirrors `readInlineUserFile` in `user-file-reference.ts`: accepts only canonical standard
-/// base64 decoding to at most `USER_FILE_BYTES`.
-fn read_inline_user_file(value: &str) -> Option<Vec<u8>> {
-    if value.len() > USER_FILE_BASE64 {
+/// Validates canonical standard base64 (`Buffer.from(v, "base64").toString("base64") === v`)
+/// and computes its SHA-256 digest in fixed 64 KiB input chunks with reused buffers so an
+/// 8 MiB inline attachment never allocates decoded bytes plus a re-encoded copy (~19 MiB).
+fn hash_canonical_inline_user_file(value: &str, decode_buf: &mut Vec<u8>, encode_buf: &mut String) -> Option<String> {
+    if value.len() > USER_FILE_BASE64 || !value.len().is_multiple_of(4) {
         return None;
     }
-    let bytes = STANDARD.decode(value).ok()?;
-    if (bytes.len() as u64) > USER_FILE_BYTES {
-        return None;
+    const INPUT_CHUNK: usize = 65_536; // Exact multiple of 4 -> decodes to 49,152 raw bytes.
+    let raw = value.as_bytes();
+    let mut hasher = Sha256::new();
+    let mut total_decoded: u64 = 0;
+    let total_chunks = raw.len().div_ceil(INPUT_CHUNK);
+    for (idx, chunk) in raw.chunks(INPUT_CHUNK).enumerate() {
+        if idx + 1 < total_chunks && chunk.contains(&b'=') {
+            return None;
+        }
+        decode_buf.clear();
+        STANDARD.decode_vec(chunk, decode_buf).ok()?;
+        total_decoded = total_decoded.saturating_add(decode_buf.len() as u64);
+        if total_decoded > USER_FILE_BYTES {
+            return None;
+        }
+        encode_buf.clear();
+        STANDARD.encode_string(&*decode_buf, encode_buf);
+        if encode_buf.as_bytes() != chunk {
+            return None;
+        }
+        hasher.update(&*decode_buf);
     }
-    (STANDARD.encode(&bytes) == value).then_some(bytes)
+    Some(sha256_hex_digest(hasher.finalize()))
 }
 
 /// Mirrors `userFileLabel` in `user-file-reference.ts`.
@@ -178,6 +197,8 @@ pub(super) fn project_stored_user_files(
         };
 
     let mut files = Vec::with_capacity(file_count as usize);
+    let mut decode_buf = Vec::new();
+    let mut encode_buf = String::new();
     while let Some(row) = match rows.next() {
         Ok(r) => r,
         Err(_) => {
@@ -238,7 +259,7 @@ pub(super) fn project_stored_user_files(
         } else if source == Some("uri") {
             None
         } else {
-            inline.and_then(read_inline_user_file).map(|bytes| sha256_hex(&bytes))
+            inline.and_then(|v| hash_canonical_inline_user_file(v, &mut decode_buf, &mut encode_buf))
         };
 
         files.push(user_file_label(name, mime, digest.as_deref()));

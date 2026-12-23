@@ -410,10 +410,9 @@ pub async fn handle(
             // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
             let reserve_bytes =
                 if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
-            // Native window holds the bounded output buffer (<= 24 MiB) plus at most one message's
-            // bounded DOM (combined <= 38 MiB), covered by the 40 MiB HistoryWindow pool and
-            // trimmed back to `payload.len() + 4096` immediately after execution.
-            let native_reserve_bytes = if action == "window" { 40 * 1024 * 1024 } else { reserve_bytes };
+            // Native window bounds output + live single-message DOM <= 32 MiB, reserving at most
+            // origin/dev's deferred ceiling (32 MiB + 64 KiB) so ~8 MiB stays free for streaming.
+            let native_reserve_bytes = if action == "window" { rpc_limit + 8 * 1024 * 1024 } else { reserve_bytes };
             let native_kind = match action.as_str() {
                 "outline" => Some(native::NativeRequestKind::Outline(if wants_outline_tools(&parts.headers) {
                     native::LayoutMode::Tools
@@ -429,78 +428,87 @@ pub async fn handle(
             if let Some(kind) = native_kind
                 && let Some(plan) = native::prepare(&app, session, &placement, &input, kind, deadline).await
             {
-                let native_mem = match reserve_mem(native_reserve_bytes).await {
-                    Some(permit) => Some(permit),
-                    None => return blocked("unavailable"),
-                };
-                match native::execute(&app, &placement.endpoint, plan, native_mem).await {
-                    native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {
-                        let (payload, refs_valid, mem) = if action == "window" {
-                            let body_len = payload.len();
-                            let (projected, mem) = if body_len > 32 * 1024 {
-                                let (id_owned, session_owned) = (id.clone(), session.to_owned());
-                                match project(move |cancel| {
-                                    let result = process_native_window_payload(
-                                        payload,
-                                        &id_owned,
-                                        &session_owned,
-                                        reference,
-                                        defer,
-                                        || !cancel.is_cancelled(),
-                                    );
-                                    (result, mem)
-                                })
-                                .await
-                                {
-                                    Ok(pair) => pair,
-                                    Err(_) => return blocked("unavailable"),
-                                }
-                            } else {
-                                (process_native_window_payload(payload, &id, session, reference, defer, || true), mem)
-                            };
-                            let mem = if defer || body_len > 32 * 1024 {
-                                projected.as_ref().ok().and_then(|(p, _)| trim_mem(mem, p.len()))
-                            } else {
-                                None
-                            };
-                            let (payload, refs_valid) = match projected {
-                                Ok(pair) => pair,
-                                Err(invalid_response) => return invalid_response,
-                            };
-                            (payload, refs_valid, mem)
-                        } else {
-                            let payload = Bytes::from(payload);
-                            let mem = if payload.len() > 32 * 1024 { trim_mem(mem, payload.len()) } else { None };
-                            (payload, true, mem)
-                        };
-                        match placement.latest(&app, &id, session).await {
-                            Ok(newest) if newest.get("revert") != placement.source().get("revert") => {
-                                return blocked("conflict");
-                            }
-                            Ok(newest) => {
-                                if native::confirm_after_read(
-                                    app.native.generation(),
-                                    kind.label(),
-                                    &ticket,
-                                    db_time_updated,
-                                    &newest,
-                                ) {
-                                    if !refs_valid {
-                                        return blocked("unavailable");
+                let native_mem =
+                    match tokio::time::timeout(Duration::from_millis(50), reserve_mem(native_reserve_bytes)).await {
+                        Ok(Some(permit)) => Some(permit),
+                        Ok(None) => return blocked("unavailable"),
+                        // Pool is busy with slow streaming responses: fall back to the plugin path
+                        // instead of blocking WINDOW_SLOTS or failing as unavailable.
+                        Err(_) => None,
+                    };
+                if let Some(native_mem) = native_mem {
+                    match native::execute(&app, &placement.endpoint, plan, Some(native_mem)).await {
+                        native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {
+                            let (payload, refs_valid, mem) = if action == "window" {
+                                let body_len = payload.len();
+                                let (projected, mem) = if body_len > 32 * 1024 {
+                                    let (id_owned, session_owned) = (id.clone(), session.to_owned());
+                                    match project(move |cancel| {
+                                        let result = process_native_window_payload(
+                                            payload,
+                                            &id_owned,
+                                            &session_owned,
+                                            reference,
+                                            defer,
+                                            || !cancel.is_cancelled(),
+                                        );
+                                        (result, mem)
+                                    })
+                                    .await
+                                    {
+                                        Ok(pair) => pair,
+                                        Err(_) => return blocked("unavailable"),
                                     }
-                                    drop(capture_slot);
-                                    return finish_response(payload, mem);
+                                } else {
+                                    (
+                                        process_native_window_payload(payload, &id, session, reference, defer, || true),
+                                        mem,
+                                    )
+                                };
+                                let mem = if defer || body_len > 32 * 1024 {
+                                    projected.as_ref().ok().and_then(|(p, _)| trim_mem(mem, p.len()))
+                                } else {
+                                    None
+                                };
+                                let (payload, refs_valid) = match projected {
+                                    Ok(pair) => pair,
+                                    Err(invalid_response) => return invalid_response,
+                                };
+                                (payload, refs_valid, mem)
+                            } else {
+                                let payload = Bytes::from(payload);
+                                let mem = if payload.len() > 32 * 1024 { trim_mem(mem, payload.len()) } else { None };
+                                (payload, true, mem)
+                            };
+                            match placement.latest(&app, &id, session).await {
+                                Ok(newest) if newest.get("revert") != placement.source().get("revert") => {
+                                    return blocked("conflict");
                                 }
-                                // Post-read timestamp bracket failed (e.g. daemon on restored backup):
-                                // drop native result and fall back cleanly to the plugin.
-                                drop(mem);
+                                Ok(newest) => {
+                                    if native::confirm_after_read(
+                                        app.native.generation(),
+                                        kind.label(),
+                                        &ticket,
+                                        db_time_updated,
+                                        &newest,
+                                    ) {
+                                        if !refs_valid {
+                                            return blocked("unavailable");
+                                        }
+                                        drop(capture_slot);
+                                        return finish_response(payload, mem);
+                                    }
+                                    // Post-read timestamp bracket failed (e.g. daemon on restored backup):
+                                    // drop native result and fall back cleanly to the plugin.
+                                    drop(mem);
+                                }
+                                Err((Status::CONFLICT, _)) => return blocked("conflict"),
+                                Err(_) => return blocked("unavailable"),
                             }
-                            Err((Status::CONFLICT, _)) => return blocked("conflict"),
-                            Err(_) => return blocked("unavailable"),
                         }
+                        native::NativeOutcome::Cancelled { .. } => return blocked("unavailable"),
+                        native::NativeOutcome::Fallback { mem } => drop(mem),
                     }
-                    native::NativeOutcome::Cancelled { .. } => return blocked("unavailable"),
-                    native::NativeOutcome::Fallback { mem } => drop(mem),
                 }
             }
             let (directory, mut used_cached_readiness, mut slot) =
@@ -683,9 +691,13 @@ fn directory_anchor_accepts_existing_or_missing_descendant_and_rejects_files() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[cfg(test)]
+pub(super) static WINDOW_POOL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn an_outline_reservation_leaves_room_for_a_maximum_deferred_window() {
     use crate::shared::{ResponsePool, reserve_response_memory};
+    let _pool_guard = WINDOW_POOL_TEST_LOCK.lock().await;
     let _outline = reserve_response_memory(ResponsePool::HistoryOutline, 56 * 1024 * 1024).await.unwrap();
     let _window = tokio::time::timeout(
         Duration::from_secs(1),

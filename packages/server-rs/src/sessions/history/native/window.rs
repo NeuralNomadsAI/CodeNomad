@@ -7,7 +7,7 @@ use super::{
         BlobStorage, LimitCheck, MediaError, MediaPlan, check_and_normalize_json, check_limit, json_byte_len,
         prepare_media_projection,
     },
-    media_stream::{reserve_tight, write_json_bounded, write_message_with_media},
+    media_stream::{push_bytes_bounded, reserve_tight, target_capacity, write_json_bounded, write_message_with_media},
     project::ReadError,
     storage::{BEFORE_REVERT, MAX_PARTS, MAX_SAFE_INTEGER, MESSAGE_LIMIT},
     user_files::{USER_FILES_REFERENCE, UserFilesProjection, project_stored_user_files},
@@ -29,9 +29,9 @@ const MESSAGE_BYTES: usize = MESSAGE_LIMIT as usize;
 const RPC_OUTPUT_WRAPPER_BYTES: usize = 11;
 /// Matches `rpc_limit` in `history/mod.rs` so plain windows never exceed the plugin HTTP ceiling.
 const MAX_PLAIN_WIRE_BYTES: usize = 24 * 1024 * 1024 + 64 * 1024;
-/// Combined cap on `out.len() + single-message DOM budget` so native peak stays within the 40 MiB
-/// `HistoryWindow` reservation (leaving ~2 MiB margin for SQLite/stack overhead).
-const WINDOW_DOM_PEAK_CAP: usize = 38 * 1024 * 1024;
+/// Combined cap on `out.capacity() + single-message DOM` so native peak stays within the
+/// 32 MiB + 64 KiB `HistoryWindow` reservation (leaving ~8 MiB for slow streaming responses).
+const WINDOW_DOM_PEAK_CAP: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind")]
@@ -273,12 +273,12 @@ pub(super) fn read_window_in_tx(
         if cancelled() {
             return Err(ReadError::Cancelled);
         }
-        let dom_budget = MAX_MSG_DOM_BYTES.min(WINDOW_DOM_PEAK_CAP.saturating_sub(out.len()));
+        let dom_budget = MAX_MSG_DOM_BYTES.min(WINDOW_DOM_PEAK_CAP.saturating_sub(out.capacity()));
         if dom_budget < 4096 {
             return Err(ReadError::Fallback("window_dom_budget_exceeded"));
         }
         if idx > 0 {
-            out.push(b',');
+            push_bytes_bounded(&mut out, b",", MAX_PLAIN_WIRE_BYTES).map_err(ReadError::Fallback)?;
         }
         let msg_start = out.len();
 
@@ -328,7 +328,7 @@ pub(super) fn read_window_in_tx(
         }
         let stored_bytes = row.bytes as usize;
 
-        let mut parsed = match reconstruct_row_json(
+        let (mut parsed, dom_used) = match reconstruct_row_json(
             conn,
             &req.session_id,
             row,
@@ -338,7 +338,7 @@ pub(super) fn read_window_in_tx(
             dom_budget,
             cancelled,
         ) {
-            ReconstructOutcome::Ok(v) => v,
+            ReconstructOutcome::Ok { value, dom_used } => (value, dom_used),
             ReconstructOutcome::Conflict => return serialize_blocked("conflict"),
             ReconstructOutcome::Cancelled => return Err(ReadError::Cancelled),
             ReconstructOutcome::Fallback(c) => return Err(ReadError::Fallback(c)),
@@ -399,6 +399,10 @@ pub(super) fn read_window_in_tx(
         }
 
         let replaced = media_refs.is_some();
+        let next_cap = target_capacity(out.capacity(), out.len(), proj_bytes.saturating_add(64), MAX_PLAIN_WIRE_BYTES);
+        if next_cap.saturating_add(dom_used) > WINDOW_DOM_PEAK_CAP {
+            return Err(ReadError::Fallback("window_memory_budget"));
+        }
         reserve_tight(&mut out, proj_bytes.saturating_add(64), MAX_PLAIN_WIRE_BYTES);
         if let Some((files_mode, sources)) = media_refs {
             let storage = blob_storage.as_ref().expect("initialized by prepare_media_projection");

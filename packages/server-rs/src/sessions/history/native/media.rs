@@ -332,6 +332,7 @@ fn select_v2_hashes(
     Ok(named)
 }
 
+#[derive(Debug)]
 pub(super) enum MediaError {
     Cancelled,
     Fallback(&'static str),

@@ -17,6 +17,8 @@ mod tests;
 pub(crate) mod user_files;
 pub(crate) mod window;
 #[cfg(test)]
+mod window_media_tests;
+#[cfg(test)]
 mod window_route_tests;
 pub(crate) mod window_rows;
 #[cfg(test)]

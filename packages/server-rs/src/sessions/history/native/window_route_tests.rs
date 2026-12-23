@@ -316,6 +316,7 @@ fn seed_default(conn: &Connection, root_str: &str) {
 
 #[tokio::test]
 async fn active_filter_never_takes_native_path_while_unfiltered_window_and_preview_do() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
     let h =
         RouteHarness::start("filter-and-native", seed_default, vec![SessionReply { updated: 200, revert: None }]).await;
 
@@ -375,6 +376,7 @@ async fn active_filter_never_takes_native_path_while_unfiltered_window_and_previ
 
 #[tokio::test]
 async fn revert_conflict_after_native_read_returns_blocked_conflict() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
     let h = RouteHarness::start(
         "revert-conflict",
         seed_default,
@@ -402,6 +404,7 @@ async fn revert_conflict_after_native_read_returns_blocked_conflict() {
 
 #[tokio::test]
 async fn confirm_after_read_failure_falls_back_to_plugin_and_invalidates_binding() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
     // DB has time_updated = 200; pre-read reports 200 (matches DB >= 200),
     // post-read reports 150 (< 200 -> confirm_after_read fails -> fallback to plugin).
     let h = RouteHarness::start(
@@ -442,8 +445,9 @@ async fn confirm_after_read_failure_falls_back_to_plugin_and_invalidates_binding
 
 #[tokio::test]
 async fn native_to_plugin_fallback_through_handle_releases_memory_permits() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
     // Seed an unsafe integer (> 2^53 - 1) so native::execute returns Fallback and history::handle
-    // must drop its 40 MiB native permit before falling back to the plugin.
+    // must drop its 32 MiB + 64 KiB native permit before falling back to the plugin.
     let h = RouteHarness::start(
         "fallback-permits",
         |conn, root_str| {
@@ -485,4 +489,70 @@ async fn native_to_plugin_fallback_through_handle_releases_memory_permits() {
     .expect("native-to-plugin fallback must release its HistoryWindow memory permit")
     .unwrap();
     drop(permit);
+}
+
+#[tokio::test]
+async fn native_window_succeeds_during_streaming_and_concurrent_windows_never_starve_filtered() {
+    use crate::shared::{ResponsePool, reserve_response_memory};
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+
+    let h =
+        RouteHarness::start("streaming-and-filter", seed_default, vec![SessionReply { updated: 200, revert: None }])
+            .await;
+
+    // 1. Two deferred responses still hold streaming permits (~4 MiB total): a native window
+    // reserves 32 MiB + 64 KiB (leaving ~8 MiB margin) and succeeds natively without waiting.
+    let stream_a = reserve_response_memory(ResponsePool::HistoryWindow, 2 * 1024 * 1024).await.unwrap();
+    let stream_b = reserve_response_memory(ResponsePool::HistoryWindow, 2 * 1024 * 1024).await.unwrap();
+    let native_resp: Value = tokio::time::timeout(
+        Duration::from_secs(2),
+        h.client
+            .post(format!("{}/window", h.base))
+            .header("x-codenomad-user-files", "reference-v1")
+            .header("x-codenomad-media", "deferred")
+            .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+            .send(),
+    )
+    .await
+    .expect("native window must not block while streaming permits <= 8 MiB are held")
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(native_resp["status"], "window");
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+    drop((stream_a, stream_b));
+
+    // 2. When streaming holds > 8 MiB (e.g. 12 MiB, leaving 28 MiB free), a non-deferred window
+    // falls back quickly to the plugin (which needs 24 MiB + 64 KiB) instead of hanging 15 s,
+    // and two concurrent windows do not starve a filtered window.
+    let heavy_stream = reserve_response_memory(ResponsePool::HistoryWindow, 12 * 1024 * 1024).await.unwrap();
+    let (w1, w2, filt) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            h.client
+                .post(format!("{}/window", h.base))
+                .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+                .send(),
+            h.client
+                .post(format!("{}/window", h.base))
+                .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+                .send(),
+            h.client
+                .post(format!("{}/window", h.base))
+                .header("x-codenomad-user-files", "reference-v1")
+                .header("x-codenomad-window-filter", "tools=all")
+                .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+                .send(),
+        )
+    })
+    .await
+    .expect("concurrent windows under pool pressure must fall back promptly and never starve filtered");
+    assert_eq!(w1.unwrap().json::<Value>().await.unwrap()["status"], "window");
+    assert_eq!(w2.unwrap().json::<Value>().await.unwrap()["status"], "window");
+    let filt_json: Value = filt.unwrap().json().await.unwrap();
+    assert_eq!(filt_json["status"], "window");
+    assert_eq!(filt_json["messages"][0]["text"], "from-plugin-filtered");
+    assert_eq!(h.state.filtered_rpc_calls.load(Relaxed), 1);
+    assert!(h.state.window_rpc_calls.load(Relaxed) >= 2);
+    drop(heavy_stream);
 }

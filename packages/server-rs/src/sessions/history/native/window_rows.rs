@@ -14,7 +14,7 @@ use std::fmt;
 
 /// Upper bound on estimated `serde_json::Value` heap footprint for a single message so
 /// number-heavy JSON (which expands ~15-20x into `Value` nodes) falls back instead of spiking RAM.
-pub(super) const MAX_MSG_DOM_BYTES: usize = 20 * 1024 * 1024;
+pub(super) const MAX_MSG_DOM_BYTES: usize = 18 * 1024 * 1024;
 const VALUE_NODE_BYTES: usize = 40;
 const MAP_ENTRY_OVERHEAD: usize = 64;
 const DOM_BUDGET_ERR: &str = "__dom_budget_exceeded__";
@@ -418,7 +418,7 @@ fn sqlite_json_valid(conn: &Connection, raw: &str) -> Result<bool, rusqlite::Err
 }
 
 pub(super) enum ReconstructOutcome {
-    Ok(Value),
+    Ok { value: Value, dom_used: usize },
     Conflict,
     Cancelled,
     Fallback(&'static str),
@@ -486,7 +486,7 @@ pub(super) fn reconstruct_row_json(
                         return Ok(ReconstructOutcome::Conflict);
                     }
                     Ok(match parse_with_sqlite_check(raw, rem, check_valid, "window_json_parse") {
-                        Ok(v) => ReconstructOutcome::Ok(v),
+                        Ok(v) => ReconstructOutcome::Ok { value: v, dom_used: dom_budget.saturating_sub(*rem) },
                         Err(out) => out,
                     })
                 }
@@ -602,7 +602,7 @@ pub(super) fn reconstruct_row_json(
         return ReconstructOutcome::Conflict;
     }
     let mut env_val = match fetch_and_parse_raw(raw_stmt, &mut remaining, false, true) {
-        ReconstructOutcome::Ok(v) => v,
+        ReconstructOutcome::Ok { value, .. } => value,
         other => return other,
     };
     let Some(env_obj) = env_val.as_object_mut() else {
@@ -616,5 +616,5 @@ pub(super) fn reconstruct_row_json(
     }
     split_parts.append(tail);
     *tail = split_parts;
-    ReconstructOutcome::Ok(env_val)
+    ReconstructOutcome::Ok { value: env_val, dom_used: dom_budget.saturating_sub(remaining) }
 }
