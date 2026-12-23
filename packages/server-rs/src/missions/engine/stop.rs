@@ -13,12 +13,21 @@ use crate::{
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Stops the coordinator, then the background work it and its subagents started.
-pub(super) async fn interrupt(app: &App, endpoint: &Arc<Endpoint>, session: &str) -> Result<(), Error> {
-    if !opencode_wire::valid_id(session) {
+/// Stops the coordinator, then the background work it and its subagents started. `asker` is the conversation that asks
+/// for it, then those above it: it still has to answer the user, so its own turn ends by itself.
+pub(super) async fn interrupt(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    session: &str,
+    asker: &[String],
+) -> Result<(), Error> {
+    let place = asker.iter().position(|asker| asker == session);
+    if !opencode_wire::valid_id(session) || place.is_some_and(|place| place > 0) {
         return Ok(());
     }
-    send(app, endpoint, Method::POST, &format!("/api/session/{session}/interrupt")).await?;
+    if place.is_none() {
+        send(app, endpoint, Method::POST, &format!("/api/session/{session}/interrupt")).await?;
+    }
     let jobs = format!("/api/experimental/job?sessionID={session}&descendants=true&status=running");
     let jobs = send(app, endpoint, Method::GET, &jobs).await?;
     for job in jobs["data"].as_array().into_iter().flatten().filter(|job| job["status"] == "running") {
@@ -59,7 +68,7 @@ impl Engine {
             if !pending.iter().any(|(pending, _)| *pending == pass) {
                 continue;
             }
-            if interrupt(app, endpoint, &session).await.is_ok()
+            if interrupt(app, endpoint, &session, &[]).await.is_ok()
                 && let Err(err) = self.record(move |store| store.halted(&pass)).await
             {
                 log_file::warn("missions", &err);

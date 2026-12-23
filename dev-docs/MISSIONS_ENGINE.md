@@ -42,6 +42,8 @@ A Mission is its own workflow: steps and their dependencies are the nodes and li
 
 A paused agent can read, and report what it already did.
 
+Any conversation of an open project also manages its Missions, because the user asks an agent for them (`engine/manage.rs`): `list`, `create`, `update` and `control` (start, pause, resume, stop, delete). They call the operations of the application, with the project of the calling conversation; a new Mission starts in its directory, or with `here` in the conversation itself. An agent that pauses, stops or deletes the Mission it works for is not interrupted, so it can answer the user.
+
 `playbook.rs` writes the assignment, and the opening text of a coordinator, from the plugin's `playbooks.json`. Its own rules name only the tools above.
 
 ## Sub-Missions
@@ -86,7 +88,7 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 
 `packages/server-rs/src/missions/engine/` checks each running Mission every three seconds. `observe.rs` makes the reads above; an answer that is missing or has an unknown shape is an error, never an idle agent. Most checks stop after the first read, because the turn owed for the latest stop was already sent.
 
-`link.rs` gives the agent its tools. For the current directory of each conversation that coordinates an open pass, paused or not, the server opens a WebSocket to `GET /api/experimental/client-mcp` and answers MCP requests over it, under the name `missions`; OpenCode names the calling conversation in `_meta["ai.opencode/sessionID"]`. The tools appear for every conversation of the directory, and the server refuses the others. They disappear while the link is down: a turn waits until OpenCode has listed them, and the server links again before anything else after a restart or a move, for an agent in the middle of a turn. A directory whose worktree is being deleted is not linked.
+`link.rs` gives the agent its tools. For the directory of each open project, each directory of them where a conversation worked since the server started, and the current directory of each conversation that coordinates an open pass, paused or not, the server opens a WebSocket to `GET /api/experimental/client-mcp` and answers MCP requests over it, under the name `missions`; OpenCode names the calling conversation in `_meta["ai.opencode/sessionID"]`. The tools appear for every conversation of the directory; the coordinator's answer only the coordinator. They disappear while the link is down: a turn waits until OpenCode has listed them, and the server links again before anything else after a restart or a move, for an agent in the middle of a turn. A directory whose worktree is being deleted is not linked.
 
 `open.rs` creates the conversation of a coordinator in the Mission's directory, or for a sub-Mission where the conversation of its parent is now, with the coordinator's agent and model, and allows Code Mode and the Mission tools in it.
 

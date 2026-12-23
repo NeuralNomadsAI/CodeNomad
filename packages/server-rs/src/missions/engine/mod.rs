@@ -4,6 +4,7 @@ pub(super) mod calendar;
 mod changes;
 mod guide;
 mod link;
+pub(crate) mod manage;
 mod observe;
 mod open;
 pub(super) mod rpc;
@@ -116,6 +117,8 @@ struct Engine {
     held: HashMap<String, (String, Instant)>,
     /// Directory of each coordinator conversation.
     homes: HashMap<String, String>,
+    /// Directories where a conversation worked since the server started, and the window of their project.
+    places: HashMap<String, uuid::Uuid>,
     /// Instructions last given to each coordinator conversation.
     guides: HashMap<String, String>,
     links: Links,
@@ -124,7 +127,7 @@ struct Engine {
 impl Engine {
     fn new(store: Record, stop: CancellationToken) -> Self {
         let links = Links::new(store.clone());
-        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), guides: HashMap::new(), links }
+        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), places: HashMap::new(), guides: HashMap::new(), links }
     }
 
     async fn tick(&mut self, app: &Shared) {
@@ -172,7 +175,8 @@ impl Engine {
                 self.homes.insert(session, home);
             }
         }
-        self.links.keep(app, &self.homes.values().collect(), &self.principal.0);
+        let places = manage::places(app, &endpoint, &self.principal.0, &mut self.places).await;
+        self.links.keep(app, &places.iter().chain(self.homes.values()).collect(), &self.principal.0);
     }
 
     async fn advance(&mut self, app: &Shared, run: &Running) -> Result<(), String> {
