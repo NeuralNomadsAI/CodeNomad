@@ -11,21 +11,33 @@ use codenomad_host_process::audio::{
 };
 
 use super::super::CaptureError;
+#[cfg(target_os = "android")]
+use super::android::Echo;
 #[cfg(not(target_os = "android"))]
 use super::echo::Echo;
+#[cfg(not(windows))]
+use super::{super::device, OutputStreamCmd};
 use super::{
     LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, pcm16_rms, send_event, zero_pcm_base64,
 };
-#[cfg(target_os = "android")]
-use super::{
-    OutputStreamCmd,
-    android::{Echo, stream_pcm16_mono_input, stream_pcm16_mono_output},
-};
-#[cfg(target_os = "macos")]
-use super::{
-    OutputStreamCmd,
-    macos::{stream_pcm16_mono_input, stream_pcm16_mono_output},
-};
+
+#[cfg(not(windows))]
+fn stream_pcm16_mono_input(
+    rate: u32,
+    on_chunk: impl FnMut(&[u8]) -> bool,
+) -> Result<(), CaptureError> {
+    device::stream_input(rate, true, on_chunk)
+}
+
+#[cfg(not(windows))]
+fn stream_pcm16_mono_output(
+    rate: u32,
+    next_cmd: impl FnMut() -> OutputStreamCmd,
+    on_playing: impl FnMut(bool),
+    on_played: impl FnMut(usize),
+) -> Result<(), CaptureError> {
+    device::stream_output(rate, true, next_cmd, on_playing, on_played)
+}
 
 pub(super) fn start(
     input_rate: u32,

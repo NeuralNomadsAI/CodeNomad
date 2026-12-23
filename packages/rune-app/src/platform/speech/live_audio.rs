@@ -1,13 +1,11 @@
 //! Real-time full-duplex PCM16 streaming audio for Live Voice Conversation
-//! (Windows `winmm`, macOS AudioToolbox, Android `AudioRecord` and `AudioTrack`, Linux recorder and
-//! player pipes, Web `AudioContext`, and test mock).
+//! (Windows `winmm`, macOS and iOS AudioToolbox, Android `AudioRecord` and `AudioTrack`, Linux
+//! recorder and player pipes, Web `AudioContext`, and test mock).
 #[cfg(target_os = "android")]
 mod android;
-#[cfg(any(target_os = "windows", all(unix, not(mobile))))]
+#[cfg(any(target_os = "windows", all(unix, not(target_os = "android"))))]
 mod echo;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "windows", target_os = "macos", mobile))]
 mod native;
 #[cfg(test)]
 pub(crate) mod test_mock;
@@ -21,7 +19,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
-#[cfg(not(target_os = "ios"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use codenomad_client::{Receiver, Sender, Wake};
 
@@ -43,7 +40,7 @@ pub(crate) enum LiveOutputCommand {
     Close,
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "macos", mobile))]
 pub(super) enum OutputStreamCmd {
     Chunk(Vec<u8>),
     Flush,
@@ -144,13 +141,11 @@ pub fn pcm16_rms(pcm: &[u8]) -> f32 {
     ((sum / samples as f64).sqrt() as f32 * 4.0).clamp(0.0, 1.0)
 }
 
-#[cfg(not(target_os = "ios"))]
 fn zero_pcm_base64(byte_len: usize) -> String {
     let aligned = (byte_len & !1).max(2);
     STANDARD.encode(vec![0u8; aligned])
 }
 
-#[cfg(not(target_os = "ios"))]
 fn send_event(tx: &Sender<LiveAudioEvent>, event: LiveAudioEvent) {
     if matches!(event, LiveAudioEvent::Error(_)) {
         // Other producers keep the channel open, so the consumer needs the terminal event.
@@ -182,7 +177,7 @@ pub fn start_live_audio(
         let _ = (input_rate, output_rate, send_silence_when_muted, wake);
         return Ok(handle);
     }
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "windows", target_os = "macos", mobile))]
     {
         native::start(input_rate, output_rate, send_silence_when_muted, wake)
     }
@@ -193,10 +188,5 @@ pub fn start_live_audio(
     #[cfg(target_arch = "wasm32")]
     {
         web::start(input_rate, output_rate, send_silence_when_muted, wake)
-    }
-    #[cfg(target_os = "ios")]
-    {
-        let _ = (input_rate, output_rate, send_silence_when_muted, wake);
-        Err(CaptureError::Unavailable)
     }
 }

@@ -15,9 +15,6 @@ use std::{cell::RefCell, rc::Rc};
 
 impl Speech {
     pub(super) fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
-        if let Some(key) = platform::VOICE_UNAVAILABLE {
-            return t(key);
-        }
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
         }

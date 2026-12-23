@@ -16,7 +16,7 @@ Attaching files to prompts and saving downloads or diagnostic reports use Androi
 2. Install it with a sideloading tool such as Sideloadly, which signs it with your Apple account. With a free account, sign and install it again every 7 days; install newer versions the same way. On iOS 16 and later, turn on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) before opening it the first time.
 3. To pair, paste the host’s pairing link into **Server address or link** and tap **Connect**, or scan its QR code with the button beside that field. The QR button also works when you need to pair again.
 
-Attaching a device file or saving a download or report opens the system file picker. Install a newer IPA to update, and read notifications in the app. Use a supported browser for web previews or voice features.
+Attaching a device file or saving a download or report opens the system file picker. Install a newer IPA to update, and read notifications in the app. Dictation, spoken playback, live voice conversations and [voice calls](voice.md) work in the app. Use a supported browser for web previews.
 
 ## Connect from a phone or tablet {#connect}
 

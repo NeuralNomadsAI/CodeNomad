@@ -1,12 +1,12 @@
 # Diktat, Wiedergabe und Sprachgespräch
 
-Sprachfunktionen stehen auf dem Desktop, in unterstützten Browsern und in der Android-App zur Verfügung. Die iPhone/iPad-App hat keine.
+Sprachfunktionen stehen auf dem Desktop, in unterstützten Browsern und in den mobilen Apps zur Verfügung.
 
 ## Sprache einrichten {#configure}
 
 Öffnen Sie **Einstellungen → Sprache**. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext. **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
 
-1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser und die Android-App verwenden die API.
+1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser und die mobilen Apps verwenden die API.
 2. Öffnen Sie für API-Diktat und Wiedergabe **API-Zugangsdaten** auf einer der beiden Karten. Geben Sie den **API-Schlüssel** und optional **Basis-URL**, **Transkriptionsmodell** und **Sprachmodell (TTS)** ein. Für verschiedene Dienste aktivieren Sie **Getrennte Anbieter für Ein- und Ausgabe**, füllen deren Felder aus und wählen **Speichern**.
 3. **Wiedergabe** zeigt den **Anbieter**. Stellen Sie **Standardstimme**, **Wiedergabemodus** und **Ausgabeformat** ein und wählen Sie **Speichern**.
 

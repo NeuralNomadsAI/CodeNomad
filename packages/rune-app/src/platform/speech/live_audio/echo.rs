@@ -109,7 +109,7 @@ impl State {
         self.partial = heard.split_off(frames * self.input_frame);
         if muted {
             // Nothing said while muted may leave with the first frame after it.
-            self.partial.fill(0);
+            self.partial = vec![0; self.partial.len()];
         }
         let mut start = self.captured(FRAME * frames as u32, now);
         let mut clean = vec![0; self.input_frame];

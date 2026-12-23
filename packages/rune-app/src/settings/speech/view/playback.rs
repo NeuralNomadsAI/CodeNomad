@@ -20,9 +20,6 @@ impl Speech {
         server_loaded: bool,
         server_failed: bool,
     ) -> &'static str {
-        if let Some(key) = platform::VOICE_UNAVAILABLE {
-            return t(key);
-        }
         if server_failed || self.cap_failed() {
             return t("settings.speech.status.error");
         }
@@ -171,9 +168,6 @@ impl Speech {
         );
 
         let compatibility_warning = self.loaded_capabilities().and_then(|c| {
-            if platform::VOICE_UNAVAILABLE.is_some() {
-                return None;
-            }
             if !c.available || !c.tts_configured || !c.supports_tts {
                 return None;
             }

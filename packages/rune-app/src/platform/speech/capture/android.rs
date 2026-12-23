@@ -16,16 +16,17 @@ pub(super) fn start(
         let rate = pcm::capture_rate(rate);
         let mut pcm = Pcm::new(rate, max_audio_bytes);
         let mut waiting = true;
-        android::stream_input(rate, false, |chunk| {
+        let ended = android::stream_input(rate, false, |chunk| {
             if !chunk.is_empty() && std::mem::take(&mut waiting) {
                 started();
             }
             pcm.push(chunk);
             control() == Mode::Record && !pcm.full()
-        })?;
+        });
         if control() == Mode::Cancel {
             return Err(CaptureError::Empty);
         }
-        pcm.finish()
+        // A phone call that takes the microphone keeps what was already said.
+        pcm.finish().map_err(|empty| ended.err().unwrap_or(empty))
     })
 }

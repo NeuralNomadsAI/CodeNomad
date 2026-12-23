@@ -1,5 +1,5 @@
-//! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, Android
-//! `AudioTrack`, Unix native players).
+//! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, phones
+//! through `speech::device`, Unix native players).
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -26,7 +26,7 @@ pub(crate) fn synthesize(
     mode: SpeechPlaybackMode,
     wake: Wake,
 ) -> (Sender<()>, Replies) {
-    // Native players require WAV on Unix, Android included, and WAV or MP3 on Windows.
+    // Native players require WAV on Unix, phones included, and WAV or MP3 on Windows.
     let format = if cfg!(all(unix, not(target_arch = "wasm32")))
         || cfg!(target_os = "windows")
             && matches!(format, SpeechTtsFormat::Opus | SpeechTtsFormat::Aac)
@@ -426,10 +426,10 @@ fn platform_play_audio(
     })
 }
 
-#[cfg(all(target_os = "android", not(test)))]
-use super::android::available as platform_playback_available;
+#[cfg(all(mobile, not(test)))]
+use super::device::available as platform_playback_available;
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn platform_play_audio(bytes: Vec<u8>, _: String, wake: Wake) -> Result<PlaybackHandle, ()> {
     use super::live_audio::OutputStreamCmd;
     use std::{
@@ -452,7 +452,7 @@ fn platform_play_audio(bytes: Vec<u8>, _: String, wake: Wake) -> Result<Playback
             let pcm = wav.pcm.chunks_exact(frame).flat_map(|f| [f[0], f[1]]);
             let mut pcm = Some(pcm.collect());
             let finished = Cell::new(false);
-            let played = super::android::stream_output(
+            let played = super::device::stream_output(
                 wav.sample_rate,
                 false,
                 || {
@@ -482,16 +482,6 @@ fn platform_play_audio(bytes: Vec<u8>, _: String, wake: Wake) -> Result<Playback
             stopped.store(true, Ordering::Release);
         })),
     })
-}
-
-#[cfg(all(target_os = "ios", not(test)))]
-fn platform_playback_available() -> bool {
-    false
-}
-
-#[cfg(target_os = "ios")]
-fn platform_play_audio(_: Vec<u8>, _: String, _: Wake) -> Result<PlaybackHandle, ()> {
-    Err(())
 }
 
 #[cfg(target_arch = "wasm32")]
