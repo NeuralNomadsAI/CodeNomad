@@ -17,8 +17,8 @@ use super::{
         COPILOT_WINDOWS, Evidence, FailureKind, Limit, QuotaMarks, error_reset, is_limit_error, parse_limit_name,
     },
     selection::{
-        Activation, Leave, ReadState, Rotation, accepts_method, adapter_for_provider, build_credential,
-        native_credentials, native_integration, native_provider, read_credential_quota,
+        Activation, ConnectionState, Leave, ReadState, Rotation, accepts_method, adapter_for_provider,
+        build_credential, native_credentials, native_integration, native_provider, read_credential_quota,
     },
     shared::Http,
 };
@@ -70,6 +70,20 @@ fn is_quota_text(message: Option<&str>, body: Option<&str>) -> bool {
         .any(|needle| lowered.contains(needle))
     };
     message.is_some_and(|m| check(m, MAX_ERROR_MESSAGE_UTF16)) || body.is_some_and(|b| check(b, MAX_ERROR_BODY_UTF16))
+}
+
+/// The account's quota is used up: a usage-limit error type, or a 429 that names the quota.
+pub(super) fn is_quota_refusal(error: &Value) -> bool {
+    let body = error["body"].as_str().or_else(|| error["response"]["body"].as_str());
+    is_limit_error(error["type"].as_str()) || (error["status"] == 429 && is_quota_text(error["message"].as_str(), body))
+}
+
+/// Who asks: the plugin's hook, which holds the turn and takes a delay, or the server from an event,
+/// which can only change the account and only when Auto-select account is on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ask {
+    Hook,
+    Server,
 }
 
 /// Spreads sessions waiting for one reset over `WAKE_STAGGER_MS`, so subagents sharing a quota
@@ -280,7 +294,10 @@ pub(crate) async fn handle_retry(app: &Shared, session_id: &str, session_record:
     let Ok(endpoint) = app.native.acquire(Instant::now() + Duration::from_secs(5)).await else {
         return Json(json!({ "result": keep() })).into_response();
     };
-    let decision = decide_retry(app, &endpoint, session_id, session_record, body, app.provider_usage.http()).await;
+    let state = app.provider_usage.accounts.connection_state(&endpoint);
+    state.inner.lock().unwrap().hook_asked(session_id);
+    let http = app.provider_usage.http();
+    let decision = decide_retry(app, &endpoint, session_id, session_record, body, http, Ask::Hook).await;
     Json(json!({ "result": decision })).into_response()
 }
 
@@ -291,6 +308,7 @@ pub(super) async fn decide_retry(
     session_record: &Value,
     body: &Value,
     http: &Http,
+    ask: Ask,
 ) -> Value {
     if session_record["location"].get("workspaceID").is_some() {
         return keep();
@@ -309,7 +327,6 @@ pub(super) async fn decide_retry(
 
     let err = &body["error"];
     let err_type = err["type"].as_str();
-    let err_status = err["status"].as_u64().and_then(|s| u16::try_from(s).ok());
     let err_message = err["message"].as_str().filter(|s| s.encode_utf16().count() <= MAX_ERROR_MESSAGE_UTF16);
     let err_body = err["body"]
         .as_str()
@@ -317,8 +334,7 @@ pub(super) async fn decide_retry(
         .filter(|s| s.encode_utf16().count() <= MAX_ERROR_BODY_UTF16);
 
     let is_explicit_quota = is_limit_error(err_type);
-    let is_quota_429 = err_status == Some(429) && is_quota_text(err_message, err_body);
-    if !is_explicit_quota && !is_quota_429 {
+    if !is_quota_refusal(err) {
         return keep();
     }
 
@@ -377,6 +393,9 @@ pub(super) async fn decide_retry(
         {
             let integration_id = spec.integration_id;
             let auto_enabled = service.is_enabled(app, integration_id);
+            if ask == Ask::Server && !auto_enabled {
+                return keep();
+            }
             if let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await
                 && let Some(connections) = integration["connections"].as_array()
                 && let Some(selected) = connections.first()
@@ -503,6 +522,11 @@ pub(super) async fn decide_retry(
             }
         }
 
+        // The rest only sets the hook's delay.
+        if ask == Ask::Server {
+            return keep();
+        }
+
         if !entered_adapter
             && super::resolve(provider_id).is_some_and(|p| matches!(p.id, "claude" | "claude-code"))
             && let Some(limit) = failure_kind.claude_limit_for(&super::model_key(model_id))
@@ -542,12 +566,23 @@ pub(super) async fn decide_retry(
     let decision = tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep());
     // A native retry can run within the same step, without another step-start event.
     if decision["decision"] == "keep" && body["proposed"]["retry"] == true {
-        let mut inner = state.inner.lock().unwrap();
-        if inner.manual == 0 && inner.marks.manual_change_after_step(session_id, started as f64) {
-            inner.marks.retry_started(session_id, now_ms() as f64, Some(provider_id.into()), Some(model_id.into()));
-        }
+        restamp_after_manual_change(&state, session_id, provider_id, model_id, started);
     }
     decision
+}
+
+/// A retry that follows the user's account change belongs to the account they chose.
+fn restamp_after_manual_change(
+    state: &ConnectionState,
+    session_id: &str,
+    provider_id: &str,
+    model_id: &str,
+    started: u64,
+) {
+    let mut inner = state.inner.lock().unwrap();
+    if inner.manual == 0 && inner.marks.manual_change_after_step(session_id, started as f64) {
+        inner.marks.retry_started(session_id, now_ms() as f64, Some(provider_id.into()), Some(model_id.into()));
+    }
 }
 
 pub(super) fn schedule_retry(

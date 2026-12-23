@@ -165,6 +165,13 @@ async fn with<T: Send + 'static>(
         .unwrap_or_else(|_| Err(codenomad_missions::Error::Conflict("The Missions record failed".into())))
 }
 
+/// Whether this server drives `session` as a Mission coordinator. True when the record cannot say.
+pub(crate) async fn coordinates(app: &App, session: &str) -> bool {
+    let Some(record) = app.missions.get() else { return false };
+    let Ok(open) = with(record, |store| store.coordinators()).await else { return true };
+    open.contains(session)
+}
+
 struct Engine {
     store: Record,
     principal: Principal,

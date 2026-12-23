@@ -38,6 +38,8 @@ Antes de un mensaje o comando personalizado y tras un rechazo por cuota, CodeNom
 
 Cuando ninguna cuenta apta tiene cuota disponible, CodeNomad lee la hora de restablecimiento de la ventana agotada desde la lectura de uso del proveedor (tanto integrados como plugins) o desde la respuesta de error: si el restablecimiento ocurre en menos de 26 horas, programa el reintento nativo de OpenCode para esa hora (manteniendo el turno intacto hasta que lo detengas); de lo contrario detiene los reintentos repetidos. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
 
+Con **Seleccionar cuenta automáticamente** activado, CodeNomad también cambia de cuenta durante la pausa de OpenCode antes de un nuevo intento. La pausa mantiene su duración: para usar la cuenta nueva de inmediato, detén el turno y vuelve a enviar. Cuando un turno falla por un rechazo de cuota, cambia de cuenta y reinicia la conversación una vez, sin mensaje visible. Nunca reinicia una conversación de subagente o de Mission, un turno que hayas detenido ni una conversación en la que haya ocurrido algo desde entonces.
+
 Cuando se agota la cuota, la cabecera de la sesión muestra **Cuota agotada** y una cuenta atrás. Sobre el cuadro de texto aparecen la hora local del próximo reintento automático y el proveedor, si se conoce. El aviso desaparece al terminar la espera y no se guarda en el historial.
 
 ## Visibilidad de modelos, favoritos y Razonamiento {#models}

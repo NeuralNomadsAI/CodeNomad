@@ -21,6 +21,7 @@ mod margin;
 mod policy_and_routes;
 mod quota_and_contracts;
 mod rotation_and_fences;
+mod turn_recovery;
 mod usage_reads;
 
 struct TempDir(PathBuf);
@@ -51,6 +52,8 @@ struct MockState {
     quota_hang: HashSet<String>,
     credential_hold: Option<(usize, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     plugin_response: Option<(Status, Value)>,
+    /// Bodies posted to a conversation's `synthetic` route.
+    synthetics: Vec<Value>,
 }
 
 fn codex_entry(id: &str, active: bool, label: &str) -> Value {
@@ -173,6 +176,11 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         }
         return status.into_response();
     }
+    if method == Method::POST && path.ends_with("/synthetic") {
+        let bytes = axum::body::to_bytes(req.into_body(), 4096).await.unwrap();
+        state.lock().unwrap().synthetics.push(serde_json::from_slice(&bytes).unwrap());
+        return Json(json!({})).into_response();
+    }
     if method == Method::GET && path == "/api/credential" {
         let (body, hold) = {
             let mut s = state.lock().unwrap();
@@ -203,6 +211,12 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         }))
         .into_response(),
         (Method::GET, "/api/worktree") => Json(json!([{"directory": s.directory}])).into_response(),
+        (Method::PUT, p) if p.ends_with("/environment") => Status::NO_CONTENT.into_response(),
+        (Method::GET, p) if p.ends_with("/inbox") => Json(json!({"data": []})).into_response(),
+        (Method::GET, p) if p.ends_with("/message") => {
+            Json(json!({"data": [{"id": "msg_2", "type": "assistant", "error": {"type": "provider.quota"}}]}))
+                .into_response()
+        }
         (Method::GET, p) if p.starts_with("/api/session/") => Json(json!({
             "data": {
                 "id": p.trim_start_matches("/api/session/"),
@@ -315,6 +329,7 @@ async fn setup_harness_with_timeout(
         quota_hang: HashSet::new(),
         credential_hold: None,
         plugin_response: None,
+        synthetics: Vec::new(),
     }));
     let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native_addr = native_listener.local_addr().unwrap();
