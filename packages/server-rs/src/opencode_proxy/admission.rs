@@ -8,7 +8,7 @@ use axum::{Json, http::StatusCode as Status};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::guards::{directory_identity, foreign, resolve_media_path_async, same_directory};
+use super::guards::{directory_identity, foreign, resolve_media_path_async, same_directory, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{
     SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
@@ -448,12 +448,11 @@ pub(super) async fn admit_location_and_session(
         }
     } else {
         let is_read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
-        let reused_ok = if let Some(verified) = verified_placement.as_ref().filter(|_| {
-            native_directory.is_some_and(|native| {
-                native == directory.as_str()
-                    || (is_read && same_directory(&app.scope, &workspace.path, native, &directory))
-            })
-        }) {
+        let reused_ok = if let Some(verified) = verified_placement.as_ref()
+            && let Some(native) = native_directory
+            && (native == directory.as_str()
+                || (is_read && same_directory_off_thread(&app.scope, &workspace.path, native, &directory).await))
+        {
             let verified = verified.clone();
             let scope = app.scope.clone();
             let ws = workspace.clone();
@@ -462,7 +461,9 @@ pub(super) async fn admit_location_and_session(
         } else {
             false
         };
-        if !resolved_location_route && !reused_ok && !Box::pin(crate::worktrees::owns(app, workspace, &directory)).await
+        if !resolved_location_route
+            && !reused_ok
+            && !crate::worktrees::owns_location(app, workspace, &directory, is_read && session.is_some()).await
         {
             return Err(foreign());
         }

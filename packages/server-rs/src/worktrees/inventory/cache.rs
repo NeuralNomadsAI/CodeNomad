@@ -12,7 +12,7 @@ use axum::http::StatusCode as Status;
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
 pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
-pub(in crate::worktrees) use last_known::{LastKnownLookup, last_known_catalogue};
+pub(in crate::worktrees) use last_known::{LastKnownLookup, ReadProof, last_known_catalogue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -369,6 +369,8 @@ pub struct InventoryCache {
     sse_entries: HashMap<Uuid, SseEntry>,
     http_entries: HashMap<HttpKey, HttpEntry>,
     last_known: HashMap<Uuid, (Option<Arc<crate::opencode_wire::Endpoint>>, Arc<Catalogue>)>,
+    /// Proofs that run after a read: `None` while one runs, else the earliest next attempt.
+    read_proofs: HashMap<Uuid, Option<Instant>>,
     #[cfg(test)]
     test_joins: usize,
     #[cfg(test)]
@@ -752,6 +754,7 @@ pub fn forget(app: &App, id: Uuid) {
     cache.sse_generation.remove(&id);
     cache.http_authority.remove(&id);
     cache.last_known.remove(&id);
+    cache.read_proofs.remove(&id);
 }
 
 #[cfg(test)]

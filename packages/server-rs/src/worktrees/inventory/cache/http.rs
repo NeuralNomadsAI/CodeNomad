@@ -151,6 +151,8 @@ fn finish_http_scan(
                 }
                 if let HttpSnapshot::Git(cat) = &snapshot {
                     cache.record_last_known(w.id, endpoint.clone(), Arc::clone(cat));
+                } else {
+                    cache.last_known.remove(&w.id);
                 }
                 cache.evict_http_if_full(key);
                 (

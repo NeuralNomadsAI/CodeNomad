@@ -274,6 +274,21 @@ pub(super) fn same_directory(scope: &std::path::Path, anchor: &std::path::Path, 
             .is_some_and(|(a, b)| a == b)
 }
 
+/// [`same_directory`] off the runtime thread; equal text needs no disk.
+pub(super) async fn same_directory_off_thread(
+    scope: &std::path::Path,
+    anchor: &std::path::Path,
+    native: &str,
+    supplied: &str,
+) -> bool {
+    if native == supplied {
+        return true;
+    }
+    let (scope, anchor) = (scope.to_owned(), anchor.to_owned());
+    let (native, supplied) = (native.to_owned(), supplied.to_owned());
+    tokio::task::spawn_blocking(move || same_directory(&scope, &anchor, &native, &supplied)).await.unwrap_or(false)
+}
+
 pub(super) fn foreign() -> Error {
     error(Status::FORBIDDEN, "Location does not belong to workspace")
 }

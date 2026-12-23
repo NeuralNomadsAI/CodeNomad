@@ -16,7 +16,13 @@ use axum::{
     response::IntoResponse,
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 const FAST_BUDGET: Duration = Duration::from_millis(500);
@@ -327,6 +333,45 @@ async fn proxy_session_get_accepts_other_case_main_checkout_with_hung_git() {
     let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["data"]["listWorktreeSlug"], "root");
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_failing_post_read_proof_is_attempted_once_however_many_reads_arrive() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("read-proof-backoff", true, true).await;
+    let external = h.linked.clone().unwrap().to_string_lossy().into_owned();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&attempts);
+    let router = axum::Router::new().fallback(axum::routing::any(move |req: Request<Body>| {
+        if req.uri().path() == "/api/location" {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+        async { Status::INTERNAL_SERVER_ERROR }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let endpoint = h.app.native.endpoint().unwrap();
+
+    let read = || ownership::refresh_after_read(&h.app, &h.ws, &endpoint, &external);
+    for _ in 0..5 {
+        read();
+    }
+    for _ in 0..200 {
+        if attempts.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Let that attempt fail, then keep reading inside the retry delay.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..5 {
+        read();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 
     server.abort();
 }

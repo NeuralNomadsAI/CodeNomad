@@ -2,7 +2,41 @@
 use super::super::Catalogue;
 use super::{HttpLane, HttpSnapshot, MAX_AGE};
 use crate::{App, Workspace};
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
+use uuid::Uuid;
+
+/// The claim of a proof that runs after a read. Dropped without `succeeded`, it backs off.
+pub(in crate::worktrees) struct ReadProof {
+    cache: super::EventCache,
+    id: Uuid,
+    failed: bool,
+}
+
+impl ReadProof {
+    pub(in crate::worktrees) fn claim(app: &App, id: Uuid) -> Option<Self> {
+        let mut cache = app.linked_events.lock().unwrap();
+        if cache.read_proofs.get(&id).is_some_and(|next| next.is_none_or(|at| at > Instant::now())) {
+            return None;
+        }
+        cache.read_proofs.insert(id, None);
+        Some(Self { cache: Arc::clone(&app.linked_events), id, failed: true })
+    }
+
+    pub(in crate::worktrees) fn succeeded(mut self) {
+        self.failed = false;
+    }
+}
+
+impl Drop for ReadProof {
+    fn drop(&mut self) {
+        let mut cache = self.cache.lock().unwrap();
+        if !self.failed {
+            cache.read_proofs.remove(&self.id);
+        } else if let Some(next) = cache.read_proofs.get_mut(&self.id) {
+            *next = Some(Instant::now() + MAX_AGE);
+        }
+    }
+}
 
 pub(in crate::worktrees) enum LastKnownLookup {
     Git(Arc<Catalogue>),
@@ -25,14 +59,16 @@ pub(in crate::worktrees) fn last_known_catalogue(
         return LastKnownLookup::None;
     }
     let cache = app.linked_events.lock().unwrap();
-    let discovery = cache.http_entries.get(&(w.id, HttpLane::Discovery));
-    if let Some(entry) = discovery
-        && matches!(entry.value, Some(HttpSnapshot::MissingGit))
-        && !entry.expired
-        && !entry.require_validation
-        && entry.at.elapsed() < MAX_AGE
-        && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
-    {
+    let missing_git = [HttpLane::Discovery, HttpLane::Registered].into_iter().any(|lane| {
+        cache.http_entries.get(&(w.id, lane)).is_some_and(|entry| {
+            matches!(entry.value, Some(HttpSnapshot::MissingGit))
+                && !entry.expired
+                && !entry.require_validation
+                && entry.at.elapsed() < MAX_AGE
+                && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+        })
+    });
+    if missing_git {
         return LastKnownLookup::MissingGit;
     }
     let Some((ep, cat)) = cache.last_known.get(&w.id) else {

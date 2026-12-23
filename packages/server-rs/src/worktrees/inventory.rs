@@ -17,9 +17,10 @@ pub(crate) use cache::{
     http_read_with_local, is_http_inventory_warm, warm_http_snapshot,
 };
 pub(super) use cache::{
-    LastKnownLookup, authority_revision, event_revision, history_catalogue, http_list, last_known_catalogue,
+    LastKnownLookup, ReadProof, authority_revision, event_revision, history_catalogue, http_list, last_known_catalogue,
     media_http_read, receipt_catalogue, revision,
 };
+pub(super) use config::config_keeps_worktree;
 use discovery::{catalogue_in_at_timed, catalogue_in_at_timed_with_prefetch};
 use futures_util::future::BoxFuture;
 pub use layout::readable_checkout;

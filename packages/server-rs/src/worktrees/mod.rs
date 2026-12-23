@@ -414,18 +414,19 @@ pub async fn event_ownership_resolved(
 pub struct VerifiedPlacement {
     pub slug: String,
     tree: Option<linked::Tree>,
+    /// A read recognised the opened folder: `owns_now` accepts any spelling of it.
+    any_spelling: bool,
 }
 
 impl VerifiedPlacement {
     pub(super) fn with_tree(tree: linked::Tree) -> Self {
-        Self { slug: tree.slug.clone(), tree: Some(tree) }
+        Self { slug: tree.slug.clone(), tree: Some(tree), any_spelling: false }
     }
 
     /// Re-verifies live ownership of `directory` against the already-validated checkout
     /// (`owns()` parity without repeating `catalogue()`).
     pub fn owns_now(&self, scope: &std::path::Path, w: &Workspace, directory: &str) -> bool {
-        // Only a read (no tree) accepts another spelling of the opened folder.
-        if (self.tree.is_none() || w.location["directory"] == directory)
+        if (self.any_spelling || w.location["directory"] == directory)
             && crate::fs_util::paths::admits_for(scope, &w.path, directory)
             && crate::bench::checked_fixture_path(std::path::Path::new(directory))
                 .and_then(crate::fs_util::paths::canonicalize)
@@ -454,6 +455,17 @@ pub async fn placement_verified(
     location: &serde_json::Value,
 ) -> Result<VerifiedPlacement, bool> {
     placement_for(app, w, location, false).await
+}
+
+/// [`owns`] for a request location; a conversation read is answered like its session
+/// placement, without awaiting Git.
+pub(crate) async fn owns_location(app: &App, w: &Workspace, directory: &str, read: bool) -> bool {
+    if read {
+        // Boxed: the proxy routes run on a 1 MiB stack.
+        Box::pin(placement_for(app, w, &json!({"directory": directory}), true)).await.is_ok()
+    } else {
+        Box::pin(owns(app, w, directory)).await
+    }
 }
 
 /// `read` answers a conversation read from the filesystem and the last known catalogue
@@ -485,7 +497,7 @@ pub(crate) async fn placement_for(
     };
     // A read recognises the opened folder under any spelling.
     if (read || w.location["directory"] == directory) && path == w.path {
-        return Ok(VerifiedPlacement { slug: "root".into(), tree: None });
+        return Ok(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: read });
     }
     if read && path.starts_with(&app.scope) {
         match ownership::resolve_read_placement(app, w, &path).await {
@@ -505,7 +517,7 @@ pub(crate) async fn placement_for(
         None
     };
     if let Some(tree) = owned {
-        return Ok(VerifiedPlacement { slug: tree.slug.clone(), tree: Some(tree) });
+        return Ok(VerifiedPlacement::with_tree(tree));
     }
     // The reference owns subfolders of the opened checkout (closed here), and
     // its strict read fails rather than refuses for a non-Git folder.

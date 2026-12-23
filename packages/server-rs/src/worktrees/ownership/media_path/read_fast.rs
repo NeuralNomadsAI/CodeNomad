@@ -10,7 +10,10 @@ use super::super::{DirectoryAuthority, DirectoryProof, ProofMode, catalogue_proo
 use super::directory::{MediaRequest, Permit, bind_authority, canonical_root_proof};
 use crate::worktrees::{
     VerifiedPlacement,
-    inventory::{LastKnownLookup, Tree, checkout_slug, default_owner, last_known_catalogue, physical_checkout},
+    inventory::{
+        LastKnownLookup, Tree, checkout_slug, config_keeps_worktree, default_owner, last_known_catalogue,
+        physical_checkout,
+    },
     linked::native_error,
 };
 use crate::{App, Workspace, fs_util::paths};
@@ -37,6 +40,9 @@ fn build_same_repo(
     target: StrictCheckout,
 ) -> FsGitCheck {
     if !target.root.starts_with(scope) {
+        return FsGitCheck::Indeterminate;
+    }
+    if !config_keeps_worktree(&ws.common, &ws.admin) || !config_keeps_worktree(&target.common, &target.admin) {
         return FsGitCheck::Indeterminate;
     }
     let Ok(ws_physical) = physical_checkout(opened, ws.root, ws.admin, ws.common, None) else {

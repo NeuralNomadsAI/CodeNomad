@@ -295,7 +295,8 @@ pub(crate) async fn media_directory_with_slot(
 }
 
 /// A conversation read answers from disk. The inventory proof it used to await runs after it,
-/// with the same native calls, unless a snapshot is still fresh.
+/// with the same native calls, unless a snapshot is still fresh. One per workspace at a time,
+/// and none for a retry delay after a failure.
 pub(crate) fn refresh_after_read(
     app: &crate::Shared,
     workspace: &Workspace,
@@ -305,14 +306,24 @@ pub(crate) fn refresh_after_read(
     if inventory::is_http_inventory_warm(app, workspace.id) {
         return;
     }
+    let Some(claim) = inventory::ReadProof::claim(app, workspace.id) else {
+        return;
+    };
     let (app, workspace) = (app.clone(), workspace.clone());
     let (endpoint, directory) = (endpoint.clone(), directory.to_owned());
     tokio::spawn(crate::diagnostics::suppress(async move {
         let (scope, root) = (app.scope.clone(), workspace.path.clone());
         let resolved =
             tokio::task::spawn_blocking(move || super::resolve_media_path(&scope, Some(&root), &directory)).await;
-        if let Ok(Some((path, anchor))) = resolved {
-            let _ = Box::pin(awaited_media_directory(&app, &workspace, &endpoint, &path, &anchor)).await;
+        let proved = match resolved {
+            Ok(Some((path, anchor))) => {
+                Box::pin(awaited_media_directory(&app, &workspace, &endpoint, &path, &anchor)).await.is_ok()
+            }
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        if proved {
+            claim.succeeded();
         }
     }));
 }
