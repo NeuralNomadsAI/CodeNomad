@@ -40,7 +40,7 @@ Direktes HTTPS erfordert einen [gekoppelten Browser](remote-control.md#direct-ht
 Bei Kompromittierungsverdacht:
 
 1. Begrenzen Sie die Netzwerkfreigabe und setzen Sie auf dem Host ein neues Passwort oder ändern Sie Ihr Laufzeitgeheimnis und starten neu.
-2. Starten Sie das Backend neu, um vorhandene Direkt-Sitzungen ungültig zu machen. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
+2. Starten Sie das Backend neu, um vorhandene lokale Sitzungen ungültig zu machen. Starten Sie die Desktop-App über **Datei → Vollständig beenden** neu: Beim Schließen der Fenster läuft der Server weiter.
 3. Verwenden Sie unter **Fernsteuerung → Gekoppelte Geräte** separat **Widerrufen** für unbekannte Geräte. Stoppen Sie Fernsteuerung, wenn Sie deren gesamten Zugriffsweg sofort abschneiden müssen.
 4. Prüfen Sie betroffene Dateien, Anbieterkonten und OpenCode-Aktivitäten. Suchen Sie nach Änderungen durch Arbeit, für die der Zugriff vor der Sperre zugelassen war.
 
