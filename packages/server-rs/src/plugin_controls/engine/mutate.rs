@@ -143,10 +143,10 @@ pub(in crate::plugin_controls) async fn mutate(
         return Err(fail(Status::FORBIDDEN, "Plugin ID is not present in the authorized inventory"));
     };
     let control = before.controls.iter().find(|c| c.id == plugin_id);
-    if exact && crate::missions::engine::present(app) {
+    if exact && crate::mission_files::present(app) {
         // The Missions of this server have no plugin to switch.
-        let changed = crate::missions::engine::switched_on(app) != req.enabled;
-        crate::missions::engine::switch(app, req.enabled).map_err(|_| Fail::Generic)?;
+        let changed = crate::mission_files::switched_on(app) != req.enabled;
+        crate::mission_files::switch(app, req.enabled).map_err(|_| Fail::Generic)?;
         return Ok(ActivationMutationResponse {
             snapshot: before,
             rule: plugin_id.to_owned(),

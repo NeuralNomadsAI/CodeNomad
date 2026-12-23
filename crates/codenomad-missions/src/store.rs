@@ -3,6 +3,7 @@ mod calendar;
 mod children;
 mod manage;
 mod plan;
+mod rows;
 mod takeover;
 
 use crate::model::*;
@@ -10,6 +11,7 @@ use crate::playbook::opening;
 use crate::turn::message_id;
 pub use calendar::{Look, Scheduled, TickOutcome};
 use plan::{check_links, clear_finished, read_plan, revise};
+use rows::*;
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Type,
 };
@@ -668,80 +670,6 @@ fn version(db: &Connection) -> Result<i64> {
     Ok(version)
 }
 
-fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
-    db.query_row(
-        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated, profiles, directory, revision
-         FROM mission WHERE id = ?1",
-        [id],
-        |r| {
-            Ok(Mission {
-                id: r.get(0)?,
-                project: r.get(1)?,
-                parent: r.get(2)?,
-                title: r.get(3)?,
-                objective: r.get(4)?,
-                notes: r.get(5)?,
-                playbook: r.get(6)?,
-                session: r.get(7)?,
-                status: untag(r, 8)?,
-                plan: r.get(9)?,
-                created: r.get(10)?,
-                updated: r.get(11)?,
-                profiles: json(r, 12)?,
-                directory: r.get(13)?,
-                revision: r.get(14)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or_else(|| Error::NotFound(format!("Mission {id}")))
-}
-
-fn read_pass(db: &Connection, id: &str) -> Result<Pass> {
-    db.query_row(
-        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused, note, fresh
-         FROM pass WHERE id = ?1",
-        [id],
-        |r| {
-            Ok(Pass {
-                id: r.get(0)?,
-                mission: r.get(1)?,
-                number: r.get(2)?,
-                trigger: Trigger {
-                    kind: r.get(3)?,
-                    cause: r.get(4)?,
-                },
-                started: r.get(5)?,
-                ended: r.get(6)?,
-                outcome: untag_option(r, 7)?,
-                summary: r.get(8)?,
-                paused: untag_option(r, 9)?,
-                note: r.get(10)?,
-                fresh: r.get(11)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or_else(|| Error::NotFound(format!("Pass {id}")))
-}
-
-fn read_open_pass(db: &Connection, id: &str) -> Result<Pass> {
-    let pass = read_pass(db, id)?;
-    if pass.ended.is_some() {
-        return Err(Error::Conflict(format!("Pass {id} already ended")));
-    }
-    Ok(pass)
-}
-
-/// New work needs an open pass of a Mission that is not paused.
-fn running_pass(db: &Connection, id: &str) -> Result<Pass> {
-    let pass = read_open_pass(db, id)?;
-    if read_mission(db, &pass.mission)?.status != Status::Running {
-        return Err(Error::Conflict(format!("Pass {id} is not running")));
-    }
-    Ok(pass)
-}
-
 fn save_turn(db: &Connection, pass: &str, owed: &Owed, now: i64) -> Result<Turn> {
     db.execute(
         "INSERT INTO turn (message, pass, session, text, failures, prepared) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
@@ -757,6 +685,7 @@ fn find_turn(db: &Connection, pass: &str, stop: &str) -> Result<Option<Turn>> {
         .query_row(&find, [message_id(pass, stop)], turn)
         .optional()?)
 }
+
 fn set_status(db: &Connection, mission: &str, status: Status, now: i64) -> Result<()> {
     db.execute(
         "UPDATE mission SET status = ?2, updated = ?3 WHERE id = ?1",
@@ -765,72 +694,10 @@ fn set_status(db: &Connection, mission: &str, status: Status, now: i64) -> Resul
     Ok(())
 }
 
-fn read_attempt(db: &Connection, id: i64) -> Result<Attempt> {
-    db.query_row(&format!("{ATTEMPT} WHERE id = ?1"), [id], attempt)
-        .optional()?
-        .ok_or_else(|| Error::NotFound(format!("Attempt {id}")))
-}
-
-fn attempt(r: &Row<'_>) -> rusqlite::Result<Attempt> {
-    Ok(Attempt {
-        id: r.get(0)?,
-        pass: r.get(1)?,
-        step: r.get(2)?,
-        number: r.get(3)?,
-        plan: r.get(4)?,
-        session: r.get(5)?,
-        effect: r.get(6)?,
-        state: untag(r, 7)?,
-        verdict: r.get(8)?,
-        summary: r.get(9)?,
-        evidence: json(r, 10)?,
-        started: r.get(11)?,
-        ended: r.get(12)?,
-        artifact: match r.get::<_, Option<String>>(13)? {
-            Some(_) => Some(json(r, 13)?),
-            None => None,
-        },
-    })
-}
-
-fn turn(r: &Row<'_>) -> rusqlite::Result<Turn> {
-    Ok(Turn {
-        message: r.get(0)?,
-        pass: r.get(1)?,
-        session: r.get(2)?,
-        text: r.get(3)?,
-        sent: r.get(4)?,
-    })
-}
-
 fn new_id(db: &Connection, prefix: &str) -> Result<String> {
     Ok(db.query_row(
         "SELECT ?1 || '_' || lower(hex(randomblob(12)))",
         [prefix],
         |r| r.get(0),
     )?)
-}
-
-/// Unit enum variants are stored as their bare serde name, readable in SQL.
-fn tag<T: Serialize>(value: &T) -> Result<String> {
-    Ok(serde_json::to_string(value)?.trim_matches('"').to_owned())
-}
-
-fn untag<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {
-    serde_json::from_value(Value::String(r.get(column)?)).map_err(|e| invalid(column, e))
-}
-
-fn untag_option<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<T>> {
-    match r.get::<_, Option<String>>(column)? {
-        Some(_) => untag(r, column).map(Some),
-        None => Ok(None),
-    }
-}
-
-fn json<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<T> {
-    serde_json::from_str(&r.get::<_, String>(column)?).map_err(|e| invalid(column, e))
-}
-
-fn invalid(column: usize, error: serde_json::Error) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))
 }

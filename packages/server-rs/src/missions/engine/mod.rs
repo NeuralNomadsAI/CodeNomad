@@ -27,7 +27,13 @@ use tokio_util::sync::CancellationToken;
 use axum::http::StatusCode as Status;
 
 use crate::{
-    App, Error, Shared, auth::Principal, error, host::log_file, opencode_wire::Endpoint, shared::panic_guard::Lock,
+    App, Error, Shared,
+    auth::Principal,
+    error,
+    host::log_file,
+    mission_files::{FILE, present, switched_on},
+    opencode_wire::Endpoint,
+    shared::panic_guard::Lock,
 };
 use link::Links;
 use observe::Unread;
@@ -35,9 +41,6 @@ use observe::Unread;
 /// One lock for the engine, the tools of the agents and the application: a decision and its change are one step.
 pub type Record = Arc<Lock<Store>>;
 
-const FILE: &str = "missions.sqlite";
-/// Present while the user switched Missions off: nothing is sent or launched, and agents lose the tools.
-const OFF: &str = "missions.off";
 const TICK: Duration = Duration::from_secs(3);
 /// After a failed read or delivery. The saved turn waits.
 const RETRY: Duration = Duration::from_secs(30);
@@ -128,23 +131,6 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
             _ = tokio::time::sleep(TICK) => {}
         }
     }
-}
-
-/// This server runs the Missions, even while their record is not open yet.
-pub(crate) fn present(app: &App) -> bool {
-    app.data.join(FILE).exists()
-}
-
-pub(crate) fn switched_on(app: &App) -> bool {
-    !app.data.join(OFF).exists()
-}
-
-pub(crate) fn switch(app: &App, on: bool) -> std::io::Result<()> {
-    let off = app.data.join(OFF);
-    if !on {
-        return std::fs::File::create(off).map(drop);
-    }
-    std::fs::remove_file(off).or_else(|err| if err.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(err) })
 }
 
 /// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.

@@ -13,11 +13,12 @@ use codenomad_missions::Store;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::{FILE, now};
+use super::now;
 use crate::{
     App, Shared,
     bundled_plugins::lifecycle,
     fs_util::{node_path::Style, private_io::write_private},
+    mission_files::{self, FILE},
     missions::v3_rpc,
     opencode_wire::{Endpoint, read_json},
     plugin_controls::matches_selector,
@@ -61,7 +62,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     if other && Path::new(&taken).join(FILE).exists() {
         // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
         lifecycle::retire_missions(app, endpoint).await?;
-        super::switch(app, false).map_err(|err| err.to_string())?;
+        mission_files::switch(app, false).map_err(|err| err.to_string())?;
         let data = app.data.clone();
         blocking(move || save(&data, &[], &HashSet::new())).await?;
         crate::host::log_file::info("missions", &format!("The Missions of this OpenCode run in {taken}"));
@@ -120,7 +121,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         found.push((home.clone(), switched_off(app, endpoint, home).await?));
     }
     let on = !global || found.iter().any(|(_, off)| !off.here);
-    super::switch(app, on).map_err(|err| err.to_string())?;
+    mission_files::switch(app, on).map_err(|err| err.to_string())?;
     // Off everywhere, so is this engine: only a project with its own rule keeps its Missions paused after that.
     let off = found.into_iter().filter(|(_, off)| if on { off.here } else { off.project }).map(|(home, _)| home);
     let off: HashSet<String> = off.collect();
