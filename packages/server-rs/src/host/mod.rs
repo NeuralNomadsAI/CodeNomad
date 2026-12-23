@@ -62,8 +62,6 @@ pub struct Launch {
     pub ui: ui::Source,
     pub serve: bool,
     pub remote_control: bool,
-    /// `--allow-local-shutdown`: enables loopback human-authenticated `POST /api/host/shutdown`.
-    pub allow_local_shutdown: bool,
     /// `--desktop-daemon`: autonomous single-instance profile daemon (`server.lock` + `runtime.json`).
     pub desktop_daemon: bool,
     /// `--start-opencode-on-boot`: start/acquire OpenCode at server boot without waiting for a workspace.

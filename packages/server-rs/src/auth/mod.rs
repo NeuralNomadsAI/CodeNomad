@@ -80,7 +80,7 @@ pub use crate::auth_types::{
     AUTHORITY_HEADERS, DEFAULT_COOKIE, DEFAULT_USERNAME, Principal, Settings, cookies, found, unauthorized,
     unauthorized_before_dispatch,
 };
-pub use attach::{SHUTDOWN_PATH, Token, login_page, token, token_page};
+pub use attach::{Token, login_page, token, token_page};
 const TOKEN_TTL: Duration = Duration::from_secs(60);
 struct Session {
     born: Instant,
