@@ -384,6 +384,9 @@ fn screen_context_never_makes_the_model_speak_nor_cuts_gemini_off() {
     gemini.receive(speaking.as_object().unwrap(), &mut actions);
     gemini.context("two".into(), &mut actions);
     assert!(sent(&mut actions).is_empty(), "during a turn");
+    let quiet = json!({ "voiceActivity": { "type": "ACTIVITY_END" } });
+    gemini.receive(quiet.as_object().unwrap(), &mut actions);
+    assert!(sent(&mut actions).is_empty(), "before the answer");
     let done = json!({ "serverContent": { "turnComplete": true } });
     gemini.receive(done.as_object().unwrap(), &mut actions);
     assert_eq!(sent(&mut actions), [appended("two")]);
