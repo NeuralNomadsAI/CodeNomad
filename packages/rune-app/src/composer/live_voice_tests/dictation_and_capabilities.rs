@@ -1,12 +1,13 @@
 use codenomad_client::settings::speech::{VoiceConversationEngine, parse_speech_capabilities};
 use rune::{Env, Runtime};
+use rune_theme_codenomad::composer::VoiceHoldEvent;
 use serde_json::json;
 
 use crate::{
     composer::{live_voice::LivePhase, speech},
     platform::speech::{
-        DictationRoute, capture::mock_capture, live_audio, mock_dictation_route,
-        playback::mock_playback,
+        DictationRoute, SystemDictation, capture::mock_capture, live_audio, mock_dictation_route,
+        mock_system_dictation, playback::mock_playback,
     },
 };
 
@@ -35,6 +36,48 @@ fn dictation_routing_respects_hex_ready_hex_not_ready_and_preference_unavailable
             Some("voice.command.setupDictation")
         );
     }
+}
+
+#[test]
+fn the_system_engine_is_used_when_chosen_or_when_nothing_else_is_usable() {
+    let (mut s, _rx) = ready_state();
+    let _mic = mock_capture(true, None);
+    mock_system_dictation(SystemDictation::VoiceTyping);
+    let backend = s.composer.picker.backend().cloned().unwrap();
+    // Whether a click records for the transcription service, after `route` was chosen.
+    let mut press = |route, configured: bool| {
+        let _route = mock_dictation_route(route);
+        let caps = json!({
+            "available": true,
+            "configured": configured,
+            "provider": "openai",
+            "supportsStt": true,
+            "supportsTts": true,
+            "sttConfigured": configured,
+            "ttsConfigured": false,
+            "supportsStreamingTts": false
+        });
+        s.composer.voice.reset();
+        s.composer
+            .voice
+            .fixture_capabilities_for_backend(&backend, parse_speech_capabilities(&caps).unwrap());
+        let reason = speech::unavailable_reason(&s);
+        speech::hold_event_for_test(
+            &mut s,
+            VoiceHoldEvent::PointerDown,
+            &Default::default(),
+            false,
+        );
+        (reason, s.composer.voice.is_recording())
+    };
+
+    assert_eq!(press(DictationRoute::Unchosen, true), (None, true));
+    assert_eq!(press(DictationRoute::Unchosen, false), (None, false));
+    assert_eq!(press(DictationRoute::System, true), (None, false));
+    assert_eq!(
+        press(DictationRoute::Api, false),
+        (Some("voice.command.setupDictation"), false)
+    );
 }
 
 #[test]

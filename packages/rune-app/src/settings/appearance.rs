@@ -112,6 +112,11 @@ pub(crate) fn app_locale(s: &State) -> &'static str {
     s.settings.app_locale()
 }
 
+/// The locale the user chose, `None` while the app follows the system's.
+pub(crate) fn selected_locale(s: &State) -> Option<&'static str> {
+    s.settings.shared.borrow().locale()
+}
+
 pub(crate) fn app_dark(s: &State) -> bool {
     s.settings.shared.borrow().resolved_dark()
 }

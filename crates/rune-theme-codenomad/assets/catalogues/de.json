@@ -3316,6 +3316,7 @@
   "settings.speech.device.retry": "Erneut prüfen",
   "settings.speech.device.starting": "Hex wird vorbereitet…",
   "settings.speech.device.stopping": "Hex-Aktivierung wird beendet…",
+  "settings.speech.device.system": "System",
   "settings.speech.device.verifying": "Hex wird überprüft…",
   "settings.speech.playbackMode.buffered": "Gepuffert",
   "settings.speech.playbackMode.streaming": "Streaming",

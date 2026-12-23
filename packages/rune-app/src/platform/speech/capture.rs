@@ -13,7 +13,10 @@ mod pcm;
 pub(crate) mod unix;
 
 #[cfg(all(target_os = "android", not(test)))]
-use android::{available as platform_microphone_available, start as platform_start_capture};
+use android::{
+    available as platform_microphone_available, recognize as platform_start_recognition,
+    recognizer_available as platform_recognizer_available, start as platform_start_capture,
+};
 #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 use apple::{available as platform_microphone_available, start as platform_start_capture};
 #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
@@ -42,6 +45,8 @@ pub enum CaptureError {
 pub enum CaptureEvent {
     Started,
     Finished(Result<RecordedAudio, CaptureError>),
+    /// What the device's own recognizer heard, see [`start_recognition`].
+    Heard(String),
 }
 
 pub struct CaptureHandle {
@@ -137,6 +142,29 @@ pub fn microphone_available() -> bool {
     }
     #[cfg(not(test))]
     platform_microphone_available()
+}
+
+/// Whether the device can turn speech into text by itself (Android's on-device recognizer).
+pub fn recognizer_available() -> bool {
+    #[cfg(all(target_os = "android", not(test)))]
+    return platform_recognizer_available();
+    #[cfg(not(all(target_os = "android", not(test))))]
+    false
+}
+
+/// Listens with the device's recognizer, which owns the microphone and ends on
+/// [`CaptureEvent::Heard`]. `language` is `None` to follow the system.
+pub fn start_recognition(
+    language: Option<&'static str>,
+    wake: Wake,
+) -> Result<CaptureHandle, CaptureError> {
+    #[cfg(all(target_os = "android", not(test)))]
+    return platform_start_recognition(language, wake);
+    #[cfg(not(all(target_os = "android", not(test))))]
+    {
+        let _ = (language, wake);
+        Err(CaptureError::Unavailable)
+    }
 }
 
 /// Maximum raw 16 kHz mono S16LE PCM payload accepted by local Hex (120 s).

@@ -3318,6 +3318,7 @@
   "settings.speech.device.retry": "בדיקה חוזרת",
   "settings.speech.device.starting": "מכין את Hex…",
   "settings.speech.device.stopping": "עוצר את הפעלת Hex…",
+  "settings.speech.device.system": "מערכת",
   "settings.speech.device.verifying": "מאמת את Hex…",
   "settings.speech.playbackMode.buffered": "באפר מלא",
   "settings.speech.playbackMode.streaming": "סטרימינג",

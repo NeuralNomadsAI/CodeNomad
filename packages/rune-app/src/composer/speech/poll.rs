@@ -9,6 +9,7 @@ use rune::Tx;
 use super::{
     CapState, DictationState, Mode, PendingCap, RecoveredTranscript,
     dictation::drain_capture_events, guard::DictationScope, recovery::try_insert_transcript,
+    voice_typing,
 };
 use crate::{State, platform};
 
@@ -125,6 +126,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     changed |= drain_capture_events(s, &current_scope);
+    changed |= voice_typing::poll(s, tx);
 
     let mut completed_transcription: Option<Result<String, &'static str>> = None;
     let mut transcription_stale = false;

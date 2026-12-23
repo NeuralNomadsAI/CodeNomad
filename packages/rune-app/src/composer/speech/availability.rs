@@ -1,7 +1,13 @@
 use codenomad_client::settings::speech::SpeechCapabilities;
 
 use super::CapState;
-use crate::{State, platform};
+use crate::{
+    State,
+    platform::{
+        self,
+        speech::{DictationRoute, SystemDictation},
+    },
+};
 
 pub(in crate::composer) fn capabilities_failed(s: &State) -> bool {
     matches!(
@@ -44,6 +50,25 @@ fn secure_context() -> bool {
     true
 }
 
+/// The device's own speech input, when the next press uses it: the chosen one, or the stand-in
+/// for a transcription service the server does not have while no engine was chosen.
+pub(super) fn system_engine(s: &State) -> Option<SystemDictation> {
+    let used = match platform::speech::dictation_route() {
+        DictationRoute::System => true,
+        DictationRoute::Unchosen => match &s.composer.voice.state {
+            CapState::Unsupported => true,
+            CapState::Loaded(caps) => !transcribes(caps),
+            CapState::Idle | CapState::Loading | CapState::Error => false,
+        },
+        _ => false,
+    };
+    used.then(platform::speech::system_dictation).flatten()
+}
+
+fn transcribes(caps: &SpeechCapabilities) -> bool {
+    caps.available && caps.stt_configured && caps.supports_stt
+}
+
 /// Honest unavailability reason matching `usePromptVoiceInput.ts` order.
 /// Returns `None` when dictation is ready to start (or already active).
 /// When local Hex is selected (or the preference file cannot be read), this NEVER
@@ -76,7 +101,15 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
         | platform::speech::DictationRoute::PreferenceUnavailable => {
             return Some("voice.command.setupDictation");
         }
-        platform::speech::DictationRoute::Api => {}
+        DictationRoute::System => {
+            return platform::speech::system_dictation()
+                .is_none()
+                .then_some("voice.command.setupDictation");
+        }
+        DictationRoute::Unchosen | DictationRoute::Api => {}
+    }
+    if system_engine(s).is_some() {
+        return None;
     }
     match &s.composer.voice.state {
         CapState::Idle | CapState::Loading => Some(if s.composer.picker.backend().is_some() {
@@ -87,7 +120,7 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
         CapState::Error => Some("voice.command.capabilitiesError"),
         CapState::Unsupported => Some("voice.command.setupDictation"),
         CapState::Loaded(caps) => {
-            if !caps.available || !caps.stt_configured || !caps.supports_stt {
+            if !transcribes(caps) {
                 Some("voice.command.setupDictation")
             } else if !secure_context() {
                 Some("voice.command.secureContext")

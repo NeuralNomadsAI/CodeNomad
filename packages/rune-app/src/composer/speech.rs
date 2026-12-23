@@ -6,6 +6,7 @@ mod guard;
 mod poll;
 mod recovery;
 mod view;
+mod voice_typing;
 
 pub(super) use availability::capabilities_failed;
 pub(crate) use availability::{dictation_opens_settings, loaded_capabilities, unavailable_reason};
@@ -113,6 +114,7 @@ pub(crate) struct Voice {
     refresh: bool,
     dictation: DictationState,
     hold: Option<VoiceHold>,
+    typing: Option<voice_typing::Request>,
     recovered: Option<RecoveredTranscript>,
     error_key: Option<&'static str>,
     error_occurrence: Rc<()>,
@@ -164,6 +166,7 @@ impl Voice {
 
     pub(crate) fn cancel_dictation(&mut self) -> bool {
         self.hold = None;
+        self.typing = None;
         match std::mem::replace(&mut self.dictation, DictationState::Idle) {
             DictationState::Idle => false,
             DictationState::Recording { mut handle, .. } => {

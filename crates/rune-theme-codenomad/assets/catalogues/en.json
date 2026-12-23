@@ -3316,6 +3316,7 @@
   "settings.speech.device.retry": "Check again",
   "settings.speech.device.starting": "Preparing Hex…",
   "settings.speech.device.stopping": "Stopping Hex activation…",
+  "settings.speech.device.system": "System",
   "settings.speech.device.verifying": "Verifying Hex…",
   "settings.speech.playbackMode.buffered": "Buffered",
   "settings.speech.playbackMode.streaming": "Streaming",

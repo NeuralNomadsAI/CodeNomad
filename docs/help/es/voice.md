@@ -6,7 +6,7 @@ Usa las funciones de voz en escritorio, en navegadores compatibles o en las apli
 
 Abre **Configuración → Voz**. En escritorio se abre la ventana nativa de ajustes también para proyectos remotos guardados. En el navegador, los ajustes están en la vista principal y la captura por micrófono requiere un contexto seguro. Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
 
-1. En la ventana de escritorio **Configuración**, elige el [motor del dispositivo](#desktop-dictation) en **Dictado**. El navegador y las aplicaciones móviles usan la API.
+1. En la ventana de escritorio **Configuración**, o en la aplicación Android, elige el [motor del dispositivo](#desktop-dictation) en **Dictado**. El navegador y la aplicación para iPhone usan la API.
 2. Para el dictado por API y la reproducción, abre **Credenciales de API** desde cualquiera de las dos tarjetas. Introduce **Clave API** y, si hace falta, **URL base**, **Modelo de transcripción** y **Modelo de voz**. Para usar dos servicios, activa **Proveedores separados para entrada y salida**, rellena sus campos y pulsa **Guardar**.
 3. **Reproducción** muestra el **Proveedor**. Ajusta **Voz predeterminada**, **Modo de reproducción** y **Formato de salida** y pulsa **Guardar**.
 
@@ -38,14 +38,19 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
 2. En **Más acciones**, marca **Modo de dictado** (marcar cualquiera de los modos de voz cambia directamente a él y muestra su botón junto a **Más acciones**).
-3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Mantén pulsado el botón (o la barra espaciadora mientras el botón tenga el foco), habla y suelta para transcribir. Concede acceso al micrófono si se solicita. Cambiar de conversación o cerrar el cuadro de mensaje cancela el dictado.
+3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Mantén pulsado el botón (o la barra espaciadora mientras el botón tenga el foco), habla y suelta para transcribir. Concede acceso al micrófono si se solicita. Cambiar de conversación o cerrar el cuadro de mensaje cancela el dictado. Con **Sistema** en Windows, haz clic en el botón en lugar de mantenerlo pulsado.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
 Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.
 
-### Elegir un motor en el escritorio {#desktop-dictation}
+### Elegir un motor en este dispositivo {#desktop-dictation}
 
-En escritorio, abre **Configuración → Voz → Dictado** y configura **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos de este dispositivo. **Proveedor de API** usa los ajustes del servidor del proyecto conectado.
+En **Configuración → Voz → Dictado** de la aplicación de escritorio o Android, configura **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos de este dispositivo. **Proveedor de API** usa los ajustes del servidor del proyecto conectado. Mientras no elijas, el dictado usa el servicio de transcripción del servidor, o **Sistema** si no lo hay.
+
+**Sistema** es la entrada de voz del propio dispositivo, disponible en Windows y en teléfonos con Android 12 o posterior y reconocimiento de voz en el dispositivo.
+
+- **Windows:** haz clic en el micrófono del cuadro de mensaje. CodeNomad coloca el cursor en el cuadro y abre la escritura por voz de Windows (Windows + H), que muestra su propia barra, escribe allí el texto y gestiona la parada y el idioma. Usa el [reconocimiento de voz en línea](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): tu voz se envía a Microsoft.
+- **Android:** mantén pulsado el micrófono y suelta para obtener el texto. No hace falta clave de API y el audio se queda en el teléfono. Escucha en el idioma de la aplicación o, en su defecto, en el del sistema. Si el teléfono no tiene ese idioma, el dictado falla y, en Android 13 o posterior, se pide al teléfono que lo descargue; vuelve a intentarlo cuando esté instalado.
 
 - Si el motor guardado no está disponible, elige aquí **Hex (local)**, si se ofrece, o **Proveedor de API**. En los Mac Intel o con una versión anterior a macOS 15, usa **Proveedor de API**.
 - Voz muestra qué componentes faltan y el tamaño de descarga de cada uno y del total. Un clic en **Activar Hex** verifica y reutiliza los archivos compatibles, descarga lo que falta y selecciona Hex cuando está listo. Sigue el progreso en Voz. Puedes usar **Cancelar la activación de Hex** y, cuando aparezca, **Reanudar la activación de Hex**. Si falla o se cancela, se mantiene el motor anterior. Abrir Preferencias, seleccionar **Hex (local)** cuando ya está listo o dictar con él no inicia otra descarga.
@@ -90,7 +95,7 @@ También llega a tus otras conversaciones: pide el estado, la última respuesta 
 
 ## Flujo de datos y privacidad {#privacy}
 
-El dictado local conserva el audio en el dispositivo y no cambia al proveedor de API. Con **Proveedor de API**, el audio del micrófono pasa por el servidor de CodeNomad al endpoint de transcripción configurado. El texto seleccionado para síntesis viaja por ese servidor al endpoint TTS configurado; el audio devuelto se reproduce en el cliente. Las claves API permanecen en el servidor.
+**Hex (local)** conserva el audio en el dispositivo y no cambia al proveedor de API. Con **Sistema**, la escritura por voz de Windows envía tu voz al servicio en línea de Microsoft y CodeNomad no graba nada; en Android, el audio se queda en el teléfono. Con **Proveedor de API**, el audio del micrófono pasa por el servidor de CodeNomad al endpoint de transcripción configurado. El texto seleccionado para síntesis viaja por ese servidor al endpoint TTS configurado; el audio devuelto se reproduce en el cliente. Las claves API permanecen en el servidor.
 
 Con **Gemini Live** u **OpenAI Realtime**, Google u OpenAI recibe el audio del micrófono, el nombre del proyecto, la rama, el árbol de trabajo, el título y el estado de la sesión. El proveedor también puede recibir el texto de la última respuesta visible del agente y los errores recientes. El uso puede facturarse a tu cuenta con el proveedor elegido.
 

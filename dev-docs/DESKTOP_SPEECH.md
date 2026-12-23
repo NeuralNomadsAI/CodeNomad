@@ -4,11 +4,11 @@
 
 ## Authority and persistence
 
-- `DictationRoute` (`packages/rune-app/src/platform/speech/mod.rs`) resolves dictation to `Api`, `HexReady`, `HexNotReady`, or `PreferenceUnavailable` from `device-speech/choice.json` in the shared CodeNomad application data base (independent of profile, server config and window restoration).
-- API is the default when `choice.json` is absent and can be selected explicitly. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
+- `DictationRoute` (`packages/rune-app/src/platform/speech/mod.rs`) resolves dictation to `Unchosen`, `Api`, `System`, `HexReady`, `HexNotReady`, or `PreferenceUnavailable` from `device-speech/choice.json` in the CodeNomad application data base: the shared one on computers, the app's own on a phone (independent of profile, server config and window restoration).
+- An absent `choice.json` is `Unchosen`: dictation uses the server's transcription service, and the [system's speech input](#system-dictation) when the server has none. An installed Hex with no choice reads as `Api`. `api`, `hex` and `system` are explicit choices, each used as chosen. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
 - `packages/rune-app/src/settings/speech/device.rs` writes `device-speech/choice.json` atomically under `choices.lock` (15-second stale timeout) with optimistic revision checks. Selecting a verified Hex engine writes the choice without rerunning preparation.
-- When the cached desktop route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. A read before the first probe finishes yields `PreferenceUnavailable`. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
-- Desktop Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read resolves to API (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
+- When the cached route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. On a computer, a read before the first probe finishes yields `PreferenceUnavailable`; a phone reads its file on that first read. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
+- Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read is `api` or absent (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
 
 ## Where a late dictation result goes
 
@@ -73,11 +73,28 @@ endpoint untouched.
   - **macOS and iOS**: native capture in `capture/apple.rs` over the AudioToolbox queues of `core_audio.rs`, with permission checks in `core_audio/permission.rs`, bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Linux**: native capture in `capture/unix.rs` and `capture/unix/native.rs` (`--rune-microphone-worker` subprocess, falling back to `parec`, `pw-record`, or `arecord`), bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`). It requests 250 ms chunks and stops at 480 chunks (nominally 120 seconds) or the capture byte budget. The first chunk can exceed that budget; the transcription client enforces the 1 MiB limit on the serialized request before upload (`crates/codenomad-client/src/speech.rs`).
-  - **Android (`target_os = "android"`)**: native capture in `capture/android.rs`, always through the API route (`dictation_route()`), and playback of WAV replies through `AudioTrack`.
+  - **Android (`target_os = "android"`)**: native capture in `capture/android.rs`, and playback of WAV replies through `AudioTrack`.
+
+## System dictation
+
+`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers **System** only where it names one. `system_engine` in [`composer/speech/availability.rs`](../packages/rune-app/src/composer/speech/availability.rs) uses it when `system` is chosen, or while nothing is chosen and the server's capabilities are `Unsupported` or report no transcription; while capabilities are loading or unreadable, the microphone waits.
+
+### Windows voice typing
+
+- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) acts on the release of a click or of Enter or Space. It focuses the composer, waits for a later frame in which the field has the focus, then sends Win+H once. From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
+- [`open_voice_typing`](../crates/codenomad-host-process/src/voice_typing.rs) sends the four key events in one `SendInput` call. While Shift, Ctrl, Alt or a Windows key is held, or another application is in front, it sends nothing; the request is dropped after two seconds.
+- Voice typing is Microsoft's [online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): the voice leaves the device.
+
+### Android recognizer
+
+- [`VoiceRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/VoiceRecognizer.kt) creates only `createOnDeviceSpeechRecognizer` (API 31+). Never add a fallback to `createSpeechRecognizer`: it may send audio to a third party. The manifest's `<queries>` entry for `android.speech.RecognitionService` makes the service visible.
+- The recognizer owns the microphone. It ends at each pause, so it listens again until the button is released, and stops after `MAX_RECORDING_SECONDS`.
+- [`platform/speech/android/recognition.rs`](../packages/rune-app/src/platform/speech/android/recognition.rs) polls it through `VoiceAudio`, which delegates to `VoiceRecognizer`. The capture ends on `CaptureEvent::Heard`, and the words follow a transcription's path to the draft, without partial text.
+- The language is the app's selected locale, else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
 
 ## Remote-server windows
 
-- A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
+- A desktop window connected to a remote server, and a phone, use their own `device-speech/choice.json`: the engine belongs to the device, never to the server. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
 - Browser clients use the server's manual API dictation path.
 
 ## Speak message works but Classic stays silent

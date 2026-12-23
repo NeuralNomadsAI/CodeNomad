@@ -3314,6 +3314,7 @@
   "settings.speech.device.retry": "再確認",
   "settings.speech.device.starting": "Hex を準備中…",
   "settings.speech.device.stopping": "Hex の有効化を停止中…",
+  "settings.speech.device.system": "システム",
   "settings.speech.device.verifying": "Hex を検証中…",
   "settings.speech.playbackMode.buffered": "バッファ再生",
   "settings.speech.playbackMode.streaming": "ストリーミング",

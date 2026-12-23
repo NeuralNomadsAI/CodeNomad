@@ -3316,6 +3316,7 @@
   "settings.speech.device.retry": "फेरि जाँच्नुहोस्",
   "settings.speech.device.starting": "Hex तयार हुँदैछ…",
   "settings.speech.device.stopping": "Hex सक्रिय गर्ने काम रोकिन्दैछ…",
+  "settings.speech.device.system": "प्रणाली",
   "settings.speech.device.verifying": "Hex प्रमाणित हुँदैछ…",
   "settings.speech.playbackMode.buffered": "बफर्ड",
   "settings.speech.playbackMode.streaming": "स्ट्रिमिङ",

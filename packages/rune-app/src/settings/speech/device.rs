@@ -30,6 +30,7 @@ pub(super) use platform::speech::hex::manifest::desktop_user_data_base as user_d
 pub(in crate::settings) enum DeviceEngine {
     Api,
     Hex,
+    System,
 }
 
 impl Default for DeviceEngine {
@@ -44,6 +45,7 @@ impl DeviceEngine {
         match self {
             Self::Api => "api",
             Self::Hex => "hex",
+            Self::System => "system",
         }
     }
 
@@ -52,6 +54,7 @@ impl DeviceEngine {
         match raw {
             "api" => Some(Self::Api),
             "hex" => Some(Self::Hex),
+            "system" => Some(Self::System),
             _ => None,
         }
     }
@@ -79,6 +82,8 @@ pub(in crate::settings) struct DeviceSpeech {
     pub(super) read_failed: bool,
     pub(super) selecting: bool,
     pub(super) engine: DeviceEngine,
+    /// No choice is stored: `engine` is only the default.
+    pub(super) unchosen: bool,
     #[cfg(not(target_arch = "wasm32"))]
     revision: String,
     pub(super) hex_ready: bool,
@@ -107,6 +112,7 @@ impl Clone for DeviceSpeech {
             read_failed: self.read_failed,
             selecting: false,
             engine: self.engine,
+            unchosen: self.unchosen,
             #[cfg(not(target_arch = "wasm32"))]
             revision: self.revision.clone(),
             hex_ready: self.hex_ready,
@@ -144,8 +150,9 @@ impl DeviceSpeech {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn can_select(&self, engine: DeviceEngine) -> bool {
         self.can_change()
-            && (self.read_failed || self.engine != engine)
+            && (self.read_failed || self.unchosen || self.engine != engine)
             && (engine != DeviceEngine::Hex || self.hex_ready)
+            && (engine != DeviceEngine::System || platform::speech::system_dictation().is_some())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -156,6 +163,8 @@ impl DeviceSpeech {
             self.engine = engine;
         }
         self.revision = pref.map(|p| p.revision).unwrap_or_default();
+        // Only a missing file reads without a revision.
+        self.unchosen = !self.read_failed && self.revision.is_empty();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -192,7 +201,9 @@ impl DeviceSpeech {
             DictationRoute::PreferenceUnavailable
         } else {
             match self.engine {
+                DeviceEngine::Api if self.unchosen && !self.hex_ready => DictationRoute::Unchosen,
                 DeviceEngine::Api => DictationRoute::Api,
+                DeviceEngine::System => DictationRoute::System,
                 DeviceEngine::Hex if self.hex_ready => DictationRoute::HexReady,
                 DeviceEngine::Hex => DictationRoute::HexNotReady,
             }

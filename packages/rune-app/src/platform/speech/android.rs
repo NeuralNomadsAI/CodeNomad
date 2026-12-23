@@ -15,6 +15,8 @@ use codenomad_desktop_webview::android_jni::{
 
 use super::{CaptureError, live_audio::OutputStreamCmd};
 
+pub(super) mod recognition;
+
 /// The process-wide `VoiceAudio` object, attached once and never released.
 struct Host {
     vm: *mut JavaVM,
@@ -107,6 +109,19 @@ impl Device {
         self.call(name, c"()I", &[])
     }
 
+    /// Waits for the user's answer about the microphone; `false` once `go_on` stops the wait.
+    fn permitted(&self, mut go_on: impl FnMut() -> bool) -> Result<bool, CaptureError> {
+        self.ask(c"askPermission")?;
+        while go_on() {
+            match self.ask(c"permission")? {
+                0 => std::thread::sleep(Duration::from_millis(50)),
+                1 => return Ok(true),
+                _ => return Err(CaptureError::PermissionDenied),
+            }
+        }
+        Ok(false)
+    }
+
     /// Lends `len` bytes at `pcm` to a method and returns how many it used.
     ///
     /// # Safety
@@ -170,16 +185,8 @@ pub(super) fn stream_input(
     mut on_chunk: impl FnMut(&[u8]) -> bool,
 ) -> Result<(), CaptureError> {
     with_device(|device| {
-        device.ask(c"askPermission")?;
-        loop {
-            if !on_chunk(&[]) {
-                return Ok(());
-            }
-            match device.ask(c"permission")? {
-                0 => std::thread::sleep(Duration::from_millis(50)),
-                1 => break,
-                _ => return Err(CaptureError::PermissionDenied),
-            }
+        if !device.permitted(|| on_chunk(&[]))? {
+            return Ok(());
         }
         let _microphone = device.open(
             &MICROPHONE,

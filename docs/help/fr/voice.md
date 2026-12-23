@@ -6,7 +6,7 @@ Les fonctions vocales sont disponibles sur ordinateur, dans les navigateurs comp
 
 Ouvrez **Paramètres → Voix**. Sur ordinateur, la fenêtre de paramètres native s’ouvre aussi pour un projet distant enregistré. Dans le navigateur, les paramètres sont dans la vue principale et le microphone exige un contexte sécurisé. Les cartes **Dictée**, **Lecture** et **Conversation** affichent leur état.
 
-1. Dans la fenêtre de bureau **Paramètres**, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur et les applications mobiles utilisent l’API.
+1. Dans la fenêtre de bureau **Paramètres**, ou dans l’application Android, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur et l’application iPhone utilisent l’API.
 2. Pour la dictée par API et la lecture, ouvrez **Identifiants API** depuis l’une des deux cartes. Renseignez **Clé API** et, si besoin, **URL de base**, **Modèle de transcription** et **Modèle vocal**. Pour utiliser deux services, activez **Fournisseurs séparés pour l'entrée et la sortie**, remplissez leurs champs et cliquez sur **Enregistrer**.
 3. **Lecture** indique le **Fournisseur**. Réglez **Voix par défaut**, **Mode de lecture** et **Format de sortie**, puis cliquez sur **Enregistrer**.
 
@@ -38,14 +38,19 @@ Le test de lecture utilise immédiatement le mode et le format sélectionnés, m
 
 1. Gardez **Saisie vocale du prompt** activée dans **Voix** (elle l’est par défaut).
 2. Dans **Plus d'actions**, cochez **Mode dictée** (cocher l’un des modes vocaux y bascule directement et affiche son bouton à côté de **Plus d'actions**).
-3. Utilisez le même micro de la zone de saisie, à côté de **Plus d'actions**, pour les projets locaux et les projets distants enregistrés. Maintenez le bouton enfoncé (ou maintenez Espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez l’accès au micro si demandé. Changer de conversation ou fermer la zone de saisie annule la dictée.
+3. Utilisez le même micro de la zone de saisie, à côté de **Plus d'actions**, pour les projets locaux et les projets distants enregistrés. Maintenez le bouton enfoncé (ou maintenez Espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez l’accès au micro si demandé. Changer de conversation ou fermer la zone de saisie annule la dictée. Avec **Système** sous Windows, cliquez sur le bouton au lieu de le maintenir.
 4. Relisez le texte. Il remplace la sélection d’origine si le brouillon et la sélection n’ont pas changé ; sinon, choisissez **Insérer la transcription** en mode normal ou **Ignorer la transcription** avant de dicter de nouveau. La dictée n’envoie jamais le brouillon.
 
 Les enregistrements locaux Hex s’arrêtent à 120 secondes. Les enregistrements API s’arrêtent automatiquement à la limite de taille de requête (environ 49 secondes pour la capture WAV sur ordinateur, ou jusqu’à 120 secondes dans la limite de taille du navigateur) et sont transcrits automatiquement.
 
-### Choisir un moteur sur ordinateur {#desktop-dictation}
+### Choisir un moteur sur cet appareil {#desktop-dictation}
 
-Sur ordinateur, ouvrez **Paramètres → Voix → Dictée** et réglez **Moteur de dictée sur cet appareil**. Le choix s’applique à tous les projets de cet appareil. **Fournisseur API** utilise les réglages du serveur du projet connecté.
+Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Android, réglez **Moteur de dictée sur cet appareil**. Le choix s’applique à tous les projets de cet appareil. **Fournisseur API** utilise les réglages du serveur du projet connecté. Tant que vous n’avez rien choisi, la dictée utilise le service de transcription du serveur, ou **Système** s’il n’y en a pas.
+
+**Système** est la saisie vocale de l’appareil, proposée sous Windows et sur les téléphones sous Android 12 ou plus récent dotés d’une reconnaissance vocale sur l’appareil.
+
+- **Windows :** cliquez sur le micro de la zone de saisie. CodeNomad y place le curseur et ouvre la saisie vocale de Windows (Windows + H), qui affiche sa propre barre, écrit le texte et gère l’arrêt et la langue. Elle utilise la [reconnaissance vocale en ligne](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f) : votre voix est envoyée à Microsoft.
+- **Android :** maintenez le micro et relâchez pour obtenir le texte. Aucune clé API n’est nécessaire et l’audio reste sur le téléphone. Il écoute dans la langue de l’application, sinon dans celle du système. Si le téléphone n’a pas cette langue, la dictée échoue et, sous Android 13 ou plus récent, son téléchargement est demandé au téléphone ; réessayez une fois la langue installée.
 
 - Si le moteur enregistré est indisponible, choisissez ici **Hex (local)** s’il est proposé, ou **Fournisseur API**. Sur un Mac Intel ou sous macOS antérieur à la version 15, utilisez **Fournisseur API**.
 - Voix indique ce qui manque à Hex, le volume à télécharger pour chaque composant et le total. Un clic sur **Activer Hex** vérifie et réutilise les fichiers compatibles, télécharge ce qui manque, puis sélectionne Hex dès qu’il est prêt. Suivez la progression dans Voix ; utilisez **Annuler l’activation de Hex** pour arrêter et **Reprendre l’activation de Hex** lorsque l’action est proposée. En cas d’échec ou d’annulation, le moteur précédent reste sélectionné. Rouvrir les préférences, sélectionner **Hex (local)** déjà prêt ou dicter avec ne déclenche aucun téléchargement.
@@ -90,7 +95,7 @@ Il atteint aussi vos autres conversations : demandez un état, la dernière rép
 
 ## Flux de données et confidentialité {#privacy}
 
-La dictée locale garde l’audio sur l’appareil et ne bascule jamais vers l’API. Avec **Fournisseur API**, l’audio du microphone passe par le serveur CodeNomad jusqu’au point d’accès de transcription configuré. Le texte sélectionné pour synthèse passe par ce backend vers le point d’accès TTS configuré ; l’audio reçu est lu sur le client. Les clés API restent côté serveur et ne sont pas renvoyées comme valeurs enregistrées au formulaire.
+**Hex (local)** garde l’audio sur l’appareil et ne bascule jamais vers l’API. Avec **Système**, la saisie vocale de Windows envoie votre voix au service en ligne de Microsoft et CodeNomad n’enregistre rien ; sous Android, l’audio reste sur le téléphone. Avec **Fournisseur API**, l’audio du microphone passe par le serveur CodeNomad jusqu’au point d’accès de transcription configuré. Le texte sélectionné pour synthèse passe par ce backend vers le point d’accès TTS configuré ; l’audio reçu est lu sur le client. Les clés API restent côté serveur et ne sont pas renvoyées comme valeurs enregistrées au formulaire.
 
 Avec **Gemini Live** ou **OpenAI Realtime**, Google ou OpenAI reçoit l’audio du microphone, le nom du projet, la branche, l’arbre de travail, ainsi que le titre et l’état de la session. Le fournisseur peut aussi recevoir le texte de la dernière réponse visible de l’agent et les erreurs récentes. L’utilisation peut être facturée sur votre compte auprès du fournisseur choisi.
 
