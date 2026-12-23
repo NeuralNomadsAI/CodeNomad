@@ -2,11 +2,16 @@
 //! `packages/opencode-plugins/src/opencode/session-pruning/user-files.ts` and
 //! `user-file-reference.ts`.
 use super::{
-    media::{BlobStorage, MediaError, OwnedBlobOutcome, check_and_normalize_json, owned_media_blob_size, ref_hash},
+    media::{
+        BlobSource, BlobStorage, DiskBlobRead, MediaError, OwnedBlobOutcome, check_and_normalize_json,
+        owned_media_blob, read_disk_blob, ref_hash,
+    },
+    project::ReadError,
+    storage::BEFORE_REVERT,
     window_rows::{BoundedJsonError, parse_bounded_value},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::ValueRef};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -16,6 +21,17 @@ pub(super) const USER_MESSAGE_INPUT: i64 = 44 * 1024 * 1024;
 pub(super) const USER_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const USER_FILE_COUNT: i64 = 128;
 pub(super) const USER_FILE_BASE64: usize = (USER_FILE_BYTES as usize).div_ceil(3) * 4;
+
+/// One row per entry of the user message's `files`. Fields are read by path: every `f.value`
+/// reference would render the whole file, payload included, again.
+const USER_FILES_SQL: &str = "SELECT f.type AS kind, substr(json_extract(m.data,f.fullkey||'.name'),1,1024) AS name, \
+       substr(json_extract(m.data,f.fullkey||'.mime'),1,256) AS mime, \
+       substr(json_extract(m.data,f.fullkey||'.uri'),1,71) AS uri, \
+       substr(json_extract(m.data,f.fullkey||'.source.type'),1,16) AS source, \
+       json_extract(m.data,f.fullkey||'.data') AS inline \
+     FROM session_message m, json_each(\
+       CASE WHEN octet_length(m.data)<=? AND json_type(m.data,'$.files')='array' THEN m.data END,'$.files'\
+     ) f WHERE m.session_id=? AND m.id=? AND m.type='user'";
 
 fn sha256_hex_digest(digest: impl AsRef<[u8]>) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -172,17 +188,7 @@ pub(super) fn project_stored_user_files(
     }
 
     // Limit: SQLite's json_each materializes m.data (up to USER_MESSAGE_INPUT) inside SQLite's C heap during this scan.
-    // Fields are read by path: every `f.value` reference would render the whole file, payload included, again.
-    let mut stmt = match conn.prepare(
-        "SELECT f.type AS kind, substr(json_extract(m.data,f.fullkey||'.name'),1,1024) AS name, \
-           substr(json_extract(m.data,f.fullkey||'.mime'),1,256) AS mime, \
-           substr(json_extract(m.data,f.fullkey||'.uri'),1,71) AS uri, \
-           substr(json_extract(m.data,f.fullkey||'.source.type'),1,16) AS source, \
-           json_extract(m.data,f.fullkey||'.data') AS inline \
-         FROM session_message m, json_each(\
-           CASE WHEN octet_length(m.data)<=? AND json_type(m.data,'$.files')='array' THEN m.data END,'$.files'\
-         ) f WHERE m.session_id=? AND m.id=? AND m.type='user'",
-    ) {
+    let mut stmt = match conn.prepare(USER_FILES_SQL) {
         Ok(s) => s,
         Err(_) => {
             return if cancelled() {
@@ -257,8 +263,8 @@ pub(super) fn project_stored_user_files(
                 }
             }
             let storage = blob_storage.as_ref().expect("initialized above");
-            match owned_media_blob_size(conn, storage, session_id, message_id, h, cancelled) {
-                OwnedBlobOutcome::Found(sz) if sz <= USER_FILE_BYTES => Some(h.to_owned()),
+            match owned_media_blob(conn, storage, session_id, message_id, h, cancelled) {
+                OwnedBlobOutcome::Found(blob) if blob.size() <= USER_FILE_BYTES => Some(h.to_owned()),
                 OwnedBlobOutcome::Found(_) | OwnedBlobOutcome::Missing => None,
                 OwnedBlobOutcome::Cancelled => return UserFilesProjection::Cancelled,
                 OwnedBlobOutcome::Fallback(c) => return UserFilesProjection::Fallback(c),
@@ -281,4 +287,131 @@ pub(super) fn project_stored_user_files(
     }
     data.insert("files".into(), Value::Array(files));
     UserFilesProjection::Ok { data, float_count, dom_used }
+}
+
+fn column<'r>(row: &'r Row<'_>, at: usize) -> Result<Option<&'r str>, ReadError> {
+    row.get_ref(at).map_err(|_| "user_files_col").and_then(opt_text).map_err(ReadError::Fallback)
+}
+
+enum LinkedBlob {
+    Bytes(Vec<u8>),
+    TooLarge,
+    Missing,
+}
+
+/// The bytes of the blob `message_id` owns under `hash`, from disk or else the legacy table.
+fn linked_blob(
+    conn: &Connection,
+    blobs_dir: Option<&Path>,
+    session_id: &str,
+    message_id: &str,
+    hash: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<LinkedBlob, ReadError> {
+    let storage = BlobStorage::inspect(conn, blobs_dir, cancelled).map_err(|error| match error {
+        MediaError::Cancelled => ReadError::Cancelled,
+        MediaError::Fallback(cause) => ReadError::Fallback(cause),
+    })?;
+    let blob = match owned_media_blob(conn, &storage, session_id, message_id, hash, cancelled) {
+        OwnedBlobOutcome::Found(blob) => blob,
+        OwnedBlobOutcome::Missing => return Ok(LinkedBlob::Missing),
+        OwnedBlobOutcome::Cancelled => return Err(ReadError::Cancelled),
+        OwnedBlobOutcome::Fallback(cause) => return Err(ReadError::Fallback(cause)),
+    };
+    if blob.size() > USER_FILE_BYTES {
+        return Ok(LinkedBlob::TooLarge);
+    }
+    match (blob, storage.blobs_dir.as_deref()) {
+        (BlobSource::Disk(_), Some(dir)) => match read_disk_blob(dir, hash, USER_FILE_BYTES) {
+            DiskBlobRead::Bytes(bytes) => Ok(LinkedBlob::Bytes(bytes)),
+            DiskBlobRead::Missing => Err(ReadError::Fallback("blob_size_changed")),
+            DiskBlobRead::Fallback(cause) => Err(ReadError::Fallback(cause)),
+        },
+        (BlobSource::Disk(_), None) => Err(ReadError::Fallback("blobs_dir_unavailable")),
+        (BlobSource::Legacy(_), _) => conn
+            .query_row("SELECT data FROM blob WHERE hash=?", [hash], |row| row.get(0))
+            .map(LinkedBlob::Bytes)
+            .map_err(|_| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback("blob_legacy_read") }),
+    }
+}
+
+/// `readStoredUserFile` in `user-files.ts`: the plugin's answer for the file `input` names, among
+/// the messages the undo `boundary` leaves.
+pub(super) fn read_stored_user_file(
+    conn: &Connection,
+    blobs_dir: Option<&Path>,
+    input: &Value,
+    boundary: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value, ReadError> {
+    let failed = |cause| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
+    let field = |key: &str| input[key].as_str().ok_or(ReadError::Fallback("attachment_input"));
+    let (session_id, message_id, sha) = (field("sessionID")?, field("messageID")?, field("sha256")?);
+    let index = input["fileIndex"].as_i64().ok_or(ReadError::Fallback("attachment_input"))?;
+    let missing = || Ok(json!({ "status": "missing" }));
+    let too_large = || Ok(json!({ "status": "too_large" }));
+
+    if let Some(boundary) = boundary {
+        let sql = format!("SELECT 1 FROM session_message WHERE session_id=? AND id=?{BEFORE_REVERT}");
+        let kept = conn.query_row(&sql, params![session_id, message_id, boundary], |_| Ok(())).optional();
+        if kept.map_err(|_| failed("attachment_boundary"))?.is_none() {
+            return missing();
+        }
+    }
+    let mut stmt = conn.prepare(&format!("{USER_FILES_SQL} AND f.key=?")).map_err(|_| failed("attachment_prepare"))?;
+    let mut rows = stmt
+        .query(params![USER_MESSAGE_INPUT, session_id, message_id, index])
+        .map_err(|_| failed("attachment_query"))?;
+    let Some(row) = rows.next().map_err(|_| failed("attachment_step"))? else {
+        return missing();
+    };
+    if column(row, 0)? != Some("object") {
+        return missing();
+    }
+
+    let uri = column(row, 3)?.map(|uri| Value::String(uri.to_owned()));
+    let data = if let Some(hash) = ref_hash(uri.as_ref()) {
+        if hash != sha {
+            return missing();
+        }
+        let bytes = match linked_blob(conn, blobs_dir, session_id, message_id, hash, cancelled)? {
+            LinkedBlob::Bytes(bytes) => bytes,
+            LinkedBlob::TooLarge => return too_large(),
+            LinkedBlob::Missing => return missing(),
+        };
+        if sha256_hex_digest(Sha256::digest(&bytes)) != sha {
+            return missing();
+        }
+        STANDARD.encode(bytes)
+    } else {
+        if column(row, 4)? == Some("uri") {
+            return missing();
+        }
+        let Some(inline) = column(row, 5)? else {
+            return missing();
+        };
+        if inline.len() > USER_FILE_BASE64 {
+            // The plugin counts characters; only ASCII can be a stored file.
+            if !inline.is_ascii() {
+                return Err(ReadError::Fallback("attachment_inline_non_ascii"));
+            }
+            return too_large();
+        }
+        match hash_canonical_inline_user_file(inline, &mut Vec::new(), &mut String::new()) {
+            Some(digest) if digest == sha => inline.to_owned(),
+            Some(_) => return missing(),
+            // The plugin refuses the size before it looks at the encoding.
+            None if STANDARD.decode(inline).is_ok_and(|bytes| bytes.len() as u64 > USER_FILE_BYTES) => {
+                return too_large();
+            }
+            None => return missing(),
+        }
+    };
+    if input["confirm"] == true {
+        return Ok(json!({ "status": "current" }));
+    }
+    // Moved in: `json!` would copy the payload.
+    let mut answer = json!({ "status": "file" });
+    answer["data"] = Value::String(data);
+    Ok(answer)
 }
