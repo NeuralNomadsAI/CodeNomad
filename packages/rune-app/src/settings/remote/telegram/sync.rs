@@ -2,7 +2,11 @@
 use super::{
     Action, FlightStamp, Reply, TelegramBridge, error_key_for_action, error_key_for_config,
 };
-use crate::{backend::Backend, platform, settings::Preferences};
+use crate::{
+    backend::Backend,
+    platform,
+    settings::{Preferences, remote::bridge_common::can_read},
+};
 use codenomad_client::{
     bounded, direct,
     telegram::{self, TelegramStatus, UpdateConfigRequest},
@@ -293,12 +297,19 @@ impl TelegramBridge {
         }
         changed |= self.copy.poll();
         if let Some(backend) = backend
-            && (self.status_verified || self.hidden_unavailable || !self.busy())
             && !self.matches_backend(prefs, backend)
         {
-            self.on_unverified();
-            self.refresh(prefs, backend, wake);
-            changed = true;
+            let loaded = self.status_verified || self.hidden_unavailable;
+            if can_read(prefs, backend) {
+                if loaded || !self.busy() {
+                    self.on_unverified();
+                    self.refresh(prefs, backend, wake);
+                    changed = true;
+                }
+            } else if loaded {
+                self.on_unverified();
+                changed = true;
+            }
         }
         if prefs.take_telegram_dirty() && !self.hidden_unavailable {
             self.pending_refresh = true;
@@ -365,6 +376,7 @@ impl TelegramBridge {
             && !self.busy()
             && !self.hidden_unavailable
             && let Some(backend) = backend
+            && can_read(prefs, backend)
         {
             self.pending_refresh = false;
             self.start(prefs, backend, wake, Action::Refresh);

@@ -192,7 +192,12 @@ fn bridges_recover_from_a_failed_read_when_the_connection_is_verified_again() {
         let before = backend.client.drop_generation();
         assert!(backend.server_id().await.is_err());
         assert_ne!(before, backend.client.drop_generation());
+        pump_saved(&mut rt, "bridges wait for the connection", |s| {
+            !s.remote.telegram.busy() && !s.remote.discord.busy() && !s.remote.slack.busy()
+        })
+        .await;
         *phase.lock().unwrap() = Phase::Back;
+        backend.attest_server().await.unwrap();
         pump_saved(&mut rt, "bridges loaded again", |s| {
             s.remote.telegram.status_loaded()
                 && s.remote.discord.status_loaded()
