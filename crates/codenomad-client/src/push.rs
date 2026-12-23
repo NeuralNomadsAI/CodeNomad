@@ -84,6 +84,9 @@ pub struct PushRouteTarget {
     pub workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// The project folder of the conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 pub fn valid_route_token(token: &str) -> bool {

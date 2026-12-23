@@ -317,6 +317,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    if push_ready {
+        changed |= super::push_conversation::follow(s, tx);
+    }
+
     // 6. Start coalesced list fetch when dirty and idle, routed through `platform::reads`.
     if s.shell.direct.list_dirty
         && s.shell.direct.list_in_flight.is_none()

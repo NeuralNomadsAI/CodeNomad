@@ -40,7 +40,12 @@ struct SentPush {
     topic: Option<String>,
 }
 
-fn decrypt_push_for_test(body: &[u8], sub_priv: EphemeralPrivateKey, sub_pub: &[u8; 65], auth: &[u8; 16]) -> Value {
+pub(super) fn decrypt_push_for_test(
+    body: &[u8],
+    sub_priv: EphemeralPrivateKey,
+    sub_pub: &[u8; 65],
+    auth: &[u8; 16],
+) -> Value {
     let salt = &body[0..16];
     let as_pub = &body[21..86];
     let mut ct = body[86..].to_vec();
@@ -67,7 +72,7 @@ fn decrypt_push_for_test(body: &[u8], sub_priv: EphemeralPrivateKey, sub_pub: &[
     serde_json::from_slice(&plain[..plain.len() - 1]).unwrap()
 }
 
-fn gen_subscriber_keys() -> (EphemeralPrivateKey, [u8; 65], [u8; 16], String, String) {
+pub(super) fn gen_subscriber_keys() -> (EphemeralPrivateKey, [u8; 65], [u8; 16], String, String) {
     let rng = SystemRandom::new();
     let priv_key = EphemeralPrivateKey::generate(&ECDH_P256, &rng).unwrap();
     let pub_obj = priv_key.compute_public_key().unwrap();
@@ -79,6 +84,11 @@ fn gen_subscriber_keys() -> (EphemeralPrivateKey, [u8; 65], [u8; 16], String, St
 }
 
 fn test_app(skip_auth: bool) -> Shared {
+    test_app_at(skip_auth, "127.0.0.1:9".parse().unwrap())
+}
+
+/// `opencode` is where the server reads OpenCode.
+pub(super) fn test_app_at(skip_auth: bool, opencode: std::net::SocketAddr) -> Shared {
     let root = crate::shared::test_dir("web-push");
     let auth = auth::Auth::new(auth::Settings {
         username: "pascal".into(),
@@ -95,7 +105,7 @@ fn test_app(skip_auth: bool) -> Shared {
     let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
         root.join("config.yaml").to_str().unwrap(),
     ));
-    let native = Native::test_connection("127.0.0.1:9".parse().unwrap());
+    let native = Native::test_connection(opencode);
     Arc::new(App::new(
         auth,
         0,
@@ -220,6 +230,7 @@ async fn subscribe_encrypt_route_isolation_dedup_revocation_and_handled_suppress
         thread_id: Some("dth_abcdef0123456789".into()),
         workspace_id: None,
         session_id: Some("ses_1".into()),
+        directory: None,
     };
     let topic = transport::topic_header("direct:dth_abcdef0123456789");
     routes::dispatch_alert(
@@ -450,6 +461,7 @@ async fn gone_410_prunes_subscription_and_security_gates_enforce_auth_and_previe
         thread_id: Some("dth_gone1234567890".into()),
         workspace_id: None,
         session_id: Some("ses_gone".into()),
+        directory: None,
     };
     routes::dispatch_alert(&app, store::PushAlertKind::DirectMessage, "direct:gone:1", "tag_gone", &target, |_| true);
     tokio::time::sleep(Duration::from_millis(80)).await;

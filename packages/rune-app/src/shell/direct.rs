@@ -2,6 +2,7 @@
 pub(crate) mod forms;
 #[cfg(test)]
 mod forms_tests;
+mod push_conversation;
 #[cfg(test)]
 mod push_tests;
 mod sync;
@@ -115,6 +116,7 @@ pub(crate) struct Host {
     pub(super) pending_push_route: Option<String>,
     pub(super) push_route_in_flight:
         Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,
+    push_conversation: Option<push_conversation::Goal>,
     reply_seq: u64,
     pub(super) empty_draft: TextEdit,
     #[cfg(test)]
@@ -157,6 +159,7 @@ impl Default for Host {
             read_in_flight: None,
             pending_push_route: None,
             push_route_in_flight: None,
+            push_conversation: None,
             reply_seq: 0,
             empty_draft: TextEdit::new(""),
             #[cfg(test)]
@@ -293,6 +296,7 @@ impl Host {
     pub(crate) fn clear_pending_push_route(&mut self) {
         self.pending_push_route = None;
         self.push_route_in_flight = None;
+        self.push_conversation = None;
         #[cfg(target_arch = "wasm32")]
         crate::platform::push_web::clear_route_queue();
     }
@@ -324,6 +328,7 @@ impl Host {
         self.push_route_in_flight = None;
         if leaving_backend {
             self.pending_push_route = None;
+            self.push_conversation = None;
         }
         self.list_dirty = self.bound.is_some();
     }
@@ -466,7 +471,12 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
             } else {
                 s.shell.direct.opened = false;
                 window::hide(s);
-                crate::shell::notifications::open_history(s, tx);
+                match (target.directory, target.session_id) {
+                    (Some(directory), Some(session)) => {
+                        push_conversation::start(s, directory, session);
+                    }
+                    _ => crate::shell::notifications::open_history(s, tx),
+                }
             }
         }
     }

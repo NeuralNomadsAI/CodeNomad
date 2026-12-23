@@ -9,6 +9,34 @@ use codenomad_client::{
 };
 
 #[test]
+fn an_alert_without_a_thread_goes_to_its_conversation() {
+    let tap = |directory: &str| PushRouteTarget {
+        kind: PushAlertKind::NeedsInput,
+        thread_id: None,
+        workspace_id: None,
+        session_id: Some("ses_push".into()),
+        directory: Some(directory.into()),
+    };
+    // The project has a tab: the conversation gets selected.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        let path = s.screen.launcher().unwrap().project.clone().unwrap().path;
+        open_from_push(s, tap(&path), tx);
+        poll(s, tx);
+        assert!(s.screen.launcher().unwrap().pending);
+    });
+    // No tab has it: its folder gets opened.
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, tx| {
+        open_from_push(s, tap("/elsewhere/project"), tx);
+        poll(s, tx);
+        let launcher = s.screen.launcher().unwrap();
+        assert_eq!(launcher.folder.text, "/elsewhere/project");
+        assert!(launcher.pending);
+    });
+}
+
+#[test]
 fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
     let mut rt = desktop_runtime((1100.0, 800.0));
     let thread = make_thread(
@@ -35,6 +63,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
             thread_id: Some("dth_push_1".into()),
             workspace_id: None,
             session_id: None,
+            directory: None,
         })))
         .unwrap();
         s.shell.direct.push_route_in_flight = Some((generation, rx));
@@ -72,6 +101,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
                 thread_id: Some("dth_push_1".into()),
                 workspace_id: None,
                 session_id: None,
+                directory: None,
             },
             tx,
         );
@@ -88,6 +118,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
                 thread_id: None,
                 workspace_id: None,
                 session_id: Some("ses_1".into()),
+                directory: None,
             },
             tx,
         );
@@ -107,6 +138,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
             thread_id: Some("dth_uncached".into()),
             workspace_id: None,
             session_id: None,
+            directory: None,
         })))
         .unwrap();
         s.shell.direct.push_route_in_flight = Some((generation, rx));

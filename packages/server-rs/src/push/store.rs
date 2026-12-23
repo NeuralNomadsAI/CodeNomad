@@ -41,6 +41,16 @@ impl Default for PushPreferences {
     }
 }
 
+impl PushPreferences {
+    fn includes(&self, kind: PushAlertKind) -> bool {
+        match kind {
+            PushAlertKind::DirectMessage => self.direct_messages,
+            PushAlertKind::NeedsInput => self.needs_input,
+            PushAlertKind::SessionDone => self.session_done,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PushAlertKind {
@@ -94,6 +104,9 @@ pub struct RouteTarget {
     pub workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// The project folder of the conversation, for an app that has no tab of it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -160,6 +173,7 @@ pub struct PushState {
     seen_events: Lock<HashMap<(String, String), u64>>,
     /// Bounded concurrency semaphore for outbound Web Push HTTP requests.
     pub(super) dispatch_slots: Arc<tokio::sync::Semaphore>,
+    pub(super) waiting: super::attention::Waiting,
     #[cfg(test)]
     pub(super) test_sender: Lock<Option<TestSender>>,
 }
@@ -171,6 +185,7 @@ impl PushState {
             store: Lock::new(None),
             seen_events: Lock::new(HashMap::new()),
             dispatch_slots: Arc::new(tokio::sync::Semaphore::new(4)),
+            waiting: Default::default(),
             #[cfg(test)]
             test_sender: Lock::new(None),
         }
@@ -402,6 +417,15 @@ impl PushState {
         })
     }
 
+    /// Whether any subscription asks for `kind`, so nothing is read for an alert nobody wants.
+    pub fn wants(&self, kind: PushAlertKind) -> bool {
+        let mut slot = self.store.lock().unwrap();
+        if slot.is_none() && !self.file.exists() {
+            return false;
+        }
+        self.load_locked(&mut slot).is_ok_and(|inner| inner.subscriptions.iter().any(|s| s.preferences.includes(kind)))
+    }
+
     /// Allocates opaque per-principal route tokens for every eligible, non-duplicate subscriber
     /// matching `kind` and persists them atomically before network dispatch.
     pub fn prepare_dispatches(
@@ -416,16 +440,8 @@ impl PushState {
             return Ok(Vec::new());
         }
         let inner = self.load_locked(&mut slot)?;
-        let eligible: Vec<StoredSubscription> = inner
-            .subscriptions
-            .iter()
-            .filter(|s| match kind {
-                PushAlertKind::DirectMessage => s.preferences.direct_messages,
-                PushAlertKind::NeedsInput => s.preferences.needs_input,
-                PushAlertKind::SessionDone => s.preferences.session_done,
-            })
-            .cloned()
-            .collect();
+        let eligible: Vec<StoredSubscription> =
+            inner.subscriptions.iter().filter(|s| s.preferences.includes(kind)).cloned().collect();
         if eligible.is_empty() {
             return Ok(Vec::new());
         }
