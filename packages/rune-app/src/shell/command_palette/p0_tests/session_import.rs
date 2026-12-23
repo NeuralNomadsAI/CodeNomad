@@ -63,3 +63,13 @@ fn a_server_without_import_does_not_list_it() {
     assert!(ids.contains(&"export-session"));
     assert!(!ids.contains(&"import-session"));
 }
+
+#[test]
+fn a_project_with_no_open_conversation_lists_the_import() {
+    let http = Http::attested("palette-import-home", &["session-import"]);
+    let mut s = active_session_state("http://127.0.0.1:9/");
+    s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
+    s.screen.show_launcher();
+    let ids: Vec<&str> = commands::collect(&s).into_iter().map(|c| c.id).collect();
+    assert!(ids.contains(&"import-session"));
+}
