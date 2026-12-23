@@ -406,6 +406,7 @@ mod tests {
             ("history-search", reqwest::Method::POST, "/api/workspaces/missing/session-history/query"),
             ("history-prefetch", reqwest::Method::POST, "/api/workspaces/missing/session-history/window"),
             ("session-goals", reqwest::Method::GET, "/api/workspaces/missing/sessions/ses_1/goal"),
+            ("session-import", reqwest::Method::POST, "/api/workspaces/missing/sessions/import"),
             ("background-shells", reqwest::Method::GET, "/api/workspaces/missing/background-shells?directory=/x"),
             ("config-files", reqwest::Method::GET, "/api/config-files"),
             ("previews", reqwest::Method::POST, "/api/previews"),
