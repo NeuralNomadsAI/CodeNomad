@@ -335,7 +335,7 @@ pub fn job_row<S: 'static>(job: JobRow<'_>, stop: Option<El>) -> El {
             .border(1.0, subtle_border_color(dark))
             .border_layout()
             .focusable(true)
-            .role("listitem")
+            .role(if stop.is_some() { "group" } else { "listitem" })
             .label(a11y_label)
             .description(a11y_description)
             .child(top_row)
@@ -359,6 +359,7 @@ pub fn job_row<S: 'static>(job: JobRow<'_>, stop: Option<El>) -> El {
             .full_width()
             .items_center()
             .gap(t.space(Space::Xs).px())
+            .role("listitem")
             .child(summary)
             .child(stop),
     }
@@ -497,7 +498,16 @@ mod tests {
         let mut items = Vec::new();
         collect_roles(list_node, "list-item", &mut items);
         assert_eq!(items.len(), 2);
-        let bare_name = items[1]["name"].as_str().unwrap_or_default();
+        // The Stop action belongs to its job's list item.
+        let mut own = Vec::new();
+        collect_roles(items[1], "button", &mut own);
+        assert_eq!(own.len(), 1, "{:?}", items[1]);
+        let mut cards = Vec::new();
+        collect_roles(items[1], "group", &mut cards);
+        let bare_name = cards
+            .first()
+            .and_then(|card| card["name"].as_str())
+            .expect("the stoppable job keeps its name");
         assert!(
             !bare_name.contains("0%"),
             "missing progress must never fabricate 0%: {bare_name}"

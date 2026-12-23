@@ -372,6 +372,10 @@ async fn cancels_only_a_running_job_of_the_session_when_opencode_offers_it() {
     // Finished, or not in this session's list: nothing to stop, and no error.
     assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_done").await, Status::OK);
     assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_elsewhere").await, Status::OK);
+    // A URL path drops these, which would name another route to OpenCode.
+    for job in [".", ".."] {
+        assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", job).await, Status::BAD_REQUEST);
+    }
     assert!(state.lock().unwrap().cancelled.is_empty());
     assert_eq!(call_cancel(app.clone(), &wid, "ses_ok", "job_live").await, Status::OK);
     assert_eq!(state.lock().unwrap().cancelled, ["job_live"]);

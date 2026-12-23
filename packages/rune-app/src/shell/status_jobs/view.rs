@@ -184,7 +184,7 @@ pub(in crate::shell) fn view(s: &State) -> Option<El> {
                         content.child(status_panel::jobs_error_row(t(error_key(err_kind)), retry));
                 }
 
-                if panel.stop_failed && panel.error.is_none() {
+                if !panel.stop_failed.is_empty() && panel.error.is_none() {
                     content = content.child(status_panel::jobs_error_row::<State>(
                         t("jobStatus.error.stop"),
                         None::<(&str, bool, fn(&mut State, &mut Tx))>,

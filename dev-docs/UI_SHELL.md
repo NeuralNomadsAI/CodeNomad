@@ -375,7 +375,8 @@ any job by ID, so the server first reads that session's own list with the same
 admission and ownership checks, and names to OpenCode only a job running there;
 otherwise it answers success without a request. OpenCode tells the conversation
 that its job was cancelled. The section then reads the list again and shows the
-reported state.
+reported state. A failed request shows an error until that job has ended or
+another stop is asked; a refused authentication reads nothing more.
 
 ## Agent conventions
 

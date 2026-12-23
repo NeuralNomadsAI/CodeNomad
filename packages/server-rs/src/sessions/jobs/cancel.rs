@@ -16,7 +16,7 @@ use super::{
     parse::{SessionJobStatus, coded_error},
     read_jobs, run_guarded,
 };
-use crate::{Error, Shared, auth::Principal, error};
+use crate::{Error, Shared, auth::Principal, error, opencode_wire};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +36,10 @@ async fn cancel_inner(
     principal: Principal,
 ) -> Result<Response, Error> {
     principal.live()?;
+    // Also keeps "." and "..", which a URL path drops, out of the request below.
+    if !opencode_wire::valid_id(&job_id) {
+        return Err(error(Status::BAD_REQUEST, "Invalid job ID"));
+    }
     let deadline = Instant::now() + READ_TIMEOUT;
     let read = read_jobs(&app, &wid, &session_id, &principal, deadline).await?;
     if !app.native.capabilities().job_cancel {

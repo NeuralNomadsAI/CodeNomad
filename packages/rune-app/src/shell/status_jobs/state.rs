@@ -9,7 +9,7 @@ use super::model::{is_valid_session_ids, is_valid_session_scope, sort_jobs, tota
 use crate::{State, backend::Backend, platform, shell::session_target::TargetRef};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
-    session_jobs::{SessionJob, SessionJobs, SessionJobsError},
+    session_jobs::{SessionJob, SessionJobStatus, SessionJobs, SessionJobsError},
 };
 use rune::Tx;
 
@@ -80,7 +80,8 @@ pub(crate) struct JobsPanel {
     read: Option<ReadFlight>,
     /// Stop requests in flight: the job ID and the request's failure, if any.
     stopping: Vec<(String, Receiver<Option<JobsErrorKind>>)>,
-    pub(crate) stop_failed: bool,
+    /// Running jobs whose stop request failed.
+    pub(crate) stop_failed: Vec<String>,
     pub(crate) can_cancel: bool,
     pub(crate) snapshot: Option<Vec<SessionJob>>,
     pub(crate) error: Option<JobsErrorKind>,
@@ -220,7 +221,7 @@ impl JobsPanel {
 
     pub(crate) fn toggle_section(&mut self) {
         self.expanded = !self.expanded;
-        self.stop_failed = false;
+        self.stop_failed.clear();
         self.scheduled_wake = None;
         self.pending_event_coalesce = false;
         self.page = 0;
@@ -275,7 +276,7 @@ impl JobsPanel {
             let _ = out_tx.send(failure).await;
             wake();
         });
-        self.stop_failed = false;
+        self.stop_failed.clear();
         self.stopping.push((job.to_owned(), rx));
     }
 
@@ -292,10 +293,10 @@ impl JobsPanel {
                     continue;
                 }
             };
-            self.stopping.remove(index);
+            let (job, _) = self.stopping.remove(index);
             match failure {
                 Some(JobsErrorKind::Unauthorized) => unauthorized = self.backend.clone(),
-                Some(_) => self.stop_failed = true,
+                Some(_) => self.stop_failed.push(job),
                 None => {}
             }
             // Success or not, the row's state is whatever OpenCode now reports.
@@ -305,7 +306,20 @@ impl JobsPanel {
             }
             finished = true;
         }
+        if unauthorized.is_some() {
+            self.refused();
+        }
         (finished, unauthorized)
+    }
+
+    /// The server refused the credentials: nothing more is read with them.
+    fn refused(&mut self) {
+        self.read = None;
+        self.snapshot = None;
+        self.page = 0;
+        self.error = Some(JobsErrorKind::Unauthorized);
+        self.dirty = false;
+        self.pending_event_coalesce = false;
     }
 
     pub(crate) fn set_page(&mut self, next: usize) {
@@ -425,6 +439,12 @@ impl JobsPanel {
                                 self.can_cancel = can_cancel;
                                 let expected_session = flight_backend.session.as_str();
                                 jobs.retain(|job| job.session_id == expected_session);
+                                // A job that ended has nothing left to stop.
+                                self.stop_failed.retain(|id| {
+                                    jobs.iter().any(|job| {
+                                        &job.id == id && job.status == SessionJobStatus::Running
+                                    })
+                                });
                                 sort_jobs(&mut jobs);
                                 let pages = total_pages(jobs.len());
                                 self.page = if pages == 0 {
@@ -436,11 +456,7 @@ impl JobsPanel {
                                 self.error = None;
                             }
                             Err(JobsErrorKind::Unauthorized) => {
-                                self.snapshot = None;
-                                self.page = 0;
-                                self.error = Some(JobsErrorKind::Unauthorized);
-                                self.dirty = false;
-                                self.pending_event_coalesce = false;
+                                self.refused();
                                 unauthorized = Some(flight_backend);
                             }
                             Err(
