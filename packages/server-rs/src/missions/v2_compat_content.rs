@@ -77,6 +77,15 @@ pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option
 }
 
 pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
+    let mut items = task_results(doc, task_key);
+    for item in items.iter_mut().filter_map(Value::as_object_mut) {
+        item.remove("sessionID");
+    }
+    if items.is_empty() { None } else { serde_json::to_string(&items).ok() }
+}
+
+/// The reports of a step, the oldest first, then a result written directly on it.
+pub(super) fn task_results(doc: &Value, task_key: &str) -> Vec<Value> {
     let node = doc["nodes"]
         .as_array()
         .and_then(|nodes| nodes.iter().find(|n| n["key"].as_str() == Some(task_key)));
@@ -99,6 +108,7 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
             let late = report_is_late(rep, node);
             items.push(json!({
                 "id": truncate_utf16(id, 240),
+                "sessionID": rep["sessionID"],
                 "taskKey": display_key,
                 "outcome": outcome,
                 "late": late,
@@ -121,6 +131,7 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
                     node["updatedAt"].as_u64().or_else(|| node["createdAt"].as_u64()).unwrap_or(0).min(JS_MAX);
                 items.push(json!({
                     "id": node_report_id(node, index),
+                    "sessionID": node["sessionID"],
                     "taskKey": display_key,
                     "outcome": outcome,
                     "late": false,
@@ -133,7 +144,7 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
             }
         }
     }
-    if items.is_empty() { None } else { serde_json::to_string(&items).ok() }
+    items
 }
 
 pub(super) fn report_field(rep: &Value, field: &str) -> Option<(String, bool)> {
@@ -145,7 +156,7 @@ pub(super) fn report_field(rep: &Value, field: &str) -> Option<(String, bool)> {
     }
 }
 
-fn resolve_body(
+pub(super) fn resolve_body(
     doc: &Value,
     kind: &str,
     field: &str,

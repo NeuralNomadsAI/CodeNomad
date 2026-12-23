@@ -176,7 +176,7 @@ async fn read_target(app: &App, wid: &str, mission_id: &str) -> Result<(OpenedWo
     read_document(app, wid, mission_id, json!({"compact":true})).await
 }
 
-async fn read_document(
+pub(super) async fn read_document(
     app: &App,
     wid: &str,
     mission_id: &str,

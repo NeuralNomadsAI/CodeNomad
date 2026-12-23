@@ -109,6 +109,8 @@ identities before treating an outstanding pause as current.
 - `GET|POST /api/workspaces/{id}/missions/v3`
 - `GET /api/workspaces/{id}/missions/v3/summaries`: every Mission of the project in one answer, the newest first, without steps or long texts. The panel still reads `panel-page`; it moves to this route in a later version, so that it also works with a server one version older.
 - `GET|PATCH|DELETE /api/workspaces/{id}/missions/v3/{mission}`
+- `GET /api/workspaces/{id}/missions/v3/{mission}/map`: one Mission with its plan and the results of its steps, without long texts. `texts` names those that exist, with their length in UTF-16 units.
+- `GET /api/workspaces/{id}/missions/v3/{mission}/text?field=`: one whole text, of the Mission, of a `step` (its key) or of a `result` (its ID).
 - `POST /api/workspaces/{id}/missions/v3/{mission}/control`
 
 The panel's compatibility routes bind creation and control receipts to the workspace occurrence. A calendar pause sends the captured `missionID` and `expectedRevision` on the first mutation; the resume step sends the revision acknowledged by Start. A `409` with `code: "revision-conflict"` confirms rejection. Recover an uncertain creation by its request ID; a replayed creation POST never triggers another automatic Start.

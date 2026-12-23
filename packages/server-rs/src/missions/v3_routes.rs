@@ -3,6 +3,7 @@ use super::{
     inventory,
     v2_compat::truncate_utf16,
     v2_compat_calendars::launch_count,
+    v3_reads,
     v3_rpc::{call_rpc, valid_id},
 };
 use crate::{Error, Shared, error};
@@ -40,6 +41,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/workspaces/{id}/missions/v3", get(list).post(create))
         .route("/api/workspaces/{id}/missions/v3/summaries", get(summaries))
         .route("/api/workspaces/{id}/missions/v3/{mission}", get(get_one).patch(update).delete(delete_one))
+        .route("/api/workspaces/{id}/missions/v3/{mission}/map", get(v3_reads::map))
+        .route("/api/workspaces/{id}/missions/v3/{mission}/text", get(v3_reads::text))
         .route("/api/workspaces/{id}/missions/v3/{mission}/control", post(control))
 }
 
@@ -76,7 +79,7 @@ async fn summaries(State(app): State<Shared>, Path(wid): Path<String>) -> Result
     Err(error(Status::CONFLICT, "The Missions keep changing"))
 }
 
-fn summary(mission: &Value) -> Value {
+pub(super) fn summary(mission: &Value) -> Value {
     let runs = mission["runs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let ended = runs.iter().rev().map(|run| &run["status"]).find(|status| *status != "running" && *status != "skipped");
     json!({
