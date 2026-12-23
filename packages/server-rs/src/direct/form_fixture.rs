@@ -29,7 +29,7 @@ impl FakeForms {
         let answered = self.clone();
         let read = move |Path((_, form)): Path<(String, String)>| {
             let row = self.rows.lock().unwrap()[&form].clone();
-            async { Json(json!({ "data": row })) }
+            async move { Json(json!({ "data": row })) }
         };
         let reply = move |Path((_, form)): Path<(String, String)>, Json(body): Json<Value>| {
             answered.answers.lock().unwrap().push(body["answer"].clone());
