@@ -42,18 +42,14 @@ pub(super) fn content(
             let mut body = col().full_width().children(selector);
             if s.opencode.is_local() || s.opencode.remote_ready() {
                 let is_local = s.opencode.is_local();
-                let logs_action = if !is_local || s.host_support.is_local(prefs) {
-                    opencode::logs_action_view(
-                        &s.opencode,
-                        prefs,
-                        &s.shared,
-                        wake.clone(),
-                        layers,
-                        |s: &mut Window| &mut *s.opencode,
-                    )
-                } else {
-                    rune::el()
-                };
+                let logs_action = opencode::logs_action_view(
+                    &s.opencode,
+                    prefs,
+                    &s.shared,
+                    wake.clone(),
+                    layers,
+                    |s: &mut Window| &mut *s.opencode,
+                );
                 body = body.child(opencode::view(
                     &s.opencode,
                     prefs,

@@ -85,7 +85,6 @@ mod tests {
         let device_id = "00000000-0000-0000-0000-000000000001";
         let device_path = format!("/api/remote-control/devices/{device_id}");
         for (method, path) in [
-            (Method::GET, "/api/opencode/logs"),
             (Method::GET, "/api/remote-control/devices"),
             (Method::DELETE, device_path.as_str()),
             (Method::PATCH, device_path.as_str()),

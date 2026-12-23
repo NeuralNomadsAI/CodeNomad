@@ -29,7 +29,6 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
             | "/api/auth/token"
             | "/api/auth/password"
             | "/api/auth/logout"
-            | "/api/opencode/logs"
             | "/api/server/update"
             | "/api/server/restart"
     ) || (path.starts_with("/api/auth/") && path != "/api/auth/status")
@@ -79,7 +78,6 @@ mod tests {
     fn server_admin_routes_stay_host_only_for_browsers_and_exclude_tunnel_controls() {
         let valid_device = "/api/remote-control/devices/00000000-0000-0000-0000-000000000001";
         for (method, path) in [
-            (Method::GET, "/api/opencode/logs"),
             (Method::GET, "/api/remote-control/devices"),
             (Method::DELETE, valid_device),
             (Method::PATCH, valid_device),
@@ -274,7 +272,6 @@ mod tests {
             (Method::GET, "/api/server/update"),
             (Method::POST, "/api/server/update"),
             (Method::POST, "/api/server/restart"),
-            (Method::GET, "/api/opencode/logs"),
         ] {
             let denied = client
                 .request(method.clone(), format!("{brw_base}{path}"))

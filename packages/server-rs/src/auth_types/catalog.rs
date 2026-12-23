@@ -42,6 +42,7 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("GET",r"^/api/(?:remote-control/status|config-files)$"),
     ("GET POST",r"^/api/opencode/(?:update|login-start)$"),
     ("POST",r"^/api/(?:opencode/service|host/shutdown)$"),
+    ("GET",r"^/api/opencode/logs$"),
     ("GET PUT",r"^/api/workspaces/[^/]+/provider-accounts/[^/]+$"),
     ("GET PUT",r"^/api/config-files/[^/]+/content$"),
     ("POST",r"^/api/storage/binaries/validate$"),
