@@ -45,7 +45,7 @@ async fn a_request_reaches_the_open_or_named_conversation_and_never_a_refused_on
     *fake.override_session_dir.lock().unwrap() = None;
     // A sessionId that is not a string never falls back to the open conversation.
     for name in ["read_conversation", "send_to_conversation"] {
-        for id in [json!(5), json!({ "id": "ses_orion_b" }), Value::Null] {
+        for id in [json!(5), json!({ "id": "ses_orion_b" }), json!(true)] {
             let args = json!({ "sessionId": id, "text": "Run the tests" });
             let Some(LiveVoiceTool::Direct(tool)) = read_live_voice_tool(Some(&json!(name)), Some(&args)) else {
                 panic!("{name} {args} ends the call");
