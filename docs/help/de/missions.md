@@ -105,7 +105,7 @@ Unter **Koordinator-Sitzung** ist **Neue Sitzung** die Vorgabe. Eine programmier
 
 Sie können einen Agenten bitten, den Zeitplan mit seiner aktuellen Stamm-Unterhaltung vorzubereiten. Die Durchläufe warten, bis die Unterhaltung inaktiv ist.
 
-Ein gespeicherter Zeitplan, den der Editor nicht darstellen kann, bleibt unter **Gespeicherte Zeitplanung**, bis Sie ihn ausdrücklich ersetzen. Prüfen Sie Endbedingung und Startlimit vor der Bearbeitung.
+Ein gespeicherter Zeitplan, den der Editor nicht darstellen kann, bleibt unter **Gespeicherte Zeitplanung**, bis Sie ihn ausdrücklich ersetzen. Eine gespeicherte Mission mit Enddatum, Startlimit oder Token-Budget kommt pausiert zurück, und ihre Notizen nennen die Grenzen, die nicht mehr gelten.
 
 Wählen Sie für eine sofortige Mission unter **Verfolgte Gespräche** die Schaltfläche **Gespräch hinzufügen** und dann eine Unterhaltung. Ändern Sie vor **Starten** bei Bedarf die Auswahl oder entfernen Sie sie mit ×.
 

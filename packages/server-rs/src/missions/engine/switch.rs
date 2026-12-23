@@ -1,7 +1,7 @@
 //! Moves the Missions of the plugin to the record of this server, once. Nothing runs twice: the plugin pauses its
 //! Missions before it leaves, so its copies stay still even if an older CodeNomad installs it again.
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::{ErrorKind, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -62,9 +62,10 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     if other && Path::new(&taken).join(FILE).exists() {
         // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
         lifecycle::retire_missions(app, endpoint).await?;
-        mission_files::switch(app, false).map_err(|err| err.to_string())?;
+        mission_files::switch_off(app, &format!("The Missions of this OpenCode run in {taken}"))
+            .map_err(|err| err.to_string())?;
         let data = app.data.clone();
-        blocking(move || save(&data, &[], &HashSet::new())).await?;
+        blocking(move || save(&data, &[], &BTreeSet::new())).await?;
         crate::host::log_file::info("missions", &format!("The Missions of this OpenCode run in {taken}"));
         return Ok(());
     }
@@ -74,7 +75,7 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let mark = owner.set_len(0).and_then(|()| owner.rewind()).and_then(|()| owner.write_all(own.as_bytes()));
     mark.map_err(|err| err.to_string())?;
     lifecycle::prepare(app, endpoint).await;
-    let mut documents = read(&database).await?;
+    let (mut documents, _) = read(&database).await?;
     let file = app.data.join(LIVE);
     let mut live: BTreeSet<String> = match tokio::fs::read(&file).await {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| format!("{LIVE} cannot be read: {err}"))?,
@@ -85,14 +86,22 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         documents.iter().filter(|doc| moves(doc)).map(|doc| text(doc, "id").to_owned()).collect()
     };
     live.extend(moving(&documents));
+
+    // Whatever can fail comes before the first pause: until then, the plugin goes on as if nothing happened.
+    let global = switched_off(app, endpoint, &app.data.to_string_lossy()).await?.elsewhere;
+    let mut rules = BTreeMap::new();
+    survey(app, endpoint, homes(&documents, &live), &mut rules).await?;
+    let (data, trial, going) = (app.data.clone(), documents.clone(), live.clone());
+    blocking(move || convert(&data, &trial, &going)).await?;
     let bytes = json!(live).to_string().into_bytes();
     blocking(move || write_private(&file, &bytes).map_err(|err| err.to_string())).await?;
 
     // Pausing a Mission pauses its parts, except those with their own calendar.
+    let mut unseen = HashSet::new();
     for round in 0..3 {
         let mut moving: Vec<&Value> = documents.iter().filter(|doc| moves(doc)).collect();
         // Nothing runs in a project that is gone.
-        moving.retain(|doc| Path::new(text(doc, "projectCanonical")).is_dir());
+        moving.retain(|doc| Path::new(text(doc, "projectCanonical")).is_dir() && !unseen.contains(text(doc, "id")));
         if moving.is_empty() {
             break;
         }
@@ -101,31 +110,28 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         }
         moving.sort_by_key(|doc| doc["parentID"].is_string());
         for doc in moving {
-            pause(app, endpoint, doc).await;
+            if pause(app, endpoint, doc).await.is_err() {
+                unseen.insert(text(doc, "id").to_owned());
+            }
         }
-        documents = read(&database).await?;
+        (documents, _) = read(&database).await?;
     }
+    // The plugin did not run them, so they do not start here either.
+    live.retain(|id| !unseen.contains(id));
 
     // The plugin can still be at work in the projects of these Missions, paused by an earlier try or not, and in those
     // of the windows.
-    let mut homes: BTreeSet<String> = documents
-        .iter()
-        .filter(|doc| live.contains(text(doc, "id")))
-        .map(|doc| text(doc, "projectCanonical").to_owned())
-        .filter(|home| Path::new(home).is_dir())
-        .collect();
+    let mut homes = homes(&documents, &live);
+    survey(app, endpoint, homes.clone(), &mut rules).await?;
     // Where the user switched the plugin off, nothing runs, before or after.
-    let global = switched_off(app, endpoint, &app.data.to_string_lossy()).await?.elsewhere;
-    let mut found = Vec::new();
-    for home in &homes {
-        found.push((home.clone(), switched_off(app, endpoint, home).await?));
-    }
-    let on = !global || found.iter().any(|(_, off)| !off.here);
-    mission_files::switch(app, on).map_err(|err| err.to_string())?;
+    let on = !global || rules.values().any(|off| !off.here);
+    let switched = if on { mission_files::switch_on(app) } else { mission_files::switch_off(app, "") };
+    switched.map_err(|err| err.to_string())?;
     // Off everywhere, so is this engine: only a project with its own rule keeps its Missions paused after that.
-    let off = found.into_iter().filter(|(_, off)| if on { off.here } else { off.project }).map(|(home, _)| home);
+    let off = rules.into_iter().filter(|(_, off)| if on { off.here } else { off.project }).map(|(home, _)| home);
     let off: HashSet<String> = off.collect();
-    let stays = |doc: &&Value| moves(doc) && homes.contains(text(doc, "projectCanonical"));
+    let seen = |doc: &&Value| !unseen.contains(text(doc, "id"));
+    let stays = |doc: &&Value| moves(doc) && seen(doc) && homes.contains(text(doc, "projectCanonical"));
     for doc in documents.iter().filter(stays) {
         // Without the plugin, nothing drives it: it goes on here as it is.
         if loaded(app, endpoint, text(doc, "projectCanonical")).await != Some(false) {
@@ -142,9 +148,10 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
         left(app, endpoint, home).await?;
     }
     drop_rules(app, endpoint).await?;
-    documents = read(&database).await?;
+    let (documents, left) = read(&database).await?;
     // An agent may have launched one meanwhile.
     live.extend(moving(&documents));
+    live.retain(|id| !unseen.contains(id));
     for doc in documents.iter().filter(|doc| off.contains(text(doc, "projectCanonical"))) {
         live.remove(text(doc, "id"));
     }
@@ -152,26 +159,43 @@ pub(super) async fn run(app: &Shared, endpoint: &Arc<Endpoint>) -> Result<(), St
     let count = blocking(move || {
         // Held until the record is there, even when this server stops first.
         let _owner = owner;
-        save(&data, &documents, &live.into_iter().collect())
+        save(&data, &documents, &live)
     })
     .await?;
+    for cause in left {
+        crate::host::log_file::warn("missions", &format!("Left with the plugin: {cause}"));
+    }
     crate::host::log_file::info("missions", &format!("This server now runs the {count} Missions of the plugin"));
     Ok(())
 }
 
+/// The plugin has paused Missions, or was about to, and they are not in the record yet.
+pub(super) fn halfway(app: &App) -> bool {
+    app.data.join(LIVE).exists()
+}
+
+/// The projects of these Missions that are still there.
+fn homes(documents: &[Value], live: &BTreeSet<String>) -> BTreeSet<String> {
+    let homes = documents.iter().filter(|doc| live.contains(text(doc, "id")));
+    let homes = homes.map(|doc| text(doc, "projectCanonical").to_owned());
+    homes.filter(|home| Path::new(home).is_dir()).collect()
+}
+
 /// The record appears whole, or not at all.
-fn save(data: &Path, documents: &[Value], live: &HashSet<String>) -> Result<usize, String> {
+fn save(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usize, String> {
+    let count = convert(data, documents, live)?;
+    std::fs::rename(data.join(format!("{FILE}.part")), data.join(FILE)).map_err(|err| err.to_string())?;
+    let _ = std::fs::remove_file(data.join(LIVE));
+    Ok(count)
+}
+
+fn convert(data: &Path, documents: &[Value], live: &BTreeSet<String>) -> Result<usize, String> {
     let part = data.join(format!("{FILE}.part"));
     for end in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(data.join(format!("{FILE}.part{end}")));
     }
-    let count = {
-        let mut store = Store::open(&part).map_err(|err| err.to_string())?;
-        store.take_over(documents, live, now()).map_err(|err| err.to_string())?
-    };
-    std::fs::rename(&part, data.join(FILE)).map_err(|err| err.to_string())?;
-    let _ = std::fs::remove_file(data.join(LIVE));
-    Ok(count)
+    let mut store = Store::open(&part).map_err(|err| err.to_string())?;
+    store.take_over(documents, &live.iter().cloned().collect(), now()).map_err(|err| err.to_string())
 }
 
 fn moves(doc: &Value) -> bool {
@@ -182,8 +206,9 @@ fn text<'a>(doc: &'a Value, field: &str) -> &'a str {
     doc[field].as_str().unwrap_or_default()
 }
 
-/// The plugin keeps each Mission as one document in OpenCode's key-value table, under its own prefix.
-async fn read(database: &Path) -> Result<Vec<Value>, String> {
+/// The plugin keeps each Mission as one document in OpenCode's key-value table, under its own prefix. Also why some
+/// cannot be taken.
+async fn read(database: &Path) -> Result<(Vec<Value>, Vec<String>), String> {
     let database: PathBuf = database.into();
     blocking(move || {
         let read = || -> rusqlite::Result<Vec<String>> {
@@ -197,20 +222,23 @@ async fn read(database: &Path) -> Result<Vec<Value>, String> {
             rows.collect()
         };
         let rows = read().map_err(|err| format!("the Missions of the plugin cannot be read: {err}"))?;
-        let documents = rows.iter().map(|row| serde_json::from_str::<Value>(row).map_err(|err| err.to_string()));
-        let documents = documents.collect::<Result<Vec<_>, _>>()?;
-        // Its other rows are marks and counters.
-        Ok(documents.into_iter().filter(|doc| doc["version"] == 3 && doc["nodes"].is_array()).collect())
+        Store::readable(&rows).map_err(|err| err.to_string())
     })
     .await
 }
 
-async fn pause(app: &App, endpoint: &Arc<Endpoint>, doc: &Value) {
+/// The plugin does not find a Mission saved under an earlier ID of its project.
+struct Unseen;
+
+async fn pause(app: &App, endpoint: &Arc<Endpoint>, doc: &Value) -> Result<(), Unseen> {
     let input = json!({ "input": { "missionID": doc["id"], "action": "pause", "compact": true } });
     let path = format!("/api/rpc/{PLUGIN}/control");
     let home = text(doc, "projectCanonical");
     // Its parent may have paused it since: only what the plugin saved counts.
-    let _ = v3_rpc::native_json(app, endpoint, Method::POST, &path, home, Some(input), PAUSE, MAX_BYTES).await;
+    match v3_rpc::native_json(app, endpoint, Method::POST, &path, home, Some(input), PAUSE, MAX_BYTES).await {
+        Ok((status, answer)) if v3_rpc::map_rpc_error(status, &answer).1["code"] == "mission-not-found" => Err(Unseen),
+        _ => Ok(()),
+    }
 }
 
 /// The calendars of the plugin were OpenCode automations that called it.
@@ -244,6 +272,22 @@ struct Off {
     here: bool,
     project: bool,
     elsewhere: bool,
+}
+
+/// Reads the configuration of the projects that `rules` does not have yet.
+async fn survey(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    homes: BTreeSet<String>,
+    rules: &mut BTreeMap<String, Off>,
+) -> Result<(), String> {
+    for home in homes {
+        if !rules.contains_key(&home) {
+            let off = switched_off(app, endpoint, &home).await?;
+            rules.insert(home, off);
+        }
+    }
+    Ok(())
 }
 
 async fn switched_off(app: &App, endpoint: &Arc<Endpoint>, home: &str) -> Result<Off, String> {

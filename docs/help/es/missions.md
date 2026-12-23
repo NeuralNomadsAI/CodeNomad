@@ -105,7 +105,7 @@ En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Ca
 
 Puedes pedir a un agente que prepare la programación con su conversación raíz actual. Los pases esperan a que la conversación esté inactiva.
 
-Una política guardada que el editor no puede representar se conserva en **Política de programación guardada** hasta que la reemplaces explícitamente. Revisa las condiciones de finalización y los límites antes de editar.
+Una política guardada que el editor no puede representar se conserva en **Política de programación guardada** hasta que la reemplaces explícitamente. Una misión guardada que tenía una fecha de fin, un límite de lanzamientos o un presupuesto de tokens vuelve en pausa, y sus notas indican qué límites ya no se aplican.
 
 Para una misión inmediata, elige **Añadir conversación** en **Conversaciones seguidas** y selecciona una conversación. Antes de elegir **Iniciar**, cambia la selección o quítala con ×.
 

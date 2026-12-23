@@ -105,7 +105,7 @@ Events at the beginning can launch a passage on each new occurrence; event-only 
 
 You can ask an agent to prepare the schedule using its current root conversation. Passages wait for the conversation to be idle.
 
-A saved policy that the editor cannot represent stays under **Stored scheduling policy** until you explicitly replace it. Review any retained end or launch limit before editing.
+A saved policy that the editor cannot represent stays under **Stored scheduling policy** until you explicitly replace it. A saved Mission that had an end date, a launch limit or a token budget comes back paused, and its notes say which limits no longer apply.
 
 In **Followed conversations**, use **Add conversation** and choose a conversation, for an immediate Mission. Before choosing **Start**, change a selection or use its × button to remove it.
 

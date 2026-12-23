@@ -10,6 +10,10 @@ pub(super) struct Rule {
 }
 
 impl Rule {
+    pub(super) fn allow(action: &str) -> Self {
+        Self { action: action.into(), resource: "*".into(), effect: Effect::Allow }
+    }
+
     pub(super) fn deny(&self) -> bool {
         self.effect == Effect::Deny
     }

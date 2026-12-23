@@ -272,7 +272,7 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
     Ok(opened)
 }
 
-fn map_rpc_error(status: Status, body: &Value) -> Error {
+pub(super) fn map_rpc_error(status: Status, body: &Value) -> Error {
     let err_obj = body.get("error").unwrap_or(body);
     let message = err_obj["message"].as_str().or_else(|| body["message"].as_str()).unwrap_or("Mission RPC error");
     let code = err_obj["data"]["code"].as_str().unwrap_or_default();

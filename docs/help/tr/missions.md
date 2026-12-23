@@ -105,7 +105,7 @@ Formda oluşturulan yalnızca olay tabanlı zamanlamalar baştaki tetikleyiciler
 
 Bir ajandan zamanlamayı kendi geçerli kök konuşmasıyla hazırlamasını isteyebilirsiniz. Geçişler, konuşma boşta kalana kadar bekler.
 
-Düzenleyicinin gösteremediği kayıtlı ilke, açıkça değiştirilene kadar **Kayıtlı zamanlama ilkesi** altında kalır. Düzenlemeden önce bitiş koşullarını ve başlatma sınırlarını inceleyin.
+Düzenleyicinin gösteremediği kayıtlı ilke, açıkça değiştirilene kadar **Kayıtlı zamanlama ilkesi** altında kalır. Bitiş tarihi, başlatma sınırı veya token bütçesi olan kayıtlı bir görev duraklatılmış olarak geri gelir; notlarında artık geçerli olmayan sınırlar yazar.
 
 Hemen başlatılacak bir görev için **Takip edilen konuşmalar** bölümünde **Konuşma ekle** seçeneğini kullanıp bir konuşma seçin. **Başlat** düğmesini kullanmadan önce seçimi değiştirebilir veya × ile kaldırabilirsiniz.
 

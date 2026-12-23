@@ -105,7 +105,7 @@ Dans **Session du coordinateur**, le choix par défaut est **Nouvelle session**.
 
 Vous pouvez demander à un agent de préparer la programmation dans sa conversation racine actuelle. Les passages attendent que la conversation soit au repos.
 
-Une politique enregistrée que l’éditeur ne peut pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Vérifiez la fin et la limite de lancements avant de modifier.
+Une politique enregistrée que l’éditeur ne peut pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Une mission enregistrée qui avait une date de fin, une limite de lancements ou un budget de tokens revient en pause, et ses notes indiquent les limites qui ne s’appliquent plus.
 
 Pour une mission immédiate, choisissez **Ajouter une conversation** dans **Conversations suivies**, puis une conversation. Avant de choisir **Démarrer**, vous pouvez modifier la sélection ou la retirer avec ×.
 

@@ -31,7 +31,7 @@ use crate::{
     auth::Principal,
     error,
     host::log_file,
-    mission_files::{FILE, present, switched_on},
+    mission_files::{FILE, off_reason, present, switched_on},
     opencode_wire::Endpoint,
     shared::panic_guard::Lock,
 };
@@ -69,6 +69,8 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 _ = stop.cancelled() => return true,
                 moved = switch::run(&app, &endpoint) => moved,
             };
+            // Before the first pause, the plugin still answers for them.
+            *app.missions_held.lock().unwrap() = moved.as_ref().err().filter(|_| switch::halfway(&app)).cloned();
             if let Err(message) = moved {
                 if move_held.as_ref().is_none_or(|(last, _)| *last != message) {
                     log_file::warn("missions", &format!("The Missions stay with the plugin for now: {message}"));
@@ -136,12 +138,18 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
 /// The record of this server's own Missions, or `None` where the plugin runs them. Both never answer for one server.
 pub(super) fn record(app: &App) -> Result<Option<&Record>, Error> {
     match app.missions.get() {
-        Some(_) if !switched_on(app) => Err(error(Status::SERVICE_UNAVAILABLE, "Missions are switched off")),
+        Some(_) if !switched_on(app) => Err(error(Status::SERVICE_UNAVAILABLE, &off_reason(app))),
         Some(record) => Ok(Some(record)),
         None if present(app) => {
             Err(error(Status::SERVICE_UNAVAILABLE, "Missions are not open yet"))
         }
-        None => Ok(None),
+        None => match &*app.missions_held.lock().unwrap() {
+            Some(reason) => Err(error(
+                Status::SERVICE_UNAVAILABLE,
+                &format!("Missions are paused while they move to the CodeNomad server, which tries again: {reason}"),
+            )),
+            None => Ok(None),
+        },
     }
 }
 
@@ -244,6 +252,9 @@ impl Engine {
             if !self.tools_ready(app, &endpoint, &session).await? {
                 return Ok(());
             }
+            crate::sessions::permission_mode::allow_mission_tools(app, &endpoint, &session, &link::actions())
+                .await
+                .map_err(|(_, body)| body["error"].as_str().unwrap_or_default().to_owned())?;
             // The launch does not depend on how earlier work in this conversation ended.
             let (pass, stop) = (run.pass.clone(), stop.map_or_else(|| "start".to_owned(), |stop| stop.id));
             let turn = self.record(move |store| store.prepare_opening(&pass, &session, &stop, now())).await?;
