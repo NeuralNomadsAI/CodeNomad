@@ -137,11 +137,10 @@ impl StepChange {
 /// Runs one tool call of the conversation `session`, for the Mission it coordinates.
 pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result<Value> {
     let (mission, pass) = store.coordinated(session)?;
-    // A paused agent can still read and record what happened, but it changes nothing else.
-    let records = matches!(action, Action::Read { .. } | Action::Report { .. });
-    if mission.status != Status::Running && !records {
+    // The user can still talk to a paused agent, to correct the plan or end the Mission.
+    if mission.status != Status::Running && matches!(action, Action::Start { .. }) {
         return Err(Error::Conflict(
-            "The Mission is paused: end your turn, the user resumes it".into(),
+            "The Mission is paused: start no work until the user resumes it".into(),
         ));
     }
     match action {

@@ -179,7 +179,7 @@ or a suspended schedule, start with the [transition diagnostics](MISSIONS_NATIVE
 
 Run `bun run test:native:missions-engine <absolute-path-to-private-opencode-binary>` to
 exercise the [server engine](../scripts/test-missions-engine-native.mjs) (`codenomad-rs`)
-against an isolated OpenCode service while killing and restarting the server around turn deliveries.
+against an isolated OpenCode service while killing and restarting the server around turn deliveries. `test:native:missions-calendar` takes the same argument and exercises its calendars.
 
 Run `bun run test:native:missions-switch <absolute-path-to-private-opencode-binary>` after building the plugin
 assets to [move plugin Missions to the server](MISSIONS_ENGINE.md#taking-over-from-the-plugin) while killing it.

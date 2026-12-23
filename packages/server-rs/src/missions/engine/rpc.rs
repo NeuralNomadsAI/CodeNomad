@@ -362,7 +362,7 @@ impl Request<'_> {
                     continue;
                 }
                 let owed = stop.as_ref().zip(session.as_ref());
-                let owed = owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0) });
+                let owed = owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0), failures: 0 });
                 store.resume(pass, owed.as_ref(), now())?;
             }
             Ok(())

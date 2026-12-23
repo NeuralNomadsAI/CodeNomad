@@ -183,6 +183,8 @@ pub struct Running {
     pub opened: bool,
     /// Turns sent since the pass last started or settled an attempt, or was resumed.
     pub stalled: i64,
+    /// Failed turns in a row that the latest turn already answered, since the same moment.
+    pub failures: i64,
     /// Only its sub-Missions can move it on.
     pub waits: bool,
 }
@@ -243,6 +245,8 @@ pub struct Owed<'a> {
     pub session: &'a str,
     pub stop: &'a str,
     pub text: &'a str,
+    /// Failed turns in a row up to this stop.
+    pub failures: i64,
 }
 
 /// A message owed to a coordinator, saved before it is sent.

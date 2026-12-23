@@ -4,6 +4,9 @@ use sha2::{Digest, Sha256};
 /// Turns in a row without a started or settled attempt before the Mission pauses.
 const STALLED: i64 = 5;
 
+/// Waits before each new turn after a failed one, in milliseconds: a provider can be down for a while.
+const RETRIES: [i64; 4] = [60_000, 4 * 60_000, 16 * 60_000, 64 * 60_000];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
     Succeeded,
@@ -16,6 +19,7 @@ pub enum Ending {
 pub struct Stop {
     pub id: String,
     pub ending: Ending,
+    pub at: i64,
 }
 
 /// What the server read from OpenCode, in field order: work moves from jobs to the inbox to activity, then to a new
@@ -28,6 +32,7 @@ pub struct Observed {
     pub inbox: usize,
     pub active: bool,
     pub stop_again: Option<Stop>,
+    pub now: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +59,11 @@ pub fn next_move(turn: Option<&Turn>, run: &Running, seen: &Observed) -> Move {
     } else if turn.is_some() {
         Move::Continue
     } else if stop.ending == Ending::Failed {
-        Move::Pause(PauseReason::Failed)
+        match RETRIES.get(run.failures as usize) {
+            Some(wait) if seen.now - stop.at >= *wait => Move::Continue,
+            Some(_) => Move::Wait,
+            None => Move::Pause(PauseReason::Failed),
+        }
     } else if run.waits {
         Move::Wait
     } else if run.stalled >= STALLED {

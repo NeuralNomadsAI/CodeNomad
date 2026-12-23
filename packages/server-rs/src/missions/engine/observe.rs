@@ -43,8 +43,8 @@ pub(super) async fn latest_stop(
         Some("interrupted") => Ending::Interrupted,
         _ => return Err(unexpected(&path)),
     };
-    match (row["type"].as_str(), row["id"].as_str()) {
-        (Some("idle"), Some(id)) => Ok(Some(Stop { id: id.to_owned(), ending })),
+    match (row["type"].as_str(), row["id"].as_str(), row["time"]["created"].as_i64()) {
+        (Some("idle"), Some(id), Some(at)) => Ok(Some(Stop { id: id.to_owned(), ending, at })),
         _ => Err(unexpected(&path)),
     }
 }
@@ -90,7 +90,7 @@ pub(super) async fn rest(
     let active = read(app, endpoint, cancel, session, path).await?;
     let active = active.as_object().ok_or_else(|| unexpected(path))?.contains_key(session);
     let stop_again = latest_stop(app, endpoint, cancel, session).await?;
-    Ok(Observed { stop: Some(stop), jobs, inbox, active, stop_again })
+    Ok(Observed { stop: Some(stop), jobs, inbox, active, stop_again, now: super::now() })
 }
 
 async fn read(
