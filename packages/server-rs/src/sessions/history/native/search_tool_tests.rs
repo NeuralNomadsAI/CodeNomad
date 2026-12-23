@@ -140,7 +140,7 @@ async fn the_tool_answers_two_projects_at_once_each_from_its_own_folder() {
         auth,
         0,
         base.clone(),
-        project.clone(),
+        base.clone(),
         false,
         settings,
         json!({}),
