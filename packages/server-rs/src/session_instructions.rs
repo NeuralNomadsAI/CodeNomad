@@ -203,7 +203,7 @@ where
     let _ = tokio::time::timeout(BUDGET, work).await;
 }
 
-/// With another server running: whether this one writes for `session`, so that two texts never take turns.
+/// With another server running: whether this one writes for `session`, only in a conversation of an open project.
 async fn speaks(app: &App, endpoint: &Arc<Endpoint>, session: &str) -> bool {
     let Ok(record) = crate::opencode::session_record_with_timeout_at(app, endpoint, session, BUDGET).await else {
         return false;

@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Shared, opencode_wire,
-    tool_link::{self, AGENT_TOOLS, Links, Server},
+    tool_link::{self, Links, Server},
 };
 
 const TICK: Duration = Duration::from_secs(3);
@@ -79,7 +79,7 @@ async fn wanted(app: &Shared) -> (Vec<Value>, bool, bool) {
 
 pub(crate) fn server(tools: Vec<Value>) -> Server {
     Server {
-        name: AGENT_TOOLS,
+        name: "codenomad",
         tools: Value::Array(tools),
         at_once: AT_ONCE,
         cancellable: true,

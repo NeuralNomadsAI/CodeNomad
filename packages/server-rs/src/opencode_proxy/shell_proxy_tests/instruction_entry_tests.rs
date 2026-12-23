@@ -62,29 +62,17 @@ async fn a_change_to_the_memory_entry_never_gives_the_guide_again() {
 }
 
 #[tokio::test]
-async fn with_another_server_the_texts_come_from_the_one_given_the_folder_last() {
+async fn with_another_server_the_texts_are_written_in_open_projects_only() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("instruction-shared").await;
     std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: true\n").unwrap();
-    let claims = h.app.settings.location.base.join("claims");
-    h.app.link_claims.set(claims.clone()).unwrap();
     h.app.link_shared.store(true, std::sync::atomic::Ordering::Relaxed);
     let writes = || h.native.memory_writes.lock().unwrap().len();
 
     sync(&h, true).await.unwrap();
     assert_eq!(writes(), 1, "a folder of an open project");
-    crate::tool_link::claim::take(&h.app, h.root.to_str().unwrap());
-    let note = std::fs::read_dir(&claims).unwrap().next().unwrap().unwrap().path();
-    std::fs::write(&note, if cfg!(windows) { "4" } else { "1" }).unwrap();
-    // Memory off here would remove the other server's entry.
-    sync(&h, false).await.unwrap();
-    assert_eq!(writes(), 1, "another server was given the folder since");
-    std::fs::remove_file(&note).unwrap();
-    sync(&h, true).await.unwrap();
-    assert_eq!(writes(), 2, "the other may have written meanwhile");
-
     h.app.inner.lock().unwrap().workspaces.clear();
     h.app.instructions.invalidate();
     sync(&h, true).await.unwrap();
-    assert_eq!(writes(), 2, "no open project");
+    assert_eq!(writes(), 1, "no open project");
 }

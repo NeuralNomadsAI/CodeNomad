@@ -94,12 +94,6 @@ fn publisher(path: &Path) -> Option<u64> {
     valid.then(|| positive("pid")).flatten()
 }
 
-/// Whether the server that had `pid` at `since` still runs.
-pub(crate) fn serving(pid: u64, since: u64) -> bool {
-    // A process younger than what it wrote was given the ID of a server that is gone.
-    alive(pid) && !crate::memory::started_after(pid as i64, since)
-}
-
 /// Whether no other running server advertises a bridge. An unreadable or overfull registry does not say so.
 pub fn alone(dir: &Path) -> bool {
     const MOST: usize = 64;
@@ -112,6 +106,8 @@ pub fn alone(dir: &Path) -> bool {
         .flatten()
         .filter_map(|entry| name(&entry.file_name().to_string_lossy()).map(|(started, _)| (started, entry.path())));
     let registrations: Vec<_> = registrations.take(MOST + 1).collect();
+    // A process younger than its registration was given the ID of a server that is gone.
+    let serving = |pid: u64, since: u64| alive(pid) && !crate::memory::started_after(pid as i64, since);
     registrations.len() <= MOST
         && !registrations
             .iter()

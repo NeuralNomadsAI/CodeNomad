@@ -29,11 +29,7 @@ use crate::{
     worktrees::{fence, ownership},
 };
 
-pub(crate) mod claim;
-
 const PATH: &str = "/api/experimental/client-mcp";
-/// The server name of the agents' tools, whose links are noted (`claim`).
-pub(crate) const AGENT_TOOLS: &str = "codenomad";
 const CONNECT: Duration = Duration::from_secs(10);
 const CLOSE: Duration = Duration::from_millis(250);
 const READ: Duration = Duration::from_secs(5);
@@ -94,13 +90,7 @@ impl Links {
 
     /// Links exactly these directories, until `stop`.
     pub(crate) fn keep(&mut self, app: &Shared, directories: &HashSet<&String>, stop: &CancellationToken) {
-        self.live.retain(|directory, _| {
-            let kept = directories.contains(directory);
-            if !kept && self.server.name == AGENT_TOOLS {
-                claim::release(app, directory);
-            }
-            kept
-        });
+        self.live.retain(|directory, _| directories.contains(directory));
         // After those links are stopped: a stopped one writes no more.
         self.listed.send_modify(|folders| folders.retain(|directory, _| self.live.contains_key(directory)));
         self.add(app, directories, stop);
@@ -201,11 +191,10 @@ pub(crate) fn shown(app: &Shared, directory: &str) {
     }
 }
 
-/// With another server running, whether the texts of the conversations of `directory` are this server's to write: a
-/// folder of an open project, which OpenCode was not given to another server since.
+/// With another server running, whether the texts of the conversations of `directory` are this server's to write:
+/// only in an open project.
 pub(crate) async fn writes_for(app: &App, directory: &str) -> bool {
-    let target = ownership::resolve_session_target(app, directory).await;
-    target.is_some_and(|(window, _)| window.is_some()) && !claim::held_elsewhere(app, directory)
+    ownership::resolve_session_target(app, directory).await.is_some_and(|(window, _)| window.is_some())
 }
 
 /// `directory` with a conversation at work now. `None` when it is gone or this server does not serve it.
@@ -524,10 +513,6 @@ async fn answer(
             "tools/call" => json!({ "result": refusal("Not run: too many calls are waiting") }),
             _ => respond(server, &method, &request["params"]),
         };
-        // Noted before the answer, which gives OpenCode what it needs to hand the folder to this link.
-        if method == "tools/list" && server.name == AGENT_TOOLS {
-            claim::take(app, &folder.directory);
-        }
         if let Err(err) = send(&mut socket, &id, reply).await {
             break Err(err);
         }
