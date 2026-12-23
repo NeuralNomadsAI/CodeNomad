@@ -24,6 +24,8 @@ fn an_already_present_conversation_is_offered_and_opened_not_imported_again() {
     assert!(rt.file_dialog().is_some());
     let file = FileHandle::from_bytes("chosen.json", br#"{"info":{"id":"ses-2"}}"#.to_vec());
     rt.resolve_file_dialog_handle(Some(file)).unwrap();
+    // The answer is queued: a frame runs the callback that sends the file.
+    settle(&mut rt);
 
     crate::platform::block_on(async {
         let request = http.accept().await;
