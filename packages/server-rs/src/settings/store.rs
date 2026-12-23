@@ -3,12 +3,12 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::sound_providers::complete_patch;
+use super::sound_providers::settle;
 use super::{
     Failure, Kind, Settings, device_tabs,
     document::{self, Doc, Location, Unreadable, merge, owner},
     migrate,
-    normalize::{normalize_config, normalize_server, speech_pairing},
+    normalize::{normalize_config, normalize_server},
     palette::check_palette_patch,
     patches::{apply_secure_env_vars_mask, preserve_legacy_transcript_defaults, strip_new_object_nulls},
     remote_project_history,
@@ -251,21 +251,21 @@ impl Settings {
         let effective = if kind == Kind::Config && name == "ui" {
             preserve_legacy_transcript_defaults(before.get("ui"), patch)
         } else if kind == Kind::Config && name == "server" {
-            let paired = complete_patch(self, &speech_pairing(patch, &current), &current)
-                .map_err(|message| Failure::Invalid(message.into()))?;
-            std::borrow::Cow::Owned(apply_secure_env_vars_mask(before.get("server"), &paired)?.into_owned())
+            apply_secure_env_vars_mask(before.get("server"), patch)?
         } else if kind == Kind::State && name != "sessionPermissionBlocks" {
             strip_new_object_nulls(before.get(name), patch)
         } else {
             std::borrow::Cow::Borrowed(patch)
         };
-        let merged = owner(Some(&merge(&Value::Object(current), effective.as_ref())));
-        let merged = if kind == Kind::Config && name == "server" { normalize_server(merged) } else { merged };
+        let mut merged = owner(Some(&merge(&Value::Object(current.clone()), effective.as_ref())));
+        if kind == Kind::Config && name == "server" {
+            settle(self, &mut merged, &current, patch).map_err(|message| Failure::Invalid(message.into()))?;
+            merged = normalize_server(merged);
+        }
         if kind == Kind::State && name == "ui" {
             check_palette_patch(before.get(name), &merged, patch)?;
         }
         let mut doc = before.clone();
-        let mut merged = merged;
         if kind == Kind::State
             && name == "ui"
             && let Some(tabs) = merged.get_mut("deviceTabs").and_then(Value::as_object_mut)

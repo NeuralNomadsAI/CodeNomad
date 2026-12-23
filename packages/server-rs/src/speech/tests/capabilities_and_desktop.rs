@@ -71,7 +71,7 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
         caps["voiceConversation"],
         json!({
             "geminiLive": { "configured": true },
-            "openaiRealtime": { "configured": true },
+            "openaiRealtime": { "configured": false },
         })
     );
 

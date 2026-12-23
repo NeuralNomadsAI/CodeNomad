@@ -13,7 +13,7 @@ use crate::settings::{
     Kind, Settings,
     document::{self, Doc},
     profile,
-    sound_providers::{GEMINI, KeyState, OPENAI, Registry, canonical_base_url},
+    sound_providers::{GEMINI, KeyState, OPENAI, Registry, SYSTEM, canonical_base_url},
 };
 
 pub(super) const DEFAULT_PROVIDER: &str = "openai-compatible";
@@ -82,8 +82,6 @@ pub(super) fn parse_voice_engine(raw: &str) -> Option<&'static str> {
 struct ParsedSpeech {
     provider: Option<String>,
     tts_format: Option<&'static str>,
-    stt_provider: Option<String>,
-    tts_provider: Option<String>,
     separate_providers: bool,
 }
 fn opt_string(map: &Map<String, Value>, key: &str) -> Result<Option<String>, InvalidSpeechConfig> {
@@ -106,6 +104,9 @@ fn nullish_string(map: &Map<String, Value>, key: &str) -> Result<Option<String>,
 fn check_older_fields(speech: &Map<String, Value>) -> Result<(), InvalidSpeechConfig> {
     for key in ["apiKey", "baseUrl", "sttModel", "ttsModel", "ttsVoice"] {
         opt_string(speech, key)?;
+    }
+    for key in ["sttProvider", "ttsProvider"] {
+        nullish_string(speech, key)?;
     }
     for direction in ["stt", "tts"] {
         match speech.get(direction) {
@@ -138,24 +139,16 @@ fn parse_server_speech(server: &Doc) -> Result<ParsedSpeech, InvalidSpeechConfig
         Some(_) => return Err(InvalidSpeechConfig),
     };
     check_older_fields(speech)?;
-    Ok(ParsedSpeech {
-        provider: opt_string(speech, "provider")?,
-        tts_format,
-        stt_provider: nullish_string(speech, "sttProvider")?,
-        tts_provider: nullish_string(speech, "ttsProvider")?,
-        separate_providers,
-    })
+    Ok(ParsedSpeech { provider: opt_string(speech, "provider")?, tts_format, separate_providers })
 }
-/// The chosen provider's key, URL, model and voice, or those of the provider the older fields point
-/// to while none is chosen.
+/// The chosen provider's key, URL, model and voice.
 fn resolve(settings: &Settings, server: &Doc, speech: &ParsedSpeech, direction: Direction) -> NormalizedSpeechSettings {
     let registry = Registry::load(settings, server);
-    let (chosen, older) = match direction {
-        Direction::Stt => (&speech.stt_provider, registry.stt),
-        Direction::Tts => (&speech.tts_provider, registry.tts),
-    };
     // An unknown id, `system` included, gets no key.
-    let provider = chosen.as_deref().or(older).and_then(|id| registry.get(id));
+    let provider = registry.get(match direction {
+        Direction::Stt => &registry.stt,
+        Direction::Tts => &registry.tts,
+    });
     let model = provider.and_then(|provider| match direction {
         Direction::Stt => provider.stt_model.as_ref(),
         Direction::Tts => provider.tts_model.as_ref(),
@@ -373,11 +366,11 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
     out.insert("sttConfigured".into(), json!(stt_configured));
     out.insert("ttsConfigured".into(), json!(tts_configured));
     out.insert("soundProviders".into(), public_providers(&registry));
-    if let Some(id) = speech.stt_provider.as_deref().or(registry.stt) {
-        out.insert("sttProvider".into(), json!(id));
+    if registry.get(&registry.stt).is_some() {
+        out.insert("sttProvider".into(), json!(registry.stt));
     }
-    if let Some(id) = speech.tts_provider.as_deref().or(registry.tts) {
-        out.insert("ttsProvider".into(), json!(id));
+    if registry.tts == SYSTEM || registry.get(&registry.tts).is_some() {
+        out.insert("ttsProvider".into(), json!(registry.tts));
     }
     out.insert("desktopVoiceConversationEngine".into(), json!(desktop_engine));
     // A Direct call of this server also acts on ordinary conversations.
@@ -405,7 +398,6 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
 /// What a client may know of each provider: never its key.
 fn public_providers(registry: &Registry) -> Value {
     let providers = registry.providers.iter().map(|provider| {
-        let secret = |value: &str| registry.providers.iter().any(|other| other.key.as_deref() == Some(value));
         let state = match provider.state {
             KeyState::Saved => "saved",
             KeyState::Environment => "environment",
@@ -413,10 +405,9 @@ fn public_providers(registry: &Registry) -> Value {
         };
         let mut out = Map::new();
         out.insert("id".into(), json!(provider.id));
-        out.insert("name".into(), json!(if secret(&provider.name) { &provider.id } else { &provider.name }));
+        out.insert("name".into(), json!(provider.name));
         out.insert("key".into(), json!(state));
-        out.insert("stored".into(), json!(provider.stored));
-        if provider.id != OPENAI && !secret(&provider.base_url) && canonical_base_url(&provider.base_url).is_some() {
+        if provider.id != OPENAI && canonical_base_url(&provider.base_url).is_some() {
             out.insert("baseUrl".into(), json!(provider.base_url));
         }
         for (field, value) in [
@@ -426,7 +417,7 @@ fn public_providers(registry: &Registry) -> Value {
             ("ttsVoice", Some(&provider.tts_voice)),
             ("liveVoice", provider.live_voice.as_ref()),
         ] {
-            if let Some(value) = value.filter(|value| !secret(value.as_str())) {
+            if let Some(value) = value {
                 out.insert(field.into(), json!(value));
             }
         }

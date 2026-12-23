@@ -1,8 +1,14 @@
-//! `server.soundProviders`, completed from `speech` and `voiceConversation` while an entry or field is absent.
+//! Sound providers: `server.soundProviders`, chosen by `speech.sttProvider` and `ttsProvider`.
+//! The older `speech` and `voiceConversation` provider fields are converted into them: on each read while
+//! `soundProviders` is absent, then once and for all by the first speech or sound save.
 //! A key only goes to the base URL it was saved with; the environment key only to the host-configured URL.
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::Settings;
+use super::{
+    Settings,
+    document::{Doc, merge, owner},
+    normalize::speech_pairing,
+};
 use crate::shared::js_trim;
 
 pub(crate) const OPENAI: &str = "openai";
@@ -12,10 +18,16 @@ pub(crate) const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub(crate) const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
 pub(crate) const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
 pub(crate) const DEFAULT_TTS_VOICE: &str = "alloy";
-type Path = &'static [&'static str];
-const REALTIME_KEY: Path = &["voiceConversation", "openaiRealtime", "apiKey"];
-const GEMINI_KEY: Path = &["voiceConversation", "geminiLive", "apiKey"];
-const SHARED_KEY: Path = &["speech", "apiKey"];
+const PARTS: [&str; 3] = ["speech", "voiceConversation", "soundProviders"];
+const SELECTIONS: [&str; 2] = ["sttProvider", "ttsProvider"];
+/// The `speech` fields that described a provider.
+/// Each live service's older name, and its older fields with their names here.
+const LIVE: [(&str, &str); 2] = [("geminiLive", GEMINI), ("openaiRealtime", OPENAI)];
+const LIVE_FIELDS: [(&str, &str); 3] = [("apiKey", "apiKey"), ("model", "liveModel"), ("voice", "liveVoice")];
+/// A selection left by a removed provider: nothing is used until another is chosen.
+const NONE: &str = "none";
+const OLDER: [&str; 8] = ["apiKey", "baseUrl", "sttModel", "ttsModel", "ttsVoice", "stt", "tts", "separateProviders"];
+const INVALID: &str = "Invalid sound provider settings patch";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyState {
@@ -31,8 +43,6 @@ pub(crate) struct Provider {
     pub base_url: String,
     pub key: Option<String>,
     pub state: KeyState,
-    /// Present under `soundProviders`.
-    pub stored: bool,
     /// Absent: the provider does not offer that ability.
     pub stt_model: Option<String>,
     pub tts_model: Option<String>,
@@ -41,111 +51,30 @@ pub(crate) struct Provider {
     pub live_voice: Option<String>,
 }
 
-/// What the older fields set for one provider.
-#[derive(Default)]
-struct Configured {
-    stt_model: Option<String>,
-    tts_model: Option<String>,
-    live_model: Option<String>,
-    tts_voice: Option<String>,
-    live_voice: Option<String>,
-}
-
-/// One provider as the older fields describe it.
-struct Legacy {
-    id: &'static str,
-    url: String,
-    key: Option<String>,
-    /// The key fields it comes from.
-    paths: Vec<Path>,
-}
-
-#[derive(Default)]
-struct Older {
-    entries: Vec<Legacy>,
-    stt: Option<&'static str>,
-    tts: Option<&'static str>,
-}
-
-impl Older {
-    fn add(&mut self, id: &'static str, url: &str, key: Option<String>, path: Option<Path>) -> &'static str {
-        let openai = is_openai(url);
-        let found = self.entries.iter_mut().find(|entry| {
-            if openai && entry.id == OPENAI {
-                key.is_none() || entry.key.is_none() || entry.key == key
-            } else {
-                entry.id != OPENAI && entry.id != GEMINI && same_url(&entry.url, url) && entry.key == key
-            }
-        });
-        if let Some(entry) = found {
-            entry.key = entry.key.take().or(key);
-            entry.paths.extend(path);
-            return entry.id;
-        }
-        let id = if openai && !self.entries.iter().any(|entry| entry.id == OPENAI) { OPENAI } else { id };
-        let url = if id == OPENAI { OPENAI_BASE_URL } else { url };
-        self.entries.push(Legacy { id, url: url.to_owned(), key, paths: path.into_iter().collect() });
-        id
-    }
-
-    fn get(&self, id: &str) -> Option<&Legacy> {
-        self.entries.iter().find(|entry| entry.id == id)
-    }
-
-    /// An older model or voice only applies to the provider it was configured with.
-    fn configured(&self, server: &Map<String, Value>, id: &str) -> Configured {
-        let speech = server.get("speech").and_then(Value::as_object);
-        let separate = speech.and_then(|speech| speech.get("separateProviders")) == Some(&Value::Bool(true));
-        let model = |direction: &str, field: &str, default: &str| {
-            let own = speech.and_then(|speech| speech.get(direction)?.get("model")).filter(|_| separate);
-            text(own).or_else(|| text(speech?.get(field))).unwrap_or_else(|| default.into())
-        };
-        let live = |field: &str| {
-            let provider = match id {
-                OPENAI => "openaiRealtime",
-                GEMINI => "geminiLive",
-                _ => return None,
-            };
-            text(server.get("voiceConversation").and_then(|all| all.get(provider)?.get(field)))
-        };
-        Configured {
-            stt_model: (self.stt == Some(id)).then(|| model("stt", "sttModel", DEFAULT_STT_MODEL)),
-            tts_model: (self.tts == Some(id)).then(|| model("tts", "ttsModel", DEFAULT_TTS_MODEL)),
-            live_model: live("model"),
-            tts_voice: text(speech.and_then(|speech| speech.get("ttsVoice"))).filter(|_| self.tts == Some(id)),
-            live_voice: live("voice"),
-        }
-    }
-}
-
 pub(crate) struct Registry {
     pub providers: Vec<Provider>,
-    /// What an absent `sttProvider` / `ttsProvider` resolves to.
-    pub stt: Option<&'static str>,
-    pub tts: Option<&'static str>,
+    /// The selected ids; `tts` may also be [`SYSTEM`].
+    pub stt: String,
+    pub tts: String,
 }
 
 impl Registry {
-    pub fn load(settings: &Settings, server: &Map<String, Value>) -> Self {
-        let older = older(settings, server);
-        let empty = Map::new();
-        let stored = server.get("soundProviders").and_then(Value::as_object).unwrap_or(&empty);
-        // A `null` written where nothing existed yet stays in the file: it is no entry.
-        let entry = |id: &str| stored.get(id).filter(|entry| entry.is_object());
-        // An older URL without any key is no provider.
-        let usable = |legacy: &&Legacy| legacy.key.is_some() || env_key_for(settings, &legacy.url).is_some();
-        let mut ids = vec![OPENAI, GEMINI];
-        let older_ids = older.entries.iter().filter(usable).map(|legacy| legacy.id);
-        for id in older_ids.chain(stored.keys().map(String::as_str).filter(|id| entry(id).is_some())) {
-            if valid_id(id) && !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-        let providers = ids
+    pub fn load(settings: &Settings, server: &Doc) -> Self {
+        let doc = converted(server, env_value(settings, "OPENAI_BASE_URL").as_deref());
+        let entries = doc.get("soundProviders").and_then(Value::as_object);
+        let added = entries
             .into_iter()
-            .map(|id| provider(settings, id, entry(id), older.get(id), older.configured(server, id)))
+            .flatten()
+            .filter(|(id, entry)| entry.is_object() && valid_id(id) && !builtin(id))
+            .map(|(id, _)| id.as_str());
+        let providers = [OPENAI, GEMINI]
+            .into_iter()
+            .chain(added)
+            .map(|id| provider(settings, id, entries.and_then(|all| all.get(id))))
             .collect();
-        Self { providers, stt: older.stt, tts: older.tts }
+        let selected =
+            |field| text(doc.get("speech").and_then(|speech| speech.get(field))).unwrap_or_else(|| OPENAI.into());
+        Self { providers, stt: selected("sttProvider"), tts: selected("ttsProvider") }
     }
 
     pub fn get(&self, id: &str) -> Option<&Provider> {
@@ -153,133 +82,314 @@ impl Registry {
     }
 }
 
-fn provider(
-    settings: &Settings,
-    id: &str,
-    stored: Option<&Value>,
-    older: Option<&Legacy>,
-    configured: Configured,
-) -> Provider {
-    let builtin = id == OPENAI || id == GEMINI;
-    // A field of the entry, even empty, wins over the older one.
-    let field = |name: &str, older: Option<String>| match stored.and_then(|entry| entry.get(name)) {
-        Some(value) => text(Some(value)),
-        None => older,
-    };
-    let speaks = id != GEMINI;
-    let model = |name: &str, older: Option<String>, default: &str| {
-        field(name, older).or_else(|| (id == OPENAI).then(|| default.into())).filter(|_| speaks)
-    };
-    let stt_model = model("sttModel", configured.stt_model, DEFAULT_STT_MODEL);
-    let tts_model = model("ttsModel", configured.tts_model, DEFAULT_TTS_MODEL);
-    let live_model = field("liveModel", configured.live_model).filter(|_| builtin);
-    let tts_voice = field("ttsVoice", configured.tts_voice).unwrap_or_else(|| DEFAULT_TTS_VOICE.into());
-    let live_voice = field("liveVoice", configured.live_voice).filter(|_| builtin);
-    let (name, base_url, saved) = match stored {
-        Some(entry) => (
-            text(entry.get("name")).unwrap_or_default(),
-            text(entry.get("baseUrl")).filter(|url| canonical_base_url(url).is_some()).unwrap_or_default(),
-            valid_key(entry.get("apiKey")),
-        ),
-        None => (
-            String::new(),
-            older.map(|entry| entry.url.clone()).unwrap_or_default(),
-            older.and_then(|entry| entry.key.clone()),
-        ),
+fn builtin(id: &str) -> bool {
+    id == OPENAI || id == GEMINI
+}
+
+fn provider(settings: &Settings, id: &str, entry: Option<&Value>) -> Provider {
+    let field = |name: &str| text(entry.and_then(|entry| entry.get(name)));
+    let model = |name: &str, default: &str| {
+        field(name).or_else(|| (id == OPENAI).then(|| default.into())).filter(|_| id != GEMINI)
     };
     let base_url = match id {
         OPENAI => OPENAI_BASE_URL.to_owned(),
         GEMINI => String::new(),
-        _ => base_url,
+        _ => field("baseUrl").filter(|url| canonical_base_url(url).is_some()).unwrap_or_default(),
     };
     let name = match id {
         OPENAI => "OpenAI".to_owned(),
         GEMINI => "Gemini".to_owned(),
-        _ if name.is_empty() => host_name(&base_url),
-        _ => name,
+        _ => field("name").unwrap_or_else(|| host_name(&base_url)),
     };
-    let environment = (saved.is_none() && !base_url.is_empty()).then(|| env_key_for(settings, &base_url)).flatten();
+    let saved = field("apiKey");
+    let environment = saved.is_none().then(|| env_key_for(settings, &base_url)).flatten();
     let state = match (&saved, &environment) {
         (Some(_), _) => KeyState::Saved,
         (None, Some(_)) => KeyState::Environment,
         (None, None) => KeyState::Missing,
     };
-    // A compatible entry without a usable URL never gets a key anywhere.
-    let key = saved.or(environment).filter(|_| builtin || !base_url.is_empty());
     Provider {
         id: id.to_owned(),
         name,
+        // A compatible entry without a usable URL never gets a key anywhere.
+        key: saved.or(environment).filter(|_| builtin(id) || !base_url.is_empty()),
         base_url,
-        key,
         state,
-        stored: stored.is_some(),
-        stt_model,
-        tts_model,
-        live_model,
-        tts_voice,
-        live_voice,
+        stt_model: model("sttModel", DEFAULT_STT_MODEL),
+        tts_model: model("ttsModel", DEFAULT_TTS_MODEL),
+        live_model: field("liveModel").filter(|_| builtin(id)),
+        tts_voice: field("ttsVoice").unwrap_or_else(|| DEFAULT_TTS_VOICE.into()),
+        live_voice: field("liveVoice").filter(|_| builtin(id)),
     }
 }
 
-fn older(settings: &Settings, server: &Map<String, Value>) -> Older {
-    let speech = server.get("speech").and_then(Value::as_object);
-    let conversation =
-        |provider: &str| valid_key(server.get("voiceConversation").and_then(|all| all.get(provider)?.get("apiKey")));
-    let field = |name: &str| text(speech.and_then(|speech| speech.get(name)));
-    let mut older = Older::default();
-    if let Some(key) = conversation("geminiLive") {
-        older.entries.push(Legacy { id: GEMINI, url: String::new(), key: Some(key), paths: vec![GEMINI_KEY] });
-    }
-    if let Some(key) = conversation("openaiRealtime") {
-        older.add(OPENAI, OPENAI_BASE_URL, Some(key), Some(REALTIME_KEY));
-    }
-    let shared_url = field("baseUrl");
-    let url = shared_url.clone().or_else(|| env_value(settings, "OPENAI_BASE_URL"));
-    let shared_key = field("apiKey");
-    let path = shared_key.is_some().then_some(SHARED_KEY);
-    let shared = older.add("speech", url.as_deref().unwrap_or(OPENAI_BASE_URL), shared_key, path);
-    (older.stt, older.tts) = (Some(shared), Some(shared));
-    if speech.and_then(|speech| speech.get("separateProviders")) != Some(&Value::Bool(true)) {
-        return older;
-    }
-    let directions: [(&str, &'static str, Path); 2] =
-        [("stt", "speech-input", &["speech", "stt", "apiKey"]), ("tts", "speech-output", &["speech", "tts", "apiKey"])];
-    for (direction, id, path) in directions {
-        let entry = speech.and_then(|speech| speech.get(direction));
-        let key = text(entry.and_then(|entry| entry.get("apiKey")));
-        let url = text(entry.and_then(|entry| entry.get("baseUrl")))
-            .filter(|url| key.is_some() || shared_url.as_ref() != Some(url));
-        let resolved = match (key, url) {
-            (Some(key), Some(url)) => Some(older.add(id, &url, Some(key), Some(path))),
-            (None, Some(url)) => Some(older.add(id, &url, None, None)),
-            (None, None) => Some(shared),
-            // A key without its URL is never sent.
-            (Some(_), None) => None,
-        };
-        if direction == "stt" {
-            older.stt = resolved;
-        } else {
-            older.tts = resolved;
+/// `server` with its providers in the current form and no older provider field. `host_url` is the
+/// environment's base URL.
+pub(crate) fn converted(server: &Doc, host_url: Option<&str>) -> Doc {
+    let mut out = server.clone();
+    if !out.contains_key("soundProviders") {
+        let (providers, selected) = from_older(server, host_url);
+        out.insert("soundProviders".into(), providers.into());
+        let speech = object(&mut out, "speech");
+        for (field, id) in SELECTIONS.into_iter().zip(selected) {
+            speech.entry(field).or_insert(id.into());
         }
     }
-    older
+    out.remove("voiceConversation");
+    if let Some(Value::Object(speech)) = out.get_mut("speech") {
+        speech.retain(|field, _| !OLDER.contains(&field.as_str()));
+    }
+    out
+}
+
+/// The providers the older fields describe, and which of them transcribes and reads aloud.
+fn from_older(server: &Doc, host_url: Option<&str>) -> (Doc, [String; 2]) {
+    let mut entries = Doc::new();
+    for (name, id) in LIVE {
+        let conversation = server.get("voiceConversation").and_then(|all| all.get(name));
+        for (from, to) in LIVE_FIELDS {
+            if let Some(value) = text(conversation.and_then(|fields| fields.get(from))) {
+                object(&mut entries, id).insert(to.into(), value.into());
+            }
+        }
+    }
+    let speech = server.get("speech").and_then(Value::as_object);
+    let field = |name: &str| text(speech.and_then(|speech| speech.get(name)));
+    let separate = speech.and_then(|speech| speech.get("separateProviders")) == Some(&Value::Bool(true));
+    let shared_url = field("baseUrl");
+    let directions = [
+        ("speech-input", "stt", "sttModel", DEFAULT_STT_MODEL),
+        ("speech-output", "tts", "ttsModel", DEFAULT_TTS_MODEL),
+    ];
+    let selected = directions.map(|(own_id, direction, model_field, default)| {
+        let own = speech.and_then(|speech| speech.get(direction)).filter(|_| separate);
+        let own_field = |name: &str| text(own.and_then(|own| own.get(name)));
+        let key = own_field("apiKey");
+        // The shared address repeated without a key is the shared service.
+        let url = own_field("baseUrl")
+            .filter(|url| key.is_some() || !shared_url.as_deref().is_some_and(|shared| same_url(shared, url)));
+        let (new_id, url, key) = match (key, url) {
+            (None, None) => ("speech", shared_url.clone().or_else(|| host_url.map(str::to_owned)), field("apiKey")),
+            // A key without its URL is never sent: this direction has no provider.
+            (Some(_), None) => return own_id.to_owned(),
+            (key, url) => (own_id, url, key),
+        };
+        let url = url.unwrap_or_else(|| OPENAI_BASE_URL.into());
+        let openai = is_openai(&url);
+        let same = entries.iter().find(|(id, entry)| {
+            let other = text(entry.get("apiKey"));
+            match id.as_str() {
+                OPENAI => openai && (key.is_none() || other.is_none() || other == key),
+                GEMINI => false,
+                _ => other == key && text(entry.get("baseUrl")).is_some_and(|base| same_url(&base, &url)),
+            }
+        });
+        let id = match same {
+            Some((id, _)) => id.clone(),
+            None if openai && !entries.contains_key(OPENAI) => OPENAI.to_owned(),
+            None => new_id.to_owned(),
+        };
+        let model = own_field("model").or_else(|| field(model_field));
+        let entry = object(&mut entries, &id);
+        if let Some(key) = key {
+            entry.insert("apiKey".into(), key.into());
+        }
+        if id != OPENAI {
+            entry.insert("name".into(), host_name(&url).into());
+            entry.insert("baseUrl".into(), url.into());
+            // A compatible service only does what it names a model for.
+            entry.insert(model_field.into(), model.unwrap_or_else(|| default.into()).into());
+        } else if let Some(model) = model.filter(|model| model != default) {
+            entry.insert(model_field.into(), model.into());
+        }
+        if direction == "tts"
+            && let Some(voice) = field("ttsVoice")
+        {
+            entry.insert("ttsVoice".into(), voice.into());
+        }
+        id
+    });
+    entries.retain(|_, entry| entry.as_object().is_some_and(|fields| !fields.is_empty()));
+    (entries, selected)
+}
+
+/// The patch's older provider fields, and the rest.
+fn split(patch: &Value) -> (Doc, Value) {
+    let mut new = owner(Some(patch));
+    let mut older = Doc::new();
+    if let Some(conversation) = new.remove("voiceConversation") {
+        older.insert("voiceConversation".into(), conversation);
+    }
+    match new.get_mut("speech") {
+        Some(Value::Object(speech)) => {
+            let fields: Doc =
+                OLDER.iter().filter_map(|field| Some(((*field).to_owned(), speech.remove(*field)?))).collect();
+            if !fields.is_empty() {
+                older.insert("speech".into(), fields.into());
+            }
+        }
+        Some(Value::Null) => {
+            older.insert("speech".into(), Value::Null);
+        }
+        _ => {}
+    }
+    (older, new.into())
+}
+
+/// Older provider fields on a converted document: each lands on the provider in use.
+fn apply_older(doc: &mut Doc, older: &Doc) -> Result<(), &'static str> {
+    let speech = older.get("speech");
+    let (mut selections, mut providers) = (Doc::new(), Doc::new());
+    let directions = [
+        ("sttProvider", "stt", "speech-input", "sttModel", DEFAULT_STT_MODEL),
+        ("ttsProvider", "tts", "speech-output", "ttsModel", DEFAULT_TTS_MODEL),
+    ];
+    for (selection, direction, own_id, model_field, default) in directions {
+        let own = speech.and_then(|speech| speech.get(direction));
+        let field = |name: &str| match speech {
+            // `speech: null` forgets the keys.
+            Some(Value::Null) => (name == "apiKey").then_some(&Value::Null),
+            speech => own
+                .and_then(|own| own.get(if name == model_field { "model" } else { name }))
+                .or_else(|| speech.and_then(|speech| speech.get(name))),
+        };
+        let url = text(field("baseUrl"));
+        let current = text(doc.get("speech").and_then(|speech| speech.get(selection))).unwrap_or_else(|| OPENAI.into());
+        let listed = builtin(&current) || doc.get("soundProviders").is_some_and(|all| all.get(&current).is_some());
+        // With nothing in use and no address, the fields have nowhere to go.
+        let Some(mut id) = listed.then_some(current).or_else(|| url.as_ref().map(|_| OPENAI.into())) else { continue };
+        let mut entry = Doc::new();
+        if let Some(url) = &url
+            && builtin(&id)
+            && !is_openai(url)
+        {
+            id = if own.and_then(|own| own.get("baseUrl")).is_some() { own_id } else { "speech" }.into();
+            selections.insert(selection.into(), id.as_str().into());
+            entry.insert("name".into(), host_name(url).into());
+            entry.insert(model_field.into(), default.into());
+        }
+        if let Some(url) = url
+            && !builtin(&id)
+        {
+            entry.insert("baseUrl".into(), url.into());
+        }
+        let voice = (direction == "tts").then_some("ttsVoice");
+        for name in ["apiKey", model_field].into_iter().chain(voice) {
+            if let Some(value) = field(name) {
+                entry.insert(name.into(), value.clone());
+            }
+        }
+        if !entry.is_empty() {
+            object(&mut providers, &id).extend(entry);
+        }
+    }
+    if let Some(conversation) = older.get("voiceConversation") {
+        for (name, id) in LIVE {
+            let fields = conversation.get(name);
+            for (from, to) in LIVE_FIELDS {
+                let forgotten = conversation.is_null() || fields.is_some_and(Value::is_null);
+                let value = if forgotten { Some(&Value::Null) } else { fields.and_then(|fields| fields.get(from)) };
+                if let Some(value) = value {
+                    object(&mut providers, id).insert(to.into(), value.clone());
+                }
+            }
+        }
+    }
+    apply(doc, &json!({"speech": selections, "soundProviders": providers}))
+}
+
+/// `server` after `patch`, in the current form. While the stored fields are not converted, older ones
+/// in the patch are merged with them and converted together.
+fn patched(current: &Doc, patch: &Value, host_url: Option<&str>) -> Result<Doc, &'static str> {
+    let (older, new) = split(patch);
+    let mut doc = if current.contains_key("soundProviders") {
+        let mut doc = converted(current, host_url);
+        apply_older(&mut doc, &older)?;
+        doc
+    } else {
+        let paired = speech_pairing(&older.into(), current);
+        converted(&owner(Some(&merge(&Value::Object(current.clone()), &paired))), host_url)
+    };
+    apply(&mut doc, &new)?;
+    Ok(doc)
+}
+
+/// One change in the current form. A moved base URL drops the key saved for the previous one, and a
+/// removed provider leaves no selection behind.
+fn apply(doc: &mut Doc, change: &Value) -> Result<(), &'static str> {
+    if let Some(speech) = change.get("speech") {
+        match merge(&Value::Object(owner(doc.get("speech"))), speech) {
+            Value::Null => doc.remove("speech"),
+            speech => doc.insert("speech".into(), speech),
+        };
+    }
+    let Some(changes) = change.get("soundProviders").and_then(Value::as_object) else { return Ok(()) };
+    let mut removed = Vec::new();
+    let all = object(doc, "soundProviders");
+    for (id, fields) in changes {
+        let before = all.get(id).cloned().unwrap_or_else(|| json!({}));
+        let mut next = if fields.is_object() {
+            owner(Some(&merge(&before, fields)))
+        } else {
+            if !builtin(id) {
+                removed.push(id.as_str());
+            }
+            Doc::new()
+        };
+        let url = |entry: &Value| text(entry.get("baseUrl"));
+        let moved = url(&before).zip(url(fields)).is_some_and(|(before, after)| !same_url(&before, &after));
+        if moved && fields.get("apiKey").is_none() {
+            next.remove("apiKey");
+        }
+        if next.is_empty() {
+            all.remove(id);
+        } else if !builtin(id) && (text(next.get("name")).is_none() || text(next.get("baseUrl")).is_none()) {
+            return Err(INVALID);
+        } else {
+            all.insert(id.clone(), next.into());
+        }
+    }
+    if let Some(Value::Object(speech)) = doc.get_mut("speech") {
+        for field in SELECTIONS {
+            if speech.get(field).and_then(Value::as_str).is_some_and(|id| removed.contains(&id)) {
+                speech.insert(field.into(), NONE.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// For a speech or sound `patch`: converts the whole document, applies the patch and replaces those
+/// parts of `merged`.
+pub(super) fn settle(settings: &Settings, merged: &mut Doc, current: &Doc, patch: &Value) -> Result<(), &'static str> {
+    if !PARTS.iter().any(|part| patch.get(part).is_some()) {
+        return Ok(());
+    }
+    if !valid_patch(patch) {
+        return Err(INVALID);
+    }
+    let mut doc = patched(current, patch, env_value(settings, "OPENAI_BASE_URL").as_deref())?;
+    for part in PARTS {
+        match doc.remove(part) {
+            Some(value) => merged.insert(part.into(), value),
+            None => merged.remove(part),
+        };
+    }
+    Ok(())
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).map(js_trim).filter(|value| !value.is_empty()).map(str::to_owned)
 }
 
-pub(crate) fn valid_key(value: Option<&Value>) -> Option<String> {
-    text(value).filter(|key| key.len() <= 4096 && key.bytes().all(|byte| (0x21..=0x7e).contains(&byte)))
-}
-
-/// An entry id; `system` and `hex` name the device's own engines.
+/// An entry id; `system` and `hex` name the device's own engines, `none` no choice.
 pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         && id != SYSTEM
         && id != "hex"
+        && id != NONE
 }
 
 pub(crate) fn canonical_base_url(raw: &str) -> Option<reqwest::Url> {
@@ -296,7 +406,7 @@ pub(crate) fn canonical_base_url(raw: &str) -> Option<reqwest::Url> {
     Some(url)
 }
 
-fn same_url(left: &str, right: &str) -> bool {
+pub(crate) fn same_url(left: &str, right: &str) -> bool {
     left == right || canonical_base_url(left).is_some_and(|left| canonical_base_url(right) == Some(left))
 }
 
@@ -344,7 +454,7 @@ fn valid_entry_patch(id: &str, entry: &Value) -> bool {
     entry.is_null()
         || entry.as_object().is_some_and(|fields| {
             fields.iter().all(|(field, value)| match field.as_str() {
-                "apiKey" => value.is_null() || valid_key(Some(value)).is_some(),
+                "apiKey" => value.is_null() || text(Some(value)).is_some(),
                 "name" if compatible => text(Some(value)).is_some() && short_text(value, 128),
                 "baseUrl" if compatible => {
                     short_text(value, 2048) && text(Some(value)).is_some_and(|url| canonical_base_url(&url).is_some())
@@ -357,143 +467,26 @@ fn valid_entry_patch(id: &str, entry: &Value) -> bool {
             })
         })
 }
-fn validate(patch: &Value) -> bool {
+
+fn valid_patch(patch: &Value) -> bool {
     let providers = patch.get("soundProviders").is_none_or(|providers| {
         providers
             .as_object()
             .is_some_and(|all| all.iter().all(|(id, entry)| valid_id(id) && valid_entry_patch(id, entry)))
     });
+    let speech = patch.get("speech").is_none_or(|speech| speech.is_null() || speech.is_object());
     let selection = |field: &str, system: bool| {
         patch.get("speech").and_then(|speech| speech.get(field)).is_none_or(|value| {
             value.is_null() || value.as_str().is_some_and(|id| valid_id(id) || system && id == SYSTEM)
         })
     };
-    providers && selection("sttProvider", false) && selection("ttsProvider", true)
+    providers && speech && selection("sttProvider", false) && selection("ttsProvider", true)
 }
 
-fn object<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
+fn object<'a>(map: &'a mut Doc, key: &str) -> &'a mut Doc {
     let value = map.entry(key.to_owned()).or_insert_with(|| json!({}));
     if !value.is_object() {
         *value = json!({});
     }
     value.as_object_mut().expect("just made an object")
-}
-
-/// A `null` for each older key field that exists.
-fn forget(patch: &mut Map<String, Value>, current: &Map<String, Value>, path: Path) {
-    let (leaf, parents) = path.split_last().expect("a key path");
-    let mut existing = current;
-    for parent in parents {
-        let Some(child) = existing.get(*parent).and_then(Value::as_object) else { return };
-        existing = child;
-    }
-    if !existing.contains_key(*leaf) {
-        return;
-    }
-    let mut target = patch;
-    for parent in parents {
-        target = object(target, parent);
-    }
-    target.insert((*leaf).to_owned(), Value::Null);
-}
-
-/// Completes a `server` patch that writes providers or selects one: the providers still described
-/// by the older fields are saved in the new form, a changed base URL drops its key, and a dropped
-/// key also leaves the older field it came from.
-pub(crate) fn complete_patch(
-    settings: &Settings,
-    patch: &Value,
-    current: &Map<String, Value>,
-) -> Result<Value, &'static str> {
-    const INVALID: &str = "Invalid sound provider settings patch";
-    if !validate(patch) {
-        return Err(INVALID);
-    }
-    let selects = ["sttProvider", "ttsProvider"]
-        .iter()
-        .any(|field| patch.get("speech").and_then(|speech| speech.get(*field)).is_some());
-    if patch.get("soundProviders").is_none() && !selects {
-        return Ok(patch.clone());
-    }
-    let older = older(settings, current);
-    let registry = Registry::load(settings, current);
-    let empty = Map::new();
-    let stored = current.get("soundProviders").and_then(Value::as_object).unwrap_or(&empty);
-    let mut out = patch.as_object().cloned().ok_or(INVALID)?;
-    let mut providers = patch.get("soundProviders").and_then(Value::as_object).cloned().unwrap_or_default();
-    let mut dropped = Vec::new();
-    for (id, entry) in &mut providers {
-        let before = registry.get(id);
-        if let Some(fields) = entry.as_object_mut() {
-            let url = fields.get("baseUrl").and_then(Value::as_str).map(js_trim);
-            let moved = url.is_some_and(|url| before.is_some_and(|before| !same_url(&before.base_url, url)));
-            if moved && !fields.contains_key("apiKey") {
-                fields.insert("apiKey".into(), Value::Null);
-            }
-            let kept =
-                |field: &str| fields.contains_key(field) || stored.get(id).is_some_and(|old| old.get(field).is_some());
-            if id != OPENAI && id != GEMINI && older.get(id).is_none() && !(kept("name") && kept("baseUrl")) {
-                return Err(INVALID);
-            }
-            if !moved && fields.get("apiKey") != Some(&Value::Null) {
-                continue;
-            }
-        }
-        // Its own older fields, and any holding the same key for the same URL.
-        let same = |entry: &&Legacy| {
-            entry.id == id
-                || before.is_some_and(|before| {
-                    before.state == KeyState::Saved && entry.key == before.key && same_url(&entry.url, &before.base_url)
-                })
-        };
-        dropped.extend(older.entries.iter().filter(same).flat_map(|entry| entry.paths.iter().copied()));
-    }
-    for entry in &older.entries {
-        let patched = providers.get(entry.id);
-        if stored.get(entry.id).is_some_and(Value::is_object)
-            || patched.is_some_and(Value::is_null)
-            || patched.is_none() && entry.key.is_none()
-        {
-            continue;
-        }
-        let mut saved = Map::new();
-        if entry.id != OPENAI && entry.id != GEMINI {
-            saved.insert("name".into(), json!(host_name(&entry.url)));
-            saved.insert("baseUrl".into(), json!(entry.url));
-        }
-        if let Some(key) = &entry.key {
-            saved.insert("apiKey".into(), json!(key));
-        }
-        // Saved with it: which older key serves a provider may change later.
-        let configured = older.configured(current, entry.id);
-        let default = |value: &str| if entry.id == OPENAI { Some(value.to_owned()) } else { None };
-        for (field, value, unless) in [
-            ("sttModel", configured.stt_model, default(DEFAULT_STT_MODEL)),
-            ("ttsModel", configured.tts_model, default(DEFAULT_TTS_MODEL)),
-            ("ttsVoice", configured.tts_voice, None),
-        ] {
-            if let Some(value) = value.filter(|value| unless.as_ref() != Some(value)) {
-                saved.insert(field.into(), json!(value));
-            }
-        }
-        if let Some(fields) = patched.and_then(Value::as_object) {
-            saved.extend(fields.clone());
-        }
-        providers.insert(entry.id.to_owned(), Value::Object(saved));
-    }
-    if !providers.is_empty() {
-        out.insert("soundProviders".into(), Value::Object(providers));
-    }
-    let speech = current.get("speech").and_then(Value::as_object);
-    for (field, legacy) in [("sttProvider", older.stt), ("ttsProvider", older.tts)] {
-        let Some(legacy) = legacy.filter(|_| speech.is_none_or(|speech| !speech.contains_key(field))) else { continue };
-        let selected = patch.get("speech").and_then(|speech| speech.get(field));
-        if selected.is_none() && older.get(legacy).is_some_and(|entry| entry.key.is_some()) {
-            object(&mut out, "speech").insert(field.into(), json!(legacy));
-        }
-    }
-    for path in dropped {
-        forget(&mut out, current, path);
-    }
-    Ok(Value::Object(out))
 }
