@@ -1,6 +1,7 @@
 use crate::shared::js_trim;
 use serde_json::{Value, json};
 
+use super::sound_providers::canonical_base_url;
 use super::{Failure, document::Doc};
 
 /// `normalizeServerConfigOwner`.
@@ -128,8 +129,32 @@ fn sanitize_voice_conversation(value: &Value) -> Option<Value> {
     }))
 }
 
-/// `sanitizeServerOwner`: speech and voiceConversation keys are replaced by `hasApiKey`.
+/// Each entry's known fields only: the key becomes `hasApiKey`, and no field may repeat a key.
+fn sanitize_sound_providers(value: &Value) -> Option<Value> {
+    let all = value.as_object()?;
+    let secrets: Vec<&str> =
+        all.values().filter_map(|entry| vc_trimmed(entry.get("apiKey"))).filter(|key| !key.is_empty()).collect();
+    let project = |raw: &Doc| {
+        let mut out = Doc::new();
+        out.insert("hasApiKey".into(), json!(vc_trimmed(raw.get("apiKey")).is_some_and(|key| !key.is_empty())));
+        for field in ["name", "baseUrl", "sttModel", "ttsModel", "liveModel", "ttsVoice", "liveVoice"] {
+            let Some(value) = raw.get(field).and_then(Value::as_str) else { continue };
+            let url = field != "baseUrl" || canonical_base_url(value).is_some();
+            if url && !secrets.iter().any(|secret| value.contains(secret)) {
+                out.insert(field.into(), json!(value));
+            }
+        }
+        Value::Object(out)
+    };
+    Some(Value::Object(all.iter().filter_map(|(id, entry)| Some((id.clone(), project(entry.as_object()?)))).collect()))
+}
+
+/// `sanitizeServerOwner`: speech, voiceConversation and soundProviders keys are replaced by
+/// `hasApiKey`.
 pub(super) fn sanitize_server(mut server: Doc) -> Doc {
+    if let Some(providers) = server.remove("soundProviders").and_then(|v| sanitize_sound_providers(&v)) {
+        server.insert("soundProviders".into(), providers);
+    }
     if let Some(vc) = server.remove("voiceConversation").and_then(|v| sanitize_voice_conversation(&v)) {
         server.insert("voiceConversation".into(), vc);
     }

@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::sound_providers::complete_patch;
 use super::{
     Failure, Kind, Settings, device_tabs,
     document::{self, Doc, Location, Unreadable, merge, owner},
@@ -250,7 +251,8 @@ impl Settings {
         let effective = if kind == Kind::Config && name == "ui" {
             preserve_legacy_transcript_defaults(before.get("ui"), patch)
         } else if kind == Kind::Config && name == "server" {
-            let paired = speech_pairing(patch, &current);
+            let paired = complete_patch(self, &speech_pairing(patch, &current), &current)
+                .map_err(|message| Failure::Invalid(message.into()))?;
             std::borrow::Cow::Owned(apply_secure_env_vars_mask(before.get("server"), &paired)?.into_owned())
         } else if kind == Kind::State && name != "sessionPermissionBlocks" {
             strip_new_object_nulls(before.get(name), patch)

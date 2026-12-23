@@ -23,12 +23,11 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
     assert_eq!(caps["sttConfigured"], true);
     assert_eq!(caps["ttsConfigured"], true);
     assert_eq!(caps["provider"], "openai-compatible");
-    assert_eq!(caps["baseUrl"], "https://api.openai.com/v1");
+    assert_eq!(caps["sttProvider"], "openai");
+    assert_eq!(caps["ttsProvider"], "openai");
     assert_eq!(caps["sttModel"], "whisper-1");
     assert_eq!(caps["ttsModel"], "tts-1");
     assert_eq!(caps["ttsVoice"], "alloy");
-    assert!(caps.get("sttBaseUrl").is_none());
-    assert!(caps.get("ttsBaseUrl").is_none());
     assert_eq!(caps["desktopVoiceConversationEngine"], false);
     assert!(caps.get("desktopLiveVoiceConsent").is_none());
 
@@ -65,15 +64,14 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
     assert_eq!(caps["sttConfigured"], true);
     assert_eq!(caps["ttsConfigured"], false, "directional key without URL must not combine with shared URL");
     assert_eq!(caps["configured"], false, "separate mode requires both directions for legacy configured flag");
-    assert!(caps.get("baseUrl").is_none());
-    assert_eq!(caps["sttBaseUrl"], "https://api.groq.com/openai/v1");
+    assert_eq!(caps["sttProvider"], "speech-input");
+    assert!(caps.get("ttsProvider").is_none());
     assert_eq!(caps["sttModel"], "whisper-large-v3");
-    assert_eq!(caps["ttsModel"], "shared-tts");
     assert_eq!(
         caps["voiceConversation"],
         json!({
             "geminiLive": { "configured": true },
-            "openaiRealtime": { "configured": false },
+            "openaiRealtime": { "configured": true },
         })
     );
 

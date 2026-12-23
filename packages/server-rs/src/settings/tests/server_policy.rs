@@ -25,6 +25,18 @@ fn server_owner_is_normalized_and_sanitized() {
 }
 
 #[test]
+fn sound_provider_keys_never_leave_the_server() {
+    let server = json!({"soundProviders": {
+        "openai": {"apiKey": "sk-a", "ttsModel": "sk-a"},
+        "local": {"name": "mine sk-b", "baseUrl": "https://a.example/v1", "apiKey": "sk-b", "extra": "sk-b"},
+    }});
+    let clean = sanitized("server", server, false);
+    assert!(!clean.to_string().contains("sk-"), "{clean}");
+    assert_eq!(clean["soundProviders"]["openai"], json!({"hasApiKey": true}));
+    assert_eq!(clean["soundProviders"]["local"], json!({"hasApiKey": true, "baseUrl": "https://a.example/v1"}));
+}
+
+#[test]
 fn speech_keys_follow_their_base_url() {
     let current = owner(Some(&json!({"speech": {"baseUrl": "a", "stt": {"baseUrl": "s"}}})));
     let patch = json!({"speech": {"baseUrl": "b", "stt": {"baseUrl": "s"}, "tts": {"baseUrl": "t"}}});
