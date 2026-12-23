@@ -33,9 +33,9 @@ These tools read the source only and answer in seconds. Run the ones that match 
 | Is the code copied, unused or more complex? | `jscpd`, `cargo machete` and `scc`, with the commands [below](#choose-a-measurement); `rust-code-analysis-cli -m -p <file> -O json` for the complexity of each function |
 | Did a changed `Cargo.toml` or `Cargo.lock` bring a vulnerable, withdrawn or duplicate crate? | `cargo +1.99.1 deny --locked check advisories bans sources` and `cargo +1.99.1 tree --locked -d`, at the root and with `--manifest-path packages/server-rs/Cargo.toml` (before `check`). Both print warnings on an unchanged `dev` (Git sources, duplicates): look for new ones. An older toolchain can fail with `no matching package named rune`. |
 
-## Compile once before merging
+## Compile once before merging, when it is worth it
 
-A line that does not compile stops every test of `dev` until it is found. When Rust code changes, merge the ready pull requests together on the current `dev`, then check once that they compile. One operating system is enough, and only the workspace they touch. Documentation and text need no build.
+A line that does not compile stops every test of `dev` until it is found. The person who merges judges whether the change carries that risk: a new function, a changed signature or two branches in the same code do, a wording or a constant does not. When it does, merge the ready pull requests together on the current `dev` and check once that they compile. One operating system is enough, and only the workspace they touch.
 
 ```bash
 cargo +1.99.1 check --locked --all-targets --keep-going --manifest-path packages/server-rs/Cargo.toml

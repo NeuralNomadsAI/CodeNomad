@@ -58,7 +58,7 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 
 ## Tooling Preferences
 - Modify existing files with the `edit` tool; use `write` only to create new files.
-- Check a change with the tools that do not compile (`dev-docs/QUALITY.md#check-a-change-without-compiling`). Before merging Rust changes, the person who merges groups the ready pull requests and checks once, on one machine, that what they touch compiles. Documentation, text and other changes without Rust need no build. Subagents do not compile, and nobody runs the Rust tests locally to validate a pull request: CI does it on `dev`. Any other build needs a reason: reproduce a bug, measure a cost or try the application.
+- Check a change with the tools that do not compile (`dev-docs/QUALITY.md#check-a-change-without-compiling`). The person who merges judges whether a change could fail to compile. If so, group the ready pull requests and compile them once, on one machine, before merging. Subagents do not compile, and nobody runs the Rust tests locally to validate a pull request: CI does it on `dev`. Any other build needs a reason: reproduce a bug, measure a cost or try the application.
 
 ## Desktop Runtime Launch
 - Native automation instrumentation starts automatically. Do not configure a fixed CDP port or a manual WebView2 profile.
