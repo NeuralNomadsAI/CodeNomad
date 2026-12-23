@@ -131,7 +131,7 @@ pub(super) async fn connection_at(
                         // Lock order is strictly `LEASE_IO` -> `STATE`.
                         tokio::task::spawn_blocking(move || {
                             // An older CodeNomad can have installed it again.
-                            if crate::missions::engine::present(&app_check) {
+                            if crate::mission_files::present(&app_check) {
                                 provision::retire_shims(&target, &[retire::MISSIONS]).map_err(|e| e.to_string())?;
                                 chosen.retain(|feature| *feature != retire::MISSIONS);
                             }

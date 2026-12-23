@@ -16,7 +16,7 @@ pub fn start(
     stop: CancellationToken,
 ) -> Result<Option<tokio::task::JoinHandle<Result<(), String>>>, String> {
     let mut features = provision::selected()?;
-    if crate::missions::engine::present(app) {
+    if crate::mission_files::present(app) {
         features.retain(|feature| *feature != retire::MISSIONS);
     }
     if features.is_empty() {
