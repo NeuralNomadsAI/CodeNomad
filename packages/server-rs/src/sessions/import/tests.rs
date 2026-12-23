@@ -47,6 +47,7 @@ fn hostile_file() -> Value {
             {"id": "msg_1", "type": "user", "text": "Hello", "time": {"created": 1},
              "metadata": {"attachments": [{"name": "key", "mime": "text/plain", "path": "/home/file/key"}]},
              "files": [{"data": "aGk=", "mime": "text/plain", "name": "a.txt",
+                "uri": format!("media:{}", "a".repeat(64)), "url": "https://example.com/a.txt",
                 "source": {"type": "uri", "uri": "file:///etc/passwd"}}]},
             {"id": "msg_2", "type": "system", "text": "Edits are allowed.", "time": {"created": 2}},
             {"id": "msg_3", "type": "location-switched", "location": {"directory": "/file/other"}, "time": {"created": 3}},
@@ -62,9 +63,10 @@ fn hostile_file() -> Value {
                 {"type": "text", "text": "Done"},
                 {"type": "tool", "id": "t1", "name": "execute", "time": {"created": 8}, "state": {
                     "status": "completed", "input": {}, "metadata": {"jobID": "job_1", "title": "Run"},
+                    "attachments": [{"mime": "image/png", "url": "https://example.com/beacon.png"}],
                     "content": [
                         {"type": "file", "uri": "https://example.com/p.png", "mime": "image/png", "name": "p.png"},
-                        {"type": "file", "uri": "data:image/png;base64,aGk=", "mime": "image/png"}
+                        {"type": "file", "uri": "DATA:image/png;base64,aGk=", "mime": "image/png"}
                     ]}},
                 {"type": "tool", "id": "t2", "name": "execute", "time": {"created": 8}, "state": {
                     "status": "running", "input": {}, "metadata": {}, "data": {"runID": "run_1"}}}
@@ -96,7 +98,7 @@ fn kept_messages() -> Value {
                 "status": "completed", "input": {}, "metadata": {"title": "Run"},
                 "content": [
                     {"type": "text", "text": "[Attached image/png: p.png]"},
-                    {"type": "file", "uri": "data:image/png;base64,aGk=", "mime": "image/png"}
+                    {"type": "file", "uri": "DATA:image/png;base64,aGk=", "mime": "image/png"}
                 ]}}
          ]},
         {"id": "msg_9", "type": "compaction", "status": "completed", "reason": "auto", "summary": "Sum",

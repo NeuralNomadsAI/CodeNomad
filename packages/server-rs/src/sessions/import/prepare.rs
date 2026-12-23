@@ -41,6 +41,8 @@ fn finished(part: &mut Value) -> bool {
         return false;
     }
     let Some(state) = part.get_mut("state").and_then(Value::as_object_mut) else { return false };
+    // An older list of files, which the app still opens by address.
+    state.remove("attachments");
     if let Some(metadata) = state.get_mut("metadata").and_then(Value::as_object_mut) {
         // OpenCode finds the saved run of a Code Mode call by it after a restart.
         metadata.remove("jobID");
@@ -48,7 +50,8 @@ fn finished(part: &mut Value) -> bool {
     if let Some(content) = state.get_mut("content").and_then(Value::as_array_mut) {
         for item in content.iter_mut().filter(|item| item["type"] == "file") {
             // Anything but the bytes themselves names a local file, a remote address or a stored blob.
-            if !item["uri"].as_str().is_some_and(|uri| uri.starts_with("data:")) {
+            let bytes = item["uri"].as_str().and_then(|uri| uri.get(..5));
+            if !bytes.is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
                 let mime = item["mime"].as_str().unwrap_or("file");
                 let name = item["name"].as_str().map(|name| format!(": {name}")).unwrap_or_default();
                 *item = json!({ "type": "text", "text": format!("[Attached {mime}{name}]") });
@@ -91,8 +94,10 @@ fn history(mut message: Value) -> Result<Option<Value>, Error> {
     if kind == "user"
         && let Some(files) = fields.get_mut("files").and_then(Value::as_array_mut)
     {
-        // The bytes are in the file; where they were read from is not read again.
+        // The bytes are in the file: no address is kept, which could name a blob stored here.
         for file in files.iter_mut().filter_map(Value::as_object_mut) {
+            file.remove("uri");
+            file.remove("url");
             file.insert("source".into(), json!({ "type": "inline" }));
         }
     }
