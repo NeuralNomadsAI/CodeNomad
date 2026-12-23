@@ -29,10 +29,10 @@ std::thread_local! {
     static MOCK: std::cell::Cell<bool> = Default::default();
 }
 
-/// Lasts until the test's thread ends.
 #[cfg(test)]
-pub(crate) fn mock_system_voice(available: bool) {
+pub(crate) fn mock_system_voice(available: bool) -> super::MockReset {
     MOCK.set(available);
+    super::MockReset(|| MOCK.set(false))
 }
 
 /// `language` is a tag such as `fr`; `None` follows the system.

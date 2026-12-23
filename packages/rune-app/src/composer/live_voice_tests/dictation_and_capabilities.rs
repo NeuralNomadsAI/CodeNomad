@@ -42,7 +42,7 @@ fn dictation_routing_respects_hex_ready_hex_not_ready_and_preference_unavailable
 fn the_system_engine_is_used_when_chosen_or_when_nothing_else_is_usable() {
     let (mut s, _rx) = ready_state();
     let _mic = mock_capture(true, None);
-    mock_system_dictation(SystemDictation::VoiceTyping);
+    let _system = mock_system_dictation(SystemDictation::VoiceTyping);
     let backend = s.composer.picker.backend().cloned().unwrap();
     // Whether a click records for the transcription service, after `route` was chosen.
     let mut press = |route, configured: bool| {

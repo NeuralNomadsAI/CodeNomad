@@ -1,7 +1,12 @@
 //! Windows voice typing: a click on a microphone focuses its field, then sends Win+H.
 //! Windows shows its own bar and types into the field: nothing is recorded or shown here.
-use super::{Mode, VoiceHold, guard::DictationScope, unavailable_reason};
-use crate::{State, platform};
+use super::{
+    Mode, VoiceHold, availability::system_engine, guard::DictationScope, unavailable_reason,
+};
+use crate::{
+    State,
+    platform::{self, speech::SystemDictation},
+};
 use rune::Tx;
 use rune_theme_codenomad::composer::VoiceHoldEvent;
 
@@ -17,28 +22,38 @@ pub(crate) struct Request {
 }
 
 pub(crate) enum Step {
-    /// Poll again; `first` once the focus has just been asked for.
-    Wait { first: bool },
-    /// Sent, or given up after waiting too long.
-    Done,
+    /// Poll again; `first` on the first one.
+    Wait {
+        first: bool,
+    },
+    Sent,
+    /// The field or its window never had the focus: given up after waiting too long.
+    Expired,
     /// Windows refused the input.
     Refused,
 }
 
 impl Request {
-    /// Asks for the field's focus on the first poll, then sends Win+H once the field has it.
-    pub(crate) fn poll(&mut self, tx: &mut Tx, focused: bool, focus: impl FnOnce(&mut Tx)) -> Step {
+    /// Runs `focus` on the first poll, then sends Win+H once the field has the focus and `window`,
+    /// when given, is in front.
+    pub(crate) fn poll(
+        &mut self,
+        tx: &mut Tx,
+        focused: bool,
+        window: Option<isize>,
+        focus: impl FnOnce(&mut Tx),
+    ) -> Step {
         let first = self.seen.is_none();
         let (frame, since) = *self.seen.get_or_insert_with(|| {
             focus(tx);
             (tx.frame_id(), tx.clock())
         });
         if tx.clock() - since > WAIT_SECONDS {
-            return Step::Done;
+            return Step::Expired;
         }
         if tx.frame_id() > frame && focused {
-            match platform::speech::open_voice_typing() {
-                Some(true) => return Step::Done,
+            match platform::speech::open_voice_typing(window) {
+                Some(true) => return Step::Sent,
                 Some(false) => return Step::Refused,
                 None => {}
             }
@@ -93,15 +108,18 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.composer.voice.mode != Mode::Dictation
         || !scope.matches(&DictationScope::capture(s))
         || unavailable_reason(s).is_some()
+        // Chosen since the click: Win+H is no longer wanted.
+        || system_engine(s) != Some(SystemDictation::VoiceTyping)
     {
         return false;
     }
-    match request.poll(tx, s.draft.focused, |tx| tx.focus("composer", false)) {
+    let focus = |tx: &mut Tx| tx.focus("composer", false);
+    match request.poll(tx, s.draft.focused, None, focus) {
         Step::Wait { first } => {
             s.composer.voice.typing = Some((scope, request));
             first
         }
-        Step::Done => false,
+        Step::Sent | Step::Expired => false,
         Step::Refused => {
             s.composer
                 .voice

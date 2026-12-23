@@ -128,7 +128,7 @@ fn only_messages_after_the_tap_are_read_and_speaking_stops_them() {
 #[test]
 fn windows_voice_typing_is_asked_once_and_the_talk_takes_no_microphone() {
     let _route = mock_dictation_route(DictationRoute::System);
-    mock_system_dictation(SystemDictation::VoiceTyping);
+    let _system = mock_system_dictation(SystemDictation::VoiceTyping);
     let mut rt = desktop_runtime((1100.0, 800.0));
     let (answer, setup) = bounded(1);
     answer
@@ -150,6 +150,7 @@ fn windows_voice_typing_is_asked_once_and_the_talk_takes_no_microphone() {
         rt.frame(0.02);
     }
     assert_eq!(voice_typing_requests(), 1);
+    assert_eq!(rt.state.shell.direct.send_error, None);
     assert!(rt.state.shell.direct.drafts[THREAD].focused);
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
     assert!(talk.audio.is_none());

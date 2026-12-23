@@ -56,21 +56,51 @@ std::thread_local! {
     static SYSTEM_DICTATION: std::cell::Cell<Option<SystemDictation>> = Default::default();
 }
 
-/// Lasts until the test's thread ends.
+/// Resets a thread-local mock when dropped.
 #[cfg(test)]
-pub(crate) fn mock_system_dictation(engine: SystemDictation) {
+#[must_use]
+pub(crate) struct MockReset(fn());
+
+#[cfg(test)]
+impl Drop for MockReset {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn mock_system_dictation(engine: SystemDictation) -> MockReset {
     SYSTEM_DICTATION.set(Some(engine));
+    MockReset(|| SYSTEM_DICTATION.set(None))
+}
+
+/// The first answers about the device's voice and recorded recognizer are slow, and kept: asked
+/// off the async workers, before a view needs them.
+pub(crate) async fn probe_engines() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = tokio::task::spawn_blocking(|| {
+        system_voice::available();
+        recorded::available();
+    })
+    .await;
 }
 
 /// Sends Windows' voice typing shortcut, see `codenomad_host_process::open_voice_typing`.
-pub(crate) fn open_voice_typing() -> Option<bool> {
+pub(crate) fn open_voice_typing(window: Option<isize>) -> Option<bool> {
     #[cfg(all(windows, not(test)))]
-    return codenomad_host_process::open_voice_typing();
+    return codenomad_host_process::open_voice_typing(window);
     // Tests never send keys: they count the requests.
     #[cfg(test)]
-    VOICE_TYPING_REQUESTS.set(VOICE_TYPING_REQUESTS.get() + 1);
-    #[cfg(not(all(windows, not(test))))]
-    Some(false)
+    {
+        let _ = window;
+        VOICE_TYPING_REQUESTS.set(VOICE_TYPING_REQUESTS.get() + 1);
+        Some(true)
+    }
+    #[cfg(all(not(windows), not(test)))]
+    {
+        let _ = window;
+        Some(false)
+    }
 }
 
 #[cfg(test)]

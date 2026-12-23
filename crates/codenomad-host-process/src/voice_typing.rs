@@ -13,17 +13,20 @@ use windows_sys::Win32::{
     },
 };
 
-/// Sends Win+H, which opens voice typing or closes it.
+/// Sends Win+H, which opens voice typing or closes it. `window` is the `HWND` that must be in
+/// front, any window of this process without it.
 ///
 /// `None` sends nothing and asks for another try: a held modifier would change the shortcut, and
-/// another application in front would receive it. `Some(false)` is Windows refusing the input.
-pub fn open_voice_typing() -> Option<bool> {
+/// another window in front would receive it. `Some(false)` is Windows refusing the input.
+pub fn open_voice_typing(window: Option<isize>) -> Option<bool> {
     let modifiers = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
     let mut owner = 0;
     // SAFETY: these calls take no pointer but `owner`, which outlives its call.
     let ready = unsafe {
-        GetWindowThreadProcessId(GetForegroundWindow(), &mut owner);
+        let front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, &mut owner);
         owner == GetCurrentProcessId()
+            && window.is_none_or(|window| front as isize == window)
             && modifiers
                 .iter()
                 .all(|key| GetAsyncKeyState(i32::from(*key)) >= 0)

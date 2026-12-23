@@ -130,7 +130,7 @@ mod tests {
             voice(caps, SpeechPlaybackMode::Buffered, format)
         };
         for device in [false, true] {
-            system_voice::mock_system_voice(device);
+            let _voice = system_voice::mock_system_voice(device);
             let fallback = device.then_some(Voice::Device);
             let wav = SpeechTtsFormat::Wav;
             assert_eq!(of(Some(&caps(true)), wav), Some(Voice::Server));

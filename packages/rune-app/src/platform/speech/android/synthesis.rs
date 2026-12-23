@@ -22,11 +22,11 @@ const FAILED: usize = 2;
 static SYNTHESIS: Mutex<()> = Mutex::new(());
 
 pub(in crate::platform::speech) fn available() -> bool {
-    // As for the recognizer: an engine installed later shows after a restart.
+    // An engine installed later shows after a restart. A failed question counts as no, so that
+    // no render asks again: the first one is asked off the UI thread, see `probe_engines`.
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    AVAILABLE.get().copied().unwrap_or_else(|| {
-        with_device(|device| device.ask(c"synthesisAvailable"))
-            .is_ok_and(|answer| *AVAILABLE.get_or_init(|| answer == 1))
+    *AVAILABLE.get_or_init(|| {
+        with_device(|device| device.ask(c"synthesisAvailable")).is_ok_and(|answer| answer == 1)
     })
 }
 

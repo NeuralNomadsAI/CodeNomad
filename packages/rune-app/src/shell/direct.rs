@@ -14,7 +14,8 @@ mod sync;
 #[cfg(test)]
 mod sync_tests;
 mod talk;
-#[cfg(test)]
+mod talk_engine;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod talk_tests;
 #[cfg(test)]
 mod tests;

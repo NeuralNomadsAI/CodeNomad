@@ -23,10 +23,10 @@ use super::{
     listen::{Detector, Heard},
     read::{OUTPUT_RATE, Reading, Source},
     submit_draft_reply,
+    talk_engine::{can_listen, known_server, listener, thread_window, transcriber},
 };
 use crate::{
     State,
-    backend::Backend,
     composer::{
         live_voice,
         speech::{Transcriber, VoiceTyping, VoiceTypingStep, transcribes},
@@ -37,8 +37,8 @@ use crate::{
             API_MAX_PCM_BYTES, API_PCM_RATE, CaptureError, HEX_PCM_RATE, RecordedAudio,
             SystemDictation,
             choice::{self, Listener, Voice},
-            live_audio::{LiveAudioEvent, LiveAudioHandle, live_audio_available, start_live_audio},
-            recorded, wav,
+            live_audio::{LiveAudioEvent, LiveAudioHandle, start_live_audio},
+            wav,
         },
     },
     screen,
@@ -73,28 +73,6 @@ pub(crate) struct Talk {
     error: Option<&'static str>,
 }
 
-/// The composer's rule. Android's system engine is the recognizer that reads recorded audio here:
-/// the talk keeps the microphone.
-fn listener(server: Option<bool>) -> Option<Listener> {
-    let system = platform::speech::system_dictation()
-        .filter(|&engine| engine == SystemDictation::VoiceTyping || recorded::available());
-    choice::listener(platform::speech::dictation_route(), server, system)
-}
-
-/// Who writes the words of an utterance.
-fn transcriber(
-    backend: &Backend,
-    server: Option<bool>,
-    language: Option<&'static str>,
-) -> Option<Transcriber> {
-    match listener(server)? {
-        Listener::Hex => Some(Transcriber::Hex),
-        Listener::Server => Some(Transcriber::Server(backend.clone())),
-        Listener::System(SystemDictation::Recognizer) => Some(Transcriber::Device(language)),
-        Listener::System(SystemDictation::VoiceTyping) => None,
-    }
-}
-
 /// The thread was left, or another voice feature started.
 fn over(s: &State, thread: &str) -> bool {
     !s.shell.direct.opened
@@ -119,17 +97,23 @@ fn is_fresh(s: &State) -> bool {
 }
 
 pub(super) fn button(s: &State, scope: &Rc<()>) -> Option<El> {
-    let on = s.shell.direct.talk.is_some();
-    let device = live_audio_available()
-        || platform::speech::system_dictation() == Some(SystemDictation::VoiceTyping);
-    if !on && (active_backend(s).is_none() || !device) {
+    let talk = s.shell.direct.talk.as_ref();
+    if talk.is_none() && !active_backend(s).is_some_and(|backend| can_listen(s, &backend)) {
         return None;
     }
-    Some(theme::talk_button(
+    let button = theme::talk_button(
         t("voice.command.conversation"),
-        on,
+        talk.is_some(),
         screen::action_tx(scope, toggle),
-    ))
+    );
+    // While Win+H waits, the window that shows the thread focuses the reply field: `poll` runs
+    // for the main window, and cannot.
+    let focus = talk.filter(|talk| talk.win_h.is_some()).map(|_| {
+        rune::el()
+            .key("direct-talk-focus")
+            .on_layout_tx(|_: &mut State, _, tx| tx.focus(theme::REPLY_INPUT_KEY, false))
+    });
+    Some(rune::row().child(button).children(focus))
 }
 
 fn toggle(s: &mut State, tx: &mut Tx) {
@@ -149,22 +133,24 @@ fn toggle(s: &mut State, tx: &mut Tx) {
     live_voice::silence_other_voices(s);
     live_voice::dismiss(s);
     s.shell.direct.send_error = None;
-    // Windows types into the focused field, and only this window's handler can focus it.
-    if platform::speech::system_dictation() == Some(SystemDictation::VoiceTyping) {
-        tx.focus(theme::REPLY_INPUT_KEY, false);
-    }
+    let mut talk = Talk::new(thread);
+    talk.server = known_server(s, &backend);
     let (done, setup) = bounded(1);
+    talk.setup = Some(setup);
     let wake = s.wake.clone();
     platform::spawn(async move {
         let outcome = read_speech_capabilities(&backend).await;
         platform::speech::refresh_dictation_route();
-        // Its first answer is slow, and kept.
-        platform::speech::system_voice::available();
+        platform::speech::probe_engines().await;
         let _ = done.send(outcome).await;
         wake();
     });
-    let mut talk = Talk::new(thread);
-    talk.setup = Some(setup);
+    // At once when it is known already, else once the capabilities are read.
+    if let Some(listener) = listener(talk.server)
+        && !talk.start(s, listener)
+    {
+        return;
+    }
     s.shell.direct.talk = Some(Box::new(talk));
 }
 
@@ -191,7 +177,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     };
     changed |= heard;
-    changed |= talk.send_win_h(s, tx);
+    let Some(sent) = talk.send_win_h(s, tx) else {
+        let key = "promptInput.voiceInput.error.transcribe";
+        s.shell.direct.send_error = Some((talk.thread.clone(), key));
+        return true;
+    };
+    changed |= sent;
     changed |= talk.transcribe(s);
     if (talk.seen.is_some() || is_fresh(s))
         && let Some(detail) = s.shell.direct.details.get(&talk.thread)
@@ -199,7 +190,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         talk.take_messages(detail);
     }
     if !talk.detector.speaking() {
-        talk.read(s, tx);
+        changed |= talk.read(s, tx);
     }
     // Words wait for the end of speech, of its transcription and of the reply on its way.
     let send = !talk.words.is_empty()
@@ -302,7 +293,8 @@ impl Talk {
         })
     }
 
-    /// Readies the reading and whoever listens, or shows the settings when nothing can.
+    /// Readies the reading, and whoever listens if that was not known at the tap; shows the
+    /// settings when nothing can.
     fn open(&mut self, s: &mut State, outcome: SpeechCapabilitiesOutcome) -> bool {
         let Some(backend) = active_backend(s) else {
             return false;
@@ -312,20 +304,30 @@ impl Talk {
             SpeechCapabilitiesOutcome::Unsupported => (Some(false), None),
             SpeechCapabilitiesOutcome::Failed => (None, None),
         };
-        let Some(listener) = listener(server) else {
-            crate::settings::open_voice(s);
-            return false;
-        };
-        self.server = server;
+        self.server = server.or(self.server);
         self.reading.voice = choice::voice(
             caps.as_deref(),
             SpeechPlaybackMode::Buffered,
             SpeechTtsFormat::Wav,
         )
+        // Nothing is synthesized, and billed, that could not be played.
+        .filter(|_| platform::speech::playback_available())
         .map(|voice| match voice {
             Voice::Server => Source::Server(backend),
             Voice::Device => Source::Device,
         });
+        if self.typing || self.audio.is_some() {
+            return true;
+        }
+        let Some(listener) = listener(self.server) else {
+            crate::settings::open_voice(s);
+            return false;
+        };
+        self.start(s, listener)
+    }
+
+    /// Starts listening. `false` when the microphone failed.
+    fn start(&mut self, s: &mut State, listener: Listener) -> bool {
         if listener == Listener::System(SystemDictation::VoiceTyping) {
             self.typing = true;
             self.win_h = Some(VoiceTyping::default());
@@ -343,31 +345,36 @@ impl Talk {
         }
     }
 
-    /// Sends Windows voice typing's shortcut, once, when the reply field has the focus.
-    fn send_win_h(&mut self, s: &State, tx: &mut Tx) -> bool {
+    /// Sends Windows voice typing's shortcut, once, to the thread's reply field. `None` when it
+    /// cannot be: Windows refused it, the field or its window lost the focus, or another engine
+    /// was chosen meanwhile. Else whether something changed.
+    fn send_win_h(&mut self, s: &State, tx: &mut Tx) -> Option<bool> {
         let Some(request) = &mut self.win_h else {
-            return false;
+            return Some(false);
         };
+        if listener(self.server) != Some(Listener::System(SystemDictation::VoiceTyping)) {
+            return None;
+        }
         let draft = s.shell.direct.drafts.get(&self.thread);
         let focused = draft.is_some_and(|draft| draft.focused);
-        let focus = |tx: &mut Tx| tx.focus(theme::REPLY_INPUT_KEY, false);
-        match request.poll(tx, focused, focus) {
-            VoiceTypingStep::Wait { first } => return first,
-            VoiceTypingStep::Done => {}
-            VoiceTypingStep::Refused => {
-                self.error = Some("promptInput.voiceInput.error.transcribe");
+        match request.poll(tx, focused, thread_window(s), |_| {}) {
+            VoiceTypingStep::Wait { first } => Some(first),
+            VoiceTypingStep::Sent => {
+                self.win_h = None;
+                Some(true)
             }
+            VoiceTypingStep::Expired | VoiceTypingStep::Refused => None,
         }
-        self.win_h = None;
-        true
     }
 
     /// Reads on. Windows voice typing cannot be closed from here and may hear the loudspeaker:
     /// nothing starts while the reply field holds unsent text.
-    fn read(&mut self, s: &State, tx: &mut Tx) {
+    /// Returns whether the speaking state changed.
+    fn read(&mut self, s: &State, tx: &mut Tx) -> bool {
         if !self.typing && self.audio.is_none() {
-            return;
+            return false;
         }
+        let audible = self.reading.audible();
         let draft = s.shell.direct.drafts.get(&self.thread);
         let hold = self.typing
             && draft.is_some_and(|draft| !draft.text.trim().is_empty() || draft.is_composing());
@@ -378,6 +385,7 @@ impl Talk {
         if hold && self.reading.pending() {
             tx.wake_after(HELD);
         }
+        self.reading.audible() != audible
     }
 
     /// Hears the microphone. `None` when its device failed.

@@ -1,6 +1,6 @@
 //! Tap or hold, send and Escape, on the microphone and its shortcut.
 use super::*;
-use crate::platform::speech::{SystemDictation, mock_system_dictation};
+use crate::platform::speech::{SystemDictation, mock_system_dictation, voice_typing_requests};
 use crate::transport::Command;
 use codenomad_client::Receiver;
 
@@ -138,14 +138,15 @@ fn a_shortcut_released_after_send_starts_nothing() {
     events.try_send(CaptureEvent::Started).expect("started");
     rt.frame(0.02);
     press(&mut rt, Key::Enter, Mods::default());
-    // The engine changed meanwhile: a release taken for a click would send Win+H, which fails here.
+    // The engine changed meanwhile: a release taken for a click would send Win+H.
     drop(route);
     let _route = mock_dictation_route(DictationRoute::System);
-    mock_system_dictation(SystemDictation::VoiceTyping);
+    let _system = mock_system_dictation(SystemDictation::VoiceTyping);
     rt.key_up(chord);
     for _ in 0..8 {
         rt.frame(0.02);
     }
+    assert_eq!(voice_typing_requests(), 0);
     assert!(rt.find("composer-voice-error").is_none());
 }
 

@@ -92,10 +92,10 @@ pub(in crate::platform::speech) fn listen(
 static RECORDED: Mutex<()> = Mutex::new(());
 
 pub(in crate::platform::speech) fn recorded_available() -> bool {
+    // As for synthesis: a failed question counts as no.
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    AVAILABLE.get().copied().unwrap_or_else(|| {
-        with_device(|device| device.ask(c"recordedAvailable"))
-            .is_ok_and(|answer| *AVAILABLE.get_or_init(|| answer == 1))
+    *AVAILABLE.get_or_init(|| {
+        with_device(|device| device.ask(c"recordedAvailable")).is_ok_and(|answer| answer == 1)
     })
 }
 
