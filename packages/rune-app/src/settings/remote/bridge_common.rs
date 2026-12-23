@@ -1,5 +1,5 @@
-//! Shared flight guards, display helpers, and state classifiers for Direct bridge
-//! disclosures (Discord and Slack) inside Settings -> Remote Access.
+//! Shared flight guards and display helpers for the Telegram, Discord and Slack
+//! disclosures inside Settings -> Remote Access.
 use super::Preferences;
 use crate::backend::Backend;
 use codenomad_client::direct::DirectThreadSummary;
