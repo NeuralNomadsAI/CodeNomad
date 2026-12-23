@@ -34,8 +34,8 @@ use crate::{
     mission_files::{FILE, off_reason, present, switched_on},
     opencode_wire::Endpoint,
     shared::panic_guard::Lock,
+    tool_link::{self, Links},
 };
-use link::Links;
 use observe::Unread;
 
 /// One lock for the engine, the tools of the agents and the application: a decision and its change are one step.
@@ -123,7 +123,9 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 engine.tick(&app).await;
             } else {
                 engine.links.live.clear();
-                app.mission_callers.lock().unwrap().clear();
+                if !app.link_memory.load(std::sync::atomic::Ordering::Relaxed) {
+                    app.link_callers.lock().unwrap().clear();
+                }
             }
             changes::publish(&app, &engine.store).await;
         }
@@ -163,6 +165,14 @@ async fn with<T: Send + 'static>(
         .unwrap_or_else(|_| Err(codenomad_missions::Error::Conflict("The Missions record failed".into())))
 }
 
+/// Whether a Mission of this server still uses `session`, `None` when it holds none. True when its record
+/// cannot say.
+pub(crate) async fn drives(app: &App, session: &str) -> Option<bool> {
+    let Some(record) = app.missions.get() else { return present(app).then_some(true) };
+    let session = session.to_owned();
+    Some(!matches!(with(record, move |store| store.drives(&session)).await, Ok(None)))
+}
+
 struct Engine {
     store: Record,
     principal: Principal,
@@ -170,8 +180,6 @@ struct Engine {
     held: HashMap<String, (String, Instant)>,
     /// Directory of each coordinator conversation.
     homes: HashMap<String, String>,
-    /// Directories where a conversation worked since the server started, and the window of their project.
-    places: HashMap<String, uuid::Uuid>,
     /// Instructions last given to each coordinator conversation.
     guides: HashMap<String, String>,
     links: Links,
@@ -179,8 +187,8 @@ struct Engine {
 
 impl Engine {
     fn new(store: Record, stop: CancellationToken) -> Self {
-        let links = Links::new(store.clone());
-        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), places: HashMap::new(), guides: HashMap::new(), links }
+        let links = link::links(store.clone());
+        Self { store, principal: Principal(stop), held: HashMap::new(), homes: HashMap::new(), guides: HashMap::new(), links }
     }
 
     async fn tick(&mut self, app: &Shared) {
@@ -228,7 +236,7 @@ impl Engine {
                 self.homes.insert(session, home);
             }
         }
-        let places = manage::places(app, &endpoint, &self.principal.0, &mut self.places).await;
+        let places = tool_link::places(app, &endpoint, &self.principal.0).await;
         self.links.keep(app, &places.iter().chain(self.homes.values()).collect(), &self.principal.0);
     }
 

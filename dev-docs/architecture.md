@@ -239,10 +239,11 @@ row before CodeNomad has downloaded anything.
 **User attachment.** The [client fixture](../crates/codenomad-client/src/prompt_tests.rs)
 reads a history page with three references. Selecting `part-1.bin` fetches
 only ordinal `1` through [`session-attachment`](../crates/codenomad-client/src/attachments.rs).
-The [server](../packages/server-rs/src/sessions/history/mod.rs) calls
-[`sessionAttachment`](../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts)
-with the session, message, file index and digest. It verifies the returned
-bytes and asks the plugin to confirm the same reference is current before
+The [server](../packages/server-rs/src/sessions/history/attachment.rs) reads
+the session, message, file index and digest
+[natively](SESSION_HISTORY_NAVIGATION.md#native-history-reads), or through
+[`sessionAttachment`](../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts).
+It verifies the returned bytes and confirms the same reference is current before
 serving `application/octet-stream`. The client bounds the download at 8 MiB.
 
 **Tool image.** Follow the message order in the
@@ -251,7 +252,8 @@ serving `application/octet-stream`. The client bounds the download at 8 MiB.
 `msg_z` available and makes the one on `msg_a` return 404. Removing the
 boundary restores access. [`require_visible`](../packages/server-rs/src/sessions/media.rs)
 uses `outlinePreview` to check sequence order when a boundary exists and
-the requested ID differs from it. A change of placement during that
+the requested ID differs from it, read from the database when the
+[native history reads](SESSION_HISTORY_NAVIGATION.md#native-history-reads) can. A change of placement during that
 lookup returns 409.
 
 History windows and message-list reads opt in with `x-codenomad-media: deferred` (`crates/codenomad-client/src/backend/window.rs`). `packages/server-rs/src/opencode_proxy/defer_media.rs` and `sessions/media.rs` project eligible tool-image data URIs over 32 Ki UTF-16 units into `/api/workspaces/<id>/session-media/<session>/<message>/<part>/<index>/<sha256>` references only when their encoded identities and positions fit the canonical reference. Other reads and live events retain the original tool image source. The media route pins the workspace occurrence and daemon connection across physical placement and undo-boundary checks. It caps the message envelope at 16 MiB and the encoded URI at 8 Mi UTF-16 units, serves signature-verified passive raster with immutable, sandboxed headers, and bounds preparation and writing separately at 30 and 60 seconds.

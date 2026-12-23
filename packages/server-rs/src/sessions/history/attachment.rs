@@ -1,6 +1,6 @@
 //! `GET /api/workspaces/:id/session-attachment/:session/:message/:index/:sha`:
-//! bounded user-file attachment download through the session-pruning plugin.
-use super::{Placement, Recheck, rpc};
+//! bounded user-file attachment download, read natively with session-pruning plugin fallback.
+use super::{Placement, Recheck, native, rpc};
 use crate::{Error, Shared, auth::Principal, error, sessions::user_files};
 use axum::{
     Extension,
@@ -10,6 +10,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio::time::Instant;
 
 fn valid_attachment_output(output: &Value) -> bool {
     let Some(obj) = output.as_object() else {
@@ -42,6 +43,32 @@ fn valid_attachment_output(output: &Value) -> bool {
     }
 }
 
+/// The `sessionAttachment` answer: read natively, else by the plugin, which only then is waited for.
+async fn ask(
+    app: &Shared,
+    placement: &Placement,
+    id: &str,
+    session: &str,
+    input: &Value,
+    deadline: Instant,
+) -> Result<Option<Value>, Error> {
+    if let Some(output) = native::attachment(app, placement, input.clone(), deadline).await {
+        return Ok(Some(output));
+    }
+    let directory = match placement.ready(app, id, session).await {
+        Ok(directory) => directory,
+        Err(Recheck::Conflict) => return Err(error(Status::CONFLICT, "Session location changed")),
+        Err(_) => return Ok(None),
+    };
+    let Ok((status, body)) = rpc(app, &placement.endpoint, directory, "sessionAttachment", input).await else {
+        return Ok(None);
+    };
+    if !status.is_success() {
+        return Ok(None);
+    }
+    Ok(serde_json::from_slice::<Value>(&body).ok().and_then(|mut reply| reply.get_mut("output").map(Value::take)))
+}
+
 pub async fn attachment(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -60,6 +87,7 @@ pub async fn attachment(
     let Some(index) = index.parse::<usize>().ok().filter(|&n| n < user_files::FILE_COUNT) else {
         return Err(error(Status::BAD_REQUEST, "Invalid history navigation request"));
     };
+    let deadline = Instant::now() + Duration::from_secs(15);
     let request = async {
         let placement = Placement::capture(&app, &id, &session, true)
             .await
@@ -71,22 +99,11 @@ pub async fn attachment(
             if !placement.live(&app, &id).await {
                 return Err(error(Status::CONFLICT, "Session location changed"));
             }
-            let directory = match placement.ready(&app, &id, &session).await {
-                Ok(directory) => directory,
-                Err(Recheck::Conflict) => return Err(error(Status::CONFLICT, "Session location changed")),
-                Err(_) => return Err(missing()),
-            };
             let mut input = json!({"sessionID":session,"messageID":message,"fileIndex":index,"sha256":sha});
-            let (status, body) =
-                rpc(&app, &placement.endpoint, directory, "sessionAttachment", &input).await.map_err(|_| missing())?;
-            if !status.is_success() {
-                return Err(missing());
-            }
-            let output: Value = serde_json::from_slice(&body).map_err(|_| missing())?;
-            let output = &output["output"];
-            if !valid_attachment_output(output) {
-                return Err(missing());
-            }
+            let output = ask(&app, &placement, &id, &session, &input, deadline)
+                .await?
+                .filter(valid_attachment_output)
+                .ok_or_else(missing)?;
             match placement.current(&app, &id, &session).await {
                 Recheck::Current => {}
                 Recheck::Conflict => return Err(error(Status::CONFLICT, "Session location changed")),
@@ -101,14 +118,12 @@ pub async fn attachment(
             let bytes = user_files::inline(&output["data"])
                 .filter(|bytes| user_files::digest(bytes) == sha)
                 .ok_or_else(missing)?;
+            // The base64 is not held through the second read.
+            drop(output);
             input["confirm"] = true.into();
-            let (status, reply) =
-                rpc(&app, &placement.endpoint, directory, "sessionAttachment", &input).await.map_err(|_| missing())?;
-            let reply: Value = serde_json::from_slice(&reply).map_err(|_| missing())?;
-            if !status.is_success()
-                || !valid_attachment_output(&reply["output"])
-                || reply["output"]["status"] != "current"
-            {
+            let confirmed =
+                ask(&app, &placement, &id, &session, &input, deadline).await?.filter(valid_attachment_output);
+            if confirmed.is_none_or(|reply| reply["status"] != "current") {
                 return Err(missing());
             }
             if !placement.operation_current(&app, &id).await {
@@ -145,6 +160,6 @@ pub async fn attachment(
     tokio::select! {
         biased;
         _ = principal.0.cancelled() => Err(crate::auth::unauthorized()),
-        result = tokio::time::timeout(Duration::from_secs(15), request) => result.unwrap_or_else(|_| Err(missing())),
+        result = tokio::time::timeout_at(deadline, request) => result.unwrap_or_else(|_| Err(missing())),
     }
 }

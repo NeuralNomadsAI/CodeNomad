@@ -708,9 +708,7 @@ pub fn opened(s: &mut State, project: &Project) {
     item.project = Some(project.clone());
     item.binding = l.connection.clone();
     item.background_only = false;
-    if cfg!(not(target_arch = "wasm32")) {
-        item.catalogue.schedule(ui.clock);
-    }
+    item.catalogue.schedule(ui.clock);
     ui.changed();
     s.command_palette.dismiss();
     s.tab_rename.dismiss();

@@ -22,8 +22,25 @@ bundled plugin on any binding doubt, unknown schema, busy/I/O error, unresolved
 blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
 or unexpected row shape (logging one bounded cause line per action and daemon
 generation to `history.native` without file paths or conversation content).
-[Searches](SESSION_HISTORY_QUERIES.md#native-search) are native too; images,
-attachments and pruning run on the plugin.
+[Searches](SESSION_HISTORY_QUERIES.md#native-search), the `session-attachment`
+download, a panel's `images`, `imageRead` and `imageReference`, the media
+route's undo check (`outlinePreview`) and the lookup of the
+[Images conversation](SESSION_PRUNING_RPC.md#images-conversation) are native
+too; pruning runs on the plugin.
+
+- **Attachments** (`user_files.rs`) give `sessionAttachment`'s answers for the
+  download and its confirmation, under the database proof. They share the two
+  search slots: a read waits for one at most half of the time its request has
+  left, and at most 5 s, before the plugin answers. The route waits for plugin
+  readiness only when it asks the plugin.
+- **Image gallery** (`gallery/`, `gallery_image.rs`) gives the answers of
+  `images` (`assets-gallery.ts` and its proof), `imageRead` and
+  `imageReference`, split storage included, under the same database proof and
+  slots. The page cursor is the plugin's, so either side continues it. One
+  message is parsed at a time and only what the proof reads of it is kept. A generation's first 64 references
+  are proven and the rest count as `otherRefs`, so an entry always fits a page. File names follow the daemon's path
+  style; a shape whose Node path rules `gallery/paths.rs` leaves out goes to the
+  plugin.
 
 - **Filtered windows** (`window_filter.rs`, `window_scan.rs`,
   `window_assemble.rs`, `window_usage.rs`) give the plugin's answers: the same
@@ -45,29 +62,36 @@ attachments and pruning run on the plugin.
   local regular file are eligible. Resolved candidate paths, blobs directories
   and lasting negative causes (refused path, unknown schema) are cached per
   daemon generation; transient errors stay uncached.
-- **Database binding proof**: verified from the daemon's public HTTP API,
-  split across two layers:
-  1. On every read (zero extra HTTP calls), inside the same SQLite `BEGIN`
+- **Database binding proof** (`proof.rs`):
+  1. Once per `(endpoint url, pid, version, generation, canonical path, file
+     identity)` (cached in an 8-entry LRU), the daemon stores a fresh random
+     value through `POST /api/experimental/space/write` (OpenCode 2.4.3 or
+     later), and the value must be read back with its revision from the `space`
+     table of the candidate file. Another database, or a copy made before the
+     write, cannot hold it. The space `codenomad.database-proof` has one key,
+     overwritten each time: one row, no deletion marker. Proofs run one at a
+     time and concurrent first reads share one. Searches, attachments and gallery
+     reads prove on their own and wait at most 500 ms for it, never past the
+     request's deadline. A 404 or 405 is remembered for the daemon
+     generation, apart from the resolved path, which `history::database` still
+     returns; any other failure is retried by the next read. The plugin answers
+     both. Two servers sharing one daemon can replace each other's value: that
+     read is refused and the next one proves again.
+  2. On every read (zero extra HTTP calls), inside the same SQLite `BEGIN`
      transaction as the scan, `session_v2` must match the pre-read
      `GET /api/session/{id}` placement snapshot on `id`, `project_id`,
      `directory`, `workspace_id`, `time_created`, `revert.messageID`,
      and lower bound `db.time_updated >= before.time.updated`. After the scan,
      the existing `placement.latest()` call enforces upper bound
-     `db.time_updated <= after.time.updated`, rejecting stale copies and
-     restored backups while allowing live message appends during the read.
-  2. On first bind per `(endpoint url, pid, version, generation, canonical path,
-     file identity)` (cached in an 8-entry LRU), a bounded 64 KiB streaming
-     read of `GET /api/session/{id}/message?limit=1&order=desc` witnesses the
-     newest message's `(id, type)` (or empty session, respecting any staged
-     revert boundary) inside the same SQLite transaction, tolerating newer
-     messages appended after the HTTP probe.
-  - **Limits**: if an externally launched daemon uses a custom `OPENCODE_DB`
-    unknown to the broker while the default candidate path holds an exact
-    frozen copy whose `session_v2` metadata and newest `(id, type)` match,
-    this read-only HTTP proof accepts that copy (residual exposure is an
-    in-place edit or prune of an older message that left `session_v2.time_updated`
-    unchanged). Custom-channel builds whose version omits a numeric
-    `major.minor.patch` base or external daemons with non-default `OPENCODE_DB`
+     `db.time_updated <= after.time.updated`, allowing live message appends
+     during the read.
+  - **Limits**: SQLite finds the write-ahead log by file name. On macOS and
+    Linux, if the main file alone is replaced under a running daemon while its
+    `-wal` stays, the new file is read through that log and passes the proof;
+    this already corrupts the daemon's own database. Replacing the file with
+    its `-wal` and `-shm` is refused, and Windows refuses the replacement
+    itself. Custom-channel builds whose version omits a numeric
+    `major.minor.patch` base and external daemons with non-default `OPENCODE_DB`
     fall back to the plugin.
 - **Read-only WAL behavior**: connections open with `SQLITE_OPEN_READ_ONLY |
   SQLITE_OPEN_NO_MUTEX`, `busy_timeout = 1000 ms`, and `PRAGMA query_only = ON`,
@@ -116,6 +140,13 @@ attachments and pruning run on the plugin.
   digests and JSON payloads match the plugin across `outline`, `outlineLayout`,
   `outlineLayoutToolsV1`, `outlinePreview`, `window`, `windowUserFilesV1` and
   `windowFilteredV1`.
+- **Waiting before the plugin**: a `window` waits for its native memory
+  reservation at most half of the time its request has left, and at most 1 s,
+  before taking the plugin's smaller one. The Images conversation, which no
+  plugin answers, waits for the proof as long as the proof runs and for a slot
+  up to 5 s, within its deadline. A read that falls back because the session
+  moved or changed its undo boundary answers `blocked: conflict` without the
+  plugin.
 
 ## Read contract
 

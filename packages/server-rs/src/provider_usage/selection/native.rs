@@ -41,6 +41,21 @@ pub(in crate::provider_usage) async fn native_session(
     Ok(payload["data"].clone())
 }
 
+/// The `data` rows of a list under a conversation, such as its messages or its inbox.
+pub(in crate::provider_usage) async fn native_session_list(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    session_id: &str,
+    route: &str,
+) -> Result<Vec<Value>, ()> {
+    let url = endpoint.url.join(&format!("/api/session/{}/{route}", plans::encode(session_id))).map_err(|_| ())?;
+    let mut payload = native_get(app, endpoint, url).await?;
+    match payload["data"].take() {
+        Value::Array(rows) => Ok(rows),
+        _ => Err(()),
+    }
+}
+
 pub(in crate::provider_usage) async fn native_provider(
     app: &App,
     endpoint: &Arc<Endpoint>,

@@ -53,6 +53,10 @@ pub fn published() -> bool {
     PUBLISHED.load(Ordering::Relaxed)
 }
 
+pub fn alone() -> bool {
+    crate::config::automation_bridges().is_none_or(|dir| registry::alone(&dir))
+}
+
 /// Binds the private IPv4 loopback listener and writes its registration before the plugins are
 /// provisioned, as `publishAutomationBridge` does; returns the server task and registration
 /// record so shutdown removes the registration only after all listeners finish draining.

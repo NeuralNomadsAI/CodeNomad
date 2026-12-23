@@ -9,6 +9,7 @@ pub mod favorites;
 mod goal;
 pub mod history;
 mod history_search;
+mod images_conversation;
 pub mod import;
 pub mod jobs;
 pub(crate) mod media;
