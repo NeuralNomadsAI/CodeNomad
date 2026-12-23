@@ -146,6 +146,7 @@ fn stream_blob_base64(
             Ok(())
         }
         BlobSource::Legacy(_) => {
+            // Limit: legacy SQLite blob rows are read whole into SQLite's buffer (up to MESSAGE_BYTES) before chunked base64 encoding.
             let map_sql =
                 |cause: &'static str| if cancelled() { MediaError::Cancelled } else { MediaError::Fallback(cause) };
             let mut stmt =

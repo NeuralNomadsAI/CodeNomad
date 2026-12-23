@@ -278,6 +278,7 @@ impl Drop for Harness {
 
 #[tokio::test]
 async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait() {
+    let _pool_guard = super::WINDOW_POOL_TEST_LOCK.lock().await;
     for reply in [
         json!([{ "id": "other.plugin", "state": { "status": "active" } }]),
         json!([{ "id": "codenomad", "state": { "status": "disabled" } }]),
@@ -293,6 +294,7 @@ async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait()
 
 #[tokio::test]
 async fn cold_readiness_waits_do_not_starve_warm_window_slots() {
+    let _pool_guard = super::WINDOW_POOL_TEST_LOCK.lock().await;
     let h = Arc::new(Harness::new(json!([{ "id": "codenomad", "state": { "status": "active" } }])).await);
     let cold_a = {
         let h = h.clone();
@@ -322,6 +324,7 @@ async fn cold_readiness_waits_do_not_starve_warm_window_slots() {
 
 #[tokio::test]
 async fn cached_readiness_skips_plugin_poll_and_mid_recheck_and_retries_fail_closed_on_rpc_error() {
+    let _pool_guard = super::WINDOW_POOL_TEST_LOCK.lock().await;
     let h = Harness::new(json!([{ "id": "codenomad", "state": { "status": "active" } }])).await;
     let presence_dir = h._dir.0.join("presence");
     fs::create_dir_all(&presence_dir).unwrap();

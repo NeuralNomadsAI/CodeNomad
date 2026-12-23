@@ -217,3 +217,44 @@ fn preview_invalid_json_without_split_parts_falls_back_instead_of_blocking() {
     );
     assert_eq!(res, Err(ReadError::Fallback("preview_json_parse")));
 }
+
+#[test]
+fn hash_canonical_inline_user_file_matches_plugin_contract() {
+    use super::user_files::{USER_FILE_BYTES, hash_canonical_inline_user_file};
+
+    let mut decode_buf = Vec::new();
+    let mut encode_buf = String::new();
+    let check = |input: &str, decode_buf: &mut Vec<u8>, encode_buf: &mut String| {
+        hash_canonical_inline_user_file(input, decode_buf, encode_buf)
+    };
+
+    // Empty string is canonical base64 for 0 bytes (same as plugin `Buffer.from("", "base64")`).
+    assert_eq!(check("", &mut decode_buf, &mut encode_buf), Some(sha256_hex(b"")));
+
+    // Chunk boundary sizes and multi-block payloads.
+    for size in [49_152usize, 49_153, 49_154, 150_000] {
+        let raw: Vec<u8> = (0..size).map(|i| ((i.wrapping_mul(31) ^ (i >> 5)) & 0xff) as u8).collect();
+        let b64 = STANDARD.encode(&raw);
+        assert_eq!(check(&b64, &mut decode_buf, &mut encode_buf), Some(sha256_hex(&raw)), "failed for raw len {size}");
+    }
+
+    // Exact 8 MiB raw limit accepted; 8 MiB + 1 raw bytes refused (even though base64 length matches).
+    let exact_limit = vec![0x5au8; USER_FILE_BYTES as usize];
+    assert_eq!(check(&STANDARD.encode(&exact_limit), &mut decode_buf, &mut encode_buf), Some(sha256_hex(&exact_limit)));
+    let over_limit = vec![0x5au8; (USER_FILE_BYTES as usize) + 1];
+    assert_eq!(check(&STANDARD.encode(&over_limit), &mut decode_buf, &mut encode_buf), None);
+
+    // "=" padding at the end of a non-final 64 KiB block must be refused.
+    let mid_pad_one = format!("{}={}AAAA", "A".repeat(65_535), "");
+    assert_eq!(check(&mid_pad_one, &mut decode_buf, &mut encode_buf), None);
+    let mid_pad_two = format!("{}==AAAA", "A".repeat(65_534));
+    assert_eq!(check(&mid_pad_two, &mut decode_buf, &mut encode_buf), None);
+
+    // Non-canonical trailing bits ("AB==" decodes to [0] which re-encodes to "AA==").
+    assert_eq!(check("AB==", &mut decode_buf, &mut encode_buf), None);
+
+    // Embedded newlines (both 4-aligned and unaligned lengths) must be refused.
+    assert_eq!(check("AAAA\nAAAA", &mut decode_buf, &mut encode_buf), None);
+    assert_eq!(check("AAA\nAAAA", &mut decode_buf, &mut encode_buf), None);
+    assert_eq!(check("AA\nAA", &mut decode_buf, &mut encode_buf), None);
+}

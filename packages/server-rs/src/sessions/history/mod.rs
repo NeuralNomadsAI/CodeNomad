@@ -428,14 +428,20 @@ pub async fn handle(
             if let Some(kind) = native_kind
                 && let Some(plan) = native::prepare(&app, session, &placement, &input, kind, deadline).await
             {
-                let native_mem =
+                let native_mem = if native_reserve_bytes > reserve_bytes {
                     match tokio::time::timeout(Duration::from_millis(50), reserve_mem(native_reserve_bytes)).await {
                         Ok(Some(permit)) => Some(permit),
                         Ok(None) => return blocked("unavailable"),
-                        // Pool is busy with slow streaming responses: fall back to the plugin path
-                        // instead of blocking WINDOW_SLOTS or failing as unavailable.
+                        // Pool is busy with slow streaming responses: fall back to the smaller plugin
+                        // reservation instead of blocking WINDOW_SLOTS or failing as unavailable.
                         Err(_) => None,
-                    };
+                    }
+                } else {
+                    match reserve_mem(native_reserve_bytes).await {
+                        Some(permit) => Some(permit),
+                        None => return blocked("unavailable"),
+                    }
+                };
                 if let Some(native_mem) = native_mem {
                     match native::execute(&app, &placement.endpoint, plan, Some(native_mem)).await {
                         native::NativeOutcome::Ready { payload, db_time_updated, ticket, mem } => {

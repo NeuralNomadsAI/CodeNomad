@@ -31,7 +31,11 @@ fn sha256_hex_digest(digest: impl AsRef<[u8]>) -> String {
 /// Validates canonical standard base64 (`Buffer.from(v, "base64").toString("base64") === v`)
 /// and computes its SHA-256 digest in fixed 64 KiB input chunks with reused buffers so an
 /// 8 MiB inline attachment never allocates decoded bytes plus a re-encoded copy (~19 MiB).
-fn hash_canonical_inline_user_file(value: &str, decode_buf: &mut Vec<u8>, encode_buf: &mut String) -> Option<String> {
+pub(super) fn hash_canonical_inline_user_file(
+    value: &str,
+    decode_buf: &mut Vec<u8>,
+    encode_buf: &mut String,
+) -> Option<String> {
     if value.len() > USER_FILE_BASE64 || !value.len().is_multiple_of(4) {
         return None;
     }
@@ -81,7 +85,7 @@ fn user_file_label(raw_name: Option<&str>, raw_mime: Option<&str>, digest: Optio
 }
 
 pub(super) enum UserFilesProjection {
-    Ok { data: Map<String, Value>, float_count: usize },
+    Ok { data: Map<String, Value>, float_count: usize, dom_used: usize },
     UnsupportedStorage,
     Cancelled,
     Fallback(&'static str),
@@ -140,11 +144,12 @@ pub(super) fn project_stored_user_files(
                     return Ok(Err(UserFilesProjection::Fallback("user_files_json_parse")));
                 }
             };
-            Ok(Ok((data_val, file_count)))
+            let dom_used = dom_budget.saturating_sub(rem);
+            Ok(Ok((data_val, file_count, dom_used)))
         },
     );
-    let (mut data_val, file_count) = match header_res {
-        Ok(Ok(pair)) => pair,
+    let (mut data_val, file_count, mut dom_used) = match header_res {
+        Ok(Ok(triple)) => triple,
         Ok(Err(early)) => return early,
         Err(rusqlite::Error::QueryReturnedNoRows) => return UserFilesProjection::UnsupportedStorage,
         Err(_) => {
@@ -163,9 +168,10 @@ pub(super) fn project_stored_user_files(
         return UserFilesProjection::Fallback("user_files_non_object");
     };
     if file_count == 0 {
-        return UserFilesProjection::Ok { data, float_count };
+        return UserFilesProjection::Ok { data, float_count, dom_used };
     }
 
+    // Limit: SQLite's json_each materializes m.data (up to USER_MESSAGE_INPUT) inside SQLite's C heap during this scan.
     let mut stmt = match conn.prepare(
         "SELECT f.type AS kind, substr(json_extract(f.value,'$.name'),1,1024) AS name, \
            substr(json_extract(f.value,'$.mime'),1,256) AS mime, substr(json_extract(f.value,'$.uri'),1,71) AS uri, \
@@ -262,6 +268,10 @@ pub(super) fn project_stored_user_files(
             inline.and_then(|v| hash_canonical_inline_user_file(v, &mut decode_buf, &mut encode_buf))
         };
 
+        dom_used = dom_used
+            .saturating_add(256)
+            .saturating_add(name.map_or(0, str::len))
+            .saturating_add(mime.map_or(0, str::len));
         files.push(user_file_label(name, mime, digest.as_deref()));
     }
 
@@ -269,5 +279,5 @@ pub(super) fn project_stored_user_files(
         return UserFilesProjection::UnsupportedStorage;
     }
     data.insert("files".into(), Value::Array(files));
-    UserFilesProjection::Ok { data, float_count }
+    UserFilesProjection::Ok { data, float_count, dom_used }
 }

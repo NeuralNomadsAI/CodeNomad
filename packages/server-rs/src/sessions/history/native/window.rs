@@ -29,9 +29,9 @@ const MESSAGE_BYTES: usize = MESSAGE_LIMIT as usize;
 const RPC_OUTPUT_WRAPPER_BYTES: usize = 11;
 /// Matches `rpc_limit` in `history/mod.rs` so plain windows never exceed the plugin HTTP ceiling.
 const MAX_PLAIN_WIRE_BYTES: usize = 24 * 1024 * 1024 + 64 * 1024;
-/// Combined cap on `out.capacity() + single-message DOM` so native peak stays within the
+/// Combined cap on `out.capacity() + row bytes / single-message DOM` matching the
 /// 32 MiB + 64 KiB `HistoryWindow` reservation (leaving ~8 MiB for slow streaming responses).
-const WINDOW_DOM_PEAK_CAP: usize = 32 * 1024 * 1024;
+const WINDOW_DOM_PEAK_CAP: usize = 32 * 1024 * 1024 + 64 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind")]
@@ -273,7 +273,9 @@ pub(super) fn read_window_in_tx(
         if cancelled() {
             return Err(ReadError::Cancelled);
         }
-        let dom_budget = MAX_MSG_DOM_BYTES.min(WINDOW_DOM_PEAK_CAP.saturating_sub(out.capacity()));
+        let row_bytes = usize::try_from(row.bytes).unwrap_or(usize::MAX);
+        let dom_budget =
+            MAX_MSG_DOM_BYTES.min(WINDOW_DOM_PEAK_CAP.saturating_sub(out.capacity()).saturating_sub(row_bytes));
         if dom_budget < 4096 {
             return Err(ReadError::Fallback("window_dom_budget_exceeded"));
         }
@@ -283,7 +285,7 @@ pub(super) fn read_window_in_tx(
         let msg_start = out.len();
 
         if req.reference_files && row.kind == "user" {
-            let (mut data_map, msg_floats) = match project_stored_user_files(
+            let (mut data_map, msg_floats, dom_used) = match project_stored_user_files(
                 conn,
                 blobs_dir,
                 &mut blob_storage,
@@ -293,7 +295,7 @@ pub(super) fn read_window_in_tx(
                 dom_budget,
                 cancelled,
             ) {
-                UserFilesProjection::Ok { data, float_count } => (data, float_count),
+                UserFilesProjection::Ok { data, float_count, dom_used } => (data, float_count, dom_used),
                 UserFilesProjection::UnsupportedStorage => return serialize_blocked("unsupported_storage"),
                 UserFilesProjection::Cancelled => return Err(ReadError::Cancelled),
                 UserFilesProjection::Fallback(c) => return Err(ReadError::Fallback(c)),
@@ -316,6 +318,10 @@ pub(super) fn read_window_in_tx(
                 LimitCheck::Within => {}
                 LimitCheck::Exceeded => return serialize_blocked("unsupported_storage"),
                 LimitCheck::Ambiguous => return Err(ReadError::Fallback("window_limit_ambiguous")),
+            }
+            let next_cap = target_capacity(out.capacity(), out.len(), msg_bytes, MAX_PLAIN_WIRE_BYTES);
+            if next_cap.saturating_add(dom_used) > WINDOW_DOM_PEAK_CAP {
+                return Err(ReadError::Fallback("window_memory_budget"));
             }
             reserve_tight(&mut out, msg_bytes, MAX_PLAIN_WIRE_BYTES);
             write_json_bounded(&mut out, &message, MAX_PLAIN_WIRE_BYTES).map_err(ReadError::Fallback)?;
