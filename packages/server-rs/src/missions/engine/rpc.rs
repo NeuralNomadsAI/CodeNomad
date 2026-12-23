@@ -2,7 +2,7 @@
 //! contract (`missions-v3/rpc.ts`), so every route and view works with both engines.
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
-    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Status as State, Store, Trigger, check, continue_text,
+    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Store, Trigger, check, continue_text,
     document, session_id,
 };
 use serde::Deserialize;
