@@ -11,7 +11,6 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::{Body, Bytes},
     extract::{Request, State},
     http::{Method, StatusCode as Status, header},
     middleware::from_fn_with_state,
@@ -72,15 +71,10 @@ struct NativeMock {
     last_session_path: Option<String>,
     /// When set, switches `session_dir` on the N-th `GET /api/session/:id` call (1-based).
     move_on_get: Option<(usize, String)>,
-    on_session_get: Option<Box<dyn FnOnce() + Send>>,
     session_gets: usize,
     plugin_status: String,
     plugin_polls: usize,
-    on_plugin_poll: Option<Box<dyn FnOnce(&mut NativeMock) + Send>>,
-    last_plugin_directory: Option<String>,
-    cold_images_acks: Option<Arc<AtomicUsize>>,
     rpc_status: Status,
-    stall_rpc_error_body: bool,
     rpc_content_type: String,
     rpc_output: Option<Value>,
     legacy_batch_cap: bool,
@@ -107,15 +101,11 @@ impl NativeMock {
             session_created: 1_720_000_000_000,
             last_session_path: None,
             move_on_get: None,
-            on_session_get: None,
             session_gets: 0,
+
             plugin_status: "active".into(),
             plugin_polls: 0,
-            on_plugin_poll: None,
-            last_plugin_directory: None,
-            cold_images_acks: None,
             rpc_status: Status::OK,
-            stall_rpc_error_body: false,
             rpc_content_type: "application/json".into(),
             rpc_output: None,
             legacy_batch_cap: false,
@@ -179,10 +169,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         let status = {
             let mut g = mock.lock().unwrap();
             g.plugin_polls += 1;
-            g.last_plugin_directory = Some(dir_param.clone());
-            if let Some(action) = g.on_plugin_poll.take() {
-                action(&mut g);
-            }
             g.plugin_status.clone()
         };
         return Json(json!({
@@ -199,9 +185,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             let mut g = mock.lock().unwrap();
             g.last_session_path = Some(path.clone());
             g.session_gets += 1;
-            if let Some(action) = g.on_session_get.take() {
-                action();
-            }
             if let Some((at, next_dir)) = g.move_on_get.clone()
                 && g.session_gets >= at
             {
@@ -238,30 +221,14 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         && let Some(rpc_method) = path.strip_prefix("/api/rpc/codenomad.session-pruning/")
     {
         let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let (cold, legacy_cap, status, ct, out, pause, started, release, finished) = {
+        let (legacy_cap, status, ct, out, pause, started, release, finished) = {
             let mut g = mock.lock().unwrap();
-            let cold = rpc_method == "imagesConversation"
-                && parsed["input"]["mode"] == "lookup"
-                && g.cold_images_acks.as_ref().is_some_and(|acks| {
-                    acks.load(Relaxed) == 0 || g.last_plugin_directory.as_deref() != Some(dir_param.as_str())
-                });
-            if rpc_method == "imagesConversation"
-                && g.rpc_output.as_ref().is_some_and(|o| o["created"] == true)
-                && parsed["input"]["permissions"].is_array()
-            {
-                g.session_permissions = parsed["input"]["permissions"].clone();
-            }
             g.calls.push(RpcCall {
                 method: rpc_method.to_owned(),
                 directory: dir_param,
                 input: parsed["input"].clone(),
             });
-            if g.stall_rpc_error_body {
-                let body = Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());
-                return (g.rpc_status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
-            }
             (
-                cold,
                 g.legacy_batch_cap,
                 g.rpc_status,
                 g.rpc_content_type.clone(),
@@ -282,17 +249,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             let _finish = OnDrop(finished);
             started.notify_one();
             release.notified().await;
-        }
-        if cold {
-            return (
-                Status::BAD_REQUEST,
-                Json(json!({
-                    "_tag": "RpcError",
-                    "type": "rpc.unavailable",
-                    "message": "RPC is unavailable: codenomad.session-pruning"
-                })),
-            )
-                .into_response();
         }
         if legacy_cap
             && rpc_method == "pruneBatch"

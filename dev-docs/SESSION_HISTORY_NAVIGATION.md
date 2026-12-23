@@ -23,7 +23,9 @@ blobs directory for a disk media ref, size-limit ambiguity near byte ceilings
 or unexpected row shape (logging one bounded cause line per action and daemon
 generation to `history.native` without file paths or conversation content).
 [Searches](SESSION_HISTORY_QUERIES.md#native-search), the `session-attachment`
-download and a panel's `images`, `imageRead` and `imageReference` are native
+download, a panel's `images`, `imageRead` and `imageReference`, the media
+route's undo check (`outlinePreview`) and the lookup of the
+[Images conversation](SESSION_PRUNING_RPC.md#images-conversation) are native
 too; pruning runs on the plugin.
 
 - **Attachments** (`user_files.rs`) give `sessionAttachment`'s answers for the

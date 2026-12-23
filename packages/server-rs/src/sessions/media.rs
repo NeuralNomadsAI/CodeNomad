@@ -259,31 +259,38 @@ async fn require_visible(app: &Shared, placement: &Placement, r: &Reference<'_>)
         Ok(())
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    history::prepare(app, &placement.endpoint, directory, deadline, current).await.ok_or_else(unavailable)?;
-    recheck().await?;
     let input = json!({"sessionID":r.session,"messageIDs":[r.message]});
-    // Two 4096-unit excerpts and the ID fit even when every UTF-16 unit is JSON-escaped.
-    let (status, body) = history::rpc_with_limit(
-        app,
-        &placement.endpoint,
-        directory,
-        "outlinePreview",
-        &input,
-        Duration::from_secs(10),
-        64 * 1024,
-    )
-    .await
-    .map_err(|_| unavailable())?;
-    let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&body);
-    if status != Status::OK || !super::media_stream::json_node_count_within(body, 64) {
-        return Err(unavailable());
-    }
-    let reply: Value = serde_json::from_slice(body).map_err(|_| unavailable())?;
-    let output = &reply["output"];
-    if reply["_tag"] == "RpcError"
-        || !contracts::valid(contracts::get("outlinePreview", true), output)
-        || output["status"] != "previews"
-    {
+    // Read from the local database when that gives the plugin's answer, else ask the plugin.
+    let native = history::native_outline_preview(app, &placement.endpoint, &session, &input, deadline).await;
+    let output = match native {
+        Some(output) => output,
+        None => {
+            history::prepare(app, &placement.endpoint, directory, deadline, current).await.ok_or_else(unavailable)?;
+            recheck().await?;
+            // Two 4096-unit excerpts and the ID fit even when every UTF-16 unit is JSON-escaped.
+            let (status, body) = history::rpc_with_limit(
+                app,
+                &placement.endpoint,
+                directory,
+                "outlinePreview",
+                &input,
+                Duration::from_secs(10),
+                64 * 1024,
+            )
+            .await
+            .map_err(|_| unavailable())?;
+            let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&body);
+            if status != Status::OK || !super::media_stream::json_node_count_within(body, 64) {
+                return Err(unavailable());
+            }
+            let mut reply: Value = serde_json::from_slice(body).map_err(|_| unavailable())?;
+            if reply["_tag"] == "RpcError" {
+                return Err(unavailable());
+            }
+            reply["output"].take()
+        }
+    };
+    if !contracts::valid(contracts::get("outlinePreview", true), &output) || output["status"] != "previews" {
         return Err(unavailable());
     }
     recheck().await?;

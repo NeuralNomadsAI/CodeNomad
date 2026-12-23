@@ -5,6 +5,8 @@ mod attachment;
 mod native;
 mod navigation;
 pub(super) use native::images as native_images;
+pub(super) use native::images_conversation as native_images_conversation;
+pub(super) use native::outline_preview as native_outline_preview;
 pub(super) use native::search::answer as native_search;
 pub(crate) use native::{database, storage::open_readonly};
 mod payload;

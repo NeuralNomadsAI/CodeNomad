@@ -262,32 +262,30 @@ unverifiable.
 
 ## Images conversation
 
-The native `imagesConversation({ mode, title?, agent?, model?, permissions? })`
-RPC runs for the calling Location. When it creates a conversation, it
-forwards supplied `permissions` to `ctx.session.create`.
-The lookup reads `session_v2` with `ownedSession`'s location predicate, root and
-unarchived sessions whose `metadata."codenomad.companion"` is `design`, newest by
-`time_created DESC, id DESC`, over at most 20,000 roots: `found`, `absent` only after
-a complete scan, else `unknown`. Every mode also answers `unknown` when the database
-or its storage challenge cannot be read or fails, and creates nothing; cancellation
-still rejects. `open` performs one lookup under a process-wide lock
-(global symbol, keyed by database file, project, storage directory and workspace)
-and creates through `ctx.session.create` only when `absent`; `new` always creates.
-The lock serializes the callers of one OpenCode process; two processes sharing a
-database can each create one, and the lookup then picks the newest.
+A location's Images conversation is its newest unarchived root session whose
+`metadata."codenomad.companion"` is `design`. The server finds and creates it
+for the panel methods `conversation.status`, `conversation.open` and
+`conversation.startNew`
+(`packages/server-rs/src/sessions/images_conversation.rs`), at the displayed
+session's owned directory, or the workspace's native directory for an empty
+selection.
 
-The panel script broker maps `conversation.status`, `conversation.open` and
-`conversation.startNew` to the fixed `imagesConversation` RPC. It uses the
-displayed session's owned directory, or the workspace's native directory for
-an empty selection. If the read-only status lookup receives a declared
-`rpc.unavailable` and the backend has a strict readiness lease, the broker
-prepares that Location under the deletion fence, rechecks placement and
-the panel grant, and retries the lookup once within the route deadline.
-Open/New supplies the Design title. The fixed RPC helper
-uses `permission_mode::new_root` and adds its rule block to the outgoing RPC
-when the Supervised preference supplies one. The broker returns the resolved
-session identity for navigation (`packages/server-rs/src/extensions/scripts.rs`,
-`packages/server-rs/src/sessions/pruning.rs`).
+- The lookup reads `session_v2` in the
+  [proven database](SESSION_HISTORY_NAVIGATION.md#native-history-reads), with
+  the plugin's predicate: the location's directory and project, no workspace,
+  root, unarchived, newest by `time_created DESC, id DESC`, over at most 20,000
+  roots: `found`, `absent` only after a complete scan, else `unknown`. Any doubt
+  about the database also answers `unknown`, and then no mode creates.
+- `open` creates only when the lookup is `absent`; `new` creates once the
+  database has been read. One lock in the server serializes both, from the
+  lookup until OpenCode has answered the creation, even when the caller is gone.
+  Two servers sharing one OpenCode can each create one, and the lookup then
+  picks the newest.
+- Creation is `POST /api/session` with the title `Design`, the location and the
+  marker. When the Supervised preference supplies a rule block, it is sent with
+  it and confirmed with `permission_mode::confirm_root`.
+
+The plugin's `imagesConversation` RPC uses the same marker and pick.
 
 ## Version and loading notes
 

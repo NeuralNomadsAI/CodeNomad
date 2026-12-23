@@ -112,7 +112,7 @@ to see which drafts survive.
 
 ### Fixed pruning broker admission
 
-Pruning, history, navigation and media brokers (`packages/server-rs/src/sessions/`) prepare the exact caller-authorized native Location before using a fixed RPC. History placement's five-second readiness budget covers both catalogue activation and the proof challenge (`packages/server-rs/src/sessions/history/placement.rs`). Keep the captured connection, workspace and placement fences through readiness, revalidate ownership immediately before dispatch and fence publication after I/O. Extension media also checks the exact package grant (`packages/server-rs/src/extensions/scripts.rs`). After a recognized `rpc.unavailable` on the first panel image lookup, the broker can wait for pruning readiness at the verified Location and recheck placement and the package grant before retrying (`packages/server-rs/src/sessions/pruning_panel.rs`). Use the original request budget through preparation and dispatch.
+Pruning, history, navigation and media brokers (`packages/server-rs/src/sessions/`) prepare the exact caller-authorized native Location before using a fixed RPC. History placement's five-second readiness budget covers both catalogue activation and the proof challenge (`packages/server-rs/src/sessions/history/placement.rs`). Keep the captured connection, workspace and placement fences through readiness, revalidate ownership immediately before dispatch and fence publication after I/O. Extension media also checks the exact package grant (`packages/server-rs/src/extensions/scripts.rs`). Use the original request budget through preparation and dispatch.
 
 ## History works in one checkout but fails in another
 

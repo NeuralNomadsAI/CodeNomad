@@ -43,6 +43,8 @@ CREATE TABLE space(
 );
 ";
 
+mod images_conversation;
+
 struct TempDir(PathBuf);
 impl TempDir {
     fn new(label: &str) -> Self {
@@ -75,6 +77,8 @@ struct MockState {
     /// The database `POST space/write` stores into.
     db: PathBuf,
     proof_writes: AtomicUsize,
+    /// The bodies of `POST /api/session`.
+    created: Mutex<Vec<Value>>,
     /// The daemon writes another database than the candidate.
     writes_elsewhere: AtomicBool,
     /// An OpenCode older than the route.
@@ -99,6 +103,17 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Res
     }
     if method == Method::GET && path == "/api/worktree" {
         return Json(json!([{ "directory": state.root }])).into_response();
+    }
+    if method == Method::GET
+        && let Some(id) = path.strip_prefix("/api/session/ses_1/message/")
+    {
+        let mut message = image_message();
+        message["id"] = id.into();
+        message["type"] = "assistant".into();
+        return Json(json!({ "data": message })).into_response();
+    }
+    if path == "/api/config" || path == "/api/session" || path.starts_with("/api/session/ses_design_") {
+        return images_conversation::fake_sessions(&state, req).await;
     }
     if method == Method::GET && path == "/api/session/ses_1" {
         let call = state.session_get_calls.fetch_add(1, Relaxed);
@@ -229,6 +244,7 @@ impl RouteHarness {
             session_replies: Mutex::new(replies),
             db: canonical_db.clone(),
             proof_writes: AtomicUsize::new(0),
+            created: Mutex::new(Vec::new()),
             writes_elsewhere: AtomicBool::new(false),
             route_missing: AtomicBool::new(false),
         });
@@ -306,6 +322,10 @@ impl RouteHarness {
             .route(
                 "/api/workspaces/{id}/session-attachment/{session}/{message}/{index}/{sha}",
                 axum::routing::get(sessions::history::attachment),
+            )
+            .route(
+                "/api/workspaces/{id}/session-media/{session}/{message}/{part}/{index}/{sha}",
+                axum::routing::get(sessions::media::route),
             )
             .merge(crate::extensions::routes())
             .layer(from_fn_with_state(app.clone(), |mut req: Request, next: axum::middleware::Next| async move {
@@ -514,6 +534,68 @@ async fn attachment_image_gallery_and_reference_routes_are_answered_natively() {
     assert_eq!(image["status"], "asset", "{image}");
     let references = panel_call("composer.references", json!([target])).await;
     assert_eq!(references, json!({ "paths": ["shot.png"] }));
+    assert_eq!(h.state.rpc_calls.load(Relaxed), 0);
+}
+
+/// A PNG large enough for its data URI to be deferred.
+fn large_png() -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.resize(26 * 1024, 0);
+    png
+}
+
+fn large_png_uri() -> String {
+    format!("data:image/png;base64,{}", STANDARD.encode(large_png()))
+}
+
+/// What an assistant message holding that image stores.
+fn image_message() -> Value {
+    json!({ "time": { "created": 103, "completed": 104 }, "content": [{
+        "type": "tool", "id": "t3", "name": "read",
+        "state": { "status": "completed",
+            "content": [{ "type": "file", "mime": "image/png", "uri": large_png_uri() }] }
+    }] })
+}
+
+/// `seed_default`, then an image on each side of a staged undo.
+fn seed_staged_undo(conn: &Connection, root_str: &str) {
+    seed_default(conn, root_str);
+    let image = image_message().to_string();
+    let prompt = json!({ "time": { "created": 104 }, "text": "undone" }).to_string();
+    for (id, kind, seq, data) in
+        [("m3", "assistant", 3, &image), ("m4", "user", 4, &prompt), ("m5", "assistant", 5, &image)]
+    {
+        conn.execute(
+            "INSERT INTO session_message VALUES(?1,'ses_1',?2,?3,103,103,?4)",
+            rusqlite::params![id, kind, seq, data],
+        )
+        .unwrap();
+    }
+    conn.execute("UPDATE session_v2 SET revert=?1", [json!({ "messageID": "m4" }).to_string()]).unwrap();
+}
+
+#[tokio::test]
+async fn media_under_a_staged_undo_is_checked_natively() {
+    let _pool_guard = super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let undo = Some(json!({ "messageID": "m4" }));
+    let h =
+        RouteHarness::start("media-undo", seed_staged_undo, vec![SessionReply { updated: 200, revert: undo }]).await;
+    // A navigation read proves the database with the whole deadline; the media check reuses the proof.
+    let window = h.client.post(format!("{}/window", h.base));
+    let window = window.json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }));
+    assert_eq!(window.send().await.unwrap().status(), Status::OK);
+
+    let workspace = h.app.inner.lock().unwrap().workspaces[0].id.to_string();
+    let origin = h.base.split("/api/").next().unwrap();
+    let uri = large_png_uri();
+    let media = async |message: &str| {
+        let path = sessions::media::defer_uri(&workspace, "ses_1", message, 0, 0, "file", "image/png", &uri).unwrap();
+        h.client.get(format!("{origin}{path}")).send().await.unwrap()
+    };
+    let kept = media("m3").await;
+    assert_eq!(kept.status(), Status::OK);
+    assert_eq!(kept.bytes().await.unwrap().as_ref(), large_png().as_slice());
+    assert_eq!(media("m5").await.status(), Status::NOT_FOUND);
     assert_eq!(h.state.rpc_calls.load(Relaxed), 0);
 }
 
