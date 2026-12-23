@@ -283,12 +283,13 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 None
             };
             // A client writes or removes the entry itself.
-            if method != "GET"
-                && super::memory_instruction_mutation(&route, &axum::http::Method::PUT)
-                && let Some(session) = session.as_deref()
-            {
-                app.instructions.forget(session);
-            }
+            let client_write = session
+                .as_deref()
+                .filter(|_| {
+                    (method == "PUT" || method == "DELETE")
+                        && super::memory_instruction_mutation(&route, &axum::http::Method::PUT)
+                })
+                .map(|session| app.instructions.client_write(session));
             // Undici's default headers deadline for the TypeScript runtime transport;
             // `/api/session/active` shares one end-to-end deadline across acquisition, headers, filtering, and publication.
             let response = tokio::select! {
@@ -305,6 +306,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     Err(_) => return Err(upstream_error()),
                 },
             };
+            drop(client_write);
             if project_instructions
                 && response.status().is_success()
                 && !crate::settings::remote_servers::multi_backend_explicitly_enabled(&app.settings)

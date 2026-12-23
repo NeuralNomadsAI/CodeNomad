@@ -339,7 +339,11 @@ fn encode_text(json_text: &str) -> String {
 pub async fn prepare(app: &Shared, session: &str) -> Value {
     let enabled = match service::enabled(app) {
         Ok(enabled) => enabled,
-        Err(_) => return json!({"supported": true, "value": null}),
+        Err(_) => {
+            // The plugin removes the entry.
+            app.instructions.writes(session, None);
+            return json!({"supported": true, "value": null});
+        }
     };
     let context = prepare_with_enabled(app, session, enabled).await;
     app.instructions.writes(session, context["value"].as_str());

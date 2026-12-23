@@ -1,4 +1,5 @@
 //! Tests for MCP/plugin control routes, prompt dispatch gates, and `POST /api/session/:id/shell`.
+mod instruction_entry_tests;
 mod mcp_plugin_tests;
 mod prompt_dispatch_tests;
 mod prompt_relay_dedup_tests;
@@ -51,6 +52,8 @@ struct FakeNative {
     location_reads: std::sync::atomic::AtomicUsize,
     memory_deletes: std::sync::atomic::AtomicUsize,
     memory_puts: std::sync::atomic::AtomicUsize,
+    /// The memory entry's writes, in the order OpenCode applied them.
+    memory_writes: Mutex<Vec<Method>>,
     fail_memory_delete: std::sync::atomic::AtomicBool,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
@@ -166,6 +169,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
         }
         (Method::DELETE, p) if p.ends_with("/instructions/entries/codenomad.memory") => {
             f.memory_deletes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            f.memory_writes.lock().unwrap().push(method);
             if f.fail_memory_delete.load(std::sync::atomic::Ordering::Relaxed) {
                 Status::INTERNAL_SERVER_ERROR.into_response()
             } else {
@@ -174,6 +178,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
         }
         (Method::PUT, p) if p.ends_with("/instructions/entries/codenomad.memory") => {
             f.memory_puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            f.memory_writes.lock().unwrap().push(method);
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, "/openapi.json") => {
@@ -309,6 +314,7 @@ impl Harness {
             location_reads: std::sync::atomic::AtomicUsize::new(0),
             memory_deletes: std::sync::atomic::AtomicUsize::new(0),
             memory_puts: std::sync::atomic::AtomicUsize::new(0),
+            memory_writes: Mutex::new(Vec::new()),
             fail_memory_delete: std::sync::atomic::AtomicBool::new(false),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
