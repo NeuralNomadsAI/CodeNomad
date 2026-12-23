@@ -419,6 +419,69 @@ async fn task_entry_reads_target_with_spaces_and_accents_in_single_probe() {
     assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: Some(PathBuf::from(expected)) });
 }
 
+#[tokio::test]
+async fn install_and_remove_act_on_an_owned_task_and_leave_a_foreign_one() {
+    let Some(root) = crate::opencode::regression_daemon::sandbox().await else { return };
+    // A task name, launcher and task store of the test's own: nothing here can reach a real entry.
+    let spec = Spec { task_name: "CodeNomad-Test-Login", ..super::SERVER_SPEC };
+    let mut owner = Owner::host_for(spec).unwrap();
+    owner.modules = root.join("Modules");
+    owner.launcher = root.join("launcher").join("launcher.exe");
+    let module = owner.modules.join("ScheduledTasks");
+    std::fs::create_dir_all(&module).unwrap();
+    std::fs::write(module.join("ScheduledTasks.psd1"), "@{RootModule='fake.psm1'; ModuleVersion='1.0'}").unwrap();
+    let task = root.join("task.txt");
+    std::fs::write(
+        module.join("fake.psm1"),
+        format!(
+            "\u{feff}$file = {file}
+            function Get-ScheduledTask {{
+                param($TaskPath,$TaskName,$ErrorAction)
+                if (![IO.File]::Exists($file)) {{
+                    throw [Management.Automation.ErrorRecord]::new([Exception]::new('none'),'none','ObjectNotFound',$null)
+                }}
+                $description,$arguments = [IO.File]::ReadAllLines($file)
+                [pscustomobject]@{{ Description=$description; State='Ready'; Settings=@{{Enabled=$true}}
+                    Actions=@([pscustomobject]@{{ Arguments=$arguments }}) }}
+            }}
+            function Register-ScheduledTask {{
+                param($TaskPath,$TaskName,$Xml,[switch]$Force)
+                $task = ([xml]$Xml).Task
+                [IO.File]::WriteAllLines($file, [string[]]@($task.RegistrationInfo.Description, $task.Actions.Exec.Arguments))
+            }}
+            function Unregister-ScheduledTask {{
+                param($TaskPath,$TaskName,[switch]$Confirm)
+                [IO.File]::Delete($file)
+            }}",
+            file = literal(&task.to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let seed = |description: &str| {
+        std::fs::write(&task, format!("{description}\n--supervise -- C:\\Other\\codenomad-rs.exe serve\n")).unwrap();
+    };
+    let own = r"C:\Program Files\Café Nomad\codenomad-rs.exe";
+    let launch = super::server_launch_for(own);
+
+    // Turning the option on takes over another copy's entry.
+    seed(spec.description);
+    owner.install(&launch).await.unwrap();
+    assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: Some(PathBuf::from(own)) });
+
+    // Turning it off unregisters the task and drops the launcher.
+    assert!(owner.launcher.is_file());
+    owner.remove().await.unwrap();
+    assert!(!task.exists());
+    assert!(!owner.launcher.exists());
+
+    // A task someone else owns is neither replaced nor removed.
+    seed("foreign");
+    let foreign = std::fs::read(&task).unwrap();
+    assert_eq!(owner.install(&launch).await, Err(Failure::Failed));
+    owner.remove().await.unwrap();
+    assert_eq!(std::fs::read(&task).unwrap(), foreign);
+}
+
 #[test]
 fn wsl_uses_an_explicit_distro_and_executable_without_a_shell() {
     let launch = wsl_launch(r"\\wsl.localhost\Fixture distro\home\user\opencode").unwrap();
