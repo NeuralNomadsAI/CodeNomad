@@ -19,7 +19,6 @@ const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 const EXPECTED_SERVER_HEADER: &str = "X-CodeNomad-Expected-Server-Id";
-const SHUTDOWN_TOKEN_HEADER: &str = "X-CodeNomad-Shutdown-Token";
 
 pub(crate) const SERVER_EXE: &str = "codenomad-rs.exe";
 
@@ -50,12 +49,10 @@ struct RuntimeRecord {
     port: u16,
     server_id: Option<String>,
     attach_token: Option<String>,
-    shutdown_token: Option<String>,
 }
 
 /// Best-effort graceful shutdown for any `codenomad-rs.exe` listed in `running_pids` that
-/// published a verified loopback `runtime.json` (preferring `shutdownToken` so password-protected
-/// daemons also shut down gracefully, falling back to `attachToken` for older daemons).
+/// published a verified loopback `runtime.json`, through its `attachToken`.
 pub(crate) fn request_graceful_shutdown(running_pids: &[u32]) {
     if running_pids.is_empty() {
         return;
@@ -68,15 +65,9 @@ pub(crate) fn request_graceful_shutdown(running_pids: &[u32]) {
             continue;
         }
         let expected_id = record.server_id.as_deref();
-        let stopped = record
-            .shutdown_token
-            .as_deref()
-            .is_some_and(|token| shutdown_loopback_with_token(record.port, token, expected_id))
-            || record
-                .attach_token
-                .as_deref()
-                .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
-        let _ = stopped;
+        if let Some(token) = &record.attach_token {
+            let _ = shutdown_loopback_server(record.port, token, expected_id);
+        }
     }
 }
 
@@ -272,13 +263,11 @@ fn parse_runtime_record(text: &str) -> Option<RuntimeRecord> {
     let port = parse_canonical_loopback_port(&url)?;
     let server_id = extract_json_string(text, "serverId").filter(|s| !s.is_empty());
     let attach_token = extract_json_string(text, "attachToken").filter(|t| !t.is_empty());
-    let shutdown_token = extract_json_string(text, "shutdownToken").filter(|t| !t.is_empty());
     Some(RuntimeRecord {
         pid,
         port,
         server_id,
         attach_token,
-        shutdown_token,
     })
 }
 
@@ -350,29 +339,6 @@ fn expected_server_header_line(expected_server_id: Option<&str>) -> Option<Strin
         Some(id) if valid_header_value(id) => Some(format!("{EXPECTED_SERVER_HEADER}: {id}\r\n")),
         Some(_) => None,
     }
-}
-
-fn shutdown_loopback_with_token(
-    port: u16,
-    shutdown_token: &str,
-    expected_server_id: Option<&str>,
-) -> bool {
-    if !valid_header_value(shutdown_token) {
-        return false;
-    }
-    let Some(expected_header) = expected_server_header_line(expected_server_id) else {
-        return false;
-    };
-    let shutdown_req = format!(
-        "POST /api/host/shutdown HTTP/1.1\r\n\
-         Host: 127.0.0.1:{port}\r\n\
-         Origin: http://127.0.0.1:{port}\r\n\
-         {expected_header}\
-         {SHUTDOWN_TOKEN_HEADER}: {shutdown_token}\r\n\
-         Content-Length: 0\r\n\
-         Connection: close\r\n\r\n"
-    );
-    loopback_http_exchange(port, shutdown_req.as_bytes()).is_some_and(|res| http_status_ok(&res))
 }
 
 fn shutdown_loopback_server(
@@ -467,7 +433,7 @@ mod tests {
 
     #[test]
     fn parses_verified_loopback_runtime_records_and_rejects_invalid_ones() {
-        let valid = r#"{"version":1,"pid":4242,"startId":"s1","url":"http://127.0.0.1:9899","serverId":"srv","serverVersion":"2.0.8","cookieName":"codenomad_session","attachToken":"abc123","shutdownToken":"sd456"}"#;
+        let valid = r#"{"version":1,"pid":4242,"startId":"s1","url":"http://127.0.0.1:9899","serverId":"srv","serverVersion":"2.0.8","cookieName":"codenomad_session","attachToken":"abc123"}"#;
         assert_eq!(
             parse_runtime_record(valid),
             Some(RuntimeRecord {
@@ -475,18 +441,16 @@ mod tests {
                 port: 9899,
                 server_id: Some("srv".into()),
                 attach_token: Some("abc123".into()),
-                shutdown_token: Some("sd456".into()),
             })
         );
-        let password_only = r#"{"version":1,"pid":4242,"startId":"s1","url":"http://127.0.0.1:9899","serverId":"srv","serverVersion":"2.0.8","cookieName":"codenomad_session","attachToken":null,"shutdownToken":"sd789"}"#;
+        let without_token = r#"{"version":1,"pid":4242,"startId":"s1","url":"http://127.0.0.1:9899","serverId":"srv","serverVersion":"2.0.8","cookieName":"codenomad_session","attachToken":null}"#;
         assert_eq!(
-            parse_runtime_record(password_only),
+            parse_runtime_record(without_token),
             Some(RuntimeRecord {
                 pid: 4242,
                 port: 9899,
                 server_id: Some("srv".into()),
                 attach_token: None,
-                shutdown_token: Some("sd789".into()),
             })
         );
         // Rejects non-loopback host, port 0, path suffix, wrong version, and pid 0.
@@ -509,26 +473,6 @@ mod tests {
             parse_runtime_record(r#"{"version":1,"pid":0,"url":"http://127.0.0.1:9899"}"#)
                 .is_none()
         );
-    }
-
-    #[test]
-    fn loopback_shutdown_uses_shutdown_token_without_attach_token() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut req = [0u8; 1024];
-            let n = s.read(&mut req).unwrap();
-            let text = String::from_utf8_lossy(&req[..n]);
-            assert!(text.starts_with("POST /api/host/shutdown HTTP/1.1"));
-            assert!(text.contains("X-CodeNomad-Expected-Server-Id: srv-1\r\n"));
-            assert!(text.contains("X-CodeNomad-Shutdown-Token: sd-tok\r\n"));
-            assert!(!text.contains("Cookie:"));
-            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-                .unwrap();
-        });
-        assert!(shutdown_loopback_with_token(port, "sd-tok", Some("srv-1")));
-        server.join().unwrap();
     }
 
     #[test]

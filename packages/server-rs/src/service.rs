@@ -12,7 +12,7 @@ use axum::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-pub use crate::auth::{SHUTDOWN_PATH, SHUTDOWN_TOKEN_HEADER};
+pub use crate::auth::SHUTDOWN_PATH;
 use crate::{Shared, auth};
 
 /// A signal during a stop already under way, from stdin or a first signal, exits 1 at once
@@ -87,17 +87,6 @@ fn json_reply(status: Status, close: bool, body: Value) -> Response {
     res
 }
 
-fn has_valid_shutdown_token(app: &crate::App, headers: &axum::http::HeaderMap) -> bool {
-    let mut values = headers.get_all(SHUTDOWN_TOKEN_HEADER).iter();
-    let Some(first) = values.next() else {
-        return false;
-    };
-    if values.next().is_some() {
-        return false;
-    }
-    first.to_str().ok().is_some_and(|token| app.auth.verify_shutdown_token(token))
-}
-
 async fn handle_shutdown(
     State(app): State<Shared>,
     req: Request,
@@ -116,8 +105,7 @@ async fn handle_shutdown(
         );
     }
     let human = req.extensions().get::<auth::Principal>().is_some_and(|principal| app.auth.human(principal));
-    let shutdown_token_ok = has_valid_shutdown_token(&app, req.headers());
-    if !human && !shutdown_token_ok {
+    if !human {
         return json_reply(
             Status::UNAUTHORIZED,
             false,
@@ -327,88 +315,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shutdown_token_stops_password_protected_daemon_and_cannot_authenticate_api() {
-        let dir = crate::shared::test_dir("host-shutdown-token");
+    async fn the_attach_token_stops_a_password_protected_server() {
+        let dir = crate::shared::test_dir("host-shutdown-attach");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let app = test_app(&dir, addr.port(), false);
         let runtime_path = dir.join(crate::host::daemon::RUNTIME_FILE);
         std::fs::write(&runtime_path, b"{}").unwrap();
-        let shutdown_token = app.auth.install_shutdown_token(runtime_path.clone()).unwrap();
+        let token = app.auth.install_attach_token(runtime_path).unwrap().unwrap();
 
         let stop = CancellationToken::new();
         let router = auth::routes()
             .merge(auth::local_routes())
             .merge(shutdown_routes(stop.clone(), true))
-            .route("/api/meta", axum::routing::get(|| async { Json(json!({"ok": true})) }))
             .layer(from_fn_with_state(app.clone(), auth::admit))
-            .with_state(app.clone());
+            .with_state(app);
         let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let base = format!("http://{addr}");
 
-        // Shutdown token never grants access to any other API route.
-        let meta =
-            client.get(format!("{base}/api/meta")).header(SHUTDOWN_TOKEN_HEADER, &shutdown_token).send().await.unwrap();
-        assert_eq!(meta.status(), Status::UNAUTHORIZED);
-
-        // Wrong or duplicate shutdown token headers are rejected.
-        let wrong = client
-            .post(format!("{base}{SHUTDOWN_PATH}"))
+        let session = client
+            .post(format!("{base}/api/auth/token"))
             .header(header::ORIGIN, &base)
-            .header(SHUTDOWN_TOKEN_HEADER, "wrong-secret")
+            .json(&json!({ "token": token }))
             .send()
             .await
             .unwrap();
-        assert_eq!(wrong.status(), Status::UNAUTHORIZED);
-        let dup = client
+        let cookie = session.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let stopped = client
             .post(format!("{base}{SHUTDOWN_PATH}"))
             .header(header::ORIGIN, &base)
-            .header(SHUTDOWN_TOKEN_HEADER, &shutdown_token)
-            .header(SHUTDOWN_TOKEN_HEADER, &shutdown_token)
+            .header(header::COOKIE, &cookie)
             .send()
             .await
             .unwrap();
-        assert_eq!(dup.status(), Status::UNAUTHORIZED);
-        assert!(!stop.is_cancelled());
-
-        // Non-loopback or remote requests with a valid shutdown token are still refused (403).
-        let remote_req = Request::post(SHUTDOWN_PATH)
-            .header(SHUTDOWN_TOKEN_HEADER, &shutdown_token)
-            .extension(ConnectInfo("192.0.2.10:1234".parse::<SocketAddr>().unwrap()))
-            .body(axum::body::Body::empty())
-            .unwrap();
-        assert_eq!(
-            handle_shutdown(State(app.clone()), remote_req, stop.clone(), true).await.status(),
-            Status::FORBIDDEN
-        );
-
-        // Removing runtime.json invalidates shutdownToken; restoring it re-enables shutdown.
-        std::fs::remove_file(&runtime_path).unwrap();
-        let missing_runtime = client
-            .post(format!("{base}{SHUTDOWN_PATH}"))
-            .header(header::ORIGIN, &base)
-            .header(SHUTDOWN_TOKEN_HEADER, &shutdown_token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(missing_runtime.status(), Status::UNAUTHORIZED);
-        assert!(!stop.is_cancelled());
-
-        std::fs::write(&runtime_path, b"{}").unwrap();
-        let ok = client
-            .post(format!("{base}{SHUTDOWN_PATH}"))
-            .header(header::ORIGIN, &base)
-            .header(SHUTDOWN_TOKEN_HEADER, &shutdown_token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(ok.status(), Status::OK);
-        assert_eq!(ok.json::<Value>().await.unwrap(), json!({"ok": true, "stopping": true}));
+        assert_eq!(stopped.status(), Status::OK);
         assert!(stop.is_cancelled());
-
-        app.auth.clear_shutdown_token();
-        assert!(!app.auth.verify_shutdown_token(&shutdown_token));
         server.await.unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
