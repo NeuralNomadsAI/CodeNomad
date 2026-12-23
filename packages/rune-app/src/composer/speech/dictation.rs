@@ -9,15 +9,15 @@ use rune_theme_codenomad::composer as theme_composer;
 
 use super::{
     DictationState, Mode, PendingTranscription, VoiceHold,
-    availability::uses_recognizer,
+    availability::system_engine,
     guard::{DictationScope, DraftSnapshot},
-    unavailable_reason,
+    unavailable_reason, voice_typing,
 };
 use crate::{
     State,
     platform::{
         self,
-        speech::{CaptureError, CaptureEvent, RecordedAudio},
+        speech::{CaptureError, CaptureEvent, RecordedAudio, SystemDictation},
     },
 };
 
@@ -130,7 +130,9 @@ fn start_recording(s: &mut State) -> bool {
     }
     let use_hex = match platform::speech::dictation_route() {
         platform::speech::DictationRoute::HexReady => true,
-        platform::speech::DictationRoute::Api => false,
+        platform::speech::DictationRoute::Unchosen
+        | platform::speech::DictationRoute::Api
+        | platform::speech::DictationRoute::System => false,
         platform::speech::DictationRoute::HexNotReady
         | platform::speech::DictationRoute::PreferenceUnavailable => return false,
     };
@@ -148,7 +150,7 @@ fn start_recording(s: &mut State) -> bool {
             platform::speech::API_MAX_PCM_BYTES,
         )
     };
-    let capture = if !use_hex && uses_recognizer(s) {
+    let capture = if !use_hex && system_engine(s) == Some(SystemDictation::Recognizer) {
         let language = crate::settings::selected_locale(s);
         platform::speech::start_recognition(language, s.wake.clone())
     } else {
@@ -293,6 +295,19 @@ pub(super) fn handle_hold(
     bound: &std::cell::RefCell<Option<Rc<()>>>,
     recording_button: bool,
 ) -> bool {
+    if !recording_button && !s.composer.voice.is_recording() {
+        let typing = system_engine(s) == Some(SystemDictation::VoiceTyping);
+        // The engine may change while the button is down: that press still ends here.
+        let pressed =
+            s.composer.voice.hold.is_some() && s.composer.voice.dictation_occurrence().is_none();
+        if typing || pressed {
+            let handled = voice_typing::handle_hold(s, event);
+            if !typing {
+                s.composer.voice.typing = None;
+            }
+            return handled;
+        }
+    }
     let matches_bound = |s: &State| {
         bound
             .borrow()

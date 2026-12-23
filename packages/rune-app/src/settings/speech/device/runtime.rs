@@ -81,6 +81,7 @@ impl DeviceSpeech {
                             self.engine = engine;
                             self.revision = new_revision;
                             self.read_failed = false;
+                            self.unchosen = false;
                             self.save_failed = false;
                         }
                         Err(refreshed) => {
@@ -269,7 +270,7 @@ pub(super) fn reconcile_hex_service_with(
     keep: impl FnOnce(),
 ) {
     match engine {
-        Some(DeviceEngine::Api) => retire(),
+        Some(DeviceEngine::Api | DeviceEngine::System) => retire(),
         Some(DeviceEngine::Hex) => keep(),
         None => {}
     }

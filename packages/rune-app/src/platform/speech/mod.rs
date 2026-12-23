@@ -27,14 +27,59 @@ pub(crate) use capture::{
 };
 pub(crate) use playback::{PlaybackHandle, PlaybackOutcome, play_audio, playback_available};
 
-/// Authoritative dictation routing decision based on the desktop `choice.json` preference.
+/// The speech input the device itself offers, chosen as the `System` engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SystemDictation {
+    /// Windows voice typing, which types into the focused field by itself.
+    VoiceTyping,
+    /// The phone's recognizer, see [`start_recognition`].
+    Recognizer,
+}
+
+pub(crate) fn system_dictation() -> Option<SystemDictation> {
+    #[cfg(test)]
+    if let Some(engine) = SYSTEM_DICTATION.get() {
+        return Some(engine);
+    }
+    // Tests see only the engine they mock, on every computer.
+    if cfg!(all(windows, not(mobile), not(test))) {
+        Some(SystemDictation::VoiceTyping)
+    } else {
+        recognizer_available().then_some(SystemDictation::Recognizer)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SYSTEM_DICTATION: std::cell::Cell<Option<SystemDictation>> = Default::default();
+}
+
+/// Lasts until the test's thread ends.
+#[cfg(test)]
+pub(crate) fn mock_system_dictation(engine: SystemDictation) {
+    SYSTEM_DICTATION.set(Some(engine));
+}
+
+/// Sends Windows' voice typing shortcut, see `codenomad_host_process::open_voice_typing`.
+pub(crate) fn open_voice_typing() -> Option<bool> {
+    #[cfg(all(windows, not(test)))]
+    return codenomad_host_process::open_voice_typing();
+    // Tests never send keys.
+    #[cfg(not(all(windows, not(test))))]
+    Some(false)
+}
+
+/// Authoritative dictation routing decision based on this device's `choice.json` preference.
 /// When `Hex` is selected (or the preference file cannot be read), dictation MUST NEVER
 /// fall back to uploading audio to a cloud speech API.
 // Variants constructed on desktop and matched cross-platform.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DictationRoute {
+    /// No engine chosen: the transcription service, or the system's when there is none.
+    Unchosen,
     Api,
+    System,
     HexReady,
     HexNotReady,
     PreferenceUnavailable,
@@ -115,8 +160,13 @@ pub(crate) fn resolve_dictation_route_from(
     hex_root: &std::path::Path,
 ) -> DictationRoute {
     match hex::preference::read_preference(choice_path) {
-        Ok(hex::DictationEngine::Api) => DictationRoute::Api,
-        Ok(hex::DictationEngine::Hex) => {
+        // An installed Hex is usable: the system's engine does not stand in for it.
+        Ok(None) if hex::manifest::discover_installation(hex_root).is_none() => {
+            DictationRoute::Unchosen
+        }
+        Ok(None | Some(hex::DictationEngine::Api)) => DictationRoute::Api,
+        Ok(Some(hex::DictationEngine::System)) => DictationRoute::System,
+        Ok(Some(hex::DictationEngine::Hex)) => {
             if hex::manifest::discover_installation(hex_root).is_some() {
                 DictationRoute::HexReady
             } else {
@@ -134,8 +184,10 @@ fn probe_dictation_route_blocking() -> DictationRoute {
     };
     let Some(hex_root) = hex::manifest::default_hex_cache_root() else {
         return match hex::preference::read_preference(&choice_path) {
-            Ok(hex::DictationEngine::Api) => DictationRoute::Api,
-            Ok(hex::DictationEngine::Hex) => DictationRoute::HexNotReady,
+            Ok(None) => DictationRoute::Unchosen,
+            Ok(Some(hex::DictationEngine::Api)) => DictationRoute::Api,
+            Ok(Some(hex::DictationEngine::System)) => DictationRoute::System,
+            Ok(Some(hex::DictationEngine::Hex)) => DictationRoute::HexNotReady,
             Err(()) => DictationRoute::PreferenceUnavailable,
         };
     };
@@ -239,6 +291,13 @@ mod route_cache {
                 let Ok(mut state) = self.state.lock() else {
                     return DictationRoute::PreferenceUnavailable;
                 };
+                // A phone reads one small file: the first press gets the stored choice.
+                if cfg!(mobile) && state.entry.is_none() {
+                    state.entry = Some(Entry {
+                        checked_at: Instant::now(),
+                        route: (self.probe)(),
+                    });
+                }
                 let (route, needs_refresh) = if let Some(entry) = state.entry.as_ref() {
                     (entry.route, entry.checked_at.elapsed() >= self.ttl)
                 } else {
@@ -334,8 +393,8 @@ mod route_cache {
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) fn dictation_route() -> DictationRoute {
-    // Hex runs on computers only.
-    if cfg!(mobile) {
+    // Nothing to choose there.
+    if cfg!(target_os = "ios") {
         return DictationRoute::Api;
     }
     route_cache::read()
@@ -355,7 +414,11 @@ pub(crate) fn update_cached_dictation_route(route: DictationRoute) {
 /// Matches `useDeviceDictation.ts`'s `authorizeApi()` privacy guarantee.
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) fn authorize_api_upload() -> bool {
-    cfg!(mobile) || matches!(hex::read_selected_engine(), Ok(hex::DictationEngine::Api))
+    cfg!(target_os = "ios")
+        || matches!(
+            hex::read_selected_engine(),
+            Ok(None | Some(hex::DictationEngine::Api))
+        )
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -408,7 +471,10 @@ pub(crate) fn update_cached_dictation_route(_route: DictationRoute) {}
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
 pub(crate) fn authorize_api_upload() -> bool {
-    test_route::current() == DictationRoute::Api
+    matches!(
+        test_route::current(),
+        DictationRoute::Unchosen | DictationRoute::Api
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -452,10 +518,10 @@ mod tests {
         fs::create_dir_all(&cache_root).unwrap();
         let rev = "01234567-89ab-4def-8123-456789abcdef";
 
-        // Missing choice.json defaults to Api.
+        // A missing choice.json is no choice.
         assert_eq!(
             resolve_dictation_route_from(&choice, &cache_root),
-            DictationRoute::Api
+            DictationRoute::Unchosen
         );
 
         // Selecting Hex without an installed cache returns HexNotReady (never falls back to Api).
