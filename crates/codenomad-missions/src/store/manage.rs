@@ -24,6 +24,15 @@ pub(super) fn apply(db: &Connection, mission: &str, edit: &Edit, now: i64) -> Re
     Ok(())
 }
 
+/// A Mission that is no longer in the record.
+pub struct Removed {
+    pub mission: Mission,
+    /// Its conversation was created for it.
+    pub made: bool,
+    /// Its conversation was working for it.
+    pub at_work: bool,
+}
+
 impl Store {
     /// The Missions of a project, oldest first.
     pub fn missions(&self, project: &str) -> Result<Vec<Mission>> {
@@ -168,10 +177,15 @@ impl Store {
         Ok(())
     }
 
-    /// Removes a Mission and its sub-Missions. Returns them, the deepest first, and whether the conversation of each
-    /// was created for it.
-    pub fn remove(&mut self, mission: &str, now: i64) -> Result<Vec<(Mission, bool)>> {
+    /// Removes a Mission and its sub-Missions. Returns them, the deepest first.
+    pub fn remove(&mut self, mission: &str, now: i64) -> Result<Vec<Removed>> {
         let mut made = HashSet::new();
+        let mut at_work = HashSet::new();
+        for run in self.tree_passes(mission)? {
+            if self.at_work(&run.id)? {
+                at_work.insert(run.mission);
+            }
+        }
         let tx = self.write()?;
         let root = read_mission(&tx, mission)?;
         let tree = {
@@ -201,16 +215,32 @@ impl Store {
         for id in tree {
             tx.execute("DELETE FROM mission WHERE id = ?1", [id])?;
         }
-        let mark = |mission: Mission| {
-            let own = mission.session.as_ref().is_some_and(|id| made.contains(id));
-            (mission, own)
+        let mark = |mission: Mission| Removed {
+            made: mission.session.as_ref().is_some_and(|id| made.contains(id)),
+            at_work: at_work.contains(&mission.id),
+            mission,
         };
         let removed = removed.into_iter().map(mark).collect();
         tx.commit()?;
         Ok(removed)
     }
 
-    /// Another Mission already drives this conversation, running or not.
+    /// The open passes of a Mission and of its sub-Missions.
+    fn tree_passes(&self, mission: &str) -> Result<Vec<Pass>> {
+        let mut statement = self.db.prepare(
+            "WITH RECURSIVE down(id) AS (
+               SELECT ?1 UNION SELECT mission.id FROM mission JOIN down ON mission.parent = down.id)
+             SELECT pass.id FROM pass JOIN down ON pass.mission = down.id WHERE pass.ended IS NULL",
+        )?;
+        let ids = statement
+            .query_map([mission], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ids.iter()
+            .map(|id| super::read_pass(&self.db, id))
+            .collect()
+    }
+
+    /// A Mission that still uses this conversation.
     pub fn drives(&self, session: &str) -> Result<Option<String>> {
         let find =
             "SELECT id FROM mission WHERE session = ?1 AND status NOT IN (?2, ?3, ?4) LIMIT 1";

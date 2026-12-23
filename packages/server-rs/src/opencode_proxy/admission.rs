@@ -8,7 +8,7 @@ use axum::{Json, http::StatusCode as Status};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::guards::{directory_identity, foreign, resolve_media_path_async, same_directory};
+use super::guards::{directory_identity, foreign, resolve_media_path_async, same_directory, same_directory_off_thread};
 use super::request::ParsedRequest;
 use crate::opencode::{
     SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
@@ -398,6 +398,7 @@ pub(super) async fn admit_location_and_session(
             None
         }
         Some(record) => {
+            let read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
             let placement = if message_list {
                 tokio::select! {
                     biased;
@@ -406,7 +407,7 @@ pub(super) async fn admit_location_and_session(
                     _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                     res = tokio::time::timeout_at(
                         list_deadline,
-                        Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])),
+                        Box::pin(crate::worktrees::placement_for(app, workspace, &record["location"], read)),
                     ) => res.map_err(|_| upstream_error())?,
                 }
             } else {
@@ -415,11 +416,16 @@ pub(super) async fn admit_location_and_session(
                     _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-                    res = Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])) => res,
+                    res = Box::pin(crate::worktrees::placement_for(app, workspace, &record["location"], read)) => res,
                 }
             };
             match placement {
-                Ok(verified) => Some(verified),
+                Ok(verified) => {
+                    if read && let Some(directory) = record["location"]["directory"].as_str() {
+                        crate::worktrees::ownership::refresh_after_read(app, workspace, endpoint, directory);
+                    }
+                    Some(verified)
+                }
                 Err(elsewhere) => {
                     if input_checkout.is_some() && record["location"].get("workspaceID").is_none() {
                         None
@@ -441,8 +447,11 @@ pub(super) async fn admit_location_and_session(
             return Err(foreign());
         }
     } else {
-        let reused_ok = if let Some(verified) =
-            verified_placement.as_ref().filter(|_| native_directory == Some(directory.as_str()))
+        let is_read = matches!(head.method, axum::http::Method::GET | axum::http::Method::HEAD);
+        let reused_ok = if let Some(verified) = verified_placement.as_ref()
+            && let Some(native) = native_directory
+            && (native == directory.as_str()
+                || (is_read && same_directory_off_thread(&app.scope, &workspace.path, native, &directory).await))
         {
             let verified = verified.clone();
             let scope = app.scope.clone();
@@ -452,7 +461,9 @@ pub(super) async fn admit_location_and_session(
         } else {
             false
         };
-        if !resolved_location_route && !reused_ok && !Box::pin(crate::worktrees::owns(app, workspace, &directory)).await
+        if !resolved_location_route
+            && !reused_ok
+            && !crate::worktrees::owns_location(app, workspace, &directory, is_read && session.is_some()).await
         {
             return Err(foreign());
         }

@@ -22,7 +22,7 @@ One SQLite file (`src/schema.sql`), one transaction per change.
 
 A launch carries on from what the Mission already did. A launch by its calendar is `fresh`: the steps that earlier launches finished leave the plan, and the coordinator plans the new launch. What they left undone or open stays.
 
-Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. A conversation coordinates one open pass at a time.
+Steps can only wait for steps of the plan, never in a circle: work that loops adds steps for the next round. Several Missions can share a conversation. They take turns there: the one that gave the conversation its last turn keeps it, and its tool calls, until it ends, pauses or only waits for its sub-Missions. The next one starts once the agent is at rest, and takes nothing from how the work of the other ended. Pausing or stopping one never interrupts the work of another.
 
 An attempt keeps three facts apart: its technical state, its business `verdict` and the identity of its external `effect`. When a response is lost, or the pass ends during a delivery, the attempt is `unconfirmed`. It stays open until someone checks it, and no pass of the Mission can start that step, or that effect under another step. An effect that succeeded is refused again until the next pass: a daily report has the same name every day. `failed` and `cancelled` state that the effect did not happen.
 
@@ -68,7 +68,7 @@ A Mission without a conversation gets one on its first launch. Its OpenCode ID d
 
 `calendar.rs` in the crate computes dates in the shape the application uses: `cron` with a time zone, `every`, or `at` for a single launch. Launches missed while the server was stopped count once. When clocks go back, a `cron` time that happens twice counts once.
 
-`engine/calendar.rs` looks at the due rules every three seconds, apart from the turns of the agents. `store.tick` consumes a rule and opens the pass in one transaction, and its cause names the rule and its date, so a launch neither repeats nor disappears in a crash. A rule due while the Mission runs is skipped.
+`engine/calendar.rs` looks at the due rules every three seconds, apart from the turns of the agents. `store.tick` consumes a rule and opens the pass in one transaction, and its cause names the rule and its date, so a launch neither repeats nor disappears in a crash. A rule due while the Mission works, is paused or waits for its sub-Missions waits for the end of that pass, then launches once.
 
 `git/signals.rs` reads the conditions of a rule: files, a local or remote branch, the activity of a repository. The first look only sets the starting point. For a forge, the starting point is the forge's own clock; when more happened than four pages show, the Mission launches rather than lose an event. A condition that cannot be read leaves its starting point unchanged for the next look.
 

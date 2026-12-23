@@ -138,7 +138,7 @@ Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre
 
 Chaque conversation jumelée n’accepte de réponses que de l’utilisateur Telegram ayant validé son code de jumelage. Les réponses dans un sujet dédié, les réponses directes (swipe) et les boutons de choix reviennent vers la session propriétaire ; les réponses croisées entre sujets et les messages simples ambigus échouent en sécurité tant que vous ne répondez pas à un message précis.
 
-Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Ouvrez **Avancé** puis choisissez **Désappairer** sur une conversation ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+Répondez à la question d’un agent depuis Telegram avec ses boutons ou en écrivant un message ; une question avec un lien ou des champs conditionnels vous invite à ouvrir CodeNomad. Les permissions et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Ouvrez **Avancé** puis choisissez **Désappairer** sur une conversation ou **Supprimer le bot** pour révoquer l’accès immédiatement.
 
 ## Pont Discord {#discord-bridge}
 
@@ -150,7 +150,7 @@ Le pont natif Discord reflète de façon bidirectionnelle les fils du Fil direct
 4. Sous **Fils directs reliés**, choisissez un **Fil direct**, puis **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.
 5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Refléter automatiquement les nouveaux fils directs**, choisir un **Salon par défaut**, gérer les salons appairés, **Remplacer le jeton** ou choisir **Supprimer le bot**.
 
-Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Discord. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer le bot** pour révoquer l’accès immédiatement.
+Répondez à la question d’un agent depuis Discord avec ses boutons ou en écrivant un message ; une question avec un lien ou des champs conditionnels vous invite à ouvrir CodeNomad. Les permissions et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Discord. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer le bot** pour révoquer l’accès immédiatement.
 
 ## Pont Slack {#slack-bridge}
 
@@ -162,4 +162,4 @@ Le pont natif Slack reflète de façon bidirectionnelle les fils du Fil direct e
 4. Sous **Fils directs reliés**, choisissez un **Fil direct**, laissez **Créer un fil Slack dédié** activé pour isoler chaque agent dans son propre fil Slack, puis choisissez **Relier le fil**. Utilisez **Envoyer un test** pour vérifier la remise ; le pont affiche **Prêt** une fois relié et actif.
 5. Facultatif : ouvrez **Avancé** pour mettre en pause ou activer le pont, activer **Refléter automatiquement les nouveaux fils directs**, choisir un **Message privé par défaut**, gérer les messages privés Slack appairés, **Remplacer les jetons** ou choisir **Supprimer l'app**.
 
-Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Slack. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer l'app** pour révoquer l’accès immédiatement.
+Répondez à la question d’un agent depuis Slack avec ses boutons ou en écrivant un message ; une question avec un lien ou des champs conditionnels vous invite à ouvrir CodeNomad. Les permissions et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Slack. Ouvrez **Avancé** puis choisissez **Désappairer** ou **Supprimer l'app** pour révoquer l’accès immédiatement.

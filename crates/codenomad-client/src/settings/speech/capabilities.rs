@@ -5,6 +5,7 @@ use super::{
 };
 use crate::backend::{Backend, read_json};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpeechPlaybackSupport {
@@ -73,19 +74,27 @@ pub struct SpeechCapabilities {
     pub tts_base_url: Option<String>,
     pub voice_conversation: Option<VoiceConversationCapabilities>,
     pub desktop_voice_conversation_engine: bool,
-    pub desktop_live_voice_consent_gemini: Option<u64>,
-    pub desktop_live_voice_consent_openai: Option<u64>,
+    /// Version of each notice the user agreed to, by [`live_voice_consent_key`].
+    pub desktop_live_voice_consents: HashMap<String, u64>,
 }
 
 impl SpeechCapabilities {
-    pub fn has_desktop_live_voice_consent(&self, engine: VoiceConversationEngine) -> bool {
-        let version = match engine {
-            VoiceConversationEngine::Classic => return true,
-            VoiceConversationEngine::GeminiLive => self.desktop_live_voice_consent_gemini,
-            VoiceConversationEngine::OpenAiRealtime => self.desktop_live_voice_consent_openai,
-        };
-        version == Some(crate::speech::LIVE_VOICE_NOTICE_VERSION)
+    pub fn has_desktop_live_voice_consent(
+        &self,
+        engine: VoiceConversationEngine,
+        direct: bool,
+    ) -> bool {
+        engine == VoiceConversationEngine::Classic
+            || self
+                .desktop_live_voice_consents
+                .get(&live_voice_consent_key(engine, direct))
+                == Some(&crate::speech::LIVE_VOICE_NOTICE_VERSION)
     }
+}
+
+/// A call about Direct shares every thread, so agreeing to a session conversation does not cover it.
+pub fn live_voice_consent_key(engine: VoiceConversationEngine, direct: bool) -> String {
+    format!("{}{}", if direct { "direct-" } else { "" }, engine.as_str())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,15 +170,13 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         .get("desktopVoiceConversationEngine")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let consent = map
+    let desktop_live_voice_consents = map
         .get("desktopLiveVoiceConsent")
-        .and_then(Value::as_object);
-    let desktop_live_voice_consent_gemini = consent
-        .and_then(|c| c.get("gemini-live"))
-        .and_then(Value::as_u64);
-    let desktop_live_voice_consent_openai = consent
-        .and_then(|c| c.get("openai-realtime"))
-        .and_then(Value::as_u64);
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, version)| Some((key.clone(), version.as_u64()?)))
+        .collect();
     Some(SpeechCapabilities {
         available,
         configured,
@@ -203,8 +210,7 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         tts_base_url: non_empty_trimmed(map.get("ttsBaseUrl")),
         voice_conversation,
         desktop_voice_conversation_engine,
-        desktop_live_voice_consent_gemini,
-        desktop_live_voice_consent_openai,
+        desktop_live_voice_consents,
     })
 }
 

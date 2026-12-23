@@ -84,10 +84,60 @@ impl Limits {
         inactive_history_rows: 16 * crate::history::MAX_ROWS,
     };
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) const DESKTOP_MIN_GLOBAL_BYTES: usize = 256 * 1024 * 1024;
+    #[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) const DESKTOP_MAX_GLOBAL_BYTES: usize = 1536 * 1024 * 1024;
+
+    /// Sizes the native desktop global budget to ~4% of physical memory, clamped to [256, 1536] MiB.
+    #[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn for_desktop_ram(total_ram_bytes: Option<u64>) -> Self {
+        let Some(ram) = total_ram_bytes.filter(|&bytes| bytes > 0) else {
+            return Self::NATIVE;
+        };
+        let scaled = ((ram as u128).saturating_mul(4) / 100).clamp(
+            Self::DESKTOP_MIN_GLOBAL_BYTES as u128,
+            Self::DESKTOP_MAX_GLOBAL_BYTES as u128,
+        );
+        let global_bytes = usize::try_from(scaled).unwrap_or(Self::DESKTOP_MAX_GLOBAL_BYTES);
+        Self {
+            global_bytes,
+            inactive_history_bytes: (global_bytes / 4).max(Self::NATIVE.inactive_history_bytes),
+            inactive_history_rows: Self::NATIVE.inactive_history_rows,
+        }
+    }
+
+    /// Tests keep `DEFAULT` so their outcome does not depend on the host's memory.
+    pub(crate) fn default_for_platform() -> Self {
+        #[cfg(test)]
+        {
+            Self::DEFAULT
+        }
+        #[cfg(all(
+            not(test),
+            any(target_os = "windows", target_os = "macos", target_os = "linux")
+        ))]
+        {
+            Self::for_desktop_ram(codenomad_host_process::total_physical_memory_bytes())
+        }
+        #[cfg(all(
+            not(test),
+            not(target_arch = "wasm32"),
+            not(any(target_os = "windows", target_os = "macos", target_os = "linux"))
+        ))]
+        {
+            Self::NATIVE
+        }
+        #[cfg(all(not(test), target_arch = "wasm32"))]
+        {
+            Self::WASM
+        }
+    }
+
+    #[cfg(all(test, target_arch = "wasm32"))]
     pub(crate) const DEFAULT: Self = Self::WASM;
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) const DEFAULT: Self = Self::NATIVE;
 
     /// Target used on OS memory warnings: evicts every unprotected reloadable cache tier while
@@ -346,7 +396,7 @@ pub(crate) fn measure(s: &State) -> PoolUsage {
 }
 
 pub(crate) fn enforce(s: &mut State) {
-    let _ = enforce_with_recall(s, Limits::DEFAULT, None);
+    let _ = enforce_with_recall(s, Limits::default_for_platform(), None);
 }
 
 fn trim_active_offscreen_pictures(s: &mut State) -> bool {
@@ -401,9 +451,10 @@ pub(crate) fn enforce_for_poll(s: &mut State, now: Option<f64>) {
     if let Some(ui) = &mut s.workspace {
         let tabs = ui.entries_slice().len();
         let active = ui.active_tab_index();
-        let head_room = Limits::DEFAULT.global_bytes / 8;
-        let near_limit = ui.memory_budget_mut().total_bytes()
-            >= Limits::DEFAULT.global_bytes.saturating_sub(head_room);
+        let default_global = Limits::default_for_platform().global_bytes;
+        let head_room = default_global / 8;
+        let near_limit =
+            ui.memory_budget_mut().total_bytes() >= default_global.saturating_sub(head_room);
         if !near_limit
             && let Some((last_clock, last_msgs, last_tabs, last_active)) =
                 ui.memory_budget_mut().last_poll_enforce
@@ -481,19 +532,10 @@ pub(crate) fn enforce_with_recall(
         );
         remaining = sync_and_total(s, measure(s));
     }
-    if remaining > limits.global_bytes {
-        let protected_session = s.pending_selection().map(|(id, _)| id.to_owned());
-        let freed = s.session_snapshots.evict_warm_under_pressure_except(
-            remaining.saturating_sub(limits.global_bytes),
-            protected_session.as_deref(),
-        );
-        if freed > 0 {
-            remaining = sync_and_total(s, measure(s));
-        }
-    }
 
     // Tier 1: inactive tabs' reloadable secondary caches (files, git diffs/history, missions,
-    // inactive rendered/session display caches) in deterministic LRU order.
+    // inactive rendered/session display caches) in deterministic LRU order, plus inactive worktree
+    // file listings on the active tab, before evicting warm conversation snapshots.
     // Re-plan after re-measuring so an `Arc<Outline>` shared across multiple inactive tabs
     // releases its allocation once all inactive holders are visited before Tier 2 runs.
     let active_outline_ptr = s.transcript_display.timeline.outline_ptr();
@@ -528,6 +570,24 @@ pub(crate) fn enforce_with_recall(
             }
         }
         remaining = sync_and_total(s, measure(s));
+    }
+    if remaining > limits.global_bytes
+        && let Some(files) = &mut s.files
+    {
+        let freed = files.evict_cached_worktrees();
+        if freed > 0 {
+            remaining = sync_and_total(s, measure(s));
+        }
+    }
+    if remaining > limits.global_bytes {
+        let protected_session = s.pending_selection().map(|(id, _)| id.to_owned());
+        let freed = s.session_snapshots.evict_warm_under_pressure_except(
+            remaining.saturating_sub(limits.global_bytes),
+            protected_session.as_deref(),
+        );
+        if freed > 0 {
+            remaining = sync_and_total(s, measure(s));
+        }
     }
 
     // Tier 2: inactive unprotected tabs' transcript histories in deterministic LRU order.
@@ -589,12 +649,6 @@ pub(crate) fn enforce_with_recall(
     }
     if remaining > limits.global_bytes {
         let freed = s.transcript_display.evict_inactive_sessions();
-        remaining = remaining.saturating_sub(freed);
-    }
-    if remaining > limits.global_bytes
-        && let Some(files) = &mut s.files
-    {
-        let freed = files.evict_cached_worktrees();
         remaining = remaining.saturating_sub(freed);
     }
     if remaining > limits.global_bytes

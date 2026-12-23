@@ -263,10 +263,17 @@ pub(super) fn parse_ceiling_directories(target: &Path) -> Result<Vec<PathBuf>, (
     Ok(ceilings)
 }
 
+pub(in crate::worktrees) struct StrictCheckout {
+    pub root: PathBuf,
+    pub admin: PathBuf,
+    pub common: PathBuf,
+}
+
 /// Filesystem-only strict Git discovery mirroring TS `discoverCheckoutCommonDirectory`.
-/// Returns `Ok(None)` when absence of a checkout is verified, and `Err(())` on any
-/// ambiguous layout (incomplete `.git`, bare/separate markers, or Git env overrides).
-fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
+/// Returns `Ok(Some(layout))` for a validated Git checkout, `Ok(None)` when absence of a
+/// checkout is verified, and `Err(())` on any ambiguous layout (incomplete `.git`,
+/// bare/separate markers, or Git env overrides).
+pub(in crate::worktrees) fn strict_discover_checkout(dir: &Path) -> Result<Option<StrictCheckout>, ()> {
     use std::io::ErrorKind;
     let dir = crate::bench::checked_fixture_path(dir).map_err(|_| ())?;
     const DISCOVERY_ENV: &[&str] = &[
@@ -366,7 +373,11 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     if !valid_git_admin(&resolved_git, &resolved_common) {
         return Err(());
     }
-    Ok(Some(resolved_common))
+    Ok(Some(StrictCheckout { root, admin: resolved_git, common: resolved_common }))
+}
+
+fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
+    strict_discover_checkout(dir).map(|found| found.map(|layout| layout.common))
 }
 
 pub(in crate::worktrees) async fn strict_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {

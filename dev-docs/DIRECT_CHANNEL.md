@@ -124,7 +124,15 @@ disconnected stays in the dock. An answer goes through the same guards as a
 and a Direct message never settles a Form.
 
 Web Push announces a card like any agent message. Telegram, Discord and Slack
-skip cards: a chat reply there is a prompt, which cannot answer the Form.
+show it as one message, one question at a time, with buttons.
+[`direct/form_chat.rs`](../packages/server-rs/src/direct/form_chat.rs) owns this
+dialogue and each bridge's `forms.rs` draws it. A typed message answers when it
+replies to the question's message, after **Other answer…**, or when the current
+question has no options; any other message stays a prompt. Drafts are saved in
+`direct-form-drafts.json`, and a step whose next question could not be shown is
+taken back: the chat always shows the question being answered. Forms with
+conditional, hidden or external fields, or more than 21 options, say to open CodeNomad. Settling the
+Form anywhere redraws the message with the answer and without buttons.
 
 In Rune, [`shell/direct/forms.rs`](../packages/rune-app/src/shell/direct/forms.rs)
 holds the drafts and renders the fields through the dock's
@@ -132,6 +140,12 @@ holds the drafts and renders the fields through the dock's
 which drafts a control edits and prefixes element keys, since the dock and
 Direct can show the same Form together. A settled card shows the chosen
 answers, or its question when the answer is unknown.
+
+## Voice call
+
+A call covers the whole channel. Its first message is `{ "type": "start", "scope": "direct" }` on the [live voice upgrade](DESKTOP_SPEECH.md#live-voice-conversation), and the server runs its three tools in [`direct/voice.rs`](../packages/server-rs/src/direct/voice.rs): `list_direct_threads`, `read_direct_thread` (which marks the thread read) and `reply_direct_thread`, a normal [reply](#did-the-reply-reach-the-session). The client never receives those tool calls, so the call needs no open conversation. A question form is read aloud; its answer stays on screen.
+
+[`shell/direct/call.rs`](../packages/rune-app/src/shell/direct/call.rs) owns the call in Rune. It ends with a backend change, unlike the composer's session call, which also ends with its session, tab or engine. `live_voice::Owner` selects the one a shared function acts on, and at most one runs. While Direct is open the call shows as a strip in it; once closed, as the live voice window.
 
 ## Rune shell UI
 

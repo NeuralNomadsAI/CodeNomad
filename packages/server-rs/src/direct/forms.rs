@@ -118,7 +118,13 @@ fn settle(app: &Shared, form: &str, status: FormStatus, answer: Option<Value>) {
     // A larger answer stays in the conversation; the card still closes.
     let answer = answer.filter(|answer| answer.to_string().len() <= MAX_FORM_BYTES);
     match app.direct.settle_form(form, status, answer) {
-        Ok(Some(thread)) => routes::emit_thread_updated(app, &thread),
+        Ok(Some(thread)) => {
+            routes::emit_thread_updated(app, &thread);
+            let card = thread.messages.iter().find(|m| m.form.as_ref().is_some_and(|card| card.id == form));
+            if let Some(message) = card {
+                routes::notify_messengers(app, &thread.id, &message.id);
+            }
+        }
         Ok(None) => {}
         Err(err) => eprintln!("direct question card update failed: {err:?}"),
     }
@@ -227,7 +233,7 @@ fn one_line(text: &str) -> String {
     text.trim().chars().take(MAX_TITLE_CHARS).collect()
 }
 
-/// Plain text of the questions, for the inbox preview, notifications and messengers.
+/// Plain text of the questions, for the inbox preview and notifications.
 fn summary(card: &FormCard) -> String {
     let mut lines = Vec::new();
     for field in card.fields.iter().filter(|field| field["hidden"] != true) {

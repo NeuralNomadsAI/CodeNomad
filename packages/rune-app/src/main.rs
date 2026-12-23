@@ -109,6 +109,8 @@ struct State {
     loading_from_connected_workspace: bool,
     draft: TextEdit,
     composer: Box<composer::Owner>,
+    /// The voice call about Direct, which outlives the open conversation and its composer.
+    direct_call: Box<composer::live_voice::LiveVoice>,
     pending_auto_session: Option<Box<composer::AutoSession>>,
     prompt_history: Box<composer::recall::History>,
     command_receipts: Box<composer::command_receipts::CommandReceipts>,
@@ -182,6 +184,10 @@ impl State {
                 .reader
                 .as_ref()
                 .is_some_and(|reader| reader.pending_placement)
+    }
+
+    pub(crate) fn on_voice_call(&self) -> bool {
+        self.composer.live_voice.is_running() || self.direct_call.is_running()
     }
 
     pub(crate) fn close_timeline_search(&mut self) {
@@ -299,6 +305,7 @@ fn init() -> State {
         loading_from_connected_workspace: false,
         draft: TextEdit::new(""),
         composer: Default::default(),
+        direct_call: Default::default(),
         preview: Box::new(preview::Host::new(workspace::preview_hooks())),
         html_preview: Default::default(),
         pending_auto_session: None,

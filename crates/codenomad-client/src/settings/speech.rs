@@ -6,7 +6,7 @@ mod tests;
 mod voice_conversation;
 
 pub use capabilities::{
-    SpeechCapabilities, SpeechCapabilitiesOutcome, SpeechPlaybackSupport,
+    SpeechCapabilities, SpeechCapabilitiesOutcome, SpeechPlaybackSupport, live_voice_consent_key,
     parse_speech_capabilities, read_desktop_voice_conversation_engine, read_speech_capabilities,
     set_desktop_voice_conversation_engine, speech_playback_support, url_display_host,
 };

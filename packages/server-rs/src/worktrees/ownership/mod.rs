@@ -19,9 +19,10 @@ use git_discovery::{head_cannot_name_repository, repository_root, shares_common_
 pub(in crate::worktrees) use git_discovery::{strict_common_directory, strict_non_git_canonical, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;
+pub(in crate::worktrees) use media_path::{FastPlacement, resolve_read_placement};
 pub(crate) use media_path::{
-    catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory, media_directory_with_slot,
-    resolve_media_path, resolve_media_path_checked,
+    awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
+    media_directory_with_slot, refresh_after_read, resolve_media_path, resolve_media_path_checked,
 };
 
 use crate::{App, Workspace};
@@ -82,6 +83,14 @@ impl DirectoryProof {
 
     pub(crate) fn media_root(root: PathBuf, root_id: String) -> Self {
         Self { tree: None, source: None, root: Some((root, root_id)), external: false, media: true, authority: None }
+    }
+
+    pub(super) fn from_media_trees(
+        tree: super::inventory::Tree,
+        source: Option<super::inventory::Tree>,
+        external: bool,
+    ) -> Self {
+        Self { tree: Some(tree), source, root: None, external, media: true, authority: None }
     }
 
     pub(crate) fn root_direct() -> Self {

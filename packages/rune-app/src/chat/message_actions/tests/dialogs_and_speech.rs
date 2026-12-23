@@ -243,8 +243,7 @@ fn part_delete_shows_wait_indicator_on_part_button_only_and_speech_error_opens_d
             tts_base_url: None,
             voice_conversation: None,
             desktop_voice_conversation_engine: false,
-            desktop_live_voice_consent_gemini: None,
-            desktop_live_voice_consent_openai: None,
+            desktop_live_voice_consents: Default::default(),
         });
         crate::settings::fixture_transcript(
             &mut s,

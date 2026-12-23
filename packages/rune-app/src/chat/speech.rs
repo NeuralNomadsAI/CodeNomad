@@ -427,7 +427,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
             seed_existing_completed(s);
         } else if s.active_is_child(s.agent.as_ref()) {
             seed_existing_completed(s);
-        } else if s.composer.voice.is_recording() || s.composer.live_voice.is_running() {
+        } else if s.composer.voice.is_recording() || s.on_voice_call() {
             changed |= s.transcript_display.messages.speech.stop_active();
         } else {
             changed |= s

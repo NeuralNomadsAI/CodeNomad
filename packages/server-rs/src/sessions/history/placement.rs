@@ -297,6 +297,9 @@ impl Placement {
                 proof
             };
             let checkout = proof.ok_or_else(forbidden)?;
+            if !strict_media {
+                crate::worktrees::ownership::refresh_after_read(app, &workspace, &endpoint, directory);
+            }
             Ok(Self {
                 workspace,
                 endpoint: endpoint.clone(),

@@ -23,6 +23,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.shell.direct.pending_push_route = None;
         } else if let Some(token) = crate::platform::push_web::take_route_token() {
             s.shell.direct.pending_push_route = Some(token);
+            s.shell.direct.push_tapped = Some(codenomad_client::runtime::Instant::now());
         }
     }
 
@@ -35,8 +36,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     if !same {
         s.shell.direct.reset_for_backend(current.clone());
+        s.direct_call.dismiss();
         changed = true;
     }
+
+    changed |= super::call::poll(s);
 
     let updates = crate::settings::take_direct_updates(s, current.as_ref());
     if updates.full {
@@ -315,6 +319,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Err(TryRecvError::Closed) => {}
         }
+    }
+
+    if push_ready {
+        changed |= super::push_conversation::follow(s, tx);
     }
 
     // 6. Start coalesced list fetch when dirty and idle, routed through `platform::reads`.

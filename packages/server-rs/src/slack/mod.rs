@@ -13,6 +13,8 @@ mod worker;
 #[cfg(test)]
 mod bridge_tests;
 #[cfg(test)]
+mod form_tests;
+#[cfg(test)]
 mod secret_tests;
 #[cfg(test)]
 mod tests;

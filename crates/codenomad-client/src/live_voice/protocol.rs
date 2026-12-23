@@ -97,6 +97,8 @@ pub enum LiveVoiceClientMessage {
     Start {
         context: LiveVoiceContext,
     },
+    /// A call about the Direct threads, which the server reads and answers itself.
+    StartDirect,
     Audio {
         pcm: String,
     },
@@ -120,6 +122,7 @@ impl LiveVoiceClientMessage {
     pub fn to_json_string(&self) -> String {
         let value = match self {
             Self::Start { context } => json!({ "type": "start", "context": context.to_json() }),
+            Self::StartDirect => json!({ "type": "start", "scope": "direct" }),
             Self::Audio { pcm } => json!({ "type": "audio", "pcm": pcm }),
             Self::AudioEnd => json!({ "type": "audio-end" }),
             Self::Interrupt { response_id } => {

@@ -9,14 +9,12 @@ use rune_theme_codenomad::{
 };
 
 use super::{
-    LiveActivity, LivePhase, TranscriptRole,
+    LiveActivity, LivePhase, LiveStopReason, LiveVoice, Owner, TranscriptRole,
     availability::{
         conversation_unavailable_reason, current_session_title, is_conversation_running,
         live_unavailable_key,
     },
-    session::{
-        dismiss_inner, interrupt, start_live_inner, stop_live, toggle_conversation_tx, toggle_mute,
-    },
+    session::{dismiss_inner, start_live_inner, toggle_conversation_tx},
 };
 use crate::{State, screen, strings::t};
 
@@ -61,70 +59,106 @@ pub(crate) fn footer_button(s: &State) -> El {
 }
 
 pub(crate) fn measure(s: &mut State, bounds: [f32; 4]) -> bool {
-    s.composer.live_voice.floating.set_host_bounds(bounds) && s.composer.live_voice.is_open()
-}
-
-fn drag(s: &mut State, gesture: WindowDrag, tx: &mut Tx) {
-    s.composer.live_voice.floating.drag(gesture, tx);
+    let mut changed = false;
+    for owner in [Owner::Session, Owner::Direct] {
+        let live = owner.live_mut(s);
+        changed |= live.floating.set_host_bounds(bounds) && live.is_open();
+    }
+    changed
 }
 
 fn occurrence_action(
     scope: &Rc<()>,
+    owner: Owner,
     occurrence: Option<Rc<()>>,
     run: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> impl Fn(&mut State, &mut Tx) + 'static {
     screen::action_tx(scope, move |s, tx| {
         if occurrence
             .as_ref()
-            .is_some_and(|occ| s.composer.live_voice.same_occurrence(occ))
+            .is_some_and(|occ| owner.live(s).same_occurrence(occ))
         {
             run(s, tx);
         }
     })
 }
 
+fn drag_action(s: &State, owner: Owner) -> impl Fn(&mut State, WindowDrag, &mut Tx) + 'static {
+    let scope = s.input_scope.clone();
+    let occurrence = owner.live(s).occurrence();
+    move |s: &mut State, gesture, tx: &mut Tx| {
+        if s.current_scope(&scope)
+            && occurrence
+                .as_ref()
+                .is_some_and(|o| owner.live(s).same_occurrence(o))
+        {
+            owner.live_mut(s).floating.drag(gesture, tx);
+        }
+    }
+}
+
+fn provider_name(engine: LiveVoiceEngine) -> &'static str {
+    t(match engine {
+        LiveVoiceEngine::GeminiLive => "voice.live.provider.gemini",
+        LiveVoiceEngine::OpenAiRealtime => "voice.live.provider.openai",
+    })
+}
+
+/// Title, audio and billing lines shown before the first call with a provider.
+pub(crate) fn consent_text(engine: LiveVoiceEngine) -> (String, String, String) {
+    let locale = crate::strings::locale();
+    let provider = provider_name(engine);
+    let company = match engine {
+        LiveVoiceEngine::GeminiLive => "Google",
+        LiveVoiceEngine::OpenAiRealtime => "OpenAI",
+    };
+    let text = |key, values: &[(&str, &str)]| catalogue::format(locale, key, values);
+    (
+        text("voice.live.consent.title", &[("provider", provider)]),
+        text(
+            "voice.live.consent.audio",
+            &[("provider", provider), ("company", company)],
+        ),
+        text("voice.live.consent.billing", &[("company", company)]),
+    )
+}
+
+/// What the call is doing, as its status line says it.
+pub(crate) fn status(live: &LiveVoice) -> theme_live::CallStatus<'static> {
+    let rt = live.runtime.as_ref();
+    let muted = rt.is_some_and(|r| r.muted);
+    let key = match live.phase {
+        LivePhase::Ended(_, reason) => reason.status_key(),
+        LivePhase::Starting(_) => "voice.live.status.connecting",
+        LivePhase::Live(_) if muted => "voice.live.status.muted",
+        LivePhase::Live(_) => match rt.map_or(LiveActivity::Listening, |r| r.activity) {
+            LiveActivity::Listening => "voice.live.status.listening",
+            LiveActivity::Thinking => "voice.live.status.thinking",
+            LiveActivity::Speaking => "voice.live.status.speaking",
+        },
+        LivePhase::Closed | LivePhase::Consent(_) => "voice.live.status.stopped",
+    };
+    theme_live::CallStatus {
+        label: t(key),
+        live: matches!(live.phase, LivePhase::Live(_)),
+        failed: matches!(live.phase, LivePhase::Ended(_, reason) if reason.is_error()),
+        muted,
+        level: rt.map_or(0.0, |r| {
+            r.audio.activity_level(r.playing || r.response_spoken)
+        }),
+    }
+}
+
 pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
+    let owner = Owner::Session;
     let compact = crate::breakpoints::is_compact_voice_width(s.shell.width());
     let viewport = s.composer.live_voice.floating.viewport();
     let locale = crate::strings::locale();
     let occ = s.composer.live_voice.occurrence();
-    let drag_scope = s.input_scope.clone();
-    let drag_occ = occ.clone();
-    let on_drag = move |s: &mut State, gesture, tx: &mut Tx| {
-        if s.current_scope(&drag_scope)
-            && drag_occ
-                .as_ref()
-                .is_some_and(|o| s.composer.live_voice.same_occurrence(o))
-        {
-            drag(s, gesture, tx);
-        }
-    };
 
     match s.composer.live_voice.phase {
         LivePhase::Consent(engine) => {
-            let provider = t(match engine {
-                LiveVoiceEngine::GeminiLive => "voice.live.provider.gemini",
-                LiveVoiceEngine::OpenAiRealtime => "voice.live.provider.openai",
-            });
-            let company = match engine {
-                LiveVoiceEngine::GeminiLive => "Google",
-                LiveVoiceEngine::OpenAiRealtime => "OpenAI",
-            };
-            let title = catalogue::format(
-                locale,
-                "voice.live.consent.title",
-                &[("provider", provider)],
-            );
-            let audio_line = catalogue::format(
-                locale,
-                "voice.live.consent.audio",
-                &[("provider", provider), ("company", company)],
-            );
-            let billing_line = catalogue::format(
-                locale,
-                "voice.live.consent.billing",
-                &[("company", company)],
-            );
+            let (title, audio_line, billing_line) = consent_text(engine);
             let unavailable = live_unavailable_key(s, engine).map(|(k, _)| t(k));
             let target_label = current_session_title(s);
             let confirm_label = t(if unavailable.is_some() {
@@ -150,11 +184,11 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
                     rtl: catalogue::direction(locale) == "rtl",
                 },
                 &s.composer.live_voice.floating,
-                on_drag,
-                occurrence_action(&s.input_scope, occ.clone(), |s, tx| {
+                drag_action(s, owner),
+                occurrence_action(&s.input_scope, owner, occ.clone(), |s, tx| {
                     dismiss_inner(s, Some(tx));
                 }),
-                occurrence_action(&s.input_scope, occ, move |s, tx| {
+                occurrence_action(&s.input_scope, owner, occ, move |s, tx| {
                     if is_unavail {
                         dismiss_inner(s, Some(tx));
                         crate::settings::open_voice(s);
@@ -164,102 +198,103 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
                 }),
             ));
         }
-        LivePhase::Starting(engine) | LivePhase::Live(engine) | LivePhase::Ended(engine, _) => {
-            let provider = t(match engine {
-                LiveVoiceEngine::GeminiLive => "voice.live.provider.gemini",
-                LiveVoiceEngine::OpenAiRealtime => "voice.live.provider.openai",
-            });
-            let title = catalogue::format(locale, "voice.live.title", &[("provider", provider)]);
-            let active = matches!(
-                s.composer.live_voice.phase,
-                LivePhase::Starting(_) | LivePhase::Live(_)
-            );
-            let live = matches!(s.composer.live_voice.phase, LivePhase::Live(_));
-            let failed = matches!(
-                s.composer.live_voice.phase,
-                LivePhase::Ended(_, reason) if reason.is_error()
-            );
-            let rt = s.composer.live_voice.runtime.as_ref();
-            let muted = rt.is_some_and(|r| r.muted);
-            let can_interrupt =
-                rt.is_some_and(|r| r.ready && (r.playing || r.response_spoken || r.response_open));
-            let activity_level = rt.map_or(0.0, |r| {
-                r.audio.activity_level(r.playing || r.response_spoken)
-            });
-            let status_key = match s.composer.live_voice.phase {
-                LivePhase::Ended(_, reason) => reason.status_key(),
-                LivePhase::Starting(_) => "voice.live.status.connecting",
-                LivePhase::Live(_) if muted => "voice.live.status.muted",
-                LivePhase::Live(_) => match rt.map_or(LiveActivity::Listening, |r| r.activity) {
-                    LiveActivity::Listening => "voice.live.status.listening",
-                    LiveActivity::Thinking => "voice.live.status.thinking",
-                    LiveActivity::Speaking => "voice.live.status.speaking",
-                },
-                LivePhase::Closed | LivePhase::Consent(_) => "voice.live.status.stopped",
-            };
-            let interrupt_label = t(if engine == LiveVoiceEngine::GeminiLive {
-                "voice.live.stopPlayback"
-            } else {
-                "voice.live.interrupt"
-            });
-            let target_label = current_session_title(s);
-            let rows: Vec<TranscriptItem<'_>> = s
-                .composer
-                .live_voice
-                .transcript
-                .iter()
-                .map(|row| TranscriptItem {
-                    id: row.id,
-                    role_label: t(row.role.label_key()),
-                    text: &row.text,
-                    muted: matches!(row.role, TranscriptRole::Sent | TranscriptRole::Interrupted),
-                })
-                .collect();
-            layer.push(theme_live::dock(
-                DockProps {
-                    title: &title,
-                    stop_label: t("voice.live.stop"),
-                    close_label: t("toastHistory.close"),
-                    target_prefix: t("voice.live.target"),
-                    target_label: &target_label,
-                    status_label: t(status_key),
-                    transcript_label: t("voice.live.transcript.label"),
-                    mute_label: t("voice.live.mute"),
-                    interrupt_label,
-                    settings_label: t("voice.live.settings"),
-                    active,
-                    live,
-                    failed,
-                    muted,
-                    can_interrupt,
-                    activity_level,
-                    compact,
-                    viewport,
-                    rtl: catalogue::direction(locale) == "rtl",
-                    rows: &rows,
-                },
-                &s.composer.live_voice.floating,
-                on_drag,
-                occurrence_action(&s.input_scope, occ.clone(), |s, _| {
-                    if matches!(
-                        s.composer.live_voice.phase,
-                        LivePhase::Starting(_) | LivePhase::Live(_)
-                    ) {
-                        stop_live(s);
-                    }
-                }),
-                occurrence_action(&s.input_scope, occ.clone(), |s, tx| {
-                    dismiss_inner(s, Some(tx));
-                }),
-                occurrence_action(&s.input_scope, occ.clone(), |s, _| toggle_mute(s)),
-                occurrence_action(&s.input_scope, occ.clone(), |s, _| interrupt(s)),
-                occurrence_action(&s.input_scope, occ, |s, _| {
-                    crate::settings::open_voice(s);
-                }),
-            ));
-        }
         LivePhase::Closed => {}
+        LivePhase::Starting(_) | LivePhase::Live(_) | LivePhase::Ended(..) => dock(
+            s,
+            owner,
+            (t("voice.live.target"), &current_session_title(s)),
+            |s, tx| {
+                dismiss_inner(s, Some(tx));
+            },
+            layer,
+        ),
     }
+}
+
+/// The floating window of a call: status, controls and transcript.
+pub(crate) fn dock(
+    s: &State,
+    owner: Owner,
+    (target_prefix, target_label): (&str, &str),
+    close: impl Fn(&mut State, &mut Tx) + 'static,
+    layer: &mut Vec<El>,
+) {
+    let live = owner.live(s);
+    let (LivePhase::Starting(engine) | LivePhase::Live(engine) | LivePhase::Ended(engine, _)) =
+        live.phase
+    else {
+        return;
+    };
+    let locale = crate::strings::locale();
+    let title = catalogue::format(
+        locale,
+        "voice.live.title",
+        &[("provider", provider_name(engine))],
+    );
+    let rows: Vec<TranscriptItem<'_>> = live
+        .transcript
+        .iter()
+        .map(|row| TranscriptItem {
+            id: row.id,
+            role_label: t(row.role.label_key()),
+            text: &row.text,
+            muted: matches!(row.role, TranscriptRole::Sent | TranscriptRole::Interrupted),
+        })
+        .collect();
+    let occ = live.occurrence();
+    let scope = &s.input_scope;
+    layer.push(theme_live::dock(
+        DockProps {
+            title: &title,
+            stop_label: t("voice.live.stop"),
+            close_label: t("toastHistory.close"),
+            target_prefix,
+            target_label,
+            status: status(live),
+            transcript_label: t("voice.live.transcript.label"),
+            mute_label: t("voice.live.mute"),
+            interrupt_label: interrupt_label(engine),
+            settings_label: t("voice.live.settings"),
+            active: matches!(live.phase, LivePhase::Starting(_) | LivePhase::Live(_)),
+            can_interrupt: can_interrupt(live),
+            compact: crate::breakpoints::is_compact_voice_width(s.shell.width()),
+            viewport: live.floating.viewport(),
+            rtl: catalogue::direction(locale) == "rtl",
+            rows: &rows,
+        },
+        &live.floating,
+        drag_action(s, owner),
+        occurrence_action(scope, owner, occ.clone(), move |s, _| {
+            let live = owner.live_mut(s);
+            if matches!(live.phase, LivePhase::Starting(_) | LivePhase::Live(_)) {
+                live.stop_with_reason(LiveStopReason::Stopped);
+            }
+        }),
+        occurrence_action(scope, owner, occ.clone(), close),
+        occurrence_action(scope, owner, occ.clone(), move |s, _| {
+            owner.live_mut(s).toggle_mute();
+        }),
+        occurrence_action(scope, owner, occ.clone(), move |s, _| {
+            owner.live_mut(s).interrupt(true);
+        }),
+        occurrence_action(scope, owner, occ, |s, _| {
+            crate::settings::open_voice(s);
+        }),
+    ));
+}
+
+pub(crate) fn interrupt_label(engine: LiveVoiceEngine) -> &'static str {
+    t(if engine == LiveVoiceEngine::GeminiLive {
+        "voice.live.stopPlayback"
+    } else {
+        "voice.live.interrupt"
+    })
+}
+
+pub(crate) fn can_interrupt(live: &LiveVoice) -> bool {
+    live.runtime
+        .as_ref()
+        .is_some_and(|r| r.ready && (r.playing || r.response_spoken || r.response_open))
 }
 
 pub(crate) fn view(s: &State) -> Option<El> {

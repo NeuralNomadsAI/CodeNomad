@@ -361,6 +361,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 .rows
                 .retain(|row| !unavailable_ids.contains(&row.id));
             l.listed_sessions.retain(|id| !unavailable_ids.contains(id));
+            let unavailable_project = (!unavailable_ids.is_empty())
+                .then(|| l.project.as_ref().map(|project| project.id.clone()))
+                .flatten();
             if let (Some(conn), Some(project)) = (&l.connection, &l.project) {
                 for id in &unavailable_ids {
                     conn.client.remove_session_node(&project.id, id);
@@ -375,6 +378,11 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 .is_some_and(|(id, _)| unavailable_ids.contains(id))
             {
                 l.adopt_recovered_for = None;
+            }
+            if let Some(project_id) = unavailable_project {
+                for id in &unavailable_ids {
+                    s.session_snapshots.remove_session(&project_id, id);
+                }
             }
             if let Some(id) = selected.as_deref().filter(|id| {
                 (s.phase == Phase::Failed || sel.rebinding_failed)

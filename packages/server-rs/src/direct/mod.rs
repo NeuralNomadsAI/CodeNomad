@@ -2,6 +2,10 @@
 //! bound to canonical OpenCode session identities with idempotent round-trip delivery.
 pub mod bridge_common;
 pub(crate) mod delivery;
+pub(crate) mod form_chat;
+mod form_drafts;
+#[cfg(test)]
+pub(crate) mod form_fixture;
 pub(crate) mod forms;
 #[cfg(test)]
 mod forms_tests;
@@ -13,6 +17,9 @@ pub mod secret;
 pub mod store;
 #[cfg(test)]
 mod tests;
+pub(crate) mod voice;
+#[cfg(test)]
+mod voice_tests;
 
 pub use routes::{bridge, routes, submit_user_reply};
 pub use store::DirectState;

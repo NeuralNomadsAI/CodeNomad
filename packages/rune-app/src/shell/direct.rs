@@ -1,7 +1,11 @@
 //! Direct channel ("Fil direct") state, SSE/HTTP synchronization, and actions.
+pub(crate) mod call;
+#[cfg(test)]
+mod call_tests;
 pub(crate) mod forms;
 #[cfg(test)]
 mod forms_tests;
+mod push_conversation;
 #[cfg(test)]
 mod push_tests;
 mod sync;
@@ -95,6 +99,7 @@ pub(crate) struct Host {
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
     pub(crate) forms: forms::Forms,
+    pub(super) call: call::Call,
     /// Tracks the last message ID actually rendered in Thread view so `mark_read` never marks
     /// messages that were not yet shown to the user.
     pub(super) rendered_last_message: RefCell<Option<(String, String)>>,
@@ -115,6 +120,9 @@ pub(crate) struct Host {
     pub(super) pending_push_route: Option<String>,
     pub(super) push_route_in_flight:
         Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,
+    push_conversation: Option<push_conversation::Goal>,
+    /// When the alert being followed was tapped.
+    push_tapped: Option<codenomad_client::runtime::Instant>,
     reply_seq: u64,
     pub(super) empty_draft: TextEdit,
     #[cfg(test)]
@@ -140,6 +148,7 @@ impl Default for Host {
             thread_revisions: HashMap::new(),
             drafts: HashMap::new(),
             forms: forms::Forms::default(),
+            call: call::Call::default(),
             rendered_last_message: RefCell::new(None),
             read_wake_sent: RefCell::new(None),
             last_read_sent: HashMap::new(),
@@ -157,6 +166,8 @@ impl Default for Host {
             read_in_flight: None,
             pending_push_route: None,
             push_route_in_flight: None,
+            push_conversation: None,
+            push_tapped: None,
             reply_seq: 0,
             empty_draft: TextEdit::new(""),
             #[cfg(test)]
@@ -293,6 +304,7 @@ impl Host {
     pub(crate) fn clear_pending_push_route(&mut self) {
         self.pending_push_route = None;
         self.push_route_in_flight = None;
+        self.push_conversation = None;
         #[cfg(target_arch = "wasm32")]
         crate::platform::push_web::clear_route_queue();
     }
@@ -307,6 +319,7 @@ impl Host {
         self.thread_revisions.clear();
         self.drafts.clear();
         self.forms = forms::Forms::default();
+        self.call = call::Call::default();
         self.last_read_sent.clear();
         self.rendered_last_message.borrow_mut().take();
         self.read_wake_sent.borrow_mut().take();
@@ -324,6 +337,7 @@ impl Host {
         self.push_route_in_flight = None;
         if leaving_backend {
             self.pending_push_route = None;
+            self.push_conversation = None;
         }
         self.list_dirty = self.bound.is_some();
     }
@@ -466,7 +480,12 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
             } else {
                 s.shell.direct.opened = false;
                 window::hide(s);
-                crate::shell::notifications::open_history(s, tx);
+                match (target.directory, target.session_id) {
+                    (Some(directory), Some(session)) => {
+                        push_conversation::start(s, directory, session);
+                    }
+                    _ => crate::shell::notifications::open_history(s, tx),
+                }
             }
         }
     }

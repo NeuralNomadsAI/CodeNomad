@@ -9,9 +9,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     api::{self, ApiError, InlineButton, SendMessageParams, TgCallbackQuery, TgMessage, TgUpdate},
+    forms,
     model::{
-        PairedChat, TELEGRAM_TEXT_UTF16_LIMIT, now_ms, parse_pairing_command, parse_slash_command, sanitize_label,
-        truncate_utf16,
+        PairedChat, TELEGRAM_TEXT_UTF16_LIMIT, is_command, now_ms, parse_pairing_command, parse_slash_command,
+        sanitize_label, truncate_utf16,
     },
     store::{
         CallbackTarget, InboundRoute, MirroredMessage, OutboundEvent, PairingOutcome, PollSnapshot,
@@ -21,12 +22,13 @@ use super::{
 use crate::{
     Shared,
     direct::{
+        form_chat::latest_unanswered_question,
         model::{DeliveryStatus, DirectMessage, DirectThread, MAX_TEXT_CHARS, MessageKind, Sender, sanitize_text},
         store::ReplyInput,
     },
 };
 
-const CALLBACK_PREFIX: &str = "c:";
+pub(super) const CALLBACK_PREFIX: &str = "c:";
 const BACKOFF_SECS: &[u64] = &[1, 2, 5, 15, 30];
 
 pub(super) fn emit_status_updated(app: &Shared) {
@@ -80,7 +82,7 @@ async fn outbound_loop(app: Shared, mut rx: tokio::sync::mpsc::Receiver<Outbound
 }
 
 async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, stop: &CancellationToken) {
-    if stop.is_cancelled() || app.telegram.is_direct_message_mirrored(thread_id, message_id) {
+    if stop.is_cancelled() {
         return;
     }
     let Some(target) = app.telegram.resolve_outbound_target(thread_id) else {
@@ -92,6 +94,13 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
     let Some(message) = thread.messages.iter().find(|m| m.id == message_id) else {
         return;
     };
+    if let Some(form) = &message.form {
+        forms::mirror(app, &target, &thread, message, form, stop).await;
+        return;
+    }
+    if app.telegram.is_direct_message_mirrored(thread_id, message_id) {
+        return;
+    }
     // Suppress echo loops and involuntary cross-bridge fan-out for replies from any external bridge.
     if crate::direct::bridge_common::is_external_bridge_device(message.device_id.as_deref()) {
         return;
@@ -329,12 +338,17 @@ async fn handle_callback_query(app: &Shared, snap: &PollSnapshot, cb: TgCallback
         let _ = api::answer_callback_query(token, &cb.id, Some("Unknown action"), test_base.as_deref(), stop).await;
         return;
     };
+    let (tok, action) = tok.split_once(':').map_or((tok, None), |(tok, action)| (tok, Some(action)));
     let Some(target) = app.telegram.lookup_callback_token(tok) else {
         let _ = api::answer_callback_query(token, &cb.id, Some("Action expired"), test_base.as_deref(), stop).await;
         return;
     };
     // Bind callback tokens strictly to the chat they were minted for.
     if target.chat_id != chat_id {
+        return;
+    }
+    if let Some(action) = action {
+        forms::press(app, token, &principal, &target, action, &cb.id, msg.message_id, stop).await;
         return;
     }
     // Avoid sending a second conflicting choice if another choice was already delivered for this question.
@@ -459,7 +473,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
     };
 
     // 3. Handle paired slash commands (respecting `@botname` in multi-bot groups).
-    if trimmed.starts_with('/') {
+    if is_command(trimmed) {
         if let Some(cmd) = parse_slash_command(trimmed, bot_username) {
             match cmd.as_str() {
                 "/threads" => {
@@ -533,6 +547,9 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
         }
     };
 
+    if forms::typed(app, &principal, &thread_id, in_reply_to.as_deref(), trimmed, msg.message_id, stop).await {
+        return;
+    }
     // For topic/single-thread replies without explicit swipe-reply, target the latest unanswered
     // question/decision (and its sourceRef) when one exists, matching Rune's thread composer.
     if in_reply_to.is_none()
@@ -635,18 +652,6 @@ fn verify_unique_active_target(
         .map(|s| s.id.as_str())
         .collect();
     if matching.len() == 1 && matching[0] == expected_tid { route } else { InboundRoute::Ambiguous }
-}
-
-fn latest_unanswered_question(thread: &DirectThread) -> Option<&DirectMessage> {
-    thread.messages.iter().rev().find(|m| {
-        m.sender == Sender::Agent
-            && m.kind.expects_reply()
-            && !thread.messages.iter().any(|r| {
-                r.sender == Sender::User
-                    && r.in_reply_to.as_deref() == Some(m.id.as_str())
-                    && r.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
-            })
-    })
 }
 
 fn format_thread_list(app: &Shared) -> String {

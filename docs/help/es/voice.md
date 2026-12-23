@@ -82,6 +82,10 @@ El servidor admite una conversación en directo a la vez por usuario autenticado
 
 En OpenAI Realtime, **Interrumpir la respuesta** detiene la reproducción y solicita cancelar la respuesta en curso. En Gemini Live, **Detener reproducción** solo silencia la respuesta en este dispositivo: Gemini puede seguir generándola y enviar solicitudes al agente.
 
+### Llamar desde Directo {#direct-call}
+
+En **Directo**, elige **Iniciar una llamada de voz** para atender tus hilos por voz: el asistente lee lo que está pendiente y envía las respuestas que dictas, sin confirmación en pantalla. La llamada usa el motor de conversación elegido o, si está seleccionado el clásico, el proveedor que tenga clave API. Continúa aunque cambies de pestaña o cierres **Directo**, hasta que elijas **Colgar** o se alcance uno de los límites anteriores. El asistente lee en voz alta el formulario de pregunta de un agente, pero lo rellenas en pantalla. Google u OpenAI recibe los títulos y mensajes de tus hilos directos en lugar de los datos de la sesión. La aplicación de Android no ofrece llamadas.
+
 ## Flujo de datos y privacidad {#privacy}
 
 El dictado local conserva el audio en el dispositivo y no cambia al proveedor de API. Con **Proveedor de API**, el audio del micrófono pasa por el servidor de CodeNomad al endpoint de transcripción configurado. El texto seleccionado para síntesis viaja por ese servidor al endpoint TTS configurado; el audio devuelto se reproduce en el cliente. Las claves API permanecen en el servidor.
