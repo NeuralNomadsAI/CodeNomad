@@ -1,0 +1,289 @@
+//! Removes the assistant's own voice from the microphone with WebRTC's echo canceller.
+//!
+//! The speaker side notes what it hands to the device and when; the microphone side replays it
+//! next to what it hears. The canceller finds the remaining delay of the devices by itself.
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+use sonora::{AudioProcessing, Config, StreamConfig, config::EchoCanceller};
+
+/// The canceller works on frames of 10 ms.
+const FRAME: Duration = Duration::from_millis(10);
+/// Beyond this lateness the microphone stalled, and its clock starts again.
+const STALL: Duration = Duration::from_millis(200);
+
+#[derive(Clone)]
+pub(super) struct Echo(Arc<Mutex<State>>);
+
+struct State {
+    canceller: AudioProcessing,
+    input_frame: usize,
+    output_rate: u32,
+    /// Samples handed to the speaker and not yet replayed next to the microphone.
+    playing: VecDeque<i16>,
+    /// When `playing` started, until its first sample is replayed.
+    started: Option<Instant>,
+    /// When the microphone audio already processed ended.
+    heard: Option<Instant>,
+    /// Microphone samples short of a whole frame.
+    partial: Vec<i16>,
+}
+
+impl Echo {
+    pub(super) fn new(input_rate: u32, output_rate: u32) -> Self {
+        let config = Config {
+            echo_canceller: Some(EchoCanceller::default()),
+            ..Default::default()
+        };
+        let (input, output) = (
+            StreamConfig::new(input_rate, 1),
+            StreamConfig::new(output_rate, 1),
+        );
+        Self(Arc::new(Mutex::new(State {
+            canceller: AudioProcessing::builder()
+                .config(config)
+                .capture_config(input)
+                .render_config(output)
+                .build(),
+            input_frame: input.num_frames(),
+            output_rate,
+            playing: VecDeque::new(),
+            started: None,
+            heard: None,
+            partial: Vec::new(),
+        })))
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Audio about to be handed to the speaker.
+    pub(super) fn play(&self, pcm: &[u8]) {
+        self.state().play(pcm, Instant::now());
+    }
+
+    /// The speaker dropped what it had not played yet.
+    pub(super) fn flush(&self) {
+        self.state().flush(Instant::now());
+    }
+
+    /// Microphone audio without the assistant's voice, in whole frames. While `muted`, it only
+    /// keeps the canceller tuned: the caller sends silence of the returned length.
+    pub(super) fn hear(&self, pcm: &[u8], muted: bool) -> Vec<u8> {
+        self.state().hear(pcm, muted, Instant::now())
+    }
+}
+
+impl State {
+    fn play(&mut self, pcm: &[u8], now: Instant) {
+        if self.playing.is_empty() {
+            self.started = Some(now);
+        }
+        self.playing.extend(samples(pcm));
+    }
+
+    fn flush(&mut self, now: Instant) {
+        let from = self.started.or(self.heard).unwrap_or(now);
+        let since = now.saturating_duration_since(from);
+        self.playing.truncate(self.output_samples(since));
+    }
+
+    fn hear(&mut self, pcm: &[u8], muted: bool, now: Instant) -> Vec<u8> {
+        let mut heard = std::mem::take(&mut self.partial);
+        heard.extend(samples(pcm));
+        let frames = heard.len() / self.input_frame;
+        self.partial = heard.split_off(frames * self.input_frame);
+        if muted {
+            // Nothing said while muted may leave with the first frame after it.
+            self.partial.fill(0);
+        }
+        let mut start = self.captured(FRAME * frames as u32, now);
+        let mut clean = vec![0; self.input_frame];
+        let mut out = Vec::with_capacity(heard.len() * 2);
+        for frame in heard.chunks_exact(self.input_frame) {
+            let played = self.replay(start);
+            start += FRAME;
+            let mut unchanged = vec![0; played.len()];
+            let done = self
+                .canceller
+                .process_render_i16(&played, &mut unchanged)
+                .and_then(|()| self.canceller.process_capture_i16(frame, &mut clean));
+            // An echo is better than losing the user's voice.
+            let samples = if done.is_ok() { &clean[..] } else { frame };
+            out.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+        }
+        out
+    }
+
+    /// When `span` of microphone audio received at `now` started. Audio arrives in bursts, so
+    /// its own length sets the pace and the earliest arrivals set the clock.
+    fn captured(&mut self, span: Duration, now: Instant) -> Instant {
+        let end = self
+            .heard
+            .map(|heard| heard + span + span / 100)
+            .filter(|&end| end <= now && now - end < STALL)
+            .unwrap_or(now);
+        self.heard = Some(end);
+        end.checked_sub(span).unwrap_or(end)
+    }
+
+    /// What the speaker received during the frame that starts at `start`.
+    fn replay(&mut self, start: Instant) -> Vec<i16> {
+        let len = self.output_samples(FRAME);
+        let mut frame = vec![0; len];
+        let lead = match self.started {
+            Some(at) => self
+                .output_samples(at.saturating_duration_since(start))
+                .min(len),
+            None => 0,
+        };
+        if lead < len {
+            self.started = None;
+            let ready = self.playing.len().min(len - lead);
+            for (slot, sample) in frame[lead..].iter_mut().zip(self.playing.drain(..ready)) {
+                *slot = sample;
+            }
+        }
+        frame
+    }
+
+    fn output_samples(&self, span: Duration) -> usize {
+        (span.as_micros() * u128::from(self.output_rate) / 1_000_000) as usize
+    }
+}
+
+fn samples(pcm: &[u8]) -> impl Iterator<Item = i16> + '_ {
+    pcm.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| i16::from_le_bytes(*pair))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STEP: Duration = Duration::from_millis(100);
+
+    /// Noise whose loudness moves like syllables.
+    fn voice(rate: u32, seconds: u32, mut seed: u32) -> Vec<i16> {
+        let mut last = 0.0f32;
+        (0..rate * seconds)
+            .map(|i| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                last = last * 0.8 + (seed as f32 / u32::MAX as f32 - 0.5) * 0.4;
+                let syllable = (i as f32 / rate as f32 * 4.0 * std::f32::consts::TAU).sin();
+                (last * syllable.max(0.0) * 20_000.0) as i16
+            })
+            .collect()
+    }
+
+    fn bytes(samples: &[i16]) -> Vec<u8> {
+        samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    fn rms(samples: impl Iterator<Item = i16>) -> f64 {
+        let (sum, count) = samples.fold((0.0, 0u32), |(sum, count), s| {
+            (sum + f64::from(s) * f64::from(s), count + 1)
+        });
+        (sum / f64::from(count.max(1))).sqrt()
+    }
+
+    /// Runs a call where the speaker reaches the microphone 130 ms later, at 40 % of its level.
+    /// Returns the loudness of the microphone and of the cleaned audio over the last two seconds.
+    fn call(assistant: bool, user: bool) -> (f64, f64) {
+        const SECONDS: u32 = 8;
+        let (input, output) = (16_000, 24_000);
+        let spoken = voice(output, SECONDS, 7);
+        let said = voice(input, SECONDS, 99);
+        let echo = Echo::new(input, output);
+        let mut echo = echo.state();
+        let t0 = Instant::now();
+        let (mut mic, mut clean) = (Vec::new(), Vec::new());
+        for step in 0..SECONDS * 10 {
+            // The provider sends 200 ms at once, ahead of the playback.
+            if assistant && step.is_multiple_of(2) {
+                let from = (step * output / 10) as usize;
+                let chunk = &spoken[from..from + output as usize / 5];
+                echo.play(&bytes(chunk), t0 + STEP * step);
+            }
+            let heard: Vec<i16> = (0..input / 10)
+                .map(|i| {
+                    let at = step * input / 10 + i;
+                    let back = at.checked_sub(input * 130 / 1000).filter(|_| assistant);
+                    let echo = back.map_or(0.0, |at| {
+                        f32::from(spoken[(at * output / input) as usize]) * 0.4
+                    });
+                    let own = if user { said[at as usize] } else { 0 };
+                    echo as i16 + own
+                })
+                .collect();
+            clean.extend(echo.hear(&bytes(&heard), false, t0 + STEP * (step + 1)));
+            mic.extend(heard);
+        }
+        let tail = input as usize * (SECONDS as usize - 2);
+        (
+            rms(mic[tail..].iter().copied()),
+            rms(samples(&clean[tail * 2..])),
+        )
+    }
+
+    #[test]
+    fn the_assistant_is_not_heard_through_the_microphone() {
+        let (mic, clean) = call(true, false);
+        assert!(clean < mic * 0.1, "echo {mic:.0}, left {clean:.0}");
+    }
+
+    #[test]
+    fn the_user_is_still_heard_alone_and_over_the_assistant() {
+        let (mic, clean) = call(false, true);
+        assert!(clean > mic * 0.7, "alone: {mic:.0}, kept {clean:.0}");
+        let (_, clean) = call(true, true);
+        assert!(
+            clean > mic * 0.4,
+            "over the assistant: {mic:.0}, kept {clean:.0}"
+        );
+    }
+
+    #[test]
+    fn audio_dropped_by_an_interruption_is_no_longer_expected() {
+        let echo = Echo::new(16_000, 24_000);
+        let mut echo = echo.state();
+        let t0 = Instant::now();
+        echo.play(&bytes(&[1; 24_000]), t0);
+        echo.flush(t0 + STEP);
+        assert_eq!(echo.playing.len(), 2_400);
+    }
+
+    #[test]
+    fn microphone_bursts_do_not_move_the_clock() {
+        let echo = Echo::new(16_000, 24_000);
+        let mut echo = echo.state();
+        let (t0, half) = (Instant::now(), STEP / 2);
+        echo.captured(half, t0);
+        for burst in 1..20 {
+            let now = t0 + STEP * burst;
+            let first = echo.captured(half, now);
+            let second = echo.captured(half, now);
+            assert!(now - first >= STEP - 2 * FRAME / 10, "{:?}", now - first);
+            assert_eq!(now - second, half);
+        }
+    }
+
+    #[test]
+    fn a_partial_frame_said_while_muted_is_erased() {
+        let echo = Echo::new(16_000, 24_000);
+        let mut echo = echo.state();
+        assert!(
+            echo.hear(&bytes(&[900; 100]), true, Instant::now())
+                .is_empty()
+        );
+        assert_eq!(echo.partial, vec![0; 100]);
+    }
+}

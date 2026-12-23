@@ -41,6 +41,7 @@ pub(super) fn record_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
                     "--format=s16le".into(),
                     format!("--rate={rate_str}"),
                     "--channels=1".into(),
+                    "--latency-msec=40".into(),
                     "--raw".into(),
                 ],
             ));
@@ -49,6 +50,8 @@ pub(super) fn record_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
             return Some((
                 "pw-record",
                 vec![
+                    "--latency".into(),
+                    "40ms".into(),
                     "--format".into(),
                     "s16".into(),
                     "--rate".into(),
@@ -106,6 +109,7 @@ pub(super) fn play_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
             "paplay",
             vec![
                 "--raw".into(),
+                "--latency-msec=80".into(),
                 "--format=s16le".into(),
                 format!("--rate={rate_str}"),
                 "--channels=1".into(),
@@ -116,6 +120,8 @@ pub(super) fn play_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
         return Some((
             "pw-play",
             vec![
+                "--latency".into(),
+                "80ms".into(),
                 "--format".into(),
                 "s16".into(),
                 "--rate".into(),

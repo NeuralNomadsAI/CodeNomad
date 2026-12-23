@@ -20,13 +20,16 @@ use commands::{play_cmd, record_cmd};
 
 use super::super::CaptureError;
 use super::{
-    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, pcm16_rms, send_event, zero_pcm_base64,
+    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, echo::Echo, pcm16_rms, send_event,
+    zero_pcm_base64,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn stream_input(
     mut input: impl Read,
     chunk_bytes: usize,
     stopped: impl Fn() -> bool,
+    clean: impl Fn(&[u8], bool) -> Vec<u8>,
     muted: &AtomicBool,
     send_silence_when_muted: bool,
     level: &AtomicU32,
@@ -43,17 +46,17 @@ fn stream_input(
         };
         let aligned = n & !1;
         let muted = muted.load(Ordering::Acquire);
+        let pcm = clean(&buf[..aligned], muted);
         if muted {
             level.store(0.0f32.to_bits(), Ordering::Relaxed);
-            if send_silence_when_muted && aligned != 0 {
+            if send_silence_when_muted && !pcm.is_empty() {
                 emit(LiveAudioEvent::InputPcm {
-                    pcm_base64: zero_pcm_base64(aligned),
+                    pcm_base64: zero_pcm_base64(pcm.len()),
                     rms: 0.0,
                 });
             }
-        } else if aligned != 0 {
-            let pcm = &buf[..aligned];
-            let rms = pcm16_rms(pcm);
+        } else if !pcm.is_empty() {
+            let rms = pcm16_rms(&pcm);
             level.store(rms.to_bits(), Ordering::Relaxed);
             emit(LiveAudioEvent::InputPcm {
                 pcm_base64: STANDARD.encode(pcm),
@@ -105,7 +108,9 @@ pub(super) fn start(
     let output_level = Arc::new(AtomicU32::new(0));
     let played_bytes = Arc::new(AtomicU64::new(0));
     let flush_generation = Arc::new(AtomicU64::new(0));
+    let echo = Echo::new(input_rate, output_rate);
 
+    let in_echo = echo.clone();
     let in_tx = event_tx.clone();
     let in_muted = muted.clone();
     let in_stop = stop.clone();
@@ -120,6 +125,7 @@ pub(super) fn start(
                 stdout,
                 chunk_bytes,
                 || in_stop.load(Ordering::Acquire) || super::super::is_shutting_down(),
+                |pcm, muted| in_echo.hear(pcm, muted),
                 &in_muted,
                 send_silence_when_muted,
                 &in_level,
@@ -182,6 +188,7 @@ pub(super) fn start(
                 let current_gen = out_gen.load(Ordering::Acquire);
                 if current_gen != seen_gen {
                     seen_gen = current_gen;
+                    echo.flush();
                     account_elapsed(
                         burst_start,
                         burst_written,
@@ -248,6 +255,7 @@ pub(super) fn start(
                             }
                         }
                         let len = bytes.len() as u64;
+                        echo.play(&bytes);
                         let wrote = player_stdin
                             .as_mut()
                             .is_some_and(|stdin| stdin.write_all(&bytes).is_ok());
@@ -267,6 +275,7 @@ pub(super) fn start(
                                 out_wake();
                             }
                         } else {
+                            echo.flush();
                             player_stdin = None;
                             kill_shared_player(&out_player);
                             burst_start = None;
@@ -281,6 +290,7 @@ pub(super) fn start(
                         }
                     }
                     LiveOutputCommand::Flush => {
+                        echo.flush();
                         account_elapsed(
                             burst_start,
                             burst_written,

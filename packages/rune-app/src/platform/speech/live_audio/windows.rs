@@ -11,7 +11,8 @@ use codenomad_host_process::audio::{
 
 use super::super::CaptureError;
 use super::{
-    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, pcm16_rms, send_event, zero_pcm_base64,
+    LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, echo::Echo, pcm16_rms, send_event,
+    zero_pcm_base64,
 };
 
 pub(super) fn start(
@@ -33,7 +34,9 @@ pub(super) fn start(
     let output_level = Arc::new(AtomicU32::new(0));
     let played_bytes = Arc::new(AtomicU64::new(0));
     let flush_generation = Arc::new(AtomicU64::new(0));
+    let echo = Echo::new(input_rate, output_rate);
 
+    let in_echo = echo.clone();
     let in_tx = event_tx.clone();
     let in_muted = muted.clone();
     let in_stop = stop.clone();
@@ -49,7 +52,12 @@ pub(super) fn start(
                 if pcm.is_empty() {
                     return true;
                 }
-                if in_muted.load(Ordering::Acquire) {
+                let muted = in_muted.load(Ordering::Acquire);
+                let pcm = in_echo.hear(pcm, muted);
+                if pcm.is_empty() {
+                    return true;
+                }
+                if muted {
                     in_level.store(0.0f32.to_bits(), Ordering::Relaxed);
                     if send_silence_when_muted {
                         let _ = in_tx.try_send(LiveAudioEvent::InputPcm {
@@ -60,7 +68,7 @@ pub(super) fn start(
                     }
                     return true;
                 }
-                let rms = pcm16_rms(pcm);
+                let rms = pcm16_rms(&pcm);
                 in_level.store(rms.to_bits(), Ordering::Relaxed);
                 let pcm_base64 = STANDARD.encode(pcm);
                 let _ = in_tx.try_send(LiveAudioEvent::InputPcm { pcm_base64, rms });
@@ -92,16 +100,21 @@ pub(super) fn start(
                     let current_gen = out_gen.load(Ordering::Acquire);
                     if current_gen != seen_gen {
                         seen_gen = current_gen;
+                        echo.flush();
                         return OutputStreamCmd::Flush;
                     }
                     loop {
                         match output_rx.try_recv() {
                             Ok(LiveOutputCommand::Chunk { generation, bytes }) => {
                                 if generation == seen_gen {
+                                    echo.play(&bytes);
                                     return OutputStreamCmd::Chunk(bytes);
                                 }
                             }
-                            Ok(LiveOutputCommand::Flush) => return OutputStreamCmd::Flush,
+                            Ok(LiveOutputCommand::Flush) => {
+                                echo.flush();
+                                return OutputStreamCmd::Flush;
+                            }
                             Ok(LiveOutputCommand::Close)
                             | Err(codenomad_client::TryRecvError::Closed) => {
                                 return OutputStreamCmd::Close;
