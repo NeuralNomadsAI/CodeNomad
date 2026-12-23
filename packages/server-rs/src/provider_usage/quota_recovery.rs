@@ -567,7 +567,6 @@ pub(super) async fn decide_retry(
         // No turn is left to hold: the server waits the same time, then restarts it.
         if ask == Ask::Stopped && decision["decision"] == "retry" {
             decision["decision"] = json!("wait");
-            decision["integration"] = json!(adapter);
         }
         decision
     };

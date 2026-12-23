@@ -34,6 +34,7 @@ impl Drop for TempDir {
 struct MockState {
     directory: String,
     provider: String,
+    model: String,
     integration: String,
     order: Vec<String>,
     entries: Vec<Value>,
@@ -222,7 +223,7 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
                 "id": p.trim_start_matches("/api/session/"),
                 "projectID": "prj_test",
                 "location": {"directory": s.directory},
-                "model": {"providerID": s.provider, "id": "model-1"},
+                "model": {"providerID": s.provider, "id": s.model},
                 "time": {"created": 1}
             }
         }))
@@ -312,6 +313,7 @@ async fn setup_harness_with_timeout(
     let state = Arc::new(Mutex::new(MockState {
         directory: directory.clone(),
         provider: provider.into(),
+        model: "model-1".into(),
         integration: integration.into(),
         order,
         entries,

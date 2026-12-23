@@ -24,10 +24,19 @@ pub(super) struct Wait {
     pub at: u64,
     /// The planned time, kept when a try is put off.
     pub due: u64,
+    /// Times the try was put off since then, which spaces the next one.
+    pub tries: u32,
     pub integration: String,
     /// A conversation on another model by then is left alone.
     pub provider: String,
     pub model: String,
+}
+
+impl Wait {
+    /// `model` is a conversation's, as OpenCode gives it.
+    pub(super) fn is_on(&self, model: &serde_json::Value) -> bool {
+        model["providerID"] == self.provider && model["id"] == self.model
+    }
 }
 
 /// By conversation.
@@ -138,27 +147,27 @@ impl Waits {
         }
     }
 
-    /// Restarts the conversations whose time has come at `now`.
+    /// Restarts the conversation whose time came first, if one has at `now`. One at a call, so that
+    /// each outcome is saved before the next, which gets a fresh clock.
     pub(super) async fn wake(&self, app: &Shared, now: u64) {
-        let (since, due): (u64, Vec<(String, Wait)>) = {
+        let (since, session_id, wait) = {
             let held = self.held.lock().unwrap();
-            let due = held.rows.iter().filter(|(_, wait)| wait.at <= now);
-            (held.count, due.map(|(id, wait)| (id.clone(), wait.clone())).collect())
+            let due = held.rows.iter().filter(|(_, wait)| wait.at <= now).min_by_key(|(_, wait)| wait.at);
+            let Some((session_id, wait)) = due else { return };
+            (held.count, session_id.clone(), wait.clone())
         };
-        for (session_id, wait) in due {
-            let next = if now.saturating_sub(wait.due) > STALE_MS {
-                None
-            } else {
-                turn_recovery::resume(app, &session_id, &wait, now, since).await
+        let next = if now.saturating_sub(wait.due) > STALE_MS {
+            None
+        } else {
+            turn_recovery::resume(app, &session_id, &wait, now, since).await
+        };
+        // Unless it was forgotten or set anew meanwhile.
+        let mut held = self.held.lock().unwrap();
+        if held.rows.get(&session_id) == Some(&wait) {
+            match next {
+                Some(next) => held.rows.insert(session_id, next),
+                None => held.rows.remove(&session_id),
             };
-            // Unless it was forgotten or set anew meanwhile.
-            let mut held = self.held.lock().unwrap();
-            if held.rows.get(&session_id) == Some(&wait) {
-                match next {
-                    Some(next) => held.rows.insert(session_id, next),
-                    None => held.rows.remove(&session_id),
-                };
-            }
         }
     }
 

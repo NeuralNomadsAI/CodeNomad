@@ -3,7 +3,8 @@ use super::super::quota_recovery::handle_retry;
 use super::margin::{accounts, active, event, meter};
 use super::*;
 use crate::{provider_usage::quota_wait::Wait, shared::now_ms};
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
+use tokio::sync::Notify;
 
 fn paused(h: &TestHarness, event_id: &str) {
     let data = json!({"sessionID": "ses_1", "error": {"type": "provider.quota", "status": 429}});
@@ -174,21 +175,26 @@ async fn an_unreadable_quota_at_the_hour_restarts_the_turn() {
     let at = now_ms();
     let [integration, provider, model] = ["openai", "openai", "model-1"].map(str::to_owned);
     let waits = &h.app.provider_usage.waits;
-    waits.set(SESSION, Wait { at, due: at, integration, provider, model }, waits.mark());
+    waits.set(SESSION, Wait { at, due: at, tries: 0, integration, provider, model }, waits.mark());
     waits.wake(&h.app, at).await;
     assert_eq!(sent(&h), 1);
 }
 
 #[tokio::test]
-async fn a_reset_passed_while_reading_is_tried_again_shortly() {
+async fn a_reset_already_passed_is_tried_less_and_less_often() {
     let (h, wait) = all_full("evt_passed").await;
     // Still ahead for the reading, behind the hour the server woke at.
     for id in ["one", "two", "three"] {
         let payload = codex_usage_payload(100.0, 1_800_000);
         h.state.lock().unwrap().quota_responses.insert(format!("acct-{id}"), (200, payload));
     }
-    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
-    assert_eq!(h.app.provider_usage.waits.get(SESSION).unwrap().at, wait.at + 60_000);
+    let mut at = wait.at;
+    for minutes in [1, 2, 4, 8, 16, 30, 30] {
+        h.app.provider_usage.waits.wake(&h.app, at).await;
+        let next = h.app.provider_usage.waits.get(SESSION).unwrap().at;
+        assert_eq!(next - at, minutes * 60_000);
+        at = next;
+    }
     assert_eq!(sent(&h), 0);
 }
 
@@ -212,6 +218,7 @@ async fn what_arrives_while_the_refusal_is_handled_cancels_the_restart() {
         (full, "credential.switched", json!({"integrationID": "openai", "credentialID": "two"})),
         // Another account takes over at once: the restart is stopped on its way out.
         ([100.0, 20.0, 20.0], "session.execution.interrupted", json!({"sessionID": SESSION})),
+        ([100.0, 20.0, 20.0], "credential.switched", json!({"integrationID": "openai", "credentialID": "two"})),
     ] {
         let h = accounts(used).await;
         h.app.inner.lock().unwrap().workspaces.clear();
@@ -221,5 +228,23 @@ async fn what_arrives_while_the_refusal_is_handled_cancels_the_restart() {
         event(&h, "evt_then", kind, data);
         settled(&h).await;
         assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0), "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_model_picked_while_the_refusal_is_handled_gets_no_restart_and_no_wait() {
+    // Another account takes over at once, then every account full.
+    for used in [[100.0, 20.0, 20.0], [100.0; 3]] {
+        let h = accounts(used).await;
+        h.app.inner.lock().unwrap().workspaces.clear();
+        let (captured, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        h.state.lock().unwrap().credential_hold = Some((1, captured.clone(), release.clone()));
+        let failure = json!({"sessionID": SESSION, "error": {"type": "provider.quota", "status": 429}});
+        event(&h, "evt_refused", "session.execution.failed", failure);
+        captured.notified().await;
+        h.state.lock().unwrap().model = "model-2".into();
+        release.notify_one();
+        settled(&h).await;
+        assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0), "{used:?}");
     }
 }
