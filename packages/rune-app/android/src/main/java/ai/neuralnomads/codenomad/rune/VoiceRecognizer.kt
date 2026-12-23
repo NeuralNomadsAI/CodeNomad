@@ -11,6 +11,8 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** What the native side (`platform/speech/android/recognition.rs`) calls on [VoiceAudio]. */
 interface Dictation {
@@ -64,9 +66,16 @@ object VoiceRecognizer : Dictation {
         return 0
     }
 
+    /** Waits for the recognizer to be gone: the next recording opens the microphone right after. */
     override fun closeRecognition(): Int {
-        session?.let { main.post { it.close() } }
+        val closing = session ?: return 0
         session = null
+        val closed = CountDownLatch(1)
+        main.post {
+            closing.close()
+            closed.countDown()
+        }
+        if (!main.looper.isCurrentThread) closed.await(1, TimeUnit.SECONDS)
         return 0
     }
 
@@ -93,6 +102,8 @@ object VoiceRecognizer : Dictation {
         private val languages = ArrayDeque(tags(language))
         private var recognizer: SpeechRecognizer? = null
         private var released = false
+        /** A tag the recognizer knows but has no model for yet. */
+        private var missing: String? = null
 
         fun open() {
             if (Build.VERSION.SDK_INT < 31) {
@@ -123,12 +134,17 @@ object VoiceRecognizer : Dictation {
             recognizer = null
         }
 
-        private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        private fun intent(language: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, languages.first())
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
 
+        /** Fails once the permission is revoked or the service dies. */
         private fun listen() {
-            recognizer?.startListening(intent())
+            try {
+                recognizer?.startListening(intent(languages.first()))
+            } catch (_: RuntimeException) {
+                state = if (text.isEmpty()) FAILED else DONE
+            }
         }
 
         /** The recognizer ends at each pause: listen again while the microphone is held. */
@@ -148,6 +164,11 @@ object VoiceRecognizer : Dictation {
         }
 
         override fun onError(error: Int) {
+            val unavailable = Build.VERSION.SDK_INT >= 31 &&
+                error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+            val unsupported = Build.VERSION.SDK_INT >= 31 &&
+                error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+            if (unavailable) missing = languages.first()
             when {
                 // Stopping a recognizer between two segments answers with a client error.
                 error == SpeechRecognizer.ERROR_NO_MATCH ||
@@ -156,18 +177,14 @@ object VoiceRecognizer : Dictation {
                 // Words already heard are worth more than the error that followed them.
                 text.isNotEmpty() -> state = DONE
                 error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> state = DENIED
-                Build.VERSION.SDK_INT >= 31 &&
-                    error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED &&
-                    languages.size > 1 -> {
+                (unavailable || unsupported) && languages.size > 1 -> {
                     languages.removeFirst()
-                    main.post { listen() }
+                    resume()
                 }
                 else -> {
                     // The model arrives for a later press; this one reports the failure.
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
-                    ) {
-                        recognizer?.triggerModelDownload(intent())
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        missing?.let { recognizer?.triggerModelDownload(intent(it)) }
                     }
                     state = FAILED
                 }

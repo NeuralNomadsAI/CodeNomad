@@ -1,6 +1,7 @@
 //! Platform speech boundary: microphone capture, TTS playback, live audio, and desktop local Hex engine.
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
+#[cfg_attr(test, allow(dead_code))]
 mod android;
 pub(crate) mod capture;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

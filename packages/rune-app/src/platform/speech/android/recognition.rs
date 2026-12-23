@@ -1,7 +1,7 @@
 //! Dictation by the phone's own recognizer: the Kotlin `VoiceRecognizer`, reached through
 //! `VoiceAudio`.
 use std::{
-    sync::OnceLock,
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -23,13 +23,15 @@ const DENIED: usize = 4;
 const LAST_WORDS: Duration = Duration::from_secs(8);
 
 pub(in crate::platform::speech) fn available() -> bool {
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    if let Some(&available) = AVAILABLE.get() {
-        return available;
+    // Only a yes is kept: the activity may not have attached yet, or the service may arrive later.
+    static AVAILABLE: AtomicBool = AtomicBool::new(false);
+    if AVAILABLE.load(Ordering::Relaxed) {
+        return true;
     }
-    // The activity may not have attached `VoiceAudio` yet: only its answer is kept.
-    with_device(|device| device.ask(c"recognizerAvailable"))
-        .is_ok_and(|answer| *AVAILABLE.get_or_init(|| answer == 1))
+    let available =
+        with_device(|device| device.ask(c"recognizerAvailable")).is_ok_and(|answer| answer == 1);
+    AVAILABLE.store(available, Ordering::Relaxed);
+    available
 }
 
 /// Listens until `released`, then returns what was heard. `language` is empty to follow the system.
