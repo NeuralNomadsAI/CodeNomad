@@ -418,6 +418,13 @@ async fn proxy_session_rename_and_delete_reach_a_plain_subfolder_only() {
             assert_eq!(h.trace.lock().unwrap().contains(&sent), admitted, "{method} {folder:?}");
         }
     }
+
+    // Export, background jobs and favorite take the same folders.
+    for (folder, admitted) in [("sub", true), ("other", false)] {
+        let directory = h.ws.path.join(folder).to_string_lossy().into_owned();
+        let proof = crate::worktrees::conversation_proof(&h.app, &h.ws, &directory).await.unwrap();
+        assert_eq!(proof.is_some_and(|proof| proof.live(&h.app)), admitted, "{folder}");
+    }
 }
 
 #[tokio::test]

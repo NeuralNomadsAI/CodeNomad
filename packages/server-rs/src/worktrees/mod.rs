@@ -18,7 +18,7 @@ pub(crate) use proof::{
     owns_proof_registered_first_with_local,
 };
 pub(crate) use proof_batch::{SessionListBatchError, verify_session_list_batch};
-pub(crate) use subfolder::{plain_subfolder, settle_location};
+pub(crate) use subfolder::{conversation_proof, plain_subfolder, settle_location};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
     inventory::revision(app)

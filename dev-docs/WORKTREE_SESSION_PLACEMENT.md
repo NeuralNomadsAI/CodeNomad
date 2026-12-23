@@ -120,7 +120,9 @@ Session and location reads also admit a folder inside a checkout, under that
 checkout's placement; a folder holding its own repository is refused.
 The project-filtered session list admits the same subfolders of a Git checkout, and
 rename, archive and delete of such a session take the ownership proof of a message
-sent to it (`packages/server-rs/src/worktrees/subfolder.rs`). A folder without Git
+sent to it (`packages/server-rs/src/worktrees/subfolder.rs`). Its export, import
+presence, context usage, background jobs and favorite accept it too
+(`conversation_proof`). A folder without Git
 lists its own directory only. Rune lists a root session found inside a checkout.
 On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
