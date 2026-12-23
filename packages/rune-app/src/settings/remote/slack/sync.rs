@@ -131,7 +131,7 @@ impl SlackBridge {
                         Ok(_) => Some(Vec::new()),
                         Err(_) => None,
                     };
-                    if !guard.still_ok() {
+                    if !guard.attest().await {
                         return Reply::Stale;
                     }
                     Reply::Status(status, threads)
@@ -180,7 +180,11 @@ impl SlackBridge {
                         }
                     }
                 };
-                let reply = if guard.still_ok() { raw } else { Reply::Stale };
+                let reply = if guard.attest().await {
+                    raw
+                } else {
+                    Reply::Stale
+                };
                 if tx.send(reply).await.is_ok() {
                     wake();
                 }
@@ -330,7 +334,13 @@ impl SlackBridge {
         {
             self.confirm = None;
         }
-        if !self.advanced_open && status.configured && status.last_error.is_none() {
+        let was_configured = self.status.as_ref().is_some_and(|s| s.configured);
+        if was_configured && !status.configured {
+            self.advanced_open = false;
+            self.token_form_open = false;
+            self.confirm = None;
+            self.wipe_token_fields();
+        } else if !self.advanced_open && status.configured && status.last_error.is_none() {
             self.token_form_open = false;
             self.wipe_token_fields();
         }

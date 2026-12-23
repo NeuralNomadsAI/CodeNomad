@@ -39,7 +39,7 @@ impl BridgeFlightGuard {
         }
     }
 
-    pub(super) fn still_ok(&self) -> bool {
+    fn still_ok(&self) -> bool {
         self.prefs_auth.load(Ordering::SeqCst) == self.prefs_gen
             && self.backend.client.drop_generation() == self.prepared_gen
             && self.backend.client.stream_drop_epoch() == self.prepared_stream_epoch
