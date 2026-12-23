@@ -1,7 +1,10 @@
 //! Read-only `reference-v1` user-file projection mirroring
 //! `packages/opencode-plugins/src/opencode/session-pruning/user-files.ts` and
 //! `user-file-reference.ts`.
-use super::media::{BlobStorage, OwnedBlobOutcome, check_and_normalize_json, owned_media_blob_size, ref_hash};
+use super::{
+    media::{BlobStorage, MediaError, OwnedBlobOutcome, check_and_normalize_json, owned_media_blob_size, ref_hash},
+    window_rows::{BoundedJsonError, parse_bounded_value},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, types::ValueRef};
 use serde_json::{Map, Value, json};
@@ -74,6 +77,7 @@ fn opt_text<'a>(val: ValueRef<'a>) -> Result<Option<&'a str>, &'static str> {
 }
 
 /// Mirrors `projectStoredUserFiles` in `user-files.ts`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn project_stored_user_files(
     conn: &Connection,
     blobs_dir: Option<&Path>,
@@ -81,6 +85,7 @@ pub(super) fn project_stored_user_files(
     session_id: &str,
     message_id: &str,
     budget: i64,
+    dom_budget: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> UserFilesProjection {
     if cancelled() {
@@ -94,10 +99,34 @@ pub(super) fn project_stored_user_files(
                ELSE -1 END AS files \
            FROM session_message WHERE session_id=? AND id=? AND type='user' AND octet_length(data)<=?)",
         rusqlite::params![budget, session_id, message_id, USER_MESSAGE_INPUT],
-        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+        |r| {
+            let kind = r.get::<_, String>(1)?;
+            let file_count = r.get::<_, i64>(2)?;
+            if kind != "text" || !(0..=USER_FILE_COUNT).contains(&file_count) {
+                return Ok(Err(UserFilesProjection::UnsupportedStorage));
+            }
+            let ValueRef::Text(b) = r.get_ref(0)? else {
+                return Ok(Err(UserFilesProjection::UnsupportedStorage));
+            };
+            let Ok(content_str) = std::str::from_utf8(b) else {
+                return Ok(Err(UserFilesProjection::Fallback("user_files_utf8")));
+            };
+            let mut rem = dom_budget;
+            let data_val = match parse_bounded_value(content_str, &mut rem) {
+                Ok(v) => v,
+                Err(BoundedJsonError::BudgetExceeded) => {
+                    return Ok(Err(UserFilesProjection::Fallback("window_dom_budget_exceeded")));
+                }
+                Err(BoundedJsonError::Syntax) => {
+                    return Ok(Err(UserFilesProjection::Fallback("user_files_json_parse")));
+                }
+            };
+            Ok(Ok((data_val, file_count)))
+        },
     );
-    let (content_opt, kind, file_count) = match header_res {
-        Ok(row) => row,
+    let (mut data_val, file_count) = match header_res {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(early)) => return early,
         Err(rusqlite::Error::QueryReturnedNoRows) => return UserFilesProjection::UnsupportedStorage,
         Err(_) => {
             return if cancelled() {
@@ -106,17 +135,6 @@ pub(super) fn project_stored_user_files(
                 UserFilesProjection::Fallback("user_files_header_query")
             };
         }
-    };
-    let Some(content_str) = content_opt else {
-        return UserFilesProjection::UnsupportedStorage;
-    };
-    if kind != "text" || !(0..=USER_FILE_COUNT).contains(&file_count) {
-        return UserFilesProjection::UnsupportedStorage;
-    }
-
-    let mut data_val: Value = match serde_json::from_str(&content_str) {
-        Ok(v) => v,
-        Err(_) => return UserFilesProjection::Fallback("user_files_json_parse"),
     };
     let float_count = match check_and_normalize_json(&mut data_val) {
         Ok(n) => n,
@@ -139,7 +157,13 @@ pub(super) fn project_stored_user_files(
          ) f WHERE m.session_id=? AND m.id=? AND m.type='user'",
     ) {
         Ok(s) => s,
-        Err(_) => return UserFilesProjection::Fallback("user_files_each_prepare"),
+        Err(_) => {
+            return if cancelled() {
+                UserFilesProjection::Cancelled
+            } else {
+                UserFilesProjection::Fallback("user_files_each_prepare")
+            };
+        }
     };
     let mut rows =
         match stmt.query(rusqlite::params![USER_FILE_BASE64 as i64, USER_MESSAGE_INPUT, session_id, message_id]) {
@@ -198,9 +222,10 @@ pub(super) fn project_stored_user_files(
         let hash = ref_hash(uri_val.as_ref());
         let digest = if let Some(h) = hash {
             if blob_storage.is_none() {
-                match BlobStorage::inspect(conn, blobs_dir) {
+                match BlobStorage::inspect(conn, blobs_dir, cancelled) {
                     Ok(s) => *blob_storage = Some(s),
-                    Err(cause) => return UserFilesProjection::Fallback(cause),
+                    Err(MediaError::Cancelled) => return UserFilesProjection::Cancelled,
+                    Err(MediaError::Fallback(cause)) => return UserFilesProjection::Fallback(cause),
                 }
             }
             let storage = blob_storage.as_ref().expect("initialized above");

@@ -410,6 +410,10 @@ pub async fn handle(
             // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
             let reserve_bytes =
                 if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
+            // Native window holds the bounded output buffer (<= 24 MiB) plus at most one message's
+            // bounded DOM (combined <= 38 MiB), covered by the 40 MiB HistoryWindow pool and
+            // trimmed back to `payload.len() + 4096` immediately after execution.
+            let native_reserve_bytes = if action == "window" { 40 * 1024 * 1024 } else { reserve_bytes };
             let native_kind = match action.as_str() {
                 "outline" => Some(native::NativeRequestKind::Outline(if wants_outline_tools(&parts.headers) {
                     native::LayoutMode::Tools
@@ -425,7 +429,7 @@ pub async fn handle(
             if let Some(kind) = native_kind
                 && let Some(plan) = native::prepare(&app, session, &placement, &input, kind, deadline).await
             {
-                let native_mem = match reserve_mem(reserve_bytes).await {
+                let native_mem = match reserve_mem(native_reserve_bytes).await {
                     Some(permit) => Some(permit),
                     None => return blocked("unavailable"),
                 };

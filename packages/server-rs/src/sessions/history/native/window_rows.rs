@@ -1,6 +1,6 @@
-//! Unfiltered window row selection, `reference-v1` raw-budget trimming, primary-key batch body
-//! loading, and split-storage reconstruction mirroring `navigation-store/scan.ts` and
-//! `message-storage.ts`.
+//! Unfiltered window row selection, `reference-v1` raw-budget trimming, bounded single-message
+//! JSON deserialization, and split-storage reconstruction mirroring `navigation-store/scan.ts`
+//! and `message-storage.ts`.
 use super::{
     parse_fields::is_outline_space,
     project::ReadError,
@@ -8,8 +8,109 @@ use super::{
     window::{NavigationTarget, WINDOW_BYTES},
 };
 use rusqlite::{Connection, types::ValueRef};
-use serde_json::{Map, Value};
-use std::collections::HashMap;
+use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value};
+use std::fmt;
+
+/// Upper bound on estimated `serde_json::Value` heap footprint for a single message so
+/// number-heavy JSON (which expands ~15-20x into `Value` nodes) falls back instead of spiking RAM.
+pub(super) const MAX_MSG_DOM_BYTES: usize = 20 * 1024 * 1024;
+const VALUE_NODE_BYTES: usize = 40;
+const MAP_ENTRY_OVERHEAD: usize = 64;
+const DOM_BUDGET_ERR: &str = "__dom_budget_exceeded__";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BoundedJsonError {
+    BudgetExceeded,
+    Syntax,
+}
+
+struct BoundedValueSeed<'a> {
+    remaining: &'a mut usize,
+}
+
+impl BoundedValueSeed<'_> {
+    fn charge<E: de::Error>(&mut self, bytes: usize) -> Result<(), E> {
+        if *self.remaining < bytes {
+            return Err(E::custom(DOM_BUDGET_ERR));
+        }
+        *self.remaining -= bytes;
+        Ok(())
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for BoundedValueSeed<'_> {
+    type Value = Value;
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for BoundedValueSeed<'_> {
+    type Value = Value;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any valid JSON value")
+    }
+    fn visit_bool<E: de::Error>(mut self, v: bool) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES)?;
+        Ok(Value::Bool(v))
+    }
+    fn visit_i64<E: de::Error>(mut self, v: i64) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES)?;
+        Ok(Value::Number(v.into()))
+    }
+    fn visit_u64<E: de::Error>(mut self, v: u64) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES)?;
+        Ok(Value::Number(v.into()))
+    }
+    fn visit_f64<E: de::Error>(mut self, v: f64) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES)?;
+        Number::from_f64(v).map(Value::Number).ok_or_else(|| E::custom("non_finite_float"))
+    }
+    fn visit_str<E: de::Error>(mut self, v: &str) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES.saturating_add(v.len()))?;
+        Ok(Value::String(v.to_owned()))
+    }
+    fn visit_string<E: de::Error>(mut self, v: String) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES.saturating_add(v.len()))?;
+        Ok(Value::String(v))
+    }
+    fn visit_none<E: de::Error>(mut self) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES)?;
+        Ok(Value::Null)
+    }
+    fn visit_unit<E: de::Error>(mut self) -> Result<Self::Value, E> {
+        self.charge(VALUE_NODE_BYTES)?;
+        Ok(Value::Null)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<Self::Value, A::Error> {
+        self.charge(VALUE_NODE_BYTES)?;
+        let mut items = Vec::new();
+        while let Some(el) = seq.next_element_seed(BoundedValueSeed { remaining: self.remaining })? {
+            items.push(el);
+        }
+        Ok(Value::Array(items))
+    }
+    fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<Self::Value, A::Error> {
+        self.charge(VALUE_NODE_BYTES)?;
+        let mut out = Map::new();
+        while let Some(k) = map.next_key::<String>()? {
+            self.charge(MAP_ENTRY_OVERHEAD.saturating_add(k.len()))?;
+            let v = map.next_value_seed(BoundedValueSeed { remaining: self.remaining })?;
+            out.insert(k, v);
+        }
+        Ok(Value::Object(out))
+    }
+}
+
+pub(super) fn parse_bounded_value(raw: &str, remaining_budget: &mut usize) -> Result<Value, BoundedJsonError> {
+    let mut de = serde_json::Deserializer::from_str(raw);
+    match (BoundedValueSeed { remaining: remaining_budget }).deserialize(&mut de) {
+        Ok(v) => de.end().map(|()| v).map_err(|_| BoundedJsonError::Syntax),
+        Err(e) if e.to_string().contains(DOM_BUDGET_ERR) => Err(BoundedJsonError::BudgetExceeded),
+        Err(_) => Err(BoundedJsonError::Syntax),
+    }
+}
 
 fn js_truthy(value: Option<&Value>) -> bool {
     match value {
@@ -151,7 +252,6 @@ pub(super) struct SelectedRow {
     pub(super) kind: String,
     pub(super) seq: i64,
     pub(super) bytes: i64,
-    pub(super) raw_data: Option<String>,
 }
 
 fn bytes_expr(split: bool) -> String {
@@ -194,12 +294,8 @@ pub(super) fn select_side(
     let dir = if ascending { "ASC" } else { "DESC" };
     let bytes_sql = bytes_expr(split);
     let table_alias = if split { "session_message raw" } else { "session_message" };
-    let select_cols = if single_pass && !split {
-        format!("id, type, seq, {bytes_sql} AS bytes, CASE WHEN {bytes_sql} <= {MESSAGE_LIMIT} THEN data END AS data")
-    } else {
-        let prefix = if split { "raw." } else { "" };
-        format!("{prefix}id, {prefix}type, {prefix}seq, {bytes_sql} AS bytes")
-    };
+    let prefix = if split { "raw." } else { "" };
+    let select_cols = format!("{prefix}id, {prefix}type, {prefix}seq, {bytes_sql} AS bytes");
     let sql =
         format!("SELECT {select_cols} FROM {table_alias} WHERE {where_clause} {clause} ORDER BY seq {dir} LIMIT ?");
     let map_sql = |cause: &'static str| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
@@ -241,18 +337,7 @@ pub(super) fn select_side(
                 _ => return Ok(ScanStatus::BlockedUnsupported),
             }
         }
-        let raw_data = if single_pass && !split {
-            match row.get_ref(4).map_err(|_| ReadError::Fallback("window_select_col"))? {
-                ValueRef::Null => None,
-                ValueRef::Text(b) => {
-                    Some(std::str::from_utf8(b).map_err(|_| ReadError::Fallback("window_utf8"))?.to_owned())
-                }
-                _ => return Err(ReadError::Fallback("window_non_text_data")),
-            }
-        } else {
-            None
-        };
-        out.push(SelectedRow { id, kind, seq, bytes: row_bytes, raw_data });
+        out.push(SelectedRow { id, kind, seq, bytes: row_bytes });
     }
     Ok(ScanStatus::Ok(out))
 }
@@ -339,26 +424,89 @@ pub(super) enum ReconstructOutcome {
     Fallback(&'static str),
 }
 
-/// Reconstructs a row's stored JSON object (merging `session_part` rows in ordinal order before
-/// the inline tail when split storage is active), returning `Conflict` whenever `message-storage.ts`
-/// yields `data = NULL`.
+/// Reconstructs one row's stored JSON object (borrowing SQLite's text buffer directly without an
+/// extra raw `String` copy, and merging `session_part` rows in ordinal order before the inline
+/// tail when split storage is active) within `dom_budget`, returning `Conflict` whenever
+/// `message-storage.ts` yields `data = NULL`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reconstruct_row_json(
     conn: &Connection,
     session_id: &str,
     row: &SelectedRow,
     split: bool,
-    raw_data: Option<&str>,
+    raw_stmt: &mut rusqlite::Statement<'_>,
     parts_stmt: &mut Option<rusqlite::Statement<'_>>,
+    dom_budget: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> ReconstructOutcome {
-    let Some(raw) = raw_data else {
-        return ReconstructOutcome::Conflict;
-    };
-    if !split {
-        return match serde_json::from_str::<Value>(raw) {
-            Ok(v) => ReconstructOutcome::Ok(v),
-            Err(_) => ReconstructOutcome::Fallback("window_json_parse"),
+    if cancelled() {
+        return ReconstructOutcome::Cancelled;
+    }
+    let mut remaining = dom_budget;
+    let parse_with_sqlite_check =
+        |raw: &str, rem: &mut usize, check_valid: bool, cause: &'static str| -> Result<Value, ReconstructOutcome> {
+            match parse_bounded_value(raw, rem) {
+                Ok(v) => Ok(v),
+                Err(BoundedJsonError::BudgetExceeded) => {
+                    Err(ReconstructOutcome::Fallback("window_dom_budget_exceeded"))
+                }
+                Err(BoundedJsonError::Syntax) => {
+                    if !check_valid {
+                        return Err(ReconstructOutcome::Fallback(cause));
+                    }
+                    Err(match sqlite_json_valid(conn, raw) {
+                        Ok(false) => ReconstructOutcome::Conflict,
+                        Ok(true) => ReconstructOutcome::Fallback(cause),
+                        Err(_) => {
+                            if cancelled() {
+                                ReconstructOutcome::Cancelled
+                            } else {
+                                ReconstructOutcome::Fallback(cause)
+                            }
+                        }
+                    })
+                }
+            }
         };
+
+    let fetch_and_parse_raw = |raw_stmt: &mut rusqlite::Statement<'_>,
+                               rem: &mut usize,
+                               check_len_conflict: bool,
+                               check_valid: bool|
+     -> ReconstructOutcome {
+        match raw_stmt.query_row(rusqlite::params![session_id, &row.id], |r| {
+            let val_ref = r.get_ref(0)?;
+            match val_ref {
+                ValueRef::Null => Ok(ReconstructOutcome::Conflict),
+                ValueRef::Text(b) => {
+                    let Ok(raw) = std::str::from_utf8(b) else {
+                        return Ok(ReconstructOutcome::Fallback("window_utf8"));
+                    };
+                    if check_len_conflict && raw.len() > MESSAGE_BYTES {
+                        return Ok(ReconstructOutcome::Conflict);
+                    }
+                    Ok(match parse_with_sqlite_check(raw, rem, check_valid, "window_json_parse") {
+                        Ok(v) => ReconstructOutcome::Ok(v),
+                        Err(out) => out,
+                    })
+                }
+                _ => Ok(ReconstructOutcome::Fallback("window_non_text_data")),
+            }
+        }) {
+            Ok(outcome) => outcome,
+            Err(rusqlite::Error::QueryReturnedNoRows) => ReconstructOutcome::Conflict,
+            Err(_) => {
+                if cancelled() {
+                    ReconstructOutcome::Cancelled
+                } else {
+                    ReconstructOutcome::Fallback("window_row_query")
+                }
+            }
+        }
+    };
+
+    if !split {
+        return fetch_and_parse_raw(raw_stmt, &mut remaining, false, false);
     }
 
     let Some(p_stmt) = parts_stmt.as_mut() else {
@@ -422,14 +570,9 @@ pub(super) fn reconstruct_row_json(
             },
             _ => return ReconstructOutcome::Conflict,
         };
-        let part_val: Value = match serde_json::from_str(p_raw) {
+        let part_val = match parse_with_sqlite_check(p_raw, &mut remaining, true, "window_part_json_parse") {
             Ok(v) => v,
-            Err(_) => {
-                return match sqlite_json_valid(conn, p_raw) {
-                    Ok(false) => ReconstructOutcome::Conflict,
-                    _ => ReconstructOutcome::Fallback("window_part_json_parse"),
-                };
-            }
+            Err(out) => return out,
         };
         let Some(p_obj) = part_val.as_object() else {
             return ReconstructOutcome::Conflict;
@@ -449,28 +592,18 @@ pub(super) fn reconstruct_row_json(
         }
         split_parts.push(part_val);
     }
+    drop(p_rows);
 
     if count == 0 {
-        if raw.len() > MESSAGE_BYTES {
-            return ReconstructOutcome::Conflict;
-        }
-        return match serde_json::from_str::<Value>(raw) {
-            Ok(v) => ReconstructOutcome::Ok(v),
-            Err(_) => ReconstructOutcome::Fallback("window_json_parse"),
-        };
+        return fetch_and_parse_raw(raw_stmt, &mut remaining, true, false);
     }
 
     if row.bytes > MESSAGE_LIMIT {
         return ReconstructOutcome::Conflict;
     }
-    let mut env_val: Value = match serde_json::from_str(raw) {
-        Ok(v) => v,
-        Err(_) => {
-            return match sqlite_json_valid(conn, raw) {
-                Ok(false) => ReconstructOutcome::Conflict,
-                _ => ReconstructOutcome::Fallback("window_json_parse"),
-            };
-        }
+    let mut env_val = match fetch_and_parse_raw(raw_stmt, &mut remaining, false, true) {
+        ReconstructOutcome::Ok(v) => v,
+        other => return other,
     };
     let Some(env_obj) = env_val.as_object_mut() else {
         return ReconstructOutcome::Conflict;
@@ -484,43 +617,4 @@ pub(super) fn reconstruct_row_json(
     split_parts.append(tail);
     *tail = split_parts;
     ReconstructOutcome::Ok(env_val)
-}
-
-pub(super) fn batch_fetch_raw_data(
-    conn: &Connection,
-    session_id: &str,
-    ids: &[&str],
-    cancelled: &dyn Fn() -> bool,
-) -> Result<HashMap<String, Option<String>>, ReadError> {
-    let mut map = HashMap::with_capacity(ids.len());
-    if ids.is_empty() {
-        return Ok(map);
-    }
-    let placeholders = vec!["?"; ids.len()].join(",");
-    // Unary `+` matches `batchIdWhere` in `navigation-store/constants.ts` so SQLite seeks by PK.
-    let sql = format!(
-        "SELECT id, CASE WHEN octet_length(data) <= {MESSAGE_LIMIT} THEN data END AS data \
-         FROM session_message WHERE +session_id=? AND id IN ({placeholders})"
-    );
-    let map_sql = |cause: &'static str| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback(cause) };
-    let mut stmt = conn.prepare(&sql).map_err(|_| map_sql("window_batch_prepare"))?;
-    let mut params: Vec<&str> = Vec::with_capacity(ids.len() + 1);
-    params.push(session_id);
-    params.extend_from_slice(ids);
-    let mut rows = stmt.query(rusqlite::params_from_iter(params)).map_err(|_| map_sql("window_batch_query"))?;
-    while let Some(row) = rows.next().map_err(|_| map_sql("window_batch_step"))? {
-        if cancelled() {
-            return Err(ReadError::Cancelled);
-        }
-        let id: String = row.get(0).map_err(|_| ReadError::Fallback("window_batch_col"))?;
-        let data = match row.get_ref(1).map_err(|_| ReadError::Fallback("window_batch_col"))? {
-            ValueRef::Null => None,
-            ValueRef::Text(b) => {
-                Some(std::str::from_utf8(b).map_err(|_| ReadError::Fallback("window_utf8"))?.to_owned())
-            }
-            _ => return Err(ReadError::Fallback("window_non_text_data")),
-        };
-        map.insert(id, data);
-    }
-    Ok(map)
 }

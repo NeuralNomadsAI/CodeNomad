@@ -82,10 +82,10 @@ pruning run on the plugin.
   or `WINDOW_SLOTS` / `ResponsePool::HistoryWindow` (`window`), calling
   `rusqlite::InterruptHandle::interrupt()` when the request is dropped or times
   out. Native `window` payloads pass through the same streaming schema check,
-  `reference-v1` validation, deferred media rewriting and post-read
-  revalidation order (session/revert conflict, timestamp bracket, then
-  `refs_valid`) as plugin `window` responses. Checkpoint digests and JSON
-  payloads match the plugin across `outline`, `outlineLayout`,
+  `reference-v1` validation, deferred media rewriting and session/revert
+  conflict + `refs_valid` revalidation as plugin `window` responses, with the
+  post-read timestamp bracket enforced on the native path only. Checkpoint
+  digests and JSON payloads match the plugin across `outline`, `outlineLayout`,
   `outlineLayoutToolsV1`, `outlinePreview`, `window` and `windowUserFilesV1`.
 
 ## Read contract

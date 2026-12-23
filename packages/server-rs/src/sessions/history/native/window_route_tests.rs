@@ -1,0 +1,488 @@
+use super::{
+    binding::{CachedCandidate, EndpointKey, FileIdentity},
+    binding_cache,
+    storage::storage_directory,
+};
+use crate::{App, Workspace, auth, files, opencode::Native, sessions, settings};
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    http::{Method, StatusCode as Status},
+    middleware::from_fn_with_state,
+    response::{IntoResponse, Response},
+    routing::any,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
+    time::Duration,
+};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+const BASE_DDL: &str = "
+CREATE TABLE session_v2(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT,
+  directory TEXT NOT NULL, revert TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL
+);
+CREATE TABLE session_message(
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+  time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL
+);
+CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+";
+
+struct TempDir(PathBuf);
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let dir = crate::shared::test_dir(&format!("cn-native-route-{label}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dunce::canonicalize(&dir).unwrap())
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct SessionReply {
+    updated: i64,
+    revert: Option<Value>,
+}
+
+struct MockState {
+    root: String,
+    filtered_rpc_calls: AtomicUsize,
+    window_rpc_calls: AtomicUsize,
+    session_get_calls: AtomicUsize,
+    /// Sequence of `GET /api/session/ses_1` replies; last entry repeats once exhausted.
+    session_replies: Mutex<Vec<SessionReply>>,
+}
+
+async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    if method == Method::GET && path == "/api/location" {
+        return Json(json!({
+            "directory": state.root,
+            "project": { "id": "prj_1", "directory": state.root, "canonical": state.root }
+        }))
+        .into_response();
+    }
+    if method == Method::GET && path == "/api/worktree" {
+        return Json(json!([{ "directory": state.root }])).into_response();
+    }
+    if method == Method::GET && path == "/api/session/ses_1" {
+        let call = state.session_get_calls.fetch_add(1, Relaxed);
+        let (updated, revert) = {
+            let replies = state.session_replies.lock().unwrap();
+            let reply = replies.get(call).or_else(|| replies.last()).unwrap();
+            (reply.updated, reply.revert.clone())
+        };
+        let mut data = json!({
+            "id": "ses_1",
+            "projectID": "prj_1",
+            "location": { "directory": state.root },
+            "time": { "created": 100, "updated": updated }
+        });
+        if let Some(rev) = revert {
+            data["revert"] = rev;
+        }
+        return Json(json!({ "data": data })).into_response();
+    }
+    if method == Method::GET && path == "/api/session/ses_1/message" {
+        return Json(json!({ "data": [{ "id": "m2", "type": "assistant" }] })).into_response();
+    }
+    if method == Method::GET && path == "/api/plugin" {
+        return Json(json!({
+            "location": { "directory": state.root },
+            "data": [{ "id": "codenomad", "state": { "status": "active" } }]
+        }))
+        .into_response();
+    }
+    if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/windowFilteredV1" {
+        state.filtered_rpc_calls.fetch_add(1, Relaxed);
+        return Json(json!({
+            "output": {
+                "status": "window",
+                "messages": [{ "id": "m1", "type": "user", "time": { "created": 101 }, "text": "from-plugin-filtered" }],
+                "older": null,
+                "newer": null,
+                "resume": { "kind": "latest" },
+                "latest": true,
+                "userFiles": "reference-v1"
+            }
+        }))
+        .into_response();
+    }
+    if method == Method::POST
+        && matches!(
+            path.as_str(),
+            "/api/rpc/codenomad.session-pruning/window" | "/api/rpc/codenomad.session-pruning/windowUserFilesV1"
+        )
+    {
+        state.window_rpc_calls.fetch_add(1, Relaxed);
+        let mut out = json!({
+            "status": "window",
+            "messages": [{ "id": "m1", "type": "user", "time": { "created": 101 }, "text": "from-plugin-fallback" }],
+            "older": null,
+            "newer": null,
+            "resume": { "kind": "latest" },
+            "latest": true
+        });
+        if path.ends_with("windowUserFilesV1") {
+            out["userFiles"] = Value::String("reference-v1".into());
+        }
+        return Json(json!({ "output": out })).into_response();
+    }
+    (Status::NOT_FOUND, format!("unexpected {method} {path}")).into_response()
+}
+
+struct RouteHarness {
+    _dir: TempDir,
+    state: Arc<MockState>,
+    base: String,
+    client: reqwest::Client,
+    ep_key: EndpointKey,
+    canonical_db: PathBuf,
+    server_task: JoinHandle<()>,
+    native_task: JoinHandle<()>,
+}
+
+impl RouteHarness {
+    async fn start(label: &str, seed_db: impl FnOnce(&Connection, &str), replies: Vec<SessionReply>) -> Self {
+        let dir = TempDir::new(label);
+        let workspace_dir = dir.0.join("repo");
+        let config_dir = dir.0.join("config");
+        let blobs_dir = dir.0.join("blobs");
+        fs::create_dir_all(&workspace_dir).unwrap();
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::create_dir_all(&blobs_dir).unwrap();
+        let workspace_dir = dunce::canonicalize(&workspace_dir).unwrap();
+        let root_str = workspace_dir.to_string_lossy().into_owned();
+
+        let db_path = dir.0.join("opencode.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(BASE_DDL).unwrap();
+            seed_db(&conn, &root_str);
+        }
+        let canonical_db = dunce::canonicalize(&db_path).unwrap();
+
+        let state = Arc::new(MockState {
+            root: root_str.clone(),
+            filtered_rpc_calls: AtomicUsize::new(0),
+            window_rpc_calls: AtomicUsize::new(0),
+            session_get_calls: AtomicUsize::new(0),
+            session_replies: Mutex::new(replies),
+        });
+        let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let native_addr = native_listener.local_addr().unwrap();
+        let native_state = state.clone();
+        let native_task = tokio::spawn(async move {
+            axum::serve(native_listener, Router::new().fallback(any(fake_opencode)).with_state(native_state))
+                .await
+                .unwrap();
+        });
+
+        let native = Native::test_connection_with_identity(native_addr, u64::from(std::process::id()), "2.6.7");
+        let ep = native.endpoint().unwrap();
+        let ep_key = EndpointKey {
+            url: ep.url.to_string(),
+            pid: ep.pid,
+            version: ep.version.clone(),
+            generation: native.generation(),
+        };
+        binding_cache().lock().unwrap_or_else(|e| e.into_inner()).set_candidate(
+            ep_key.clone(),
+            CachedCandidate::Resolved { db_path: canonical_db.clone(), blobs_dir: Some(blobs_dir) },
+        );
+
+        let server_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let auth = auth::Auth::new(auth::Settings {
+            username: "test".into(),
+            password: None,
+            file: None,
+            cookie: "win_route_test".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = settings::Settings::new(settings::document::Location::resolve(
+            config_dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        let app = Arc::new(App::new(
+            auth,
+            server_addr.port(),
+            config_dir,
+            workspace_dir.clone(),
+            false,
+            settings,
+            json!({}),
+            native,
+            PathBuf::new(),
+            None,
+            files::watch::Watches::new(tx),
+        ));
+        let ws_id = Uuid::new_v4();
+        let now = crate::now();
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: ws_id,
+            request_id: None,
+            path: workspace_dir,
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{ws_id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: now.clone(),
+            updated_at: now,
+            location: json!({ "directory": root_str }),
+            temporary: None,
+        });
+        let router = Router::new()
+            .route("/api/workspaces/{id}/session-history/{action}", axum::routing::post(sessions::history::handle))
+            .layer(from_fn_with_state(app.clone(), |mut req: Request, next: axum::middleware::Next| async move {
+                req.extensions_mut().insert(auth::Principal(CancellationToken::new()));
+                next.run(req).await
+            }))
+            .with_state(app);
+        let server_task = tokio::spawn(async move {
+            axum::serve(server_listener, router).await.unwrap();
+        });
+
+        Self {
+            _dir: dir,
+            state,
+            base: format!("http://{server_addr}/api/workspaces/{ws_id}/session-history"),
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            ep_key,
+            canonical_db,
+            server_task,
+            native_task,
+        }
+    }
+}
+
+impl Drop for RouteHarness {
+    fn drop(&mut self) {
+        self.server_task.abort();
+        self.native_task.abort();
+    }
+}
+
+fn seed_default(conn: &Connection, root_str: &str) {
+    conn.execute("INSERT INTO session_v2 VALUES('ses_1','prj_1',NULL,?,NULL,100,200)", [storage_directory(root_str)])
+        .unwrap();
+    let big_img = format!("data:image/png;base64,{}", "A".repeat(40 * 1024));
+    conn.execute(
+        "INSERT INTO session_message VALUES('m1','ses_1','user',1,101,101,?)",
+        [json!({
+            "time": { "created": 101 },
+            "text": "hello native",
+            "files": [{ "name": "a.txt", "mime": "text/plain", "data": STANDARD.encode(b"abc") }]
+        })
+        .to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message VALUES('m2','ses_1','assistant',2,102,102,?)",
+        [json!({
+            "time": { "created": 102, "completed": 103 },
+            "content": [
+                { "type": "text", "text": "native reply" },
+                { "type": "tool", "id": "t1", "name": "read", "state": { "status": "completed", "content": [{ "type": "file", "mime": "image/png", "uri": big_img }] } }
+            ]
+        })
+        .to_string()],
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn active_filter_never_takes_native_path_while_unfiltered_window_and_preview_do() {
+    let h =
+        RouteHarness::start("filter-and-native", seed_default, vec![SessionReply { updated: 200, revert: None }]).await;
+
+    let win_resp: Value = h
+        .client
+        .post(format!("{}/window", h.base))
+        .header("x-codenomad-user-files", "reference-v1")
+        .header("x-codenomad-media", "deferred")
+        .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(win_resp["status"], "window");
+    assert_eq!(win_resp["userFiles"], "reference-v1");
+    assert_eq!(win_resp["messages"][0]["files"][0]["source"]["type"], "deferred");
+    let deferred_uri = win_resp["messages"][1]["content"][1]["state"]["content"][0]["uri"].as_str().unwrap();
+    assert!(deferred_uri.starts_with("/api/workspaces/"), "deferred media rewrite must run on native window");
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+    assert_eq!(h.state.filtered_rpc_calls.load(Relaxed), 0);
+
+    let prev_resp: Value = h
+        .client
+        .post(format!("{}/outlinePreview", h.base))
+        .json(&json!({ "sessionID": "ses_1", "messageIDs": ["m1", "m2"] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(prev_resp["status"], "previews");
+    assert_eq!(prev_resp["entries"][0]["text"], "hello native");
+    assert_eq!(prev_resp["entries"][1]["text"], "native reply");
+    assert_eq!(prev_resp["entries"][1]["tools"], "**read**");
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+
+    let filt_resp: Value = h
+        .client
+        .post(format!("{}/window", h.base))
+        .header("x-codenomad-user-files", "reference-v1")
+        .header("x-codenomad-window-filter", "tools=all")
+        .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(filt_resp["status"], "window");
+    assert_eq!(filt_resp["messages"][0]["text"], "from-plugin-filtered");
+    assert_eq!(h.state.filtered_rpc_calls.load(Relaxed), 1);
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+}
+
+#[tokio::test]
+async fn revert_conflict_after_native_read_returns_blocked_conflict() {
+    let h = RouteHarness::start(
+        "revert-conflict",
+        seed_default,
+        vec![
+            SessionReply { updated: 200, revert: None },
+            SessionReply { updated: 205, revert: Some(json!({ "messageID": "m2" })) },
+        ],
+    )
+    .await;
+
+    let resp: Value = h
+        .client
+        .post(format!("{}/window", h.base))
+        .header("x-codenomad-user-files", "reference-v1")
+        .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resp, json!({ "status": "blocked", "reason": "conflict" }));
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 0);
+}
+
+#[tokio::test]
+async fn confirm_after_read_failure_falls_back_to_plugin_and_invalidates_binding() {
+    // DB has time_updated = 200; pre-read reports 200 (matches DB >= 200),
+    // post-read reports 150 (< 200 -> confirm_after_read fails -> fallback to plugin).
+    let h = RouteHarness::start(
+        "confirm-after-fail",
+        seed_default,
+        vec![
+            SessionReply { updated: 200, revert: None },
+            SessionReply { updated: 150, revert: None },
+            SessionReply { updated: 150, revert: None },
+        ],
+    )
+    .await;
+    let file_id = FileIdentity::read(&h.canonical_db).unwrap();
+    binding_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
+        h.ep_key.clone(),
+        h.canonical_db.clone(),
+        file_id.clone(),
+    );
+
+    let resp: Value = h
+        .client
+        .post(format!("{}/window", h.base))
+        .header("x-codenomad-user-files", "reference-v1")
+        .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resp["status"], "window");
+    assert_eq!(resp["messages"][0]["text"], "from-plugin-fallback");
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 1);
+    let still_bound =
+        binding_cache().lock().unwrap_or_else(|e| e.into_inner()).contains(&h.ep_key, &h.canonical_db, &file_id);
+    assert!(!still_bound, "confirm_after_read failure must invalidate cached binding");
+}
+
+#[tokio::test]
+async fn native_to_plugin_fallback_through_handle_releases_memory_permits() {
+    // Seed an unsafe integer (> 2^53 - 1) so native::execute returns Fallback and history::handle
+    // must drop its 40 MiB native permit before falling back to the plugin.
+    let h = RouteHarness::start(
+        "fallback-permits",
+        |conn, root_str| {
+            conn.execute(
+                "INSERT INTO session_v2 VALUES('ses_1','prj_1',NULL,?,NULL,100,200)",
+                [storage_directory(root_str)],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO session_message VALUES('m2','ses_1','assistant',1,101,101,?)",
+                [r#"{"time":{"created":101},"unsafe":9007199254740992}"#],
+            )
+            .unwrap();
+        },
+        vec![SessionReply { updated: 200, revert: None }],
+    )
+    .await;
+
+    let resp: Value = h
+        .client
+        .post(format!("{}/window", h.base))
+        .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resp["status"], "window");
+    assert_eq!(resp["messages"][0]["text"], "from-plugin-fallback");
+    assert_eq!(h.state.window_rpc_calls.load(Relaxed), 1);
+
+    // Full 40 MiB HistoryWindow pool must be immediately acquirable (no leaked permit).
+    let permit = tokio::time::timeout(
+        Duration::from_secs(1),
+        crate::shared::reserve_response_memory(crate::shared::ResponsePool::HistoryWindow, 40 * 1024 * 1024),
+    )
+    .await
+    .expect("native-to-plugin fallback must release its HistoryWindow memory permit")
+    .unwrap();
+    drop(permit);
+}

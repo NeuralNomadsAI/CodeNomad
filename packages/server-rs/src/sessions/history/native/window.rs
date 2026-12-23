@@ -4,21 +4,22 @@
 use super::{
     layout::valid_message_type,
     media::{
-        BlobStorage, LimitCheck, MediaProjection, check_and_normalize_json, check_limit, json_byte_len,
-        project_stored_media,
+        BlobStorage, LimitCheck, MediaError, MediaPlan, check_and_normalize_json, check_limit, json_byte_len,
+        prepare_media_projection,
     },
+    media_stream::{reserve_tight, write_json_bounded, write_message_with_media},
     project::ReadError,
     storage::{BEFORE_REVERT, MAX_PARTS, MAX_SAFE_INTEGER, MESSAGE_LIMIT},
     user_files::{USER_FILES_REFERENCE, UserFilesProjection, project_stored_user_files},
     window_rows::{
-        ReconstructOutcome, ScanStatus, batch_fetch_raw_data, reconstruct_row_json, select_side,
+        MAX_MSG_DOM_BYTES, ReconstructOutcome, ScanStatus, reconstruct_row_json, select_side,
         strip_hidden_assistant_parts_unfiltered, trim_reference_budget,
     },
 };
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 pub(super) const PAGE_SIZE: i64 = 200;
 pub(super) const WINDOW_BYTES: usize = 24 * 1024 * 1024;
@@ -28,6 +29,9 @@ const MESSAGE_BYTES: usize = MESSAGE_LIMIT as usize;
 const RPC_OUTPUT_WRAPPER_BYTES: usize = 11;
 /// Matches `rpc_limit` in `history/mod.rs` so plain windows never exceed the plugin HTTP ceiling.
 const MAX_PLAIN_WIRE_BYTES: usize = 24 * 1024 * 1024 + 64 * 1024;
+/// Combined cap on `out.len() + single-message DOM budget` so native peak stays within the 40 MiB
+/// `HistoryWindow` reservation (leaving ~2 MiB margin for SQLite/stack overhead).
+const WINDOW_DOM_PEAK_CAP: usize = 38 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind")]
@@ -86,16 +90,6 @@ pub(super) struct WindowRequest {
 #[derive(Debug, Serialize)]
 #[serde(tag = "status")]
 pub(super) enum WindowPayload {
-    #[serde(rename = "window")]
-    Window {
-        messages: Vec<Value>,
-        older: Option<NavigationTarget>,
-        newer: Option<NavigationTarget>,
-        resume: NavigationTarget,
-        latest: bool,
-        #[serde(rename = "userFiles", skip_serializing_if = "Option::is_none")]
-        user_files: Option<&'static str>,
-    },
     #[serde(rename = "blocked")]
     Blocked { reason: &'static str },
 }
@@ -247,15 +241,13 @@ pub(super) fn read_window_in_tx(
         }
     }
 
-    // 4. Prefetch raw `data` in one primary-key batch when not already loaded in single_pass.
-    let mut prefetched = if !rows.is_empty() && (!single_pass || split) {
-        let ids: Vec<&str> =
-            rows.iter().filter(|r| !(req.reference_files && r.kind == "user")).map(|r| r.id.as_str()).collect();
-        batch_fetch_raw_data(conn, &req.session_id, &ids, cancelled)?
-    } else {
-        HashMap::new()
-    };
-
+    // 4. Prepare per-row PK body statement (and split parts statement when needed) so at most
+    // one message's DOM is live at a time while projecting directly into one bounded output buffer.
+    let raw_sql = format!(
+        "SELECT CASE WHEN octet_length(data) <= {MESSAGE_LIMIT} THEN data END \
+         FROM session_message WHERE +session_id=? AND id=?"
+    );
+    let mut raw_stmt = conn.prepare(&raw_sql).map_err(|_| map_sql("window_raw_prepare"))?;
     let mut parts_stmt = if split {
         Some(
             conn.prepare(&format!(
@@ -269,17 +261,27 @@ pub(super) fn read_window_in_tx(
         None
     };
 
-    // 5. Project each row in order.
+    // 5. Project each row in order directly into the bounded output buffer.
     let mut blob_storage: Option<BlobStorage> = None;
-    let mut messages = Vec::with_capacity(rows.len());
+    let mut out = Vec::new();
+    out.extend_from_slice(br#"{"status":"window","messages":["#);
     let mut window_bytes: usize = 0;
     let mut window_floats: usize = 0;
     let include_wire_meta = req.reference_files;
 
-    for row in &rows {
+    for (idx, row) in rows.iter().enumerate() {
         if cancelled() {
             return Err(ReadError::Cancelled);
         }
+        let dom_budget = MAX_MSG_DOM_BYTES.min(WINDOW_DOM_PEAK_CAP.saturating_sub(out.len()));
+        if dom_budget < 4096 {
+            return Err(ReadError::Fallback("window_dom_budget_exceeded"));
+        }
+        if idx > 0 {
+            out.push(b',');
+        }
+        let msg_start = out.len();
+
         if req.reference_files && row.kind == "user" {
             let (mut data_map, msg_floats) = match project_stored_user_files(
                 conn,
@@ -288,6 +290,7 @@ pub(super) fn read_window_in_tx(
                 &req.session_id,
                 &row.id,
                 MESSAGE_LIMIT,
+                dom_budget,
                 cancelled,
             ) {
                 UserFilesProjection::Ok { data, float_count } => (data, float_count),
@@ -314,7 +317,9 @@ pub(super) fn read_window_in_tx(
                 LimitCheck::Exceeded => return serialize_blocked("unsupported_storage"),
                 LimitCheck::Ambiguous => return Err(ReadError::Fallback("window_limit_ambiguous")),
             }
-            messages.push(message);
+            reserve_tight(&mut out, msg_bytes, MAX_PLAIN_WIRE_BYTES);
+            write_json_bounded(&mut out, &message, MAX_PLAIN_WIRE_BYTES).map_err(ReadError::Fallback)?;
+            drop(message);
             continue;
         }
 
@@ -322,16 +327,15 @@ pub(super) fn read_window_in_tx(
             return serialize_blocked("unsupported_storage");
         }
         let stored_bytes = row.bytes as usize;
-        let raw_opt: Option<String> =
-            if single_pass && !split { row.raw_data.clone() } else { prefetched.remove(&row.id).flatten() };
 
         let mut parsed = match reconstruct_row_json(
             conn,
             &req.session_id,
             row,
             split,
-            raw_opt.as_deref(),
+            &mut raw_stmt,
             &mut parts_stmt,
+            dom_budget,
             cancelled,
         ) {
             ReconstructOutcome::Ok(v) => v,
@@ -352,20 +356,22 @@ pub(super) fn read_window_in_tx(
         }
 
         let measured_bytes = if stripped { 0 } else { stored_bytes };
-        let (proj_bytes, replaced) = match project_stored_media(
+        let plan = prepare_media_projection(
             conn,
             blobs_dir,
             &mut blob_storage,
-            &mut parsed,
+            &parsed,
             measured_bytes,
             MESSAGE_BYTES,
             msg_floats,
             cancelled,
-        ) {
-            MediaProjection::Ok { bytes, replaced } => (bytes, replaced),
-            MediaProjection::Limit | MediaProjection::Unsupported => return serialize_blocked("unsupported_storage"),
-            MediaProjection::Cancelled => return Err(ReadError::Cancelled),
-            MediaProjection::Fallback(c) => return Err(ReadError::Fallback(c)),
+        );
+        let (proj_bytes, media_refs) = match plan {
+            MediaPlan::Plain { bytes } => (bytes, None),
+            MediaPlan::InlineRefs { bytes, files_mode, sources } => (bytes, Some((files_mode, sources))),
+            MediaPlan::Limit | MediaPlan::Unsupported => return serialize_blocked("unsupported_storage"),
+            MediaPlan::Cancelled => return Err(ReadError::Cancelled),
+            MediaPlan::Fallback(c) => return Err(ReadError::Fallback(c)),
         };
 
         let Some(obj) = parsed.as_object_mut() else {
@@ -379,24 +385,70 @@ pub(super) fn read_window_in_tx(
             return Err(ReadError::Fallback("window_message_schema"));
         }
 
-        let msg_bytes = if include_wire_meta && replaced {
-            proj_bytes.max(json_byte_len(&parsed).map_err(ReadError::Fallback)?)
+        // Check projected size limits before allocating/streaming blob bytes into `out`.
+        let next_window_floats = window_floats.saturating_add(msg_floats);
+        match check_limit(proj_bytes, MESSAGE_BYTES, msg_floats) {
+            LimitCheck::Within => {}
+            LimitCheck::Exceeded => return serialize_blocked("unsupported_storage"),
+            LimitCheck::Ambiguous => return Err(ReadError::Fallback("window_msg_limit_ambiguous")),
+        }
+        match check_limit(window_bytes.saturating_add(proj_bytes), WINDOW_BYTES, next_window_floats) {
+            LimitCheck::Within => {}
+            LimitCheck::Exceeded => return serialize_blocked("unsupported_storage"),
+            LimitCheck::Ambiguous => return Err(ReadError::Fallback("window_limit_ambiguous")),
+        }
+
+        let replaced = media_refs.is_some();
+        reserve_tight(&mut out, proj_bytes.saturating_add(64), MAX_PLAIN_WIRE_BYTES);
+        if let Some((files_mode, sources)) = media_refs {
+            let storage = blob_storage.as_ref().expect("initialized by prepare_media_projection");
+            match write_message_with_media(
+                &mut out,
+                &parsed,
+                conn,
+                storage,
+                files_mode,
+                &sources,
+                MAX_PLAIN_WIRE_BYTES,
+                cancelled,
+            ) {
+                Ok(()) => {}
+                Err(MediaError::Cancelled) => return Err(ReadError::Cancelled),
+                Err(MediaError::Fallback("window_wire_exceeds_limit")) if req.reference_files => {
+                    return match check_limit(MAX_PLAIN_WIRE_BYTES, WINDOW_BYTES, next_window_floats) {
+                        LimitCheck::Exceeded => serialize_blocked("unsupported_storage"),
+                        _ => Err(ReadError::Fallback("window_wire_limit_ambiguous")),
+                    };
+                }
+                Err(MediaError::Fallback(c)) => return Err(ReadError::Fallback(c)),
+            }
         } else {
-            proj_bytes
-        };
+            if let Err(c) = write_json_bounded(&mut out, &parsed, MAX_PLAIN_WIRE_BYTES) {
+                if c == "window_wire_exceeds_limit" && req.reference_files {
+                    return match check_limit(MAX_PLAIN_WIRE_BYTES, WINDOW_BYTES, next_window_floats) {
+                        LimitCheck::Exceeded => serialize_blocked("unsupported_storage"),
+                        _ => Err(ReadError::Fallback("window_wire_limit_ambiguous")),
+                    };
+                }
+                return Err(ReadError::Fallback(c));
+            }
+        }
+        drop(parsed);
+
+        let written_len = out.len() - msg_start;
+        let msg_bytes = if include_wire_meta && replaced { proj_bytes.max(written_len) } else { proj_bytes };
         match check_limit(msg_bytes, MESSAGE_BYTES, msg_floats) {
             LimitCheck::Within => {}
             LimitCheck::Exceeded => return serialize_blocked("unsupported_storage"),
             LimitCheck::Ambiguous => return Err(ReadError::Fallback("window_msg_limit_ambiguous")),
         }
         window_bytes = window_bytes.saturating_add(msg_bytes);
-        window_floats = window_floats.saturating_add(msg_floats);
+        window_floats = next_window_floats;
         match check_limit(window_bytes, WINDOW_BYTES, window_floats) {
             LimitCheck::Within => {}
             LimitCheck::Exceeded => return serialize_blocked("unsupported_storage"),
             LimitCheck::Ambiguous => return Err(ReadError::Fallback("window_limit_ambiguous")),
         }
-        messages.push(parsed);
     }
 
     // 6. Check older / newer existence.
@@ -424,26 +476,35 @@ pub(super) fn read_window_in_tx(
     };
     let latest = newer.is_none();
 
-    let payload = WindowPayload::Window {
-        messages,
-        older,
-        newer,
-        resume: req.target.clone(),
-        latest,
-        user_files: req.reference_files.then_some(USER_FILES_REFERENCE),
-    };
-    let bytes = serde_json::to_vec(&payload).map_err(|_| ReadError::Fallback("serialize_error"))?;
-
+    let mut footer = Vec::with_capacity(256);
+    footer.extend_from_slice(br#"],"older":"#);
+    serde_json::to_writer(&mut footer, &older).map_err(|_| ReadError::Fallback("serialize_error"))?;
+    footer.extend_from_slice(br#","newer":"#);
+    serde_json::to_writer(&mut footer, &newer).map_err(|_| ReadError::Fallback("serialize_error"))?;
+    footer.extend_from_slice(br#","resume":"#);
+    serde_json::to_writer(&mut footer, &req.target).map_err(|_| ReadError::Fallback("serialize_error"))?;
+    footer.extend_from_slice(if latest { br#","latest":true"# } else { br#","latest":false"# });
     if req.reference_files {
-        let wire_len = bytes.len().saturating_add(RPC_OUTPUT_WRAPPER_BYTES);
+        footer.extend_from_slice(br#","userFiles":""#);
+        footer.extend_from_slice(USER_FILES_REFERENCE.as_bytes());
+        footer.push(b'"');
+    }
+    footer.push(b'}');
+
+    let final_len = out.len().saturating_add(footer.len());
+    let wire_len = final_len.saturating_add(RPC_OUTPUT_WRAPPER_BYTES);
+    if req.reference_files {
         match check_limit(wire_len, WINDOW_BYTES, window_floats) {
             LimitCheck::Within => {}
             LimitCheck::Exceeded => return serialize_blocked("unsupported_storage"),
             LimitCheck::Ambiguous => return Err(ReadError::Fallback("window_wire_limit_ambiguous")),
         }
-    } else if bytes.len().saturating_add(RPC_OUTPUT_WRAPPER_BYTES) > MAX_PLAIN_WIRE_BYTES {
+    } else if wire_len > MAX_PLAIN_WIRE_BYTES {
         return Err(ReadError::Fallback("window_wire_exceeds_limit"));
     }
 
-    Ok(bytes)
+    reserve_tight(&mut out, footer.len(), MAX_PLAIN_WIRE_BYTES);
+    out.extend_from_slice(&footer);
+    out.shrink_to_fit();
+    Ok(out)
 }

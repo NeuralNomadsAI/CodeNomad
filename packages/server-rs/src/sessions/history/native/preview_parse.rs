@@ -83,6 +83,51 @@ fn format_tool_name(name: &str) -> String {
 }
 
 #[derive(Default)]
+struct PreviewBudget {
+    utf16_len: usize,
+    tail_kept: bool,
+}
+
+impl PreviewBudget {
+    /// Mirrors `BoundedPreview::append` UTF-16 counting (including `\n\n` separators and
+    /// dropping a surrogate that would straddle `PREVIEW_UTF16_LIMIT`). Once the zero-prefix
+    /// count reaches `PREVIEW_UTF16_LIMIT`, keeps at most one trailing item so a non-empty
+    /// prefix that landed on `PREVIEW_UTF16_LIMIT - 1` still receives its final `\n`.
+    fn take(&mut self, value: &str) -> bool {
+        if self.utf16_len >= PREVIEW_UTF16_LIMIT {
+            if self.tail_kept {
+                return false;
+            }
+            self.tail_kept = true;
+            return true;
+        }
+        if self.utf16_len == 0 && value.is_empty() {
+            return false;
+        }
+        if self.utf16_len > 0 {
+            for _ in 0..2 {
+                if self.utf16_len + 1 > PREVIEW_UTF16_LIMIT {
+                    break;
+                }
+                self.utf16_len += 1;
+            }
+        }
+        for ch in value.chars() {
+            let u = ch.len_utf16();
+            if self.utf16_len + u > PREVIEW_UTF16_LIMIT {
+                break;
+            }
+            self.utf16_len += u;
+        }
+        true
+    }
+
+    fn exhausted(&self) -> bool {
+        self.utf16_len >= PREVIEW_UTF16_LIMIT && self.tail_kept
+    }
+}
+
+#[derive(Default)]
 pub(super) struct PartPreview {
     pub(super) part_type: Option<String>,
     pub(super) part_id: Option<String>,
@@ -92,11 +137,20 @@ pub(super) struct PartPreview {
     name: Option<String>,
     state_title: Option<String>,
     state_output: Option<String>,
+    leading_empty_state_blocks: u16,
     state_texts: Vec<String>,
     non_object_block: bool,
 }
 
 impl PartPreview {
+    fn reset_state(&mut self) {
+        self.state_title = None;
+        self.state_output = None;
+        self.leading_empty_state_blocks = 0;
+        self.state_texts.clear();
+        self.non_object_block = false;
+    }
+
     pub(super) fn apply(&self, text: &mut BoundedPreview, tools: &mut BoundedPreview) -> Result<(), &'static str> {
         if self.non_object_block && self.part_type.as_deref() == Some("tool") {
             return Err("preview_non_object_block");
@@ -114,6 +168,12 @@ impl PartPreview {
                 }
                 if let Some(output) = self.state_output.as_deref() {
                     tools.append(output);
+                }
+                for _ in 0..self.leading_empty_state_blocks {
+                    if tools.utf16_len >= PREVIEW_UTF16_LIMIT || tools.buf.is_empty() {
+                        break;
+                    }
+                    tools.append("");
                 }
                 for block in &self.state_texts {
                     tools.append(block);
@@ -347,6 +407,7 @@ impl<'de> Visitor<'de> for BlockSeed {
 
 struct StateContentSeed<'a> {
     out: &'a mut Vec<String>,
+    leading_empty: &'a mut u16,
     non_object: &'a mut bool,
 }
 impl<'de> DeserializeSeed<'de> for StateContentSeed<'_> {
@@ -361,15 +422,18 @@ impl<'de> Visitor<'de> for StateContentSeed<'_> {
         f.write_str("tool state content")
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-        let mut budget = PREVIEW_UTF16_LIMIT;
+        let mut budget = PreviewBudget::default();
         while let Some((is_obj, text)) = seq.next_element_seed(BlockSeed)? {
             if !is_obj {
                 *self.non_object = true;
-            } else if let Some(t) = text
-                && budget > 0
-            {
-                budget = budget.saturating_sub(t.encode_utf16().count());
-                self.out.push(t);
+            } else if let Some(t) = text {
+                if budget.utf16_len == 0 && t.is_empty() {
+                    if (*self.leading_empty as usize) < PREVIEW_UTF16_LIMIT / 2 {
+                        *self.leading_empty += 1;
+                    }
+                } else if budget.take(&t) {
+                    self.out.push(t);
+                }
             }
         }
         Ok(())
@@ -390,10 +454,7 @@ impl<'de> Visitor<'de> for PartStateSeed<'_> {
         f.write_str("tool state")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        self.0.state_title = None;
-        self.0.state_output = None;
-        self.0.state_texts.clear();
-        self.0.non_object_block = false;
+        self.0.reset_state();
         while let Some(key) = map.next_key::<Cow<'de, str>>()? {
             match key.as_ref() {
                 "title" => {
@@ -402,10 +463,12 @@ impl<'de> Visitor<'de> for PartStateSeed<'_> {
                 }
                 "output" => self.0.state_output = map.next_value_seed(StateOutputSeed)?,
                 "content" => {
+                    self.0.leading_empty_state_blocks = 0;
                     self.0.state_texts.clear();
                     self.0.non_object_block = false;
                     map.next_value_seed(StateContentSeed {
                         out: &mut self.0.state_texts,
+                        leading_empty: &mut self.0.leading_empty_state_blocks,
                         non_object: &mut self.0.non_object_block,
                     })?;
                 }
@@ -447,7 +510,10 @@ impl<'de> Visitor<'de> for PartSeed {
                 "name" => {
                     p.name = map.next_value_seed(BoundedStrSeed { limit: PREVIEW_UTF16_LIMIT, tool_name: true })?
                 }
-                "state" => map.next_value_seed(PartStateSeed(&mut p))?,
+                "state" => {
+                    p.reset_state();
+                    map.next_value_seed(PartStateSeed(&mut p))?;
+                }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }
@@ -474,43 +540,60 @@ impl<'de> Visitor<'de> for ContentArraySeed<'_> {
         self.0.content_is_array = true;
         self.0.all_content_objects = true;
         self.0.parts.clear();
-        let (mut text_units, mut tool_units) = (0usize, 0usize);
+        let mut text_budget = PreviewBudget::default();
+        let mut tool_budget = PreviewBudget::default();
+        let (mut leading_empty_text, mut leading_empty_tool) = (0usize, 0usize);
         while let Some(part) = seq.next_element_seed(PartSeed { capture_id: false })? {
             let Some(p) = part else {
                 self.0.all_content_objects = false;
                 continue;
             };
             match p.part_type.as_deref() {
-                Some("text") if !p.synthetic_truthy && !p.ignored_truthy && text_units < PREVIEW_UTF16_LIMIT => {
-                    if let Some(t) = p.text.as_deref() {
-                        if text_units > 0 {
-                            text_units = text_units.saturating_add(2);
-                        }
-                        text_units = text_units.saturating_add(t.encode_utf16().count());
-                    }
-                    self.0.parts.push(p);
-                }
-                Some("tool") if tool_units < PREVIEW_UTF16_LIMIT || p.non_object_block => {
-                    let add = |acc: &mut usize, s: Option<&str>| {
-                        if let Some(v) = s {
-                            if *acc > 0 {
-                                *acc = acc.saturating_add(2);
-                            }
-                            *acc = acc.saturating_add(v.encode_utf16().count());
-                        }
+                Some("text") if !p.synthetic_truthy && !p.ignored_truthy && !text_budget.exhausted() => {
+                    let Some(t) = p.text.as_deref() else {
+                        continue;
                     };
-                    if tool_units > 0 {
-                        tool_units = tool_units.saturating_add(2);
+                    if text_budget.utf16_len == 0 && t.is_empty() {
+                        if leading_empty_text < PREVIEW_UTF16_LIMIT / 2 {
+                            leading_empty_text += 1;
+                            self.0.parts.push(p);
+                        }
+                    } else if text_budget.take(t) {
+                        self.0.parts.push(p);
                     }
-                    if let Some(n) = p.name.as_deref() {
-                        tool_units = tool_units.saturating_add(n.encode_utf16().count());
+                }
+                Some("tool") if p.non_object_block || !tool_budget.exhausted() => {
+                    if p.non_object_block {
+                        self.0.parts.push(p);
+                        continue;
                     }
-                    add(&mut tool_units, p.state_title.as_deref());
-                    add(&mut tool_units, p.state_output.as_deref());
+                    let mut keep = false;
+                    let name = p.name.as_deref().unwrap_or("");
+                    if tool_budget.utf16_len > 0 || !name.is_empty() {
+                        keep |= tool_budget.take(name);
+                    }
+                    for s in [p.state_title.as_deref(), p.state_output.as_deref()].into_iter().flatten() {
+                        if tool_budget.utf16_len > 0 || !s.is_empty() {
+                            keep |= tool_budget.take(s);
+                        }
+                    }
+                    for _ in 0..p.leading_empty_state_blocks {
+                        if tool_budget.utf16_len == 0 || tool_budget.exhausted() {
+                            break;
+                        }
+                        keep |= tool_budget.take("");
+                    }
                     for b in &p.state_texts {
-                        add(&mut tool_units, Some(b.as_str()));
+                        if tool_budget.utf16_len > 0 || !b.is_empty() {
+                            keep |= tool_budget.take(b);
+                        }
                     }
-                    self.0.parts.push(p);
+                    if keep {
+                        self.0.parts.push(p);
+                    } else if tool_budget.utf16_len == 0 && leading_empty_tool < PREVIEW_UTF16_LIMIT / 2 {
+                        leading_empty_tool += 1;
+                        self.0.parts.push(p);
+                    }
                 }
                 _ => {}
             }

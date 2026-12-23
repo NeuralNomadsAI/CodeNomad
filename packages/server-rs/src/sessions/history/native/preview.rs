@@ -143,7 +143,8 @@ pub(super) fn read_outline_previews_in_tx(
                 // rejects (such as lone surrogates) falls back to the plugin.
                 return match sqlite_json_valid(conn, raw_data) {
                     Ok(false) => Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                    _ => Err(ReadError::Fallback("preview_json_parse")),
+                    Ok(true) => Err(ReadError::Fallback("preview_json_parse")),
+                    Err(_) => Err(map_sql("preview_json_parse")),
                 };
             }
         };
@@ -211,7 +212,8 @@ pub(super) fn read_outline_previews_in_tx(
                     Err(()) => {
                         return match sqlite_json_valid(conn, p_raw) {
                             Ok(false) => Ok(OutlinePreviewResult::Blocked { reason: "unsupported_storage" }),
-                            _ => Err(ReadError::Fallback("preview_part_json_parse")),
+                            Ok(true) => Err(ReadError::Fallback("preview_part_json_parse")),
+                            Err(_) => Err(map_sql("preview_part_json_parse")),
                         };
                     }
                 };

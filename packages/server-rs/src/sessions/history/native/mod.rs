@@ -5,6 +5,7 @@
 pub(crate) mod binding;
 pub(crate) mod layout;
 pub(crate) mod media;
+pub(crate) mod media_stream;
 pub(crate) mod parse;
 pub(crate) mod parse_fields;
 pub(crate) mod preview;
@@ -15,6 +16,8 @@ pub(crate) mod storage;
 mod tests;
 pub(crate) mod user_files;
 pub(crate) mod window;
+#[cfg(test)]
+mod window_route_tests;
 pub(crate) mod window_rows;
 #[cfg(test)]
 mod window_tests;
@@ -109,7 +112,7 @@ pub(super) struct NativePlan {
 
 pub(super) enum NativeOutcome {
     Ready { payload: Vec<u8>, db_time_updated: i64, ticket: NativeTicket, mem: Option<OwnedSemaphorePermit> },
-    Cancelled { mem: Option<OwnedSemaphorePermit> },
+    Cancelled { _mem: Option<OwnedSemaphorePermit> },
     Fallback { mem: Option<OwnedSemaphorePermit> },
 }
 
@@ -460,7 +463,7 @@ pub(super) async fn execute(
             },
             mem,
         },
-        Err(BlockingError::Cancelled) => NativeOutcome::Cancelled { mem },
+        Err(BlockingError::Cancelled) => NativeOutcome::Cancelled { _mem: mem },
         Err(BlockingError::Fallback(cause)) => {
             binding_cache()
                 .lock()

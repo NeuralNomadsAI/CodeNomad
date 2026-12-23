@@ -1,12 +1,13 @@
 use super::{
-    binding::{CachedCandidate, EndpointKey, blobs_dir_from_env},
-    binding_cache,
-    media::{LimitCheck, check_and_normalize_json, check_limit},
+    binding::{blobs_dir_from_env, validate_local_blobs_dir},
+    media::{
+        DiskBlobRead, DiskBlobStat, LimitCheck, check_and_normalize_json, check_limit, read_disk_blob, stat_disk_blob,
+    },
     preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx},
     project::ReadError,
-    storage::{MESSAGE_LIMIT, open_readonly, storage_directory},
+    storage::{MESSAGE_LIMIT, open_readonly},
     user_files::USER_FILE_BYTES,
-    window::{NavigationTarget, WindowRequest, read_window_in_tx},
+    window::{NavigationTarget, WINDOW_BYTES, WindowRequest, read_window_in_tx},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::Connection;
@@ -15,11 +16,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering::Relaxed},
-    },
-    time::Duration,
 };
 
 const BASE_DDL: &str = "
@@ -698,7 +694,7 @@ fn size_limit_json_fidelity_and_blobs_dir_from_env() {
     let fb = read_window(&conn, "s1", NavigationTarget::Latest, false, None, false, None);
     assert_eq!(fb, Err(ReadError::Fallback("media_size_ambiguous")));
 
-    // `blobs_dir_from_env` reads only from the daemon's env slice.
+    // `blobs_dir_from_env` reads only from the daemon's env slice and rejects non-local UNC paths.
     let db = PathBuf::from(if cfg!(windows) { r"C:\custom\opencode.db" } else { "/custom/opencode.db" });
     let xdg = if cfg!(windows) { r"C:\xdg" } else { "/xdg" };
     let relocated_env =
@@ -708,274 +704,208 @@ fn size_limit_json_fidelity_and_blobs_dir_from_env() {
     assert_eq!(blobs_dir_from_env(&missing_home_env, &db), None);
     let default_env: Vec<(String, String)> = Vec::new();
     assert_eq!(blobs_dir_from_env(&default_env, &db), Some(db.parent().unwrap().join("blobs")));
+    let unc = PathBuf::from(if cfg!(windows) { r"\\server\share\blobs" } else { "//server/share/blobs" });
+    assert_eq!(validate_local_blobs_dir(&unc), None);
 }
 
-#[tokio::test]
-async fn active_filter_never_takes_native_path_while_unfiltered_window_and_preview_do() {
-    use crate::{App, Workspace, auth, files, opencode::Native, sessions, settings};
-    use axum::{
-        Json, Router,
-        extract::{Request, State},
-        http::{Method, StatusCode as Status},
-        middleware::from_fn_with_state,
-        response::{IntoResponse, Response},
-        routing::any,
-    };
-    use tokio_util::sync::CancellationToken;
-    use uuid::Uuid;
+#[test]
+fn preview_surrogate_limit_separator_empty_blocks_and_repeated_state() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(BASE_DDL).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,10,20)", []).unwrap();
 
-    let dir = TempDir::new("e2e-route");
-    let workspace_dir = dir.0.join("repo");
-    let config_dir = dir.0.join("config");
-    let blobs_dir = dir.0.join("blobs");
-    fs::create_dir_all(&workspace_dir).unwrap();
-    fs::create_dir_all(&config_dir).unwrap();
-    fs::create_dir_all(&blobs_dir).unwrap();
-    let workspace_dir = dunce::canonicalize(&workspace_dir).unwrap();
-    let root_str = workspace_dir.to_string_lossy().into_owned();
-
-    let db_path = dir.0.join("opencode.db");
-    {
-        let conn = Connection::open(&db_path).unwrap();
-        conn.execute_batch(BASE_DDL).unwrap();
-        conn.execute(
-            "INSERT INTO session_v2 VALUES('ses_1','prj_1',NULL,?,NULL,100,200)",
-            [storage_directory(&root_str)],
-        )
-        .unwrap();
-        let big_img = format!("data:image/png;base64,{}", "A".repeat(40 * 1024));
-        conn.execute(
-            "INSERT INTO session_message VALUES('m1','ses_1','user',1,101,101,?)",
-            [json!({
-                "time": { "created": 101 },
-                "text": "hello native",
-                "files": [{ "name": "a.txt", "mime": "text/plain", "data": STANDARD.encode(b"abc") }]
-            })
-            .to_string()],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO session_message VALUES('m2','ses_1','assistant',2,102,102,?)",
-            [json!({
-                "time": { "created": 102, "completed": 103 },
-                "content": [
-                    { "type": "text", "text": "native reply" },
-                    { "type": "tool", "id": "t1", "name": "read", "state": { "status": "completed", "content": [{ "type": "file", "mime": "image/png", "uri": big_img }] } }
-                ]
-            })
-            .to_string()],
-        )
-        .unwrap();
-    }
-    let canonical_db = dunce::canonicalize(&db_path).unwrap();
-
-    struct MockState {
-        root: String,
-        filtered_rpc_calls: AtomicUsize,
-        other_rpc_calls: AtomicUsize,
-        revert: Mutex<Option<Value>>,
-    }
-
-    async fn fake_opencode(State(state): State<Arc<MockState>>, req: Request) -> Response {
-        let method = req.method().clone();
-        let path = req.uri().path().to_owned();
-        if method == Method::GET && path == "/api/location" {
-            return Json(json!({
-                "directory": state.root,
-                "project": { "id": "prj_1", "directory": state.root, "canonical": state.root }
-            }))
-            .into_response();
-        }
-        if method == Method::GET && path == "/api/worktree" {
-            return Json(json!([{ "directory": state.root }])).into_response();
-        }
-        if method == Method::GET && path == "/api/session/ses_1" {
-            let mut data = json!({
-                "id": "ses_1",
-                "projectID": "prj_1",
-                "location": { "directory": state.root },
-                "time": { "created": 100, "updated": 200 }
-            });
-            if let Some(rev) = state.revert.lock().unwrap().clone() {
-                data["revert"] = rev;
-            }
-            return Json(json!({ "data": data })).into_response();
-        }
-        if method == Method::GET && path == "/api/session/ses_1/message" {
-            return Json(json!({ "data": [{ "id": "m2", "type": "assistant" }] })).into_response();
-        }
-        if method == Method::GET && path == "/api/plugin" {
-            return Json(json!({
-                "location": { "directory": state.root },
-                "data": [{ "id": "codenomad", "state": { "status": "active" } }]
-            }))
-            .into_response();
-        }
-        if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/windowFilteredV1" {
-            state.filtered_rpc_calls.fetch_add(1, Relaxed);
-            return Json(json!({
-                "output": {
-                    "status": "window",
-                    "messages": [{ "id": "m1", "type": "user", "time": { "created": 101 }, "text": "from-plugin-filtered" }],
-                    "older": null,
-                    "newer": null,
-                    "resume": { "kind": "latest" },
-                    "latest": true,
-                    "userFiles": "reference-v1"
-                }
-            }))
-            .into_response();
-        }
-        if method == Method::POST && path.starts_with("/api/rpc/codenomad.session-pruning/") {
-            state.other_rpc_calls.fetch_add(1, Relaxed);
-            return Status::INTERNAL_SERVER_ERROR.into_response();
-        }
-        Status::NOT_FOUND.into_response()
-    }
-
-    let state = Arc::new(MockState {
-        root: root_str.clone(),
-        filtered_rpc_calls: AtomicUsize::new(0),
-        other_rpc_calls: AtomicUsize::new(0),
-        revert: Mutex::new(None),
-    });
-    let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let native_addr = native_listener.local_addr().unwrap();
-    let pid = u64::from(std::process::id());
-    let native = Native::test_connection_with_identity(native_addr, pid, "2.6.7");
-    let native_task = tokio::spawn({
-        let s = state.clone();
-        async move {
-            axum::serve(native_listener, Router::new().fallback(any(fake_opencode)).with_state(s)).await.unwrap();
-        }
-    });
-
-    // Seed candidate path in the binding cache as `resolve_or_cached_candidate` would from daemon env.
-    let ep_key = EndpointKey {
-        url: format!("http://{native_addr}/"),
-        pid,
-        version: "2.6.7".into(),
-        generation: native.generation(),
-    };
-    binding_cache()
-        .lock()
-        .unwrap()
-        .set_candidate(ep_key, CachedCandidate::Resolved { db_path: canonical_db, blobs_dir: Some(blobs_dir) });
-
-    let server_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let server_addr = server_listener.local_addr().unwrap();
-    let auth = auth::Auth::new(auth::Settings {
-        username: "fixture".into(),
-        password: Some("secret-pass".into()),
-        file: None,
-        cookie: "codenomad_session".into(),
-        token: false,
-        managed_local: false,
-        skip: true,
-        idle: Duration::from_secs(60),
-        absolute: Duration::from_secs(60),
-    })
+    // Text parts "a"*4093, "😀", "z": "😀" is dropped at 4095, leaving 1 unit so "z" appends '\n'.
+    let head = "a".repeat(4093);
+    conn.execute(
+        "INSERT INTO session_message VALUES('m_text','s1','assistant',1,1,1,?)",
+        [json!({
+            "time": { "created": 1 },
+            "content": [
+                { "type": "text", "text": head },
+                { "type": "text", "text": "😀" },
+                { "type": "text", "text": "z" }
+            ]
+        })
+        .to_string()],
+    )
     .unwrap();
-    let (tx, _rx) = tokio::sync::mpsc::channel(8);
-    let settings = settings::Settings::new(settings::document::Location::resolve(
-        config_dir.join("config.yaml").to_str().unwrap(),
-    ));
-    let app = Arc::new(App::new(
-        auth,
-        server_addr.port(),
-        dir.0.clone(),
-        dir.0.clone(),
-        false,
-        settings,
-        json!({}),
-        native,
-        PathBuf::new(),
+
+    // Tool state.content equivalent with empty leading blocks and trailing surrogate drop.
+    conn.execute(
+        "INSERT INTO session_message VALUES('m_tool','s1','assistant',2,2,2,?)",
+        [json!({
+            "time": { "created": 2 },
+            "content": [{
+                "type": "tool",
+                "state": {
+                    "content": [
+                        { "type": "text", "text": "" },
+                        { "type": "text", "text": "" },
+                        { "type": "text", "text": head },
+                        { "type": "text", "text": "😀" },
+                        { "type": "text", "text": "z" }
+                    ]
+                }
+            }]
+        })
+        .to_string()],
+    )
+    .unwrap();
+
+    // Repeated "state" key where the second value is null must clear fields from the first.
+    let dup_state = r#"{"time":{"created":3},"content":[{"type":"tool","name":"grep","state":{"title":"stale","output":"old","content":[{"type":"text","text":"stale-body"}]},"state":null}]}"#;
+    conn.execute("INSERT INTO session_message VALUES('m_dup','s1','assistant',3,3,3,?)", [dup_state]).unwrap();
+
+    let res = read_outline_previews_in_tx(
+        &conn,
+        &OutlinePreviewRequest {
+            session_id: "s1".into(),
+            message_ids: vec!["m_text".into(), "m_tool".into(), "m_dup".into()],
+        },
         None,
-        files::watch::Watches::new(tx),
-    ));
-    let ws_id = Uuid::new_v4();
-    let now = crate::now();
-    app.inner.lock().unwrap().workspaces.push(Workspace {
-        id: ws_id,
-        request_id: None,
-        path: workspace_dir.clone(),
-        name: None,
-        status: "ready",
-        proxy_path: format!("/workspaces/{ws_id}/instance"),
-        binary_id: PathBuf::new(),
-        binary_label: String::new(),
-        created_at: now.clone(),
-        updated_at: now,
-        location: json!({ "directory": root_str }),
-        temporary: None,
-    });
-    let router = Router::new()
-        .route("/api/workspaces/{id}/session-history/{action}", axum::routing::post(sessions::history::handle))
-        .layer(from_fn_with_state(app.clone(), |mut req: Request, next: axum::middleware::Next| async move {
-            req.extensions_mut().insert(auth::Principal(CancellationToken::new()));
-            next.run(req).await
-        }))
-        .with_state(app.clone());
-    let server_task = tokio::spawn(async move {
-        axum::serve(server_listener, router).await.unwrap();
-    });
+        false,
+        &|| false,
+    )
+    .unwrap();
+    let OutlinePreviewResult::Previews { entries } = res else { panic!("expected previews") };
+    assert_eq!(entries.len(), 3);
+    let expected = format!("{head}\n\n\n");
+    assert_eq!(expected.encode_utf16().count(), 4096);
+    assert_eq!(entries[0].text, expected);
+    assert_eq!(entries[1].tools, expected);
+    assert_eq!(entries[2].tools, "**grep**");
+}
 
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let base = format!("http://{server_addr}/api/workspaces/{ws_id}/session-history");
+#[test]
+fn reference_after_target_trims_under_64mib_user_budget() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(BASE_DDL).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,10,20)", []).unwrap();
 
-    // 1. Unfiltered window with reference-v1 + deferred media runs natively (0 RPC calls).
-    let win_resp: Value = client
-        .post(format!("{base}/window"))
-        .header("x-codenomad-user-files", "reference-v1")
-        .header("x-codenomad-media", "deferred")
-        .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
+    // 4 user messages x ~20 MiB each (total ~80 MiB > 64 MiB USER_WINDOW_INPUT):
+    // m1 (seq 1), m2 (seq 2, anchor), m3 (seq 3, later), m4 (seq 4, later).
+    // `after` anchor m2 takes m2 (~20 MiB) + m3 (~20 MiB) + m4 (~20 MiB) = ~60 MiB <= 64 MiB,
+    // leaving insufficient budget for earlier m1 (~20 MiB -> ~80 MiB > 64 MiB).
+    let file_payload = "A".repeat(20 * 1024 * 1024);
+    for seq in 1..=4i64 {
+        let data = json!({
+            "time": { "created": 100 + seq },
+            "text": format!("u{seq}"),
+            "files": [{ "name": "big.bin", "mime": "application/octet-stream", "data": file_payload }]
+        })
+        .to_string();
+        conn.execute(
+            "INSERT INTO session_message VALUES(?,'s1','user',?,?,?,?)",
+            rusqlite::params![format!("m{seq}"), seq, 100 + seq, 100 + seq, data],
+        )
         .unwrap();
-    assert_eq!(win_resp["status"], "window");
-    assert_eq!(win_resp["userFiles"], "reference-v1");
-    assert_eq!(win_resp["messages"][0]["files"][0]["source"]["type"], "deferred");
-    let deferred_uri = win_resp["messages"][1]["content"][1]["state"]["content"][0]["uri"].as_str().unwrap();
-    assert!(deferred_uri.starts_with("/api/workspaces/"), "deferred media rewrite must run on native window");
-    assert_eq!(state.other_rpc_calls.load(Relaxed), 0);
-    assert_eq!(state.filtered_rpc_calls.load(Relaxed), 0);
+    }
 
-    // 2. outlinePreview runs natively (0 RPC calls).
-    let prev_resp: Value = client
-        .post(format!("{base}/outlinePreview"))
-        .json(&json!({ "sessionID": "ses_1", "messageIDs": ["m1", "m2"] }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
+    let win =
+        read_window(&conn, "s1", NavigationTarget::After { message_id: "m2".into() }, true, None, false, None).unwrap();
+    assert_eq!(win["status"], "window");
+    let ids: Vec<&str> = win["messages"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["m2", "m3", "m4"]);
+    assert_eq!(win["older"], json!({ "kind": "before", "messageID": "m2" }));
+    assert_eq!(win["newer"], Value::Null);
+}
+
+#[test]
+fn disk_blob_refuses_oversize_non_regular_and_symlinks_while_allowing_linked_dir() {
+    let dir = TempDir::new("blob-guards");
+    let real_blobs = dir.0.join("real-blobs");
+    fs::create_dir_all(&real_blobs).unwrap();
+
+    let payload = b"0123456789abcdef";
+    let hash = sha256_hex(payload);
+    fs::write(real_blobs.join(&hash), payload).unwrap();
+
+    // Bounded reads enforce `limit` on the opened handle.
+    assert_eq!(stat_disk_blob(&real_blobs, &hash), DiskBlobStat::Size(payload.len() as u64));
+    assert_eq!(read_disk_blob(&real_blobs, &hash, payload.len() as u64), DiskBlobRead::Bytes(payload.to_vec()));
+    assert_eq!(read_disk_blob(&real_blobs, &hash, (payload.len() - 1) as u64), DiskBlobRead::Fallback("blob_oversize"));
+
+    // Non-regular entry (directory named as a 64-hex hash) must fall back, never read as missing.
+    let dir_hash = sha256_hex(b"directory-entry");
+    fs::create_dir_all(real_blobs.join(&dir_hash)).unwrap();
+    assert!(matches!(stat_disk_blob(&real_blobs, &dir_hash), DiskBlobStat::Fallback(_)));
+    assert!(matches!(read_disk_blob(&real_blobs, &dir_hash, 1024), DiskBlobRead::Fallback(_)));
+
+    // Missing entry returns Missing.
+    let absent_hash = sha256_hex(b"absent-entry");
+    assert_eq!(stat_disk_blob(&real_blobs, &absent_hash), DiskBlobStat::Missing);
+
+    // Symlinked `<hash>` entry must fall back (never followed); symlinked `blobs` directory stays allowed.
+    let link_hash = sha256_hex(b"symlink-entry");
+    let outside = dir.0.join("secret.txt");
+    fs::write(&outside, b"outside").unwrap();
+    let link_path = real_blobs.join(&link_hash);
+    #[cfg(unix)]
+    let file_link_ok = std::os::unix::fs::symlink(&outside, &link_path).is_ok();
+    #[cfg(windows)]
+    let file_link_ok = std::os::windows::fs::symlink_file(&outside, &link_path).is_ok();
+    if file_link_ok {
+        assert!(matches!(stat_disk_blob(&real_blobs, &link_hash), DiskBlobStat::Fallback(_)));
+        assert!(matches!(read_disk_blob(&real_blobs, &link_hash, 1024), DiskBlobRead::Fallback(_)));
+    }
+
+    let linked_blobs = dir.0.join("linked-blobs");
+    #[cfg(unix)]
+    let dir_link_ok = std::os::unix::fs::symlink(&real_blobs, &linked_blobs).is_ok();
+    #[cfg(windows)]
+    let dir_link_ok = std::os::windows::fs::symlink_dir(&real_blobs, &linked_blobs).is_ok();
+    if dir_link_ok {
+        let resolved = validate_local_blobs_dir(&linked_blobs).expect("linked local blobs dir must be allowed");
+        assert_eq!(stat_disk_blob(&resolved, &hash), DiskBlobStat::Size(payload.len() as u64));
+    }
+}
+
+#[test]
+fn windows_above_16mib_succeed_while_above_24mib_block_and_number_heavy_falls_back() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(BASE_DDL).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s18','p1',NULL,'/repo',NULL,10,20)", []).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s25','p1',NULL,'/repo',NULL,10,20)", []).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('snum','p1',NULL,'/repo',NULL,10,20)", []).unwrap();
+
+    // 2 x 9 MiB = 18 MiB (> 16 MiB MESSAGE_LIMIT, <= 24 MiB WINDOW_BYTES) must succeed.
+    let nine_mib = "x".repeat(9 * 1024 * 1024);
+    for seq in 1..=2i64 {
+        let data = json!({ "time": { "created": seq }, "content": [{ "type": "text", "text": nine_mib }] }).to_string();
+        conn.execute(
+            "INSERT INTO session_message VALUES(?,'s18','assistant',?,?,?,?)",
+            rusqlite::params![format!("m18_{seq}"), seq, seq, seq, data],
+        )
         .unwrap();
-    assert_eq!(prev_resp["status"], "previews");
-    assert_eq!(prev_resp["entries"][0]["text"], "hello native");
-    assert_eq!(prev_resp["entries"][1]["text"], "native reply");
-    assert_eq!(prev_resp["entries"][1]["tools"], "**read**");
-    assert_eq!(state.other_rpc_calls.load(Relaxed), 0);
+    }
+    let w18 = read_window(&conn, "s18", NavigationTarget::Latest, false, None, false, None).unwrap();
+    assert_eq!(w18["status"], "window");
+    assert_eq!(w18["messages"].as_array().unwrap().len(), 2);
 
-    // 3. Active window filter MUST bypass native and go straight to plugin `windowFilteredV1`.
-    let filt_resp: Value = client
-        .post(format!("{base}/window"))
-        .header("x-codenomad-user-files", "reference-v1")
-        .header("x-codenomad-window-filter", "tools=all")
-        .json(&json!({ "sessionID": "ses_1", "target": { "kind": "latest" } }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
+    // 3 x 9 MiB = 27 MiB (> 24 MiB WINDOW_BYTES) must block as unsupported_storage.
+    for seq in 1..=3i64 {
+        let data = json!({ "time": { "created": seq }, "content": [{ "type": "text", "text": nine_mib }] }).to_string();
+        conn.execute(
+            "INSERT INTO session_message VALUES(?,'s25','assistant',?,?,?,?)",
+            rusqlite::params![format!("m25_{seq}"), seq, seq, seq, data],
+        )
         .unwrap();
-    assert_eq!(filt_resp["status"], "window");
-    assert_eq!(filt_resp["messages"][0]["text"], "from-plugin-filtered");
-    assert_eq!(state.filtered_rpc_calls.load(Relaxed), 1);
-    assert_eq!(state.other_rpc_calls.load(Relaxed), 0);
+    }
+    let w25 = read_window(&conn, "s25", NavigationTarget::Latest, false, None, false, None).unwrap();
+    assert_eq!(w25, json!({ "status": "blocked", "reason": "unsupported_storage" }));
+    assert!(WINDOW_BYTES == 24 * 1024 * 1024);
 
-    server_task.abort();
-    native_task.abort();
+    // Number-heavy ~2 MiB JSON array (~1M numbers -> ~32 MiB Value DOM > 20 MiB cap) falls back safely.
+    let mut nums = String::with_capacity(2_200_000);
+    nums.push_str(r#"{"time":{"created":1},"nums":["#);
+    for i in 0..1_000_000usize {
+        if i > 0 {
+            nums.push(',');
+        }
+        nums.push((b'0' + (i % 10) as u8) as char);
+    }
+    nums.push_str("]}");
+    conn.execute("INSERT INTO session_message VALUES('mnum','snum','assistant',1,1,1,?)", [nums]).unwrap();
+    let fb = read_window(&conn, "snum", NavigationTarget::Latest, false, None, false, None);
+    assert_eq!(fb, Err(ReadError::Fallback("window_dom_budget_exceeded")));
 }
