@@ -184,8 +184,13 @@ pub(crate) fn is_server_launcher(program: &str) -> bool {
     })
 }
 
-/// Whether `program` is `default`, or another configuration folder's launcher beside it.
+/// Whether `program` is `default`, or another configuration folder's launcher beside it. One
+/// replaced while it runs is renamed `<name>.old.<id>`, and Windows reports that name.
 fn named_as_launcher(program: &str, default: &str) -> bool {
+    let program = match program.rsplit_once(".old.") {
+        Some((name, id)) if !id.contains('\\') => name,
+        _ => program,
+    };
     default
         .strip_suffix(".exe")
         .and_then(|stem| program.strip_prefix(stem))
@@ -696,10 +701,15 @@ mod tests {
         assert!(named_as_launcher(&default, &default));
         let folder = beside("server-login-launcher-0123456789abcdef.exe");
         assert!(named_as_launcher(&folder, &default));
+        assert!(named_as_launcher(
+            &format!("{folder}.old.1f0c-2b"),
+            &default
+        ));
         for other in [
             beside("server-login-launcher-test.exe"),
             beside("server-login-launcher-0123456789abcde.exe"),
             beside(r"server-login-launcher\x.exe"),
+            beside(r"server-login-launcher.exe.old.1\x.exe"),
             beside("opencode-login-launcher.exe"),
             r"d:\portable\server-login-launcher.exe".into(),
         ] {
