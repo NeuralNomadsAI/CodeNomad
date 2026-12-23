@@ -112,7 +112,15 @@ impl Target {
         if let Some(document) = document {
             params["document"] = json!(document);
         }
-        let done = pins.windows.request("developer.execute", params, deadline).await.map_err(Failure::Action)?;
+        let done = pins.windows.request("developer.execute", params, deadline).await.map_err(|error| {
+            // The action itself can close the window, which then cannot answer.
+            Failure::Action(if error == channel::DETACHED_ERROR {
+                "The window closed or disconnected before answering. An action may have run: check the open windows first"
+                    .into()
+            } else {
+                error
+            })
+        })?;
         match done["error"].as_str() {
             Some(error) if done["stage"] == "target" => Err(Failure::Target(error.into())),
             Some(error) if done["stage"] == "document" => Err(Failure::Document(error.into())),
