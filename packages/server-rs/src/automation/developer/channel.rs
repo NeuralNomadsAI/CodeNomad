@@ -66,6 +66,7 @@ struct Queued {
     id: Uuid,
     method: String,
     params: Value,
+    deadline_ms: u64,
 }
 
 #[derive(Deserialize)]
@@ -96,15 +97,22 @@ struct PollGuard<'a> {
 
 impl Drop for PollGuard<'_> {
     fn drop(&mut self) {
-        let mut state = self.channel.inner.lock().unwrap_or_else(|e| e.into_inner());
-        state.active_polls = state.active_polls.saturating_sub(1);
-        if self.touch_on_drop && !state.detached && !state.closed && state.epoch == self.epoch {
-            state.last_seen = Some(Instant::now());
+        let wake_peer = {
+            let mut state = self.channel.inner.lock().unwrap_or_else(|e| e.into_inner());
+            state.active_polls = state.active_polls.saturating_sub(1);
+            if self.touch_on_drop && !state.detached && !state.closed && state.epoch == self.epoch {
+                state.last_seen = Some(Instant::now());
+            }
+            !state.closed && !state.detached && !state.queue.is_empty() && state.active_polls > 0
+        };
+        if wake_peer {
+            self.channel.wake.notify_one();
         }
     }
 }
 
 impl Channel {
+    #[cfg(test)]
     pub(in crate::automation) fn is_attached(&self) -> bool {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).attached()
     }
@@ -153,8 +161,12 @@ impl Channel {
             if state.pending.len() >= MAX_PENDING {
                 return Err("Too many pending native requests".into());
             }
+            let deadline_ms = std::time::SystemTime::now()
+                .checked_add(timeout)
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
             state.pending.insert(id, tx);
-            state.queue.push_back(Queued { id, method: method.to_owned(), params });
+            state.queue.push_back(Queued { id, method: method.to_owned(), params, deadline_ms });
         }
         self.wake.notify_one();
         let _guard = PendingGuard { channel: self, id };
@@ -265,6 +277,7 @@ async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Respons
                         "id": item.id.to_string(),
                         "method": item.method,
                         "params": item.params,
+                        "deadline": item.deadline_ms,
                     })),
                 )
                     .into_response(),
