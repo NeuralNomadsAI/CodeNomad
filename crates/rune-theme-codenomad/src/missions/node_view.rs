@@ -155,12 +155,16 @@ pub fn node_view(
     let mut board = col().w(width).h(height).min_w(width).min_h(height).child(
         canvas(lines)
             .absolute(0.0, 0.0)
+            .unmirrored()
             .size(width, height)
             .a11y_hidden(),
     );
     for (place, node) in nodes {
         let [x, y] = corner(place);
-        board = board.child(node.absolute(x, y));
+        // `corner` already mirrors `x` to match the physical `canvas(lines)` coordinates.
+        // `.unmirrored()` prevents RTL layout from mirroring the card's inset a second time
+        // while keeping the card's own subtree in RTL.
+        board = board.child(node.absolute(x, y).unmirrored());
     }
     col()
         .key("mission-node-view")
