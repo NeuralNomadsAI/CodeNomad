@@ -310,9 +310,18 @@ impl HexService {
         // The startup outlives the recording: the final transcription needs the same process.
         let (_keep, never) = codenomad_client::bounded(1);
         let (_, endpoint) = self.endpoint(installation, &never).await?;
-        let asked = Instant::now();
+        // Timed from its turn: waiting for another recording says nothing of Hex's speed.
+        let started = std::sync::OnceLock::new();
+        let turn = &started;
+        let wanted = move || {
+            let _ = turn.set(Instant::now());
+            wanted()
+        };
         let words = self.ask(endpoint, wav, &never, wanted).await?;
-        Ok((words, asked.elapsed()))
+        Ok((
+            words,
+            started.get().map_or(Duration::ZERO, Instant::elapsed),
+        ))
     }
 
     /// Hex takes one recording at a time and finishes it even when its caller hangs up: the

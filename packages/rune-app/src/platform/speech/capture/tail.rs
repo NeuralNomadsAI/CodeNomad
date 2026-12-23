@@ -2,6 +2,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Ten seconds at 16 kHz: more words than their one preview line holds, at a bounded cost.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const KEPT: usize = 10 * super::HEX_PCM_RATE as usize * 2;
 
 #[derive(Default)]
