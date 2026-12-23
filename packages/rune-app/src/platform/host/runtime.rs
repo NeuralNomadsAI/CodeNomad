@@ -16,6 +16,11 @@ pub(crate) const LOCK_FILE: &str = "server.lock";
 const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
+const EXPECTED_SERVER_HEADER: &str = "X-CodeNomad-Expected-Server-Id";
+
+fn valid_header_value(value: &str) -> bool {
+    !value.is_empty() && !value.chars().any(char::is_control)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -186,19 +191,61 @@ pub(crate) fn is_server_lock_held(data_dir: &Path) -> bool {
     }
 }
 
-/// Probes `GET http://127.0.0.1:<port>/api/meta` and returns `Some(server_id)` when a live
-/// CodeNomad server answers HTTP 200 with a JSON object.
-pub(crate) fn probe_meta_server_id(port: u16) -> Option<Option<String>> {
+fn expected_server_header_line(expected_server_id: Option<&str>) -> Option<String> {
+    match expected_server_id {
+        None => Some(String::new()),
+        Some(id) if valid_header_value(id) => Some(format!("{EXPECTED_SERVER_HEADER}: {id}\r\n")),
+        Some(_) => None,
+    }
+}
+
+/// Probes the public `GET http://127.0.0.1:<port>/api/auth/status` endpoint and returns `true`
+/// when a live CodeNomad server answers HTTP 200 with a JSON auth-status object (and matches
+/// `expected_server_id` when supplied via `X-CodeNomad-Expected-Server-Id`).
+pub(crate) fn probe_auth_status(port: u16, expected_server_id: Option<&str>) -> bool {
+    let Some(expected_header) = expected_server_header_line(expected_server_id) else {
+        return false;
+    };
+    let req = format!(
+        "GET /api/auth/status HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         {expected_header}\
+         Connection: close\r\n\r\n"
+    );
+    let Some(response) = loopback_http_exchange(port, req.as_bytes()) else {
+        return false;
+    };
+    if !http_status_ok(&response) {
+        return false;
+    }
+    let Some(body) = decode_http_body(&response) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+        return false;
+    };
+    json.get("authenticated")
+        .and_then(serde_json::Value::as_bool)
+        .is_some()
+}
+
+/// Probes authenticated `GET http://127.0.0.1:<port>/api/meta` using `cookie_pair` and returns
+/// `Some(server_id)` when a live CodeNomad server answers HTTP 200 with a JSON object.
+pub(crate) fn probe_meta_server_id(port: u16, cookie_pair: &str) -> Option<Option<String>> {
+    if !valid_header_value(cookie_pair) {
+        return None;
+    }
     let req = format!(
         "GET /api/meta HTTP/1.1\r\n\
          Host: 127.0.0.1:{port}\r\n\
+         Cookie: {cookie_pair}\r\n\
          Connection: close\r\n\r\n"
     );
     let response = loopback_http_exchange_capped(port, req.as_bytes(), 64 * 1024)?;
     if !http_status_ok(&response) {
         return None;
     }
-    let (_, body) = response.split_once("\r\n\r\n")?;
+    let body = decode_http_body(&response)?;
     let json: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
     if !json.is_object() {
         return None;
@@ -213,7 +260,11 @@ pub(crate) fn probe_meta_server_id(port: u16) -> Option<Option<String>> {
 
 /// Exchanges a `--desktop-daemon` `attachToken` via loopback `POST /api/auth/token`, returning
 /// `(cookie_name, session_id)` from the `Set-Cookie` header.
-pub(crate) fn exchange_attach_token(port: u16, attach_token: &str) -> Option<(String, String)> {
+pub(crate) fn exchange_attach_token(
+    port: u16,
+    attach_token: &str,
+    expected_server_id: Option<&str>,
+) -> Option<(String, String)> {
     if attach_token.is_empty()
         || attach_token
             .bytes()
@@ -221,11 +272,13 @@ pub(crate) fn exchange_attach_token(port: u16, attach_token: &str) -> Option<(St
     {
         return None;
     }
+    let expected_header = expected_server_header_line(expected_server_id)?;
     let body = format!("{{\"token\":\"{attach_token}\"}}");
     let auth_req = format!(
         "POST /api/auth/token HTTP/1.1\r\n\
          Host: 127.0.0.1:{port}\r\n\
          Origin: http://127.0.0.1:{port}\r\n\
+         {expected_header}\
          Content-Type: application/json\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n\
@@ -255,14 +308,15 @@ pub(crate) fn request_graceful_shutdown_with_cookie(
     let Some(record) = read_verified(data_dir) else {
         return !is_server_lock_held(data_dir);
     };
+    let expected_id = record.server_id.as_deref();
     let sent = if let Some(cookie) = session_cookie.filter(|c| !c.is_empty()) {
-        post_host_shutdown(record.port, cookie)
+        post_host_shutdown(record.port, cookie, expected_id)
     } else {
         false
     } || record
         .attach_token
         .as_deref()
-        .is_some_and(|token| shutdown_loopback_server(record.port, token));
+        .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
     if !sent {
         return !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir);
     }
@@ -290,14 +344,18 @@ fn wait_for_daemon_exit(data_dir: &Path, grace: Duration) -> bool {
     }
 }
 
-fn post_host_shutdown(port: u16, cookie_pair: &str) -> bool {
-    if cookie_pair.is_empty() || cookie_pair.chars().any(char::is_control) {
+fn post_host_shutdown(port: u16, cookie_pair: &str, expected_server_id: Option<&str>) -> bool {
+    if !valid_header_value(cookie_pair) {
         return false;
     }
+    let Some(expected_header) = expected_server_header_line(expected_server_id) else {
+        return false;
+    };
     let shutdown_req = format!(
         "POST /api/host/shutdown HTTP/1.1\r\n\
          Host: 127.0.0.1:{port}\r\n\
          Origin: http://127.0.0.1:{port}\r\n\
+         {expected_header}\
          Cookie: {cookie_pair}\r\n\
          Content-Length: 0\r\n\
          Connection: close\r\n\r\n"
@@ -305,11 +363,45 @@ fn post_host_shutdown(port: u16, cookie_pair: &str) -> bool {
     loopback_http_exchange(port, shutdown_req.as_bytes()).is_some_and(|res| http_status_ok(&res))
 }
 
-fn shutdown_loopback_server(port: u16, attach_token: &str) -> bool {
-    let Some((name, value)) = exchange_attach_token(port, attach_token) else {
+fn shutdown_loopback_server(
+    port: u16,
+    attach_token: &str,
+    expected_server_id: Option<&str>,
+) -> bool {
+    let Some((name, value)) = exchange_attach_token(port, attach_token, expected_server_id) else {
         return false;
     };
-    post_host_shutdown(port, &format!("{name}={value}"))
+    post_host_shutdown(port, &format!("{name}={value}"), expected_server_id)
+}
+
+fn decode_http_body(response: &str) -> Option<String> {
+    let (headers, raw_body) = response.split_once("\r\n\r\n")?;
+    let chunked = headers.lines().skip(1).any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("transfer-encoding")
+                && value.to_ascii_lowercase().contains("chunked")
+        })
+    });
+    if !chunked {
+        return Some(raw_body.to_owned());
+    }
+    let mut rest = raw_body.as_bytes();
+    let mut out = Vec::new();
+    loop {
+        let crlf = rest.windows(2).position(|w| w == b"\r\n")?;
+        let size_line = std::str::from_utf8(&rest[..crlf]).ok()?;
+        let hex = size_line.split(';').next()?.trim();
+        let size = usize::from_str_radix(hex, 16).ok()?;
+        rest = &rest[crlf + 2..];
+        if size == 0 {
+            return String::from_utf8(out).ok();
+        }
+        if rest.len() < size + 2 || &rest[size..size + 2] != b"\r\n" {
+            return None;
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
 }
 
 fn loopback_http_exchange(port: u16, request: &[u8]) -> Option<String> {
@@ -471,5 +563,64 @@ mod tests {
         assert!(!runtime_path.exists());
         server.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probe_auth_status_verifies_expected_server_id_and_chunked_body() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let n = s1.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("GET /api/auth/status HTTP/1.1"));
+            assert!(req.contains("X-CodeNomad-Expected-Server-Id: srv-ok\r\n"));
+            s1.write_all(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n17\r\n{\"authenticated\":false}\r\n0\r\n\r\n",
+            )
+            .unwrap();
+            drop(s1);
+
+            let (mut s2, _) = listener.accept().unwrap();
+            let n2 = s2.read(&mut buf).unwrap();
+            let req2 = String::from_utf8_lossy(&buf[..n2]);
+            assert!(req2.contains("X-CodeNomad-Expected-Server-Id: srv-wrong\r\n"));
+            s2.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+
+        assert!(probe_auth_status(port, Some("srv-ok")));
+        assert!(!probe_auth_status(port, Some("srv-wrong")));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn probe_meta_server_id_sends_cookie_and_rejects_unauthorized() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let n = s1.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("GET /api/meta HTTP/1.1"));
+            assert!(req.contains("Cookie: codenomad_session=tok1\r\n"));
+            s1.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 21\r\n\r\n{\"serverId\":\"srv-99\"}")
+                .unwrap();
+            drop(s1);
+
+            let (mut s2, _) = listener.accept().unwrap();
+            let _ = s2.read(&mut buf).unwrap();
+            s2.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+
+        assert_eq!(
+            probe_meta_server_id(port, "codenomad_session=tok1"),
+            Some(Some("srv-99".to_owned()))
+        );
+        assert_eq!(probe_meta_server_id(port, "codenomad_session=bad"), None);
+        server.join().unwrap();
     }
 }

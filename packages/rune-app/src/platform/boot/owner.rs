@@ -102,6 +102,9 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             if let BootPlan::Desktop { executable } = plan {
                 let config = crate::host::LaunchConfig::desktop(executable)?;
                 let state_directory = config.state_directory();
+                if let Some(data_dir) = config.config_file.parent() {
+                    super::record_detached_daemon(data_dir.to_path_buf(), None, None);
+                }
                 let detached = crate::host::detached::connect_or_start(&config, &stopping)?;
                 if stopping.load(Ordering::SeqCst) {
                     return Ok(());
@@ -110,7 +113,11 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                     .session_id
                     .as_deref()
                     .map(|sid| format!("{}={sid}", detached.cookie_name));
-                super::record_detached_daemon(detached.data_dir.clone(), cookie_pair);
+                super::record_detached_daemon(
+                    detached.data_dir.clone(),
+                    cookie_pair,
+                    Some(detached.identity.clone()),
+                );
                 if let Some(session_id) = detached.session_id.as_deref() {
                     crate::platform::automation::http_channel::attach(
                         detached.url.clone(),

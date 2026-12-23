@@ -74,7 +74,12 @@ fn deadline_instant(deadline_ms: u64) -> Instant {
 /// Attaches the main desktop window's automation bridge to a loopback detached `codenomad-rs`
 /// daemon over `/api/native-developer/channel`. Replaces any previous active channel.
 pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity: HostIdentity) {
-    if !crate::host::loopback_url(&url) || cookie_name.is_empty() || session_id.is_empty() {
+    if !crate::host::loopback_url(&url)
+        || cookie_name.is_empty()
+        || session_id.is_empty()
+        || cookie_name.chars().any(char::is_control)
+        || session_id.chars().any(char::is_control)
+    {
         return;
     }
     detach();
@@ -109,6 +114,9 @@ pub(crate) fn detach() {
     };
     active.cancelled.store(true, Ordering::SeqCst);
     let _ = active.stop_tx.send(true);
+    if active.cookie.is_empty() || active.cookie.chars().any(char::is_control) {
+        return;
+    }
     let origin = active.url.trim_end_matches('/');
     let Some(port) = origin
         .strip_prefix("http://127.0.0.1:")
@@ -159,6 +167,7 @@ async fn run_loop(
     };
     let origin = base_url.trim_end_matches('/').to_owned();
     let channel_url = format!("{origin}{CHANNEL_PATH}");
+    let runtime_handle = tokio::runtime::Handle::current();
     let active = Arc::new(AtomicUsize::new(0));
     let mut backoff = Duration::from_millis(250);
 
@@ -202,13 +211,13 @@ async fn run_loop(
                 let reply_url = format!("{channel_url}/{id}/reply");
                 let Some(permit) = ConcurrencyPermit::try_acquire(&active, MAX_CONCURRENT_REQUESTS)
                 else {
-                    send_reply(
+                    crate::platform::spawn(send_reply(
                         reply_client.clone(),
                         reply_url,
                         origin.clone(),
                         cookie.clone(),
                         json!({"type": "error", "message": "Too many concurrent native automation requests"}),
-                    );
+                    ));
                     continue;
                 };
                 let worker_identity = identity.clone();
@@ -216,6 +225,7 @@ async fn run_loop(
                 let worker_client = reply_client.clone();
                 let worker_origin = origin.clone();
                 let worker_cookie = cookie.clone();
+                let worker_handle = runtime_handle.clone();
                 let _ = thread::Builder::new()
                     .name("codenomad-http-developer".into())
                     .spawn(move || {
@@ -232,13 +242,13 @@ async fn run_loop(
                             Err(message) => json!({"type": "error", "message": message}),
                         };
                         if !is_cancelled() {
-                            send_reply(
+                            worker_handle.block_on(send_reply(
                                 worker_client,
                                 reply_url,
                                 worker_origin,
                                 worker_cookie,
                                 body,
-                            );
+                            ));
                         }
                     });
             }
@@ -254,14 +264,18 @@ async fn run_loop(
     }
 }
 
-fn send_reply(client: reqwest::Client, url: String, origin: String, cookie: String, body: Value) {
-    crate::platform::spawn(async move {
-        let _ = client
-            .post(&url)
-            .header(ORIGIN, origin)
-            .header(COOKIE, cookie)
-            .json(&body)
-            .send()
-            .await;
-    });
+async fn send_reply(
+    client: reqwest::Client,
+    url: String,
+    origin: String,
+    cookie: String,
+    body: Value,
+) {
+    let _ = client
+        .post(&url)
+        .header(ORIGIN, origin)
+        .header(COOKIE, cookie)
+        .json(&body)
+        .send()
+        .await;
 }

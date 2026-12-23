@@ -11,33 +11,30 @@ const MAX_TRACKED_WORK: usize = 1024;
 #[derive(Default)]
 struct WorkTracker {
     sessions: HashSet<String>,
-    missions: HashSet<String>,
 }
 
 impl WorkTracker {
     fn is_active(&self) -> bool {
-        !self.sessions.is_empty() || !self.missions.is_empty()
+        !self.sessions.is_empty()
     }
 
     fn observe_event(&mut self, kind: &str, data: &Value) -> bool {
         match kind {
-            "session.status" => {
-                let Some(id) = data["sessionID"].as_str().filter(|s| !s.is_empty()) else {
-                    return self.is_active();
-                };
-                match data["status"]["type"].as_str() {
-                    Some("busy" | "retry") => {
-                        if self.sessions.len() < MAX_TRACKED_WORK {
-                            self.sessions.insert(id.to_owned());
-                        }
-                    }
-                    Some("idle") => {
-                        self.sessions.remove(id);
-                    }
-                    _ => {}
+            "session.execution.started"
+            | "session.step.started"
+            | "session.compaction.started"
+            | "session.retry.scheduled" => {
+                if let Some(id) = data["sessionID"].as_str().filter(|s| !s.is_empty())
+                    && self.sessions.len() < MAX_TRACKED_WORK
+                {
+                    self.sessions.insert(id.to_owned());
                 }
             }
-            "session.idle" => {
+            "session.execution.succeeded"
+            | "session.execution.failed"
+            | "session.execution.interrupted"
+            | "session.compaction.ended"
+            | "session.compaction.failed" => {
                 if let Some(id) = data["sessionID"].as_str() {
                     self.sessions.remove(id);
                 }
@@ -47,27 +44,6 @@ impl WorkTracker {
                     self.sessions.remove(id);
                 }
             }
-            "mission.updated" | "mission.status" | "mission.run.updated" => {
-                let id = data["missionId"]
-                    .as_str()
-                    .or_else(|| data["missionID"].as_str())
-                    .or_else(|| data["id"].as_str())
-                    .or_else(|| data["mission"]["id"].as_str());
-                let status = data["status"].as_str().or_else(|| data["mission"]["status"].as_str());
-                if let (Some(id), Some(status)) = (id.filter(|s| !s.is_empty()), status) {
-                    match status {
-                        "running" | "active" => {
-                            if self.missions.len() < MAX_TRACKED_WORK {
-                                self.missions.insert(id.to_owned());
-                            }
-                        }
-                        "idle" | "completed" | "failed" | "stopped" | "paused" | "draft" => {
-                            self.missions.remove(id);
-                        }
-                        _ => {}
-                    }
-                }
-            }
             _ => {}
         }
         self.is_active()
@@ -75,7 +51,6 @@ impl WorkTracker {
 
     fn clear(&mut self) {
         self.sessions.clear();
-        self.missions.clear();
     }
 }
 
@@ -86,7 +61,7 @@ struct WakeState {
 }
 
 /// Holds an OS system-sleep assertion (display may still sleep) whenever `--desktop-daemon`
-/// observes active agent sessions or running Missions, releasing it immediately when idle.
+/// observes active agent sessions (including Mission turns), releasing it immediately when idle.
 #[derive(Default)]
 pub struct ActivityWakeLock {
     inner: Mutex<WakeState>,
@@ -95,25 +70,34 @@ pub struct ActivityWakeLock {
 impl ActivityWakeLock {
     pub fn observe_event(&self, kind: &str, data: &Value) {
         let enabled = !cfg!(test) && crate::config::desktop_daemon() && !crate::bench::isolated_opencode();
-        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let active = state.tracker.observe_event(kind, data);
-        if !enabled {
-            state.guard = None;
-            return;
-        }
-        if active {
-            if state.guard.is_none() {
-                state.guard = OsWakeGuard::acquire();
+        let (acquire, dropped_guard) = {
+            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let active = state.tracker.observe_event(kind, data);
+            if !enabled || !active { (false, state.guard.take()) } else { (state.guard.is_none(), None) }
+        };
+        drop(dropped_guard);
+        if acquire && let Some(guard) = OsWakeGuard::acquire() {
+            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let still_active = !cfg!(test)
+                && crate::config::desktop_daemon()
+                && !crate::bench::isolated_opencode()
+                && state.tracker.is_active();
+            if still_active && state.guard.is_none() {
+                state.guard = Some(guard);
+            } else {
+                drop(state);
+                drop(guard);
             }
-        } else {
-            state.guard = None;
         }
     }
 
     pub fn clear_all(&self) {
-        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        state.tracker.clear();
-        state.guard = None;
+        let dropped_guard = {
+            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            state.tracker.clear();
+            state.guard.take()
+        };
+        drop(dropped_guard);
     }
 }
 
@@ -246,24 +230,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn tracker_holds_while_sessions_or_missions_are_busy_and_releases_when_idle() {
+    fn tracker_holds_while_sessions_are_working_and_releases_when_idle() {
         let mut tracker = WorkTracker::default();
         assert!(!tracker.is_active());
 
-        assert!(tracker.observe_event("session.status", &json!({"sessionID": "ses_1", "status": {"type": "busy"}})));
-        assert!(tracker.observe_event("session.status", &json!({"sessionID": "ses_2", "status": {"type": "retry"}})));
-        assert!(tracker.observe_event("session.status", &json!({"sessionID": "ses_1", "status": {"type": "idle"}})));
+        assert!(tracker.observe_event("session.execution.started", &json!({"sessionID": "ses_1"})));
+        assert!(tracker.observe_event("session.retry.scheduled", &json!({"sessionID": "ses_2", "attempt": 1})));
+        assert!(tracker.observe_event("session.execution.succeeded", &json!({"sessionID": "ses_1"})));
         assert!(tracker.is_active(), "ses_2 still retrying");
-        assert!(!tracker.observe_event("session.idle", &json!({"sessionID": "ses_2"})));
+        assert!(!tracker.observe_event("session.execution.failed", &json!({"sessionID": "ses_2"})));
 
-        assert!(tracker.observe_event("session.status", &json!({"sessionID": "ses_3", "status": {"type": "busy"}})));
-        assert!(!tracker.observe_event("session.deleted", &json!({"sessionID": "ses_3"})));
+        assert!(tracker.observe_event("session.compaction.started", &json!({"sessionID": "ses_3"})));
+        assert!(!tracker.observe_event("session.compaction.ended", &json!({"sessionID": "ses_3"})));
 
-        assert!(tracker.observe_event("mission.updated", &json!({"missionId": "msn_1", "status": "running"})));
-        assert!(tracker.is_active());
-        assert!(!tracker.observe_event("mission.updated", &json!({"missionId": "msn_1", "status": "completed"})));
+        assert!(tracker.observe_event("session.step.started", &json!({"sessionID": "ses_4"})));
+        assert!(!tracker.observe_event("session.execution.interrupted", &json!({"sessionID": "ses_4"})));
 
-        assert!(tracker.observe_event("session.status", &json!({"sessionID": "ses_4", "status": {"type": "busy"}})));
+        assert!(tracker.observe_event("session.compaction.started", &json!({"sessionID": "ses_5"})));
+        assert!(!tracker.observe_event("session.compaction.failed", &json!({"sessionID": "ses_5"})));
+
+        assert!(tracker.observe_event("session.execution.started", &json!({"sessionID": "ses_6"})));
+        assert!(!tracker.observe_event("session.deleted", &json!({"sessionID": "ses_6"})));
+
+        assert!(tracker.observe_event("session.execution.started", &json!({"sessionID": "ses_7"})));
         tracker.clear();
         assert!(!tracker.is_active());
     }

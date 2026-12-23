@@ -24,6 +24,7 @@ use std::{
 struct DetachedDaemonHandle {
     data_dir: PathBuf,
     cookie_pair: Option<String>,
+    identity: Option<crate::platform::automation::HostIdentity>,
 }
 
 #[cfg(not(mobile))]
@@ -39,12 +40,38 @@ static SHUTDOWN_DAEMON_ON_EXIT: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN_OVERRIDE_COOKIE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 #[cfg(not(mobile))]
-pub(super) fn record_detached_daemon(data_dir: PathBuf, cookie_pair: Option<String>) {
+pub(super) fn record_detached_daemon(
+    data_dir: PathBuf,
+    cookie_pair: Option<String>,
+    identity: Option<crate::platform::automation::HostIdentity>,
+) {
     if let Ok(mut slot) = detached_daemon_slot().lock() {
         *slot = Some(DetachedDaemonHandle {
             data_dir,
             cookie_pair,
+            identity,
         });
+    }
+}
+
+#[cfg(not(mobile))]
+fn update_detached_session(
+    data_dir: &std::path::Path,
+    url: String,
+    cookie_name: &str,
+    session_id: &str,
+) {
+    let cookie_pair = format!("{cookie_name}={session_id}");
+    let identity = detached_daemon_slot().lock().ok().and_then(|mut slot| {
+        let handle = slot.as_mut()?;
+        if handle.data_dir != data_dir {
+            return None;
+        }
+        handle.cookie_pair = Some(cookie_pair);
+        handle.identity.clone()
+    });
+    if let Some(identity) = identity {
+        crate::platform::automation::http_channel::attach(url, cookie_name, session_id, identity);
     }
 }
 
@@ -128,18 +155,10 @@ pub fn finish() {
             .lock()
             .ok()
             .and_then(|mut slot| slot.take());
-        let (data_dir, cookie) = match handle {
-            Some(h) => (Some(h.data_dir), override_cookie.or(h.cookie_pair)),
-            None => (
-                super::data_profiles::active()
-                    .ok()
-                    .and_then(|p| p.config_file.parent().map(PathBuf::from)),
-                override_cookie,
-            ),
-        };
-        if let Some(dir) = data_dir {
+        if let Some(handle) = handle {
+            let cookie = override_cookie.or(handle.cookie_pair);
             let _ = crate::host::runtime::request_graceful_shutdown_with_cookie(
-                &dir,
+                &handle.data_dir,
                 cookie.as_deref(),
                 std::time::Duration::from_secs(5),
             );
@@ -216,7 +235,15 @@ impl LocalHost {
             let _ = std::thread::Builder::new()
                 .name("codenomad-detached-renew".into())
                 .spawn(move || {
-                    let outcome = crate::host::detached::renew_session(&data_dir);
+                    let (outcome, session) = crate::host::detached::renew_session(&data_dir);
+                    if let Some(session) = session {
+                        update_detached_session(
+                            &data_dir,
+                            session.url,
+                            &session.cookie_name,
+                            &session.session_id,
+                        );
+                    }
                     let _ = reply.send_blocking(outcome);
                 });
             return Some(receiver);
