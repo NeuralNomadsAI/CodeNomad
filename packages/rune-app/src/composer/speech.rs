@@ -35,7 +35,10 @@ use codenomad_client::{
 use guard::{DictationScope, DraftSnapshot};
 use rune_theme_codenomad::composer as theme_composer;
 
-use crate::{State, platform::speech::CaptureHandle};
+use crate::{
+    State,
+    platform::speech::{CaptureHandle, LiveTranscription},
+};
 
 enum CapState {
     Idle,
@@ -63,6 +66,13 @@ struct RecoveredTranscript {
     text: String,
 }
 
+/// Who turns a recording into text.
+enum Engine {
+    Hex,
+    /// The server's transcription service, live while recording when it offers it.
+    Api(Option<LiveTranscription>),
+}
+
 struct PendingTranscription {
     occurrence: Rc<()>,
     scope: DictationScope,
@@ -80,7 +90,7 @@ enum DictationState {
         draft_snapshot: DraftSnapshot,
         started: bool,
         finishing: bool,
-        use_hex: bool,
+        engine: Engine,
         handle: CaptureHandle,
         /// Send was asked: whether with the alternate delivery.
         send: Option<bool>,

@@ -227,6 +227,7 @@ fn part_delete_shows_wait_indicator_on_part_button_only_and_speech_error_opens_d
             configured: true,
             provider: "openai".into(),
             supports_stt: true,
+            supports_live_stt: false,
             supports_tts: true,
             supports_streaming_tts: true,
             base_url: None,

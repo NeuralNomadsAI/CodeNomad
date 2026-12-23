@@ -8,7 +8,7 @@
 - An absent `choice.json` is `Unchosen`: dictation uses the server's transcription service, and the [system's speech input](#system-dictation) when the server has none. An installed Hex with no choice reads as `Api`. `api`, `hex` and `system` are explicit choices, each used as chosen. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
 - `packages/rune-app/src/settings/speech/device.rs` writes `device-speech/choice.json` atomically under `choices.lock` (15-second stale timeout) with optimistic revision checks. Selecting a verified Hex engine writes the choice without rerunning preparation.
 - When the cached route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. On a computer, a read before the first probe finishes yields `PreferenceUnavailable`; a phone reads its file on that first read. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
-- Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read is `api` or absent (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
+- Rune rereads the choice immediately before audio leaves, for the [live transcription](#live-dictation) and again for an upload, and sends dictation audio only if the fresh read is `api` or absent (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
 
 ## Where a late dictation result goes
 
@@ -81,7 +81,7 @@ endpoint untouched.
   - Local Hex dictation: 16 kHz mono S16LE PCM (`HEX_PCM_RATE = 16_000`), bounded to `HEX_MAX_PCM_BYTES = 120 * 16_000 * 2` (120 seconds).
   - Native API dictation requests 8 kHz mono S16LE PCM (`API_PCM_RATE = 8_000`), bounded to `API_MAX_PCM_BYTES` so the encoded WAV fits inside `POST /api/speech/transcribe`'s 1 MiB JSON+base64 envelope (~49 seconds at 8 kHz).
 - Platform capture backends:
-  - **Windows**: `record_pcm16_mono` falls back to 16 kHz if opening the input at 8 kHz fails; Rune writes the actual sample rate into the WAV (`crates/codenomad-host-process/src/audio.rs`, `packages/rune-app/src/platform/speech/capture.rs`).
+  - **Windows**: `record_pcm16_mono` falls back to 16 kHz if opening the input at 8 kHz fails; the capture reports the actual sample rate when it starts and writes it into the WAV (`crates/codenomad-host-process/src/audio.rs`, `packages/rune-app/src/platform/speech/capture.rs`).
   - **macOS and iOS**: native capture in `capture/apple.rs` over the AudioToolbox queues of `core_audio.rs`, with permission checks in `core_audio/permission.rs`, bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Linux**: native capture in `capture/unix.rs` and `capture/unix/native.rs` (`--rune-microphone-worker` subprocess, falling back to `parec`, `pw-record`, or `arecord`), bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`). It requests 250 ms chunks and stops at 480 chunks (nominally 120 seconds) or the capture byte budget. The first chunk can exceed that budget; the transcription client enforces the 1 MiB limit on the serialized request before upload (`crates/codenomad-client/src/speech.rs`).
@@ -117,17 +117,32 @@ The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades)
 | `{"type":"audio-end"}` to finish | `{"type":"final","text":...}`, then close `stopped` |
 | `{"type":"stop"}` or closing the socket, to cancel | close; nothing is committed |
 
-A failure closes the socket with a live voice reason (`unconfigured`, `provider-error`, `limit`, ...). The app keeps its recording and posts it to `/api/speech/transcribe` when the events end before `final` or the client library refuses audio.
+A failure closes the socket with a live voice reason (`unconfigured`, `provider-error`, `limit`, ...).
 
 The provider takes 24 kHz only, so the server resamples from the declared rate. It drops words fed faster than real time, so the server sends 100 ms chunks no faster than they were spoken: audio held while the provider connected delays the text by as much. A dictation takes the gateway's setup, inactivity and message limits and at most 120 seconds of audio. Dictations have their own four slots, one per user or device: a new one ends the previous dictation and leaves calls running.
 
-`POST /api/speech/transcribe` sends every finished recording to the file endpoint with `gpt-transcribe`.
+With a live model, `POST /api/speech/transcribe` sends the recording to the file endpoint with `gpt-transcribe`.
+
+### In the app
+
+[`platform/speech/live_transcription.rs`](../packages/rune-app/src/platform/speech/live_transcription.rs) runs beside the recording of an API dictation when the loaded capabilities report `supportsLiveStt`. It rereads the device's engine choice, opens the socket at the capture's true rate, and streams what [`capture/tail.rs`](../packages/rune-app/src/platform/speech/capture/tail.rs) reads of the recording. `final` is the transcription and follows the usual path to the draft. Cancelling the dictation closes the socket.
+
+The recording stays whole in memory. The app uploads it through `POST /api/speech/transcribe`, without an error of its own, when the live transcription:
+
+- is refused, closes or fails before `final`;
+- cannot take audio, or falls more than the tail's kept audio behind the capture;
+- gives no `final` within 10 seconds of the end of the recording, which covers the server catching up on audio held while the provider connected.
+
+The recording limit is the API one (`API_MAX_PCM_BYTES`), so that the upload can always hold the whole recording.
+
+The browser records WebM with `MediaRecorder`, which this route does not take: it only uploads.
 
 ## Words heard while recording
 
-[`composer/speech/partial.rs`](../packages/rune-app/src/composer/speech/partial.rs) keeps the latest `CaptureEvent::Partial` of the current dictation and shows it on one line above the editor, its start giving way to the latest words. It stays while the recording is transcribed and leaves with the dictation: completion, cancellation or a scope change. It never enters the draft or recovery, and it has no live region, so a screen reader does not talk into the microphone. API dictation has no preview: audio leaves the device only once the recording stops.
+[`composer/speech/partial.rs`](../packages/rune-app/src/composer/speech/partial.rs) keeps the latest `CaptureEvent::Partial` of the current dictation and shows it on one line above the editor, its start giving way to the latest words. It stays while the recording is transcribed and leaves with the dictation: completion, cancellation or a scope change. It never enters the draft or recovery, and it has no live region, so a screen reader does not talk into the microphone. API dictation without [live transcription](#live-dictation) has no preview: audio leaves the device only once the recording stops.
 
 - **Android recognizer**: its partial results, as above.
+- **Live transcription**: the server's partial text, until the recording stops.
 - **Hex**: [`hex/preview.rs`](../packages/rune-app/src/platform/speech/hex/preview.rs) transcribes the last ten seconds of the recording ([`capture/tail.rs`](../packages/rune-app/src/platform/speech/capture/tail.rs)) through `POST /transcriptions`, one request at a time, each after at least one more second of audio. The fixed window bounds the cost of a long recording. A preview may start Hex, and its failure leaves the process running and ends the previews of that recording. The final transcription sends the whole recording.
 - Hex 3.4.0 admits one recording at a time (`429 queue-full` otherwise) and finishes an inference whose caller hung up. `HexService::ask` therefore keeps each request's turn until Hex answers, even once its caller stops waiting. Never send a request to Hex outside it or abort one to make room: the next one is refused, which stops the process. A stop during a preview waits for that window's inference, so a preview answered in more than one second (startup aside) is the last of its recording: the line keeps its words.
 
@@ -291,3 +306,4 @@ Record the OS release/distribution and architecture, engine, input language, and
 Unit test sources:
 - `packages/rune-app/src/platform/speech/mod.rs`, `packages/rune-app/src/platform/speech/hex/mod.rs` and `packages/rune-app/src/settings/speech/device.rs` cover routing, artifact identity and preference writes.
 - `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes; live dictation in `live_tests/dictation.rs`).
+- `packages/rune-app/src/composer/speech_tests/live.rs` covers the app's live transcription and its upload fallback against a socket server.

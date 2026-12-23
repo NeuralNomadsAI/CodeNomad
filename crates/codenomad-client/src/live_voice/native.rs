@@ -65,7 +65,7 @@ pub(super) fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-pub(super) fn accept_key(client_key: &str) -> String {
+pub fn accept_key(client_key: &str) -> String {
     let mut input = Vec::with_capacity(client_key.len() + WS_GUID.len());
     input.extend_from_slice(client_key.as_bytes());
     input.extend_from_slice(WS_GUID);

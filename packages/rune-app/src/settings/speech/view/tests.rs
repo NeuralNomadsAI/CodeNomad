@@ -51,6 +51,7 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             configured: true,
             provider: "openai-compatible".into(),
             supports_stt: true,
+            supports_live_stt: false,
             supports_tts: true,
             supports_streaming_tts: false,
             base_url: None,

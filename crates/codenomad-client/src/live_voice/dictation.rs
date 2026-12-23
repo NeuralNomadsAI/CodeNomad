@@ -1,5 +1,6 @@
 //! Live dictation: the text of what the user says, while they say it. It exists on a server whose
-//! transcription model is `gpt-live-transcribe` ([`available`]).
+//! transcription model is `gpt-live-transcribe`
+//! ([`SpeechCapabilities::supports_live_stt`](crate::settings::speech::SpeechCapabilities)).
 //!
 //! The app keeps its recording and sends it to [`crate::speech::transcribe_audio`] when
 //! [`Dictation::push`] or [`Dictation::finish`] returns `false`, or when the events end before
@@ -145,16 +146,4 @@ pub fn open(backend: &Backend, start: &DictationStart, wake: Wake) -> Dictation 
         close_fn: None,
     };
     started(dictation, start)
-}
-
-/// Whether this server transcribes live. An older server does not say, so it does not.
-pub async fn available(backend: &Backend) -> bool {
-    let url = format!("{}api/speech/capabilities", backend.base);
-    let Ok(response) = backend.client.get(url).send().await else {
-        return false;
-    };
-    response.status().is_success()
-        && crate::backend::read_json(response)
-            .await
-            .is_ok_and(|value| value.get("supportsLiveStt") == Some(&Value::Bool(true)))
 }

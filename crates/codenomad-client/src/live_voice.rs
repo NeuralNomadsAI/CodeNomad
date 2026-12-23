@@ -10,6 +10,10 @@ mod tests;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub use native::accept_key;
+
 pub use protocol::{
     LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS, LIVE_VOICE_MAX_CALLS, LIVE_VOICE_OUTPUT_RATE,
     LIVE_VOICE_PATH, LIVE_VOICE_PROVIDER_BYTES, LiveVoiceClientMessage, LiveVoiceCloseReason,
