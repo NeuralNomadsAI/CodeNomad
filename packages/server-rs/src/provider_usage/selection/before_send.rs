@@ -20,8 +20,18 @@ use crate::{
     App, Error, Shared, auth::Principal, error, shared::now_ms, worktrees::ownership::resolve_session_directory,
 };
 
-/// Every account is full; the earliest reset one of them announces.
-pub(in crate::provider_usage) struct AllFull(pub Option<u64>);
+/// What the choice found. Only the restart at a reset reads it.
+pub(in crate::provider_usage) enum Checked {
+    /// An account can serve, or the active one cannot be read: the plugin reads nothing at its time
+    /// and goes ahead, so a restart does too.
+    Ready,
+    /// Every account is full; the earliest reset one of them announces, else one that has just passed.
+    AllFull(Option<u64>),
+    /// Auto-select is off, or nothing here can take the turn over.
+    GivenUp,
+    /// Busy, changed or unreadable from OpenCode: the same check may answer later.
+    Later,
+}
 
 fn selection_failed() -> Error {
     error(Status::BAD_GATEWAY, "PROVIDER_ACCOUNT_SELECTION_FAILED")
@@ -144,14 +154,16 @@ pub(in crate::provider_usage) async fn before_restart(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
     session_id: &str,
-) -> Result<Option<AllFull>, Error> {
+) -> Checked {
     let service = &app.provider_usage.accounts;
     let dispatched = AtomicBool::new(false);
     let state = service.connection_state(endpoint);
     let _foreground = state.foreground();
     let work = switch_unprompted(app, endpoint, session_id, Age::New, &dispatched);
-    // A check that runs out of time leaves the restart to find out.
-    tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or(Ok(None))
+    match tokio::time::timeout(service.preflight_timeout, work).await {
+        Ok(Ok(checked)) => checked,
+        _ => Checked::Later,
+    }
 }
 
 /// `switch_session` for a check no caller waits on, such as one from the event stream.
@@ -161,7 +173,7 @@ async fn switch_unprompted(
     session_id: &str,
     age: Age,
     dispatched: &AtomicBool,
-) -> Result<Option<AllFull>, Error> {
+) -> Result<Checked, Error> {
     let validate = |directory: String| async move { resolve_session_directory(app, &directory).await.is_some() };
     let live = || {
         if !app.native.current(endpoint) {
@@ -183,7 +195,7 @@ async fn switch_session<F, Fut>(
     validate: F,
     live: impl Fn() -> Result<(), Error>,
     dispatched: &AtomicBool,
-) -> Result<Option<AllFull>, Error>
+) -> Result<Checked, Error>
 where
     F: Fn(String) -> Fut,
     Fut: Future<Output = bool>,
@@ -197,42 +209,48 @@ where
         (inner.epoch, inner.manual)
     };
     let policy_revision = service.policy_revision();
-    if !service.any_enabled(app) || manual > 0 {
-        return Ok(None);
+    if !service.any_enabled(app) {
+        return Ok(Checked::GivenUp);
     }
-    let Ok(session) = native_session(app, endpoint, session_id).await else { return Ok(None) };
-    let Some(provider_id) = session["model"]["providerID"].as_str() else { return Ok(None) };
-    let Some(model_id) = session["model"]["id"].as_str() else { return Ok(None) };
+    if manual > 0 {
+        return Ok(Checked::Later);
+    }
+    let Ok(session) = native_session(app, endpoint, session_id).await else { return Ok(Checked::Later) };
+    let Some(provider_id) = session["model"]["providerID"].as_str() else { return Ok(Checked::GivenUp) };
+    let Some(model_id) = session["model"]["id"].as_str() else { return Ok(Checked::GivenUp) };
     if session["location"].get("workspaceID").is_some() {
-        return Ok(None);
+        return Ok(Checked::GivenUp);
     }
-    let Some(directory) = session["location"]["directory"].as_str() else { return Ok(None) };
+    let Some(directory) = session["location"]["directory"].as_str() else { return Ok(Checked::GivenUp) };
     if !validate(directory.to_owned()).await {
-        return Ok(None);
+        return Ok(Checked::Later);
     }
-    let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await else { return Ok(None) };
-    let Some(spec) = adapter_for_provider(&provider) else { return Ok(None) };
+    let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await else { return Ok(Checked::Later) };
+    let Some(spec) = adapter_for_provider(&provider) else { return Ok(Checked::GivenUp) };
     if !service.is_enabled(app, spec.integration_id) {
-        return Ok(None);
+        return Ok(Checked::GivenUp);
     }
     let integration_id = spec.integration_id;
-    let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await else { return Ok(None) };
-    let Some(connections) = integration["connections"].as_array() else { return Ok(None) };
-    let Some(selected) = connections.first() else { return Ok(None) };
-    let Some(selected_id) = selected["id"].as_str() else { return Ok(None) };
+    let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await else {
+        return Ok(Checked::Later);
+    };
+    let Some(connections) = integration["connections"].as_array() else { return Ok(Checked::Later) };
+    let Some(selected) = connections.first() else { return Ok(Checked::GivenUp) };
+    let Some(selected_id) = selected["id"].as_str() else { return Ok(Checked::GivenUp) };
     if selected["type"] != "credential"
         || !selected["method"].as_str().is_some_and(|m| accepts_method(spec, m))
         || selected["status"]["status"] == "needs_auth"
     {
-        return Ok(None);
+        return Ok(Checked::GivenUp);
     }
-    let Ok(entries) = native_credentials(app, endpoint).await else { return Ok(None) };
+    let Ok(entries) = native_credentials(app, endpoint).await else { return Ok(Checked::Later) };
     let Some(current_entry) =
         entries.iter().find(|e| e["integrationID"] == integration_id && e["id"] == selected_id && e["active"] == true)
     else {
-        return Ok(None);
+        return Ok(Checked::Later);
     };
-    let Some(current) = build_credential(spec, current_entry, now_ms()) else { return Ok(None) };
+    // Such as an expired token, which OpenCode renews with the request.
+    let Some(current) = build_credential(spec, current_entry, now_ms()) else { return Ok(Checked::Ready) };
     let current_scope = current.quota_scope(Some(model_id));
     let margin = state.margin(provider_id);
     let read = credential_quota(&app.provider_usage, &current, http, Some(model_id), age).await.reconcile(
@@ -263,25 +281,31 @@ where
         dispatched,
     };
     if rotation.fenced() {
-        return Ok(None);
+        return Ok(Checked::Later);
     }
     let (marked, held) = {
         let mut inner = state.inner.lock().unwrap();
         let marked = inner.marks.has(integration_id, selected_id, &current_scope, now_ms());
         (marked, inner.holds(integration_id, selected_id, read, margin))
     };
-    let Some(why) = leave(read, marked, held, margin) else { return Ok(None) };
+    let Some(why) = leave(read, marked, held, margin) else { return Ok(Checked::Ready) };
     // A send leaves only a spent account: the margin is for step ends, which nothing waits on.
     if why == Leave::Spare && age == Age::New {
-        return Ok(None);
+        return Ok(Checked::Ready);
     }
-    let ahead = |reset: &u64| *reset > now_ms();
-    let mut soonest = read.reset_at.filter(ahead);
-    let skipped = |reset: Option<u64>| soonest = soonest.into_iter().chain(reset.filter(ahead)).min();
-    let Ok(picked) = rotation.pick(why, age == Age::Recent, skipped).await else { return Ok(None) };
-    let Some(candidate) = picked else { return Ok((why == Leave::Spent).then_some(AllFull(soonest))) };
+    let (mut soonest, mut passed) = (None, None);
+    let mut skipped = |reset: Option<u64>| match reset {
+        Some(reset) if reset > now_ms() => soonest = Some(soonest.map_or(reset, |other: u64| other.min(reset))),
+        _ => passed = passed.or(reset),
+    };
+    skipped(read.reset_at);
+    let Ok(picked) = rotation.pick(why, age == Age::Recent, skipped).await else { return Ok(Checked::Later) };
+    let Some(candidate) = picked else {
+        return Ok(if why == Leave::Spent { Checked::AllFull(soonest.or(passed)) } else { Checked::Ready });
+    };
     match rotation.activate(candidate, validate, live).await? {
         Activation::Unconfirmed => Err(selection_failed()),
-        Activation::Done | Activation::Abandoned => Ok(None),
+        Activation::Done => Ok(Checked::Ready),
+        Activation::Abandoned => Ok(Checked::Later),
     }
 }

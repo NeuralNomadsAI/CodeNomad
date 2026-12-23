@@ -88,8 +88,8 @@ impl ConnectionInner {
 
     /// Any switch this service did not ask for is the user's, or another client's, which counts the same.
     fn switch_reported(&mut self, integration_id: &str, id: &str) -> bool {
-        if self.requested.get(integration_id).is_some_and(|requested| requested == id) {
-            self.requested.remove(integration_id);
+        // Any report ends the request: left behind, it would pass a later choice off as ours.
+        if self.requested.remove(integration_id).is_some_and(|requested| requested == id) {
             return false;
         }
         self.held.insert(integration_id.to_owned(), id.to_owned());
@@ -290,11 +290,13 @@ impl AccountService {
     /// Attribution reads and step checks run off the event stream.
     pub(crate) fn observe_event(&self, app: &Shared, endpoint: &Arc<Endpoint>, event: &Value) {
         let Some(kind) = event["type"].as_str() else { return };
-        // A conversation that runs again, is stopped or is gone no longer waits for a reset.
-        if matches!(kind, "session.execution.started" | "session.execution.interrupted" | "session.deleted")
-            && let Some(session_id) = event["data"]["sessionID"].as_str()
+        // A conversation that runs again, is stopped, archived or gone is not restarted at a reset.
+        if matches!(
+            kind,
+            "session.execution.started" | "session.execution.interrupted" | "session.archived" | "session.deleted"
+        ) && let Some(session_id) = event["data"]["sessionID"].as_str()
         {
-            app.provider_usage.waits.forget(&app.data, session_id);
+            app.provider_usage.waits.forget(session_id);
         }
         if !matches!(
             kind,
@@ -342,12 +344,15 @@ impl AccountService {
                 let mut inner = state.inner.lock().unwrap();
                 let chosen = match &cred {
                     Some(Some(id)) => inner.switch_reported(integration_id, id),
-                    _ => false,
+                    _ => {
+                        inner.requested.remove(integration_id);
+                        false
+                    }
                 };
                 inner.marks.switched(integration_id, created, cred);
                 drop(inner);
                 if chosen {
-                    app.provider_usage.waits.forget_integration(&app.data, integration_id);
+                    app.provider_usage.waits.forget_integration(integration_id);
                 }
             }
             return;

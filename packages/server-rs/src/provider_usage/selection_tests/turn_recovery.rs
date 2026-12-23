@@ -81,7 +81,7 @@ async fn all_full(event_id: &str) -> (TestHarness, Wait) {
     let failure = json!({"sessionID": SESSION, "error": {"type": "provider.quota", "status": 429}});
     event(&h, event_id, "session.execution.failed", failure);
     settled(&h).await;
-    let wait = h.app.provider_usage.waits.get(&h.app.data, SESSION).expect("no wait");
+    let wait = h.app.provider_usage.waits.get(SESSION).expect("no wait");
     (h, wait)
 }
 
@@ -97,8 +97,7 @@ async fn every_account_full_restarts_once_at_the_reset_and_not_before() {
     assert!(wait.at > before + 3_600_000 && wait.at < now_ms() + 3_600_000 + 45_000, "{}", wait.at - before);
     assert_eq!(sent(&h), 0);
     meter(&h, "one", 5.0);
-    // The server restarts: the file is all that is left.
-    h.app.provider_usage.waits.reload();
+    h.app.provider_usage.waits.restart_server(&h.app.data);
     h.app.provider_usage.waits.wake(&h.app, wait.at - 1).await;
     assert_eq!(sent(&h), 0);
     h.app.provider_usage.waits.wake(&h.app, wait.at).await;
@@ -126,7 +125,7 @@ async fn accounts_still_full_at_the_reset_wait_for_the_next_one() {
     }
     h.app.provider_usage.waits.wake(&h.app, wait.at).await;
     assert_eq!(sent(&h), 0);
-    assert!(h.app.provider_usage.waits.get(&h.app.data, SESSION).unwrap().at > later);
+    assert!(h.app.provider_usage.waits.get(SESSION).unwrap().at > later);
 }
 
 #[tokio::test]
@@ -134,10 +133,93 @@ async fn a_conversation_that_moves_or_an_account_the_user_picks_ends_the_wait() 
     for (kind, data) in [
         ("session.execution.started", json!({"sessionID": SESSION})),
         ("session.deleted", json!({"sessionID": SESSION})),
+        ("session.archived", json!({"sessionID": SESSION})),
         ("credential.switched", json!({"integrationID": "openai", "credentialID": "two"})),
     ] {
         let (h, _) = all_full("evt_end").await;
         event(&h, "evt_next", kind, data);
-        assert_eq!(h.app.provider_usage.waits.get(&h.app.data, SESSION), None, "{kind}");
+        assert_eq!(h.app.provider_usage.waits.get(SESSION), None, "{kind}");
+    }
+}
+
+/// Only an account that is ready takes the one restart.
+#[tokio::test]
+async fn at_the_hour_a_busy_choice_is_tried_again_and_auto_select_off_gives_up() {
+    let (h, wait) = all_full("evt_busy").await;
+    meter(&h, "one", 5.0);
+    // The user is choosing an account.
+    let choosing = h.app.provider_usage.accounts.manual_fence(&h.endpoint).await;
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    let put_off = h.app.provider_usage.waits.get(SESSION).unwrap();
+    assert_eq!((put_off.at, put_off.due, sent(&h)), (wait.at + 60_000, wait.due, 0));
+    drop(choosing);
+    h.app.provider_usage.waits.wake(&h.app, put_off.at).await;
+    assert_eq!(sent(&h), 1);
+
+    let (h, wait) = all_full("evt_off").await;
+    let off = json!({"autoSelect": {"openai": false}});
+    crate::settings::patch_owner(&h.app, crate::settings::Kind::Config, "providerAccounts", off)
+        .map_err(|e| e.message())
+        .unwrap();
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0));
+}
+
+/// The plugin reads nothing at its time and goes ahead.
+#[tokio::test]
+async fn an_unreadable_quota_at_the_hour_restarts_the_turn() {
+    let h = accounts([100.0, 100.0, 100.0]).await;
+    h.app.inner.lock().unwrap().workspaces.clear();
+    h.state.lock().unwrap().quota_responses.clear();
+    let at = now_ms();
+    let [integration, provider, model] = ["openai", "openai", "model-1"].map(str::to_owned);
+    let waits = &h.app.provider_usage.waits;
+    waits.set(SESSION, Wait { at, due: at, integration, provider, model }, waits.mark());
+    waits.wake(&h.app, at).await;
+    assert_eq!(sent(&h), 1);
+}
+
+#[tokio::test]
+async fn a_reset_passed_while_reading_is_tried_again_shortly() {
+    let (h, wait) = all_full("evt_passed").await;
+    // Still ahead for the reading, behind the hour the server woke at.
+    for id in ["one", "two", "three"] {
+        let payload = codex_usage_payload(100.0, 1_800_000);
+        h.state.lock().unwrap().quota_responses.insert(format!("acct-{id}"), (200, payload));
+    }
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    assert_eq!(h.app.provider_usage.waits.get(SESSION).unwrap().at, wait.at + 60_000);
+    assert_eq!(sent(&h), 0);
+}
+
+#[tokio::test]
+async fn an_unreachable_opencode_is_tried_again_for_26_hours() {
+    let (h, wait) = all_full("evt_down").await;
+    h.state.lock().unwrap().fail_native = true;
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    assert_eq!(h.app.provider_usage.waits.get(SESSION).unwrap().at, wait.at + 60_000);
+    h.app.provider_usage.waits.wake(&h.app, wait.due + 26 * 3_600_000 + 1).await;
+    assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0));
+}
+
+#[tokio::test]
+async fn what_arrives_while_the_refusal_is_handled_cancels_the_restart() {
+    let full = [100.0; 3];
+    for (used, kind, data) in [
+        (full, "session.execution.interrupted", json!({"sessionID": SESSION})),
+        (full, "session.archived", json!({"sessionID": SESSION})),
+        (full, "session.deleted", json!({"sessionID": SESSION})),
+        (full, "credential.switched", json!({"integrationID": "openai", "credentialID": "two"})),
+        // Another account takes over at once: the restart is stopped on its way out.
+        ([100.0, 20.0, 20.0], "session.execution.interrupted", json!({"sessionID": SESSION})),
+    ] {
+        let h = accounts(used).await;
+        h.app.inner.lock().unwrap().workspaces.clear();
+        let failure = json!({"sessionID": SESSION, "error": {"type": "provider.quota", "status": 429}});
+        // The test's one thread takes both events before the refusal is looked at.
+        event(&h, "evt_refused", "session.execution.failed", failure);
+        event(&h, "evt_then", kind, data);
+        settled(&h).await;
+        assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0), "{kind}");
     }
 }
