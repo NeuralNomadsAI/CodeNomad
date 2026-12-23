@@ -217,6 +217,30 @@ pub fn notice_action_slot(key: &'static str, content: El, action: El) -> El {
     )
 }
 
+/// The words heard so far by a running dictation, on one line whose start gives way to the
+/// latest of them.
+pub fn dictation_heard(words: &str) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .key("composer-dictation-heard")
+        .w_full()
+        .min_w(0.0)
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Xs).px())
+        .child(
+            text(words)
+                .font(TextStyle::new(
+                    t.number("font-size-sm").px(),
+                    t.number("font-weight-regular").px(),
+                ))
+                .color(t.color("text-muted"))
+                .dir(rune::Direction::Auto)
+                .truncate_head()
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
 /// Terse dictation recovery banner matching Legacy `DictationNotice.tsx` (`.composer-notice`):
 /// inset surface, 1px base border, 3px warning left accent, status label, bounded preview,
 /// and Insert / Discard actions.

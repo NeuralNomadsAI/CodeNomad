@@ -202,6 +202,7 @@ pub fn view(
         body = body.child(section);
     }
     let composer_body = body
+        .children(super::speech::heard_line(s))
         .child(theme_composer::editor_slot_focusable(
             editor,
             s.draft.focused,

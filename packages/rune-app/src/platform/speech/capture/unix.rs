@@ -2,7 +2,7 @@
 mod native;
 
 use super::{
-    CaptureError, CaptureHandle,
+    CaptureError, CaptureHandle, Tail,
     pcm::{self, Mode, Pcm},
 };
 use codenomad_client::Wake;
@@ -57,11 +57,12 @@ fn native_supported() -> bool {
 pub(super) fn start(
     rate: u32,
     max_audio_bytes: usize,
+    tail: Tail,
     wake: Wake,
 ) -> Result<CaptureHandle, CaptureError> {
     let rate = pcm::capture_rate(rate);
     pcm::spawn(wake, move |control, started| {
-        let mut pcm = Pcm::new(rate, max_audio_bytes);
+        let mut pcm = Pcm::new(rate, max_audio_bytes).tailed(tail);
         if control() != Mode::Record || pcm.full() {
             return Err(CaptureError::Empty);
         }

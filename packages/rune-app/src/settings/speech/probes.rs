@@ -179,7 +179,8 @@ impl Speech {
                                 break;
                             }
                             // The input test records audio: nothing recognizes it here.
-                            platform::speech::CaptureEvent::Heard(_) => {}
+                            platform::speech::CaptureEvent::Heard(_)
+                            | platform::speech::CaptureEvent::Partial(_) => {}
                         }
                     }
                     Err(codenomad_client::TryRecvError::Empty) => break,

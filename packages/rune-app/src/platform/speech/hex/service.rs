@@ -93,11 +93,12 @@ impl Drop for RunningInstance {
     }
 }
 
-struct StartGuard {
+/// Returns a one-token channel's token.
+struct TokenGuard {
     tx: codenomad_client::Sender<()>,
 }
 
-impl Drop for StartGuard {
+impl Drop for TokenGuard {
     fn drop(&mut self) {
         let _ = self.tx.try_send(());
     }
@@ -140,17 +141,23 @@ pub(super) struct HexService {
     generation: Arc<AtomicU64>,
     start_tx: codenomad_client::Sender<()>,
     start_rx: codenomad_client::Receiver<()>,
+    turn_tx: codenomad_client::Sender<()>,
+    turn_rx: codenomad_client::Receiver<()>,
 }
 
 impl Default for HexService {
     fn default() -> Self {
         let (start_tx, start_rx) = codenomad_client::bounded(1);
         let _ = start_tx.try_send(());
+        let (turn_tx, turn_rx) = codenomad_client::bounded(1);
+        let _ = turn_tx.try_send(());
         Self {
             state: Arc::new(Mutex::new(ServiceState::default())),
             generation: Arc::new(AtomicU64::new(0)),
             start_tx,
             start_rx,
+            turn_tx,
+            turn_rx,
         }
     }
 }
@@ -271,6 +278,82 @@ impl HexService {
             return Err(HexError::Failed);
         }
         let _active = self.enter_request();
+        let (generation, endpoint) = self.endpoint(installation, cancelled).await?;
+        let result = self.ask(endpoint, wav, cancelled, || true).await;
+        match result {
+            Ok(transcript) => {
+                if let Some(inst) = self.state.lock().unwrap().instance.as_mut()
+                    && inst.generation == generation
+                {
+                    inst.idle_until = Instant::now() + IDLE_TIMEOUT;
+                }
+                Ok(transcript)
+            }
+            Err(HexError::Cancelled) => Err(HexError::Cancelled),
+            Err(err) => {
+                self.stop_if_generation(generation);
+                Err(err)
+            }
+        }
+    }
+
+    /// The words of a recording still being made, and how long Hex took for them, startup aside.
+    /// It starts Hex as the final transcription would, its failure leaves the process running,
+    /// and it gives up a turn that comes once `wanted` is false.
+    pub(super) async fn preview(
+        &self,
+        installation: HexInstallation,
+        wav: Vec<u8>,
+        wanted: impl Fn() -> bool,
+    ) -> Result<(String, Duration), HexError> {
+        let _active = self.enter_request();
+        // The startup outlives the recording: the final transcription needs the same process.
+        let (_keep, never) = codenomad_client::bounded(1);
+        let (_, endpoint) = self.endpoint(installation, &never).await?;
+        let asked = Instant::now();
+        let words = self.ask(endpoint, wav, &never, wanted).await?;
+        Ok((words, asked.elapsed()))
+    }
+
+    /// Hex takes one recording at a time and finishes it even when its caller hangs up: the
+    /// request runs on its own task and keeps the turn until Hex answers. `cancelled` ends only
+    /// the wait.
+    async fn ask(
+        &self,
+        endpoint: Endpoint,
+        wav: Vec<u8>,
+        cancelled: &codenomad_client::Receiver<()>,
+        wanted: impl Fn() -> bool,
+    ) -> Result<String, HexError> {
+        let Some(Ok(())) =
+            super::super::cancellable_or_shutdown(cancelled, self.turn_rx.recv()).await
+        else {
+            return Err(HexError::Cancelled);
+        };
+        let turn = TokenGuard {
+            tx: self.turn_tx.clone(),
+        };
+        if !wanted() {
+            return Err(HexError::Cancelled);
+        }
+        let active = self.enter_request();
+        let request = tokio::spawn(async move {
+            let _held = (turn, active);
+            let (_keep, never) = codenomad_client::bounded(1);
+            endpoint.transcribe(wav, TRANSCRIBE_TIMEOUT, &never).await
+        });
+        match super::super::cancellable_or_shutdown(cancelled, request).await {
+            None => Err(HexError::Cancelled),
+            Some(answer) => answer.unwrap_or(Err(HexError::Failed)),
+        }
+    }
+
+    /// The running Hex for `installation`, started if needed.
+    async fn endpoint(
+        &self,
+        installation: HexInstallation,
+        cancelled: &codenomad_client::Receiver<()>,
+    ) -> Result<(u64, Endpoint), HexError> {
         let snapshot =
             Snapshot::read(&installation.directories, &installation.files).map_err(|_| {
                 self.generation.fetch_add(1, Ordering::AcqRel);
@@ -288,7 +371,7 @@ impl HexService {
             else {
                 return Err(HexError::Cancelled);
             };
-            let _start_guard = StartGuard {
+            let _start_guard = TokenGuard {
                 tx: self.start_tx.clone(),
             };
             if let Some(hit) = self.lookup_cached(&installation.key) {
@@ -322,25 +405,7 @@ impl HexService {
             self.stop_if_generation(generation);
             return Err(HexError::Unavailable);
         }
-
-        let result = endpoint
-            .transcribe(wav, TRANSCRIBE_TIMEOUT, cancelled)
-            .await;
-        match result {
-            Ok(transcript) => {
-                if let Some(inst) = self.state.lock().unwrap().instance.as_mut()
-                    && inst.generation == generation
-                {
-                    inst.idle_until = Instant::now() + IDLE_TIMEOUT;
-                }
-                Ok(transcript)
-            }
-            Err(HexError::Cancelled) => Err(HexError::Cancelled),
-            Err(err) => {
-                self.stop_if_generation(generation);
-                Err(err)
-            }
-        }
+        Ok((generation, endpoint))
     }
 
     async fn start_and_warm(
@@ -555,6 +620,100 @@ mod tests {
             endpoint,
             idle_until: Instant::now() + IDLE_TIMEOUT,
         }
+    }
+
+    /// Answers each recording with a 500 once `release` sends, reporting its arrival.
+    fn failing_hex(
+        arrived: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    ) -> Endpoint {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = arrived.send(());
+                let _ = release.recv();
+                let _ = std::io::Write::write_all(
+                    &mut stream,
+                    b"HTTP/1.1 500 Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let token = format!("hex_{}", "a".repeat(64));
+        let ready = format!(
+            r#"{{"type":"ready","apiVersion":"2","pid":1,"url":"http://127.0.0.1:{port}","token":"{token}"}}"#
+        );
+        Endpoint::from_ready(ready.as_bytes(), 1, "parakeet_v3").unwrap()
+    }
+
+    #[test]
+    fn a_failed_preview_keeps_hex_running_and_a_cancelled_caller_keeps_the_turn() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(failed_preview_then_cancelled_caller());
+    }
+
+    async fn failed_preview_then_cancelled_caller() {
+        let (arrived_tx, arrived) = std::sync::mpsc::channel();
+        let (release, release_rx) = std::sync::mpsc::channel();
+        let svc = Arc::new(HexService::default());
+        svc.generation.store(1, Ordering::Release);
+        let mut instance = fixture_running_instance(1);
+        instance.endpoint = failing_hex(arrived_tx, release_rx);
+        svc.state.lock().unwrap().instance = Some(instance);
+        let installation = HexInstallation {
+            executable: PathBuf::from("unused"),
+            support: PathBuf::from("unused"),
+            key: "plan-1".into(),
+            version: "1".into(),
+            model: "parakeet_v3".into(),
+            files: Vec::new(),
+            directories: Vec::new(),
+            verified_artifacts: Vec::new(),
+            #[cfg(target_os = "macos")]
+            mac_app: None,
+            args_override: None,
+        };
+
+        release.send(()).unwrap();
+        let failed = svc.preview(installation, vec![0; 46], || true).await;
+        assert_eq!(failed, Err(HexError::Failed));
+        assert!(svc.state.lock().unwrap().instance.is_some());
+        arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // The caller gives up while Hex still computes: the next recording waits its turn.
+        let endpoint = svc
+            .state
+            .lock()
+            .unwrap()
+            .instance
+            .as_ref()
+            .unwrap()
+            .endpoint
+            .clone();
+        let (cancel, cancelled) = codenomad_client::bounded::<()>(1);
+        let first = tokio::spawn({
+            let (svc, endpoint) = (svc.clone(), endpoint.clone());
+            async move { svc.ask(endpoint, vec![0; 46], &cancelled, || true).await }
+        });
+        arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+        cancel.close();
+        assert_eq!(first.await.unwrap(), Err(HexError::Cancelled));
+        let second = tokio::spawn({
+            let svc = svc.clone();
+            async move {
+                let (_keep, never) = codenomad_client::bounded(1);
+                svc.ask(endpoint, vec![0; 46], &never, || true).await
+            }
+        });
+        assert!(arrived.recv_timeout(Duration::from_millis(200)).is_err());
+        release.send(()).unwrap();
+        arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(second.await.unwrap(), Err(HexError::Failed));
     }
 
     #[test]
