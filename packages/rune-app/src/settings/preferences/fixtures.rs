@@ -75,6 +75,11 @@ impl Preferences {
     }
 
     #[cfg(test)]
+    pub(in crate::settings) fn fixture_refreshing(&self) -> bool {
+        self.config.refreshing() || self.state.refreshing()
+    }
+
+    #[cfg(test)]
     pub(in crate::settings) fn fixture_state(&mut self, value: Value) {
         self.state.snapshot = Some(value);
         self.revision += 1;

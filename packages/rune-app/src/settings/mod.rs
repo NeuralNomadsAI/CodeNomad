@@ -120,7 +120,7 @@ pub(crate) use fixtures::preferences_requested;
 #[cfg(test)]
 pub(crate) use fixtures::{
     fixture_appearance, fixture_backend, fixture_config_doc, fixture_message_usage,
-    fixture_settings, fixture_shortcuts, fixture_state, has_window,
+    fixture_refreshing, fixture_settings, fixture_shortcuts, fixture_state, has_window,
 };
 pub(crate) use poll::poll;
 #[cfg(any(target_arch = "wasm32", mobile))]

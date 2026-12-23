@@ -15,7 +15,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const RESIDENT_ROWS: usize = 2048;
@@ -365,6 +365,17 @@ fn co10_micro_benchmark_typing_and_scroll_breakdown() {
     rt.pointer_up(cx, cy);
     rt.frame(0.016);
     assert!(rt.state.draft.focused, "composer must be focused");
+
+    // The unreachable backend fails the startup reads in wall-clock time. Each failure is a
+    // legitimate commit, so let them all land before counting the ones typing causes.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while crate::settings::fixture_refreshing(&rt.state)
+        || crate::shell::direct::fixture_loading(&rt.state)
+    {
+        assert!(Instant::now() < deadline, "startup reads must settle");
+        std::thread::sleep(Duration::from_millis(10));
+        rt.frame(0.016);
+    }
 
     // Scenario A: 30 keystrokes while idle (no incoming streaming deltas).
     let initial_draft_len = rt.state.draft.text.len();
