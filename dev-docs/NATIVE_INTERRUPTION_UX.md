@@ -597,7 +597,8 @@ Child-copy verification checks the immediate parent or direct fork source;
 a fork also requires that source untouched since the copy. Verification needs
 neither Git nor an open project (the folder is then proven under the server's
 root). The conversation's project must be the one OpenCode gives its folder,
-except `"global"`, which the folder alone places.
+except `"global"`, which the folder alone places; a `"global"` copy is verified
+only in its source's folder.
 Verified copies in children or unowned forks permit additive deny refreshes
 while preserving the stored rules. A new child of an existing subagent can
 therefore inherit that subagent's rules after the root's mode has changed

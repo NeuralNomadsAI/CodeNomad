@@ -55,9 +55,17 @@ impl Place {
             Some(workspace) => worktrees::ownership::resolve(app, workspace, dir).await?,
             None => worktrees::ownership::resolve_standalone_checked(app, dir, true).await.ok()??,
         };
-        // "global" names no project in particular: only the folder places such a conversation.
-        if project != "global" && location_project(app, endpoint, dir, Duration::from_secs(5)).await.ok()? != project {
-            return None;
+        // The inventory answers for an open Git project. For a folder without Git or a closed project OpenCode
+        // says which project the folder has; "global" names none in particular, so only the folder places it.
+        let listed = match workspace {
+            Some(workspace) => worktrees::native_project(app, workspace, project).await.ok()?,
+            None => false,
+        };
+        if !listed {
+            let native = location_project(app, endpoint, dir, Duration::from_secs(5)).await.ok()?;
+            if project != "global" && native != project {
+                return None;
+            }
         }
         let own = |path: PathBuf| fs_util::host_identity(&path).ok().map(|identity| (path, identity));
         let checkout = fence::identity(&owned.checkout);
@@ -65,6 +73,11 @@ impl Place {
         // The conversation's own spelling, which OpenCode was asked with, must keep leading to the proven folder.
         let asked = (PathBuf::from(dir), folder.1.clone());
         Some(Self { paths: [asked, folder, own(owned.checkout)?], checkout })
+    }
+
+    /// The identity of the conversation's proven folder.
+    fn folder(&self) -> &str {
+        &self.paths[1].1
     }
 
     fn current(&self) -> bool {
@@ -116,6 +129,10 @@ async fn observe(
         Some(place)
     };
     let source_place = source_place.as_ref().unwrap_or(&child_place);
+    // Unrelated folders share "global": a copy elsewhere would take on rules that are not its source's.
+    if child["projectID"] == "global" && child_place.folder() != source_place.folder() {
+        return Ok(false);
+    }
     // Locked only now: proving folders must not hold up a mode change or a send.
     let (one, two) = if id < from { (id, from) } else { (from, id) };
     let _locks = (session_lock(one).await, session_lock(two).await);

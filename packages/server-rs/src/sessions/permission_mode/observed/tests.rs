@@ -17,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 
 struct FakeNative {
     workspace_root: String,
+    /// The project OpenCode gives the asked folder.
+    project: &'static str,
     sessions: HashMap<String, Value>,
     config_entries: Vec<Value>,
     get_counts: HashMap<String, usize>,
@@ -48,14 +50,14 @@ async fn spawn_native(state: Arc<Mutex<FakeNative>>) -> (std::net::SocketAddr, t
                 if let Some((link, target)) = g.retarget.take() {
                     point(&link, &target);
                 }
+                // Like OpenCode, the echo carries no trailing separator.
                 let dir = q
                     .get("location[directory]")
                     .filter(|s| !s.is_empty())
-                    .cloned()
-                    .unwrap_or_else(|| g.workspace_root.clone());
+                    .map_or_else(|| g.workspace_root.clone(), |s| s.trim_end_matches(std::path::MAIN_SEPARATOR).into());
                 Json(json!({
                     "directory": dir,
-                    "project": { "id": "prj_perm", "directory": g.workspace_root, "canonical": g.workspace_root }
+                    "project": { "id": g.project, "directory": g.workspace_root, "canonical": g.workspace_root }
                 }))
             }),
         )
@@ -199,6 +201,7 @@ fn supervised_parent(dir: &str, updated: u64) -> (Value, Arc<Mutex<FakeNative>>)
     parent["time"]["updated"] = json!(updated);
     let native = Arc::new(Mutex::new(FakeNative {
         workspace_root: dir.to_owned(),
+        project: "prj_perm",
         sessions: HashMap::from([("ses_parent".into(), parent.clone())]),
         config_entries: vec![json!({
             "type": "document",
@@ -280,24 +283,31 @@ async fn a_fork_made_with_its_project_closed_can_be_switched_to_autonomous() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A folder without Git is an ordinary project; a "global" conversation is placed by its folder alone.
+/// A folder without Git is an ordinary project. A conversation still filed as "global" is placed by its folder,
+/// even once the folder has its own project. OpenCode's echo of the folder can spell it differently.
 #[tokio::test]
 async fn a_fork_in_a_folder_without_git_is_recorded() {
     let _git = crate::git::test_git_serial().await;
-    for (open, project) in [(true, "prj_perm"), (true, "global"), (false, "global")] {
+    for (open, project, folder_project, trailing) in [
+        (true, "prj_perm", "prj_perm", ""),
+        (true, "global", "global", ""),
+        (false, "global", "global", ""),
+        (false, "global", "prj_perm", ""),
+        (false, "prj_perm", "prj_perm", std::path::MAIN_SEPARATOR_STR),
+    ] {
         let dir = dunce::canonicalize(crate::shared::test_dir("perm-observed-plain")).unwrap();
         let plain = dir.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
-        let plain_str = plain.to_string_lossy().into_owned();
+        let plain_str = format!("{}{trailing}", plain.to_string_lossy());
         let (mut parent, native) = supervised_parent(&plain_str, FORKED - 5);
         parent["projectID"] = json!(project);
         let (mut fork, event) = add_fork(&native, &plain_str);
         fork["projectID"] = json!(project);
-        native
-            .lock()
-            .unwrap()
-            .sessions
-            .extend([("ses_parent".into(), parent.clone()), ("ses_fork".into(), fork.clone())]);
+        {
+            let mut native = native.lock().unwrap();
+            native.project = folder_project;
+            native.sessions.extend([("ses_parent".into(), parent.clone()), ("ses_fork".into(), fork.clone())]);
+        }
         let (addr, server) = spawn_native(native).await;
         let app = build_app(&dir, addr, if open { vec![make_workspace(&plain)] } else { vec![] });
         let endpoint = app.native.endpoint().unwrap();
@@ -305,12 +315,44 @@ async fn a_fork_in_a_folder_without_git_is_recorded() {
 
         process(&app, &endpoint, &CancellationToken::new(), &event).await;
 
-        assert!(saved(&app.settings, &key(&fork).unwrap()).unwrap().is_some(), "open={open} project={project}");
+        assert!(
+            saved(&app.settings, &key(&fork).unwrap()).unwrap().is_some(),
+            "open={open} project={project} folder={folder_project} trailing={trailing}"
+        );
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
+/// Unrelated folders share "global", so a copy in another folder than its source must stay unrecorded.
+#[tokio::test]
+async fn a_global_fork_in_another_folder_is_not_recorded() {
+    let _git = crate::git::test_git_serial().await;
+    let dir = dunce::canonicalize(crate::shared::test_dir("perm-observed-global")).unwrap();
+    let [from, to] = ["from", "to"].map(|name| {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        dir.join(name).to_string_lossy().into_owned()
+    });
+    let (mut parent, native) = supervised_parent(&from, FORKED - 5);
+    parent["projectID"] = json!("global");
+    let (mut fork, event) = add_fork(&native, &to);
+    fork["projectID"] = json!("global");
+    {
+        let mut native = native.lock().unwrap();
+        native.project = "global";
+        native.sessions.extend([("ses_parent".into(), parent.clone()), ("ses_fork".into(), fork.clone())]);
+    }
+    let (addr, server) = spawn_native(native).await;
+    let app = build_app(&dir, addr, vec![]);
+    let endpoint = app.native.endpoint().unwrap();
+    remember(&app.settings, &key(&parent).unwrap(), None, Some(record(&parent, &rules::start(), None))).unwrap();
+
+    process(&app, &endpoint, &CancellationToken::new(), &event).await;
+
+    assert!(saved(&app.settings, &key(&fork).unwrap()).unwrap().is_none());
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
 /// The fork must stay unrecorded when the folder changes under the proof, or the source after the fork.
 #[tokio::test]
 async fn a_closed_fork_is_not_recorded_once_its_folder_or_its_source_changed() {
@@ -369,6 +411,7 @@ async fn config_updated_matches_normalized_directory_and_empty_workspaces_skip_r
     let row_other = session_row("ses_other_cfg", &other_str, 1_720_000_000_002, json!(initial));
     let native = Arc::new(Mutex::new(FakeNative {
         workspace_root: repo_str.clone(),
+        project: "prj_perm",
         sessions: HashMap::from([
             ("ses_open_cfg".into(), row_open.clone()),
             ("ses_other_cfg".into(), row_other.clone()),

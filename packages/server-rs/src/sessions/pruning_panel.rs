@@ -90,8 +90,12 @@ pub(crate) async fn location_project(
         return Err(());
     }
     let body: Value = serde_json::from_slice(&opencode::read_bytes(response, 128 * 1024).await?).map_err(|_| ())?;
-    // An OpenCode workspace is another place, even at the same path.
-    if body["directory"].as_str() != Some(directory) || !body["workspaceID"].is_null() {
+    // OpenCode normalises the folder it echoes (separators, trailing one), so another spelling is compared by
+    // folder identity. An OpenCode workspace is another place, even at the same path.
+    let identity = |path: &str| crate::fs_util::host_identity(std::path::Path::new(path)).ok();
+    let returned = body["directory"].as_str().ok_or(())?;
+    let same = returned == directory || identity(returned).is_some_and(|id| identity(directory) == Some(id));
+    if !same || !body["workspaceID"].is_null() {
         return Err(());
     }
     body["project"]["id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or(())
