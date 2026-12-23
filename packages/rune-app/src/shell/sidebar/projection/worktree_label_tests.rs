@@ -514,3 +514,47 @@ fn cold_switch_attributes_agent_pending_input_to_active_chat_not_pending_selecti
         "launcher screen must not attribute s.agent pending input to ses_a or pending target B"
     );
 }
+
+#[test]
+fn a_subfolder_match_stays_once_the_title_search_ends() {
+    use crate::{files::test_http::Http, platform};
+    use serde_json::json;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(http.backend.clone());
+        l.project = Some(codenomad_client::catalog::Project {
+            id: "owned".into(),
+            path: "/repo".into(),
+            temporary: false,
+        });
+        l.sessions = vec![codenomad_client::catalog::Session {
+            id: "ses_sub".into(),
+            title: "Alpha".into(),
+        }];
+        l.show_search = true;
+        l.search = rune::TextEdit::new("Alpha");
+        let (woken, waits) = codenomad_client::bounded::<()>(1);
+        l.wake = std::sync::Arc::new(move || {
+            let _ = woken.try_send(());
+        });
+        assert!(launcher::search::poll_fixture(&mut s));
+        for reply in [
+            json!({"isGitRepo": true, "worktrees": [{"slug": "root", "directory": "/repo"}]}),
+            json!({"directory": "/repo", "project": {"id": "prj"}}),
+            json!({"data": [], "cursor": {}}),
+            json!({"data": [{"id": "ses_sub", "title": "Alpha",
+                "location": {"directory": "/repo/pkg"}, "time": {"updated": 1}}], "cursor": {}}),
+        ] {
+            http.accept().await.reply(200, reply).await;
+        }
+        waits.recv().await.unwrap();
+        assert!(launcher::search::poll_fixture(&mut s));
+        let l = s.screen.launcher().unwrap();
+        assert!(launcher::search::Search::exhaustive(&s, l));
+        assert!(visible_session_ids(&s).contains(&"ses_sub".to_owned()));
+    });
+}

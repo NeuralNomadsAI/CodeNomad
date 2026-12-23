@@ -90,6 +90,12 @@ fn client_http_late_search_preserves_newer_child_title_and_directory() {
     let new = "GET /workspaces/workspace/instance/api/session?directory=%2Fnew&limit=200&order=desc HTTP/1.1";
     crate::timeline::tests::http_probe(
         vec![
+            (
+                "GET /api/workspaces/workspace/worktrees HTTP/1.1",
+                None,
+                serde_json::json!({"worktrees":[]}),
+                false,
+            ),
             (old, None, child("Original", "/old", 100), false),
             (new, None, child("Renamed", "/new", 200), false),
         ],

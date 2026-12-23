@@ -53,10 +53,22 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
                 json!({"data":session}),
             ),
             reply(
+                "GET /api/workspaces/workspace/worktrees",
+                None,
+                200,
+                inventory.clone(),
+            ),
+            reply(
                 "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&search=Scoped",
                 None,
                 200,
                 json!({"data":[],"cursor":{}}),
+            ),
+            reply(
+                "GET /api/workspaces/workspace/worktrees",
+                None,
+                200,
+                inventory,
             ),
             reply(
                 "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&archived=true",
@@ -129,7 +141,12 @@ fn archive_search_continuation_returns_earlier_pages_and_advances_the_same_scope
             path: "/trial".into(),
             temporary: false,
         };
-        let mut replies = Vec::new();
+        let mut replies = vec![reply(
+            "GET /api/workspaces/workspace/worktrees",
+            None,
+            200,
+            json!({"worktrees":[]}),
+        )];
         for index in 0..11 {
             let request = if index == 0 {
                 "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&order=desc&archived=true".to_owned()
@@ -201,71 +218,78 @@ fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping()
                 }
                 let head = String::from_utf8_lossy(&buf[..n]);
                 let first = head.lines().next().unwrap_or("");
-                let (status, body) =
-                    if first.starts_with("GET /api/workspaces/workspace/worktrees?fresh=true ") {
-                        fresh_wt_srv.fetch_add(1, Ordering::SeqCst);
-                        match fresh_mode_srv.load(Ordering::SeqCst) {
-                            2 => (
-                                "200 OK",
-                                json!({
-                                    "gitAvailable": false,
-                                    "worktrees": [{"directory": "/repo", "directoryOnly": true}]
-                                })
-                                .to_string(),
-                            ),
-                            mode => {
-                                let mut trees = vec![json!({"directory": "/repo"})];
-                                for i in 1..220 {
-                                    if i == 50 && mode == 0 {
-                                        continue;
-                                    }
-                                    trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                let (status, body) = if first
+                    .starts_with("GET /api/workspaces/workspace/worktrees?fresh=true ")
+                {
+                    fresh_wt_srv.fetch_add(1, Ordering::SeqCst);
+                    match fresh_mode_srv.load(Ordering::SeqCst) {
+                        2 => (
+                            "200 OK",
+                            json!({
+                                "gitAvailable": false,
+                                "worktrees": [{"directory": "/repo", "directoryOnly": true}]
+                            })
+                            .to_string(),
+                        ),
+                        mode => {
+                            let mut trees = vec![json!({"directory": "/repo"})];
+                            for i in 1..220 {
+                                if i == 50 && mode == 0 {
+                                    continue;
                                 }
-                                (
-                                    "200 OK",
-                                    json!({"isGitRepo": true, "worktrees": trees}).to_string(),
-                                )
+                                trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
                             }
+                            (
+                                "200 OK",
+                                json!({"isGitRepo": true, "worktrees": trees}).to_string(),
+                            )
                         }
-                    } else if first.starts_with("GET /api/workspaces/workspace/worktrees ") {
-                        // Cached display read ALWAYS still includes `/repo/.wt/50` to prove 403
-                        // confirmation must issue `?fresh=true` instead of reusing the display cache.
-                        cached_wt_srv.fetch_add(1, Ordering::SeqCst);
-                        let mut trees = vec![json!({"directory": "/repo"})];
-                        for i in 1..220 {
-                            trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
-                        }
+                    }
+                } else if first.starts_with("GET /api/workspaces/workspace/worktrees ") {
+                    // Cached display read ALWAYS still includes `/repo/.wt/50` to prove 403
+                    // confirmation must issue `?fresh=true` instead of reusing the display cache.
+                    cached_wt_srv.fetch_add(1, Ordering::SeqCst);
+                    let mut trees = vec![json!({"directory": "/repo"})];
+                    for i in 1..220 {
+                        trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                    }
+                    (
+                        "200 OK",
+                        json!({"isGitRepo": true, "worktrees": trees}).to_string(),
+                    )
+                } else if first.starts_with("GET /workspaces/workspace/instance/api/location?") {
+                    // A repository without a commit has no project: folders are read one by one.
+                    (
+                        "200 OK",
+                        json!({"directory": "/repo", "project": {"id": "global"}}).to_string(),
+                    )
+                } else if first.starts_with("GET /workspaces/workspace/instance/api/session?") {
+                    scanned_srv.fetch_add(1, Ordering::SeqCst);
+                    if first.contains("directory=%2Frepo%2F.wt%2F50&") {
+                        (
+                            "403 Forbidden",
+                            json!({"error": "Location unavailable"}).to_string(),
+                        )
+                    } else if first.contains("directory=%2Frepo%2F.wt%2F180&") {
                         (
                             "200 OK",
-                            json!({"isGitRepo": true, "worktrees": trees}).to_string(),
+                            json!({
+                                "data": [{
+                                    "id": "ses_m12",
+                                    "title": "M#12",
+                                    "location": {"directory": "/repo/.wt/180"},
+                                    "time": {"updated": 100}
+                                }],
+                                "cursor": {}
+                            })
+                            .to_string(),
                         )
-                    } else if first.starts_with("GET /workspaces/workspace/instance/api/session?") {
-                        scanned_srv.fetch_add(1, Ordering::SeqCst);
-                        if first.contains("directory=%2Frepo%2F.wt%2F50&") {
-                            (
-                                "403 Forbidden",
-                                json!({"error": "Location unavailable"}).to_string(),
-                            )
-                        } else if first.contains("directory=%2Frepo%2F.wt%2F180&") {
-                            (
-                                "200 OK",
-                                json!({
-                                    "data": [{
-                                        "id": "ses_m12",
-                                        "title": "M#12",
-                                        "location": {"directory": "/repo/.wt/180"},
-                                        "time": {"updated": 100}
-                                    }],
-                                    "cursor": {}
-                                })
-                                .to_string(),
-                            )
-                        } else {
-                            ("200 OK", json!({"data": [], "cursor": {}}).to_string())
-                        }
                     } else {
-                        ("404 Not Found", json!({"error": "unexpected"}).to_string())
-                    };
+                        ("200 OK", json!({"data": [], "cursor": {}}).to_string())
+                    }
+                } else {
+                    ("404 Not Found", json!({"error": "unexpected"}).to_string())
+                };
                 let resp = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -323,5 +347,85 @@ fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping()
         stop.store(true, Ordering::SeqCst);
         let _ = std::net::TcpStream::connect(addr);
         let _ = worker.join();
+    });
+}
+
+#[test]
+fn a_git_project_is_searched_in_one_read_with_its_subfolders() {
+    run(async {
+        let inventory = json!({"isGitRepo": true, "worktrees":[
+            {"slug":"root", "directory":"/repo"},
+            {"slug":"a", "directory":"/repo/.wt/a"}
+        ]});
+        let location = json!({"directory":"/repo", "project":{"id":"prj"}});
+        let row = |id: &str, directory: &str| json!({"id": id, "title": "x", "location": {"directory": directory}, "time": {"updated": 1}});
+        let start = |unfiled: &str, first: &str| {
+            vec![
+                reply(
+                    "GET /api/workspaces/workspace/worktrees",
+                    None,
+                    200,
+                    inventory.clone(),
+                ),
+                reply(
+                    "GET /workspaces/workspace/instance/api/location?location%5Bdirectory%5D=%2Frepo",
+                    None,
+                    200,
+                    location.clone(),
+                ),
+                reply(
+                    &format!(
+                        "GET /workspaces/workspace/instance/api/session?project=global&directory={unfiled}&limit=200&order=desc&search=x"
+                    ),
+                    None,
+                    200,
+                    json!({"data":[],"cursor":{}}),
+                ),
+                reply(
+                    "GET /workspaces/workspace/instance/api/session?project=prj&limit=200&order=desc&search=x",
+                    None,
+                    200,
+                    serde_json::from_str(first).unwrap(),
+                ),
+            ]
+        };
+        let first = json!({"data":[row("sub", "/repo/pkg"), row("other", "/clone/pkg")],
+            "cursor":{"next":"p2"}});
+        let mut replies = start("%2Frepo", &first.to_string());
+        replies.push(reply(
+            "GET /workspaces/workspace/instance/api/session?cursor=p2&limit=200",
+            None,
+            200,
+            json!({"data":[row("later", "/repo/.wt/a/pkg")],"cursor":{}}),
+        ));
+        let filtered = json!({"data":[row("sub", "/repo/pkg"), row("later", "/repo/.wt/a/pkg")],
+            "cursor":{}});
+        replies.extend(start("%2Frepo%2F.wt%2Fa", &filtered.to_string()));
+        let server = Server::start(replies);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let ids = |page: &crate::catalog::FilterPage| {
+            page.rows
+                .iter()
+                .map(|row| row.session.id.clone())
+                .collect::<Vec<_>>()
+        };
+        // Both pages of one project read; another project's folder is left out.
+        let all = backend
+            .filter_sessions(&project, Some("x"), None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(ids(&all), ["sub", "later"]);
+        assert!(all.next.is_none());
+        // A nested worktree holds its own folders, not the checkout around it.
+        let worktree = backend
+            .filter_sessions(&project, Some("x"), Some("/repo/.wt/a"), None, None)
+            .await
+            .unwrap();
+        assert_eq!(ids(&worktree), ["later"]);
     });
 }
