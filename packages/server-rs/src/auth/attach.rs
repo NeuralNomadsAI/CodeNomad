@@ -26,7 +26,7 @@ impl Auth {
             return Ok(None);
         }
         let credentials = self.credentials.lock().unwrap();
-        if credentials.current.is_some() || self.settings.file.as_ref().is_some_or(|file| file.exists()) {
+        if credentials.current.is_some() || self.settings.file.as_ref().is_some_and(|file| file.exists()) {
             return Ok(None);
         }
         let secret = random_id().ok_or("Secure random source unavailable")?;
@@ -49,7 +49,7 @@ impl Auth {
             return Ok(None);
         }
         let credentials = self.credentials.lock().unwrap();
-        if credentials.current.is_some() || self.settings.file.as_ref().is_some_or(|file| file.exists()) {
+        if credentials.current.is_some() || self.settings.file.as_ref().is_some_and(|file| file.exists()) {
             return Ok(None);
         }
         let matched = {
