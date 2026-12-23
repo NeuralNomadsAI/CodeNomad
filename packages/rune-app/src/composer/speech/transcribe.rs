@@ -7,7 +7,10 @@ use codenomad_client::{
 
 use crate::{
     backend::Backend,
-    platform::{self, speech::RecordedAudio},
+    platform::{
+        self,
+        speech::{RecordedAudio, recorded, wav},
+    },
 };
 
 const FAILED: &str = "promptInput.voiceInput.error.transcribe";
@@ -15,6 +18,8 @@ const FAILED: &str = "promptInput.voiceInput.error.transcribe";
 pub(crate) enum Transcriber {
     Hex,
     Server(Backend),
+    /// The device's own recognizer, in this language.
+    Device(Option<&'static str>),
 }
 
 impl Transcriber {
@@ -38,6 +43,14 @@ impl Transcriber {
                 {
                     Some(Err(FAILED))
                 }
+            }
+            Self::Device(language) => {
+                let words = async {
+                    let wav = wav::parse_pcm16_wav(&audio.bytes)?;
+                    recorded::recognize_pcm(wav.pcm, wav.sample_rate, language).await
+                };
+                let words = platform::reads::cancellable(cancelled, words).await?;
+                Some(words.ok_or(FAILED))
             }
             Self::Server(backend) => {
                 // Re-verify fresh desktop choice.json right before uploading audio to the cloud API.

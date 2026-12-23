@@ -308,7 +308,6 @@ async fn post_read(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
     Path(id): Path<String>,
-    Query(query): Query<ReplyQuery>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, Error> {

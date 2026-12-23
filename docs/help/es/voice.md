@@ -91,7 +91,7 @@ En OpenAI Realtime, **Interrumpir la respuesta** detiene la reproducción y soli
 
 Abre un hilo en **Directo**, toca el micrófono del campo de respuesta y habla. Tras un breve silencio, tus palabras se envían al agente exactamente como las dijiste y cada mensaje nuevo del hilo se lee en voz alta; habla para detener la lectura. Vuelve a tocar el micrófono para terminar. Salir del hilo o iniciar otra función de voz, incluida una llamada, también lo termina. `Escape` descarta primero las palabras aún no enviadas y después detiene la lectura.
 
-No interviene ningún motor de conversación. **Hex (local)** transcribe tus palabras cuando es tu [motor de dictado](#desktop-dictation); si no, lo hace el servicio de transcripción del servidor. Con el dictado **Sistema**, elige antes uno de esos dos. Los mensajes se leen con la voz de [reproducción](#playback) del servidor o, si el servidor no tiene ninguna, con la voz del dispositivo en Windows y Android. Si falta algo, se abren los ajustes de Voz.
+No interviene ningún motor de conversación. **Hex (local)** transcribe tus palabras cuando es tu [motor de dictado](#desktop-dictation); si no, lo hace el servicio de transcripción del servidor. Con el dictado **Sistema**, un teléfono con Android 13 o posterior las transcribe él mismo; en Windows, elige antes uno de esos dos. Los mensajes se leen con la voz de [reproducción](#playback) del servidor o, si el servidor no tiene ninguna, con la voz del dispositivo en Windows y Android. Si falta algo, se abren los ajustes de Voz.
 
 ### Llamar desde Directo {#direct-call}
 

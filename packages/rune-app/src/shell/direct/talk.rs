@@ -34,7 +34,7 @@ use crate::{
             API_MAX_PCM_BYTES, API_PCM_RATE, CaptureError, DictationRoute, HEX_PCM_RATE,
             RecordedAudio,
             live_audio::{LiveAudioEvent, LiveAudioHandle, live_audio_available, start_live_audio},
-            wav,
+            recorded, wav,
         },
     },
     screen,
@@ -61,13 +61,22 @@ pub(crate) struct Talk {
 }
 
 /// Who writes the words; `None` when nothing usable is set up.
-fn transcriber(backend: &Backend, caps: Option<&SpeechCapabilities>) -> Option<Transcriber> {
+fn transcriber(
+    backend: &Backend,
+    caps: Option<&SpeechCapabilities>,
+    language: Option<&'static str>,
+) -> Option<Transcriber> {
+    let server = || {
+        caps.is_some_and(transcribes)
+            .then(|| Transcriber::Server(backend.clone()))
+    };
+    let device = || recorded::available().then_some(Transcriber::Device(language));
     match platform::speech::dictation_route() {
         DictationRoute::HexReady => Some(Transcriber::Hex),
-        DictationRoute::Api | DictationRoute::Unchosen => caps
-            .is_some_and(transcribes)
-            .then(|| Transcriber::Server(backend.clone())),
-        _ => None,
+        DictationRoute::Api => server(),
+        DictationRoute::Unchosen => server().or_else(device),
+        DictationRoute::System => device(),
+        DictationRoute::HexNotReady | DictationRoute::PreferenceUnavailable => None,
     }
 }
 
@@ -268,7 +277,8 @@ impl Talk {
             return false;
         };
         let voice = Voice::choose(&backend, caps.as_deref());
-        if voice.is_none() || transcriber(&backend, caps.as_deref()).is_none() {
+        let language = crate::settings::selected_locale(s);
+        if voice.is_none() || transcriber(&backend, caps.as_deref(), language).is_none() {
             crate::settings::open_voice(s);
             return false;
         }
@@ -341,7 +351,9 @@ impl Talk {
             return changed;
         };
         let caps = self.capabilities.as_deref();
-        let Some(transcriber) = active_backend(s).and_then(|backend| transcriber(&backend, caps))
+        let language = crate::settings::selected_locale(s);
+        let Some(transcriber) =
+            active_backend(s).and_then(|backend| transcriber(&backend, caps, language))
         else {
             let key = "voice.command.setupDictation";
             s.shell.direct.send_error = Some((self.thread.clone(), key));

@@ -91,7 +91,7 @@ Bei OpenAI Realtime stoppt **Antwort unterbrechen** die Wiedergabe und fordert d
 
 Öffnen Sie in **Direkt** einen Thread, tippen Sie auf das Mikrofon im Antwortfeld und sprechen Sie. Nach einer kurzen Pause werden Ihre Worte genau so, wie Sie sie gesagt haben, an den Agenten gesendet, und jede neue Nachricht des Threads wird vorgelesen; sprechen Sie, um das Vorlesen zu stoppen. Tippen Sie erneut auf das Mikrofon, um zu beenden. Auch das Verlassen des Threads oder das Starten einer anderen Sprachfunktion, etwa eines Anrufs, beendet es. `Escape` verwirft zuerst die noch nicht gesendeten Worte und stoppt dann das Vorlesen.
 
-Es ist keine Konversations-Engine beteiligt. **Hex (lokal)** transkribiert Ihre Worte, wenn es Ihre [Diktier-Engine](#desktop-dictation) ist, sonst der Transkriptionsdienst des Servers; bei der Diktier-Engine **System** wählen Sie zuerst eine dieser beiden. Nachrichten werden mit der [Wiedergabestimme](#playback) des Servers vorgelesen oder, wenn der Server keine hat, unter Windows und Android mit der Stimme des Geräts. Fehlt etwas, öffnen sich die Spracheinstellungen.
+Es ist keine Konversations-Engine beteiligt. **Hex (lokal)** transkribiert Ihre Worte, wenn es Ihre [Diktier-Engine](#desktop-dictation) ist, sonst der Transkriptionsdienst des Servers; bei der Diktier-Engine **System** transkribiert ein Telefon ab Android 13 sie selbst, unter Windows wählen Sie zuerst eine dieser beiden. Nachrichten werden mit der [Wiedergabestimme](#playback) des Servers vorgelesen oder, wenn der Server keine hat, unter Windows und Android mit der Stimme des Geräts. Fehlt etwas, öffnen sich die Spracheinstellungen.
 
 ### Anruf aus Direkt {#direct-call}
 

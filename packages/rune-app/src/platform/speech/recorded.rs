@@ -1,7 +1,5 @@
 //! Transcription of audio the app recorded itself, by the device's own recognizer: it keeps the
 //! microphone, and the audio stays on the device.
-// Its caller is not wired yet.
-#![allow(dead_code)]
 
 #[cfg(target_os = "android")]
 use super::android::recognition;

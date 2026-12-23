@@ -91,7 +91,7 @@ Avec OpenAI Realtime, **Interrompre la réponse** coupe la lecture et demande l�
 
 Ouvrez un fil dans **Fil direct**, touchez le micro du champ de réponse et parlez. Après un court silence, vos mots sont envoyés à l’agent exactement comme vous les avez dits, et chaque nouveau message du fil est lu à voix haute ; parlez pour arrêter la lecture. Touchez de nouveau le micro pour terminer. Quitter le fil ou lancer une autre fonction vocale, y compris un appel, y met aussi fin. `Escape` abandonne d’abord les mots pas encore envoyés, puis arrête la lecture.
 
-Aucun moteur de conversation n’intervient. **Hex (local)** transcrit vos mots quand c’est votre [moteur de dictée](#desktop-dictation), sinon le service de transcription du serveur s’en charge ; avec la dictée **Système**, choisissez d’abord l’un des deux. Les messages sont lus avec la voix de [lecture](#playback) du serveur ou, s’il n’en a pas, avec la voix de l’appareil sous Windows et Android. S’il manque quelque chose, les réglages Voix s’ouvrent.
+Aucun moteur de conversation n’intervient. **Hex (local)** transcrit vos mots quand c’est votre [moteur de dictée](#desktop-dictation), sinon le service de transcription du serveur s’en charge ; avec la dictée **Système**, un téléphone sous Android 13 ou plus récent les transcrit lui-même ; sous Windows, choisissez d’abord l’un des deux. Les messages sont lus avec la voix de [lecture](#playback) du serveur ou, s’il n’en a pas, avec la voix de l’appareil sous Windows et Android. S’il manque quelque chose, les réglages Voix s’ouvrent.
 
 ### Appeler depuis le Fil direct {#direct-call}
 
