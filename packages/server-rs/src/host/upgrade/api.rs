@@ -1,10 +1,7 @@
-//! HTTP administration endpoints for standalone `codenomad-rs serve` self-update and restart.
+//! HTTP administration endpoints for server self-update and restart.
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc, LazyLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
@@ -20,19 +17,12 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use super::{Context, DEFAULT_REPO, Feed, GITHUB_API_BASE, Outcome, current_server_target, desktop_managed_dir, run};
-use crate::Shared;
+use crate::{
+    Shared,
+    host::relaunch::{RestartRequest, ShutdownIntent},
+};
 
 static UPDATE_LOCK: LazyLock<Arc<Mutex<()>>> = LazyLock::new(|| Arc::new(Mutex::new(())));
-static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn restart_requested() -> bool {
-    RESTART_REQUESTED.load(Ordering::SeqCst)
-}
-
-#[cfg(test)]
-pub(crate) fn clear_restart_requested_for_test() {
-    RESTART_REQUESTED.store(false, Ordering::SeqCst);
-}
 
 fn dir_writable(dir: &Path) -> bool {
     #[cfg(unix)]
@@ -58,10 +48,9 @@ pub(crate) fn capability() -> Value {
     }
 }
 
-/// True when the server runs as a standalone supervised daemon (neither desktop-parented nor colocated
-/// with desktop-app binaries) and may safely request a supervisor restart.
+/// True when the running server can restart itself or request a supervisor restart.
 pub(crate) fn restart_supported() -> bool {
-    standalone_mode().is_ok()
+    crate::host::relaunch::restart_mode().is_ok()
 }
 
 fn standalone_mode_in(exe_dir: &Path) -> Result<(), &'static str> {
@@ -142,12 +131,20 @@ fn no_store_json(status: Status, body: Value) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
 
-pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
+pub fn routes(shutdown: CancellationToken, intent: ShutdownIntent) -> Router<Shared> {
     let update_shutdown = shutdown.clone();
+    let update_intent = intent.clone();
     let restart_shutdown = shutdown;
+    let restart_intent = intent;
     Router::new()
-        .route("/api/server/update", get(check).post(move |state: State<Shared>| apply(state, update_shutdown.clone())))
-        .route("/api/server/restart", post(move |state: State<Shared>| restart(state, restart_shutdown.clone())))
+        .route(
+            "/api/server/update",
+            get(check).post(move |state: State<Shared>| apply(state, update_shutdown.clone(), update_intent.clone())),
+        )
+        .route(
+            "/api/server/restart",
+            post(move |state: State<Shared>| restart(state, restart_shutdown.clone(), restart_intent.clone())),
+        )
 }
 
 async fn check(State(app): State<Shared>) -> Response {
@@ -217,7 +214,7 @@ async fn check(State(app): State<Shared>) -> Response {
     }
 }
 
-async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Response {
+async fn apply(State(app): State<Shared>, shutdown: CancellationToken, intent: ShutdownIntent) -> Response {
     if let Err(reason) = capability_check() {
         return no_store_json(
             Status::CONFLICT,
@@ -230,7 +227,13 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
             json!({ "error": "Server update is already in progress", "code": "update_in_progress" }),
         );
     };
-    if restart_requested() {
+    if intent.shutdown_requested() {
+        return no_store_json(
+            Status::CONFLICT,
+            json!({ "error": "Server shutdown is already in progress", "code": "shutdown_in_progress" }),
+        );
+    }
+    if intent.restart_requested() {
         return no_store_json(
             Status::CONFLICT,
             json!({ "error": "Server restart is already in progress", "code": "restart_in_progress" }),
@@ -256,7 +259,7 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
                     "upgrade",
                     &format!("Upgraded codenomad-rs {from} -> {to} ({tag}); restarting"),
                 );
-                schedule_restart(shutdown);
+                schedule_restart(shutdown, intent);
             }
             Err(err) => {
                 crate::host::log_file::error("upgrade", &format!("Server update failed: {err}"));
@@ -302,12 +305,12 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
     }
 }
 
-async fn restart(State(_app): State<Shared>, shutdown: CancellationToken) -> Response {
-    if let Err(reason) = standalone_mode() {
-        let message = if reason == "desktop_managed" {
-            "Server restart is unavailable for desktop-managed servers"
-        } else {
-            "Server restart requires standalone serve mode"
+async fn restart(State(_app): State<Shared>, shutdown: CancellationToken, intent: ShutdownIntent) -> Response {
+    if let Err(reason) = crate::host::relaunch::restart_mode() {
+        let message = match reason {
+            "desktop_managed" => "Server restart is unavailable when managed by a native parent process",
+            "exe_unavailable" => "Server executable path is unavailable",
+            _ => "Server restart requires serve mode",
         };
         return no_store_json(Status::CONFLICT, json!({ "error": message, "code": reason }));
     }
@@ -317,23 +320,63 @@ async fn restart(State(_app): State<Shared>, shutdown: CancellationToken) -> Res
             json!({ "error": "Server update is already in progress", "code": "update_in_progress" }),
         );
     };
-    crate::host::log_file::info("app", "Server restart requested via API");
-    schedule_restart(shutdown);
-    no_store_json(Status::OK, json!({ "ok": true, "restarting": true }))
+    match schedule_restart(shutdown, intent) {
+        RestartRequest::Started => {
+            crate::host::log_file::info("app", "Server restart requested via API");
+            no_store_json(Status::OK, json!({ "ok": true, "restarting": true }))
+        }
+        RestartRequest::AlreadyRestarting => no_store_json(Status::OK, json!({ "ok": true, "restarting": true })),
+        RestartRequest::BlockedByShutdown => no_store_json(
+            Status::CONFLICT,
+            json!({ "error": "Server shutdown is already in progress", "code": "shutdown_in_progress" }),
+        ),
+    }
 }
 
-fn schedule_restart(shutdown: CancellationToken) {
-    if !RESTART_REQUESTED.swap(true, Ordering::SeqCst) {
+fn schedule_restart(shutdown: CancellationToken, intent: ShutdownIntent) -> RestartRequest {
+    let decision = intent.request_restart();
+    if decision == RestartRequest::Started {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(250)).await;
             shutdown.cancel();
         });
     }
+    decision
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{App, auth, files, opencode, settings};
+
+    fn test_app(dir: &Path) -> Shared {
+        let auth_svc = auth::Auth::new(auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        Arc::new(App::new(
+            auth_svc,
+            0,
+            dir.to_path_buf(),
+            dir.to_path_buf(),
+            false,
+            settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap())),
+            Value::Null,
+            opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+            PathBuf::new(),
+            None,
+            files::watch::Watches::new(tx),
+        ))
+    }
 
     #[test]
     fn capability_refuses_non_standalone_mode() {
@@ -347,13 +390,57 @@ mod tests {
     }
 
     #[test]
-    fn restart_flag_round_trips() {
-        clear_restart_requested_for_test();
-        assert!(!restart_requested());
-        RESTART_REQUESTED.store(true, Ordering::SeqCst);
-        assert!(restart_requested());
-        clear_restart_requested_for_test();
-        assert!(!restart_requested());
+    fn desktop_daemon_supports_restart_but_not_self_update() {
+        crate::config::with_serve_for_test(|| {
+            crate::config::with_desktop_daemon_for_test(|| {
+                assert!(restart_supported());
+                let cap = capability();
+                assert_eq!(cap["supported"], false);
+                assert_eq!(cap["reason"], "desktop_managed");
+            });
+        });
+    }
+
+    #[tokio::test]
+    async fn quick_second_restart_stays_harmless_and_shutdown_wins_over_restart() {
+        let dir = crate::shared::test_dir("restart-vs-shutdown");
+        let app = test_app(&dir);
+        let shutdown = CancellationToken::new();
+        let intent = ShutdownIntent::new();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = routes(shutdown.clone(), intent.clone())
+            .merge(crate::service::shutdown_routes(shutdown.clone(), intent.clone()))
+            .with_state(app);
+        let server = tokio::spawn(axum::serve(listener, router).into_future());
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{addr}");
+
+        // Exercise restart handler directly on a current_thread runtime via thread-local serve mode.
+        let first = crate::config::with_serve_for_test(|| {
+            crate::config::with_desktop_daemon_for_test(|| schedule_restart(shutdown.clone(), intent.clone()))
+        });
+        assert_eq!(first, RestartRequest::Started);
+        assert!(intent.restart_requested());
+
+        // Quick second restart is harmless.
+        let second = schedule_restart(shutdown.clone(), intent.clone());
+        assert_eq!(second, RestartRequest::AlreadyRestarting);
+        assert!(intent.restart_requested());
+
+        // Shutdown request after restart overrides restart so shutdown wins.
+        let stop_res = client.post(format!("{base}/api/host/shutdown")).send().await.unwrap();
+        assert_eq!(stop_res.status(), Status::OK);
+        assert!(!intent.restart_requested());
+        assert!(intent.shutdown_requested());
+
+        // A restart after shutdown is refused and cannot revive restart.
+        let late = schedule_restart(shutdown.clone(), intent.clone());
+        assert_eq!(late, RestartRequest::BlockedByShutdown);
+        assert!(!intent.restart_requested());
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -369,19 +456,32 @@ mod tests {
             assert_eq!(
                 crate::config::with_serve_for_test(|| standalone_mode_in(&dir)),
                 Err("desktop_managed"),
-                "{sibling} must refuse standalone mode"
+                "{sibling} must refuse standalone self-update"
+            );
+            assert_eq!(
+                crate::host::relaunch::restart_mode_for(true, false, false, Some(&dir)),
+                Ok(crate::host::relaunch::RestartMode::SelfRelaunch),
+                "{sibling} must allow self-relaunch restart"
             );
         }
         let macos = root.join("CodeNomad.app").join("Contents").join("MacOS");
         std::fs::create_dir_all(&macos).unwrap();
         assert!(desktop_managed_dir(&macos));
         assert_eq!(crate::config::with_serve_for_test(|| standalone_mode_in(&macos)), Err("desktop_managed"));
+        assert_eq!(
+            crate::host::relaunch::restart_mode_for(true, false, false, Some(&macos)),
+            Ok(crate::host::relaunch::RestartMode::SelfRelaunch)
+        );
 
         let standalone = root.join("standalone");
         std::fs::create_dir_all(standalone.join("codenomad")).unwrap();
         assert!(!desktop_managed_dir(&standalone), "a sibling directory must not match");
         if !crate::host::native_parent::available() {
             assert_eq!(crate::config::with_serve_for_test(|| standalone_mode_in(&standalone)), Ok(()));
+            assert_eq!(
+                crate::host::relaunch::restart_mode_for(true, false, false, Some(&standalone)),
+                Ok(crate::host::relaunch::RestartMode::SupervisorExit)
+            );
         }
         let _ = std::fs::remove_dir_all(&root);
     }

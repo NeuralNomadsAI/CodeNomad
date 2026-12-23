@@ -14,7 +14,7 @@ mod free_tests;
 mod minisign;
 #[cfg(test)]
 mod tests;
-pub(crate) use api::{capability, restart_requested, restart_supported, routes};
+pub(crate) use api::{capability, restart_supported, routes};
 
 use std::{
     env, fs,
@@ -292,7 +292,7 @@ fn is_alpha_label(label: &str) -> bool {
 const DESKTOP_SIBLINGS: &[&str] =
     &["CodeNomad.exe", "codenomad.exe", "codenomad-rune.exe", "CodeNomad", "codenomad", "codenomad-rune"];
 
-fn desktop_managed_dir(exe_dir: &Path) -> bool {
+pub(crate) fn desktop_managed_dir(exe_dir: &Path) -> bool {
     if crate::host::macos_bundle_resources_dir(exe_dir).is_some() {
         return true;
     }

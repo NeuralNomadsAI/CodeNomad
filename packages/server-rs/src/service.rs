@@ -11,14 +11,15 @@ use axum::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::Shared;
+use crate::{Shared, host::relaunch::ShutdownIntent};
 
 pub const SHUTDOWN_PATH: &str = "/api/host/shutdown";
 
 /// A signal during a stop already under way, from stdin or a first signal, exits 1 at once
 /// (`createServerShutdownHandler`).
-pub fn stop_on_terminate(stop: CancellationToken) {
-    let trigger = |stop: &CancellationToken| {
+pub fn stop_on_terminate(stop: CancellationToken, intent: ShutdownIntent) {
+    let trigger = |stop: &CancellationToken, intent: &ShutdownIntent| {
+        intent.request_shutdown();
         if stop.is_cancelled() {
             std::process::exit(1);
         }
@@ -27,11 +28,12 @@ pub fn stop_on_terminate(stop: CancellationToken) {
     #[cfg(unix)]
     tokio::spawn({
         let stop = stop.clone();
+        let intent = intent.clone();
         async move {
             use tokio::signal::unix::{SignalKind, signal};
             if let Ok(mut term) = signal(SignalKind::terminate()) {
                 while term.recv().await.is_some() {
-                    trigger(&stop);
+                    trigger(&stop, &intent);
                 }
             }
         }
@@ -41,24 +43,30 @@ pub fn stop_on_terminate(stop: CancellationToken) {
         use tokio::signal::windows::{ctrl_close, ctrl_logoff, ctrl_shutdown};
         if let Ok(mut sig) = ctrl_close() {
             let stop = stop.clone();
+            let intent = intent.clone();
             tokio::spawn(async move {
                 if sig.recv().await.is_some() {
+                    intent.request_shutdown();
                     stop.cancel();
                 }
             });
         }
         if let Ok(mut sig) = ctrl_logoff() {
             let stop = stop.clone();
+            let intent = intent.clone();
             tokio::spawn(async move {
                 if sig.recv().await.is_some() {
+                    intent.request_shutdown();
                     stop.cancel();
                 }
             });
         }
         if let Ok(mut sig) = ctrl_shutdown() {
             let stop = stop.clone();
+            let intent = intent.clone();
             tokio::spawn(async move {
                 if sig.recv().await.is_some() {
+                    intent.request_shutdown();
                     stop.cancel();
                 }
             });
@@ -66,17 +74,18 @@ pub fn stop_on_terminate(stop: CancellationToken) {
     }
     tokio::spawn(async move {
         while tokio::signal::ctrl_c().await.is_ok() {
-            trigger(&stop);
+            trigger(&stop, &intent);
         }
     });
 }
 
 /// Both listeners mount it behind their sign-in, so every request here comes from a signed-in client.
-pub fn shutdown_routes(shutdown: CancellationToken) -> Router<Shared> {
-    Router::new().route(SHUTDOWN_PATH, post(move || stop_after_reply(shutdown.clone())))
+pub fn shutdown_routes(shutdown: CancellationToken, intent: ShutdownIntent) -> Router<Shared> {
+    Router::new().route(SHUTDOWN_PATH, post(move || stop_after_reply(shutdown.clone(), intent.clone())))
 }
 
-async fn stop_after_reply(shutdown: CancellationToken) -> Response {
+async fn stop_after_reply(shutdown: CancellationToken, intent: ShutdownIntent) -> Response {
+    intent.request_shutdown();
     crate::host::log_file::info("app", "Shutdown requested via API");
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -133,9 +142,10 @@ mod tests {
         let token = app.auth.install_attach_token(runtime_path).unwrap().unwrap();
 
         let stop = CancellationToken::new();
+        let intent = ShutdownIntent::new();
         let router = auth::routes()
             .merge(auth::local_routes())
-            .merge(shutdown_routes(stop.clone()))
+            .merge(shutdown_routes(stop.clone(), intent))
             .layer(from_fn_with_state(app.clone(), auth::admit))
             .with_state(app);
         let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));

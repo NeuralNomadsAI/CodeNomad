@@ -61,8 +61,9 @@ stops the server. OpenCode runs as a separate service and survives both.
    can read the token. If the server refuses it, the window attaches without a
    session and asks for the password. Version changes, updates and **Quit
    Completely** use the same token to stop the server through
-   `POST /api/host/shutdown`. Any signed-in client can call that route, paired
-   devices and servers included.
+   `POST /api/host/shutdown`. Any signed-in client can call
+   `POST /api/host/shutdown` or `POST /api/server/restart`, paired devices and
+   servers included.
 5. The `(Backend, LocalHost)` pair reaches
    [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
    The launcher sets up the connection and requests metadata and projects. If
@@ -70,9 +71,12 @@ stops the server. OpenCode runs as a separate service and survives both.
    [OpenCode acquisition](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace).
 
 The server reads its listening mode, HTTPS port, certificates and environment
-when it starts. Reopening a window does not apply a change to them; quitting
-completely and reopening does. While `ui.settings.keepComputerAwake` is enabled or a session works, the
-desktop server
+when it starts. Reopening a window does not apply a change to them; restarting
+the server or quitting completely and reopening does. A desktop server
+restarting through `POST /api/server/restart` relaunches itself after releasing
+its listeners, lock, `runtime.json` and plugin leases, carrying over its bound
+HTTP and HTTPS ports (`packages/server-rs/src/host/relaunch.rs`). While
+`ui.settings.keepComputerAwake` is enabled or a session works, the desktop server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs) (display
 sleep still permitted), even with no window open, observing config changes live
 on a dedicated wake-lock thread and releasing the lock on stop. On Linux it uses
@@ -361,7 +365,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 
 `packages/server-rs/src/host/log_file.rs` writes timestamped `logs/server.log` by default, rotating to `server.previous.log` at 5 MiB. `--log-level` sets its threshold; `--log-destination` chooses another file or `stdout` to disable file logging. `host/ui.rs` serves the selected bundle or local development proxy.
 
-On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake. OpenCode and its Mission execution stay running.
+On shutdown, `packages/server-rs/src/main.rs` clears the attach token, cancels streams and pending desktop requests, drains the local listener, removes `runtime.json`, drains the remaining listeners within their budgets, disposes of saved-profile forwards and plugin leases, and removes the automation bridge record before the final shutdown handshake (or before exiting 75 / self-relaunching after a restart request). OpenCode and its Mission execution stay running.
 
 ## Implementation Map
 

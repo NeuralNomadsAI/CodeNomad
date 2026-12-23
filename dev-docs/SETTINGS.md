@@ -510,18 +510,21 @@ after an empty poll, [Info](../packages/rune-app/src/settings/info/updater.rs)
 discards the offer and requests new metadata and a new check. See also
 [the launcher's feed check](TAURI_UPDATER.md#the-feed-changes-before-a-download).
 
-### Did the standalone server restart?
+### Did the server restart?
 
 [Server controls](../packages/rune-app/src/settings/info/server_admin.rs)
 use the selected server. Its [metadata](../packages/server-rs/src/meta.rs)
 reports `serverSelfUpdate.supported` and `server-restart` separately.
 `server-shutdown` announces `POST /api/host/shutdown` to every signed-in client;
 Info shows **Stop server** only when the selected server reports it.
-In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), a
-paired server can check for updates while a paired browser gets a 404.
+In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), any
+signed-in client (local caller, paired browser or paired server, including
+browsers relayed through a paired host) can see `server-restart` and call
+`POST /api/server/restart`, while `GET`/`POST /api/server/update` remain
+standalone and paired-server only (`404` for paired browsers).
 
 Follow the [requests](../crates/codenomad-client/src/settings/server_admin.rs)
-to the [standalone server](../packages/server-rs/src/host/upgrade/api.rs):
+to the [server](../packages/server-rs/src/host/upgrade/api.rs):
 
 1. `GET /api/server/update` checks availability. In the
    [loopback test](../packages/server-rs/src/host/upgrade/tests.rs),
@@ -530,12 +533,21 @@ to the [standalone server](../packages/server-rs/src/host/upgrade/api.rs):
    the update lock through a client disconnect. A successful upgrade replaces
    the binary, web files and plugins, then schedules a restart.
    `POST /api/server/restart` requests a restart on its own. Both return
-   `409 update_in_progress` if the update lock is busy.
+   `409 update_in_progress` if the update lock is busy. A quick second restart
+   request is harmless; a shutdown request (`POST /api/host/shutdown` or a
+   termination signal) overrides a pending restart.
 3. `restarting: true` acknowledges the request. The server schedules shutdown
-   after 250 ms and [exits with code 75](../packages/server-rs/src/main.rs)
-   for its supervisor. Info waits three seconds after acknowledgement before
-   requesting fresh metadata. Check the returned server version to confirm
-   the upgrade, especially if the original response was lost.
+   after 250 ms and releases listeners, `server.lock`, `runtime.json` and
+   plugin leases before completing the restart. A standalone `serve` server
+   [exits with code 75](../packages/server-rs/src/main.rs) for its supervisor.
+   A desktop daemon (`--desktop-daemon`) or a server running from the desktop
+   app's folder [relaunches itself](../packages/server-rs/src/host/relaunch.rs)
+   preserving its bound HTTP and HTTPS ports (in-place `exec` on Unix using the
+   startup executable path; detached no-window spawn on Windows with a
+   PID-reuse-safe predecessor wait). Servers with `CODENOMAD_NATIVE_PARENT=1`
+   do not advertise `server-restart`. Info waits three seconds after
+   acknowledgement before requesting fresh metadata. Check the returned server
+   version to confirm the upgrade, especially if the original response was lost.
 
 ### Which files survived a failed portable server update?
 

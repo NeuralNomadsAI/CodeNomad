@@ -60,9 +60,17 @@ use tokio_util::sync::CancellationToken;
 use app::{App, Error, Shared, Workspace, error, error_silent, not_found, now, unavailable};
 use shared::{data_owner, panic_guard};
 
+struct RunOutcome {
+    complete: bool,
+    restart: bool,
+    ports: host::relaunch::BoundPorts,
+    restart_mode: Option<host::relaunch::RestartMode>,
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     diagnostics::install();
+    let startup_wait = host::relaunch::begin_startup();
     bench::panic_on_start();
     let args: Vec<_> = env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "opencode") {
@@ -101,31 +109,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let serve = launch.serve;
     host::log_file::init(&launch);
-    let complete = match run(launch, from_config).await {
-        Ok(complete) => complete,
+    #[cfg(windows)]
+    if let host::relaunch::StartupWait::TimedOut { pid } = startup_wait {
+        host::log_file::warn("app", &format!("Timed out waiting for previous server pid={pid} to exit"));
+    }
+    #[cfg(not(windows))]
+    let _ = startup_wait;
+    let outcome = match run(launch, from_config).await {
+        Ok(outcome) => outcome,
         Err(err) => {
             host::log_file::error("app", &format!("CLI server crashed err={err}"));
             return Err(err);
         }
     };
     if serve {
-        if !host::native_parent::available() && host::upgrade::restart_requested() {
-            let status = if complete { "complete" } else { "incomplete" };
-            host::log_file::info(
-                "app",
-                &format!("Restart requested (shutdown {status}); exiting with code 75 for service supervisor"),
-            );
-            host::line(&format!("CODENOMAD_SHUTDOWN_STATUS:{status}"));
-            std::process::exit(75);
+        if outcome.restart {
+            match outcome.restart_mode {
+                Some(host::relaunch::RestartMode::SelfRelaunch) => {
+                    host::relaunch::relaunch(outcome.ports, outcome.complete);
+                }
+                Some(host::relaunch::RestartMode::SupervisorExit) => {
+                    let status = if outcome.complete { "complete" } else { "incomplete" };
+                    host::log_file::info(
+                        "app",
+                        &format!("Restart requested (shutdown {status}); exiting with code 75 for service supervisor"),
+                    );
+                    host::line(&format!("CODENOMAD_SHUTDOWN_STATUS:{status}"));
+                    std::process::exit(75);
+                }
+                None => {}
+            }
         }
-        host::finish(complete);
+        host::finish(outcome.complete);
     }
     host::log_file::info("app", "Shutdown complete");
     Ok(())
 }
 
-/// Serves until a stop request; true when every listener and task stopped cleanly.
-async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dyn std::error::Error>> {
+/// Serves until a stop request; reports whether every listener and task stopped cleanly.
+async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, Box<dyn std::error::Error>> {
     let allowed_origins = config::allowed_origins()?;
     if launch.serve {
         config::set_serve();
@@ -182,10 +204,13 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     };
     let settings =
         host::listen_config::open_settings(launch.settings, &mut launch.https, &mut launch.http, from_config)?;
+    let remembered_https =
+        host::relaunch::apply_remembered_ports(&mut launch.http, &mut launch.https, host::relaunch::remembered_ports());
     let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
     host::log_file::info("app", &format!("Binding server host={host}"));
-    // Reserve fixed ports before an ephemeral bind (including fallback from a busy default).
-    let https_first = launch.https.as_ref().is_some_and(|tls| !tls.bind.fallback && tls.bind.port != 0);
+    // Reserve fixed or remembered HTTPS ports before an ephemeral bind (including fallback from a busy default).
+    let https_first =
+        launch.https.as_ref().is_some_and(|tls| tls.bind.port != 0 && (!tls.bind.fallback || remembered_https));
     let http = if https_first { None } else { Some(launch.http.listen().await?) };
     let tls = match launch.https {
         Some(settings) => Some(auth::tls::Listener::open(settings, &allowed_origins).await?),
@@ -196,6 +221,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         None => launch.http.listen().await?,
     };
     let port = listener.local_addr()?.port();
+    let https_port = tls.as_ref().and_then(|tls| tls.socket.local_addr().ok().map(|addr| addr.port()));
     let devices = Some(auth::devices::open(&data, tls.as_ref())?);
     let server_id = if identity_ok {
         match settings.server_id() {
@@ -241,14 +267,15 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     ));
 
     let shutdown = CancellationToken::new();
-    let routes = shared_routes(&shutdown);
+    let intent = host::relaunch::ShutdownIntent::new();
+    let routes = shared_routes(&shutdown, &intent);
 
-    service::stop_on_terminate(shutdown.clone());
+    service::stop_on_terminate(shutdown.clone(), intent.clone());
     // One stdin reader serves the stop command and native responses (also under a bench host).
     if launch.serve || host::native_parent::available() {
         let stdin_stop = shutdown.clone();
         let stdin_app = state.clone();
-        host::read_stdin(shutdown.clone(), move |text| {
+        host::read_stdin(shutdown.clone(), intent.clone(), move |text| {
             auth::managed::handle_control_if(text, &stdin_app.auth, || !stdin_stop.is_cancelled(), host::line);
         });
     } else {
@@ -484,22 +511,32 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         if !missions_engine_ok {
             return Err("Missions engine did not stop cleanly".into());
         }
-        return Ok(true);
+        return Ok(RunOutcome {
+            complete: true,
+            restart: false,
+            ports: host::relaunch::BoundPorts { http: port, https: https_port },
+            restart_mode: None,
+        });
     }
-    Ok(served.is_ok()
-        && remote.is_ok()
-        && remote_control_ok
-        && bridge_ok
-        && plugins_ok
-        && previews_ok
-        && telegram_ok
-        && discord_ok
-        && slack_ok
-        && missions_engine_ok)
+    Ok(RunOutcome {
+        complete: served.is_ok()
+            && remote.is_ok()
+            && remote_control_ok
+            && bridge_ok
+            && plugins_ok
+            && previews_ok
+            && telegram_ok
+            && discord_ok
+            && slack_ok
+            && missions_engine_ok,
+        restart: intent.restart_requested(),
+        ports: host::relaunch::BoundPorts { http: port, https: https_port },
+        restart_mode: host::relaunch::restart_mode().ok(),
+    })
 }
 
 /// Routes served by both the local listener and the paired-device listeners, behind their own gates.
-fn shared_routes(shutdown: &CancellationToken) -> Router<Shared> {
+fn shared_routes(shutdown: &CancellationToken, intent: &host::relaunch::ShutdownIntent) -> Router<Shared> {
     Router::new()
         .merge(meta::routes())
         .merge(auth::routes())
@@ -535,6 +572,6 @@ fn shared_routes(shutdown: &CancellationToken) -> Router<Shared> {
         .merge(opencode::routes())
         .merge(opencode_proxy::routes())
         .merge(opencode::install::routes())
-        .merge(host::upgrade::routes(shutdown.clone()))
-        .merge(service::shutdown_routes(shutdown.clone()))
+        .merge(host::upgrade::routes(shutdown.clone(), intent.clone()))
+        .merge(service::shutdown_routes(shutdown.clone(), intent.clone()))
 }
