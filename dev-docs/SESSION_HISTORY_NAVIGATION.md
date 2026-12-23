@@ -77,7 +77,8 @@ pruning run on the plugin.
 - **Held outlines**: the server keeps each outline's header rows and projected
   entries in memory (`native/outline_cache.rs`), per daemon generation,
   database file identity, session and projection. Together they use at most
-  1/128 of physical memory, least recently read dropped first. Every page
+  1/128 of physical memory, least recently read dropped first; a conversation
+  larger than that is dropped at the end of the page that crosses it. Every page
   compares, inside its read transaction, the session's `event_sequence.seq`,
   its newest message `seq` and the number of pruning receipts in `kv`:
   - all equal: held rows are served and only pages past them are read;
@@ -85,8 +86,8 @@ pruning run on the plugin.
     the last 64 rows) are kept once a count over the `(session_id,seq)` index
     proves none was removed, and the rest is read again. A committed revert
     also re-reads the newest step it leaves;
-  - receipts changed (prune, trim), a count mismatch, a missing table or a
-    dropped database binding: everything is read again.
+  - receipts changed (a prune or trim of any conversation), a count mismatch, a
+    missing table or a dropped database binding: everything is read again.
 
   This relies on OpenCode changing messages only in transactions that advance
   `event_sequence`, and rewriting in place only the newest assistant step

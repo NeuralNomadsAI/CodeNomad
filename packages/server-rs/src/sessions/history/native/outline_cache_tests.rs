@@ -189,6 +189,30 @@ fn a_prune_or_trim_of_old_messages_is_seen() {
 }
 
 #[test]
+fn a_row_past_the_requested_end_is_not_read() {
+    let db = Db::new(0);
+    for _ in 0..10 {
+        db.add("user", json!({"text": "go"}));
+    }
+    // Parts on a user message are storage the reader refuses.
+    let refused = db.add("user", json!({"text": "refused"}));
+    db.part(refused, 0, "text", "x");
+    let cursor = json!({"after": -1, "through": 10});
+    let page = db.page(&mut Held::default(), None, cursor.clone());
+    assert_eq!(page["status"], "outline");
+    let mut held = Held::default();
+    assert_eq!(db.page(&mut held, None, cursor.clone()), page);
+    assert_eq!(db.page(&mut held, None, cursor), page);
+
+    // A horizon past the newest row claims nothing that arrives later.
+    let db = Db::new(200);
+    let mut held = Held::default();
+    db.page(&mut held, None, json!({"after": -1, "through": 1000}));
+    db.add("user", json!({"text": "later"}));
+    db.same(&mut held, None);
+}
+
+#[test]
 fn pages_of_one_walk_follow_writes_between_them() {
     let db = Db::new(20_000);
     let mut held = Held::default();
@@ -221,6 +245,13 @@ fn rows_are_held_per_database_and_only_where_it_can_prove_them() {
     assert_eq!(held_rows(&first), 6);
     assert_eq!(held_rows(&replaced), 0);
     outline_cache::forget(&first.endpoint, &first.path);
+    assert_eq!(held_rows(&first), 0);
+    // Another file under the same path: the rows of the previous one are let go.
+    outline_cache::with_held(first.clone(), "s", LayoutMode::Tools, |held| db.walk(held, None));
+    std::fs::rename(&first.path, first.path.with_extension("old")).unwrap();
+    std::fs::write(&first.path, "y").unwrap();
+    let renewed = Source { file_id: FileIdentity::read(&first.path).unwrap(), ..first.clone() };
+    assert_eq!(held_rows(&renewed), 0);
     assert_eq!(held_rows(&first), 0);
     // A database without an event sequence proves nothing.
     db.0.execute_batch("DROP TABLE event_sequence").unwrap();

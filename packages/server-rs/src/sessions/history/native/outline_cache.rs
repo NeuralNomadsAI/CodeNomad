@@ -4,7 +4,7 @@ use super::{
     binding::{EndpointKey, FileIdentity},
     layout::{LayoutMode, Omitted, OutlineEntry},
     project::ReadError,
-    storage::{HeaderRead, HeaderRow, read_headers_chunk},
+    storage::{HeaderRead, HeaderRow, SqlScalar, read_headers_chunk},
 };
 use rusqlite::{Connection, params};
 use std::{
@@ -35,7 +35,8 @@ impl Stamp {
         let number = |sql: &str, args: &[&str]| {
             conn.prepare(sql).ok()?.query_row(rusqlite::params_from_iter(args), |r| r.get::<_, i64>(0)).ok()
         };
-        // `storageKey("pruning/receipt/")` of the bundled `codenomad` plugin.
+        // `storageKey("pruning/receipt/")` of the bundled `codenomad` plugin. The rest of a key is
+        // a hash, so a prune of any conversation counts here.
         let plugin: String = "codenomad".chars().map(|c| format!("{:04x}", c as u32)).collect();
         let receipts = format!("plugin:{plugin}:pruning/receipt");
         Some(Self {
@@ -161,6 +162,8 @@ impl Held {
         self.covered = last.seq;
         self.rows.truncate(keep);
         self.bodies.truncate(keep);
+        // A streaming step leaves a new layout at every read.
+        self.strings.retain(|s| Arc::strong_count(s) > 1);
         Ok(true)
     }
 
@@ -195,9 +198,8 @@ impl Held {
         Self { covered: after, ..Self::default() }
     }
 
-    /// The held range of at most 512 rows in `(after, end]`, reading headers not yet held.
-    /// `visible` is the last `seq` before a staged revert.
-    #[allow(clippy::too_many_arguments)]
+    /// The held range of at most 512 rows in `(after, end]`, reading headers not yet held and
+    /// none past `end`: a row beyond it cannot block or fail this read.
     pub(super) fn range(
         &mut self,
         stmt: &mut rusqlite::Statement<'_>,
@@ -205,19 +207,17 @@ impl Held {
         split: bool,
         after: i64,
         end: i64,
-        visible: i64,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Result<std::ops::Range<usize>, HeaderRead>, ReadError> {
-        let end = end.min(visible);
         let mut batch = Vec::new();
         while self.covered < end && self.rows.len() - self.rows.partition_point(|r| r.seq <= after) < 512 {
-            match read_headers_chunk(stmt, session, self.covered, visible, split, &mut batch, cancelled) {
+            match read_headers_chunk(stmt, session, self.covered, end, split, &mut batch, cancelled) {
                 HeaderRead::Ok => {}
                 HeaderRead::BlockedUnsupported => return Ok(Err(HeaderRead::BlockedUnsupported)),
                 HeaderRead::Cancelled => return Err(ReadError::Cancelled),
                 HeaderRead::Error(cause) => return Err(ReadError::Fallback(cause)),
             }
-            self.covered = if batch.len() == 512 { batch[511].seq } else { visible };
+            self.covered = if batch.len() == 512 { batch[511].seq } else { end };
             self.bodies.extend(batch.iter().map(|_| None));
             self.rows.append(&mut batch);
         }
@@ -286,14 +286,23 @@ impl Held {
     pub(super) fn weight(&self) -> usize {
         self.rows.capacity() * size_of::<HeaderRow>()
             + self.bodies.capacity() * size_of::<Option<Body>>()
-            + self.rows.iter().map(|r| r.id.len()).sum::<usize>()
+            + self
+                .rows
+                .iter()
+                .map(|r| match &r.time_updated {
+                    SqlScalar::Text(text) => r.id.len() + text.len(),
+                    _ => r.id.len(),
+                })
+                .sum::<usize>()
             + self
                 .bodies
                 .iter()
                 .flatten()
                 .map(|b| b.omitted.as_deref().map_or(0, size_of_val) + b.tool_names.as_deref().map_or(0, size_of_val))
                 .sum::<usize>()
-            + self.strings.iter().map(|s| s.len() + 48).sum::<usize>()
+            + self.strings.capacity() * size_of::<Arc<str>>()
+            // Each shared string carries its two reference counts.
+            + self.strings.iter().map(|s| s.len() + 2 * size_of::<usize>()).sum::<usize>()
     }
 }
 
@@ -324,6 +333,8 @@ fn slots() -> &'static Mutex<VecDeque<Slot>> {
 pub(super) fn with_held<T>(source: Source, session: &str, mode: LayoutMode, read: impl FnOnce(&mut Held) -> T) -> T {
     let held = {
         let mut slots = slots().lock().unwrap_or_else(|e| e.into_inner());
+        // Rows of a replaced database would keep the old file open.
+        slots.retain(|s| s.source.path != source.path || s.source.file_id == source.file_id);
         let found = slots.iter().position(|s| s.session == session && s.mode == mode && s.source == source);
         let slot = found.and_then(|at| slots.remove(at)).unwrap_or_else(|| Slot {
             source,
@@ -355,7 +366,9 @@ pub(super) fn with_held<T>(source: Source, session: &str, mode: LayoutMode, read
 }
 
 fn trim(slots: &mut VecDeque<Slot>, budget: usize) {
-    // A conversation larger than the whole budget leaves the others held.
+    // A conversation that outgrew the whole budget is dropped at the end of that page, without
+    // evicting the others; the rest of its walk finds nothing held and keeps nothing. Its peak is
+    // the budget plus the rows of one request: two pages at most.
     slots.retain(|s| s.weight <= budget);
     let mut total: usize = slots.iter().map(|s| s.weight).sum();
     while total > budget

@@ -14,6 +14,8 @@ use super::{
 use rusqlite::{Connection, types::ValueRef};
 
 const LAYOUT_PAGE_CHARACTERS: usize = 16_384 * 64;
+/// Rows one page examines at most.
+const PAGE_ROWS: usize = 16_384;
 const ENTRY_BYTES: usize = 24 * 1024 * 1024 - 128 * 1024;
 const ENTRY_NODES: usize = 400_000 - 4096;
 
@@ -103,9 +105,10 @@ pub(super) fn read_outline_held(
         return Ok(OutlineResult::Outline { entries: Vec::new(), checkpoints: Vec::new(), total, cursor: None });
     }
     let mut skipped;
-    // A walk's next page reads forward from what is held. With nothing held, a request that
-    // starts higher reads only what it asks for.
-    let held = if after <= held.covered() || (req.cursor.is_some() && held.covered() >= 0) {
+    // A walk's next page reads forward from what is held, across at most one page of `seq`. With
+    // nothing held or further ahead, a request reads only what it asks for.
+    let near = |covered: i64| covered >= 0 && after - covered <= PAGE_ROWS as i64;
+    let held = if after <= held.covered() || (req.cursor.is_some() && near(held.covered())) {
         held
     } else {
         skipped = Held::start_at(after);
@@ -163,7 +166,7 @@ pub(super) fn read_outline_held(
             _ => through,
         };
 
-        let range = match held.range(&mut headers_stmt, &req.session_id, split, after, end, visible, cancelled)? {
+        let range = match held.range(&mut headers_stmt, &req.session_id, split, after, end.min(visible), cancelled)? {
             Ok(range) => range,
             Err(_) => return Ok(OutlineResult::Blocked { reason: "unsupported_storage" }),
         };
@@ -241,7 +244,7 @@ pub(super) fn read_outline_held(
         examined += count;
 
         if !(after < through
-            && examined <= 16_384 - 512
+            && examined <= PAGE_ROWS - 512
             && checkpoints.len() < 512
             && layout_characters < LAYOUT_PAGE_CHARACTERS)
         {
