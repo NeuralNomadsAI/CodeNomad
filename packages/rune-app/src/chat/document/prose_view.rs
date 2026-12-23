@@ -467,6 +467,7 @@ fn prose_for(
                     image_lookup,
                     image_frame,
                     bare_resolver,
+                    Default::default(),
                 )
             };
             markdown::hold_frame(memo_key, stamp, build)

@@ -4,12 +4,12 @@ use crate::{
     State,
     chat::links,
     screen,
-    strings::{locale, t},
+    strings::{locale, t, with_locale},
 };
 use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
 use rune::{El, Tx};
 use rune_theme_codenomad::{markdown, shell::direct as theme, transcript};
-use std::rc::Rc;
+use std::{borrow::Cow, rc::Rc};
 
 pub(super) fn message(
     s: &State,
@@ -100,10 +100,7 @@ pub(super) fn message(
 
     let body = card
         .and_then(|card| forms::view(s, &msg.thread_id, card, scope))
-        .unwrap_or_else(|| {
-            let answered = card.and_then(forms::answered_text);
-            prose(s, &msg.id, answered.as_deref().unwrap_or(&msg.text))
-        });
+        .unwrap_or_else(|| prose(s, &msg.id, &shown(msg)));
     theme::message_card(theme::MessageCard {
         id: &msg.id,
         from_user,
@@ -121,17 +118,20 @@ pub(super) fn message(
     })
 }
 
+/// The text a card shows: an answered question's answers, else the message.
+fn shown(msg: &DirectMessage) -> Cow<'_, str> {
+    match msg.form.as_ref().and_then(forms::answered_text) {
+        Some(answered) => Cow::Owned(answered),
+        None => Cow::Borrowed(&msg.text),
+    }
+}
+
 /// Markdown as the transcript draws it, without images. It is parsed again only when something
 /// it shows changes: typing in the prompt and polling reuse it.
-fn prose(s: &State, id: &str, source: &str) -> El {
+pub(super) fn prose(s: &State, id: &str, source: &str) -> El {
     let scope = s.input_scope.clone();
     let locale = locale();
-    let stamp = (
-        source,
-        locale,
-        Rc::as_ptr(&scope) as usize,
-        links::help_stamp(s),
-    );
+    let stamp = (source, locale, Rc::as_ptr(&scope) as usize);
     markdown::hold_frame(format!("direct-md-{id}"), stamp, || {
         let code_scope = scope.clone();
         let diff_scope = scope.clone();
@@ -143,9 +143,9 @@ fn prose(s: &State, id: &str, source: &str) -> El {
             false,
             true,
             None,
-            links::on_open(scope.clone()),
-            links::on_menu(scope.clone(), locale),
-            links::help_for(s, locale),
+            links::on_open_external(scope.clone()),
+            links::on_menu_external(scope.clone(), locale),
+            move |href| with_locale(locale, || links::help(href)),
             |_, _| true,
             move |body, frame| {
                 let key = format!("direct-code-{code_id}-{}-copy", frame.index);
@@ -177,7 +177,7 @@ fn copy(msg: &DirectMessage, scope: &Rc<()>) -> El {
         screen::action_tx(scope, move |s: &mut State, tx| {
             let text = s.shell.direct.details.get(&thread).and_then(|detail| {
                 let message = detail.messages.iter().find(|m| m.id == id)?;
-                Some(message.text.clone())
+                Some(shown(message).into_owned())
             });
             if let Some(text) = text {
                 put(&text, tx);

@@ -138,7 +138,7 @@ fn pieces(mut text: &str) -> impl Iterator<Item = &str> {
 
 impl Reading {
     pub(super) fn add(&mut self, message: &DirectMessage) {
-        let mut text = markdown::plain_text(&message.text);
+        let mut text = markdown::plain_text(&message.text, true);
         for choice in &message.choices {
             text.push('\n');
             text.push_str(&choice.label);

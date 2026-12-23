@@ -1,7 +1,7 @@
 use crate::{kit, layout::dark, tokens};
 use rune::El;
 pub use rune_kit::markdown::ImageFrame;
-use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle};
+use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle, MissingImage};
 
 pub mod bare_paths;
 #[cfg(test)]
@@ -89,8 +89,9 @@ pub fn prose<S: 'static>(
     frame: impl Fn(El, &CodeFrame<'_>) -> El + 'static,
     diff_frame: impl Fn(El, &DiffFrame<'_>) -> El + 'static,
 ) -> El {
-    prose_with_images(
+    prose_with_images_and_bare_paths(
         source,
+        None,
         streaming,
         truncated,
         highlight,
@@ -105,6 +106,9 @@ pub fn prose<S: 'static>(
         &|_| ImageSearch::Inline,
         |_| None,
         |el, _, _| prose_image(el),
+        None,
+        // No picture is ever loaded here.
+        MissingImage::AltText,
     )
 }
 
@@ -230,9 +234,11 @@ fn prose_markdown_media(
     image: impl Fn(&str) -> Option<rune::Image> + 'static,
     image_frame: impl Fn(El, &ImageFrame<'_>, Option<&str>) -> El + 'static,
     active_image_key: Option<String>,
+    missing_image: MissingImage,
 ) -> Box<Markdown> {
     Box::new(
         (*md)
+            .missing_image(missing_image)
             .images(image)
             .image_frame(move |el, frame| image_frame(el, frame, active_image_key.as_deref())),
     )
@@ -321,6 +327,7 @@ pub fn prose_with_images<S: 'static>(
         image,
         image_frame,
         None,
+        MissingImage::default(),
     )
 }
 
@@ -343,6 +350,7 @@ pub fn prose_with_images_and_bare_paths<S: 'static>(
     image: impl Fn(&str) -> Option<rune::Image> + 'static,
     image_frame: impl Fn(El, &ImageFrame<'_>, Option<&str>) -> El + 'static,
     bare_path_link: Option<&dyn Fn(&str, bool) -> Option<String>>,
+    missing_image: MissingImage,
 ) -> El {
     let dark = dark();
     let kit = &*kit(dark);
@@ -358,6 +366,6 @@ pub fn prose_with_images_and_bare_paths<S: 'static>(
     let (matches, active_image_key) = prose_highlights(&source, dark, query, image_search_text);
     let md = prose_markdown_base(source, style, matches, streaming);
     let md = prose_markdown_links(md, link, secondary, help);
-    let md = prose_markdown_media(md, image, image_frame, active_image_key);
+    let md = prose_markdown_media(md, image, image_frame, active_image_key, missing_image);
     prose_markdown_frames(md, dark, wrapped, frame, diff_frame, kit)
 }
